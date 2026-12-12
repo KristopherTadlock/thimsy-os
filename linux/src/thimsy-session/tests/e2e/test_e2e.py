@@ -264,6 +264,8 @@ def build_root(base: str) -> Root:
     r.write("/run/thimsy/family", "rk3566\n")
     os.makedirs(r.p("/run/thimsy/props/ro"), exist_ok=True)
     os.makedirs(r.p("/storage/.config/thimsy"), exist_ok=True)
+    # The Wi-Fi network's proxy (NET-WIFI writes it): the scraper is started with it (CU-W40-D15-1).
+    r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.net.proxy=proxy.lan:3128\n", 0o600)
     r.write("/usr/share/thimsy/device.json", json.dumps(DEVICE_JSON))
     r.write("/usr/share/thimsy/gpu.json", json.dumps(GPU_JSON, indent=1))
     r.write("/usr/share/thimsy/family/rk3566/hook", TOOL.replace("$(basename \"$0\")", "hook"), 0o755)
@@ -277,7 +279,8 @@ def build_root(base: str) -> Root:
     # The scraper records the service state Nano would read while it runs (init.svc.gammaos-nano-scrape).
     r.tool("thimsy-nano-scrape", TOOL + "sleep 0.2\n" +
            'echo "scrape-svc $(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" '
-           '>> "$THIMSY_ROOT/commands.log"\n')
+           '>> "$THIMSY_ROOT/commands.log"\n'
+           'echo "scrape-proxy $http_proxy $https_proxy $no_proxy" >> "$THIMSY_ROOT/commands.log"\n')
     return r
 
 
@@ -553,6 +556,10 @@ class BootDrivesKeysAndRequests(SessionCase):
         # The session keeps Android init's service state for Nano: running while it runs, then stopped.
         wait_for(lambda: self.ran("scrape-svc"), what="the scraper's state check")
         self.assertEqual(self.ran("scrape-svc"), ["scrape-svc running"])
+        # The network's proxy, from persist.thimsy.net.proxy as NanoProxyKey.h reads it.
+        wait_for(lambda: self.ran("scrape-proxy"), what="the scraper's proxy")
+        self.assertEqual(self.ran("scrape-proxy"),
+                         ["scrape-proxy http://proxy.lan:3128 http://proxy.lan:3128 localhost,127.0.0.1,::1"])
         wait_for(lambda: self.prop("init.svc.gammaos-nano-scrape") == "stopped", what="scraper stopped")
 
     def test_10_a_card_pulled_while_mounted_is_detached(self):

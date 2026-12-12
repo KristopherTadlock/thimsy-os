@@ -47,6 +47,7 @@
 #include "thimsy/atomic_file.h"
 #include "thimsy/config.h"
 #include "thimsy/json.h"
+#include "NanoProxyKey.h"   // Nano's shared proxy rules (CU-W40-D15-1)
 
 namespace thimsy {
 namespace session {
@@ -241,6 +242,7 @@ class Session : public Services {
     void gameEnded(Ms now);
     void clearAppState(const char* why);
     std::vector<std::string> nanoEnvironment();
+    void addProxyEnvironment(Env& env);
     void startModules();
     void watchPersistFile();
     void doSleep();
@@ -450,13 +452,24 @@ void Session::answer(const Request& r, const std::string& result) {
     if (r.wantsAnswer) store_->set(kKeyDone, doneValue(r, result));
 }
 
-// The GPU pack's environment, then the modules' contributions. SESSION-LAUNCH's Launch module adds
-// overlay.md 4.2's variables; ALSA_CARD comes only from a module (AUDIO-ROUTE's AudioCard).
+// The GPU pack's environment, then the modules' contributions, then the Wi-Fi network's proxy.
+// SESSION-LAUNCH's Launch module adds overlay.md 4.2's variables; ALSA_CARD comes only from a module
+// (AUDIO-ROUTE's AudioCard).
 Env Session::gameEnvironment(const GameInfo& game) {
     Env env;
     for (const std::string& kv : gpuEnv_) env.setEntry(kv);
     modules_.gameEnvironment(game, env);
+    addProxyEnvironment(env);
     return env;
+}
+
+// persist.thimsy.net.proxy, read now, as the proxy variables (NanoProxyKey.h; CU-W40-D15-1). A
+// program started by the session reads them once, so one started before a network change keeps the
+// old proxy until it is started again; Nano's own fetches read the key at each fetch instead.
+void Session::addProxyEnvironment(Env& env) {
+    for (const auto& kv : android::netproxy::environmentFor(store_->get(android::netproxy::kProxyKey))) {
+        env.set(kv.first, kv.second);
+    }
 }
 
 // Nano's environment: the GPU pack's, the modules' contributions, then the session's ALSA_CARD
@@ -1062,6 +1075,9 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     creds.limits = UserLimits{};
                     s.preExec = [creds](std::string* err) { return dropToUser(creds, err); };
                 }
+                Env env;
+                addProxyEnvironment(env);   // its libcurl reads the proxy variables (CU-W40-D15-1)
+                s.env = env.entries();
                 pid_t pid = spawnChild(s, Role::Scrape);
                 if (pid > 0) log("scraper started (" + std::to_string(pid) + ")");
                 store_->set(kKeyScrapeSvc, pid > 0 ? "running" : "stopped");

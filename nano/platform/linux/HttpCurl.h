@@ -43,6 +43,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoProxyKey.h"
 #include "platform/seams/Http.h"
 
 namespace nanolinux {
@@ -63,34 +64,9 @@ struct Transport {
 
 // The proxy key's value (persist.thimsy.net.proxy, NET-WIFI writes it) as libcurl's proxy URL:
 // "host:port", "host" (port 8080, the port Android's proxy dialog suggests; CU-HTTP-SEAM-4) or a
-// full "http://host:port". Blank: no proxy.
-inline std::string proxyFromKey(const std::string& value) {
-    size_t b = 0, e = value.size();
-    while (b < e && (value[b] == ' ' || value[b] == '\t')) b++;
-    while (e > b && (value[e - 1] == ' ' || value[e - 1] == '\t' || value[e - 1] == '\n' || value[e - 1] == '\r')) e--;
-    std::string v = value.substr(b, e - b);
-    if (v.empty()) return v;
-    size_t hostStart = 0;
-    const size_t scheme = v.find("://");
-    if (scheme == std::string::npos) {
-        v = "http://" + v;
-        hostStart = 7;
-    } else {
-        hostStart = scheme + 3;
-    }
-    size_t hostEnd = v.find('/', hostStart);
-    if (hostEnd == std::string::npos) hostEnd = v.size();
-    const std::string hostPort = v.substr(hostStart, hostEnd - hostStart);
-    bool hasPort;
-    if (!hostPort.empty() && hostPort[0] == '[') {  // [v6] or [v6]:port
-        const size_t rb = hostPort.find(']');
-        hasPort = rb != std::string::npos && rb + 1 < hostPort.size() && hostPort[rb + 1] == ':';
-    } else {
-        hasPort = hostPort.find(':') != std::string::npos;
-    }
-    if (!hasPort && !hostPort.empty()) v.insert(hostEnd, ":8080");
-    return v;
-}
+// full "http://host:port". Blank: no proxy. The rules are NanoProxyKey.h's, which thimsy-session
+// uses for the scraper's and the games' environment (CU-W40-D15-1).
+inline std::string proxyFromKey(const std::string& value) { return android::netproxy::urlFromKey(value); }
 
 namespace detail {
 
