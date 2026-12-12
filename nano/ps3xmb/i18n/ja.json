@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "Thimsy %s がインストールされました。",
  "The system update is installed.": "システム更新がインストールされました。",
  "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s への更新を開始できませんでした。システムは変更されていません。",
- "The update could not start. The system was not changed.": "更新を開始できませんでした。システムは変更されていません。"
+ "The update could not start. The system was not changed.": "更新を開始できませんでした。システムは変更されていません。",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic が DS のセーブとステートを保存する場所。デフォルトはシステムカード上の DraStic 専用フォルダーです。カード、リムーバブルメディア、ネットワーク共有の任意のフォルダーを選ぶと、DS ゲームはそこで読み書きします。既存のファイルは移動されません。次回のゲーム起動から反映されます。「デフォルトフォルダーを使用」を選ぶとリセットします。",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic 用の独自の DS チートデータベース (usrcheat.dat ファイル) を追加できる場所。デフォルトは DraStic データフォルダー内のチートフォルダーです。次回のゲーム起動から反映されます。「デフォルトフォルダーを使用」を選ぶとリセットします。"
 }

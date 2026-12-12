@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "تم تثبيت Thimsy %s.",
  "The system update is installed.": "تم تثبيت تحديث النظام.",
  "The update to Thimsy %s could not start. The system was not changed.": "تعذّر بدء التحديث إلى Thimsy %s. لم يتغيّر النظام.",
- "The update could not start. The system was not changed.": "تعذّر بدء التحديث. لم يتغيّر النظام."
+ "The update could not start. The system was not changed.": "تعذّر بدء التحديث. لم يتغيّر النظام.",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "المكان الذي يحتفظ فيه DraStic بملفات حفظ DS وحالات الحفظ. الافتراضي هو مجلد DraStic الخاص على بطاقة النظام؛ اختر أي مجلد على البطاقة أو وسائط قابلة للإزالة أو مشاركة شبكية وستقرأ ألعاب DS وتكتب هناك. لا تُنقل الملفات الموجودة. يسري عند تشغيل اللعبة التالي. اختر «استخدام المجلد الافتراضي» لإعادة الضبط.",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "يمكنك هنا إضافة قواعد بيانات خدع DS الخاصة بك (ملفات usrcheat.dat) لـ DraStic. الافتراضي هو مجلد cheats داخل مجلد بيانات DraStic. يسري عند تشغيل اللعبة التالي. اختر «استخدام المجلد الافتراضي» لإعادة الضبط."
 }

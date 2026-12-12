@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "Thimsy %s er installert.",
  "The system update is installed.": "Systemoppdateringen er installert.",
  "The update to Thimsy %s could not start. The system was not changed.": "Oppdateringen til Thimsy %s kunne ikke starte. Systemet ble ikke endret.",
- "The update could not start. The system was not changed.": "Oppdateringen kunne ikke starte. Systemet ble ikke endret."
+ "The update could not start. The system was not changed.": "Oppdateringen kunne ikke starte. Systemet ble ikke endret.",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor DraStic lagrer DS-lagringene og de lagrede tilstandene dine. Standard er DraStics egen mappe på systemkortet; velg en hvilken som helst mappe på kortet, flyttbart medium eller en nettverksressurs, så leser og skriver DS-spill der. Eksisterende filer flyttes ikke. Gjelder fra neste spillstart. Velg Bruk standardmappe for å tilbakestille.",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan legge til dine egne DS-cheatdatabaser (usrcheat.dat-filer) for DraStic. Standard er cheat-mappen inni DraStic-datamappen. Gjelder fra neste spillstart. Velg Bruk standardmappe for å tilbakestille."
 }
