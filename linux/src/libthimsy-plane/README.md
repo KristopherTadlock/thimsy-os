@@ -30,6 +30,7 @@ shows is never the menu's (the docked ARC's Cluster0 on VP0); and the hook sends
 | The menu's KMS side | `src/shell/menu_kms.c` | dumb buffers and `ADDFB2`, VOP2's linear set, Nano's AFBC buffers imported, the universal-planes and atomic caps set at the first summon, the legacy flip turned into an atomic commit while the menu changes, the menu added to an atomic game's commit, blocking event-free solo commits, `drmModeSetPlane` and a vblank for (b), the primary taken over and put back for (d), the frozen frame, the mode set, the core's events as lines |
 | Path (c) | `src/shell/menu_quad.c` | one blended quad of the menu buffer in the game's context at its swap (after S2), or in S1's scanout buffer after the shader, with every GL state it touches put back |
 | The hook's thread | `src/shell/hook.c` | inotify on the store and on the colour file (applied again on a change), the `target` line, compiles in a shared context, the re-shade while paused (an atomic solo commit where the cap is set), freeing; the overlay's connect (once a second while it is absent), its lines, the watchdog and the solo commits |
+| Follow Screen's samples | `src/shell/sample.c`, `src/shell/shade_pass.c` (`tp_shade_sample_locked`) | while the overlay asks: the game's last frame (or the shown copy) drawn into an n x n target with nearest texels in the hook's frame context and read back into the shared samples, paced at the asked rate; the context is not freed while it samples (W40-D12b) |
 | The pixel grid's worker | `src/shell/grid_worker.c` | a second thread at normal priority that runs the shared tracker on the profiles path S1 reads back, and hands the locks back; the flip never waits for it |
 | overlay.sock | `src/shell/overlay_link.c` | the client: connects from the hook's thread, sends and receives lines with their dma-buf fds, and re-sends the last `shader`, `grid`, `target` and `path` lines after every connect |
 | rescue.sock | `src/shell/rescue_link.c` | the CPU Quick Menu's client (`thimsy-rescue`, `docs/linux/overlay.md` 8.1): connects from the hook's thread when `THIMSY_RESCUE_SOCK` is set, once the game has attached; hangs up at a new mode so the rescue asks for new buffers |
@@ -60,6 +61,8 @@ one definition is `src/core/menu_proto.h`; both ends follow it.
 | overlay → hook | `heartbeat` | every 500 ms while shown or while `pause on` holds; any line counts |
 | hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | how the menu reaches the screen; Nano renders (a), (b) in the buffers' alpha, (c) premultiplied, (d) opaque |
 | hook → overlay | `frozen <format> <modifier> <w> <h> <pitch> <offset>` + 1 fd | path (d)'s paused frame (shaded when a shader is on) |
+| overlay → hook | `sample <n> <fps> <prefx>`, `sample off` | Follow Screen over the game (W40-D12b): sample the game's frame (prefx 1) or what the panel shows (0) into n x n pixels, fps times a second; or stop. Sent at connect and on a change while Follow Screen is on |
+| hook → overlay | `samples <n>` + 1 fd | the shared samples: a sealed memfd (`tp_sample_bytes`), two slots under a seqlock the overlay reads with `tp_sample_read`; sent once a connection, and again for a new n |
 
 ## rescue.sock
 

@@ -1,5 +1,7 @@
 # OVERLAY-NANO (CU-OVERLAY-NANO): nano --overlay's plane (overlay.sock, the menu buffers, the mirrors)
-# and its EGL and GLES side (the canvas, the imports, the finish pass, the fences).
+# and its EGL and GLES side (the canvas, the imports, the finish pass, the fences); Follow Screen over
+# the game's samples (W40-D12b).
 [linux]
 platform/linux/display/DisplayOverlayPlane.cpp
+platform/linux/display/OverlayRgbFollow.cpp
 platform/linux/display/OverlayPlaneEgl.cpp

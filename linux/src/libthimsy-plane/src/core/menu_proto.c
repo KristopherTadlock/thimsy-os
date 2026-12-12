@@ -131,6 +131,18 @@ int tp_proto_parse(const char* line, size_t len, tp_msg* m) {
         m->kind = word_is(&ws, 1, "on") ? TP_MSG_PAUSE_ON : TP_MSG_PAUSE_OFF;
     } else if (word_is(&ws, 0, "heartbeat") && ws.count == 1) {
         m->kind = TP_MSG_HEARTBEAT;
+    } else if (word_is(&ws, 0, "sample")) {
+        if (ws.count == 2 && word_is(&ws, 1, "off")) {
+            m->sample_n = 0;
+        } else if (ws.count != 4 || !word_int(&ws, 1, TP_SAMPLE_N_MAX, &m->sample_n) ||
+                   m->sample_n < TP_SAMPLE_N_MIN || !word_int(&ws, 2, TP_SAMPLE_FPS_MAX, &m->sample_fps) ||
+                   m->sample_fps < 1 || !word_int(&ws, 3, 1, &m->sample_prefx)) {
+            return 0;
+        }
+        m->kind = TP_MSG_SAMPLE;
+    } else if (word_is(&ws, 0, "samples")) {
+        if (ws.count != 2 || !word_int(&ws, 1, TP_SAMPLE_N_MAX, &m->sample_n) || m->sample_n < TP_SAMPLE_N_MIN) return 0;
+        m->kind = TP_MSG_SAMPLES;
     } else if (word_is(&ws, 0, "hello")) {
         if (ws.count != 3 || !word_int(&ws, 1, 1 << 20, &m->version) || !word_int(&ws, 2, 0x7fffffff, &m->pid)) return 0;
         m->kind = TP_MSG_HELLO;
@@ -254,6 +266,65 @@ int tp_proto_grid(char* out, size_t cap, const char* state) {
 int tp_proto_target(char* out, size_t cap, const char* target) {
     const int composition = target != NULL && strcmp(target, "composition") == 0;
     return snprintf(out, cap, "target %s\n", composition ? "composition" : "surface");
+}
+
+int tp_proto_sample(char* out, size_t cap, int n, int fps, int prefx) {
+    if (n == 0) return snprintf(out, cap, "sample off\n");
+    return snprintf(out, cap, "sample %d %d %d\n", n, fps, prefx ? 1 : 0);
+}
+
+int tp_proto_samples(char* out, size_t cap, int n) { return snprintf(out, cap, "samples %d\n", n); }
+
+/* ---- The shared samples ----------------------------------------------------------------------------- */
+
+typedef struct {
+    uint32_t magic, n, seq;
+} sample_header;
+
+size_t tp_sample_bytes(int n) {
+    if (n < TP_SAMPLE_N_MIN || n > TP_SAMPLE_N_MAX) return 0;
+    return TP_SAMPLE_HEADER + 2u * (size_t)n * (size_t)n * 4u;
+}
+
+void tp_sample_init(void* map, int n) {
+    sample_header* h = (sample_header*)map;
+    h->magic = TP_SAMPLE_MAGIC;
+    h->n = (uint32_t)n;
+    __atomic_store_n(&h->seq, 0u, __ATOMIC_RELEASE);
+}
+
+static uint8_t* slot_of(void* map, uint32_t n, uint32_t seq) {
+    return (uint8_t*)map + TP_SAMPLE_HEADER + (size_t)(seq & 1u) * (size_t)n * (size_t)n * 4u;
+}
+
+uint8_t* tp_sample_next_slot(void* map) {
+    sample_header* h = (sample_header*)map;
+    return slot_of(map, h->n, __atomic_load_n(&h->seq, __ATOMIC_RELAXED) + 1u);
+}
+
+void tp_sample_commit(void* map) {
+    sample_header* h = (sample_header*)map;
+    const uint32_t seq = __atomic_load_n(&h->seq, __ATOMIC_RELAXED) + 1u;
+    __atomic_store_n(&h->seq, seq == 0 ? 2u : seq, __ATOMIC_RELEASE); /* 0 means none: skip it on wrap */
+}
+
+uint32_t tp_sample_read(const void* map, size_t size, uint8_t* out, size_t cap, int* n) {
+    const sample_header* h = (const sample_header*)map;
+    uint32_t seq, again, hn;
+    size_t one;
+    if (n) *n = 0;
+    if (map == NULL || size < TP_SAMPLE_HEADER || h->magic != TP_SAMPLE_MAGIC) return 0;
+    hn = h->n;
+    if (tp_sample_bytes((int)hn) == 0 || tp_sample_bytes((int)hn) > size) return 0;
+    if (n) *n = (int)hn;
+    one = (size_t)hn * hn * 4u;
+    if (out == NULL || cap < one) return 0;
+    seq = __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE);
+    if (seq == 0) return 0;
+    memcpy(out, slot_of((void*)(uintptr_t)map, hn, seq), one);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    again = __atomic_load_n(&h->seq, __ATOMIC_RELAXED);
+    return again - seq <= 1u ? seq : 0;
 }
 
 void tp_proto_verb(const char* line, char* out, size_t cap) {
