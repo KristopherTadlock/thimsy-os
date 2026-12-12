@@ -306,11 +306,15 @@ class BuildSh(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(self.dir), True)
         self.work = self.dir / "work"
 
-    def build(self, *args):
-        env = dict(os.environ)
-        env.update({"THIMSY_PYTHON": posix(sys.executable), "THIMSY_WORK": posix(self.work),
-                    "THIMSY_BUILD_DIR": posix(self.dir / "build")})
-        p = subprocess.run([SH, posix(BUILD)] + list(args), env=env,
+    def build(self, *args, env=None, script=None):
+        base = dict(os.environ)
+        for k in ("THIMSY_RELEASE", "THIMSY_COMMIT", "THIMSY_OS_VERSION"):
+            base.pop(k, None)
+        base.update({"THIMSY_PYTHON": posix(sys.executable), "THIMSY_WORK": posix(self.work),
+                     "THIMSY_BUILD_DIR": posix(self.dir / "build")})
+        base.update(env or {})
+        env = base
+        p = subprocess.run([SH, posix(script or BUILD)] + list(args), env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            universal_newlines=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
@@ -398,6 +402,82 @@ class BuildSh(unittest.TestCase):
         text = BUILD.read_text(encoding="utf-8")
         self.assertIn('-e THIMSY_BUILD_TARGET="$TARGET"', text)
         self.assertIn("export THIMSY_BUILD_TARGET", text)
+
+    # -- release builds: the version System Information shows (W40-D15g)
+
+    def version_line(self, out):
+        lines = [l for l in out.splitlines() if l.startswith("version: ")]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0]
+
+    def test_version_step_names_the_release_and_the_commit(self):
+        code, out, err = self.build("--dry-run", "thimsy_v8_0", env={
+            "THIMSY_RELEASE": "test 48", "THIMSY_COMMIT": "4bf96ed", "THIMSY_OS_VERSION": "0.1.0"})
+        self.assertEqual(code, 0, err)
+        self.assertIn('System Information shows "Thimsy 0.1.0 test 48" and "Commit 4bf96ed" '
+                      "(ro.thimsy.version=0.1.0, ro.thimsy.release=test 48, ro.thimsy.commit=4bf96ed)",
+                      self.version_line(out))
+        steps = [line.split(":", 1)[0] for line in out.splitlines()]
+        self.assertEqual(steps.index("version"), steps.index("guard") + 1)
+        code, out, err = self.build("--dry-run", "thimsy_v8_0", env={
+            "THIMSY_COMMIT": "4bf96ed-dirty", "THIMSY_OS_VERSION": "0.1.0"})
+        self.assertIn('shows "Thimsy 0.1.0" and "Commit 4bf96ed-dirty"', self.version_line(out))
+
+    def test_release_and_commit_are_checked(self):
+        for env, text in (({"THIMSY_RELEASE": "test  48"}, "THIMSY_RELEASE must be"),
+                          ({"THIMSY_RELEASE": "x" * 41}, "longer than 40"),
+                          ({"THIMSY_COMMIT": "123"}, "7 to 40 hex digits"),
+                          ({"THIMSY_COMMIT": "zzzzzzz"}, "git commit hash")):
+            with self.subTest(env=env):
+                code, out, err = self.build("--dry-run", "thimsy_v8_0", env=env)
+                self.assertEqual(code, 2, err)
+                self.assertIn(text, err)
+
+    def clone(self):
+        """A clone of this repository with this build.sh committed, so its tags are ours to add."""
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("needs git")
+        src = LINUX.parent
+        if subprocess.run([git, "-C", str(src), "rev-parse", "HEAD"], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode:
+            self.skipTest("needs a git checkout")
+        repo = self.dir / "repo"
+        subprocess.run([git, "clone", "-q", "--shared", str(src), str(repo)], check=True,
+                       timeout=300)
+        shutil.copyfile(str(BUILD), str(repo / "linux" / "build.sh"))
+        g = [git, "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(g + ["commit", "-q", "--allow-empty", "-am", "build.sh under test"], check=True)
+        return g, repo / "linux" / "build.sh"
+
+    def test_publish_takes_the_version_from_heads_tag(self):
+        g, script = self.clone()
+        env = {"THIMSY_RELEASE": "test 48"}
+        code, out, err = self.build("--dry-run", "--publish", "thimsy_v8_0_release", env=env,
+                                    script=script)
+        self.assertEqual(code, 0, err)
+        self.assertIn("check: would refuse: --publish needs HEAD to carry a release tag", out)
+        subprocess.run(g + ["tag", "not-a-release"], check=True)
+        code, out, err = self.build("--dry-run", "--publish", "thimsy_v8_0_release", env=env,
+                                    script=script)
+        self.assertIn("needs HEAD to carry a release tag", out)
+        subprocess.run(g + ["tag", "v0.1.0"], check=True)
+        code, out, err = self.build("--dry-run", "--publish", "thimsy_v8_0_release", env=env,
+                                    script=script)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("would refuse", out)
+        line = self.version_line(out)
+        self.assertIn('System Information shows "Thimsy 0.1.0 test 48" and "Commit ', line)
+        self.assertNotIn("-dirty", line)
+        self.assertIn("thimsy-os-v0.1.0-source.tar.gz", out)
+        code, out, err = self.build("--dry-run", "--publish", "thimsy_v8_0_release",
+                                    env={"THIMSY_OS_VERSION": "9.9"}, script=script)
+        self.assertIn("THIMSY_OS_VERSION=9.9 differs from HEAD's tag v0.1.0", out)
+        # A build after the tag: the newest v tag it reaches.
+        subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "later"], check=True)
+        code, out, err = self.build("--dry-run", "thimsy_v8_0", script=script)
+        self.assertEqual(code, 0, err)
+        self.assertIn('shows "Thimsy 0.1.0" and "Commit ', self.version_line(out))
 
     def test_export_assets_is_called_as_the_tool_takes_it(self):
         """nano_tree.py export-assets OUT: build.sh's call must parse with the tool's own parser."""
