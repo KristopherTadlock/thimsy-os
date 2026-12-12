@@ -1,0 +1,3 @@
+# TODO(G10): the hashes are filled in at the first download (pin_hashes.py).
+# sha256  <hash>  SDL2_mixer-2.8.2.tar.gz
+# sha256  <hash>  LICENSE.txt

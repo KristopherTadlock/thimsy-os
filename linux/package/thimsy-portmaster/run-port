@@ -1,0 +1,15 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# A port's launch (mods/emulators/portmaster.json, W40-D10): prepares the
+# control folder its script sources (control.txt), then runs the script with
+# bash from its own folder.
+here="$(dirname "$(readlink -f "$0")")"
+. "$here/portmaster-prepare" || exit 1
+if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+	echo "usage: run-port <port script>" >&2
+	exit 2
+fi
+prepare || exit 1
+cd "$(dirname "$1")" || exit 1
+exec /bin/bash "$1"

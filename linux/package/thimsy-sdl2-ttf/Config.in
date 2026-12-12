@@ -1,0 +1,13 @@
+config BR2_PACKAGE_THIMSY_SDL2_TTF
+	bool "thimsy-sdl2-ttf"
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 (SDL-PATCH)
+	select BR2_PACKAGE_FREETYPE
+	help
+	  SDL2_ttf built against Thimsy's SDL2: TrueType text
+	  through FreeType, for PortMaster's GUI
+	  (docs/linux/DECISIONS.md CU-W40-D10-5). Zlib.
+
+	  https://github.com/libsdl-org/SDL_ttf
+
+comment "thimsy-sdl2-ttf needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2

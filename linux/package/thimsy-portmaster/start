@@ -1,0 +1,16 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# PortMaster's browser (mods/emulators/portmaster-gui.json, W40-D10): prepares
+# the control folder (portmaster-prepare), then runs PortMaster.sh there, with
+# harbourmaster's folders set to /roms/ports for its program, its ports and
+# their scripts, as ROCKNIX's layout has them. `start --prepare` only prepares.
+here="$(dirname "$(readlink -f "$0")")"
+. "$here/portmaster-prepare" || exit 1
+prepare || exit 1
+[ "$1" = "--prepare" ] && exit 0
+export HM_TOOLS_DIR="$PM_PORTS"
+export HM_PORTS_DIR="$PM_PORTS"
+export HM_SCRIPTS_DIR="$PM_PORTS"
+cd "$PM_CONTROL" || exit 1
+exec /bin/bash ./PortMaster.sh

@@ -1502,6 +1502,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoPlatform.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -3721,6 +3722,7 @@
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/ControlKeys.h",
+    "nano:platform/linux/Emulators.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",

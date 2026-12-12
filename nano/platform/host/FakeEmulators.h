@@ -37,6 +37,9 @@ struct FakeEmulatorsConfig {
     std::vector<nanoplat::CoreOptions> coreOptions;  // coreOptions(), as listed
     // padActionApps(), as listed; unset: nullopt, the firmware's answer (Nano lists the apps).
     std::optional<std::vector<nanoplat::PadActionApp>> padActionApps;
+    // applications(), as listed; unset: nullopt, the firmware's answer (Nano lists the apps; W40-D10).
+    std::optional<std::vector<nanoplat::ListedApp>> applications;
+    std::vector<nanoplat::PlatformSystem> platformSystems;   // platformSystems(), as listed
 };
 
 std::unique_ptr<nanoplat::Emulators> makeFakeEmulators(FakeEmulatorsConfig config);

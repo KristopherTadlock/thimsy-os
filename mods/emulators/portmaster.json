@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "portmaster",
-  "name": "Ports",
+  "name": "PortMaster",
   "kind": "port",
   "systems": ["ports"],
   "defaults": [{"system": "ports"}],
@@ -10,7 +10,7 @@
     "linux": [
       {
         "id": "port",
-        "argv": ["/bin/bash", "{file.path}"],
+        "argv": ["/usr/share/thimsy/portmaster/run-port", "{file.path}"],
         "cwd": "{file.dir}",
         "env": {"HOME": "/storage"},
         "hook": "preload",
@@ -24,8 +24,9 @@
     ]
   },
   "notes": [
-    "PortMaster's ports are launch scripts in Thimsy/PortMaster.img, mounted at /storage/ports (LIBRARY-FORMAT.md 4.20; OA-22 replaces Android Games with Ports).",
-    "A port is a bash script (docs/linux/research/portmaster.md). Installed is checked by argv[0] only, so until the PortMaster package exists this definition counts as installed wherever bash is in the image, with or without PortMaster; argv[0] becomes that package's launcher then (TODO.md, EMU-DEFS).",
+    "PortMaster's ports are launch scripts in /roms/ports (the image links it to /storage/ports; LIBRARY-FORMAT.md 4.20). OA-22 replaces Android Games with them: Nano shows them as the PortMaster playlist (W40-D10, CU-W40-D10-2).",
+    "run-port (package thimsy-portmaster) prepares PortMaster's control folder and runs the port's script with bash in the script's folder, HOME at /storage, as ROCKNIX's ports do (docs/linux/research/portmaster.md).",
+    "Installed is checked by argv[0], so the definition counts only in an image with the thimsy-portmaster package (CU-W40-D10-4).",
     "Safe mode (S-26b) sets this definition aside."
   ]
 }

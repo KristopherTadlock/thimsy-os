@@ -1169,6 +1169,24 @@ TEST(LauncherPlan, PortRunsInItsFolder) {
     EXPECT_EQ(plan.firstFrameTimeoutS, 60);
 }
 
+// W40-D10 (CU-W40-D10-1): PortMaster's own browser is an app with no game; Applications commits
+// emu:portmaster-gui, and the plan runs its start script with nothing after it.
+TEST(LauncherPlan, PortMasterOpensAsAnApp) {
+    const std::vector<emudefs::Definition> defs = {parseDef(R"({"schema": 1, "id": "portmaster-gui",
+  "name": "PortMaster", "kind": "app",
+  "launch": {"linux": [{"id": "gui", "argv": ["/usr/share/thimsy/portmaster/start"],
+    "env": {"HOME": "/storage"}, "sdl": true, "close": {"step": "sigterm", "grace_ms": 5000}}]}})")};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:portmaster-gui", ""), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/share/thimsy/portmaster/start"}));
+    EXPECT_EQ(plan.kind, "app");
+    EXPECT_EQ(plan.package, "emu:portmaster-gui");
+    EXPECT_TRUE(plan.rom.empty());
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
+}
+
 // The entry for the request's system, else the one with no systems of its own.
 TEST(LauncherPlan, TheEntryForTheSystem) {
     const std::vector<emudefs::Definition> defs = {parseDef(R"({"schema": 1, "id": "mgba-sa", "name": "mGBA",
