@@ -12,11 +12,19 @@
 //            or leaves read-only what it must not reach.
 //
 // Both end with no_new_privs, so a set-uid program cannot raise it again.
+//
+// Nano itself and its scraper (W40-D14c, nonroot_nano_plan.md 4.2) take dropToUser: their rlimits
+// first (while still root, which may raise a hard limit), then the groups, gid and uid, checked,
+// then no_new_privs. The launcher's stage and game take becomeUser alone (modules/Launch.cpp),
+// after their own RLIMIT_RTPRIO.
 #pragma once
 
 #include <sys/types.h>
 
 #include <string>
+#include <vector>
+
+#include "core/Accounts.h"
 
 namespace thimsy {
 namespace session {
@@ -24,6 +32,15 @@ namespace session {
 // In the child, before exec. false with *err ("<step>: <strerror>") when a step fails; the caller's
 // preExec then returns false and the child exits 126.
 bool dropPrivileges(bool asNano, uid_t uid, gid_t gid, std::string* err);
+
+// setrlimit for each limit that is not negative (soft and hard alike).
+bool applyLimits(const UserLimits& limits, std::string* err);
+// setgroups(groups), setresgid, setresuid, then checks that no id was left as root. Every capability
+// goes with uid 0 (no ambient set is raised).
+bool becomeUser(uid_t uid, gid_t gid, const std::vector<gid_t>& groups, std::string* err);
+// applyLimits (a limit that cannot be set is written to stderr, the child's log, and skipped),
+// becomeUser and no_new_privs.
+bool dropToUser(const UserCreds& creds, std::string* err);
 
 }  // namespace session
 }  // namespace thimsy

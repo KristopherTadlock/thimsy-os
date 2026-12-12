@@ -40,6 +40,7 @@
 #include "io/Evdev.h"
 #include "io/Mounter.h"
 #include "io/Netlink.h"
+#include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
@@ -62,9 +63,11 @@ constexpr const char* kStateDir = "/run/thimsy/session";
 constexpr const char* kFsckDir = "/run/thimsy/session/fsck";
 // The private staging point of ext2/3/4 mounts for Nano (OA-29, io/Idmap.h).
 constexpr const char* kStageDir = "/run/thimsy/session/stage";
-// Nano is still started as root. OA-27's switch (nonroot_nano_plan.md L3), which starts it as nano
-// (1000), turns this on, and with it the ext2/3/4 mounts for nano (PolicyConfig::nanoRunsAsNano).
-constexpr bool kNanoRunsAsNano = false;
+// OA-27's switch (nonroot_nano_plan.md L3, W40-D14c): Nano and its scraper start as nano (1000) with
+// the GPU, input and sound groups and kNanoLimits (core/Accounts.h), and the ext2/3/4 drives are
+// mounted for nano (PolicyConfig::nanoRunsAsNano). Under fake hardware (the E2E, as the test's own
+// user) nothing is dropped.
+constexpr bool kNanoRunsAsNano = true;
 constexpr const char* kLogDir = "/run/thimsy/log";
 constexpr const char* kVolumesJson = "/run/thimsy/volumes.json";
 constexpr const char* kMediaRwDir = "/run/thimsy/media_rw";
@@ -262,6 +265,8 @@ class Session : public Services {
     bool shutdownUnderway();
     void runPowerWatch(Ms now);
     pid_t spawnChild(SpawnSpec spec, Role role, int job = 0);
+    // Nano's user, groups and limits from the root's /etc/group, a missing group logged for `who`.
+    UserCreds nanoCredsLogged(const std::string& who);
 
     Options opts_;
     Sysfs sysfs_;
@@ -397,6 +402,13 @@ void Session::kmsg(const std::string& msg) {
     ssize_t n = write(fd, line.data(), line.size());
     (void)n;
     close(fd);
+}
+
+UserCreds Session::nanoCredsLogged(const std::string& who) {
+    std::vector<std::string> missing;
+    UserCreds c = nanoCreds(readAccounts(opts_.root), nanoGroupNames(), kNanoLimits, &missing);
+    for (const std::string& g : missing) log("no group " + g + " in /etc/group: " + who + " runs without it");
+    return c;
 }
 
 pid_t Session::spawnChild(SpawnSpec spec, Role role, int job) {
@@ -708,7 +720,7 @@ void Session::linkHeartbeatDir() {
         log(std::string("cannot make ") + kNanoShmDir + ": " + strerror(errno));
         return;
     }
-    // The overlay writes the heartbeat as Nano's user: root today, nano once OA-27's switch is on.
+    // The overlay writes the heartbeat as Nano's user, nano since OA-27's switch (W40-D14c).
     if (kNanoRunsAsNano && chown(dir.c_str(), launch::kNanoUid, launch::kNanoGid) != 0) {
         log(std::string("chown ") + kNanoShmDir + ": " + strerror(errno));
     }
@@ -999,7 +1011,13 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     writeFileAtomic(P(std::string(kStateDir) + "/jail.dirs"), dirText, {0644, false});
                     writeFileAtomic(P(std::string(kStateDir) + "/jail.plan"), text, {0644, false});
                 } else {
-                    s.preExec = [plan, dirs](std::string* err) { return applyJail(plan, dirs, err); };
+                    // The jail as root, then Nano's user (io/Privileges.h); either failing stops the
+                    // start (the child exits 126, and the supervisor's back-off applies).
+                    const bool asNano = kNanoRunsAsNano;
+                    const UserCreds creds = nanoCredsLogged("Nano");
+                    s.preExec = [plan, dirs, asNano, creds](std::string* err) {
+                        return applyJail(plan, dirs, err) && (!asNano || dropToUser(creds, err));
+                    };
                 }
                 pid_t pid = spawnChild(s, Role::Nano);
                 nanoJail_ = plan;
@@ -1038,6 +1056,12 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 s.nice = 10;
                 s.oomScoreAdj = 800;
                 s.ioprioIdle = true;
+                // The same user as Nano (nonroot_nano_plan.md 4.2), without Nano's real-time limits.
+                if (kNanoRunsAsNano && !opts_.fakeHw) {
+                    UserCreds creds = nanoCredsLogged("the scraper");
+                    creds.limits = UserLimits{};
+                    s.preExec = [creds](std::string* err) { return dropToUser(creds, err); };
+                }
                 pid_t pid = spawnChild(s, Role::Scrape);
                 if (pid > 0) log("scraper started (" + std::to_string(pid) + ")");
                 store_->set(kKeyScrapeSvc, pid > 0 ? "running" : "stopped");

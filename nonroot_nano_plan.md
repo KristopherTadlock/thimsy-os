@@ -513,6 +513,8 @@ Sizes are *(guesses)* in person-days. "Android code" says whether a step changes
 
 *Linux L2 is built (W40-D14b, DECISIONS.md CU-W40-D14-7 to -10): the session's `wifi:` and `bt:` verbs (with `wifi:apply`), Nano's actions asking instead of running the scripts, the bus policy for BlueZ and the config folders Nano writes. `perf:` was already the session's. The scraper started as `nano` and the `card0` retry move to L3 (W40-D14c), with the switch they belong to.*
 
+*Linux L3 is built (W40-D14c, DECISIONS.md CU-W40-D14-11 to -13): the switch, with rlimits and `no_new_privs`, for Nano, the scraper, the launch, the shader compiler and Syncthing; `props/ro` bound onto itself; the EPERM audit done by reading the code (the headless E2E has no non-root mode yet). Nano's `card0` poll already retries any failed open, so it needed no change. Wakelocks stay without `CAP_BLOCK_SUSPEND` on Linux: there is no autosleep. Unchecked on a unit.*
+
 Totals:
 - **Linux, L0 to L3:** about 10 to 16 days.
 - **Android, A0 to A5:** about 31 to 51 days. A3 overlaps work OA-4 schedules anyway; A3 is about half of it.

@@ -17,10 +17,9 @@
 //   - Home /storage/.config/thimsy/syncthing (config.xml, the keys, the database). A fresh config
 //     serves the web GUI on 127.0.0.1:8384 only; Nano's Web Interface switch moves it to
 //     0.0.0.0:8384 with a sign-in, then asks for a restart.
-//   - The daemon runs as Nano's user: while Nano is still root (kRunAsNano false until OA-27's switch,
-//     as Session.cpp's kNanoRunsAsNano), as uid 0 with every capability dropped (bounding set
-//     included), no_new_privs and SECBIT_NOROOT; once Nano is nano, as nano (1000:1000), its home
-//     given to nano first. In both cases its mount namespace shows /storage/.config with only its
+//   - The daemon runs as Nano's user, nano (1000:1000), its home given to nano first (kRunAsNano,
+//     on since OA-27's switch, W40-D14c). With kRunAsNano off it would be uid 0 with every
+//     capability dropped (bounding set included), no_new_privs and SECBIT_NOROOT. In both cases its mount namespace shows /storage/.config with only its
 //     home in it, /run/thimsy with only the pack in it, /storage/thimsy read-only, /dev with only
 //     null, zero, full, random and urandom, /sys read-only without what is mounted under it
 //     (configfs, the cgroup tree), and /proc/sys, /proc/sysrq-trigger, /proc/irq and /proc/bus
@@ -81,12 +80,11 @@ constexpr const char kBinaryInPack[] = "/usr/bin/syncthing";
 constexpr const char kPidFile[] = "/run/thimsy/syncthing/syncthing.pid";
 constexpr const char kLogFile[] = "/run/thimsy/log/syncthing.log";
 
-// Nano's user (OA-27). The daemon runs as it once Nano does: until OA-27's switch (Session.cpp's
-// kNanoRunsAsNano) Nano is root and so are the drives' files, so the daemon is uid 0 without any
-// capability instead (Syncthing.h's header comment).
+// Nano's user (OA-27). The daemon runs as it, as Nano does since OA-27's switch (W40-D14c,
+// Session.cpp's kNanoRunsAsNano); before it, uid 0 without any capability (the header comment).
 using session::kNanoGid;   // core/Accounts.h
 using session::kNanoUid;
-constexpr bool kRunAsNano = false;
+constexpr bool kRunAsNano = true;
 
 // The daemon's scheduling: below Nano and a game.
 constexpr int kNice = 10;

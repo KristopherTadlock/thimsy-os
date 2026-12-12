@@ -2,10 +2,10 @@
 # makeusers format: username uid group gid password home shell groups comment).
 # SPDX-License-Identifier: MIT
 #
-# nano (uid and gid 1000): the user Nano and its games run as once OA-27's
-# switch is on (nonroot_nano_plan.md 4.2, phase L3; thimsy-session's
-# kNanoRunsAsNano and the launcher's kRunAsNano). Until then Nano runs as root
-# and is fenced off the eMMC by thimsy-session's mount namespace. Its
+# nano (uid and gid 1000): the user Nano, its scraper and its games run as
+# (OA-27's switch, nonroot_nano_plan.md 4.2, phase L3, W40-D14c; thimsy-session's
+# kNanoRunsAsNano and the launcher's kRunAsNano), still inside thimsy-session's
+# mount namespace that fences them off the eMMC. Its
 # supplementary groups are the ones its device nodes are in (thimsy-session's
 # node policy, /etc/mdev.d/*.conf): video (DRM and V4L2), render, input and
 # audio. uinput is a group with no member: the launcher adds it to a port's
