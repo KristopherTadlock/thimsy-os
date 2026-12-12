@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "Thimsy %s è installato.",
  "The system update is installed.": "L'aggiornamento di sistema è installato.",
  "The update to Thimsy %s could not start. The system was not changed.": "Impossibile avviare l'aggiornamento a Thimsy %s. Il sistema non è stato modificato.",
- "The update could not start. The system was not changed.": "Impossibile avviare l'aggiornamento. Il sistema non è stato modificato."
+ "The update could not start. The system was not changed.": "Impossibile avviare l'aggiornamento. Il sistema non è stato modificato.",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Dove DraStic conserva i salvataggi e gli stati salvati DS. Predefinito è la cartella di DraStic sulla scheda di sistema; scegli una cartella qualsiasi sulla scheda, su supporti rimovibili o su una condivisione di rete e i giochi DS leggeranno e scriveranno lì. I file esistenti non vengono spostati. Vale dal prossimo avvio di un gioco. Scegli Usa cartella predefinita per ripristinare.",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Dove puoi aggiungere i tuoi database di cheat DS (file usrcheat.dat) per DraStic. Predefinito è la cartella cheat dentro la cartella dati DraStic. Vale dal prossimo avvio di un gioco. Scegli Usa cartella predefinita per ripristinare."
 }

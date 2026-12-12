@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "ติดตั้ง Thimsy %s แล้ว",
  "The system update is installed.": "ติดตั้งการอัปเดตระบบแล้ว",
  "The update to Thimsy %s could not start. The system was not changed.": "การอัปเดตเป็น Thimsy %s เริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
- "The update could not start. The system was not changed.": "การอัปเดตเริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง"
+ "The update could not start. The system was not changed.": "การอัปเดตเริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "ที่ที่ DraStic เก็บเซฟและเซฟสเตต DS ของคุณ ค่าเริ่มต้นคือโฟลเดอร์ของ DraStic เองบนการ์ดระบบ เลือกโฟลเดอร์ใดก็ได้บนการ์ด สื่อที่ถอดได้ หรือแชร์เครือข่าย แล้วเกม DS จะอ่านและเขียนที่นั่น ไฟล์ที่มีอยู่จะไม่ถูกย้าย มีผลตั้งแต่การเปิดเกมครั้งหน้า เลือกใช้โฟลเดอร์เริ่มต้นเพื่อรีเซ็ต",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "ที่ที่คุณเพิ่มฐานข้อมูลสูตรโกง DS ของคุณเองสำหรับ DraStic ได้ (ไฟล์ usrcheat.dat) ค่าเริ่มต้นคือโฟลเดอร์สูตรโกงภายในโฟลเดอร์ข้อมูล DraStic มีผลตั้งแต่การเปิดเกมครั้งหน้า เลือกใช้โฟลเดอร์เริ่มต้นเพื่อรีเซ็ต"
 }

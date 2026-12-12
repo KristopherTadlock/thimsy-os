@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "Thimsy %s 已安裝。",
  "The system update is installed.": "系統更新已安裝。",
  "The update to Thimsy %s could not start. The system was not changed.": "無法開始更新至 Thimsy %s。系統未被變更。",
- "The update could not start. The system was not changed.": "無法開始更新。系統未被變更。"
+ "The update could not start. The system was not changed.": "無法開始更新。系統未被變更。",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic 存放 DS 存檔和即時存檔的位置。預設為系統卡上 DraStic 自己的資料夾；可選擇卡上、卸除式媒體或網路共用上的任意資料夾，DS 遊戲會在該處讀寫。既有檔案不會被移動。下次啟動遊戲時生效。選擇「使用預設資料夾」可重設。",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此為 DraStic 新增自己的 DS 秘技資料庫（usrcheat.dat 檔案）。預設為 DraStic 資料目錄內的 cheats 資料夾。下次啟動遊戲時生效。選擇「使用預設資料夾」可重設。"
 }
