@@ -52,5 +52,31 @@ std::vector<std::string> sockets(const std::string& dir);
 // "OK" as wpa_supplicant answers it (with or without the newline).
 bool isOk(const std::string& reply);
 
+// wpa_supplicant's printf-escaped text (\\, \", \n, \r, \t, \e, \xNN, octal), as LIST_NETWORKS,
+// SCAN_RESULTS and STATUS write an SSID, decoded to its bytes.
+std::string decodeText(const std::string& s);
+
+// The bytes as lower-case hex: an SSID in SET_NETWORK's unquoted form, and the name of its
+// settings file.
+std::string hexOf(const std::string& s);
+
+// A LIST_NETWORKS reply's networks (the header line skipped), each SSID decoded.
+struct Saved {
+    int id;
+    std::string ssid;
+    std::string flags;
+};
+std::vector<Saved> parseNetworks(const std::string& reply);
+
+// NET-WIFI's settings for `ssid` (the Internet Connection wizard's static address, DNS, proxy and
+// MTU): `dir`/<hex SSID>.conf (actions/Network.h, Options::netConfDir). Removes it; true when a
+// file was removed. Android drops a network's IP settings with the network (W40-D15b).
+bool removeNetworkSettings(const std::string& dir, const std::string& ssid);
+
+// The SSID whose settings go when network `id` is removed, from LIST_NETWORKS before the removal:
+// "" when `id` was not listed, or when another saved network keeps the same SSID (its settings are
+// by name, so they stay for it).
+std::string forgottenSsid(const std::vector<Saved>& before, int id);
+
 }  // namespace wpa
 }  // namespace nanolinux
