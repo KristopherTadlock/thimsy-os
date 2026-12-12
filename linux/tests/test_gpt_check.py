@@ -533,6 +533,79 @@ class GptCheckTest(unittest.TestCase):
         write_image(self.img, parts, CARD, fs=fs)
         self.assertEqual(self.check(mode="card").errors, [])
 
+    # -- an updated card (linux/docs/update.md): either half, entries 7 to 9
+
+    def updated(self, active=("boot", "root"), nexts=(), slot_of=None):
+        """A booted card whose regions in active boot from their pair's second
+        half, with the trial's entries nexts: (name, type, first_lba, sectors)."""
+        parts, fs = booted()
+        parts = [(n, t, f + MIB_S if n in active else f, s) for n, t, f, s in parts]
+        slots = list(range(len(parts)))
+        for e in nexts:
+            parts.append(e)
+            slots.append((slot_of or {}).get(e[0], gpt_check.NEXT_NAMES[e[0]][0]) - 1)
+        write_image(self.img, parts, CARD, fs=fs, slots=slots)
+
+    def test_updated_card_on_the_second_halves(self):
+        self.updated()
+        rep = self.check(mode="card")
+        self.assertEqual(rep.errors, [])
+        self.assertEqual(rep.warnings, [])
+
+    def test_written_image_names_the_first_halves(self):
+        parts = list(GOOD)
+        parts[1] = ("boot", RESERVED, GOOD[1][2] + MIB_S, MIB_S)
+        write_image(self.img, parts)
+        self.assertFails(self.check(), "boot starts at LBA %d" % (GOOD[1][2] + MIB_S),
+                         "equal spare it must start at LBA %d" % GOOD[1][2])
+
+    def test_card_region_in_neither_half(self):
+        parts, fs = booted()
+        parts[2] = ("root", ROOT, GOOD[2][2] + 2 * MIB_S, MIB_S)   # on top of data's start
+        parts[3] = ("data", HOME, GOOD[3][2] + MIB_S, MIB_S)
+        write_image(self.img, parts, CARD, fs=fs)
+        self.assertFails(self.check(mode="card"), "root starts at LBA", "second half")
+
+    def test_uboot_on_its_second_half_warns(self):
+        self.updated(active=("uboot",))
+        rep = self.check(mode="card")
+        self.assertEqual(rep.errors, [])
+        self.assertTrue(any("check U1" in w for w in rep.warnings), rep.warnings)
+
+    def test_card_with_a_waiting_trial(self):
+        """Booting from the first halves, the trial written into the second ones."""
+        self.updated(active=(), nexts=[
+            ("uboot_next", RESERVED, GOOD[0][2] + MIB_S, MIB_S),
+            ("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S),
+            ("root_next", ROOT, GOOD[2][2] + MIB_S, MIB_S)])
+        rep = self.check(mode="card")
+        self.assertEqual(rep.errors, [])
+        names = [(e["index"], e["name"]) for e in rep.info["entries"]]
+        self.assertEqual(names[6:], [(7, "uboot_next"), (8, "boot_next"), (9, "root_next")])
+
+    def test_trial_after_an_earlier_update(self):
+        """Booting from the second halves: the trial is in the first ones; U-Boot unchanged."""
+        self.updated(nexts=[("boot_next", RESERVED, GOOD[1][2], MIB_S),
+                            ("root_next", ROOT, GOOD[2][2], MIB_S)])
+        self.assertEqual(self.check(mode="card").errors, [])
+
+    def test_trial_entry_on_the_active_half(self):
+        self.updated(nexts=[("root_next", ROOT, GOOD[2][2] + MIB_S, MIB_S)])
+        self.assertFails(self.check(mode="card"), "entry 9 ('root_next')",
+                         "root's spare half, LBA %d-%d" % (GOOD[2][2], GOOD[2][2] + MIB_S - 1),
+                         "overlaps entry 3 ('root')")
+
+    def test_trial_entry_typed_or_placed_wrong(self):
+        self.updated(active=(), nexts=[("boot_next", ROOT, GOOD[1][2] + MIB_S, MIB_S)],
+                     slot_of={"boot_next": 10})
+        self.assertFails(self.check(mode="card"), "table slot 10", "at entry 8",
+                         "takes boot's type")
+
+    def test_written_image_has_no_trial(self):
+        parts = GOOD + [("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S)]
+        write_image(self.img, parts, slots=[0, 1, 2, 3, 4, 7])
+        self.assertFails(self.check(), "the table has 6 entries")
+
     # -- an independent writer: util-linux sfdisk, where present (WSL)
 
     def sfdisk_image(self, extra=""):

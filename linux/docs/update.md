@@ -194,5 +194,7 @@ The plan's alternatives for the counter, GPT attribute bits or U-Boot's environm
   `make -C linux/src/thimsy-update check`.
 - `linux/src/thimsy-session/tests/update_test.cpp` and the E2E's `SystemUpdate` case: the module.
 - `nano/platform/linux/tests/updater_test.cpp`: Nano's Linux half.
+- `linux/tests/test_gpt_check.py`: `gpt_check.py --mode card` on an updated card (either half of
+  each pair, a waiting trial's entries 7 to 9; DECISIONS.md CU-W40-D15-5).
 - `linux/tests/test_post_image.py`: the update file in the card build; its `BootCmdTest` keeps
   `boot.cmd` one joinable bootcmd.
