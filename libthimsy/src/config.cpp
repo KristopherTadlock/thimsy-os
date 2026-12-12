@@ -130,6 +130,8 @@ bool isValidKey(std::string_view key) {
     return true;
 }
 
+mode_t runKeyMode(std::string_view key) { return isSecretKey(key) ? 0640 : 0660; }
+
 bool isSecretKey(std::string_view key) {
     std::string lower(key);
     for (char& c : lower) {
@@ -354,6 +356,7 @@ struct ConfigStore::Impl {
         AtomicWriteOptions opts;
         opts.mode = 0600;
         opts.durable = true;
+        opts.keepOwner = true;   // nano's on a device (S00base nano_owner), whoever writes it
         const bool ok = writeFileAtomic(roots.persistFile, formatPersist(m), opts);
         if (ok) {
             std::unique_lock<std::shared_mutex> lock(mu);
@@ -509,7 +512,7 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
             if (::unlink(path.c_str()) != 0 && errno != ENOENT) return SetResult::IoError;
         } else {
             AtomicWriteOptions opts;
-            opts.mode = isSecretKey(key) ? 0600 : 0644;
+            opts.mode = runKeyMode(key);
             opts.durable = false;  // tmpfs on a device
             if (!writeFileAtomic(path, value, opts)) return SetResult::IoError;
         }

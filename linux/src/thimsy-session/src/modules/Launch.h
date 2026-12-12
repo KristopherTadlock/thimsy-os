@@ -49,6 +49,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/Accounts.h"
 #include "core/Module.h"
 #include "thimsy/json.h"
 
@@ -69,7 +70,6 @@ constexpr const char* kStageMarker = "/usr/share/thimsy/features/stage";
 // A user definition with a shipped id replaces it (user_emulators_plan.md 4), so it is read first.
 constexpr const char* kUserDefinitions = "/storage/.config/thimsy/emulators";
 constexpr const char* kShippedDefinitions = "/usr/share/thimsy/emulators";
-constexpr const char* kGroupFile = "/etc/group";
 constexpr const char* kCgroupMount = "/sys/fs/cgroup";
 constexpr const char* kOverlaySock = "/run/thimsy/overlay.sock";
 // thimsy-rescue's socket, which the plane hook connects to beside overlay.sock (overlay.md 8.1, D13c).
@@ -97,8 +97,8 @@ constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
 // mounted root-owned, so a nano game could not write its saves). Turned on together with
 // kNanoRunsAsNano; the groups below then apply, and the launch's game cgroup is delegated to nano.
 constexpr bool kRunAsNano = false;
-constexpr uid_t kNanoUid = 1000;
-constexpr gid_t kNanoGid = 1000;
+using session::kNanoGid;   // core/Accounts.h
+using session::kNanoUid;
 constexpr int kStageRtprio = 2;   // the overlay's SCHED_FIFO 2 (overlay.md 4.1, decision 12)
 constexpr int kGameRtprio = 0;
 
@@ -161,8 +161,8 @@ GameInfo gameInfoOf(const Spec& spec);
 // The supplementary groups a launched process gets when it runs as nano (OA-27, OA-45): video,
 // render, input and audio; plus uinput for a port's game. The stage never gets uinput.
 std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame);
-// /etc/group: name -> gid.
-std::map<std::string, gid_t> parseGroupFile(std::string_view text);
+// /etc/group: name -> gid (core/Accounts.h).
+using session::parseGroupFile;
 
 // overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm and SDL_JOYSTICK_HIDAPI=0 for a kms
 // game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode

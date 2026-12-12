@@ -1202,6 +1202,9 @@ linux/src/thimsy-session/
   src/core/Requests.*           sys.thimsy.session.request: sleep, poweroff, reboot, quit-game, eject:<id>,
                                 scrape (starts thimsy-nano-scrape, as gammaos-nano.rc's scrape_run trigger)
   src/core/NanoJail.*           Nano's mount namespace: /dev/null over the eMMC's block nodes (B.5)
+  src/core/Accounts.*           Nano's uid and gid (1000) and the passwd and group readers (W40-D14a)
+  src/core/NodePolicy.*         /etc/mdev.d rules applied to /dev at start and per added device:
+                                the GPU, input, sound and uinput groups (OA-27, W40-D14a)
   src/io/                       Netlink, Evdev (KEY_POWER from rk805-pwrkey, volume, SW_LID), Sysfs,
                                 Blkid (reads superblocks itself: exFAT, FAT, ext4 serials and labels),
                                 Mounter (mount(2), fsck through exec), Proc

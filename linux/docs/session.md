@@ -184,7 +184,9 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
 2. Starts its modules (Modules, below), in name order, and logs them (`modules: none` when the
    build has none). They start before Nano, so their contributions to Nano's environment reach the
    first Nano.
-3. Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
+3. Gives `/run/thimsy` (root:nano 1775) and the store's run dir (root:nano 2770) their group, as
+   `S00base` did at boot, and applies the device-node policy (Device nodes, below).
+   Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
    (`thimsy-session: nano started` in the kernel log). Nano's output goes to
@@ -192,8 +194,9 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    step 2, and Nano starts when the charge screen ends (Charge screen, below).
 4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
-5. Listens for uevents (only `block`, `input` and the subsystems its modules declared; the rest are
-   dropped as they are read) and opens the input nodes; writes the first `volumes.json`.
+5. Listens for uevents (only `block`, `input`, the node policy's subsystems and the subsystems its
+   modules declared; the rest are dropped as they are read), applies the node policy once more (a
+   node added since step 3) and opens the input nodes; writes the first `volumes.json`.
 6. If an earlier session of this boot already ran the deferred services
    (`/run/thimsy/session/deferred-started`), it scans the block devices itself and adopts drives that
    are still mounted (`/proc/self/mountinfo`) instead of mounting them again.
@@ -231,6 +234,37 @@ later appear in it, once the session has made `/` shared. If that fails (kmsg sa
 no eMMC to mask starts Nano in the session's own namespace with `/sys/class/typec` visible, rather
 than leave Nano blind to SD cards and USB drives inserted later. The `nano started` kmsg line counts
 the directories actually hidden (those that exist).
+
+### Device nodes (OA-27, nonroot_nano_plan.md 4.2, L1)
+
+The image runs no udev and no mdev daemon: devtmpfs makes each node `root:root 0600`. The session
+reads busybox `mdev.conf` lines (`<regex> <user>:<group> <octal mode>`) from every
+`/etc/mdev.d/*.conf`, in name order (`src/core/NodePolicy.h`), and sets the owner and mode of each
+matching node before Nano starts and on each `add` uevent of `drm`, `input`, `sound`, `video4linux`,
+`media` and `misc`. A regex with a `/` matches the path under `/dev` (`dri/card0`), one without the
+node's own name; the whole name must match; the first matching line wins. Only those three fields are
+read: a line in another of mdev's forms is skipped and logged, as is an unknown user or group. Only
+character devices are touched and links are not followed, so block devices stay root-only (the
+eMMC's guard by permission, beside the namespace). The walk covers `/dev` and one level below it,
+never a mount inside it (`pts`, `shm`).
+
+| File | Nodes | Group |
+|---|---|---|
+| `nano.conf` | `dri/card*` | `video` |
+| | `dri/renderD*` | `render` |
+| | `input/event*` (padd's pad among them) | `input` |
+| | `snd/*` | `audio` |
+| | `uinput` | `uinput` (a port's game only, OA-45) |
+| `video.conf` | `video*`, `media*` (the V4L2 decoders) | `video` |
+
+All are `root:<group> 0660`. The backlight's `brightness` is `root:nano 0664`. Groups come from
+`/etc/group` (users.table: `nano` 1000 in `video`, `render`, `input` and `audio`; `uinput` with no
+member). Until Nano runs as `nano` (L3) it is root, and the groups change nothing for it.
+
+**The game pid.** Before the session signals `sys.thimsy.game.pid` (Quit Game, sleep's stop), it
+checks that the process's real uid is the games' user (root until the switch, then `nano`) and that
+it is not the session, padd or Nano (`gamePidAllowed`, `src/core/Requests.h`): the key's writer will
+not be root.
 
 ### Sound card
 
@@ -475,8 +509,9 @@ definition needs the stage and is refused. A Nano whose launcher still forks the
 game as before.
 
 **Users.** The stage and the game run as the user Nano runs as. Today that is root: OA-27's switch
-(`kNanoRunsAsNano` in `Session.cpp`, `kRunAsNano` in `modules/Launch.h`) is off, as there is no
-`nano` user in the image and FAT drives are mounted root-owned. With the switch on, both run as
+(`kNanoRunsAsNano` in `Session.cpp`, `kRunAsNano` in `modules/Launch.h`) is off until L3; the
+`nano` user, its groups, the node policy and FAT's `uid=` options are in the image since L1
+(W40-D14a). With the switch on, both run as
 `nano` (1000) in the groups `video`, `render`, `input` and `audio` from `/etc/group`; a port's game
 also in `uinput` (OA-45), the stage never; and `launch-<n>/game` with its `cgroup.procs`,
 `cgroup.threads`, `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is
@@ -604,9 +639,12 @@ A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 
 | Filesystem | Check | Mount options |
 |---|---|---|
-| vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush` |
-| exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec` |
+| vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1000,fmask=0022,dmask=0022` |
+| exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1000,fmask=0022,dmask=0022` |
 | ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec` |
+
+FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27): files 0644, folders 0755.
+Nothing on the card changes, so Android sees the same card.
 
 Every drive mount carries `nosuid` and `nodev`: the options above say so, and on a device the
 session's own mount calls add both whatever the options say (`kDriveMountFlags` in
@@ -1310,6 +1348,8 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/sys/fs/cgroup/thimsy/launch-<n>/{stage,game}` | the running launch's cgroups (cgroup v2, mounted by the session when init has not) |
 | `/usr/share/thimsy/features/stage`, `/usr/bin/thimsy-stage` | read: whether launches go through the stage |
 | `/usr/share/thimsy/emulators/`, `/storage/.config/thimsy/emulators/` | read: a launch's definition, `<id>.json` |
+| `/etc/mdev.d/*.conf`, `/etc/passwd`, `/etc/group` | read: the device-node policy and its users and groups (Device nodes) |
+| `/run/thimsy`, `/run/thimsy/props` | given group `nano` at start: root:nano 1775 and 2770 (At start; `S00base` sets them at boot) |
 
 ## Testing
 

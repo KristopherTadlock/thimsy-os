@@ -69,6 +69,15 @@ nano-144's boot values (`mtp_plan.md` 4.8, wbuf-6; DECISIONS.md CU-W40-D8-5).
 The Nano that holds the USB-C lock scales it while something is written. A
 kernel without the files is a warning.
 
+S00base also gives `/run/thimsy` to group `nano` for the non-root Nano (OA-27;
+`nonroot_nano_plan.md` 4.2, L1; W40-D14a): `/run/thimsy` root:nano 1775 (Nano's
+user binds the stage's and the overlay's sockets there; the sticky bit keeps it
+from removing or renaming root's files), the store's run dir
+`/run/thimsy/props` root:nano 2770 (new keys take the group; `ro/` stays root
+0755) and the updater's `/run/thimsy/update` nano's, 0700. It sets
+`fs.protected_regular` and `fs.protected_fifos` to 2, so root's `O_CREAT` in a
+group-writable sticky folder never opens a file or FIFO nano made there first.
+
 `rcS` writes `thimsy: rcS done` to `/dev/kmsg` when it ends (the QEMU test's
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
@@ -253,6 +262,22 @@ drive is another partition and is kept (OQ-RESET, OA-83;
 ```
 
 A later release that needs more bumps the stamp to `.tree-v2`.
+
+### Nano's trees (OA-27)
+
+After the tree, `S00base` gives Nano's trees to `nano` (uid and gid 1000,
+`users.table`) once per version (`OWNER_VERSION`, recorded last in
+`/storage/.config/thimsy/.owner`, so a power cut repeats it): `data/`,
+`/storage/.config/retroarch`, the store's `persist.props` and `persist.lock`
+(made empty first if missing, so they are nano's from the first boot),
+`/storage/emulated/0` and `/storage/thimsy`, with `chown -Rh`; a path that is
+a link is skipped and logged. `ssh/` and `home/root` stay root's. At every
+boot `/storage/.config/thimsy` itself is root:nano 1770: the persist file is
+replaced by a rename in it, and the sticky bit keeps nano from renaming
+root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
+(`keepOwner`), so root's writes (S01props, the session) leave it nano's. Until
+Nano runs as `nano` (L3) it is root and writes files as root in these trees;
+L3 raises `OWNER_VERSION` to 2 to give them to `nano` again.
 
 ### Root's home
 

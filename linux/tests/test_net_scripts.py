@@ -120,6 +120,27 @@ class TestD30Net(NetCase):
         # the interface's own MTU, for wpa-action to go back to
         self.assertEqual(self.w.read("run/thimsy/net/mtu.wlan0").strip(), "1500")
 
+    # OA-27: the control socket's group is nano, for Nano's user; an older file's GROUP=0 line is
+    # rewritten and nothing else changes.
+    def test_new_conf_gives_the_socket_to_group_nano(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        self.w.run(D30, "start")
+        conf = "storage/.config/thimsy/wpa_supplicant.conf"
+        self.assertEqual(self.w.read(conf),
+                         "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\nupdate_config=1\n")
+        self.assertEqual((self.w.root / conf).stat().st_mode & 0o777, 0o600)
+
+    def test_old_conf_group_0_becomes_nano(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        conf = "storage/.config/thimsy/wpa_supplicant.conf"
+        self.w.write(conf, "ctrl_interface=DIR=/run/wpa_supplicant GROUP=0\nupdate_config=1\n"
+                           "network={\n\tssid=\"home\"\n}\n")
+        (self.w.root / conf).chmod(0o600)
+        self.w.run(D30, "start")
+        self.assertEqual(self.w.read(conf), "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\n"
+                                            "update_config=1\nnetwork={\n\tssid=\"home\"\n}\n")
+        self.assertEqual((self.w.root / conf).stat().st_mode & 0o777, 0o600)
+
     def test_without_wpa_cli_plain_dhcp(self) -> None:
         self.props(**{"persist.thimsy.wifi.enabled": "1"})
         self.w.run(D30, "start", env={"THIMSY_FAKE_FAIL": "wpa_cli"})

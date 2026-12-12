@@ -191,23 +191,6 @@ std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame) {
     return g;
 }
 
-std::map<std::string, gid_t> parseGroupFile(std::string_view text) {
-    std::map<std::string, gid_t> out;
-    std::istringstream in{std::string(text)};
-    std::string line;
-    while (std::getline(in, line)) {
-        if (line.empty() || line[0] == '#') continue;
-        const size_t a = line.find(':');
-        const size_t b = a == std::string::npos ? a : line.find(':', a + 1);
-        const size_t c = b == std::string::npos ? b : line.find(':', b + 1);
-        if (c == std::string::npos || a == 0) continue;
-        const std::string gid = line.substr(b + 1, c - b - 1);
-        if (gid.empty() || gid.size() > 9 || gid.find_first_not_of("0123456789") != std::string::npos) continue;
-        out.emplace(line.substr(0, a), static_cast<gid_t>(std::stoul(gid)));
-    }
-    return out;
-}
-
 void overlayEnvironment(const GameInfo& game, bool withStage, const std::function<bool(const std::string&)>& exists,
                         Env* env) {
     if (game.display == "wayland") return;   // O7's Stage sets its own

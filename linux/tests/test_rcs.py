@@ -576,6 +576,10 @@ class TestS00Base(WorldCase):
         return [c["args"] for c in self.w.calls()
                 if c["tool"] == "mount" and c["args"][:2] == ["-t", "ext4"]]
 
+    def home_chowns(self) -> List[List[str]]:
+        """bind_home's chowns (0:0); run_dirs and nano_owner give group or owner 1000."""
+        return [c["args"] for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "0:0"]
+
     def bootdisk(self) -> Dict[str, str]:
         out = {}
         for line in self.w.read("run/thimsy/bootdisk").splitlines():
@@ -679,7 +683,7 @@ class TestS00Base(WorldCase):
         self.assertEqual(binds[0][-2], "/storage/.config/thimsy/home/root")
         seq = [c["args"][-1] for c in self.w.calls() if c["tool"] == "mount"]
         self.assertLess(seq.index("/storage"), seq.index("/root"))
-        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        chown = self.home_chowns()
         self.assertEqual(chown, [["0:0", "/storage/.config/thimsy/home/root",
                                   "/storage/.config/thimsy/home/root/.ssh"]])
 
@@ -701,8 +705,68 @@ class TestS00Base(WorldCase):
         self.assertEqual(home.stat().st_mode & 0o777, 0o700)
         self.assertEqual((home / ".ssh").stat().st_mode & 0o777, 0o700)
         self.assertEqual(keys.stat().st_mode & 0o777, 0o600)
-        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        chown = self.home_chowns()
         self.assertEqual(chown[0][-1], "/storage/.config/thimsy/home/root/.ssh/authorized_keys")
+
+    # OA-27 (nonroot_nano_plan.md 4.2): /run/thimsy and the store's run dir for group nano, and the
+    # protected_* switches against files nano plants in them.
+    def test_run_dirs_for_group_nano(self) -> None:
+        self.w.mounted_root("179:19")
+        for f in ("protected_regular", "protected_fifos"):
+            self.w.write("proc/sys/fs/" + f, "0\n")
+        self.w.run(INITD + "/S00base", "start")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertIn(["0:1000", "/run/thimsy", "/run/thimsy/props"], chown)
+        self.assertEqual((self.w.root / "run/thimsy").stat().st_mode & 0o7777, 0o1775)
+        self.assertEqual((self.w.root / "run/thimsy/props").stat().st_mode & 0o7777, 0o2770)
+        self.assertEqual((self.w.root / "run/thimsy/props/ro").stat().st_mode & 0o7777, 0o755)
+        self.assertIn(["1000:1000", "/run/thimsy/update"], chown)
+        self.assertEqual((self.w.root / "run/thimsy/update").stat().st_mode & 0o7777, 0o700)
+        for f in ("protected_regular", "protected_fifos"):
+            self.assertEqual(self.w.read("proc/sys/fs/" + f), "2")
+
+    # OA-27: Nano's trees on /storage become nano's once per version; ssh/ and home/ stay root's,
+    # and the config folder is root:nano 1770 at every boot.
+    def test_nano_owner_once_per_version(self) -> None:
+        self.build_type("dev")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertIn(["0:1000", cfg], chown)
+        self.assertIn(["-Rh", "1000:1000", cfg + "/data", "/storage/.config/retroarch",
+                       cfg + "/persist.props", cfg + "/persist.lock", "/storage/emulated/0",
+                       "/storage/thimsy"], chown)
+        for c in chown:
+            if c[0] == "0:0":
+                continue   # bind_home's
+            for a in c[1:]:
+                self.assertFalse(a.startswith(cfg + "/ssh") or a.startswith(cfg + "/home"), c)
+        self.assertEqual((self.w.root / cfg.lstrip("/")).stat().st_mode & 0o7777, 0o1770)
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "1\n")
+        for f in ("persist.props", "persist.lock"):
+            self.assertEqual((self.w.root / cfg.lstrip("/") / f).stat().st_mode & 0o777, 0o600, f)
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertIn(["0:1000", cfg], chown)
+        self.assertFalse([c for c in chown if c[0] == "-Rh"], chown)
+
+    def test_nano_owner_skips_a_link(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        em = self.w.root / "storage/emulated/0"
+        os.rmdir(str(em))
+        os.symlink("/root", str(em))
+        (self.w.root / "storage/.config/thimsy/.owner").unlink()
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        rh = [c["args"] for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"]
+        self.assertEqual(len(rh), 1)
+        self.assertNotIn("/storage/emulated/0", rh[0])
+        self.assertIn("/storage/emulated/0 is a link: not given to nano", self.w.read("dev/kmsg"))
 
     def test_release_without_ssh_keeps_the_empty_root(self) -> None:
         for props in (None, "release"):
@@ -718,7 +782,7 @@ class TestS00Base(WorldCase):
                 self.w.mounted_root("179:19")
                 self.w.run(INITD + "/S00base", "start")
                 self.assertEqual(self.binds(), [])
-                self.assertEqual([c for c in self.w.calls() if c["tool"] == "chown"], [])
+                self.assertEqual(self.home_chowns(), [])
                 self.assertIn("SSH off: /root stays", self.w.boot_log())
 
     def test_release_with_ssh_turned_on_binds(self) -> None:
@@ -741,7 +805,7 @@ class TestS00Base(WorldCase):
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual(self.binds(), [])
-        self.assertEqual([c for c in self.w.calls() if c["tool"] == "chown"], [])
+        self.assertEqual(self.home_chowns(), [])
         self.assertIn("is a link: root's home is not bound", self.w.read("dev/kmsg"))
 
     def test_partuuid_when_root_is_not_seen(self) -> None:
