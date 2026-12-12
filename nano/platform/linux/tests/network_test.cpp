@@ -163,11 +163,11 @@ class NetworkTest : public compat_test::StoreTest {
         o.wpaReplyMs = 1000;
         o.sleep = [this](int ms) { slept += ms; };
         o.nowMs = [this] { return now; };
-        // Bluetooth is on: the device has it, the switch is on, D35bluetooth's bus runs.
+        // Bluetooth is on: the device has it, the switch is on, D35bluetooth's bus runs (the session
+        // starts it on bt:on, W40-D14b).
         props["ro.thimsy.device.bluetooth"] = "true";
         props["persist.thimsy.bluetooth.enabled"] = "1";
         put(root_ + "/run/dbus/system_bus_socket", "");
-        put(root_ + "/etc/init.d/deferred/D35bluetooth", "#!/bin/sh\n");   // run through o.run below
         o.prop = [this](const char* key) { return props[key]; };
         // The Internet test's probe never looks a name up for real (ProbeTest gives addresses).
         o.resolve = [](const std::string&) { return std::vector<std::string>(); };
@@ -176,11 +176,16 @@ class NetworkTest : public compat_test::StoreTest {
             for (size_t i = 1; i < argv.size(); i++) key += (i > 1 ? " " : "") + argv[i];
             runs.push_back(key);
             timeouts[key] = timeoutMs;
-            if (!argv.empty() && argv[0] == "/bin/sh") return script;   // D35bluetooth
             if (argv.empty() || argv[0] != "bluetoothctl") return RunResult{127, false, ""};
             auto it = bt.find(key);
             if (it != bt.end()) return it->second;
             return btDefault;
+        };
+        // The session's answers (bt:on, wifi:apply:...), recorded with the runs as "ask <verb>".
+        o.ask = [this](const std::string& verb, int timeoutMs) {
+            runs.push_back("ask " + verb);
+            timeouts["ask " + verb] = timeoutMs;
+            return askReply;
         };
     }
     std::string sock() const { return root_ + "/run/wpa_supplicant/wlan0"; }
@@ -199,7 +204,7 @@ class NetworkTest : public compat_test::StoreTest {
     std::map<std::string, int> timeouts;
     std::map<std::string, RunResult> bt;
     RunResult btDefault{0, false, ""};
-    RunResult script{0, false, ""};
+    nanolinux::actions::SessionReply askReply{nanolinux::actions::SessionReply::State::Ok, ""};
     std::map<std::string, std::string> props;
 };
 
@@ -746,43 +751,35 @@ TEST_F(NetworkTest, NoBluetoothctlWhileTheDaemonsAreNotMeantToRun) {
 // w5-linux-1: the PS3 wizard's Turn On/Off is the whole switch (the key, D35bluetooth, the radio),
 // as the legacy screen's: `power on` alone has no bluetoothd while Bluetooth is off.
 TEST_F(NetworkTest, SetBtRadioIsTheWholeSwitch) {
-    const std::string d35 = root_ + "/etc/init.d/deferred/D35bluetooth";
     auto n = make();
     n->setBtRadio(true);
-    EXPECT_EQ(runs, (std::vector<std::string>{d35 + " start", "power on"}));
+    EXPECT_EQ(runs, (std::vector<std::string>{"ask bt:on", "power on"}));
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("persist.thimsy.bluetooth.enabled", v, "");
     EXPECT_STREQ(v, "1");
     runs.clear();
     n->setBtRadio(false);
-    EXPECT_EQ(runs, (std::vector<std::string>{"power off", d35 + " stop"}));   // the radio first
+    EXPECT_EQ(runs, (std::vector<std::string>{"power off", "ask bt:off"}));   // the radio first
     property_get("persist.thimsy.bluetooth.enabled", v, "");
     EXPECT_STREQ(v, "0");
 
-    // No Bluetooth on this device (D35bluetooth's 3): no bluetoothctl, and the key goes back to 0.
+    // No Bluetooth on this device or image (the session's error:none): no bluetoothctl, and the key
+    // goes back to 0.
     runs.clear();
-    script = RunResult{3, false, ""};
+    askReply = nanolinux::actions::SessionReply{nanolinux::actions::SessionReply::State::Error, "none"};
     n->setBtRadio(true);
-    EXPECT_EQ(runs, (std::vector<std::string>{d35 + " start"}));
+    EXPECT_EQ(runs, (std::vector<std::string>{"ask bt:on"}));
     property_get("persist.thimsy.bluetooth.enabled", v, "");
     EXPECT_STREQ(v, "0");
 
     // `power on` failing at once while bluetoothd registers the controller: tried again.
     runs.clear();
-    script = RunResult{0, false, ""};
+    askReply = nanolinux::actions::SessionReply{nanolinux::actions::SessionReply::State::Ok, ""};
     bt["power on"] = out("No default controller available\n", 1);
     slept = 0;
     n->setBtRadio(true);
     EXPECT_EQ(ran("power on"), 5);
     EXPECT_EQ(slept, 4 * 500);
-
-    // No D35bluetooth on this image: as no Bluetooth, nothing runs and the key goes back to 0.
-    runs.clear();
-    ASSERT_EQ(unlink(d35.c_str()), 0);
-    n->setBtRadio(true);
-    EXPECT_TRUE(runs.empty());
-    property_get("persist.thimsy.bluetooth.enabled", v, "");
-    EXPECT_STREQ(v, "0");
 }
 
 // The switch ends the back-off of a bluetoothd that did not answer: it was just started.
@@ -1152,8 +1149,9 @@ TEST_F(NetworkTest, JoinWithSettingsSavesSetsIdStrAndApplies) {
     EXPECT_EQ(sets, (std::vector<std::string>{"ssid 486f6d65", "key_mgmt WPA-PSK", "psk \"password1\"",
                                                "id_str \"486f6d65\""}));
     EXPECT_EQ(wpa.count("SAVE_CONFIG"), 1);
-    // Connected (already, or now): the action script applies the settings at once.
-    EXPECT_EQ(ran(root_ + "/usr/share/thimsy/net/wpa-action wlan0 APPLY 486f6d65"), 1);
+    // Connected (already, or now): the session runs the action script's APPLY at once (W40-D14b).
+    EXPECT_EQ(ran("ask wifi:apply:wlan0:486f6d65"), 1);
+    EXPECT_GT(timeouts["ask wifi:apply:wlan0:486f6d65"], 30000);
 }
 
 TEST_F(NetworkTest, JoinWithSettingsNotConnectedLeavesItToWpaCli) {
@@ -1170,7 +1168,7 @@ TEST_F(NetworkTest, JoinWithSettingsNotConnectedLeavesItToWpaCli) {
     EXPECT_TRUE(nanolinux::net::joinWithConfig("Cafe", 0, "", ip, o));
     EXPECT_TRUE(exists(root_ + "/storage/.config/thimsy/net/43616665.conf"));
     EXPECT_EQ(wpa.count("SET_NETWORK 2 id_str \"43616665\""), 1);
-    for (const std::string& r : runs) EXPECT_EQ(r.find("wpa-action"), std::string::npos) << r;
+    for (const std::string& r : runs) EXPECT_EQ(r.find("wifi:apply"), std::string::npos) << r;
 }
 
 TEST_F(NetworkTest, RefusedSettingsChangeNothing) {
@@ -1200,7 +1198,7 @@ TEST_F(NetworkTest, JoinWithSettingsGoesOnWithoutAnUnusableProxy) {
     EXPECT_NE(text.find("\nproxy=\n"), std::string::npos) << text;
     EXPECT_EQ(wpa.count("SET_NETWORK 0 id_str \"486f6d65\""), 1);
     EXPECT_EQ(wpa.count("SAVE_CONFIG"), 1);
-    EXPECT_EQ(ran(root_ + "/usr/share/thimsy/net/wpa-action wlan0 APPLY 486f6d65"), 1);
+    EXPECT_EQ(ran("ask wifi:apply:wlan0:486f6d65"), 1);
 }
 
 TEST_F(NetworkTest, JoinWithSettingsNeedsWpaSupplicant) {

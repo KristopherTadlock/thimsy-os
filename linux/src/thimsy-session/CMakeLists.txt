@@ -77,6 +77,7 @@ set(_core_sources
     src/core/Requests.cpp
     src/core/NanoJail.cpp
     src/core/NodePolicy.cpp
+    src/core/RadioVerbs.cpp
     src/core/Accounts.cpp
     src/core/GpuEnv.cpp
     src/core/AudioRoute.cpp

@@ -77,7 +77,7 @@ constexpr int kBtRescanS = 5;           // a pairing's scan for a device BlueZ n
 constexpr int kBtAskPairMs = 320000;    // a pairing whose questions the user answers (gammaos-net's)
 constexpr int kBtAgentAckMs = 3000;     // the pairing agent takes a pair command within this
 constexpr int kBtDiscoverableMaxS = 3600;
-constexpr int kActionMs = 30000;        // wpa-action APPLY: udhcpc's restart or the static address
+constexpr int kActionMs = 35000;        // wifi:apply: the session ends wpa-action after 30 s
 constexpr int kProbeSliceMs = 200;      // the probe's waits, so that a stop is seen soon
 constexpr size_t kProbeHeadMax = 8192;  // the probe answer's head
 // The User-Agent of Android's validation probes (AOSP NetworkMonitor's default captive portal
@@ -852,6 +852,7 @@ class LinuxNetwork : public nanoplat::Network {
         a.root = o_.root;
         a.run = o_.run;
         a.pause = o_.sleep;
+        a.ask = o_.ask;
         actions::switchBluetooth(on, a);
         // The daemons just started or stopped: an earlier missing or silent bluetoothd says nothing now.
         std::lock_guard<std::mutex> l(mu_);
@@ -1076,9 +1077,18 @@ class LinuxNetwork : public nanoplat::Network {
     // wpa-action IFACE APPLY ID: applies the network's settings now (it does nothing when they are
     // what it applied last).
     void apply(const std::string& ifname, const std::string& id) {
-        const RunResult r = o_.run({"/bin/sh", o_.root + o_.actionScript, ifname, "APPLY", id}, kActionMs);
-        if (r.status != 0)
-            ALOGW("Wi-Fi settings: %s exited %d%s", o_.actionScript.c_str(), r.status, r.timedOut ? " (timed out)" : "");
+        // Root runs it (addresses, routes, resolv.conf, udhcpc): the session's Radios module checks
+        // the interface and the id, the forms wpa-action takes (OA-27, W40-D14b).
+        if (!o_.ask) {
+            ALOGE("Wi-Fi settings: no session to ask to apply them");
+            return;
+        }
+        const std::string verb = "wifi:apply:" + ifname + ":" + id;
+        const actions::SessionReply r = o_.ask(verb, kActionMs);
+        if (r.state == actions::SessionReply::State::Error)
+            ALOGW("Wi-Fi settings: %s: %s", verb.c_str(), r.error.c_str());
+        else if (r.state == actions::SessionReply::State::Unanswered)
+            ALOGW("Wi-Fi settings: %s: the session did not answer", verb.c_str());
     }
 
     bool tempDisabled(Wpa& w, const std::string& ssid) {
