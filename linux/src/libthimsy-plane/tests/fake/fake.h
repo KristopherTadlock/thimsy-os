@@ -106,6 +106,13 @@ void* fk_egl_display(void);
 void fk_egl_make_game_current(void);
 void* fk_egl_game_surface(void);
 
+/* ---- GLES ------------------------------------------------------------------------------------- */
+
+/* glReadPixels of RGBA bytes fills the destination with this colour (bytes r, g, b, a) and counts
+ * the call; 0, the default that fk_reset sets, leaves the destination alone. */
+void fk_gl_read_fill(uint32_t rgba);
+int fk_gl_reads(void);
+
 /* ---- Misuse ----------------------------------------------------------------------------------- */
 
 int fk_violations(void);

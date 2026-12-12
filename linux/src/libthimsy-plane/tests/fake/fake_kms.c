@@ -245,6 +245,7 @@ void fk_reset(const char* driver) {
         memset(s_blobs, 0, sizeof(s_blobs));
     }
     pthread_mutex_unlock(&s_lock);
+    fk_gl_read_fill(0);
     fk_log_clear();
 }
 

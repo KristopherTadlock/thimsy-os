@@ -28,14 +28,20 @@
 //     gate again, the relayout (on the link thread, never a summon's pump) and the size it carries,
 //     the stale path of an earlier launch;
 //   - the seam: available only in the overlay process, create at the hook's size with no window,
-//     show, hide and the gate as lines.
+//     show, hide and the gate as lines;
+//   - Follow Screen over the game (W40-D12b, display/OverlayRgbFollow.cpp): the shared request from
+//     the keys, the `sample` and `samples` lines in the hook's format, the hook's seqlock read back,
+//     and the plane asking, mapping and publishing the shared pipeline's colour, off again, and asking
+//     again at a new connection.
 
 #include "display/DisplayOverlayPlane.h"
+#include "display/OverlayRgbFollow.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -192,6 +198,10 @@ class FakeHook {
             close(p[1]);
             fds.push_back(p[0]);
         }
+        return sendFds(line, fds);
+    }
+    // One line with these fds (closed here once sent).
+    bool sendFds(const std::string& line, const std::vector<int>& fds) {
         struct msghdr msg;
         memset(&msg, 0, sizeof msg);
         struct iovec iov;
@@ -919,4 +929,233 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     EXPECT_FALSE(ol::available());
     struct stat st;
     EXPECT_NE(lstat(sock.c_str(), &st), 0);   // the socket file goes with the plane
+}
+
+// ---- Follow Screen over the game (W40-D12b) -----------------------------------------------------------
+
+namespace {
+
+using nanolinux::overlayfollow::GameFollow;
+using nanolinux::overlayfollow::readSamples;
+using nanolinux::overlayfollow::sampleBytes;
+using nanolinux::overlayfollow::sampleLine;
+
+// The hook's writer (core/menu_proto.c's tp_sample_init, tp_sample_next_slot, tp_sample_commit), as
+// its documentation gives it: the header, then sample seq in slot seq & 1, seq published last.
+struct HookSamples {
+    explicit HookSamples(int n) : n(n), bytes(sampleBytes(n)) {
+        fd = memfd_create("test-samples", MFD_CLOEXEC);
+        if (fd < 0 || ftruncate(fd, static_cast<off_t>(bytes)) != 0) return;
+        map = static_cast<uint8_t*>(mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+        if (map == MAP_FAILED) {
+            map = nullptr;
+            return;
+        }
+        const uint32_t head[3] = {0x504d5354u, static_cast<uint32_t>(n), 0u};
+        memcpy(map, head, sizeof head);
+    }
+    ~HookSamples() {
+        if (map) munmap(map, bytes);
+        if (fd >= 0) close(fd);
+    }
+    uint32_t seq() const { return __atomic_load_n(reinterpret_cast<const uint32_t*>(map) + 2, __ATOMIC_ACQUIRE); }
+    // One sample of a single colour.
+    void write(uint8_t r, uint8_t g, uint8_t b) {
+        const uint32_t next = seq() + 1;
+        uint8_t* slot = map + 64 + static_cast<size_t>(next & 1u) * n * n * 4;
+        for (int i = 0; i < n * n; i++) {
+            slot[i * 4 + 0] = r;
+            slot[i * 4 + 1] = g;
+            slot[i * 4 + 2] = b;
+            slot[i * 4 + 3] = 255;
+        }
+        __atomic_store_n(reinterpret_cast<uint32_t*>(map) + 2, next, __ATOMIC_RELEASE);
+    }
+    int dupFd() const { return fcntl(fd, F_DUPFD_CLOEXEC, 0); }
+    const int n;
+    const size_t bytes;
+    int fd = -1;
+    uint8_t* map = nullptr;
+};
+
+// What the shared pipeline makes of a single colour.
+std::string pipelineHex(uint8_t r, uint8_t g, uint8_t b, int n, float level) {
+    std::vector<uint8_t> px(static_cast<size_t>(n) * n * 4);
+    for (int i = 0; i < n * n; i++) {
+        px[i * 4 + 0] = r;
+        px[i * 4 + 1] = g;
+        px[i * 4 + 2] = b;
+        px[i * 4 + 3] = 255;
+    }
+    int R = 0, G = 0, B = 0;
+    if (!nanorgbfollow::colourOf(px.data(), n, n, n * 4, level, R, G, B)) return "";
+    return gammargb::toHex(R, G, B);
+}
+
+class FollowTest : public PlaneTest {
+ protected:
+    std::unique_ptr<PlaneLayer> startedWithFollow() {
+        nanolinux::overlayfollow::Env env;
+        env.request = [this] {
+            std::lock_guard<std::mutex> l(mu);
+            return req;
+        };
+        env.screenLevel = [] { return 1.0f; };
+        env.publish = [this](const std::string& hex) {
+            std::lock_guard<std::mutex> l(mu);
+            published.push_back(hex);
+        };
+        env.rampHere = false;
+        Options o = options();
+        o.follow = std::make_shared<GameFollow>(std::move(env));
+        std::unique_ptr<PlaneLayer> p(new PlaneLayer(std::move(o)));
+        EXPECT_TRUE(p->start());
+        return p;
+    }
+    void setRequest(bool on, int n = 16, int fps = 30, bool preFx = true) {
+        std::lock_guard<std::mutex> l(mu);
+        req.on = on;
+        req.n = n;
+        req.fps = fps;
+        req.preFx = preFx;
+    }
+    std::vector<std::string> colours() {
+        std::lock_guard<std::mutex> l(mu);
+        return published;
+    }
+    std::mutex mu;
+    nanorgbfollow::GameRequest req;
+    std::vector<std::string> published;
+};
+
+}  // namespace
+
+TEST(OverlayFollowProto, TheSharedRequestFromTheKeys) {
+    compat_test::ScratchDir dir;
+    std::string err;
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir, false), &err)) << err;
+    const nanorgbfollow::GateDefaults linuxGate{true, "follow"};
+    nanorgbfollow::GameRequest r = nanorgbfollow::readGameRequest(linuxGate, true);
+    EXPECT_TRUE(r.on);   // unset: on, Follow Screen (OQ-RGBFOLLOW)
+    EXPECT_EQ(r.n, 64);
+    EXPECT_EQ(r.fps, 6);
+    EXPECT_TRUE(r.preFx);
+    property_set("persist.gammaos.rgb.sample_size_px", "32");
+    property_set("persist.gammaos.rgb.fps", "90");
+    property_set("persist.gammaos.rgb.sample.pre_fx", "0");
+    r = nanorgbfollow::readGameRequest(linuxGate, true);
+    EXPECT_EQ(r.n, 32);
+    EXPECT_EQ(r.fps, 60);   // Sampling FPS's own clamp
+    EXPECT_FALSE(r.preFx);
+    EXPECT_FALSE(nanorgbfollow::readGameRequest(linuxGate, false).on);   // the screen off
+    property_set("persist.gammaos.rgb.effect", "rainbow");
+    EXPECT_FALSE(nanorgbfollow::readGameRequest(linuxGate, true).on);    // another effect owns the LEDs
+    EXPECT_TRUE(nanorgbfollow::readGameRequest(linuxGate, false) == nanorgbfollow::GameRequest());
+}
+
+TEST(OverlayFollowProto, TheLinesInTheHooksFormat) {
+    nanorgbfollow::GameRequest r;
+    EXPECT_EQ(sampleLine(r), "sample off\n");   // tp_proto_sample(0, ...)
+    r.on = true;
+    r.n = 24;
+    r.fps = 30;
+    EXPECT_EQ(sampleLine(r), "sample 24 30 1\n");
+    r.preFx = false;
+    r.n = 300;
+    EXPECT_EQ(sampleLine(r), "sample 256 30 0\n");
+    Msg m;
+    ASSERT_TRUE(parse("samples 24\n", &m));   // tp_proto_samples
+    EXPECT_TRUE(m.kind == Kind::Samples);
+    EXPECT_EQ(m.n, 24);
+    EXPECT_FALSE(parse("samples 4\n", &m));
+    EXPECT_FALSE(parse("samples 257\n", &m));
+    EXPECT_FALSE(parse("samples\n", &m));
+    EXPECT_FALSE(parse("samples 16 1\n", &m));
+    EXPECT_FALSE(parse("sample 16 30 1\n", &m));   // Nano's own line
+}
+
+TEST(OverlayFollowProto, ReadsTheHooksSeqlock) {
+    EXPECT_EQ(sampleBytes(8), 64u + 512u);
+    EXPECT_EQ(sampleBytes(7), 0u);
+    HookSamples h(8);
+    ASSERT_NE(h.map, nullptr);
+    uint8_t out[8 * 8 * 4];
+    int n = 0;
+    EXPECT_EQ(readSamples(h.map, h.bytes, out, sizeof out, &n), 0u);   // none yet
+    EXPECT_EQ(n, 8);
+    h.write(10, 20, 30);
+    EXPECT_EQ(readSamples(h.map, h.bytes, out, sizeof out, &n), 1u);
+    EXPECT_EQ(out[0], 10);
+    EXPECT_EQ(out[255], 255);
+    h.write(40, 50, 60);
+    EXPECT_EQ(readSamples(h.map, h.bytes, out, sizeof out, &n), 2u);
+    EXPECT_EQ(out[2], 60);
+    EXPECT_EQ(readSamples(h.map, h.bytes, out, 16, &n), 0u);           // out too small
+    EXPECT_EQ(readSamples(h.map, 100, out, sizeof out, &n), 0u);        // a map too small for its n
+    h.map[0] = 0;
+    EXPECT_EQ(readSamples(h.map, h.bytes, out, sizeof out, &n), 0u);    // not the samples
+}
+
+TEST_F(FollowTest, AsksMapsAndPublishesTheSharedColour) {
+    setRequest(true, 16, 30, true);
+    std::unique_ptr<PlaneLayer> p = startedWithFollow();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    ASSERT_TRUE(hook.send("hello 1 4242\n"));
+    EXPECT_EQ(hook.next(), "sample 16 30 1\n");
+    HookSamples h(16);
+    ASSERT_NE(h.map, nullptr);
+    h.write(255, 0, 0);
+    ASSERT_TRUE(hook.sendFds("samples 16\n", {h.dupFd()}));
+    const std::string red = pipelineHex(255, 0, 0, 16, 1.0f);
+    ASSERT_FALSE(red.empty());
+    ASSERT_TRUE(compat_test::eventually([&] { return !colours().empty(); })) << "no colour published";
+    EXPECT_EQ(colours().back(), red);
+    // A new sample, a new colour; the same sample again publishes nothing.
+    h.write(0, 0, 255);
+    const std::string blue = pipelineHex(0, 0, 255, 16, 1.0f);
+    ASSERT_TRUE(compat_test::eventually([&] { return colours().back() == blue; }));
+    const size_t had = colours().size();
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    EXPECT_EQ(colours().size(), had);
+    // Off: `sample off` within a look, and the colour is left alone.
+    setRequest(false);
+    EXPECT_EQ(hook.next(2500), "sample off\n");
+    h.write(0, 255, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    EXPECT_EQ(colours().size(), had);
+    // On again as shown: asked again with prefx 0, and the map the hook already gave is read.
+    setRequest(true, 16, 30, false);
+    EXPECT_EQ(hook.next(2500), "sample 16 30 0\n");
+    const std::string green = pipelineHex(0, 255, 0, 16, 1.0f);
+    ASSERT_TRUE(compat_test::eventually([&] { return colours().back() == green; }));
+}
+
+TEST_F(FollowTest, ANewConnectionIsAskedAgainAndAWrongMapIsRefused) {
+    setRequest(true, 16, 10, true);
+    std::unique_ptr<PlaneLayer> p = startedWithFollow();
+    {
+        FakeHook hook(sock);
+        ASSERT_TRUE(hook.ok());
+        EXPECT_EQ(hook.next(), "sample 16 10 1\n");
+        HookSamples wrong(8);   // `samples 16` with an 8 x 8 map
+        wrong.write(255, 0, 0);
+        ASSERT_TRUE(hook.sendFds("samples 16\n", {wrong.dupFd()}));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        EXPECT_TRUE(colours().empty());
+    }
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->connected(); }));
+    FakeHook again(sock);
+    ASSERT_TRUE(again.ok());
+    EXPECT_EQ(again.next(), "sample 16 10 1\n");   // at once, not at the next look
+}
+
+TEST_F(PlaneTest, NoFollowNoSampleLine) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    ASSERT_TRUE(hook.send("hello 1 4242\n"));
+    EXPECT_EQ(hook.next(300), "");
+    ASSERT_TRUE(hook.send("samples 16\n", 1));   // ignored, its fd closed
+    EXPECT_TRUE(p->connected());
 }

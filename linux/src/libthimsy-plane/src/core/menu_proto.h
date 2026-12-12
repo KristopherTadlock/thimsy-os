@@ -26,6 +26,11 @@
  *   pause on | pause off the pause gate (2A.5)
  *   heartbeat            every 500 ms while the menu is shown or `pause on` holds (section 8,
  *                        guard 2); any other line counts as one too
+ *   sample <n> <fps> <prefx> | sample off   Follow Screen over the game (W40-D12b; DECISIONS.md
+ *                        CU-W40-D12b-1): sample the game's frame fps times a second (1 to 60) as an
+ *                        n x n picture (8 to 256), before the global shader (prefx 1) or as shown
+ *                        (0), into the shared samples below; or stop. Sent at connect while Follow
+ *                        Screen is on, and again whenever it changes
  *
  * hook -> overlay
  *   hello <version> <pid>                          at connect; TP_PROTO_VERSION
@@ -57,6 +62,10 @@
  *                                                  mirrored in sys.gammaos.shader.crop.state
  *   target <surface|composition>                   a custom preset's resolved target; mirrored in
  *                                                  sys.gammaos.shader.custom.target_now
+ *   samples <n>  + 1 fd                            the answer to `sample`: a sealed memfd of
+ *                                                  tp_sample_bytes(n), the hook's to write, the
+ *                                                  overlay's to read (tp_sample_read); sent again
+ *                                                  when n changes and after every connect
  *
  * The hook re-sends its last `shader`, `grid`, `target` and `path` lines after every connect, so a
  * respawned overlay learns them.
@@ -113,6 +122,7 @@ typedef enum {
     TP_MSG_PAUSE_ON,
     TP_MSG_PAUSE_OFF,
     TP_MSG_HEARTBEAT,
+    TP_MSG_SAMPLE,
     /* hook -> overlay (parsed too, for the tests and for the overlay's own copy of the rules) */
     TP_MSG_HELLO,
     TP_MSG_ALLOC,
@@ -124,7 +134,8 @@ typedef enum {
     TP_MSG_FROZEN,
     TP_MSG_SHADER,
     TP_MSG_GRID,
-    TP_MSG_TARGET
+    TP_MSG_TARGET,
+    TP_MSG_SAMPLES
 } tp_msg_kind;
 
 typedef struct {
@@ -139,6 +150,9 @@ typedef struct {
     uint64_t mods[TP_PROTO_MODS_MAX]; /* alloc */
     int mod_count;
     int version, pid;         /* hello */
+    int sample_n;             /* sample (0: `sample off`), samples */
+    int sample_fps;           /* sample */
+    int sample_prefx;         /* sample: 1 before the global shader, 0 as shown */
     char text[TP_PROTO_LINE_MAX]; /* path's name and reason, shader's, grid's and target's words */
 } tp_msg;
 
@@ -163,7 +177,39 @@ int tp_proto_grid(char* out, size_t cap, const char* state);
 /* `target <surface|composition>`; any other value is written as `surface`. For PLANE-DISPLAY. */
 int tp_proto_target(char* out, size_t cap, const char* target);
 
+/* `sample <n> <fps> <prefx>`, or `sample off` for n 0 (the overlay's line; written here for the tests),
+ * and the hook's answer `samples <n>`. */
+int tp_proto_sample(char* out, size_t cap, int n, int fps, int prefx);
+int tp_proto_samples(char* out, size_t cap, int n);
+
 const char* tp_alpha_name(tp_alpha_form a);
+
+/* ---- The shared samples (Follow Screen over the game, W40-D12b) ------------------------------------
+ *
+ * One memfd the hook makes and writes and the overlay maps read-only: a header of TP_SAMPLE_HEADER
+ * bytes (u32 magic TP_SAMPLE_MAGIC, u32 n, u32 seq, the rest zero), then two slots of n x n pixels,
+ * 4 bytes each, R, G, B, A in memory (GL_RGBA, GL_UNSIGNED_BYTE: the byte order Nano's sampler
+ * reads), rows packed. seq counts the samples written; sample seq is in slot seq & 1. The writer
+ * fills slot (seq + 1) & 1 and then stores seq + 1 (release), so a reader that loads seq (acquire),
+ * copies its slot and finds seq at most one higher has a whole sample: the writer was on the other
+ * slot. seq 0: nothing written yet. */
+#define TP_SAMPLE_MAGIC 0x504d5354u /* 'TSMP' */
+#define TP_SAMPLE_HEADER 64u
+#define TP_SAMPLE_N_MIN 8
+#define TP_SAMPLE_N_MAX 256
+#define TP_SAMPLE_FPS_MAX 60
+
+/* The memfd's size for n, 0 for an n out of range. */
+size_t tp_sample_bytes(int n);
+/* The writer: init once on a zeroed map of tp_sample_bytes(n); next_slot is where the next sample
+ * goes; commit publishes it. */
+void tp_sample_init(void* map, int n);
+uint8_t* tp_sample_next_slot(void* map);
+void tp_sample_commit(void* map);
+/* The reader: copies the newest whole sample (n * n * 4 bytes) into out. Returns its seq, or 0 when
+ * there is none yet, the map is not a samples map of size bytes, out is too small, or the writer
+ * overtook the copy (try again at the next tick). *n is the map's n. */
+uint32_t tp_sample_read(const void* map, size_t size, uint8_t* out, size_t cap, int* n);
 
 /* ---- rescue.sock -------------------------------------------------------------------------------- */
 

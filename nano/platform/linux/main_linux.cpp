@@ -85,6 +85,8 @@
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
 #include "display/DisplayOverlayPlane.h"
+#include "display/OverlayRgbFollow.h"
+#include "platform/seams/RgbFollow.h"
 
 using namespace android;
 
@@ -126,6 +128,15 @@ void logRealtimeLimit() {
 bool prepareOverlay() {
     nanolinux::eglwraps::setSurfacelessDefault(true);
     nanolinux::overlayplane::Options o;   // the sockets from the environment, the timeout from launch.json
+    // Follow Screen over the game (W40-D12b): the shared rules, and the Linux seam's keys and colour.
+    nanolinux::overlayfollow::Env follow;
+    follow.request = [] {
+        return nanorgbfollow::readGameRequest(nanoseam::rgbfollow::gateDefaults(), nanoseam::rgbfollow::screenOn());
+    };
+    follow.screenLevel = [] { return nanoseam::rgbfollow::screenLevel(); };
+    follow.publish = [](const std::string& hex) { nanoseam::rgbfollow::publish(hex); };
+    follow.rampHere = nanoseam::rgbfollow::rampHere();
+    o.follow = std::make_shared<nanolinux::overlayfollow::GameFollow>(std::move(follow));
     if (!nanolinux::overlayplane::enableOverlayProcess(o, nanolinux::overlayplane::createEglGpu)) return false;
     logRealtimeLimit();
     return true;
