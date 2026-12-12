@@ -137,12 +137,16 @@ std::string volumeIdFor(const FsInfo& fs) {
     return "";
 }
 
+std::string fatOwnerOptions() {
+    return "uid=" + std::to_string(kNanoUid) + ",gid=" + std::to_string(kNanoGid) + ",fmask=0022,dmask=0022";
+}
+
 std::string mountOptions(const std::string& fsType, bool readOnly) {
     std::string o;
     if (fsType == "vfat") {
-        o = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush";
+        o = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush," + fatOwnerOptions();
     } else if (fsType == "exfat") {
-        o = "dirsync,noatime,nodev,nosuid,noexec";
+        o = "dirsync,noatime,nodev,nosuid,noexec," + fatOwnerOptions();
     } else {
         o = "noatime,nodev,nosuid,noexec";
     }

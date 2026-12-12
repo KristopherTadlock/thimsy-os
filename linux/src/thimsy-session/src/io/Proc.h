@@ -42,6 +42,8 @@ bool alive(pid_t pid);
 pid_t readPidFile(const std::string& path);
 // /proc/<pid>/cmdline with NULs as spaces; empty if gone.
 std::string cmdline(pid_t pid, const std::string& procRoot = "");
+// The real uid of a process, from /proc/<pid>/status's Uid: line; false if gone or unreadable.
+bool processUid(pid_t pid, uid_t* uid, const std::string& procRoot = "");
 // A pidfd for any process (Linux 5.3+); -1 if unavailable.
 int pidfdOpen(pid_t pid);
 

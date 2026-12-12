@@ -338,6 +338,7 @@ Further points:
 **The config store.**
 - `/run/thimsy/props` becomes `root:nano` with mode 2770 (setgid, so new files take the group). libthimsy writes runtime keys 0660, and 0640 for secret keys the session owns.
 - `persist.props`, its lock and `/storage/.config/thimsy` become `nano`-owned, 0600 and 0700. Nano is the store's writer.
+  *Built differently (W40-D14a, DECISIONS.md CU-W40-D14-2 and -3): the file and its lock are `nano`'s, but the folder is root:nano 1770, because it also holds root's `ssh/` and `home/root`, which a Nano-owned folder could swap; root's writers keep the file's owner.*
 - The session only reads persist keys. Any key it must write goes through a runtime key, or through an `fchown` after the write.
 - `/run/thimsy/volumes.json` stays 0644.
 

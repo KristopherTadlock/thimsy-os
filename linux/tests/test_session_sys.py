@@ -165,7 +165,10 @@ class TestFactoryReset(WorldCase):
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         root = self.w.root
-        for gone in ("storage/.config/thimsy/persist.props", "storage/.config/thimsy/wpa_supplicant.conf",
+        # The settings are gone: the store's file is made again, empty, for Nano
+        # (S00base nano_owner, CU-W40-D14-3).
+        self.assertEqual((root / "storage/.config/thimsy/persist.props").read_text(), "")
+        for gone in ("storage/.config/thimsy/wpa_supplicant.conf",
                      "storage/.config/thimsy/data/system/nano_state.txt",
                      "storage/.config/retroarch/retroarch.cfg", "storage/emulated/0/Pictures",
                      "storage/.hidden-by-user", "storage/.factory-reset"):
@@ -176,6 +179,7 @@ class TestFactoryReset(WorldCase):
         for d in ("storage/.config/thimsy/data/system", "storage/.config/retroarch", "storage/emulated/0"):
             self.assertTrue((root / d).is_dir(), d)
         self.assertTrue((root / "storage/.config/thimsy/.tree-v1").exists())
+        self.assertTrue((root / "storage/.config/thimsy/.owner").exists())
         self.assertIn("factory reset: erasing", self.w.boot_log())
         self.assertIn("factory reset done", self.w.read("dev/kmsg"))
 

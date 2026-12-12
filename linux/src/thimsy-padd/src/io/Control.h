@@ -35,6 +35,7 @@
 // value (docs/linux/overlay.md 4.2), then SYN_REPORT.
 #pragma once
 
+#include <sys/types.h>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -117,7 +118,11 @@ static_assert(sizeof(TapRecord) == 8, "TapRecord is 8 bytes on the wire");
 
 class TapServer {
  public:
-    static std::unique_ptr<TapServer> create(const std::string& path, std::string* err);
+    // The socket is 0660; with a group (not (gid_t)-1) it is chown'ed to root:<group>: group nano,
+    // so Nano's menu and a game's plane hook can connect once they run as nano (OA-27,
+    // nonroot_nano_plan.md 4.2). A failed chown is in *warn, and the socket still serves root.
+    static std::unique_ptr<TapServer> create(const std::string& path, std::string* err,
+                                             gid_t group = static_cast<gid_t>(-1), std::string* warn = nullptr);
     ~TapServer();
     TapServer(const TapServer&) = delete;
     TapServer& operator=(const TapServer&) = delete;

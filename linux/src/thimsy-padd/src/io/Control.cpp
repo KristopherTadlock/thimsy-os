@@ -67,7 +67,8 @@ bool Control::swap() const {
 
 bool Control::gameRunning() const { return !store_->get(thimsy::padd::kStagePidKey).empty(); }
 
-std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::string* err) {
+std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::string* err, gid_t group,
+                                             std::string* warn) {
     std::unique_ptr<TapServer> t(new TapServer);
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
@@ -89,6 +90,9 @@ std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::strin
         return nullptr;
     }
     chmod(path.c_str(), 0660);
+    if (group != static_cast<gid_t>(-1) && chown(path.c_str(), static_cast<uid_t>(-1), group) != 0 && warn) {
+        *warn = path + ": chown to group " + std::to_string(group) + ": " + strerror(errno);
+    }
     t->path_ = path;
     return t;
 }

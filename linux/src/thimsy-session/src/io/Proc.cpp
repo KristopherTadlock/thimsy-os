@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <string>
 
 #include "thimsy/atomic_file.h"
 
@@ -174,6 +175,20 @@ std::string cmdline(pid_t pid, const std::string& procRoot) {
     }
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s;
+}
+
+bool processUid(pid_t pid, uid_t* uid, const std::string& procRoot) {
+    std::string s;
+    if (pid <= 0 || !readFile(procRoot + "/proc/" + std::to_string(pid) + "/status", &s)) return false;
+    const size_t at = s.find("\nUid:");
+    if (at == std::string::npos) return false;
+    size_t i = at + 5;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+    size_t j = i;
+    while (j < s.size() && s[j] >= '0' && s[j] <= '9') ++j;
+    if (j == i || j - i > 10) return false;
+    *uid = static_cast<uid_t>(std::stoul(s.substr(i, j - i)));
+    return true;
 }
 
 int pidfdOpen(pid_t pid) {

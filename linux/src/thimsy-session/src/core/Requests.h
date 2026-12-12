@@ -23,6 +23,8 @@
 // (Verb::Module). Built-ins always win, so a module cannot take over "sleep" or "eject".
 #pragma once
 
+#include <sys/types.h>
+
 #include <string>
 #include <string_view>
 #include <vector>
@@ -101,6 +103,12 @@ class RequestFilter {
  private:
     std::string lastSeq_;
 };
+
+// Whether the pid in sys.thimsy.game.pid may be signalled (OA-27; nonroot_nano_plan.md 4.2): the
+// key's writer is Nano, or the launcher for it, so once Nano is not root a wrong pid must not reach
+// a process of root's. The pid must be above 1, not the session, padd or Nano, and its real uid
+// (pidUid) must be the user the games run as (gameUid: root until OA-27's switch, then nano).
+bool gamePidAllowed(pid_t pid, uid_t pidUid, uid_t gameUid, pid_t self, pid_t padd, pid_t nano);
 
 }  // namespace session
 }  // namespace thimsy

@@ -205,9 +205,13 @@ TEST(Classify, VolumeIds) {
 }
 
 TEST(Classify, MountOptionsAndChecks) {
-    EXPECT_EQ(mountOptions("vfat", false), "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush");
-    EXPECT_EQ(mountOptions("exfat", false), "dirsync,noatime,nodev,nosuid,noexec");
-    EXPECT_EQ(mountOptions("exfat", true), "ro,dirsync,noatime,nodev,nosuid,noexec");
+    // OA-27: FAT's files look owned by nano (uid and gid 1000), 0644 and folders 0755.
+    EXPECT_EQ(fatOwnerOptions(), "uid=1000,gid=1000,fmask=0022,dmask=0022");
+    EXPECT_EQ(mountOptions("vfat", false),
+              "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1000,fmask=0022,dmask=0022");
+    EXPECT_EQ(mountOptions("exfat", false), "dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1000,fmask=0022,dmask=0022");
+    EXPECT_EQ(mountOptions("exfat", true), "ro,dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1000,fmask=0022,dmask=0022");
+    EXPECT_EQ(mountOptions("ext4", false), "noatime,nodev,nosuid,noexec");
     // Every drive is nosuid and nodev (the syscall mounter adds both again, W8-IDMAP-13).
     for (const char* fs : {"vfat", "exfat", "ext4"}) {
         for (bool ro : {false, true}) {
@@ -240,7 +244,7 @@ TEST(VolumeManager, AnExfatDriveIsCheckedThenMounted) {
     ASSERT_EQ(a.size(), 1u);
     ASSERT_EQ(a[0].kind, VolActKind::Mount);
     EXPECT_EQ(a[0].mountPoint, "/storage/9602-C755");
-    EXPECT_EQ(a[0].options, "dirsync,noatime,nodev,nosuid,noexec");
+    EXPECT_EQ(a[0].options, "dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1000,fmask=0022,dmask=0022");
     EXPECT_TRUE(m.onMountDone("mmcblk1p5", true, "").empty());
     EXPECT_EQ(stateOf(m, "mmcblk1p5"), VolState::Mounted);
 
