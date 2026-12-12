@@ -827,6 +827,34 @@ class BootCmdTest(unittest.TestCase):
         self.assertNotRegex(self.code, r"mmc\s+(dev|read)\s+0\b")
         self.assertNotRegex(self.code, r"\bmmc 0\b")
 
+    def test_board_check_before_bootm(self) -> None:
+        """The board check (CU-W40-D16-3): the FIT's /thimsy node against U-Boot's ${fdtfile}."""
+        line = next(x for x in self.lines if "/thimsy fdtfile" in x)
+        at = self.lines.index(line)
+        self.assertGreater(at, self.lines.index("fdt addr ${thimsy_fit}"))
+        self.assertLess(at, self.lines.index("bootm ${thimsy_fit}"))
+        self.assertTrue(line.startswith("if fdt get value thimsy_bf /thimsy fdtfile; then "), line)
+        self.assertIn("fdt get value thimsy_bm /thimsy model", line)
+        self.assertIn("fdt get value thimsy_be /thimsy enforced", line)
+        # A mismatch, an empty ${fdtfile} included, prints the model; only an enforced family's
+        # card powers off, and never reaches bootm.
+        self.assertIn('if test "${fdtfile}" != "${thimsy_bf}"; then echo "thimsy: This card is for ${thimsy_bm}',
+                      line)
+        self.assertIn('if test "${thimsy_be}" = "1"; then poweroff; exit; fi', line)
+        self.assertEqual(self.code.count("poweroff"), 1)
+
+    def test_board_node_names_match_fit_py(self) -> None:
+        cfg = fit.with_board(fit.resolve("rk3566", "anbernic-rg-arc-d", "rk3566-anbernic-rg-arc-d.dtb", None),
+                             str(LINUX / "board/rk3566/devices/anbernic-rg-arc-d.board-id"))
+        its = fit.write_its(cfg)
+        for k in ("model", "fdtfile", "enforced"):
+            self.assertIn("/thimsy %s" % k, self.code)
+            self.assertIn("\t\t%s = " % k, its)
+
+    def test_boot_img_script_passes_the_board_id(self) -> None:
+        sh = (LINUX / "board/rk3566/post-image.d/25-boot-img.sh").read_text(encoding="utf-8")
+        self.assertIn('--board-id "$BOARD/devices/$id.board-id"', sh)
+
     def test_lines_join_into_one_bootcmd(self) -> None:
         for line in self.lines:
             words = re.findall(r"[A-Za-z_]+", line)

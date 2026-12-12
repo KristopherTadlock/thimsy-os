@@ -734,7 +734,9 @@ def board_id_text(dev: dict, enforced: bool) -> str:
                   "BOARD_ID_ADC_CHANNEL=%d" % b["adc"]["channel"],
                   "BOARD_ID_ADC_VALUE=%d" % b["adc"]["value"],
                   "BOARD_ID_ADC_TOLERANCE=%d" % b["adc"]["tolerance"],
-                  "BOARD_ID_EMMC=%d" % (1 if b["emmc"] else 0)]
+                  "BOARD_ID_EMMC=%d" % (1 if b["emmc"] else 0),
+                  # boot.cmd's board check, through the FIT's /thimsy node (fit.py, CU-W40-D16-3)
+                  "BOARD_ID_UBOOT_FDTFILE=%s" % b["uboot_fdtfile"]]
     return "\n".join(lines) + "\n"
 
 

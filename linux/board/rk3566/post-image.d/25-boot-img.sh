@@ -44,8 +44,14 @@ for id in $DEVICES; do
 	out=$CARDS/$id
 	rm -rf "$out/fit"
 	mkdir -p "$out/fit"
+	# The board identity for boot.cmd's board check (the FIT's /thimsy node,
+	# CU-W40-D16-3); without one the card's U-Boot checks nothing.
+	set -- --family "$FAMILY" --device "$id" --dtb "$base"
+	if [ -f "$BOARD/devices/$id.board-id" ]; then
+		set -- "$@" --board-id "$BOARD/devices/$id.board-id"
+	fi
 	card_say "$id: fit.py build ($base)"
-	$PY "$TOOLS/fit.py" build --family "$FAMILY" --device "$id" --dtb "$base" \
+	$PY "$TOOLS/fit.py" build "$@" \
 		--kernel "$kernel" --dtb-file "$dtb_file" --out-dir "$out/fit" ||
 		card_die "$id: fit.py build failed"
 	[ -f "$out/fit/boot.img" ] || card_die "$id: fit.py wrote no boot.img"
