@@ -245,6 +245,23 @@ TEST_F(DefinitionsTest, BiosLayoutWithACardInUse) {
     EXPECT_FALSE(l.installed("org.dolphinemu.dolphinemu"));
 }
 
+TEST_F(DefinitionsTest, RomSeedInstalledIsARunnableDefinition) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchDef);
+    define(emudefs::kImageDir, "ppsspp", kPpssppDef);
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    emudefs::LoadResult defs = emudefs::load(lo);
+    // Defined, but the program is not there yet: not seeded.
+    EXPECT_FALSE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, "com.retroarch.aarch64"));
+    install("/usr/bin/retroarch");
+    defs = emudefs::load(lo);
+    EXPECT_TRUE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, "com.retroarch.aarch64"));
+    // Android's apps with a romseed writer have no Linux definition: never installed here.
+    for (const char* pkg : {"org.dolphinemu.dolphinemu", "com.armsx2", "org.azahar_emu.azahar",
+                            "me.magnum.melondualds", "com.seedlessds.app"})
+        EXPECT_FALSE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, pkg)) << pkg;
+}
+
 TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDef);
     define(emudefs::kImageDir, "ppsspp", kPpssppDef);

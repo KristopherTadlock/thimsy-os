@@ -84019,10 +84019,10 @@ index b0e278f3bc0..be86a8afdce 100644
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..b6482e429aa
+index 00000000000..529470657b0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,307 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -84077,7 +84077,7 @@ index 00000000000..b6482e429aa
 +#include "NanoSdAdopt.h"
 +#include "NanoSdMove.h"
 +#include "NanoSystemsHeal.h"
-+#include "NanoPlatform.h"                     // Volumes::rawRoot: whether a card is in
++#include "NanoPlatform.h"                     // Volumes::rawRoot, Launcher::retroarchFiles
 +#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1)
 +
 +namespace android {
@@ -84296,9 +84296,10 @@ index 00000000000..b6482e429aa
 +                };
 +                env.fileOf = [](const std::string& pkg) {
 +                    if (pkg != nanoromseed::kRetroarchPkg) return nanoseam::romSeedSettingsFile(pkg);
-+                    char dir[PROPERTY_VALUE_MAX] = {};
-+                    property_get(nanora::kRaDirProp, dir, "");
-+                    return nanora::raRawPath(nanora::raLaunchConfigNow(dir, nullptr));
++                    // The config the platform's launches pass (C2): the firmware's is raRawPath of
++                    // raLaunchConfigNow for persist.gammaos.retroarch.dir, as read here before.
++                    const nanoplat::RetroArchFiles f = nanoplat::get().launcher->retroarchFiles();
++                    return nanoromseed::retroarchSeedFile(f.ready, f.defaultConfig, f.launchConfig, f.raw);
 +                };
 +                const std::vector<nanoromseed::Report> reports = nanoromseed::sync(env, seeds);
 +                for (const auto& r : reports) {
@@ -109660,10 +109661,10 @@ index 00000000000..71035eeedae
 +}  // namespace nanoreturnplace
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..61ccafe9b6e
+index 00000000000..8906c0d2b99
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,796 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -110298,6 +110299,14 @@ index 00000000000..61ccafe9b6e
 +    return kWriters;
 +}
 +
++std::string retroarchSeedFile(bool ready, const std::string& defaultConfig, const std::string& launchConfig,
++                              const std::function<std::string(const std::string&)>& raw) {
++    if (!ready) return std::string();
++    const std::string& cfg = launchConfig.empty() ? defaultConfig : launchConfig;
++    if (cfg.empty()) return std::string();
++    return raw ? raw(cfg) : cfg;
++}
++
 +bool hasWriter(const std::string& pkg) {
 +    for (const auto& w : writers())
 +        if (pkg == w.pkg) return true;
@@ -110454,10 +110463,10 @@ index 00000000000..61ccafe9b6e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
 new file mode 100644
-index 00000000000..e43239c8179
+index 00000000000..3568856d604
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,169 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -110574,6 +110583,15 @@ index 00000000000..e43239c8179
 +};
 +const std::vector<Writer>& writers();
 +inline constexpr size_t kMaxFileSize = 16u << 20;
++
++// RetroArch's settings file that its writer edits, from the platform's RetroArch files
++// (nanoplat::RetroArchFiles): the retroarch.cfg the next launch passes (launchConfig; "" names the
++// default config), where Nano reaches it (raw; unset: as it is). "" while RetroArch's settings folder
++// is not there (ready false): the seed waits, as for a file not made yet. The firmware's files give
++// the path NanoMenuRomSeed.cpp read before (raRawPath of raLaunchConfigNow); Linux's give
++// /storage/.config/retroarch/retroarch.cfg (C2).
++std::string retroarchSeedFile(bool ready, const std::string& defaultConfig, const std::string& launchConfig,
++                              const std::function<std::string(const std::string&)>& raw);
 +
 +// On the device: sdReadPrefs / sdReadFile, sdWriteAppFile / raEditFile, sdUriGrant, packageRunning
 +// (NanoMenuRomSeed.cpp).
@@ -144689,10 +144707,10 @@ index 00000000000..9207cd80a2e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..8a242c0b1fb
+index 00000000000..b0182a8addb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,108 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -144780,13 +144798,15 @@ index 00000000000..8a242c0b1fb
 +
 +// ---- ROM folder seeding (romseed, NanoRomSeed.h; C1 and C2) ----
 +// Whether the emulator `package` is installed for seeding: the firmware's app data folder
-+// (/data/data/<package>) is a folder, as NanoMenuRomSeed.cpp read it before the seam. Linux: false,
-+// so nothing is seeded until C2 says how a definition counts (TODO.md, C2). The host: false.
++// (/data/data/<package>) is a folder, as NanoMenuRomSeed.cpp read it before the seam. Linux: the
++// emulator definition `package` names can run here (nanolinux::romSeedInstalledFor, C2), so
++// RetroArch is seeded and Android's apps never are. The host: false.
 +bool romSeedInstalled(const std::string& package);
 +// The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
 +// gives it); "" when this platform names none. The firmware's: the Android files the writer table
 +// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's and SeedlessDS's), "" for
-+// RetroArch (the menu finds its config) and for any other package. Linux and the host: "" (C2).
++// RetroArch (the menu finds its config through Launcher::retroarchFiles) and for any other package.
++// Linux and the host: "" (C2: of the writers, only RetroArch's has a Linux emulator).
 +std::string romSeedSettingsFile(const std::string& package);
 +
 +// ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
@@ -281803,10 +281823,10 @@ index 00000000000..489b096ccd3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..e73b9fb65b3
+index 00000000000..2a430737068
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,626 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -282416,6 +282436,22 @@ index 00000000000..e73b9fb65b3
 +    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
 +    EXPECT_EQ("rgui_browser_directory = \"/storage/emulated/0/Roms\"\n", d.files[d.raCfg]);
 +    EXPECT_TRUE(d.granted.empty());   // a path: nothing to give
++}
++
++TEST(RomSeedRetroarchFile, TheLaunchConfigAsRootReachesIt) {
++    const auto raw = [](const std::string& p) { return "/raw" + p; };
++    // The firmware's: the launch config (raLaunchConfigNow) through raRawPath.
++    EXPECT_EQ("/raw/storage/emulated/0/RetroArch/retroarch.cfg",
++              retroarchSeedFile(true, "/default/retroarch.cfg", "/storage/emulated/0/RetroArch/retroarch.cfg", raw));
++    // Linux's: one retroarch.cfg, paths as they are.
++    EXPECT_EQ("/storage/.config/retroarch/retroarch.cfg",
++              retroarchSeedFile(true, "/storage/.config/retroarch/retroarch.cfg",
++                                "/storage/.config/retroarch/retroarch.cfg", nullptr));
++    // No launch config: the default one.
++    EXPECT_EQ("/raw/default/retroarch.cfg", retroarchSeedFile(true, "/default/retroarch.cfg", "", raw));
++    // RetroArch's settings folder is not there: nothing named, so the seed waits.
++    EXPECT_EQ("", retroarchSeedFile(false, "/default/retroarch.cfg", "/x/retroarch.cfg", raw));
++    EXPECT_EQ("", retroarchSeedFile(true, "", "", raw));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRumbleRoute_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRumbleRoute_test.cpp
 new file mode 100644
