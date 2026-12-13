@@ -203,7 +203,9 @@ class Capabilities(unittest.TestCase):
                           ("PadActionActivity", "never()"),
                           ("PadActionLaunch", 'marker("pad-actions")'),
                           ("PerAppPadActions", 'marker("pad-actions")'),
-                          ("SecondScreenApps", "never()")):
+                          ("SecondScreenApps", "never()"),
+                          ("ControlCenter", "never()"),
+                          ("DualStack", "never()")):
             self.assertRegex(linux, r"\{Cap::%s, %s" % (cap, re.escape(cond)), cap)
         # The defines the rules read are the ones the feature fragments set.
         for d in re.findall(r'define\("(NANO_FEATURE_\w+)"', linux):

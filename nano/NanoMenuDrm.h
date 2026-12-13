@@ -272,6 +272,13 @@ extern void (*sDrmPlatformFrameHook)();
 // at the start of drmStop(), while sDrmFd and the EGL context are still Nano's, so the platform turns off
 // and frees what it lit on the card itself (Linux: Dual Screen's second screen) before the card goes.
 extern void (*sDrmPlatformStopHook)();
+// The platform's two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1; never set by the firmware, which
+// reads Android's properties). sDrmPanelMainPortHook: the video port (the CRTC's index on the card)
+// of the panel that takes the menus, in place of persist.gammaos.nano.primary_display (-1: none
+// named, the first). sDrmPanelMountTurnHook: the degrees the panel on video port `port` is mounted
+// turned, in place of persist.gsf.rot.<port> (0: none).
+extern int (*sDrmPanelMainPortHook)();
+extern int (*sDrmPanelMountTurnHook)(int port);
 
 // ---------------------------------------------------------------------------
 // DRM function declarations

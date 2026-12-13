@@ -921,7 +921,8 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     // Screen Calibration drives the RK356x display controller of the RG DS and RG DS Plus.
     if (is("Screen Calibration")) return screencal::supported();
     // The Control Centre lives on the dual-screen bottom panel, so its options only make sense there.
-    if (is("Control Centre Double Tap") || is("Control Centre Timeout")) return mNdsHadSecondary;
+    if (is("Control Centre Double Tap") || is("Control Centre Timeout"))
+        return mNdsHadSecondary && nanoplat::get().has(nanoplat::Cap::ControlCenter);   // CU-DUAL-PANEL-3
     if (is("Settings Theme") || is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
     // The swivel/slide sensor settings, hidden on a device that has no slide (the build says so).
     if (is("Slide Behaviour")) return !property_get_bool("ro.gammaos.nano.no_slide", false);
@@ -13766,6 +13767,7 @@ void NanoMenu::openXmbOpt() {
     // panels, Disabled removes it. Default focus tracks the current whitelist membership.
     auto addDualStack = [&](const std::string& pkg) {
         if (pkg.empty() || !hasSecondaryDisplay()) return;
+        if (!nanoplat::get().has(nanoplat::Cap::DualStack)) return;   // CU-DUAL-PANEL-4
         std::vector<Ps3OptSub> dsub;
         auto D = [](const char* l, bool en) { Ps3OptSub s; s.label = l; s.kind = 4; s.dsEnable = en; return s; };
         dsub.push_back(D("Disabled", false));
@@ -13781,6 +13783,7 @@ void NanoMenu::openXmbOpt() {
     // pickers) on the primary display so they are not torn down.
     auto addPrimaryScreen = [&](const std::string& pkg) {
         if (pkg.empty() || !hasSecondaryDisplay()) return;
+        if (!nanoplat::get().has(nanoplat::Cap::SecondScreenApps)) return;   // CU-DUAL-PANEL-4
         std::vector<Ps3OptSub> psub;
         auto P = [](const char* l, bool en) { Ps3OptSub s; s.label = l; s.kind = 5; s.psEnable = en; return s; };
         psub.push_back(P("Default", false));

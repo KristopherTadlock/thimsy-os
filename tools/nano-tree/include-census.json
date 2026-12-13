@@ -1343,6 +1343,7 @@
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/OverlayLayer.h",
+    "nano:platform/seams/Panels.h",
     "nano:platform/seams/SecondScreen.h",
     "nano:xmb_icons.h",
     "shim:compat/include/android-base/properties.h",
@@ -2470,6 +2471,11 @@
     "nano:platform/seams/PadOpen.h"
    ]
   },
+  "platform/firmware/Panels.cpp": {
+   "includes": [
+    "nano:platform/seams/Panels.h"
+   ]
+  },
   "platform/firmware/Pdf.cpp": {
    "includes": [
     "lib:pdfium:fpdfview.h",
@@ -2963,6 +2969,11 @@
     "shim:compat/include/android-base/properties.h"
    ]
   },
+  "platform/host/Panels.cpp": {
+   "includes": [
+    "nano:platform/seams/Panels.h"
+   ]
+  },
   "platform/host/Pdf.cpp": {
    "includes": [
     "nano:platform/seams/Pdf.h"
@@ -3377,6 +3388,12 @@
   "platform/linux/PadOpenKey.h": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h"
+   ]
+  },
+  "platform/linux/Panels.cpp": {
+   "includes": [
+    "nano:platform/seams/Panels.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/Pdf.cpp": {
@@ -4255,6 +4272,14 @@
     "gtest:gtest/gtest.h",
     "missing:ShellGate.h",
     "missing:padshell/PadShell.h"
+   ]
+  },
+  "platform/linux/tests/panels_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/Panels.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/pdf_test.cpp": {
@@ -8759,6 +8784,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/Panels.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Pdf.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9955,6 +9986,7 @@
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PadOpen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Panels.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Pdf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PerfMode.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

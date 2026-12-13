@@ -122,6 +122,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::PadActionLaunch: return "PadActionLaunch";
     case Cap::PerAppPadActions: return "PerAppPadActions";
     case Cap::SecondScreenApps: return "SecondScreenApps";
+    case Cap::ControlCenter: return "ControlCenter";
     case Cap::Count: return "";
     }
     return "";

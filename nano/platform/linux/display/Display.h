@@ -298,6 +298,23 @@ constexpr double kPwmFloorGuess = 0.20;
 // the block or the field is missing or out of range.
 double readPwmFloor(const std::string& path);
 
+// --- Two built-in panels (DUAL-PANEL, CU-DUAL-PANEL-1) -----------------------------------------------
+// device.json's panels.main and panels.mount_rotation, flattened by thimsy-prop: which panel takes
+// the menus and which one is mounted turned, by the display controller's video port (the CRTC's
+// index), as nano-144's persist.gammaos.nano.primary_display and persist.gsf.rot.<port> name them on
+// Android. drmEarlySplash and drmSetupZeroCopy ask them through NanoMenuDrm's panel hooks, which
+// DisplayKms.cpp sets.
+constexpr const char kPanelMainKey[] = "ro.thimsy.device.panels.main";
+constexpr const char kPanelMountRotationPrefix[] = "ro.thimsy.device.panels.mount_rotation.";
+// The main panel's video port from kPanelMainKey's text: 0 to 3; -1 when unset or not a port.
+int panelMainPort(const std::string& text);
+// The mount turn from a kPanelMountRotationPrefix key's text: 180, else 0 (nano-144's DRM path draws
+// a half turn only).
+int panelMountTurn(const std::string& text);
+// The hooks, reading the keys from the store.
+int panelMainPortHook();
+int panelMountTurnHook(int port);
+
 // A CRTC's colour properties (their ids; 0 when it has none) and its gamma LUT's size.
 struct CrtcProps {
     uint32_t ctmProp = 0;

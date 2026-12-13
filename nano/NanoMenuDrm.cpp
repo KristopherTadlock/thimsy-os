@@ -224,6 +224,7 @@ void drmResolveTurnedTargets(int idx) {
 
 int drmPanelMountRotationDeg(int port) {
     if (port <= 0) return 0;   // port 0 is SurfaceFlinger's primary: ro.surface_flinger.primary_display_orientation
+    if (sDrmPanelMountTurnHook) return sDrmPanelMountTurnHook(port);   // the platform's (DUAL-PANEL)
     auto toDeg = [](const char* s) -> int {
         if (!strcmp(s, "ORIENTATION_90")  || !strcmp(s, "90"))  return 90;
         if (!strcmp(s, "ORIENTATION_180") || !strcmp(s, "180")) return 180;
@@ -373,6 +374,8 @@ int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
                          const struct drm_mode_modeinfo* current) = nullptr;
 void (*sDrmPlatformFrameHook)() = nullptr;
 void (*sDrmPlatformStopHook)() = nullptr;
+int (*sDrmPanelMainPortHook)() = nullptr;
+int (*sDrmPanelMountTurnHook)(int port) = nullptr;
 
 // ---------------------------------------------------------------------------
 // EGL setup
@@ -1195,6 +1198,8 @@ void drmReleaseEarly() {
           "falling back to SurfaceFlinger window-surface path");
 }
 
+static int drmCrtcIndex(int fd, uint32_t crtcId);   // below (drmSetupZeroCopy's)
+
 void drmEarlySplash(int existingFd) {
     int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
     int fd;
@@ -1272,6 +1277,14 @@ void drmEarlySplash(int existingFd) {
         char primaryProp[PROPERTY_VALUE_MAX] = {};
         property_get("persist.gammaos.nano.primary_display", primaryProp, "0");
         int wantIdx = atoi(primaryProp);
+        // The platform names the main panel by its video port (DUAL-PANEL): the display on that CRTC.
+        if (sDrmPanelMainPortHook && sDrmOutputConnector == 0) {
+            const int port = sDrmPanelMainPortHook();
+            wantIdx = 0;
+            for (size_t i = 0; port >= 0 && i < sDrmDisplays.size(); i++)
+                if (drmCrtcIndex(fd, sDrmDisplays[i].crtcId) == port) wantIdx = (int)i;
+            snprintf(primaryProp, sizeof(primaryProp), "port %d", port);
+        }
         if (wantIdx < 0 || wantIdx >= (int)sDrmDisplays.size()) {
             wantIdx = 0;
         }

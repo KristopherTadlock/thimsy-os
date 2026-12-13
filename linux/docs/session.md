@@ -403,6 +403,10 @@ code in libthimsy's `thimsy/kms.h`):
   lease over a game (DUAL-1b3, CU-DUAL-12). It follows drm hotplugs (settled
   1 s) and both keys. It also publishes `sys.gammaos.display.second` (`1` while arranged, `-1`
   otherwise), which shows nano-144's Main Screen row.
+- **Two built-in panels** (DUAL-PANEL): the module does not arrange a device's second panel yet (it
+  reads no `panels.count`), so on the RG DS a game gets the whole card and the bottom panel stays as
+  Nano left it; the bottom panel's lease for the overlay's Control Center is DUAL-PANEL-b's
+  (CU-DUAL-PANEL-3). Nano's home lights both panels itself (CU-DUAL-PANEL-1).
 - **Main Screen** (DUAL-2, CU-DUAL-14): the verb `dual-main:<args>`, which Nano's `MonitorModes`
   seam sends for nano-144's `gammaos-main <args>`. `try panel` (or `try panel game <pkg>`) starts a
   15 s trial, `main_now` reading `panel` meanwhile; `keep` writes

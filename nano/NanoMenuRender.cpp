@@ -87,6 +87,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
 #include "platform/seams/OverlayLayer.h"   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
+#include "platform/seams/Panels.h"   // how many built-in panels, where the platform knows (CU-DUAL-PANEL-2)
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -5630,6 +5631,11 @@ static bool nanoInternalDisplay(const PhysicalDisplayId& id) {
 }
 
 bool NanoMenu::hasSecondaryDisplay() {
+    // A platform that knows its built-in panels says so (Linux: device.json's panels.count, whose
+    // compositor stubs list no displays); the firmware answers -1 and SurfaceFlinger decides as before
+    // (DUAL-PANEL, CU-DUAL-PANEL-2).
+    const int panels = nanoseam::panels::builtIn();
+    if (panels >= 0) return panels > 1;
     if (mDualScreenCache < 0) {
         const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
         const int dual = std::count_if(ids.begin(), ids.end(), nanoInternalDisplay) > 1 ? 1 : 0;

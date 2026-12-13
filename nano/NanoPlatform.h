@@ -743,6 +743,12 @@ enum class Cap {
     // Menu's, and a running app moves when the session re-targets its lease (DUAL-2b, after the
     // device check of OQ-LEASES; DECISIONS.md CU-DUAL-15).
     SecondScreenApps,
+    // The Control Center: the dashboard on a two-panel device's bottom panel while an app runs on the
+    // top (NanoControlCenter.cpp) and its rows (Control Centre Double Tap, Control Centre Timeout).
+    // The firmware: the overlay draws it on the second panel's SurfaceFlinger surface. Linux: not yet;
+    // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
+    // DECISIONS.md CU-DUAL-PANEL-3).
+    ControlCenter,
     Count                // not a capability: how many there are
 };
 

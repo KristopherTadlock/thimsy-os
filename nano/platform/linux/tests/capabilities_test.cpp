@@ -128,13 +128,14 @@ TEST_F(CapabilityRulesTest, DeviceKeys) {
     std::unique_ptr<nanoplat::Capabilities> before = nanolinux::caps::create();
     EXPECT_FALSE(before->has(Cap::Accelerometer));   // a flag that is false
     EXPECT_FALSE(before->has(Cap::Fan));             // a flag that is not set
-    EXPECT_FALSE(before->has(Cap::DualStack));
     ASSERT_EQ(property_set("ro.thimsy.device.fan", "true"), 0);   // as thimsy-prop boot writes a flag
     ASSERT_EQ(property_set("ro.thimsy.device.panels", "2"), 0);
     ASSERT_EQ(property_set("ro.thimsy.device.leds", "1"), 0);
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_TRUE(caps->has(Cap::Fan));
-    EXPECT_TRUE(caps->has(Cap::DualStack));
+    // Two panels alone: no game across both yet (DUAL-PANEL-c), nor the Control Center (DUAL-PANEL-b).
+    EXPECT_FALSE(caps->has(Cap::DualStack));
+    EXPECT_FALSE(caps->has(Cap::ControlCenter));
     EXPECT_TRUE(caps->has(Cap::Leds));
     // Two conditions: RGB Follow Screen also needs its marker.
     EXPECT_FALSE(caps->has(Cap::LedFollow));
