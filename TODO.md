@@ -50,6 +50,14 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - geometry test image and cost measurement (§13).
   - The plan's status line ("not implemented") is stale and should be updated.
 
+## Sound after the Quick Menu (owner report, build 51, OWNER_DECISIONS_45.md sndresume52-1): fixed in the code, host-tested only, not tried on the Cube
+
+- [ ] 1. PPSSPP running a game with sound: open and close the Quick Menu 20 times, some of them quickly (open, close, open again within a second). The sound must be back every time, within a second of closing.
+- [ ] 2. Same with RetroArch and a Dolphin or Flycast game, and with Dual Screen on (the menu on the second screen never pauses the game, so nothing changes there).
+- [ ] 3. Logcat after a failure or a run: `adb logcat -d -s ThimsyAppControl PlaybackActivityMonitor AudioTrack AudioFlinger AAudio`. A healthy close shows `ThimsyAppControl: resumed <pkg>`, then `started N audio player(s) of <pkg> again`, then `audio player(s) of <pkg> playing again (check 1)`. `were still paused (check n): started again` means the start was lost and the second one fixed it (the new code at work). `PlaybackActivityMonitor: Thimsy: could not pause player` or `could not start player` means a player had no usable proxy: note which. `has N player(s) whose start is not reported yet: paused too` means the quick reopen case was hit.
+- [ ] 4. If the sound still fails: `adb shell dumpsys audio` (players of the game: state and mute) and `adb shell dumpsys media.audio_flinger` right after, and `adb logcat -d | grep -i "aaudio\|mmap\|NanoSfx"`: say whether the game's stream is an MMAP (low-latency) stream and whether `NanoSfx` opened its own just before. Nano's menu sounds stay open beside the game's stream (`NanoSfxPlayer`): the next change would close them when the menu closes over an app.
+- [ ] 5. Linux build: the same symptom check (open and close the Quick Menu over a game with sound, 20 times): the sound must come back.
+
 ## Text hairlines at 1440p (owner report 2026-12-10, OWNER_DECISIONS_45.md text): fixed in the code, not tried on a device
 
 - [ ] 1. Developer Options (the screen of the report) at 2560x1440: take an adb screencap and look at it 1:1. There must be no thin outlines around glyph cells: check the area just left of the S in "USB Debugging", the area under the e of "Debugging", and the highlighted white pill (where a hairline would be dark). The text should read as sharp as or sharper than before (65 to 128 px text is no longer magnified, text-3).

@@ -150,6 +150,51 @@ public final class AppControlCheck {
             expect(!o.admit("com.retroarch.aarch64", 550, 1004), "a suspend made before the close");
             expect(o.admit("com.retroarch.aarch64", 700, 1005), "the next start's suspend");
         });
+        run("a_start_not_reported_yet_still_counts_as_playing", () -> {
+            // The Quick Menu closed (start sent at 1000 ms) and opened again 200 ms later: the app has
+            // not reported the start, AudioService still has the player "paused". The suspend must
+            // pause it, or the app is frozen with the start handled and the track running.
+            final NanoAppSuspendPolicy.StartedPlayers s = new NanoAppSuspendPolicy.StartedPlayers();
+            expect(!s.playing(7, NanoAppSuspendPolicy.PLAYER_PAUSED, 1200), "paused and never started by Nano");
+            s.started(new int[] {7}, 1000);
+            expect(s.playing(7, NanoAppSuspendPolicy.PLAYER_PAUSED, 1200), "paused, start sent 200 ms ago");
+            expect(s.playing(7, NanoAppSuspendPolicy.PLAYER_STARTED, 1200), "reported playing");
+            expect(!s.playing(8, NanoAppSuspendPolicy.PLAYER_PAUSED, 1200), "another player");
+            expect(!s.playing(7, 4, 1200), "stopped by the app: left stopped");
+            expect(!s.playing(7, NanoAppSuspendPolicy.PLAYER_PAUSED, 1000 + 1501),
+                    "an old start no longer counts: the app paused it itself");
+            expect(!s.startPending(7, 1000 + 1502), "forgotten once old");
+            s.started(new int[] {9}, 5000);
+            s.released(9);
+            expect(!s.playing(9, NanoAppSuspendPolicy.PLAYER_PAUSED, 5100), "a released player");
+            s.started(null, 5000);
+        });
+        run("a_player_still_paused_after_its_resume_is_started_again", () -> {
+            expect(NanoAppSuspendPolicy.startAgain(NanoAppSuspendPolicy.PLAYER_PAUSED), "still paused");
+            expect(!NanoAppSuspendPolicy.startAgain(NanoAppSuspendPolicy.PLAYER_STARTED), "playing");
+            expect(!NanoAppSuspendPolicy.startAgain(4), "stopped by the app");
+            expect(!NanoAppSuspendPolicy.startAgain(0), "released");
+            expect(!NanoAppSuspendPolicy.startAgain(1), "idle");
+            expect(NanoAppSuspendPolicy.RECHECK_DELAYS_MS.length == 2
+                    && NanoAppSuspendPolicy.RECHECK_DELAYS_MS[0] < NanoAppSuspendPolicy.RECHECK_DELAYS_MS[1],
+                    "two checks, the second later");
+        });
+        run("a_check_of_an_earlier_resume_is_dropped_by_a_suspend_that_began_since", () -> {
+            final NanoAppSuspendPolicy.ResumeChecks c = new NanoAppSuspendPolicy.ResumeChecks();
+            final NanoAppSuspendPolicy.PausedPlayers held = new NanoAppSuspendPolicy.PausedPlayers();
+            final int scheduled = c.current("p");
+            expect(c.due("p", scheduled, false, held.holds("p")), "nothing since: the check runs");
+            // The menu opens again: the count goes up before the pause, the registry flag is not set yet.
+            c.suspending("p");
+            expect(!c.due("p", scheduled, false, false), "a suspend began since: dropped");
+            expect(c.due("p", c.current("p"), false, false), "a check of the new resume runs");
+            expect(!c.due("p", c.current("p"), true, false), "suspended: dropped");
+            held.paused("p", 1, new int[] {3});
+            expect(!c.due("p", c.current("p"), false, held.holds("p")), "players held paused: dropped");
+            held.take("p");
+            expect(c.due("p", c.current("p"), false, held.holds("p")), "nothing held again");
+            expect(c.due("q", c.current("q"), false, false), "another package");
+        });
         if (sFails.isEmpty()) System.out.println("ALL PASSED");
     }
 }
