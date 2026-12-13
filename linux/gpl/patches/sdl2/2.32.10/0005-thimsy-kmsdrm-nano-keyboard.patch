@@ -1,0 +1,334 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (step W40-later-keyboard, 2026-12-13; docs/linux/DECISIONS.md CU-KEYBOARD; nano-144's keyboard bridge, NanoMenuOverlay.cpp); compiled on the build host, not yet run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 5/5] kmsdrm: Nano's keyboard as the screen keyboard
+
+When a game starts text input, the KMSDRM driver asks Nano for its
+on-screen keyboard through the plane hook (thimsy_plane_osk_open, the
+nano-144 keyboard bridge). What the user commits arrives as text input
+followed by Return; a cancel sends nothing. Without the hook, or under
+THIMSY_HOOK=none, the driver has no screen keyboard, as upstream.
+
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c
+@@ -0,0 +1,207 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Thimsy OS: Nano's keyboard for SDL2; see SDL_kmsdrm_thimsy_osk.h. Everything below the "Common"
++   line is the same in Thimsy's SDL3 series; above it are SDL2's names for what differs. */
++
++#include "../../SDL_internal.h"
++
++#if defined(SDL_VIDEO_DRIVER_KMSDRM) && defined(SDL_THIMSY)
++
++#include <dlfcn.h>
++
++#include "SDL_log.h"
++#include "SDL_timer.h"
++#include "../SDL_sysvideo.h"
++#include "../../events/SDL_keyboard_c.h"
++#include "SDL_kmsdrm_thimsy_osk.h"
++
++#define THIMSY_OSK_TICKS() SDL_GetTicks64()
++/* SDL2 asks IsScreenKeyboardShown; it has no shown and hidden events. */
++#define THIMSY_OSK_SHOWN_EVENT() ((void)0)
++#define THIMSY_OSK_HIDDEN_EVENT() ((void)0)
++#define THIMSY_OSK_RETURN_KEY()                                \
++    do {                                                       \
++        SDL_SendKeyboardKey(SDL_PRESSED, SDL_SCANCODE_RETURN);  \
++        SDL_SendKeyboardKey(SDL_RELEASED, SDL_SCANCODE_RETURN); \
++    } while (0)
++
++/* ---- Common to Thimsy's SDL2 and SDL3 series from here on (the compatibility names above) ---- */
++
++/* The plane hook's keyboard (libthimsy-plane's thimsy/plane.h). */
++#define THIMSY_OSK_TEXT 0
++#define THIMSY_OSK_PASSWORD 1
++#define THIMSY_OSK_SHOWN 0
++#define THIMSY_OSK_COMMIT 1
++
++/* The longest text a commit hands the game at once; Nano's keyboard is for names and short fields. */
++#define THIMSY_OSK_TEXT_MAX 4096
++#define THIMSY_OSK_POLL_MS 50
++
++typedef int (*thimsy_osk_open_fn)(int type);
++typedef int (*thimsy_osk_poll_fn)(char *text, unsigned long cap);
++typedef void (*thimsy_osk_close_fn)(void);
++
++static struct
++{
++    int looked;
++    thimsy_osk_open_fn open;
++    thimsy_osk_poll_fn poll;
++    thimsy_osk_close_fn close;
++} s_osk;
++static int s_osk_shown;
++static Uint64 s_osk_next_poll;
++
++/* The hook's three calls, looked up once: the hook as Thimsy's recipe links it, and only when its
++   thimsy_plane_ready() is 1 (not under THIMSY_HOOK=none), as the rest of the glue uses it. */
++static int thimsy_osk_available(void)
++{
++    if (!s_osk.looked) {
++        void *handle = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
++        s_osk.looked = 1;
++        if (handle) {
++            void *p = dlsym(handle, "thimsy_plane_ready");
++            int (*ready)(void) = NULL;
++            if (p) {
++                SDL_memcpy(&ready, &p, sizeof(p));
++            }
++            if (ready && ready()) {
++                void *o = dlsym(handle, "thimsy_plane_osk_open");
++                void *q = dlsym(handle, "thimsy_plane_osk_poll");
++                void *c = dlsym(handle, "thimsy_plane_osk_close");
++                if (o && q && c) {
++                    SDL_memcpy(&s_osk.open, &o, sizeof(o));
++                    SDL_memcpy(&s_osk.poll, &q, sizeof(q));
++                    SDL_memcpy(&s_osk.close, &c, sizeof(c));
++                }
++            }
++            dlclose(handle); /* RTLD_NOLOAD: only the reference just taken */
++        }
++    }
++    return s_osk.open != NULL;
++}
++
++/* Asks Nano for its keyboard; 1 when it is asked (or already up). */
++static int thimsy_osk_show(int type)
++{
++    if (!thimsy_osk_available()) {
++        return 0;
++    }
++    if (s_osk_shown) {
++        return 1; /* SDL2 shows the keyboard at every SDL_StartTextInput */
++    }
++    if (!s_osk.open(type)) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Thimsy: Nano's keyboard could not be asked for");
++        return 0;
++    }
++    s_osk_shown = 1;
++    s_osk_next_poll = THIMSY_OSK_TICKS() + THIMSY_OSK_POLL_MS;
++    THIMSY_OSK_SHOWN_EVENT();
++    return 1;
++}
++
++static void thimsy_osk_hide(void)
++{
++    if (!s_osk_shown) {
++        return;
++    }
++    s_osk.close();
++    s_osk_shown = 0;
++    THIMSY_OSK_HIDDEN_EVENT();
++}
++
++void KMSDRM_Thimsy_OskPump(SDL_VideoDevice *_this)
++{
++    char text[THIMSY_OSK_TEXT_MAX];
++    Uint64 now;
++    int r;
++    (void)_this;
++    if (!s_osk_shown) {
++        return;
++    }
++    now = THIMSY_OSK_TICKS();
++    if (now < s_osk_next_poll) {
++        return;
++    }
++    s_osk_next_poll = now + THIMSY_OSK_POLL_MS;
++    r = s_osk.poll(text, sizeof(text));
++    if (r == THIMSY_OSK_SHOWN) {
++        return;
++    }
++    s_osk_shown = 0;
++    if (r == THIMSY_OSK_COMMIT) {
++        /* What the user typed, then Return: Nano's keyboard closes on its Enter, where a desktop
++           keyboard's user presses Return to end the field. */
++        if (text[0]) {
++            SDL_SendKeyboardText(text);
++        }
++        THIMSY_OSK_RETURN_KEY();
++    }
++    THIMSY_OSK_HIDDEN_EVENT();
++}
++
++void KMSDRM_Thimsy_OskQuit(SDL_VideoDevice *_this)
++{
++    (void)_this;
++    thimsy_osk_hide();
++}
++
++/* ---- SDL2's entry points ------------------------------------------------------------------------ */
++
++static SDL_bool KMSDRM_Thimsy_HasScreenKeyboardSupport(SDL_VideoDevice *_this)
++{
++    (void)_this;
++    return SDL_TRUE;
++}
++
++static void KMSDRM_Thimsy_ShowScreenKeyboard(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    (void)_this;
++    (void)window;
++    thimsy_osk_show(THIMSY_OSK_TEXT); /* SDL2 has no field types */
++}
++
++static void KMSDRM_Thimsy_HideScreenKeyboard(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    (void)_this;
++    (void)window;
++    thimsy_osk_hide();
++}
++
++static SDL_bool KMSDRM_Thimsy_IsScreenKeyboardShown(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    (void)_this;
++    (void)window;
++    return s_osk_shown ? SDL_TRUE : SDL_FALSE;
++}
++
++void KMSDRM_Thimsy_OskDevice(SDL_VideoDevice *device)
++{
++    if (!thimsy_osk_available()) {
++        return;
++    }
++    device->HasScreenKeyboardSupport = KMSDRM_Thimsy_HasScreenKeyboardSupport;
++    device->ShowScreenKeyboard = KMSDRM_Thimsy_ShowScreenKeyboard;
++    device->HideScreenKeyboard = KMSDRM_Thimsy_HideScreenKeyboard;
++    device->IsScreenKeyboardShown = KMSDRM_Thimsy_IsScreenKeyboardShown;
++}
++
++#endif /* SDL_VIDEO_DRIVER_KMSDRM && SDL_THIMSY */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.h b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.h
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.h
+@@ -0,0 +1,48 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Thimsy OS: Nano's keyboard for a game's text input (Thimsy OS docs/linux/DECISIONS.md
++   CU-KEYBOARD). SDL_StartTextInput shows the screen keyboard (with SDL_HINT_ENABLE_SCREEN_KEYBOARD,
++   as on Android, where SDL shows the system keyboard, Nano Keyboard on Thimsy's Android build); here
++   the plane hook's thimsy_plane_osk_* ask Nano, through nano-144's keyboard bridge, to show its own
++   keyboard over the game. A commit arrives as text input and a Return key, a cancel as nothing.
++   Without the hook (or an older one) SDL has no screen keyboard, as upstream. Built only with
++   SDL_THIMSY. */
++
++#ifndef SDL_kmsdrm_thimsy_osk_h_
++#define SDL_kmsdrm_thimsy_osk_h_
++
++#ifdef SDL_THIMSY
++
++struct SDL_VideoDevice;
++
++/* KMSDRM_CreateDevice: the screen keyboard's entry points, when the plane hook offers the keyboard. */
++extern void KMSDRM_Thimsy_OskDevice(struct SDL_VideoDevice *device);
++
++/* KMSDRM_PumpEvents: Nano's answer, at most every 50 ms while the keyboard is up. */
++extern void KMSDRM_Thimsy_OskPump(struct SDL_VideoDevice *_this);
++
++/* KMSDRM_VideoQuit: a keyboard still up is withdrawn. */
++extern void KMSDRM_Thimsy_OskQuit(struct SDL_VideoDevice *_this);
++
++#endif /* SDL_THIMSY */
++
++#endif /* SDL_kmsdrm_thimsy_osk_h_ */
+diff --git a/src/video/kmsdrm/SDL_kmsdrmevents.c b/src/video/kmsdrm/SDL_kmsdrmevents.c
+--- a/src/video/kmsdrm/SDL_kmsdrmevents.c
++++ b/src/video/kmsdrm/SDL_kmsdrmevents.c
+@@ -25,6 +25,9 @@
+ 
+ #include "SDL_kmsdrmvideo.h"
+ #include "SDL_kmsdrmevents.h"
++#ifdef SDL_THIMSY
++#include "SDL_kmsdrm_thimsy_osk.h"
++#endif
+ 
+ #ifdef SDL_INPUT_LINUXEV
+ #include "../../core/linux/SDL_evdev.h"
+@@ -39,6 +42,9 @@ void KMSDRM_PumpEvents(_THIS)
+ #elif defined SDL_INPUT_WSCONS
+     SDL_WSCONS_PumpEvents();
+ #endif
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_OskPump(_this);
++#endif
+ }
+ 
+ #endif /* SDL_VIDEO_DRIVER_KMSDRM */
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -48,6 +48,9 @@
+ #ifdef SDL_THIMSY
+ #include "SDL_kmsdrm_thimsy.h"
+ #endif
++#ifdef SDL_THIMSY
++#include "SDL_kmsdrm_thimsy_osk.h"
++#endif
+ #include <sys/stat.h>
+ #include <sys/param.h>
+ #include <sys/utsname.h>
+@@ -304,6 +307,10 @@ static SDL_VideoDevice *KMSDRM_CreateDevice(void)
+ 
+     device->PumpEvents = KMSDRM_PumpEvents;
+     device->free = KMSDRM_DeleteDevice;
++#ifdef SDL_THIMSY
++    /* Thimsy: Nano's keyboard for the game's text input (the plane hook's thimsy_plane_osk_*). */
++    KMSDRM_Thimsy_OskDevice(device);
++#endif
+ 
+     return device;
+ 
+@@ -1396,6 +1403,9 @@ void KMSDRM_VideoQuit(_THIS)
+ #ifdef SDL_THIMSY
+     KMSDRM_Thimsy_VideoQuit(_this);
+ #endif
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_OskQuit(_this);
++#endif
+ 
+     KMSDRM_DeinitDisplays(_this);
+ 

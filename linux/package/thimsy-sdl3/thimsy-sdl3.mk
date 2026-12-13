@@ -42,8 +42,12 @@ THIMSY_SDL3_THIMSY_LDFLAGS = -Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,
 # let SDL_Renderer pick its OpenGL renderer, which the patches do not turn; no
 # Vulkan or SDL_GPU (PanVK refuses Bifrost, overlay.md 3.1). No X11, Wayland
 # (O7's stage brings those) or HIDAPI (padd owns the pads, SDL_JOYSTICK_HIDAPI=0).
-# ALSA is the sound server-free image's audio (dmix).
+# ALSA is the sound server-free image's audio (dmix). SDL_UNIX_CONSOLE_BUILD:
+# SDL 3.4's CMake stops when neither X11 nor Wayland is found unless the build
+# says it is for the console (cmake/macros.cmake; found compiling W40-later-
+# keyboard, CU-KEYBOARD-9).
 THIMSY_SDL3_SDL_OPTS = \
+	-DSDL_UNIX_CONSOLE_BUILD=ON \
 	-DSDL_SHARED=ON \
 	-DSDL_STATIC=OFF \
 	-DSDL_TESTS=OFF \

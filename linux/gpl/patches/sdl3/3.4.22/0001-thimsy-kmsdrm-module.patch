@@ -1,7 +1,7 @@
 SPDX-License-Identifier: Zlib
-Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
+Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36); compile fixes 2026-12-13 (step W40-later-keyboard, CU-KEYBOARD-9)
 From: Thimsy <thimsy@users.noreply.github.com>
-Subject: [PATCH 1/5] kmsdrm: Thimsy's rotation, output and plane-hook module
+Subject: [PATCH 1/6] kmsdrm: Thimsy's rotation, output and plane-hook module
 
 Add Thimsy OS's KMSDRM module, built only with SDL_THIMSY (Thimsy's
 thimsy-sdl3 recipe passes it): the rotation contract for portrait panels
@@ -1631,7 +1631,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
-@@ -0,0 +1,804 @@
+@@ -0,0 +1,809 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1989,10 +1989,12 @@ new file mode 100644
 +    return s_gbm_state == 1;
 +}
 +
-+/* EGL entry points for the blit: SDL's own, plus the two current-state queries it does not load. */
++/* EGL entry points for the blit: SDL's own, plus the queries SDL does not load (eglQueryAPI is
++   not in SDL3's table, so both series take it from the library). */
 +static void *(*s_egl_getproc)(const char *name);
 +static EGLContext (*s_egl_current_context)(void);
 +static EGLSurface (*s_egl_current_surface)(EGLint readdraw);
++static EGLenum (*s_egl_query_api)(void);
 +static EGLBoolean (*s_egl_real_swap)(EGLDisplay dpy, EGLSurface surface);
 +
 +static void *thimsy_getproc(const char *name)
@@ -2013,9 +2015,12 @@ new file mode 100644
 +    SDL_memcpy(&s_egl_current_context, &p, sizeof(p));
 +    p = real_dlsym(lib, "eglGetCurrentSurface");
 +    SDL_memcpy(&s_egl_current_surface, &p, sizeof(p));
++    p = real_dlsym(lib, "eglQueryAPI");
++    SDL_memcpy(&s_egl_query_api, &p, sizeof(p));
 +    p = real_dlsym(lib, "eglSwapBuffers");
 +    SDL_memcpy(&s_egl_real_swap, &p, sizeof(p));
-+    return s_egl_getproc && s_egl_current_context && s_egl_current_surface && s_egl_real_swap;
++    return s_egl_getproc && s_egl_current_context && s_egl_current_surface && s_egl_query_api &&
++           s_egl_real_swap;
 +}
 +
 +/* The landscape surface for the rotating plane, with the plane's usable modifiers. */
@@ -2152,7 +2157,7 @@ new file mode 100644
 +        egl.CreateContext = _this->egl_data->eglCreateContext;
 +        egl.DestroyContext = _this->egl_data->eglDestroyContext;
 +        egl.BindAPI = _this->egl_data->eglBindAPI;
-+        egl.QueryAPI = _this->egl_data->eglQueryAPI;
++        egl.QueryAPI = s_egl_query_api;
 +        egl.GetCurrentContext = s_egl_current_context;
 +        egl.GetCurrentSurface = s_egl_current_surface;
 +        egl.GetProcAddress = thimsy_getproc;

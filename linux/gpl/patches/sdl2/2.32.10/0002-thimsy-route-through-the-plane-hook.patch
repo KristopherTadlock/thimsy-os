@@ -1,7 +1,7 @@
 SPDX-License-Identifier: Zlib
 Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
 From: Thimsy <thimsy@users.noreply.github.com>
-Subject: [PATCH 2/4] loadso: hand out the plane hook's interposers
+Subject: [PATCH 2/5] loadso: hand out the plane hook's interposers
 
 Thimsy's SDL links libthimsy-plane. SDL_LoadFunction hands out the hook's
 own definition of a name it interposes (libdrm's page flip, set-CRTC, atomic

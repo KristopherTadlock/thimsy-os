@@ -724,6 +724,9 @@ class TestS00Base(WorldCase):
         self.assertEqual((self.w.root / "run/thimsy/props/ro").stat().st_mode & 0o7777, 0o755)
         self.assertIn(["1000:1000", "/run/thimsy/update"], chown)
         self.assertEqual((self.w.root / "run/thimsy/update").stat().st_mode & 0o7777, 0o700)
+        # Nano's keyboard bridge for SDL games (CU-KEYBOARD-4).
+        self.assertIn(["1000:1000", "/run/thimsy/osk"], chown)
+        self.assertEqual((self.w.root / "run/thimsy/osk").stat().st_mode & 0o7777, 0o700)
         for f in ("protected_regular", "protected_fifos"):
             self.assertEqual(self.w.read("proc/sys/fs/" + f), "2")
 

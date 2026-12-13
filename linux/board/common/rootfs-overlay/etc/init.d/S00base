@@ -89,6 +89,11 @@ run_dirs() {
 	mkdir -p "$R/run/thimsy/update" &&
 		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/update" &&
 		chmod 0700 "$R/run/thimsy/update"
+	# Nano's keyboard bridge for SDL games (DECISIONS.md CU-KEYBOARD-4):
+	# the game, as nano, writes the field there and Nano writes the text back.
+	mkdir -p "$R/run/thimsy/osk" &&
+		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/osk" &&
+		chmod 0700 "$R/run/thimsy/osk"
 }
 
 # Charging while off (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN):

@@ -7,7 +7,8 @@
 #   make check      the core's tests with AddressSanitizer and UBSan (no libdrm or GL needed):
 #                   core_test (framebuffers, the shader's decisions) and menu_test (overlay.sock's
 #                   lines, the plane picker with the docked ARC, the menu's state machine on an
-#                   injected clock)
+#                   injected clock) and osk_test (Nano's keyboard: the bridge's client over a
+#                   temporary store)
 #   make check-shell  the hook itself against the fake libdrm, GBM, EGL and GLES of tests/fake/
 #                   (needs only their headers): the menu's paths, the gate, the watchdog, the video
 #                   reinit with a shader on, and the display extras (the output filter, the colour,
@@ -41,8 +42,8 @@ ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
-CORE_NAMES := core/fbtable core/shadestate core/turn core/menu core/menu_proto core/menu_plane
-SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/seqpacket shell/overlay_link shell/rescue_link shell/grid_worker shell/menu_kms shell/menu_quad shell/sample
+CORE_NAMES := core/fbtable core/shadestate core/turn core/menu core/menu_proto core/menu_plane core/osk
+SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/seqpacket shell/overlay_link shell/rescue_link shell/grid_worker shell/menu_kms shell/menu_quad shell/sample shell/osk
 MENU_CORE := core/menu core/menu_proto core/menu_plane
 FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl
 SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl
@@ -98,9 +99,15 @@ $(O)/test/menu_test: $(SRC)/tests/menu_test.c $(MENU_CORE:%=$(O)/asan/%.o) | gua
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -o $@
 
-check: guard $(O)/test/core_test $(O)/test/menu_test
+# Nano's keyboard: the bridge's client (core and shell) over a temporary store; libc only.
+$(O)/test/osk_test: $(SRC)/tests/osk_test.c $(O)/asan/core/osk.o $(O)/asan/shell/osk.o | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -lpthread -o $@
+
+check: guard $(O)/test/core_test $(O)/test/menu_test $(O)/test/osk_test
 	THIMSY_PLANE_FIXTURES=$(SRC)/tests/fixtures $(TEST_RUN) $(O)/test/core_test
 	$(TEST_RUN) $(O)/test/menu_test
+	$(TEST_RUN) $(O)/test/osk_test
 
 # ---- check-shell: the hook as a shared library, loaded before the fakes ------------------------------
 # The hook links no libdrm, GBM, EGL or GLES here (no -z defs): every such call resolves to

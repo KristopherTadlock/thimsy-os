@@ -1,7 +1,7 @@
 SPDX-License-Identifier: Zlib
 Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
 From: Thimsy <thimsy@users.noreply.github.com>
-Subject: [PATCH 5/5] audio: list the open playback devices for Thimsy's gate
+Subject: [PATCH 5/6] audio: list the open playback devices for Thimsy's gate
 
 SDL_Thimsy_OpenPlaybackDevices lists the open logical playback devices,
 so Thimsy's KMSDRM glue can pause them while the plane hook's pause gate
