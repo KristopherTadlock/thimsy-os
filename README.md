@@ -534,7 +534,10 @@ It also changes Nano:
   and the button map freeze the game or app under them (Android's cached-app
   freezer, through system_server's `thimsy_app_control`), so it stops using
   the CPU and GPU while the menu is up and carries on where it was when the
-  menu closes. Wi-Fi offers On, Off and Scan, and the row under it
+  menu closes. Its sound is paused before the freeze and started again after
+  the thaw, and checked twice (0.3 s and 1 s later) that it really plays;
+  opening the menu again right after closing it pauses the sound that was
+  just started, so the game's sound comes back every time. Wi-Fi offers On, Off and Scan, and the row under it
   shows the network you are connected to, with its signal bars. Android's own
   Settings app is in **Settings → System Settings → Android Settings**, and
   GammaRGB and GammaEQ are named RGB and EQ.

@@ -226953,10 +226953,10 @@ index 370c4aa2c06..264342f5186 100644
  key 318   BUTTON_THUMBR
  
 diff --git a/frameworks/base/media/java/android/media/AudioManagerInternal.java b/frameworks/base/media/java/android/media/AudioManagerInternal.java
-index c2632458435..c483c8627b5 100644
+index c2632458435..e6032194e36 100644
 --- a/frameworks/base/media/java/android/media/AudioManagerInternal.java
 +++ b/frameworks/base/media/java/android/media/AudioManagerInternal.java
-@@ -72,6 +72,24 @@ public abstract class AudioManagerInternal {
+@@ -72,6 +72,32 @@ public abstract class AudioManagerInternal {
       */
      public abstract void setInputMethodServiceUid(int uid);
  
@@ -226976,6 +226976,14 @@ index c2632458435..c483c8627b5 100644
 +     * (those uid still has).
 +     */
 +    public void thimsyStartPlayers(int uid, int[] piids) {
++    }
++
++    /**
++     * Thimsy: a little after {@link #thimsyStartPlayers}: starts once more each of piids that still
++     * reports paused, as the start never reached it. true: nothing is left to check.
++     */
++    public boolean thimsyRecheckPlayers(int uid, int[] piids) {
++        return true;
 +    }
 +
      public interface RingerModeDelegate {
@@ -229937,10 +229945,10 @@ index 9d8431149cf..922a9083e4f 100644
          ProcessRecord app;
 diff --git a/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java b/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java
 new file mode 100644
-index 00000000000..5c4aae0eabe
+index 00000000000..dcf50d8bc30
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,389 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -229970,6 +229978,7 @@ index 00000000000..5c4aae0eabe
 +import android.provider.Settings;
 +import android.util.Slog;
 +
++import com.android.server.BackgroundThread;
 +import com.android.server.LocalServices;
 +import com.android.server.gammaos.NanoAppSuspendPolicy;
 +
@@ -230017,6 +230026,7 @@ index 00000000000..5c4aae0eabe
 +    private static final NanoAppSuspendPolicy.Registry sRegistry = new NanoAppSuspendPolicy.Registry();
 +    private static final NanoAppSuspendPolicy.Ordering sOrdering = new NanoAppSuspendPolicy.Ordering();
 +    private static final NanoAppSuspendPolicy.PausedPlayers sPaused = new NanoAppSuspendPolicy.PausedPlayers();
++    private static final NanoAppSuspendPolicy.ResumeChecks sChecks = new NanoAppSuspendPolicy.ResumeChecks();
 +    private static volatile Boolean sSupported;
 +
 +    /**
@@ -230143,11 +230153,12 @@ index 00000000000..5c4aae0eabe
 +        // Recorded before the freeze, with when this suspend was made: a resume racing it (its caller
 +        // died) starts them, and an older resume still on its way does not.
 +        final long whenNs = NanoAppSuspendPolicy.requestTime(requestNs, SystemClock.elapsedRealtimeNanos());
++        sChecks.suspending(pkg);   // before the pause: drops the checks an earlier resume scheduled
 +        sPaused.paused(pkg, whenNs, audio != null ? audio.thimsyPausePlayers(uid) : new int[0]);
 +        final int status = suspendFreeze(token, pkg, requestNs, uid, ime);
 +        if (!sRegistry.isSuspended(pkg)) {
 +            final int[] players = sPaused.take(pkg);   // not frozen after all: play on
-+            if (audio != null && players.length > 0) audio.thimsyStartPlayers(uid, players);
++            startPlayers(pkg, uid, players);
 +        }
 +        return status;
 +    }
@@ -230265,15 +230276,43 @@ index 00000000000..5c4aae0eabe
 +            Slog.i(TAG, "resumed " + pkg);
 +            final int[] players = sPaused.takeUpTo(pkg,
 +                    NanoAppSuspendPolicy.requestTime(requestNs, SystemClock.elapsedRealtimeNanos()));
-+            final AudioManagerInternal audio = audio();
-+            if (audio != null && players.length > 0) {
-+                audio.thimsyStartPlayers(uid, players);
-+                Slog.i(TAG, "started " + players.length + " audio player(s) of " + pkg + " again");
-+            }
++            startPlayers(pkg, uid, players);
 +            return ok ? NanoAppSuspendPolicy.OK : NanoAppSuspendPolicy.PARTIAL;
 +        } finally {
 +            Binder.restoreCallingIdentity(ident);
 +        }
++    }
++
++    /**
++     * Starts the players a suspend paused, and checks on them after (NanoAppSuspendPolicy
++     * .RECHECK_DELAYS_MS): one that still reports paused never got its start, and gets another. A
++     * check is dropped once the package is suspended again (its players are paused on purpose) or
++     * every player plays. Outside mAm.
++     */
++    private void startPlayers(String pkg, int uid, int[] players) {
++        final AudioManagerInternal audio = audio();
++        if (audio == null || players.length == 0) return;
++        audio.thimsyStartPlayers(uid, players);
++        Slog.i(TAG, "started " + players.length + " audio player(s) of " + pkg + " again");
++        recheckPlayers(pkg, uid, players, 0, sChecks.current(pkg));
++    }
++
++    private void recheckPlayers(String pkg, int uid, int[] players, int attempt, int count) {
++        final long[] delays = NanoAppSuspendPolicy.RECHECK_DELAYS_MS;
++        if (attempt >= delays.length) return;
++        BackgroundThread.getHandler().postDelayed(() -> {
++            // Suspended again, or being: the players are paused on purpose.
++            if (!sChecks.due(pkg, count, sRegistry.isSuspended(pkg), sPaused.holds(pkg))) return;
++            final AudioManagerInternal audio = audio();
++            if (audio == null) return;
++            if (audio.thimsyRecheckPlayers(uid, players)) {
++                Slog.i(TAG, "audio player(s) of " + pkg + " playing again (check " + (attempt + 1) + ")");
++            } else {
++                Slog.w(TAG, "audio player(s) of " + pkg + " were still paused (check " + (attempt + 1)
++                        + "): started again");
++                recheckPlayers(pkg, uid, players, attempt + 1, count);
++            }
++        }, delays[attempt]);
 +    }
 +
 +    private int terminate(String pkg, long requestNs) {
@@ -230442,7 +230481,7 @@ index a856860085d..50fcf37e9d8 100644
      private boolean hasUnisocHdmiAudioEvidence() {
          final boolean ok = extconAudioAsserted() && drmExternalConnected();
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java b/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
-index d9251699ae1..d17d35b11b3 100644
+index d9251699ae1..4dd58fe1b4d 100644
 --- a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
 +++ b/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
 @@ -945,6 +945,10 @@ public class AudioService extends IAudioService.Stub
@@ -230517,7 +230556,7 @@ index d9251699ae1..d17d35b11b3 100644
          if (mNm.getZenMode() != Settings.Global.ZEN_MODE_NO_INTERRUPTIONS
                  && !isStreamMutedByRingerOrZenMode(AudioSystem.STREAM_MUSIC)
                  && DEVICE_MEDIA_UNMUTED_ON_PLUG_SET.contains(newDevice)
-@@ -12239,6 +12276,16 @@ public class AudioService extends IAudioService.Stub
+@@ -12239,6 +12276,21 @@ public class AudioService extends IAudioService.Stub
          /**
           * {@inheritDoc}
           */
@@ -230529,6 +230568,11 @@ index d9251699ae1..d17d35b11b3 100644
 +        @Override
 +        public void thimsyStartPlayers(int uid, int[] piids) {
 +            mPlaybackMonitor.thimsyStartPlayers(uid, piids);
++        }
++
++        @Override
++        public boolean thimsyRecheckPlayers(int uid, int[] piids) {
++            return mPlaybackMonitor.thimsyRecheckPlayers(uid, piids);
 +        }
 +
          @Override
@@ -230670,10 +230714,18 @@ index 00000000000..1b6c62ea458
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java b/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
-index 183e2ee83d4..ad99c6a6a82 100644
+index 183e2ee83d4..4ef6182d418 100644
 --- a/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
 +++ b/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
-@@ -302,6 +302,90 @@ public final class PlaybackActivityMonitor
+@@ -57,6 +57,7 @@ import android.util.SparseIntArray;
+ 
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.util.ArrayUtils;
++import com.android.server.gammaos.NanoAppSuspendPolicy;
+ import com.android.server.utils.EventLogger;
+ 
+ import java.io.PrintWriter;
+@@ -302,6 +303,140 @@ public final class PlaybackActivityMonitor
          }
      }
  
@@ -230683,13 +230735,22 @@ index 183e2ee83d4..ad99c6a6a82 100644
 +    // its app is frozen. The calls are one-way and reach the app in order: a pause the app had not
 +    // handled before the freeze is handled after the thaw, before the start.
 +
++    private final NanoAppSuspendPolicy.StartedPlayers mThimsyStarted =
++            new NanoAppSuspendPolicy.StartedPlayers();
++
 +    /*package*/ int[] thimsyPausePlayers(int uid) {
 +        final ArrayList<AudioPlaybackConfiguration> playing = new ArrayList<>();
++        final ArrayList<Integer> startPending = new ArrayList<>();
++        final long now = android.os.SystemClock.uptimeMillis();
 +        synchronized (mPlayerLock) {
 +            for (AudioPlaybackConfiguration apc : mPlayers.values()) {
-+                if (apc.getClientUid() == uid
-+                        && apc.getPlayerState() == AudioPlaybackConfiguration.PLAYER_STATE_STARTED) {
++                if (apc.getClientUid() != uid) continue;
++                // A start Nano sent a moment ago may not be reported yet: the player still plays.
++                if (mThimsyStarted.playing(apc.getPlayerInterfaceId(), apc.getPlayerState(), now)) {
 +                    playing.add(apc);
++                    if (apc.getPlayerState() != AudioPlaybackConfiguration.PLAYER_STATE_STARTED) {
++                        startPending.add(apc.getPlayerInterfaceId());
++                    }
 +                }
 +            }
 +        }
@@ -230705,7 +230766,11 @@ index 183e2ee83d4..ad99c6a6a82 100644
 +            }
 +        }
 +        final int[] paused = Arrays.copyOf(piids, n);
-+        thimsyAwaitPaused(paused);
++        if (startPending.size() > 0) {
++            Log.i(TAG, "Thimsy: uid:" + uid + " has " + startPending.size()
++                    + " player(s) whose start is not reported yet: paused too " + startPending);
++        }
++        thimsyAwaitPaused(paused, startPending);
 +        return paused;
 +    }
 +
@@ -230713,19 +230778,25 @@ index 183e2ee83d4..ad99c6a6a82 100644
 +     * Waits a little for the app to read the pauses: each is a one-way call the app's binder threads
 +     * have to take before the binder freeze can succeed (BINDER_FREEZE waits for its outstanding
 +     * transactions only 20 ms, twice), and an app that paused before the freeze never starves a
-+     * track. Its player reports PAUSED (or anything but STARTED) once it has. At most 100 ms; a slow
-+     * app is frozen anyway, its pause handled after the thaw, before the start.
++     * track. Its player reports PAUSED (or anything but STARTED) once it has. A player whose start
++     * was not reported yet is waited for until it reports STARTED and then PAUSED: its first report
++     * of PAUSED is the old one. At most 100 ms; a slow app is frozen anyway, its pause handled after
++     * the thaw, before the start.
 +     */
-+    private void thimsyAwaitPaused(int[] piids) {
++    private void thimsyAwaitPaused(int[] piids, List<Integer> startPending) {
 +        if (piids.length == 0) return;
 +        final long deadline = android.os.SystemClock.uptimeMillis() + 100;
++        final java.util.HashSet<Integer> sawStarted = new java.util.HashSet<>();
 +        for (;;) {
 +            boolean waiting = false;
 +            synchronized (mPlayerLock) {
 +                for (int piid : piids) {
 +                    final AudioPlaybackConfiguration apc = mPlayers.get(piid);
-+                    if (apc != null
-+                            && apc.getPlayerState() == AudioPlaybackConfiguration.PLAYER_STATE_STARTED) {
++                    if (apc == null) continue;
++                    final boolean started =
++                            apc.getPlayerState() == AudioPlaybackConfiguration.PLAYER_STATE_STARTED;
++                    if (started) sawStarted.add(piid);
++                    if (started || (startPending.contains(piid) && !sawStarted.contains(piid))) {
 +                        waiting = true;
 +                        break;
 +                    }
@@ -230751,9 +230822,11 @@ index 183e2ee83d4..ad99c6a6a82 100644
 +                }
 +            }
 +        }
++        final long now = android.os.SystemClock.uptimeMillis();
 +        for (AudioPlaybackConfiguration apc : toStart) {
 +            try {
 +                apc.getPlayerProxy().start();
++                mThimsyStarted.started(new int[] {apc.getPlayerInterfaceId()}, now);
 +            } catch (Exception e) {
 +                Log.w(TAG, "Thimsy: could not start player " + apc.getPlayerInterfaceId()
 +                        + " uid:" + uid, e);
@@ -230761,9 +230834,46 @@ index 183e2ee83d4..ad99c6a6a82 100644
 +        }
 +    }
 +
++    /**
++     * Some time after a resume: starts once more each of piids that still reports paused (the start
++     * never reached it). true: every one is playing, stopped or released, nothing more to check.
++     */
++    /*package*/ boolean thimsyRecheckPlayers(int uid, int[] piids) {
++        if (piids == null || piids.length == 0) return true;
++        final ArrayList<AudioPlaybackConfiguration> again = new ArrayList<>();
++        synchronized (mPlayerLock) {
++            for (int piid : piids) {
++                final AudioPlaybackConfiguration apc = mPlayers.get(piid);
++                if (apc == null || apc.getClientUid() != uid) continue;
++                if (NanoAppSuspendPolicy.startAgain(apc.getPlayerState())) again.add(apc);
++            }
++        }
++        for (AudioPlaybackConfiguration apc : again) {
++            Log.w(TAG, "Thimsy: player " + apc.getPlayerInterfaceId() + " uid:" + uid
++                    + " still paused after its resume: starting it again");
++            try {
++                apc.getPlayerProxy().start();
++                mThimsyStarted.started(new int[] {apc.getPlayerInterfaceId()},
++                        android.os.SystemClock.uptimeMillis());
++            } catch (Exception e) {
++                Log.w(TAG, "Thimsy: could not start player " + apc.getPlayerInterfaceId()
++                        + " uid:" + uid, e);
++            }
++        }
++        return again.isEmpty();
++    }
++
      private boolean checkBanPlayer(@NonNull AudioPlaybackConfiguration apc, int uid) {
          final boolean toBan = (apc.getClientUid() == uid);
          if (toBan) {
+@@ -596,6 +731,7 @@ public final class PlaybackActivityMonitor
+                 sEventLogger.enqueue(new EventLogger.StringEvent(
+                         "releasing player piid:" + piid));
+                 mPlayers.remove(new Integer(piid));
++                mThimsyStarted.released(piid);
+                 mDuckingManager.removeReleased(apc);
+                 mFadeOutManager.removeReleased(apc);
+                 mMutedPlayersAwaitingConnection.remove(Integer.valueOf(piid));
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 index d5eb63c8fb6..f0f53ef1f29 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
@@ -234727,10 +234837,10 @@ index c8520082839..6a38b864450 100644
              mServerSocket = new LocalServerSocket(SOCKET_NAME);
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java
 new file mode 100644
-index 00000000000..24b99cb374a
+index 00000000000..fa2bdfcb1be
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,344 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -234904,6 +235014,11 @@ index 00000000000..24b99cb374a
 +            for (int p : piids) m.merge(p, whenNs, Math::max);
 +        }
 +
++        /** Whether any player of pkg is held paused for a suspend. */
++        public synchronized boolean holds(String pkg) {
++            return mByPkg.containsKey(pkg);
++        }
++
 +        /** Every player held for pkg, forgotten (a close; a suspend that did not take effect). */
 +        public synchronized int[] take(String pkg) {
 +            return takeUpTo(pkg, Long.MAX_VALUE);
@@ -234926,6 +235041,92 @@ index 00000000000..24b99cb374a
 +            int i = 0;
 +            for (int p : out) r[i++] = p;
 +            return r;
++        }
++    }
++
++    /** AudioPlaybackConfiguration.PLAYER_STATE_STARTED and PLAYER_STATE_PAUSED (no Android types here). */
++    public static final int PLAYER_STARTED = 2;
++    public static final int PLAYER_PAUSED = 3;
++
++    /** How long after a resume starts a player again its state is checked, and how often. */
++    public static final long[] RECHECK_DELAYS_MS = {300, 1000};
++
++    /**
++     * Whether a player the resume started is to be started once more: it still reports paused, so the
++     * start never reached it (or was undone by a pause that was still queued behind it). A player that
++     * is playing, stopped or released is left alone: the app made it so.
++     */
++    public static boolean startAgain(int reportedState) {
++        return reportedState == PLAYER_PAUSED;
++    }
++
++    /**
++     * Players Nano started again after a thaw. The state AudioService keeps for a player is what the
++     * app last reported, and a start the app has not handled yet is not in it: a suspend made soon
++     * after a resume (the Quick Menu opened and closed, then opened again) finds the player "paused",
++     * leaves it playing, and the app is frozen with the start handled and the track running: it
++     * starves, AudioFlinger disables it, and the sound never comes back. So a player started within
++     * {@link #PENDING_START_MS} counts as playing for the next suspend whatever it reports. Thread-safe.
++     */
++    public static final class StartedPlayers {
++        public static final long PENDING_START_MS = 1500;
++        private final Map<Integer, Long> mAt = new HashMap<>();
++
++        /** The players a resume sent a start to, at nowMs. */
++        public synchronized void started(int[] piids, long nowMs) {
++            if (piids == null) return;
++            for (int p : piids) mAt.put(p, nowMs);
++        }
++
++        /** Whether a suspend at nowMs is to pause the player, which reports reportedState. */
++        public synchronized boolean playing(int piid, int reportedState, long nowMs) {
++            if (reportedState == PLAYER_STARTED) return true;
++            return reportedState == PLAYER_PAUSED && startPending(piid, nowMs);
++        }
++
++        /** Whether a start was sent to the player less than PENDING_START_MS before nowMs. */
++        public synchronized boolean startPending(int piid, long nowMs) {
++            final Long at = mAt.get(piid);
++            if (at == null) return false;
++            if (nowMs - at <= PENDING_START_MS) return true;
++            mAt.remove(piid);
++            return false;
++        }
++
++        /** The player was released. */
++        public synchronized void released(int piid) {
++            mAt.remove(piid);
++        }
++    }
++
++    /**
++     * Which suspend a check on started players belongs to. A suspend counts up before it pauses a
++     * player, so a check scheduled by an earlier resume sees a newer count and is dropped: it would
++     * start the player the suspend just paused, with the app about to be frozen (a running track
++     * nobody feeds). The registry flag is set only after the pause and the freeze, so it cannot tell.
++     * Thread-safe.
++     */
++    public static final class ResumeChecks {
++        private final Map<String, Integer> mCount = new HashMap<>();
++
++        /** A suspend of pkg begins (before its players are paused): the count to compare later. */
++        public synchronized int suspending(String pkg) {
++            final int n = current(pkg) + 1;
++            mCount.put(pkg, n);
++            return n;
++        }
++
++        public synchronized int current(String pkg) {
++            final Integer n = mCount.get(pkg);
++            return n == null ? 0 : n;
++        }
++
++        /**
++         * Whether a check made when the count was scheduledCount is still to run: no suspend began
++         * since, pkg is not suspended, and no player of it is held paused for a suspend.
++         */
++        public synchronized boolean due(String pkg, int scheduledCount, boolean suspended, boolean held) {
++            return current(pkg) == scheduledCount && !suspended && !held;
 +        }
 +    }
 +

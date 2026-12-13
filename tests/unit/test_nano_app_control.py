@@ -26,6 +26,10 @@ POLICY = GAMMAOS + "/NanoAppSuspendPolicy.java"
 SERVICE = AM + "/ThimsyAppControlService.java"
 OPTIMIZER = AM + "/CachedAppOptimizer.java"
 ANR = AM + "/ProcessErrorStateRecord.java"
+AUDIO = "frameworks/base/services/core/java/com/android/server/audio"
+MONITOR = AUDIO + "/PlaybackActivityMonitor.java"
+AUDIOSERVICE = AUDIO + "/AudioService.java"
+INTERNAL = "frameworks/base/media/java/android/media/AudioManagerInternal.java"
 SYSSERVER = "frameworks/base/services/java/com/android/server/SystemServer.java"
 NANO = "frameworks/base/cmds/gammaos-nano"
 CLIENT = NANO + "/NanoAppSuspendClient.cpp"
@@ -34,7 +38,8 @@ SEPOLICY = "system/sepolicy/private/"
 CHECKS = ("apps_may_be_suspended", "never_suspended", "only_root_may_ask", "sync_while_frozen_resumes_never_kills",
           "status_codes_distinct", "caller_death_resumes_what_it_suspended", "a_resume_ends_it_for_everyone",
           "terminate_ends_it_too", "app_has_focus", "a_late_suspend_never_refreezes_after_its_resume",
-          "an_old_resume_never_thaws_a_newer_suspend", "a_close_always_goes_ahead_and_supersedes_older_requests")
+          "an_old_resume_never_thaws_a_newer_suspend", "a_close_always_goes_ahead_and_supersedes_older_requests",
+          "a_start_not_reported_yet_still_counts_as_playing", "a_player_still_paused_after_its_resume_is_started_again")
 
 
 def section(patch, path):
@@ -203,6 +208,33 @@ class Wiring(util.TestCase):
             self.assertIn("NanoAppSuspendPolicy.SUPERSEDED", body, method)
         term = service[service.index("private int terminate("):]
         self.assertLess(term.index("synchronized (mAm)"), term.index("sOrdering.closed("))
+
+    def test_a_resumed_apps_audio_is_started_and_checked(self):
+        """sndresume52-1: the players a suspend paused are started after the thaw and checked 300 ms and
+        1 s later; a suspend soon after a resume pauses a player whose start is not reported yet; the
+        check stops when the package is suspended again."""
+        monitor = added(self.patch, MONITOR)
+        pause = monitor[monitor.index("int[] thimsyPausePlayers("):monitor.index("private void thimsyAwaitPaused(")]
+        self.assertIn("mThimsyStarted.playing(", pause)
+        start = monitor[monitor.index("void thimsyStartPlayers("):monitor.index("boolean thimsyRecheckPlayers(")]
+        self.assertIn("mThimsyStarted.started(", start)
+        recheck = monitor[monitor.index("boolean thimsyRecheckPlayers("):]
+        self.assertIn("NanoAppSuspendPolicy.startAgain(apc.getPlayerState())", recheck)
+        self.assertIn("mThimsyStarted.released(piid)", monitor)
+        self.assertIn("thimsyRecheckPlayers", added(self.patch, AUDIOSERVICE))
+        self.assertIn("thimsyRecheckPlayers", added(self.patch, INTERNAL))
+        service = arrangement.new_file(self.patch, SERVICE)
+        # Both places that start players (the resume, and a suspend that froze nothing) go through it.
+        self.assertEqual(service.count("audio.thimsyStartPlayers("), 1)
+        self.assertEqual(service.count("startPlayers(pkg, uid, players);"), 2)
+        body = service[service.index("private void recheckPlayers("):service.index("private int terminate(")]
+        self.assertIn("RECHECK_DELAYS_MS", body)
+        # A suspend counts up before it pauses a player, and a check of an earlier resume is dropped by
+        # that (the registry flag is set only after the pause and the freeze).
+        self.assertIn("sChecks.due(pkg, count, sRegistry.isSuspended(pkg), sPaused.holds(pkg))", body)
+        susp = service[service.index("private int suspend("):service.index("private int suspendFreeze(")]
+        self.assertLess(susp.index("sChecks.suspending(pkg)"), susp.index("audio.thimsyPausePlayers(uid)"))
+        self.assertIn("BackgroundThread.getHandler()", body)
 
     def test_selinux_type_and_context(self):
         self.assertIn("type thimsy_app_control_service, system_server_service, service_manager_type;",
