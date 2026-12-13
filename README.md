@@ -273,8 +273,12 @@ website offers Google Play, the App Store and the GPL source), so Thimsy
 builds it from that source with `tools/yabasanshiro2` (see "YabaSanshiro 2
 from source") and mirrors the APK, its source and its licence in this
 repo's `app-mirror-2` release. That APK is signed with a throwaway key, not
-Thimsy's. The free app lists only a few games of its own; Nano starts a game
-by file, which it is not known to limit (not checked on a device).
+Thimsy's. The free app lists only a few games of its own and refuses games
+handed to it by content URI unless it is the Pro build, so Nano starts a game
+by file path instead (the app's own `FileNameEx`, which nothing limits), and
+the app is on the All files access lists. Setup's BIOS installer copies the
+Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
+without it the app runs a built-in BIOS that cannot start most games.
 
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
 driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's

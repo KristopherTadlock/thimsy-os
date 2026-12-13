@@ -58,7 +58,7 @@ The setup step and Game Settings > Install Your Own BIOS Files list these (the f
 |---|---|---|---|
 | Required | PlayStation 2 | ARMSX2 | `ps2-0230a-20080220.bin`, `ps2-0230e-20080220.bin`, `ps2-0230j-20080220.bin`, `ps2-0220a-20060210.bin`, `ps2-0200a-20040614.bin`, `ps2-0200e-20040614.bin`, `ps2-0160a-20020207.bin`, `ps2-0100j-20000117.bin` |
 | Required | PS Vita | Vita3K | `PSVUPDAT.PUP`, `PSP2UPDAT.PUP` |
-| Required | Saturn | Beetle Saturn | `mpr-17933.bin`, `sega_101.bin`, `saturn_bios.bin` |
+| Required | Saturn | Beetle Saturn, YabaSanshiro 2 | `mpr-17933.bin`, `sega_101.bin`, `saturn_bios.bin` |
 | Required | 3DO | Opera | `panafz10.bin`, `panafz1.bin`, `panafz1j.bin`, `goldstar.bin`, `sanyotry.bin`, `panafz10e-anvil.bin` |
 | Required for Sega CD games | Sega CD | Genesis Plus GX, PicoDrive | `bios_CD_U.bin`, `bios_CD_E.bin`, `bios_CD_J.bin` |
 | Required for CD games | TurboGrafx-16 / PC Engine | Beetle PCE Fast | `syscard3.pce`, `syscard2.pce`, `syscard1.pce`, `gexpress.pce` |
@@ -864,13 +864,13 @@ Emulators: MAME4droid 2024 (not included; install it yourself). Required (not li
 
 ### Saturn
 
-Emulators: Beetle Saturn (the default Saturn core). Required: Beetle Saturn needs the BIOS of the game's region. YabaSanshiro 2, the optional standalone app, is not fed from here: it runs without a BIOS file, or uses one chosen in its own settings (where that folder is, is not verified).
+Emulators: Beetle Saturn (the default Saturn core) and YabaSanshiro 2 (the standalone app). Required: Beetle Saturn needs the BIOS of the game's region. YabaSanshiro 2 runs a built-in BIOS until it is told to use a file, which cannot start most games, so each Saturn file below is also copied to its app folder (`files/bios`, read from its own source: `BiosManager.getBiosDir`), and, when the app has no BIOS choice yet (or the file it chose is gone), its setting is made to name one file: `pref_bios_type` = `file` and `pref_bios_selected` = the file for the device's region (USA / Europe: `mpr-17933.bin`; Japan: `sega_101.bin`; `saturn_bios.bin` only when it is all there is). A choice made in the app (Built-in BIOS, or a file still there) is kept. With a file BIOS the app keeps its saves in `memory_filebios.ram`, apart from the built-in BIOS's `memory.ram` (yaba2fix52-2).
 
 | File | Size | SHA-1 / check | MD5 | Listed | How | Installed to |
 |---|---|---|---|---|---|---|
-| `mpr-17933.bin` USA / Europe | 512 KB | `faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3` | `3240872c70984b6cbfda1586cab68dbe` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/mpr-17933.bin` |
-| `sega_101.bin` Japan | 512 KB | `df94c5b4d47eb3cc404d88b33a8fda237eaf4720` | `85ec9ca47d8f6807718151cbcca8b964` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/sega_101.bin` |
-| `saturn_bios.bin` Japan v1.00 | 512 KB | `2b8cb4f87580683eb4d760e4ed210813d667f0a2` | `af5828fdff51384f99b3c4926be27762` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/saturn_bios.bin` (only for Japan, or when no other Saturn BIOS is there; Beetle Saturn does not read this name, it is kept as a spare for the YabaSanshiro core's old name, see OWNER_DECISIONS_45.md yaba2-5) |
+| `mpr-17933.bin` USA / Europe | 512 KB | `faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3` | `3240872c70984b6cbfda1586cab68dbe` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/mpr-17933.bin`; YabaSanshiro 2 `files/bios/mpr-17933.bin` |
+| `sega_101.bin` Japan | 512 KB | `df94c5b4d47eb3cc404d88b33a8fda237eaf4720` | `85ec9ca47d8f6807718151cbcca8b964` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/sega_101.bin`; YabaSanshiro 2 `files/bios/sega_101.bin` |
+| `saturn_bios.bin` Japan v1.00 | 512 KB | `2b8cb4f87580683eb4d760e4ed210813d667f0a2` | `af5828fdff51384f99b3c4926be27762` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/saturn_bios.bin` (only for Japan, or when no other Saturn BIOS is there; Beetle Saturn does not read this name, it is kept as a spare for the YabaSanshiro core's old name, see OWNER_DECISIONS_45.md yaba2-5); YabaSanshiro 2 `files/bios/saturn_bios.bin` under the same rule |
 
 ### ScummVM
 
@@ -1105,6 +1105,7 @@ hakuX's core needs no BIOS, MCPX ROM or hard disk image (its README). It reads t
 |---|---|---|
 | RetroArch | RetroArch's system folder (system_directory in retroarch.cfg; by default Internal storage/RetroArch/system) | microSD card/emulator_config/retroarch/system |
 | ARMSX2 | Internal storage/Android/data/com.armsx2/files/bios | unchanged (the BIOS stays on internal storage) |
+| YabaSanshiro 2 | YabaSanshiro 2's app folder, files/bios (and its BIOS setting) | unchanged |
 | Dolphin | Internal storage/Android/data/org.dolphinemu.dolphinemu/files/GC | microSD card/emulator_config/dolphin/GC (the GC folder becomes a link to it) |
 | Flycast | Flycast's home folder/data (by default Internal storage/Android/data/com.flycast.emulator/files/data) | microSD card/emulator_config/flycast/data |
 | DraStic | DraStic's system folder (by default its app folder, files/DraStic/system) | microSD card/emulator_config/drastic/system |

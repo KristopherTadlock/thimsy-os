@@ -302,11 +302,16 @@ class HostTests(util.TestCase):
                      "GcXboxE2e.ADashboardZipWithNoDataFolderIsSaid",
                      "GcXboxE2e.APartlyInstalledDashboardHasNoXbeAndIsNotCalledInstalled",
                      "GcXboxE2e.AKnownIplInPlaceIsNotCalledUnverified", "GcXboxE2e.AnUnknownMpalIplGoesToTheNtscFolders",
-                     "GcXboxE2e.XboxFilesWithoutADashboardSaySo"):
+                     "GcXboxE2e.XboxFilesWithoutADashboardSaySo",
+                     "SaturnE2e.TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile",
+                     "SaturnE2e.ADeviceInJapanTakesTheJapaneseFile", "SaturnE2e.AVersionNoteTheAppMadeIsKept",
+                     "SaturnE2e.AChoiceMadeInTheAppIsKeptAndAGoneFileIsReplaced",
+                     "SaturnE2e.TheSpareNameIsTakenWhenItIsAllThereIs", "SaturnE2e.WithoutTheAppNothingIsMadeForIt"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_multi("bioscatalog")
         for name in ("BiosCatalog.FilesAreConsistent", "BiosCatalog.GameCubeIplsGoWhereDolphinTakesThem",
-                     "BiosCatalog.XboxDashboardGoesToHakuXsCDrive", "BiosMatchers.GcIplHeader", "BiosMatchers.GcIplCheck",
+                     "BiosCatalog.XboxDashboardGoesToHakuXsCDrive", "BiosCatalog.SaturnFilesAlsoGoToYabaSanshiro2",
+                     "BiosMatchers.GcIplHeader", "BiosMatchers.GcIplCheck",
                      "BiosMatchers.ZipDashboard", "BiosMatchers.ZipMemberRead", "BiosMatchers.HashFile"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_multi("biosutil")
