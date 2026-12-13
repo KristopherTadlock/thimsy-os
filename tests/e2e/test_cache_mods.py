@@ -337,7 +337,7 @@ class CacheMods(ModCase):
                       out["sdcard/RetroArch/system/scummvm.ini"])
         self.assertFalse([n for n in out if n.endswith("scummvm_libretro_android.so") or n.startswith("sdcard/RetroArch/system/scummvm/")])
         self.assertEqual(self.shim_calls("curl"), [])
-        self.assertIn("|/system/etc/ppsspp_1.20.4.apk|", self.apps())
+        self.assertIn("|/system/etc/ppsspp_2.0.apk|", self.apps())
 
     def test_10_core_not_as_locked(self):
         """A core the cache lacks and the buildbot can't give stops the build, unless ALLOW_BUNDLED_CORES=1."""
