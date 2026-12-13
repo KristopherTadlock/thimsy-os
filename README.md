@@ -527,7 +527,9 @@ It also changes Nano:
   Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
   is on. While a game or app has focus (one Nano started, or one opened any
-  other way), **Close Game** or **Close App** is the first row; the cursor
+  other way, and really running and in front: not an app left running in the
+  background behind Nano's home, nor one whose process has died), **Close
+  Game** or **Close App** is the first row; the cursor
   lands on the row under it, and it asks first (*Close Game?*, with **No**
   selected), so a stray press never closes anything. Over a running app
   Display also has Screen Orientation. The Quick Menu, the Applications view
