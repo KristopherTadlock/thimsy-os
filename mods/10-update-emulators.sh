@@ -13,10 +13,13 @@ MODS="$(cd "$(dirname "$0")" && pwd)"
 source "$MODS/../scripts/modlib.sh"
 
 # name|url|sha256|file name in /system/etc|file it replaces (a pattern)
+# A sha256 of PENDING stops the build before any download: the file has not been
+# hashed yet (PPSSPP 2.0's APK is taken from the project's site, hashed, mirrored,
+# and the real hash goes in here).
 APKS=(
   "RetroArch 1.22.2|https://buildbot.libretro.com/stable/1.22.2/android/RetroArch_aarch64.apk|7bd5d208dfe93cc8e2ea6c04608948ce1a045980f160a58ca2d0993aa20ad213|RetroArch_aarch64.apk|RetroArch_aarch64.apk"
   "Flycast 2.7|https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-2.7.apk|1ac54d77b8283f6d58d077396d0916ec12c15b7e4ada9d957836a64590756c00|flycast-release.apk|flycast-release.apk"
-  "PPSSPP 1.20.4|https://www.ppsspp.org/files/1_20_4/ppsspp.apk|dd702a31270ecd68db37afee311d6efe08b1d4da9601d2750ce1a73bbd316c3f|ppsspp_1.20.4.apk|ppsspp_*.apk"
+  "PPSSPP 2.0|https://www.ppsspp.org/files/2_0/ppsspp.apk|PENDING|ppsspp_2.0.apk|ppsspp_*.apk"
 )
 
 # RetroArch cores and their assets have no stable releases; this takes the
@@ -40,6 +43,7 @@ fetch() {
 
 for entry in "${APKS[@]}"; do
   IFS='|' read -r name url sha file old <<<"$entry"
+  [[ "$sha" != PENDING ]] || { echo "$name has no sha256 yet: hash the APK from $url and put it in APKS" >&2; exit 1; }
   fetch "$url" "$CACHE/$file"
   echo "$sha  $CACHE/$file" | sha256sum -c --quiet || { rm -f "$CACHE/$file"; echo "checksum mismatch: $CACHE/$file (deleted from the cache)" >&2; exit 1; }
   matches=("$ETC"/$old)

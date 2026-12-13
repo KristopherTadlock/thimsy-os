@@ -13,6 +13,16 @@
   },
   "provision": [
     {
+      "file": "${sdcard}/PSP/SYSTEM/ppsspp.ini",
+      "format": "ini",
+      "section": "Graphics",
+      "mode": "ifUnset",
+      "template": "[Graphics]\n",
+      "values": {
+        "ExternalDisplay": 1
+      }
+    },
+    {
       "file": "${sdcard}/PSP/SYSTEM/controls.ini",
       "format": "ini",
       "section": "ControlMapping",

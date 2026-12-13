@@ -25,7 +25,7 @@ Emulators updated to their latest releases (installed on first boot):
 | RetroArch | 1.22.1 | 1.22.2 |
 | RetroArch cores | 152 cores, mixed 2023-2025 builds | one core per system (see `mods/retroarch-cores.txt`), latest buildbot nightlies at build time |
 | Flycast | 2.5 | 2.7 |
-| PPSSPP | 1.19.2 | 1.20.4 |
+| PPSSPP | 1.19.2 | 2.0 |
 
 The RetroArch cores are cut down to a curated set (see
 `mods/retroarch-cores.txt`), which shrinks `retroarch.tar.xz` from 336 MB to

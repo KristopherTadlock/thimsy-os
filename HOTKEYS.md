@@ -238,7 +238,7 @@ Bindings come from each emulator's source code at the shipped version.
 | Emulator | Save | Load | Fast forward | Rewind | Quit | Next disc | How |
 |---|---|---|---|---|---|---|---|
 | RetroArch | F2 | F4 | Space (toggle) | R held | `exit` (Esc, auto-save) | Page Up, Page Down, Page Up | `retroarch.cfg` keyboard binds. Keyboard hotkeys work without the Select hotkey-enable button. Rewind needs a core that can rewind, with Rewind on in RetroArch |
-| PPSSPP | F2 | F4 | F6 held | F7, one snapshot per press | `exit` | — | `PSP/SYSTEM/controls.ini` `[ControlMapping]`, keyboard device `1-` and default device `0-` appended. Rewind needs `RewindSnapshotInterval` set in PPSSPP |
+| PPSSPP | F2 | F4 | F6 held | F7, one snapshot per press | `exit` | — | `PSP/SYSTEM/controls.ini` `[ControlMapping]`, keyboard device `1-` and default device `0-` appended; `PSP/SYSTEM/ppsspp.ini` `[Graphics]` `ExternalDisplay = 1` (Mirror, PPSSPP 2.0's second-display setting) only when unset. Rewind needs `RewindSnapshotInterval` set in PPSSPP |
 | Flycast | F2 | F4 | F6 (toggle) | — | `exit` | — | `mappings/Android_Virtual.cfg`: the injected keys come from the "Virtual" device, which Flycast maps like a pad |
 | ARMSX2 | F2 | F4 | F6 (toggle) | — | F8 (save and exit), then `exit` | — | `shared_prefs/ARMSX2.xml` `pad.*.keycode`. Not if "Emulate USB Keyboard" is on |
 | Azahar | F2 (quick slot) | F4 | F6 (turbo toggle) | — | F8 (close game), then `exit` | — | `shared_prefs` `InputMapping_HostAxis_<keycode>` sets. Azahar's own hotkey Enable button must be unset |
