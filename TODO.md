@@ -1576,3 +1576,11 @@ OWNER_DECISIONS_45.md sdnotice52-1..3. 19 keys translated in all 21 languages; `
 - [ ] 5. Settings > Handheld settings (full Android): the entry's icon is the Thimsy logo, readable at its size, and tinted like the other entries (light and dark theme). If it is too detailed to read, say so (brand-6).
 - [ ] 6. Look through the launcher icons of GammaEQ, GammaShares and the other prebuilt apps for a leftover cube (brand-7).
 - [ ] 7. MTP friendly name (brand-8): connect to a Windows PC that cached "GammaOS Next" for this device; the name becomes Thimsy and the manufacturer in the device properties reads Thimsy (was "unknown") (reconnect once; if it still shows the old name, uninstall the device in Device Manager once).
+## Flycast app (item flycastapp52; OWNER_DECISIONS_45 flycastapp52-1): done on the host, not tried on the Cube
+Opening the Flycast app itself (not a game) is started by the component its games use. Cause not proven without a device log: if a check fails, run `adb logcat -v time | grep -E "GammaOS Nano|ps3menu: launching|ActivityTaskManager|flycast|Flycast"` while doing it and send the lines.
+- [ ] 1. Applications > Flycast: Flycast opens on its own game list (not a game, not a black screen) 3 times, each time from a cold start (Back held 3 s in between). The log has `GammaOS Nano: standalone launch intent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.flycast.emulator/.MainActivity` and no `could not resolve com.flycast.emulator`.
+- [ ] 2. A Dreamcast game from Nano, Back held 3 s, then Applications > Flycast: the app opens (the game is not started again), and a game started from Nano afterwards still starts.
+- [ ] 3. Android Games: add Flycast from Applications (X menu), start it from Android Games and from Recently Played: it opens as in check 1.
+- [ ] 4. Over a RetroArch game, the overlay's Applications > Flycast replaces the game with Flycast's game list. In Dual Screen, Second Screen App > Flycast opens it on the second screen and the pad stays on the main screen's game.
+- [ ] 5. Another app (PPSSPP, Dolphin) opened from Applications still opens as before.
+- Linux: not applicable (no Android activity); the table is shared code and has no Linux entry.

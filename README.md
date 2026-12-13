@@ -859,6 +859,12 @@ It also changes Nano:
   Applications view, and again (or Start alone) to close it. Over a game the
   overlay rises on it, and closing it, or B, returns to the game. Start and
   Select can no longer be hotkey buttons.
+- **Opening Flycast itself:** Applications, Android Games, the overlay's apps
+  list and the second screen's list are set up to open the Flycast app by the
+  same component its Dreamcast games start (its `MainActivity`), not by asking
+  Android for a launcher activity. Every other app is opened as before. This
+  aligns the route; the cause of the failure is not yet confirmed and none of it
+  has been tried on the Cube (TODO.md "Flycast app").
 - **Minima Applications grid:** in the Minima theme, and in the ES-DE theme
   when its Settings Theme is Minima (the ES-DE menu's Applications, Kiosk
   Mode's Start and Anbernic + Start), Applications is a launcher grid: five
