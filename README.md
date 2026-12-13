@@ -2771,6 +2771,13 @@ main screen only, and the second screen is for touch.
   app on the Cube's screen moves to the monitor. It runs as a trial: Keep This
   Main Screen? shows on the Cube's screen, and after 15 s the monitor is the
   main screen again unless you choose Keep. Monitor swaps back at once.
+  A game that is running is held still (suspended, as under a menu) from the
+  moment the swap is asked for until the screens have settled (it stays held
+  while Keep This Main Screen? is open, a few seconds after Keep and longer
+  after a revert), so it never sees its screen change
+  while it is drawing (PPSSPP crashed doing that). If the swap is refused the
+  game runs again at once. The second screen's backdrop follows the screen it
+  is on: after a swap it fills the monitor, not a square corner of it.
   - With the Cube's screen main, Nano works there as on a handheld, with
     touch. The monitor is the second screen: it shows only the app moved
     there (black with none), has no touch and no mouse pointer, and Nano
