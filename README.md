@@ -459,8 +459,17 @@ remove in an emulator is not added back (Nano keeps a record of what it offered)
 an emulator that is running is left until it closes, and a settings file is copied
 once to `Nano Backup/emulator-seed/<app>/` before its first edit. A settings
 file that does not exist yet (the emulator never ran) is never created: the
-folders go in after its first start. PPSSPP, Flycast, Joey64, YabaSanshiro 2 and
-M64Plus FZ are not seeded yet (see OWNER_DECISIONS_45.md, romseed).
+folders go in after its first start, which Nano waits for (it looks again every
+half minute for ten minutes after the home starts, then at each home start or
+closed game). On a fresh install the system folders do not exist yet, so for an
+installed emulator of its own (ARMSX2, Dolphin, Azahar, WatermelonDS, Joey64) Nano
+makes the system's folder (`ROMs/ps2`, `ROMs/n64`, in ES-DE's ROMs folder when it
+has one) and lists it, so the emulator is set up before the first game is copied
+in; a folder you delete is not made again. Joey64's folder list is seeded too.
+M64Plus FZ keeps no folder setting (its library comes from a scan you start in
+its menu, and from every game Nano starts in it), so there is nothing to seed.
+PPSSPP, Flycast and YabaSanshiro 2 are not seeded yet (see OWNER_DECISIONS_45.md,
+romseed and romlib52).
 
 Without `ESDE_APK`, the 1.2 build has no game frontend: the home is
 Trebuchet, and games start from RetroArch and the emulator apps.

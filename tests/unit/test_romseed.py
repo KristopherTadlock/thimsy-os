@@ -93,6 +93,24 @@ class RomSeedGlue(util.TestCase):
         # No settings file is ever created here.
         self.assertNotIn("O_TRUNC", glue)
 
+    def test_a_fresh_install_gets_its_folders_and_the_run_is_looked_at_again(self):
+        """romlib52: ARMSX2 (and Dolphin, Azahar, Joey64) had no ROM folder on a fresh install, because the
+        plan lists only folders that exist and a fresh install has none (the ROMs/ps2 folder comes with the first
+        game). Now an installed emulator of its own gets its system's folder made (not a RetroArch core, not a
+        folder the user chose, not one Nano offered before), and a run that found a settings file missing
+        (the emulator's setup is still running, or it has not started once) is looked at again every 30 s."""
+        (glue,) = shipped(self, "NanoMenuRomSeed.cpp")
+        self.assertIn("s.isStandalone() && s.scanSources.empty() && !s.romDir.empty()", glue)
+        self.assertIn("!nanoscummvm::listsGames(s.romDir, s.launchPkg) && dirThere(\"/data/data/\" + sf.pkg)", glue)
+        self.assertIn("offeredOf(sf.pkg).count(nanoromseed::sameFolderKey(nanoromseed::folderUri(f)))", glue)
+        self.assertIn("sf.makeDir = dir;", glue)
+        self.assertIn("mkdir(p.c_str(), 0775)", glue)
+        self.assertIn("constexpr int kLaterTries = 20;", glue)
+        self.assertIn("} else if (laterTries++ < kLaterTries) {", glue)
+        # A folder is made, never a settings file: ARMSX2.xml is the MaliSX2 pack's (a file made earlier would
+        # stop its first-run hook from installing the driver).
+        self.assertNotIn("O_CREAT", function_body(glue, "void NanoMenu::romSeedFollow() {"))
+
     def test_files_named_are_the_ones_nano_knows(self):
         engine, app_files = shipped(self, "NanoRomSeed.cpp", "NanoAppFiles.h")
         arm = re.search(r'kArmsx2Prefs = "([^"]+)"', app_files).group(1)
@@ -121,12 +139,13 @@ class RomSeedGrantList(util.TestCase):
         apps = set(re.findall(r'"([a-z0-9_.]+)"', re.search(r"APPS = \{(.*?)\};", java, re.S).group(1)))
         rows = re.findall(r'\{(?:"([a-z0-9_.]+)"|kRetroarchPkg),\s*"[^"]*",\s*(true|false), (?:true|false), (?:true|false)', engine,
                           re.S)
-        self.assertEqual(6, len(rows), rows)
+        self.assertEqual(7, len(rows), rows)
         needs = {pkg for pkg, grant in rows if grant == "true"}
         self.assertEqual({"com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "me.magnum.melondualds",
-                          "com.seedlessds.app"}, needs)
+                          "com.seedlessds.app", "com.joeysretro.joey64"}, needs)
         self.assertTrue(needs <= apps, needs - apps)
         self.assertEqual({"com.rfandango.haku_x", "org.scummvm.scummvm", "com.joeysretro.joey64"} | needs, apps)
+        self.assertIn('"/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb"', engine)
 
 
 class RomSeedBuildAndDocs(util.TestCase):
@@ -148,6 +167,10 @@ class RomSeedBuildAndDocs(util.TestCase):
         self.assertIn("nano_romseed_offered.txt", self.read("OWNER_DECISIONS_45.md"))
         for n in range(1, 8):
             self.assertIn(f"romseed-{n}", od)
+        for n in range(1, 6):
+            self.assertIn(f"romlib52-{n}", od)
+        self.assertIn("romlib52", self.read("TODO.md"))
+        self.assertIn("M64Plus FZ keeps no folder", readme)
         todo = self.read("TODO.md")
         self.assertIn("romseed49", todo)
         for word in ("ARMSX2", "Dolphin", "RetroArch", "running", "card"):
