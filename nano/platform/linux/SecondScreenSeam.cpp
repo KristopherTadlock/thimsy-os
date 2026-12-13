@@ -1,0 +1,459 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Linux's side of the SecondScreen seam (platform/seams/SecondScreen.h; DUAL-1b2, CU-DUAL-9 to
+// CU-DUAL-11): Dual Screen's second screen at the home, drawn by Nano's own Dual Screen pass.
+//
+// The session names the second screen in sys.thimsy.display.second while Dual Screen is arranged; the
+// splash lit the main screen. Here the second connector is lit on a CRTC the splash left free, at its own
+// mode, from three scanout buffers on the home's own card (drmAllocAhbTarget, as the main screen's).
+// Nano's pass draws into a canvas the size it expects (its own turn, sDrmRotMat) and the copy turns it
+// to the screen's (display/SecondScreen.h blitMatrix); when the two are the same turn the pass draws
+// straight into the scanout buffer. The first frame is a modeset, the next ones legacy page flips with no
+// event (FlipChain): the home drains its own events on the same card.
+//
+// Nano's surface for the screen is a 1x1 pbuffer: eglMakeCurrent needs one, and nothing draws into it.
+// Every splash and take-back turns the other CRTCs off, so poll() names a new screen after each one
+// (Display's splash count in the id) and Nano makes it again; drmStop frees the buffers first
+// (sDrmPlatformStopHook) while the card is still open.
+//
+// Needs EGL, GLES and a card: not built by the platform tests (G10 checks its syntax). Its plan and flips
+// are display/SecondScreen.cpp, which secondscreen_test drives over a fake card.
+
+#define LOG_TAG "ThimsySecondScreen"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+
+#include <android/hardware_buffer.h>
+#include <cutils/properties.h>
+#include <drm.h>
+#include <drm_mode.h>
+#include <log/log.h>
+#include <nanocompat/nanocompat.h>
+#include <thimsy/kms.h>
+
+#include "NanoMenuDrm.h"
+#include "platform/linux/display/Display.h"
+#include "platform/linux/display/SecondScreen.h"
+#include "platform/seams/SecondScreen.h"
+
+namespace ss = nanolinux::secondscreen;
+
+namespace {
+
+const char kDeviceRotationKey[] = "ro.thimsy.device.panel.rotation";
+const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_source";
+const char kFbconRotate[] = "/sys/class/graphics/fbcon/rotate";
+
+int sysIoctl(int fd, unsigned long request, void* arg) { return ::ioctl(fd, request, arg); }
+
+const thimsy::kms::IoctlFn& io() {
+    static const thimsy::kms::IoctlFn fn = [](int fd, unsigned long request, void* arg) {
+        return ::ioctl(fd, request, arg);
+    };
+    return fn;
+}
+
+std::string prop(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
+std::string trimmed(std::string s) {
+    const char* ws = " \t\r\n";
+    const size_t a = s.find_first_not_of(ws);
+    if (a == std::string::npos) return "";
+    return s.substr(a, s.find_last_not_of(ws) - a + 1);
+}
+
+std::string readFbcon() {
+    const int fd = open(kFbconRotate, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return "";
+    char buf[16] = {};
+    const ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+}
+
+int64_t nowMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+// The session's name for the second screen: read again when the key changes.
+std::atomic<bool> sKeyChanged{true};
+int sObserver = -1;
+std::string sName;
+
+// The screen lit here. Touched on the render thread only (Nano's loop and drmStop).
+struct Screen {
+    EGLDisplay dpy = EGL_NO_DISPLAY;
+    EGLSurface pbuffer = EGL_NO_SURFACE;   // Nano's surface for it (it destroys it)
+    bool gpu = false;                      // the buffers below are made (false after drmStop's hook)
+    ss::Plan plan;
+    android::AhbRenderTarget slots[ss::FlipChain::kSlots] = {};
+    std::unique_ptr<ss::FlipChain> chain;
+    int nativeW = 0, nativeH = 0;          // the scanout buffers
+    int canvasW = 0, canvasH = 0;          // what the pass draws into
+    bool direct = false;                   // the pass draws into the scanout buffer itself
+    ss::Mat blit;
+    GLuint canvasTex = 0, canvasFbo = 0, program = 0, vbo = 0;
+    GLint uA = -1, uTex = -1, aPos = -1;
+    int64_t lastErrorMs = 0;
+};
+Screen sScreen;
+int64_t sLastFailMs = -1000000;
+
+GLuint compile(GLenum type, const char* src) {
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[256] = {};
+        glGetShaderInfoLog(s, sizeof(log), nullptr, log);
+        ALOGW("second screen: shader: %s", log);
+        glDeleteShader(s);
+        return 0;
+    }
+    return s;
+}
+
+// The copy: each scanout pixel at clip q samples the canvas at (A q + 1) / 2.
+bool makeCopy(Screen* s) {
+    static const char kVs[] =
+            "attribute vec2 aPos;\n"
+            "uniform mat2 uA;\n"
+            "varying vec2 vUv;\n"
+            "void main() {\n"
+            "    vUv = (uA * aPos + 1.0) * 0.5;\n"
+            "    gl_Position = vec4(aPos, 0.0, 1.0);\n"
+            "}\n";
+    static const char kFs[] =
+            "precision mediump float;\n"
+            "uniform sampler2D uTex;\n"
+            "varying vec2 vUv;\n"
+            "void main() { gl_FragColor = texture2D(uTex, vUv); }\n";
+    const GLuint vs = compile(GL_VERTEX_SHADER, kVs);
+    const GLuint fs = compile(GL_FRAGMENT_SHADER, kFs);
+    if (!vs || !fs) {
+        if (vs) glDeleteShader(vs);
+        if (fs) glDeleteShader(fs);
+        return false;
+    }
+    s->program = glCreateProgram();
+    glAttachShader(s->program, vs);
+    glAttachShader(s->program, fs);
+    glLinkProgram(s->program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(s->program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        ALOGW("second screen: the copy's program did not link");
+        return false;
+    }
+    s->uA = glGetUniformLocation(s->program, "uA");
+    s->uTex = glGetUniformLocation(s->program, "uTex");
+    s->aPos = glGetAttribLocation(s->program, "aPos");
+
+    static const GLfloat kQuad[] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
+    GLint prevBuffer = 0;
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevBuffer);
+    glGenBuffers(1, &s->vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, s->vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kQuad), kQuad, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(prevBuffer));
+
+    // The canvas.
+    GLint prevTex = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+    glGenTextures(1, &s->canvasTex);
+    glBindTexture(GL_TEXTURE_2D, s->canvasTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, s->canvasW, s->canvasH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &s->canvasFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s->canvasFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s->canvasTex, 0);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        ALOGW("second screen: the %dx%d canvas is incomplete (0x%x)", s->canvasW, s->canvasH, status);
+        return false;
+    }
+    return true;
+}
+
+// As drmStop's releaseSlot: the FBO and texture, the EGL image, the framebuffer, the buffer.
+void freeSlot(android::AhbRenderTarget* t, EGLDisplay dpy) {
+    if (t->glFbo) glDeleteFramebuffers(1, &t->glFbo);
+    if (t->glTexture) glDeleteTextures(1, &t->glTexture);
+    if (t->eglImage != EGL_NO_IMAGE_KHR && dpy != EGL_NO_DISPLAY && android::sEglDestroyImageKHR)
+        android::sEglDestroyImageKHR(dpy, t->eglImage);
+    if (t->drmFbId != 0 && android::sDrmFd >= 0) ioctl(android::sDrmFd, DRM_IOCTL_MODE_RMFB, &t->drmFbId);
+    if (t->ahb) AHardwareBuffer_release(t->ahb);
+    *t = android::AhbRenderTarget{};
+    t->eglImage = EGL_NO_IMAGE_KHR;
+}
+
+// The CRTC off and every buffer freed; Nano's pbuffer stays (it destroys it).
+void freeGpu(Screen* s) {
+    if (s->chain) {
+        if (s->chain->lit()) s->chain->off();
+        s->chain.reset();
+    }
+    GLint fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    for (android::AhbRenderTarget& t : s->slots) {
+        if (fbo != 0 && static_cast<GLuint>(fbo) == t.glFbo) glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        freeSlot(&t, s->dpy);
+    }
+    if (s->canvasFbo) {
+        if (static_cast<GLuint>(fbo) == s->canvasFbo) glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &s->canvasFbo);
+    }
+    if (s->canvasTex) glDeleteTextures(1, &s->canvasTex);
+    if (s->vbo) glDeleteBuffers(1, &s->vbo);
+    if (s->program) glDeleteProgram(s->program);
+    s->canvasFbo = s->canvasTex = s->vbo = s->program = 0;
+    s->gpu = false;
+}
+
+// drmStop, with the card still open: the screen's buffers go before the splash turns its CRTC off.
+void stopHook() {
+    if (!sScreen.gpu) return;
+    ALOGI("second screen: the home is leaving the screen, freeing %s's buffers", sScreen.plan.connector.c_str());
+    freeGpu(&sScreen);
+}
+
+GLuint targetFbo(const Screen& s) {
+    return s.direct ? s.slots[s.chain->target()].glFbo : s.canvasFbo;
+}
+
+}  // namespace
+
+namespace nanoseam {
+namespace secondscreen {
+
+bool available() { return true; }
+
+bool poll(State* out) {
+    if (sObserver < 0) {
+        sObserver = nanocompat::addPropertyObserver(ss::kSecondKey,
+                                                    [](std::string_view, std::string_view) { sKeyChanged = true; });
+    }
+    if (sKeyChanged.exchange(false)) {
+        const std::string named = trimmed(prop(ss::kSecondKey));
+        if (named != sName) ALOGI("second screen: the session names %s", named.empty() ? "none" : named.c_str());
+        sName = named;
+    }
+    const nanolinux::display::HomeScreen home = nanolinux::display::homeScreen();
+    State now;
+    // The second screen is never the one the home shows now: while the session moves the main screen
+    // (Main Screen, DisplayRoute's output) the two can name the same kind for a moment.
+    now.on = !sName.empty() && home.shown && ss::isMonitor(sName) != home.onOutput;
+    now.id = now.on ? (std::hash<std::string>()(sName) ^ (home.splashes * 0x9E3779B97F4A7C15ull)) | 1u : 0;
+    now.mainIsMonitor = home.onOutput;
+    static State sLast;
+    static bool sHaveLast = false;
+    const bool changed = !sHaveLast || now.on != sLast.on || now.id != sLast.id ||
+                         now.mainIsMonitor != sLast.mainIsMonitor;
+    sLast = now;
+    sHaveLast = true;
+    if (out) *out = now;
+    return changed;
+}
+
+bool create(void* eglDisplay, void* eglConfig, void* eglContext, Created* out) {
+    (void)eglContext;
+    if (out) *out = Created();
+    if (sScreen.pbuffer != EGL_NO_SURFACE) release();
+    if (sName.empty() || android::sDrmFd < 0) return false;
+    if (nowMs() - sLastFailMs < 1000) return false;   // one try a second while it fails
+
+    Screen& s = sScreen;
+    s = Screen();
+    s.dpy = static_cast<EGLDisplay>(eglDisplay);
+    std::string why;
+    if (!ss::plan(android::sDrmFd, io(), sName, &s.plan, &why)) {
+        ALOGW("second screen: %s", why.c_str());
+        sLastFailMs = nowMs();
+        return false;
+    }
+    if (!s.plan.monitor) {
+        s.plan.turnDeg = ss::panelTurn(prop(kRotationSourceKey),
+                                       nanolinux::display::readPanelOrientation(android::sDrmFd, s.plan.connectorId,
+                                                                                sysIoctl),
+                                       readFbcon(), prop(kDeviceRotationKey));
+    }
+    s.nativeW = static_cast<int>(s.plan.mode.width);
+    s.nativeH = static_cast<int>(s.plan.mode.height);
+    int logicalW = 0, logicalH = 0;
+    ss::logicalSize(s.plan.mode.width, s.plan.mode.height, s.plan.turnDeg, &logicalW, &logicalH);
+    ss::Mat draw;
+    for (int i = 0; i < 4; i++) draw.m[i] = android::sDrmRotMat[i];
+    s.blit = ss::blitMatrix(draw, ss::outputMatrix(s.plan.turnDeg));
+    ss::canvasSize(logicalW, logicalH, draw, &s.canvasW, &s.canvasH);
+    s.direct = ss::isIdentity(s.blit) && s.canvasW == s.nativeW && s.canvasH == s.nativeH;
+
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    s.gpu = true;
+    bool ok = true;
+    uint32_t fbIds[ss::FlipChain::kSlots] = {};
+    for (int i = 0; ok && i < ss::FlipChain::kSlots; i++) {
+        s.slots[i].eglImage = EGL_NO_IMAGE_KHR;
+        ok = android::drmAllocAhbTarget(s.dpy, s.plan.mode.width, s.plan.mode.height, &s.slots[i], "second screen") &&
+             s.slots[i].drmFbId != 0;
+        fbIds[i] = s.slots[i].drmFbId;
+    }
+    if (ok && !s.direct) ok = makeCopy(&s);
+    if (ok) {
+        const EGLint attrs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+        s.pbuffer = eglCreatePbufferSurface(s.dpy, static_cast<EGLConfig>(eglConfig), attrs);
+        if (s.pbuffer == EGL_NO_SURFACE) {
+            ALOGW("second screen: eglCreatePbufferSurface failed: 0x%x", eglGetError());
+            ok = false;
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
+    if (!ok) {
+        freeGpu(&s);
+        s = Screen();
+        sLastFailMs = nowMs();
+        return false;
+    }
+    s.chain.reset(new ss::FlipChain(android::sDrmFd, io(), s.plan, fbIds));
+    android::sDrmPlatformStopHook = stopHook;
+    ALOGI("second screen: %s on CRTC %u at %dx%d, turned %d, drawn %dx%d%s", s.plan.connector.c_str(), s.plan.crtcId,
+          s.nativeW, s.nativeH, s.plan.turnDeg, s.canvasW, s.canvasH, s.direct ? " into the buffer itself" : "");
+    if (out) {
+        out->eglSurface = s.pbuffer;
+        out->width = logicalW;
+        out->height = logicalH;
+    }
+    return true;
+}
+
+bool owns(void* eglSurface) {
+    return sScreen.pbuffer != EGL_NO_SURFACE && static_cast<EGLSurface>(eglSurface) == sScreen.pbuffer;
+}
+
+void bind(void* eglSurface) {
+    if (!owns(eglSurface) || !sScreen.gpu || !sScreen.chain) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, targetFbo(sScreen));
+    glViewport(0, 0, sScreen.canvasW, sScreen.canvasH);
+}
+
+bool present(void* eglDisplay, void* eglSurface) {
+    (void)eglDisplay;
+    if (!owns(eglSurface)) return false;
+    Screen& s = sScreen;
+    if (!s.gpu || !s.chain) return true;   // freed by drmStop: made again after the splash
+    const int slot = s.chain->target();
+
+    if (!s.direct) {
+        // The canvas turned onto the scanout buffer, Nano's GL state kept.
+        GLint prevProgram = 0, prevBuffer = 0, prevTex = 0, prevActive = 0, prevViewport[4] = {};
+        GLint attribOn = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevBuffer);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActive);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+        glGetIntegerv(GL_VIEWPORT, prevViewport);
+        if (s.aPos >= 0) glGetVertexAttribiv(static_cast<GLuint>(s.aPos), GL_VERTEX_ATTRIB_ARRAY_ENABLED, &attribOn);
+        const GLboolean blend = glIsEnabled(GL_BLEND);
+        const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+        const GLboolean cull = glIsEnabled(GL_CULL_FACE);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, s.slots[slot].glFbo);
+        glViewport(0, 0, s.nativeW, s.nativeH);
+        glDisable(GL_BLEND);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glUseProgram(s.program);
+        glUniformMatrix2fv(s.uA, 1, GL_FALSE, s.blit.m);
+        glUniform1i(s.uTex, 0);
+        glBindTexture(GL_TEXTURE_2D, s.canvasTex);
+        glBindBuffer(GL_ARRAY_BUFFER, s.vbo);
+        glEnableVertexAttribArray(static_cast<GLuint>(s.aPos));
+        glVertexAttribPointer(static_cast<GLuint>(s.aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+        if (!attribOn) glDisableVertexAttribArray(static_cast<GLuint>(s.aPos));
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(prevBuffer));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
+        glActiveTexture(static_cast<GLenum>(prevActive));
+        glUseProgram(static_cast<GLuint>(prevProgram));
+        glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+        if (blend) glEnable(GL_BLEND);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        if (depth) glEnable(GL_DEPTH_TEST);
+        if (cull) glEnable(GL_CULL_FACE);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    // The flip waits on the buffer's implicit fence (the dma-buf's reservation): the GPU's work is
+    // only sent here.
+    glFlush();
+
+    std::string err;
+    if (!s.chain->present(&err)) {
+        const int64_t now = nowMs();
+        if (now - s.lastErrorMs >= 1000) {
+            ALOGW("second screen: %s", err.c_str());
+            s.lastErrorMs = now;
+        }
+    }
+    return true;
+}
+
+void release() {
+    Screen& s = sScreen;
+    if (s.gpu) {
+        ALOGI("second screen: %s off", s.plan.connector.c_str());
+        freeGpu(&s);
+    }
+    // Nano destroyed the pbuffer (releaseSecondarySurfaces, threadLoop's exit) before calling here.
+    s = Screen();
+}
+
+}  // namespace secondscreen
+}  // namespace nanoseam

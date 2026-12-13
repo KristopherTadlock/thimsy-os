@@ -69,7 +69,8 @@ TEST(DisplayRouteRule, TheModeAsAndroidReadsIt) {
         f.mode = m;
         EXPECT_TRUE(chooseDisplayRoute(f).docked) << m;
     }
-    // Dual Screen and Mirror are not done on Linux yet: the panel, the monitor left dark.
+    // Mirror is not done on Linux yet, nor Dual Screen while the screens are not arranged so: the
+    // panel, the monitor left dark.
     for (const char* m : {"dual", "mirror"}) {
         DisplayFacts f = arcFacts(true);
         f.mode = m;
@@ -79,6 +80,34 @@ TEST(DisplayRouteRule, TheModeAsAndroidReadsIt) {
         EXPECT_TRUE(r.hdmi) << m;
         EXPECT_NE(r.why.find(m), std::string::npos) << r.why;
     }
+}
+
+// Arranged as Dual Screen (the DualScreen module's main_now): Nano's output is the main screen, never
+// docked; the second screen is the DualScreen module's key (DUAL-1b2).
+TEST(DisplayRouteRule, DualScreenShowsOnTheMainScreen) {
+    DisplayFacts f = arcFacts(true);
+    f.mode = "dual";
+    f.dualMain = "monitor";
+    DisplayRoute r = chooseDisplayRoute(f);
+    EXPECT_FALSE(r.docked);
+    EXPECT_EQ(r.output, "HDMI-A-1");
+    EXPECT_EQ(r.why, "dual screen: HDMI-A-1 is the main screen");
+    f.dualMain = "panel";
+    r = chooseDisplayRoute(f);
+    EXPECT_FALSE(r.docked);
+    EXPECT_EQ(r.output, "panel");
+    EXPECT_EQ(r.why, "dual screen: the panel is the main screen");
+    // A main_now left from Dual Screen does nothing in another mode, nor with the monitor unplugged.
+    f.mode = "mirror";
+    f.dualMain = "monitor";
+    EXPECT_EQ(chooseDisplayRoute(f).output, "panel");
+    f = arcFacts(false);
+    f.mode = "dual";
+    f.dualMain = "monitor";
+    EXPECT_EQ(chooseDisplayRoute(f).output, "panel");
+    f = arcFacts(true);
+    f.dualMain = "panel";   // docked: main_now is not read
+    EXPECT_EQ(chooseDisplayRoute(f).output, "HDMI-A-1");
 }
 
 TEST(DisplayRouteRule, OnlyListedOutputsDock) {
@@ -328,6 +357,20 @@ TEST_F(DisplayRouteModuleTest, APlugInSettlesThenDocksAndNanoFollowsItself) {
     advance(1000);
     EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
     EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    EXPECT_TRUE(services.requests.empty());
+}
+
+TEST_F(DisplayRouteModuleTest, DualScreenMovesNanoToTheMainScreen) {
+    hdmi(true);
+    services.store().set("persist.gammaos.display.mode", "dual");
+    start();
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");   // not arranged yet
+    set("sys.gammaos.display.main_now", "monitor");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
+    set("sys.gammaos.display.main_now", "panel");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    EXPECT_TRUE(services.logged("dual screen: the panel is the main screen"));
     EXPECT_TRUE(services.requests.empty());
 }
 

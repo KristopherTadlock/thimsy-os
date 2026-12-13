@@ -43,6 +43,10 @@ constexpr const char kKeyDisplayLeased[] = "sys.thimsy.display.leased";
 // nano-144's keys (dual_screen_43_plan.md section 5).
 constexpr const char kKeyDisplayMain[] = "persist.gammaos.display.main";
 constexpr const char kKeyDisplayMainNow[] = "sys.gammaos.display.main_now";
+// The second screen's connector while the screens are arranged as Dual Screen, else "": Nano's home
+// lights it beside the main screen (DUAL-1b2, CU-DUAL-9; nano/platform/linux/SecondScreenSeam.cpp).
+// The main screen is DisplayRoute's output (core/DisplayRoute.h, from kKeyDisplayMainNow).
+constexpr const char kKeyDisplaySecond[] = "sys.thimsy.display.second";
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
 

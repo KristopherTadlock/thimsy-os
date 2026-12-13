@@ -236,6 +236,8 @@ platform/firmware/Power.cpp
 platform/firmware/Radios.cpp
 # platform/firmware/RgbFollow.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/RgbFollow.cpp
+# platform/firmware/SecondScreen.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/SecondScreen.cpp
 # platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Settings.cpp
 # platform/firmware/ShaderCompile.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

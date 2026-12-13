@@ -14,9 +14,12 @@
 //   - docked, Nano shows on that output alone, the panel off; while Nano asks for the panel for a
 //     dock notice (sys.thimsy.display.panel_notice "1"), on the panel instead, still docked (Android
 //     keeps the mode Docked and arranges the screens as mirror mode for the notice);
-//   - else on the panel ("panel"). Dual Screen and Mirror are not done on Linux yet (DUAL-1, MIRROR):
-//     their rows are hidden, and a "dual" or "mirror" carried over from an Android settings file
-//     leaves Nano on the panel, as the brief has it (CU-DISP-OUT-2).
+//   - arranged as Dual Screen (the DualScreen module's sys.gammaos.display.main_now, core/DualScreen.h),
+//     on the main screen: the listed output when it is "monitor", the panel when it is "panel", never
+//     docked; the second screen is the DualScreen module's sys.thimsy.display.second (DUAL-1b2);
+//   - else on the panel ("panel"). Mirror is not done on Linux yet (MIRROR): its row is hidden, and a
+//     "mirror", or a "dual" while the screens are not arranged as Dual Screen (CU-DISP-OUT-2), carried
+//     over from an Android settings file leaves Nano on the panel, as the brief has it.
 // What the module publishes: sys.thimsy.display.docked ("1" or "0"), .output (the connector name or
 // "panel"), .hdmi ("1" while any HDMI connector reads connected, listed or not) and .external ("1"
 // when device.json lists an output: Nano's Cap::ExternalDisplay).
@@ -59,6 +62,7 @@ struct DisplayFacts {
     std::vector<DisplayOutputSpec> listed;         // device.json's outputs, in its order
     std::map<std::string, bool> connected;         // every connector of /sys/class/drm, by name
     bool panelNotice = false;                      // sys.thimsy.display.panel_notice is "1"
+    std::string dualMain;                          // sys.gammaos.display.main_now: "monitor", "panel" or ""
 };
 
 struct DisplayRoute {
@@ -110,6 +114,12 @@ inline DisplayRoute chooseDisplayRoute(const DisplayFacts& f) {
     }
     if (candidate.empty()) {
         r.why = "no listed output is connected";
+        return r;
+    }
+    if (f.mode == "dual" && (f.dualMain == "monitor" || f.dualMain == "panel")) {
+        if (f.dualMain == "monitor") r.output = candidate;
+        r.why = "dual screen: " + (f.dualMain == "monitor" ? candidate : std::string("the panel")) +
+                " is the main screen";
         return r;
     }
     if (!displayModeDocked(f.mode)) {

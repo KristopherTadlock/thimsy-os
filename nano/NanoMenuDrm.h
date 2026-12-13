@@ -268,6 +268,10 @@ extern int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count
 // colour) waits for that flip and never races it. It must cost nothing when it has nothing to do:
 // no key or file read (the Linux display checks one atomic flag).
 extern void (*sDrmPlatformFrameHook)();
+// The platform's stop hook (DUAL-1b2, CU-DUAL-9; never set by the firmware): called on the render thread
+// at the start of drmStop(), while sDrmFd and the EGL context are still Nano's, so the platform turns off
+// and frees what it lit on the card itself (Linux: Dual Screen's second screen) before the card goes.
+extern void (*sDrmPlatformStopHook)();
 
 // ---------------------------------------------------------------------------
 // DRM function declarations

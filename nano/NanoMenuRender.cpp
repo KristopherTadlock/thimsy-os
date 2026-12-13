@@ -87,6 +87,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
 #include "platform/seams/OverlayLayer.h"   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
+#include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuSbIcons.h"   // embedded status-bar glyph PNGs (framework SystemUI vectors)
@@ -5696,6 +5697,19 @@ void NanoMenu::setupSecondaryEglSurfaces() {
     if (!mSecondaryEglSurfaces.empty()) return; // already set up
     if (panelsOff()) return;   // one screen at a time: the panels are off for the monitor
     if (mDisplay == EGL_NO_DISPLAY) return;
+    // A platform that lights the second screen itself (the second screen seam; Linux, CU-DUAL-9): its
+    // surface in place of SurfaceFlinger's layer, made only while Dual Screen is on (setDualPanel).
+    if (nanoseam::secondscreen::available()) {
+        nanoseam::secondscreen::Created made;
+        if (!mDualPanel ||
+            !nanoseam::secondscreen::create(mDisplay, nanoContextConfig(mDisplay, mContext), mContext, &made))
+            return;
+        mSecondaryEglSurfaces.push_back((EGLSurface)made.eglSurface);
+        mSecondaryCreatedSize.push_back({made.width, made.height});
+        mSecondaryAppliedLssH.push_back(-1);
+        ALOGI("NanoMenu: the second screen's surface is ready: %dx%d", made.width, made.height);
+        return;
+    }
 
     int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
 
@@ -7920,6 +7934,7 @@ if (sRingPrimedCount >= 2) {
             mHeight = mSecondaryCreatedSize[i].second;
         }
         glViewport(0, 0, mWidth, mHeight);
+        nanoseam::secondscreen::bind(mSecondaryEglSurfaces[i]);   // Linux: its own buffer (CU-DUAL-9)
         glClearColor(0.0f, 0.0f, 0.0f, nanoSecondaryClearAlpha(mOverlayMode, mOverlayWallpaper));
         glClear(GL_COLOR_BUFFER_BIT);
         setUiBlend();   // the primary pass can end with blending off: text would draw as blocks
@@ -8002,7 +8017,8 @@ if (sRingPrimedCount >= 2) {
             glClear(GL_COLOR_BUFFER_BIT);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
-        eglSwapBuffers(mDisplay, mSecondaryEglSurfaces[i]);
+        if (!nanoseam::secondscreen::present(mDisplay, mSecondaryEglSurfaces[i]))
+            eglSwapBuffers(mDisplay, mSecondaryEglSurfaces[i]);
         mWidth = primaryW;
         mHeight = primaryH;
     }

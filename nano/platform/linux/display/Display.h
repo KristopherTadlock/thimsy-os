@@ -83,6 +83,7 @@
 #include <stdint.h>
 
 #include <memory>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -162,6 +163,17 @@ std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Option
 bool followRoute();
 // Whether followRoute has a move waiting (the render loop keeps a frame coming for it).
 bool routePending();
+// The home's screen, for Dual Screen's second screen (DUAL-1b2; platform/linux/SecondScreenSeam.cpp),
+// on the render thread: whether the home shows (it splashed and holds the card: not the overlay
+// process, not released for a child), whether on the named output (a monitor) rather than the panel,
+// and how many times it was lit, which changes with every splash and take-back (each turns the other
+// CRTCs off, so the second screen is lit again after it).
+struct HomeScreen {
+    bool shown = false;
+    bool onOutput = false;
+    uint64_t splashes = 0;
+};
+HomeScreen homeScreen();
 using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
 
 // The rotation contract's sources, as degrees (0, 90, 180, 270) in device.json's convention, or -1
@@ -171,6 +183,13 @@ int rotationFromPanelOrientation(const std::string& enumName);  // the kernel's 
 int rotationFromFbcon(const std::string& text);                  // /sys/class/graphics/fbcon/rotate: 0 to 3
 int rotationFromDegrees(const std::string& text);                // "0", "90", "180" or "270"
 int rotationFromSfOrientation(const std::string& text);          // "ORIENTATION_90" ... (drmEarlySplash's)
+// The contract's pick: the first source, in the order device.json's rotation_source names (`wanted`,
+// that key's text), that names a rotation, each source's text read only when its turn comes ("" for
+// none). *source names the one used ("no source", and 0, when none does). Display's own panel
+// (chooseRotation) and Dual Screen's second panel (SecondScreen.h's panelTurn).
+int pickRotation(const std::string& wanted, const std::function<std::string()>& panelOrientation,
+                 const std::function<std::string()>& fbcon, const std::function<std::string()>& deviceRotation,
+                 const char** source);
 
 // PanelOrientation.cpp: the name of the value of DRM connector `connectorId`'s "panel orientation"
 // property, read on `drmFd` through `ioctlFn` (::ioctl in production); "" when the connector has

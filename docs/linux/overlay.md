@@ -472,8 +472,9 @@ lease as fd 9 (`THIMSY_DRM_LEASE_FD`), the overlay through thimsy-stage's `--lea
 `open()` (`libthimsy-plane`'s `lease.c`) turns the game's open of `/dev/dri/card0` into its lease,
 and Thimsy's SDL and RetroArch, which link the hook behind libc, ask its `thimsy_plane_open_card`
 first (SDL2's `0006`, SDL3's `0007`, RetroArch's `0005`; CU-DUAL-8). DUAL-1a (the session, the
-stage, the hook) and DUAL-1b1 (the game libraries) are written and host-tested; the overlay drawing
-on its lease is DUAL-1b2, and until then `Cap::DualScreen` stays off.
+stage, the hook), DUAL-1b1 (the game libraries) and DUAL-1b2 (Nano's home on two screens, the
+`SecondScreen` seam, CU-DUAL-9 to -11) are written and host-tested; the overlay drawing on its lease
+is DUAL-1b3, and until then `Cap::DualScreen` stays off.
 
 ## 5. The input path
 

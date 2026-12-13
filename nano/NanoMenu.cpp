@@ -105,6 +105,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
+#include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
 #include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
 #include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
@@ -6251,6 +6252,7 @@ if (sRingPrimedCount >= 2) {
     for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
         eglDestroySurface(mDisplay, mSecondaryEglSurfaces[i]);
     }
+    nanoseam::secondscreen::release();   // Linux: the second screen it lit (CU-DUAL-9)
     mSecondaryEglSurfaces.clear();
     mSecondarySurfaces.clear();
     if (!mSecondaryWallpaperControls.empty()) {

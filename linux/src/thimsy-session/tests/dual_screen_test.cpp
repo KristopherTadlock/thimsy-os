@@ -262,6 +262,7 @@ TEST_F(DualModuleTest, NoCapabilityUntilNanoDrawsOnTwoScreens) {
     EXPECT_EQ(key(kKeyDisplayLeases), "1");
     EXPECT_EQ(key(kKeyDisplayDual), "0");
     EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    EXPECT_EQ(key(kKeyDisplaySecond), "");
     launch();
     EXPECT_TRUE(holder->fds.empty());
     EXPECT_FALSE(kms.master);
@@ -271,11 +272,14 @@ TEST_F(DualModuleTest, MainNowFollowsTheModeTheMainKeyAndThePlug) {
     start();
     set(kKeyDisplayMode, "dual");
     EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");   // the home lights it beside the monitor (DUAL-1b2)
     set(kKeyDisplayMain, "panel");
     EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    EXPECT_EQ(key(kKeyDisplaySecond), "HDMI-A-1");
     hdmi(false);
     hotplug();
     EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    EXPECT_EQ(key(kKeyDisplaySecond), "");
     EXPECT_EQ(key(kKeyDisplayDual), "1");   // the row stays; the arrangement waits for a monitor
     hdmi(true);
     hotplug();

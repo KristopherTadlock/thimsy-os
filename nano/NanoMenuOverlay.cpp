@@ -67,6 +67,7 @@
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
+#include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -3811,6 +3812,14 @@ void NanoMenu::uiToPanel(bool on) {
 // coming back is shown after the frame drawn into it (mOverlayPendingShow, mPanelRevealPending).
 void NanoMenu::dualPanelTick() {
     panelAppTick();
+    // A platform that lights the second screen itself (Linux, CU-DUAL-9) says here what followDisplay0
+    // reads from DisplayManager on Android: Dual Screen on or off, its second screen, and whether the
+    // main screen is a monitor. Android's poll never reports a change.
+    nanoseam::secondscreen::State second;
+    if (nanoseam::secondscreen::poll(&second)) {
+        mTargetMonitor = second.mainIsMonitor;
+        setDualPanel(second.on, second.id);
+    }
     if (!mDualPanel) return;
     if (mSecondaryEglSurfaces.empty()) setupSecondaryEglSurfaces();
     uiToPanel(panelUiWanted());
@@ -4388,6 +4397,7 @@ void NanoMenu::releaseSecondarySurfaces() {
     if (mSecondaryEglSurfaces.empty() && mSecondaryWallpaperControls.empty()) return;
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     for (EGLSurface es : mSecondaryEglSurfaces) eglDestroySurface(mDisplay, es);
+    nanoseam::secondscreen::release();   // Linux: the second screen it lit goes off (CU-DUAL-9)
     mSecondaryEglSurfaces.clear();
     mSecondarySurfaces.clear();
     if (!mSecondaryWallpaperControls.empty()) {

@@ -10,7 +10,10 @@
 //   - SET_MASTER is refused while another holder has it (`masterHeldElsewhere`), the ioctls that
 //     need master (CREATE_LEASE, REVOKE_LEASE) are refused without it;
 //   - a lease needs a connector, a CRTC and, with universal planes, a plane, takes no object another
-//     lease holds, and gives a real descriptor (/dev/null here) that the caller closes.
+//     lease holds, and gives a real descriptor (/dev/null here) that the caller closes;
+//   - a connector lists its `modes` (none unless a test gives some); SETCRTC lights or turns off a
+//     CRTC (GETCRTC says which), PAGE_FLIP queues one flip per CRTC without an event and refuses the
+//     next with EBUSY until vblank() lands it, RMFB removes a framebuffer that `fbs` holds.
 #pragma once
 
 #include <drm/drm.h>
@@ -18,6 +21,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <stdio.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -39,6 +43,7 @@ class FakeKms {
         uint32_t typeId;
         bool connected;
         std::vector<uint32_t> encoders;
+        std::vector<struct drm_mode_modeinfo> modes;
     };
     struct Enc {
         uint32_t id;
@@ -62,6 +67,39 @@ class FakeKms {
     int probes = 0;
     std::map<uint32_t, std::vector<uint32_t>> leases;   // lessee id -> its objects
     std::vector<std::string> calls;                      // "set_master", "lease 31,41,51", "revoke 1" ...
+    // The lighting calls: what each CRTC shows (0: off) and the flip it has queued (0: none).
+    struct CrtcState {
+        uint32_t fb = 0;
+        uint32_t connector = 0;
+        uint16_t width = 0;
+        uint16_t height = 0;
+        uint32_t pendingFb = 0;
+    };
+    std::map<uint32_t, CrtcState> crtcState;
+    std::vector<uint32_t> fbs;          // framebuffers that exist (a test adds them; RMFB removes)
+    std::vector<std::string> kmsCalls;  // "setcrtc 85 fb 7 conn 172 1920x1080", "off 85", "flip 85 fb 8", "rmfb 7"
+
+    // A mode for a connector's list.
+    static struct drm_mode_modeinfo mode(uint16_t w, uint16_t h, uint32_t hz, bool preferred) {
+        struct drm_mode_modeinfo m;
+        memset(&m, 0, sizeof(m));
+        m.hdisplay = w;
+        m.vdisplay = h;
+        m.vrefresh = hz;
+        m.type = preferred ? DRM_MODE_TYPE_PREFERRED : 0;
+        snprintf(m.name, sizeof(m.name), "%ux%u", w, h);
+        return m;
+    }
+
+    // The vertical blank: every queued flip lands.
+    void vblank() {
+        for (auto& kv : crtcState) {
+            if (kv.second.pendingFb != 0) {
+                kv.second.fb = kv.second.pendingFb;
+                kv.second.pendingFb = 0;
+            }
+        }
+    }
 
     // An RK3566 handheld's card, as the VOP2 driver lists it on these boards: a DSI panel on video
     // port 1 and HDMI on port 0, each port a CRTC, a primary ("Esmart") and an overlay ("Cluster")
@@ -69,7 +107,7 @@ class FakeKms {
     static FakeKms handheld() {
         FakeKms k;
         k.crtcs = {68, 85};
-        k.conns = {{170, DRM_MODE_CONNECTOR_DSI, 1, true, {169}}, {172, DRM_MODE_CONNECTOR_HDMIA, 1, true, {171}}};
+        k.conns = {{170, DRM_MODE_CONNECTOR_DSI, 1, true, {169}, {}}, {172, DRM_MODE_CONNECTOR_HDMIA, 1, true, {171}, {}}};
         k.encs = {{169, 0x3}, {171, 0x3}};
         k.planes = {{50, 1, 0x1}, {57, 1, 0x2}, {64, 0, 0x3}, {80, 2, 0x1}};
         return k;
@@ -123,7 +161,7 @@ class FakeKms {
                 c->connector_type_id = conn->typeId;
                 c->connection = conn->connected ? 1 : 2;
                 copyOut(c->encoders_ptr, &c->count_encoders, conn->encoders);
-                c->count_modes = 0;   // the fake has no modes
+                copyOut(c->modes_ptr, &c->count_modes, conn->modes);
                 c->count_props = 0;
                 return 0;
             }
@@ -219,6 +257,56 @@ class FakeKms {
                 calls.push_back("revoke " + std::to_string(rl->lessee_id));
                 return 0;
             }
+            case DRM_IOCTL_MODE_GETCRTC: {
+                auto* c = static_cast<struct drm_mode_crtc*>(arg);
+                if (std::find(crtcs.begin(), crtcs.end(), c->crtc_id) == crtcs.end()) return err(ENOENT);
+                const CrtcState& st = crtcState[c->crtc_id];
+                c->fb_id = st.fb;
+                c->mode_valid = st.fb != 0 ? 1 : 0;
+                c->mode.hdisplay = st.width;
+                c->mode.vdisplay = st.height;
+                return 0;
+            }
+            case DRM_IOCTL_MODE_SETCRTC: {
+                auto* c = static_cast<struct drm_mode_crtc*>(arg);
+                if (std::find(crtcs.begin(), crtcs.end(), c->crtc_id) == crtcs.end()) return err(ENOENT);
+                CrtcState& st = crtcState[c->crtc_id];
+                if (c->fb_id == 0) {
+                    st = CrtcState();
+                    kmsCalls.push_back("off " + std::to_string(c->crtc_id));
+                    return 0;
+                }
+                if (!hasFb(c->fb_id) || !c->mode_valid || c->count_connectors != 1) return err(EINVAL);
+                const uint32_t conn = *reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(c->set_connectors_ptr));
+                if (!findConn(conn)) return err(ENOENT);
+                st.fb = c->fb_id;
+                st.connector = conn;
+                st.width = c->mode.hdisplay;
+                st.height = c->mode.vdisplay;
+                st.pendingFb = 0;
+                kmsCalls.push_back("setcrtc " + std::to_string(c->crtc_id) + " fb " + std::to_string(c->fb_id) +
+                                   " conn " + std::to_string(conn) + " " + std::to_string(st.width) + "x" +
+                                   std::to_string(st.height));
+                return 0;
+            }
+            case DRM_IOCTL_MODE_PAGE_FLIP: {
+                auto* f = static_cast<struct drm_mode_crtc_page_flip*>(arg);
+                auto it = crtcState.find(f->crtc_id);
+                if (it == crtcState.end() || it->second.fb == 0 || !hasFb(f->fb_id)) return err(EINVAL);
+                if (it->second.pendingFb != 0) return err(EBUSY);
+                it->second.pendingFb = f->fb_id;
+                kmsCalls.push_back("flip " + std::to_string(f->crtc_id) + " fb " + std::to_string(f->fb_id) +
+                                   (f->flags != 0 ? " event" : ""));
+                return 0;
+            }
+            case DRM_IOCTL_MODE_RMFB: {
+                const uint32_t id = *static_cast<uint32_t*>(arg);
+                auto it = std::find(fbs.begin(), fbs.end(), id);
+                if (it == fbs.end()) return err(ENOENT);
+                fbs.erase(it);
+                kmsCalls.push_back("rmfb " + std::to_string(id));
+                return 0;
+            }
             default:
                 return err(ENOTTY);
         }
@@ -245,6 +333,7 @@ class FakeKms {
         }
         return nullptr;
     }
+    bool hasFb(uint32_t id) const { return std::find(fbs.begin(), fbs.end(), id) != fbs.end(); }
     const Pl* findPlane(uint32_t id) const {
         for (const Pl& p : planes) {
             if (p.id == id) return &p;
