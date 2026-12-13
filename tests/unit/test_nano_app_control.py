@@ -39,7 +39,8 @@ CHECKS = ("apps_may_be_suspended", "never_suspended", "only_root_may_ask", "sync
           "status_codes_distinct", "caller_death_resumes_what_it_suspended", "a_resume_ends_it_for_everyone",
           "terminate_ends_it_too", "app_has_focus", "a_late_suspend_never_refreezes_after_its_resume",
           "an_old_resume_never_thaws_a_newer_suspend", "a_close_always_goes_ahead_and_supersedes_older_requests",
-          "a_start_not_reported_yet_still_counts_as_playing", "a_player_still_paused_after_its_resume_is_started_again")
+          "a_start_not_reported_yet_still_counts_as_playing", "a_player_still_paused_after_its_resume_is_started_again",
+          "a_check_of_an_earlier_resume_is_dropped_by_a_suspend_that_began_since")
 
 
 def section(patch, path):
@@ -234,6 +235,18 @@ class Wiring(util.TestCase):
         self.assertIn("sChecks.due(pkg, count, sRegistry.isSuspended(pkg), sPaused.holds(pkg))", body)
         susp = service[service.index("private int suspend("):service.index("private int suspendFreeze(")]
         self.assertLess(susp.index("sChecks.suspending(pkg)"), susp.index("audio.thimsyPausePlayers(uid)"))
+        # The check through its start and the suspend's count through its pause take one lock: a check's
+        # start never lands between a suspend's count and its pause (it would play on in the frozen app).
+        self.assertIn("private static final Object sAudioLock = new Object();", service)
+        self.assertLess(susp.index("synchronized (sAudioLock) {"), susp.index("sChecks.suspending(pkg)"))
+        self.assertLess(susp.index("audio.thimsyPausePlayers(uid)"), susp.index("suspendFreeze("))
+        start = susp.index("synchronized (sAudioLock) {")
+        held = susp[start:susp.index("\n        }\n", start)]   # the block itself: not the freeze
+        self.assertIn("sChecks.suspending(pkg);", held)
+        self.assertIn("audio.thimsyPausePlayers(uid)", held)
+        self.assertNotIn("suspendFreeze(", held)
+        self.assertLess(body.index("synchronized (sAudioLock) {"), body.index("sChecks.due("))
+        self.assertLess(body.index("sChecks.due("), body.index("done = audio.thimsyRecheckPlayers(uid, players);"))
         self.assertIn("BackgroundThread.getHandler()", body)
 
     def test_selinux_type_and_context(self):

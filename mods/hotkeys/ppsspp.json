@@ -17,6 +17,7 @@
       "format": "ini",
       "section": "Graphics",
       "mode": "ifUnset",
+      "always": true,
       "template": "[Graphics]\n",
       "values": {
         "ExternalDisplay": 1

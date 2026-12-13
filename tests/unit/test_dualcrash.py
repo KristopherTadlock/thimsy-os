@@ -33,7 +33,14 @@ class SecondSurface(dual.Sections):
         ov = self.left(OVERLAY)
         rebuild = dual.function(ov, "void NanoMenu::rebuildSecondarySurfaces(int w, int h) {")
         self.assertLess(rebuild.index("uiToPanel(false);"), rebuild.index("releaseSecondarySurfaces();"))
-        self.assertIn("if (mOverlayMode && mOverlayShown && !mMonitorLayerShown) mOverlayPendingShow = true;", rebuild)
+        # Made again and the UI put back in the same call: overlayTouchOnlyReconcile (top of the next loop)
+        # never sees the second screen without its surface or the UI, so a touch-only menu stays touch-only.
+        self.assertLess(rebuild.index("releaseSecondarySurfaces();"), rebuild.index("setupSecondaryEglSurfaces();"))
+        self.assertLess(rebuild.index("setupSecondaryEglSurfaces();"), rebuild.index("uiToPanel(panelUiWanted());"))
+        # The overlay's own layer comes back only for a UI that did not go back to the second screen.
+        self.assertIn("if (mOverlayMode && mOverlayShown && !mUiOnPanel && !mMonitorLayerShown) mOverlayPendingShow = true;",
+                      rebuild)
+        self.assertLess(rebuild.index("uiToPanel(panelUiWanted());"), rebuild.index("mOverlayPendingShow = true;"))
         release = dual.function(ov, "void NanoMenu::releaseSecondarySurfaces() {")
         self.assertIn("mSecondarySeenSize = {0, 0};", release)
 
@@ -60,7 +67,10 @@ class HoldTheGame(dual.Sections):
         # Not a drastic-nano session (its crash marker goes with the suspend; the DS player is refused a swap).
         self.assertIn("!t.native() && nanoscreen::swapHeld(", pause)
         # A new suspend cancels a resume that is waiting.
-        self.assertLess(pause.index("swapResumeCancel(&t);"), pause.index("nanoappctl::Client::get().suspend(t);"))
+        self.assertLess(pause.index("swapResumeCancel(&t)"), pause.index("nanoappctl::Client::get().suspend(t);"))
+        # The same game suspended again (a pausing Quick Menu raised over it): the hold is that suspend's
+        # again, so its next resume waits and the answers move the hold.
+        self.assertIn("if (swapResumeCancel(&t)) mSwapFroze = true;", pause)
         self.assertLess(pause.index("swapResumeCancel(nullptr);"), pause.index("nanoappctl::Client::get().resume(t);"))
         later = dual.function(self.left(OVERLAY), "void NanoMenu::swapResumeLater(const nanosuspend::Target& t) {")
         self.assertIn("if (mSwapResumeGen.load() != gen) return;", later)
@@ -81,10 +91,18 @@ class HoldTheGame(dual.Sections):
 
     def test_a_waiting_resume_is_not_lost_and_the_hold_is_set_where_the_swap_is_answered(self):
         ov = self.left(OVERLAY)
-        cancel = dual.function(ov, "void NanoMenu::swapResumeCancel(const nanosuspend::Target* keep) {")
+        cancel = dual.function(ov, "bool NanoMenu::swapResumeCancel(const nanosuspend::Target* keep) {")
         # Another game suspended meanwhile: the waiting game runs again at once, it is not left frozen.
         self.assertIn("if (keep && !(*keep == mSwapResumeTarget))", cancel)
         self.assertIn("nanoappctl::Client::get().resume(other);", cancel)
+        # The same game: reported, so the caller takes the hold back.
+        self.assertIn("same = true;", cancel)
+        self.assertIn("return same;", cancel)
+        # An action the game must run for takes a waiting resume over and makes it now (it is not left
+        # frozen under Close Game's ESC, a launch or a screen move).
+        ensure = dual.function(ov, "bool NanoMenu::overlayEnsureAppRunning(int timeoutMs) {")
+        self.assertLess(ensure.index("if (!mSwapResumePending) return true;"), ensure.index("mSwapResumePending = false;"))
+        self.assertLess(ensure.index("mSwapResumeGen.fetch_add(1);"), ensure.index("resumeAndWait(held, timeoutMs)"))
         call = dual.function(self.left(MONITOR_MODE), "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
         # The worker that gets the answer sets the hold, so a Quick Menu closed at once is not held to the cap.
         self.assertIn("if (call == MSC_TRY && mSwapHoldUntilMs.load() > 0)", call)
@@ -102,7 +120,7 @@ class HoldTheGame(dual.Sections):
 
     def test_the_state_is_declared(self):
         header = self.left(HEADER)
-        for text in ("void swapFreezeGame();", "void swapRefused();", "void swapResumeLater(const nanosuspend::Target& t);", "void swapResumeCancel(const nanosuspend::Target* keep);",
+        for text in ("void swapFreezeGame();", "void swapRefused();", "void swapResumeLater(const nanosuspend::Target& t);", "bool swapResumeCancel(const nanosuspend::Target* keep);",
                      "std::atomic<int64_t> mSwapHoldUntilMs{0};", "std::atomic<uint32_t> mSwapResumeGen{0};",
                      "void rebuildSecondarySurfaces(int w, int h);"):
             self.assertIn(text, header)

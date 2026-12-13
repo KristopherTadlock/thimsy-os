@@ -100,13 +100,19 @@ class RomSeedGlue(util.TestCase):
         folder the user chose, not one Nano offered before), and a run that found a settings file missing
         (the emulator's setup is still running, or it has not started once) is looked at again every 30 s."""
         (glue,) = shipped(self, "NanoMenuRomSeed.cpp")
-        self.assertIn("s.isStandalone() && s.scanSources.empty() && !s.romDir.empty()", glue)
+        self.assertIn("s.isStandalone() && s.scanSources.empty() && !dirOff && !s.romDir.empty()", glue)
+        # review52: nor a default folder the user removed from the system (Nano no longer scans it).
+        self.assertIn("for (const auto& d : s.disabledDefaultFolders) if (d == lowDir) dirOff = true;", glue)
         self.assertIn("!nanoscummvm::listsGames(s.romDir, s.launchPkg) && dirThere(\"/data/data/\" + sf.pkg)", glue)
         self.assertIn("offeredOf(sf.pkg).count(nanoromseed::sameFolderKey(nanoromseed::folderUri(f)))", glue)
         self.assertIn("sf.makeDir = dir;", glue)
         self.assertIn("mkdir(p.c_str(), 0775)", glue)
         self.assertIn("constexpr int kLaterTries = 20;", glue)
-        self.assertIn("} else if (laterTries++ < kLaterTries) {", glue)
+        # review52: only for a settings file not there yet (a running emulator gets a run when its game
+        # closes, not a look every 30 s while it is played), and each request has its own tries.
+        self.assertIn('waitSettings |= r.outcome == nanoromseed::Outcome::kLater && r.note == "no settings file yet";', glue)
+        self.assertIn("} else if (waitSettings && laterTries++ < kLaterTries) {", glue)
+        self.assertLess(glue.index("req = std::move(sNext);"), glue.index("laterTries = 0;   // the next request has its own tries"))
         # A folder is made, never a settings file: ARMSX2.xml is the MaliSX2 pack's (a file made earlier would
         # stop its first-run hook from installing the driver).
         self.assertNotIn("O_CREAT", function_body(glue, "void NanoMenu::romSeedFollow() {"))

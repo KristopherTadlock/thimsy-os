@@ -210,7 +210,9 @@ class NoAppLeft(dual.Sections):
         self.assertIn('String pkg = "";', bridge)
         self.assertIn("if (!pkg.equals(mLastFgPkg)) {", bridge)
         # Every update on the main thread, in order: the listener posts instead of writing.
-        self.assertIn("publishForegroundPackage(pkg);", bridge)
+        self.assertRegex(bridge, r"mMainHandler\.post\(\(\) -> \{\s*clearLeftPackage\(\);\s*publishForegroundPackage\(pkg\);\s*\}\);")
+        # No other one-argument call (one made straight on the listener's binder thread).
+        self.assertEqual(bridge.count("publishForegroundPackage(pkg);"), 1)
         self.assertIn("mMainHandler.post(() -> updateForegroundPackage());", bridge)
 
     def test_close_app_follows_the_live_task_and_process(self):
@@ -226,6 +228,12 @@ class NoAppLeft(dual.Sections):
         self.assertIn("in.fgGone = overlayFgGone();", overlay)
         self.assertIn("void NanoMenu::overlayFocusTick() {", overlay)
         self.assertIn("    overlayFocusTick();\n", overlay)
+        tick = overlay[overlay.index("void NanoMenu::overlayFocusTick() {"):]
+        tick = tick[:tick.index("\n}\n")]
+        # A removed task (exit, force-stop) leaves fg_pkg published and empty: the focus ends too.
+        self.assertIn("gone = (overlayFgPublished() && fg.empty()) || (fg == mRaiseFocus.pkg && overlayFgGone());", tick)
+        # What the raise suspended is resumed while the focus still names it, then the focus ends.
+        self.assertLess(tick.index("overlayPauseApp(false);"), tick.index("mRaiseFocus = nanofocus::Focus();"))
         self.assertEqual(overlay.count('property_set("sys.gammaos.nano.left_pkg", '), 3)
         rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
         self.assertIn("in.focus.fgGone = nanofocus::fgGone(", rescue)
