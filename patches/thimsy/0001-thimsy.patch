@@ -73709,10 +73709,10 @@ index b0e278f3bc0..3f8eeefb05e 100644
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..ac5aa14f3d3
+index 00000000000..ae70b537283
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,340 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -73740,6 +73740,7 @@ index 00000000000..ac5aa14f3d3
 +#define LOG_TAG "NanoMenu"
 +
 +#include <dirent.h>
++#include <errno.h>
 +#include <fcntl.h>
 +#include <limits.h>
 +#include <stdlib.h>
@@ -73764,6 +73765,7 @@ index 00000000000..ac5aa14f3d3
 +#include "NanoMenuUtils.h"
 +#include "NanoRaConfig.h"
 +#include "NanoRomSeed.h"
++#include "NanoScummvmList.h"
 +#include "NanoSdAdopt.h"
 +#include "NanoSdMove.h"
 +#include "NanoSystemsHeal.h"
@@ -73785,6 +73787,7 @@ index 00000000000..ac5aa14f3d3
 +bool sPending = false;    // a request came while one ran: sNext runs after it
 +Request sNext;
 +std::string sDoneKey;     // the request last finished in this process
++constexpr int kLaterTries = 20;   // looks again every 30 s while an emulator's settings are not there yet
 +
 +// What the seeding follows of a system: an edit to any of it changes the key.
 +std::string systemKey(const NanoMenu::XmbSystem& s, const std::string& pkg) {
@@ -73918,6 +73921,7 @@ index 00000000000..ac5aa14f3d3
 +    }
 +    std::thread([this, req = std::move(req)]() mutable {
 +        nanoThreadNormalPriority();
++        int laterTries = 0;
 +        for (;;) {
 +            if (readyForSeeding()) {
 +                std::vector<nanoromseed::SystemFolders> systems;
@@ -73926,12 +73930,37 @@ index 00000000000..ac5aa14f3d3
 +                    sf.system = s.id;
 +                    sf.pkg = playerOf(s);
 +                    sf.dirs = romSeedCandidates(s, req.romsRoot);
++                    // A fresh install has no ROM folders yet. An installed emulator of its own (not a RetroArch
++                    // core) gets its system's folder made, in ES-DE's ROMs folder or else ROMs on internal
++                    // storage, so its list is set up before the first game is copied in (romlib52). Not
++                    // when the user chose the folders of the system, nor a folder Nano offered before (one
++                    // the user deleted stays deleted), nor ScummVM's, which has no ROM folder.
++                    if (s.isStandalone() && s.scanSources.empty() && !s.romDir.empty() &&
++                        s.romDir.find('/') == std::string::npos && s.romDir[0] != '.' &&
++                        !nanoscummvm::listsGames(s.romDir, s.launchPkg) && dirThere("/data/data/" + sf.pkg)) {
++                        const std::string dir = (req.romsRoot.empty() ? std::string("/storage/emulated/0/ROMs") : req.romsRoot) +
++                                                "/" + s.romDir;
++                        nanoromseed::Folder f;
++                        if (nanoromseed::folderOf(dir, &f) && !offeredOf(sf.pkg).count(nanoromseed::sameFolderKey(nanoromseed::folderUri(f))))
++                            sf.makeDir = dir;
++                    }
 +                    systems.push_back(sf);
 +                }
 +                const std::vector<nanoromseed::Seed> seeds = nanoromseed::plan(
 +                    req.romsRoot, systems,
 +                    [](const std::string& v) { return v == "primary" || dirThere("/mnt/media_rw/" + v); },
-+                    [](const std::string& p) { return dirThere(p); });
++                    [](const std::string& p) { return dirThere(p); },
++                    [](const std::string& p) {
++                        // Through the storage daemon, as the app's own folders are made: the folder belongs to
++                        // the media owner and every app's grant can reach it. The ROMs folder above it first.
++                        const size_t slash = p.find_last_of('/');
++                        if (slash == std::string::npos || slash == 0) return false;
++                        const std::string parent = p.substr(0, slash);
++                        if (!dirThere(parent) && mkdir(parent.c_str(), 0775) != 0 && errno != EEXIST) return false;
++                        if (!dirThere(p) && mkdir(p.c_str(), 0775) != 0 && errno != EEXIST) return false;
++                        ALOGI("romseed: made %s", p.c_str());
++                        return dirThere(p);
++                    });
 +                nanoromseed::Env env;
 +                env.installed = [](const std::string& pkg) { return dirThere("/data/data/" + pkg); };
 +                env.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };
@@ -73999,6 +74028,17 @@ index 00000000000..ac5aa14f3d3
 +                if (nanoromseed::allSettled(reports)) {
 +                    std::lock_guard<std::mutex> lk(sLock);
 +                    sDoneKey = req.key;
++                } else if (laterTries++ < kLaterTries) {
++                    // A fresh install sits at the home with nothing to start another run: an emulator whose
++                    // settings file is not there yet (its setup is still running, or it has not started once)
++                    // is looked at again in half a minute, for a while (romlib52).
++                    bool newer = false;
++                    for (int i = 0; i < 30 && !newer; i++) {
++                        sleep(1);
++                        std::lock_guard<std::mutex> lk(sLock);
++                        newer = sPending;
++                    }
++                    if (!newer) continue;   // else the newer request below runs instead
 +                }
 +            }
 +            std::lock_guard<std::mutex> lk(sLock);
@@ -90073,10 +90113,10 @@ index 00000000000..71035eeedae
 +}  // namespace nanoreturnplace
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..ec4200e4604
+index 00000000000..d6a34b98851
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,924 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -90100,6 +90140,8 @@ index 00000000000..ec4200e4604
 +#include <stdlib.h>
 +#include <string.h>
 +#include <strings.h>
++
++#include <stdint.h>
 +
 +#include <algorithm>
 +#include <set>
@@ -90697,6 +90739,123 @@ index 00000000000..ec4200e4604
 +    return mergeSet(text, "folders", values, why, true);
 +}
 +
++// ---- Joey64's launcher settings: an androidx DataStore Preferences file (a protobuf) ----
++//
++// The file is repeated field 1, one per setting: a message with the key (field 1, a string) and the value
++// (field 2). A value that is a set of strings is field 6 holding repeated field 1 strings (rom_folders, the
++// folders Joey64 lists games from). Only that one setting is touched: every other entry is copied as it is.
++
++namespace {
++
++bool pbReadVarint(const std::string& s, size_t* pos, size_t end, uint64_t* v) {
++    *v = 0;
++    for (int shift = 0; *pos < end && shift < 64; shift += 7) {
++        const unsigned char b = (unsigned char)s[(*pos)++];
++        *v |= (uint64_t)(b & 0x7f) << shift;
++        if (!(b & 0x80)) return true;
++    }
++    return false;
++}
++
++void pbPutVarint(std::string* out, uint64_t v) {
++    while (v >= 0x80) {
++        out->push_back((char)((v & 0x7f) | 0x80));
++        v >>= 7;
++    }
++    out->push_back((char)v);
++}
++
++// One length-delimited field: its tag byte, its length and its bytes.
++void pbPutField(std::string* out, char tag, const std::string& body) {
++    out->push_back(tag);
++    pbPutVarint(out, body.size());
++    out->append(body);
++}
++
++// The next length-delimited field of [*pos, end) with the tag byte `tag`: its bytes in *body.
++bool pbReadField(const std::string& s, size_t* pos, size_t end, char tag, std::string* body) {
++    if (*pos >= end || s[*pos] != tag) return false;
++    (*pos)++;
++    uint64_t len;
++    if (!pbReadVarint(s, pos, end, &len) || len > end - *pos) return false;
++    body->assign(s, *pos, (size_t)len);
++    *pos += (size_t)len;
++    return true;
++}
++
++}  // namespace
++
++Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why) {
++    const std::string& t = *text;
++    std::string out;
++    bool found = false, changed = false;
++    for (size_t pos = 0; pos < t.size();) {
++        const size_t entryStart = pos;
++        std::string entry;
++        if (!pbReadField(t, &pos, t.size(), 0x0a, &entry)) {
++            *why = "not a DataStore settings file";
++            return Result::kSkip;
++        }
++        size_t e = 0;
++        std::string key, value;
++        if (!pbReadField(entry, &e, entry.size(), 0x0a, &key) || !pbReadField(entry, &e, entry.size(), 0x12, &value) ||
++            e != entry.size()) {
++            *why = "a setting is not as Joey64 writes it";
++            return Result::kSkip;
++        }
++        if (key != "rom_folders") {
++            out.append(t, entryStart, pos - entryStart);   // copied byte for byte
++            continue;
++        }
++        if (found) {
++            *why = "rom_folders is there twice";
++            return Result::kSkip;
++        }
++        found = true;
++        size_t v = 0;
++        std::string set;
++        if (!pbReadField(value, &v, value.size(), 0x32, &set) || v != value.size()) {
++            *why = "rom_folders is not a set of folders";
++            return Result::kSkip;
++        }
++        std::set<std::string> keys;
++        for (size_t i = 0; i < set.size();) {
++            std::string one;
++            if (!pbReadField(set, &i, set.size(), 0x0a, &one)) {
++                *why = "rom_folders is not a set of folders";
++                return Result::kSkip;
++            }
++            keys.insert(sameFolderKey(one));
++        }
++        const std::vector<std::string> add = missingFrom(values, keys);
++        if (add.empty()) {
++            out.append(t, entryStart, pos - entryStart);
++            continue;
++        }
++        for (const auto& a : add) pbPutField(&set, 0x0a, a);
++        std::string newValue, newEntry;
++        pbPutField(&newValue, 0x32, set);
++        pbPutField(&newEntry, 0x0a, key);
++        pbPutField(&newEntry, 0x12, newValue);
++        pbPutField(&out, 0x0a, newEntry);
++        changed = true;
++    }
++    if (!found) {
++        const std::vector<std::string> add = missingFrom(values, {});
++        if (add.empty()) return Result::kUnchanged;
++        std::string set, value, entry;
++        for (const auto& a : add) pbPutField(&set, 0x0a, a);
++        pbPutField(&value, 0x32, set);
++        pbPutField(&entry, 0x0a, "rom_folders");
++        pbPutField(&entry, 0x12, value);
++        pbPutField(&out, 0x0a, entry);
++        changed = true;
++    }
++    if (!changed) return Result::kUnchanged;
++    *text = out;
++    return Result::kMerged;
++}
++
 +const std::vector<Writer>& writers() {
 +    static const std::vector<Writer> kWriters = {
 +        {"com.armsx2", "/data/data/com.armsx2/shared_prefs/ARMSX2.xml", true, false, true, mergeArmsx2},
@@ -90709,6 +90868,8 @@ index 00000000000..ec4200e4604
 +         true, false, true, mergeWatermelon},
 +        {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml", true, false, true,
 +         mergeSeedless},
++        {"com.joeysretro.joey64", "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb",
++         true, false, true, mergeJoey64},
 +    };
 +    return kWriters;
 +}
@@ -90721,14 +90882,27 @@ index 00000000000..ec4200e4604
 +
 +std::vector<Seed> plan(const std::string& romsRoot, const std::vector<SystemFolders>& systems,
 +                       const std::function<bool(const std::string& volume)>& mounted,
-+                       const std::function<bool(const std::string& path)>& exists) {
++                       const std::function<bool(const std::string& path)>& exists,
++                       const std::function<bool(const std::string& path)>& make) {
 +    std::vector<Seed> seeds;
 +    for (const auto& s : systems) {
 +        if (!hasWriter(s.pkg)) continue;
 +        Seed* seed = nullptr;
 +        for (auto& x : seeds)
 +            if (x.pkg == s.pkg) seed = &x;
-+        for (const auto& d : s.dirs) {
++        std::vector<std::string> dirs = s.dirs;
++        // A fresh install has no folder for the system yet: the emulator is given the one Nano would scan
++        // first, made now, so it is set up before the first game is copied in.
++        if (make && !s.makeDir.empty()) {
++            bool there = false;
++            for (const auto& d : dirs) {
++                Folder f;
++                there = there || (folderOf(d, &f) && mounted(f.volume) && exists(d));
++            }
++            Folder f;
++            if (!there && folderOf(s.makeDir, &f) && mounted(f.volume) && make(s.makeDir)) dirs.push_back(s.makeDir);
++        }
++        for (const auto& d : dirs) {
 +            Folder f;
 +            if (!folderOf(d, &f) || !mounted(f.volume) || !exists(d)) continue;
 +            if (!seed) {
@@ -90869,10 +91043,10 @@ index 00000000000..ec4200e4604
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
 new file mode 100644
-index 00000000000..f44dbae574c
+index 00000000000..bd0180a6d98
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,167 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -90938,6 +91112,9 @@ index 00000000000..f44dbae574c
 +    std::string system;
 +    std::string pkg;   // the player: the system's launch package, kRetroarchPkg for a core
 +    std::vector<std::string> dirs;
++    // The folder to make when none of dirs is there (a fresh install); "" = never made. The caller sets it
++    // only for a system whose player is installed and that has no folder of the user's own choosing.
++    std::string makeDir;
 +};
 +
 +// What to seed one emulator with: folders (for RetroArch, the one start folder).
@@ -90951,11 +91128,13 @@ index 00000000000..f44dbae574c
 +
 +// The seeds: per emulator, the system folders of the systems it plays that are on a mounted volume,
 +// exist and can be given (folderOf), each once (case ignored), internal storage first then the cards by
-+// volume. RetroArch gets one folder instead: romsRoot when it holds one of its systems' folders, else
++// volume. A system with a makeDir and no folder there gets that folder made first (make answers whether it
++// is there now; no make = none is made). RetroArch gets one folder instead: romsRoot when it holds one of its systems' folders, else
 +// the folder they all share, else nothing. Emulators with no writer are left out.
 +std::vector<Seed> plan(const std::string& romsRoot, const std::vector<SystemFolders>& systems,
 +                       const std::function<bool(const std::string& volume)>& mounted,
-+                       const std::function<bool(const std::string& path)>& exists);
++                       const std::function<bool(const std::string& path)>& exists,
++                       const std::function<bool(const std::string& path)>& make = nullptr);
 +
 +// ---- the writers: a settings text in, the text with the folders merged in out ----
 +
@@ -90977,6 +91156,9 @@ index 00000000000..f44dbae574c
 +// checked against its source: edited only when the file already has it): a <set> of <string> tree URIs.
 +Result mergeWatermelon(std::string* text, const std::vector<std::string>& values, std::string* why);
 +Result mergeSeedless(std::string* text, const std::vector<std::string>& values, std::string* why);
++// Joey64's launcher_settings.preferences_pb (an androidx DataStore, a protobuf): the string set rom_folders, one
++// tree URI each. Every other setting is copied as it was; a file that is not a settings file is left alone.
++Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why);
 +
 +struct Writer {
 +    const char* pkg;
@@ -220008,10 +220190,10 @@ index 00000000000..489b096ccd3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..78ce049e50f
+index 00000000000..d2348bc7566
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,698 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -220332,6 +220514,108 @@ index 00000000000..78ce049e50f
 +    EXPECT_EQ((int)Result::kSkip, (int)mergeSeedless(&t, {kPs2}, &why));
 +}
 +
++// romlib52: a fresh install has no folder for the system yet: the emulator's first one is made and seeded.
++TEST(RomSeedPlan, MakesTheSystemsFolderOnAFreshInstall) {
++    std::vector<std::string> made;
++    std::set<std::string> there;
++    auto exists = [&](const std::string& p) { return there.count(p) > 0; };
++    auto make = [&](const std::string& p) {
++        made.push_back(p);
++        there.insert(p);
++        return true;
++    };
++    auto mounted = [](const std::string& v) { return v == "primary"; };
++    SystemFolders ps2{"ps2", "com.armsx2", {"/storage/emulated/0/ROMs/ps2"}, "/storage/emulated/0/ROMs/ps2"};
++    std::vector<Seed> seeds = plan("", {ps2}, mounted, exists, make);
++    ASSERT_EQ(1u, seeds.size());
++    ASSERT_EQ(1u, seeds[0].folders.size());
++    EXPECT_EQ("ROMs/ps2", seeds[0].folders[0].rel);
++    ASSERT_EQ(1u, made.size());
++    // It is there now: nothing is made again.
++    seeds = plan("", {ps2}, mounted, exists, make);
++    EXPECT_EQ(1u, made.size());
++    EXPECT_EQ(1u, seeds.size());
++    // A folder of the system that is there already (another spelling of the place) stops it.
++    made.clear();
++    there = {"/storage/emulated/0/Games/ps2"};
++    SystemFolders other{"ps2", "com.armsx2", {"/storage/emulated/0/Games/ps2"}, "/storage/emulated/0/ROMs/ps2"};
++    seeds = plan("", {other}, mounted, exists, make);
++    EXPECT_TRUE(made.empty());
++    ASSERT_EQ(1u, seeds.size());
++    EXPECT_EQ("Games/ps2", seeds[0].folders[0].rel);
++    // No makeDir (RetroArch's cores, a chosen folder), no make function, a card that is out, a make that
++    // fails: nothing made, nothing seeded.
++    there.clear();
++    EXPECT_TRUE(plan("", {SystemFolders{"ps2", "com.armsx2", {}, ""}}, mounted, exists, make).empty());
++    EXPECT_TRUE(plan("", {ps2}, mounted, exists).empty());
++    EXPECT_TRUE(plan("", {SystemFolders{"ps2", "com.armsx2", {}, "/storage/1A2B-3C4D/ROMs/ps2"}}, mounted, exists, make).empty());
++    EXPECT_TRUE(plan("", {ps2}, mounted, exists, [](const std::string&) { return false; }).empty());
++    EXPECT_TRUE(made.empty());
++}
++
++namespace {
++
++void pbField(std::string* out, char tag, const std::string& body) {
++    out->push_back(tag);
++    ASSERT_LT(body.size(), 16384u);
++    if (body.size() >= 128) out->push_back((char)(0x80 | (body.size() & 0x7f)));
++    out->push_back((char)(body.size() >= 128 ? body.size() >> 7 : body.size()));
++    out->append(body);
++}
++
++// A DataStore entry: key, then a string (field 5), a bool (field 1) or a string set (field 6).
++std::string pbEntry(const std::string& key, char kind, const std::vector<std::string>& v = {}) {
++    std::string value, entry, file;
++    if (kind == 'b') value = std::string("\x08\x01", 2);
++    else if (kind == 's') pbField(&value, 0x2a, v[0]);
++    else {
++        std::string set;
++        for (const auto& x : v) pbField(&set, 0x0a, x);
++        pbField(&value, 0x32, set);
++    }
++    pbField(&entry, 0x0a, key);
++    pbField(&entry, 0x12, value);
++    pbField(&file, 0x0a, entry);
++    return file;
++}
++
++const std::string kN64 = std::string(kTree) + "primary%3AROMs%2Fn64";
++const std::string kN64dd = std::string(kTree) + "primary%3AROMs%2Fn64dd";
++
++}  // namespace
++
++TEST(RomSeedJoey64, AddsToTheSetAndKeepsEveryOtherSetting) {
++    const std::string before = pbEntry("import_asked", 'b') + pbEntry("data_folder", 's', {"content://x/tree/1A2B-3C4D%3Ajoey"});
++    const std::string after = pbEntry("setup_done", 'b');
++    // Listed already: unchanged, and in another spelling of the same folder too.
++    std::string text = before + pbEntry("rom_folders", 'S', {kN64}) + after;
++    EXPECT_EQ(text, merged(mergeJoey64, text, {kN64}, Result::kUnchanged));
++    merged(mergeJoey64, text, {std::string(kTree) + "primary:ROMs/n64"}, Result::kUnchanged);
++    // The folder the user picked stays, in its place; the new one follows; the neighbours are the same bytes.
++    text = before + pbEntry("rom_folders", 'S', {"content://x/tree/primary%3AGames"}) + after;
++    const std::string got = merged(mergeJoey64, text, {kN64, kN64dd}, Result::kMerged);
++    EXPECT_EQ(before + pbEntry("rom_folders", 'S', {"content://x/tree/primary%3AGames", kN64, kN64dd}) + after, got);
++    // Again: nothing more.
++    merged(mergeJoey64, got, {kN64, kN64dd}, Result::kUnchanged);
++    // A file with no rom_folders gets the setting; an empty file is an empty map.
++    EXPECT_EQ(before + pbEntry("rom_folders", 'S', {kN64}), merged(mergeJoey64, before, {kN64}, Result::kMerged));
++    EXPECT_EQ(pbEntry("rom_folders", 'S', {kN64}), merged(mergeJoey64, "", {kN64}, Result::kMerged));
++}
++
++TEST(RomSeedJoey64, FilesItDoesNotUnderstandAreLeftAlone) {
++    const std::string good = pbEntry("rom_folders", 'S', {kN64});
++    for (const std::string& bad :
++         {std::string("<map></map>"), good.substr(0, good.size() - 3),            // text, cut short
++          pbEntry("rom_folders", 's', {"a string, not a set"}),                    // another kind of value
++          good + good,                                                             // twice
++          std::string("\x10\x01", 2) + good}) {                                  // a field a map has none of
++        std::string text = bad, why;
++        EXPECT_EQ((int)Result::kSkip, (int)mergeJoey64(&text, {kN64dd}, &why));
++        EXPECT_EQ(bad, text);
++        EXPECT_FALSE(why.empty());
++    }
++}
++
 +TEST(RomSeedWriters, TheTable) {
 +    std::set<std::string> pkgs;
 +    for (const auto& w : writers()) {
@@ -220343,7 +220627,7 @@ index 00000000000..78ce049e50f
 +    // The ones that read only through a grant, and RetroArch's plain path.
 +    for (const auto& w : writers()) {
 +        const std::string p = w.pkg;
-+        EXPECT_EQ(p == "com.armsx2" || p == "org.dolphinemu.dolphinemu" || p == "org.azahar_emu.azahar" || p == "me.magnum.melondualds" || p == "com.seedlessds.app",
++        EXPECT_EQ(p == "com.armsx2" || p == "org.dolphinemu.dolphinemu" || p == "org.azahar_emu.azahar" || p == "me.magnum.melondualds" || p == "com.seedlessds.app" || p == "com.joeysretro.joey64",
 +                  w.needsGrant) << p;
 +        EXPECT_EQ(p != kRetroarchPkg, w.uri) << p;
 +    }
@@ -220482,6 +220766,26 @@ index 00000000000..78ce049e50f
 +    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
 +    EXPECT_EQ(1u, fresh.granted.count("com.armsx2|" + kPs2));
 +    EXPECT_EQ(listed, fresh.files[kArmsx2File]);
++}
++
++// romlib52: Joey64's folder list, a binary file, is seeded and granted like the others.
++TEST(RomSeedSync, Joey64GetsItsNewFolderAndTheGrant) {
++    Disk d;
++    d.record = true;
++    d.installed = {"com.joeysretro.joey64"};
++    const char file[] = "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb";
++    const std::vector<Seed> seeds = {{"com.joeysretro.joey64", {F("primary", "ROMs/n64"), F("primary", "ROMs/n64dd")}}};
++    // Not started yet: nothing is created, and it is tried again.
++    std::vector<Report> r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_FALSE(allSettled(r));
++    EXPECT_TRUE(d.files.count(file) == 0);
++    d.files[file] = pbEntry("rom_folders", 'S', {kN64}) + pbEntry("import_asked", 'b');
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(pbEntry("rom_folders", 'S', {kN64, kN64dd}) + pbEntry("import_asked", 'b'), d.files[file]);
++    EXPECT_EQ(1u, d.granted.count("com.joeysretro.joey64|" + kN64dd));
++    EXPECT_EQ(1u, d.backups.count("com.joeysretro.joey64"));
 +}
 +
 +TEST(RomSeedSync, AFolderTheUserRemovedIsNotOfferedAgain) {
@@ -267355,10 +267659,10 @@ index 02751bf7950..1c55f8eb998 100755
              // Ensure this button is visible even if hidden by default
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
 new file mode 100644
-index 00000000000..8fa3b949a89
+index 00000000000..e7dcbb2850c
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,66 @@
 +package com.gammaos.shadercontrol;
 +
 +import java.util.List;
@@ -267415,13 +267719,22 @@ index 00000000000..8fa3b949a89
 +        String id = c.id.toLowerCase(java.util.Locale.ROOT);
 +        return id.contains("latinime") || id.contains("inputmethod.latin");
 +    }
++
++    /** A field whose input connection is not bound yet is looked at again this often, this many times. */
++    static final long START_RETRY_MS = 100;
++    static final int START_RETRIES = 10;
++
++    /** Whether to look again: the connection is not there and the tries are not used up. */
++    static boolean retryStart(boolean haveConnection, int tries) {
++        return !haveConnection && tries >= 0 && tries < START_RETRIES;
++    }
 +}
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
 new file mode 100644
-index 00000000000..c2bdaef81ed
+index 00000000000..42d32f9f1e6
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,439 @@
 +package com.gammaos.shadercontrol;
 +
 +import android.content.pm.ApplicationInfo;
@@ -267486,6 +267799,11 @@ index 00000000000..c2bdaef81ed
 +    private String mSwitchTarget;     // the keyboard it switches to
 +    private String mFieldPkg;         // the package of the field being started
 +
++    private int mStartTries;      // looks at a field whose input connection was not bound yet
++    private final Runnable mStartAgain = () -> {
++        if (mInfo != null && isInputViewShown()) startWithNano(mInfo);
++    };
++
 +    private String mReq;        // the request Nano has open, or null
 +    private long mReqAt;        // when it was sent (uptime)
 +    private EditorInfo mInfo;
@@ -267495,6 +267813,7 @@ index 00000000000..c2bdaef81ed
 +        mMain.removeCallbacks(mSwitchCheck);   // the switch took: this service ends with it
 +        mSwitchPending = false;
 +        mMain.removeCallbacks(mPoll);
++        mMain.removeCallbacks(mStartAgain);
 +        super.onDestroy();
 +    }
 +
@@ -267547,9 +267866,29 @@ index 00000000000..c2bdaef81ed
 +            return;
 +        }
 +        mInfo = info;
++        mStartTries = 0;
++        mMain.removeCallbacks(mStartAgain);
++        startWithNano(info);
++    }
++
++    /**
++     * Hands the field to Nano. A search field that asks for the keyboard the moment it takes focus (an
++     * expanding SearchView, M64Plus FZ's game search) can reach here before its input connection is
++     * bound; that used to end with a log line and no keyboard until the field was touched again. Now it
++     * is looked at again every 100 ms for a second (NanoImeChoice.retryStart).
++     */
++    private void startWithNano(EditorInfo info) {
 +        if (mReq != null) return;   // already with Nano
 +        InputConnection ic = getCurrentInputConnection();
-+        if (ic == null) { Log.w(TAG, "no input connection"); return; }
++        if (ic == null) {
++            if (NanoImeChoice.retryStart(false, mStartTries)) {
++                mStartTries++;
++                mMain.postDelayed(mStartAgain, NanoImeChoice.START_RETRY_MS);
++            } else {
++                Log.w(TAG, "no input connection");
++            }
++            return;
++        }
 +        // An editor that only takes key events (a terminal) has no text to start from.
 +        String text = info.inputType == InputType.TYPE_NULL ? "" : fieldText(ic);
 +        File dir = getFilesDir();
@@ -267568,6 +267907,7 @@ index 00000000000..c2bdaef81ed
 +    @Override
 +    public void onFinishInputView(boolean finishingInput) {
 +        super.onFinishInputView(finishingInput);
++        mMain.removeCallbacks(mStartAgain);
 +        if (mReq != null) {   // the field went away while Nano had it, or before Nano took it
 +            Log.i(TAG, "field gone, withdrawing " + mReq);
 +            if (mReq.equals(SystemProperties.get(PROP + "osk_req", ""))) SystemProperties.set(PROP + "osk_req", "");

@@ -1576,6 +1576,14 @@ OWNER_DECISIONS_45.md sdnotice52-1..3. 19 keys translated in all 21 languages; `
 - [ ] 5. Pick a multi-disc game with the picker (ES-DE menu): its title is "Choose a disc" translated.
 - [ ] 6. Thai and Chinese: no text cut off or showing boxes in the dialogs of 1 and 2 (the long sentences wrap).
 
+### Libraries set up on a fresh install (owner build 51 findings, item romlib52): done, host-tested only, not tried on the Cube
+OWNER_DECISIONS_45.md romlib52-1..5. Not compiled or run on a Cube yet. Item 5 (M64Plus FZ's keyboard) is NOT fixed as far as is known: the input-connection retry is only a narrow hardening and the cause is unproven; keep it open until a log shows where the request is lost.
+- [ ] 1. A fresh install with no games and ARMSX2 installed: after the first home start `ROMs/ps2` exists on internal storage (and `ROMs/gc`, `ROMs/wii`, `ROMs/n64` and so on for the other installed emulators); log has `romseed: made`. Start ARMSX2 once: its game folder list names `ROMs/ps2` with no picking; copy a PS2 game in and it is listed. Within ten minutes of the first home start the log shows `romseed: com.armsx2: seeded` (not stuck on "no settings file yet").
+- [ ] 2. Delete `ROMs/ps2`, reboot: it is not made again; `/data/system/nano_romseed_offered.txt` has the line.
+- [ ] 3. Joey64 after a fresh setup, then a game copied into `ROMs/n64`: Joey64's library lists it on its first start (or after its refresh: note which). `ROMs/n64dd` seeded too when a 64DD system exists. A folder you picked in Joey64 stays; its other settings (data folder, hotkeys) are unchanged.
+- [ ] 4. M64Plus FZ: a game started from Nano is in its library afterwards; its Search for games menu still works. (No folder is seeded: nothing to set.)
+- [ ] 5. M64Plus FZ's game search: tap the search icon, and with the controller press A on it: Nano's keyboard comes up each time (logcat `NanoIme`: "start input view" then "asked Nano"; this stays open, the cause is not known); if not, the log lines say whether the service was reached ("start input view"), whether the request was held ("osk bridge: ... waits") or dropped ("never took").
+- [ ] 6. Compile check on the next AOSP build (NanoMenuRomSeed.cpp, NanoRomSeed.cpp, NanoImeService.java); the host gtests pass.
 ## Brand name (owner request 2026-12-10; OWNER_DECISIONS_45 brand-1..7)
 - [ ] 1. The name Windows shows: connect the Cube over USB (MTP) and start a long copy; the "is busy" text should name Thimsy. Defensive fix in `mods/05-version.sh` (rewrites GammaOS ro.product model/name, resets a GammaOS device_name once); cause unproven. If it still says GammaOS: `adb shell getprop | grep -i gamma` and `adb shell settings get global device_name`, send the output (brand-5).
 - [ ] 2. Settings > About phone and Nano's System Information: the model and name say Thimsy, nowhere GammaOS.

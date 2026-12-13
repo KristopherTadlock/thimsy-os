@@ -58,6 +58,12 @@ public class ImeChoiceCheck {
                 c("com.a/.Kb", false, true), c("com.b/.Kb", false, true))), "com.a/.Kb");
         check("empty id skipped", pick(Arrays.asList(new NanoImeChoice.Candidate("", "p", true, true))), "none");
 
+        // romlib52: a field whose input connection is not bound yet is looked at again, 10 times, then given up.
+        check("retry at once", NanoImeChoice.retryStart(false, 0), "true");
+        check("retry the last", NanoImeChoice.retryStart(false, NanoImeChoice.START_RETRIES - 1), "true");
+        check("given up", NanoImeChoice.retryStart(false, NanoImeChoice.START_RETRIES), "false");
+        check("bound: no retry", NanoImeChoice.retryStart(true, 0), "false");
+        check("a second in all", NanoImeChoice.START_RETRIES * NanoImeChoice.START_RETRY_MS, "1000");
         System.out.println(failures == 0 ? "all passed" : failures + " failed");
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -85,3 +91,20 @@ class Choice(util.TestCase):
             self.assertIn("all passed", proc.stdout)
         finally:
             util.rmtree(work)
+
+
+class ServiceRetriesAField(util.TestCase):
+    def test_a_field_without_a_connection_is_looked_at_again(self):
+        """romlib52 (M64Plus FZ's game search never showed Nano's keyboard): onStartInputView used to log "no
+        input connection" and stop, so a SearchView that asks for the keyboard as it takes focus got none until it
+        was touched again. The service now looks again (NanoImeChoice.retryStart), and every path that leaves the
+        field stops the look."""
+        patch = util.slurp(arrangement.PATCH, text=True)
+        service = arrangement.new_file(patch, "packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java")
+        self.assertIsNotNone(service)
+        self.assertIn("NanoImeChoice.retryStart(false, mStartTries)", service)
+        self.assertIn("mMain.postDelayed(mStartAgain, NanoImeChoice.START_RETRY_MS);", service)
+        self.assertEqual(3, service.count("mMain.removeCallbacks(mStartAgain);"))   # destroy, new input, field gone
+        start = service[service.index("private void startWithNano("):]
+        self.assertLess(start.index("getCurrentInputConnection()"), start.index("retryStart"))
+        self.assertNotIn('Log.w(TAG, "no input connection"); return; }', service)

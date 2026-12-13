@@ -365,7 +365,9 @@ class HostTests(util.TestCase):
                      "RomSeedRetroarch.StartFolderOnlyWhileUnset", "RomSeedAzahar.GameFolderOnlyWhileEmpty",
                      "RomSeedSets.WatermelonAndSeedless", "RomSeedSync.SeedsGrantsBacksUpAndIsIdempotent",
                      "RomSeedSync.AnEmulatorThatRunsIsLeftAndTriedAgain", "RomSeedSync.NothingIsWrittenWhenAStepFails",
-                     "RomSeedSync.NotInstalledNoFileAndBadFiles"):
+                     "RomSeedSync.NotInstalledNoFileAndBadFiles",
+                     "RomSeedPlan.MakesTheSystemsFolderOnAFreshInstall", "RomSeedJoey64.AddsToTheSetAndKeepsEveryOtherSetting",
+                     "RomSeedJoey64.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.Joey64GetsItsNewFolderAndTheGrant"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_sdadopt(self):
