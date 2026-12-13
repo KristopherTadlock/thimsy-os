@@ -88,7 +88,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] 9. ES-DE home (1.2 base only): N64 still starts M64Plus FZ (Joey64 is not offered there, joey64def-3).
 - [ ] 10. 64DD: set the IPL folder once in Joey64 and start an `.ndd`.
 - [ ] 11. Speed on the Cube and an H700 device against M64Plus FZ on a few games (no-performance-regression rule).
-- [ ] 12. The Nano button map in a Joey64 game says it is not mapped (no reader yet, joey64def-4); the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
+- [ ] 12. (The Nano button map reads Joey64 since joeyfix52-2.) the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
 
 ## Storage
 
@@ -1630,3 +1630,8 @@ Opening the Flycast app itself (not a game) is started by the component its game
 - [ ] 7. The launch of a heavy game (a few seconds before its first frame): Anbernic button during the launch must not leave the row wrong afterwards (it is there once the game is up; a launching app reads -1 for its first 4 seconds). If the row is missing on a running game, send `getprop sys.gammaos.gamepad.fg_live` (a `0` for a visible game means system_server's check is too strict).
 - [ ] 8. The Quick Menu opens in every case above (never hidden), and holding Back 3 s still brings Nano to the front.
 - [ ] 9. Linux parity: the Linux port publishes the same two facts as Android (`fg_live` beside its focused package, `left_pkg` when Nano leaves an app running behind its home) and its menu reads them through NanoFocus.h; until then Close App on Linux still follows the focused package alone. Check with a killed app and a kept-alive app on a Linux build.
+
+## Joey64: global shaders and button map (joeyfix52; OWNER_DECISIONS_45 joeyfix52-1, -2), not tried on the Cube
+- [ ] 1. Set Global Shader to 4:3 Cropped (and to a custom preset with Apply To: Just Games) and start an N64 game in Joey64: the picture is cropped/filtered like in other emulators; its pause menu and Nano's overlays are not. With `adb shell setprop persist.gammaos.shader.4x3.window.com.joeysretro.joey64 0` the shader goes away again.
+- [ ] 2. Joey64's Settings > Video: Shader None or Auto, Integer scaling on and off, Aspect 4:3 and Stretch: the pixel grid locks (crop debug `sys.gammaos.shader.crop.state` shows a fit, not `x=off y=off`) at least with Shader None. Note which of Joey64's settings stop it. A device log (`logcat -s SurfaceFlinger`, the layer list from `dumpsys SurfaceFlinger`) should show Joey64's layer named after its activity, not `SurfaceView[...]`.
+- [ ] 3. Button map in a Joey64 game (Button Map Button): shows Joey64's setup (A on the bottom button, Z on L2, C buttons on the right stick) and the Select + D-pad slot rows; change a button in Joey64's Controls and the map follows after reopening; a per-game setup shows "Game override"; player 1 set to None shows "Not mapped in Joey64".

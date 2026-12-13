@@ -803,9 +803,9 @@ It also changes Nano:
   emulator that draws its game straight into its window is left alone unless
   `persist.gammaos.shader.4x3.window.<package>` is set to `1`. To leave an
   app alone, add it to `persist.gammaos.shader.4x3.exclude`
-  (comma-separated). RetroArch is filtered too: it draws its game into its
-  window, so it counts as set for that property, and its own menu is scaled
-  with the game. Use RetroArch's 4:3 or Core Provided aspect ratio with the
+  (comma-separated). RetroArch and Joey64 are filtered too: they draw their game into
+  their window, so they count as set for that property (Joey64's game stays the
+  one layer that is filtered), and RetroArch's own menu is scaled with the game. Use RetroArch's 4:3 or Core Provided aspect ratio with the
   global shader, not one of the presets below, or the game is cropped twice.
   RetroArch also has the same shader
   as a Vulkan slang preset, `rg_cube_4_3_cropped.slangp`, in its shader list
@@ -1445,7 +1445,7 @@ then the hotkeys (the universal chords and the emulator's own).
   RG Cube A right, B bottom, X top, Y left), whatever **ABXY Swap** says.
   The map reads each emulator's own binding files
   (RetroArch's binds, autoconfig and remaps; PPSSPP, Dolphin, Azahar, Flycast,
-  ARMSX2, Vita3K, WatermelonDS, M64Plus FZ, ScummVM, SeedlessDS, hakuX, and
+  ARMSX2, Vita3K, WatermelonDS, M64Plus FZ, Joey64, ScummVM, SeedlessDS, hakuX, and
   DraStic if you install it), and says when it shows the emulator's defaults or when the
   emulator has nothing mapped yet (Dolphin and Azahar out of the box).
   Dolphin's files are read on the microSD card too, after **Move Emulator

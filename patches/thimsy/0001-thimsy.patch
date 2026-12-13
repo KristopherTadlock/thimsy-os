@@ -23412,10 +23412,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..98eac6cb5e1
+index 00000000000..fec8dd6a9c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,2266 @@
+@@ -0,0 +1,2470 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25656,6 +25656,209 @@ index 00000000000..98eac6cb5e1
 +}
 +
 +// ============================================================================================
++// Joey64
++// ============================================================================================
++
++namespace {
++
++// Joey64's binding text (PadInput.encode): "k<keycode>" or "a<axis>+" / "a<axis>-"; anything else is none.
++bool joey64Input(const std::string& s, Input* out) {
++    int n;
++    if (s.size() >= 2 && s[0] == 'k' && parseInt(s.substr(1), &n)) { *out = Input::key(n); return true; }
++    if (s.size() >= 3 && s[0] == 'a' && (s.back() == '+' || s.back() == '-') &&
++        parseInt(s.substr(1, s.size() - 2), &n)) {
++        *out = Input::axis(n, s.back() == '+' ? 1 : -1);
++        return true;
++    }
++    return false;
++}
++
++// Joey64's file name for a save name (ControlsStore.safe): path separators and the other unsafe
++// characters become '_', at most 150 characters.
++std::string joey64SafeName(const std::string& name) {
++    std::string out;
++    for (unsigned char c : name) out += (strchr("\\/:*?\"<>|", c) || c < 0x20) ? '_' : (char)c;
++    return out.substr(0, 150);
++}
++
++const char* joey64Anchor(const std::string& button) {
++    static const std::pair<const char*, const char*> k[] = {
++        {"A", "btn-a"}, {"B", "btn-b"}, {"Z", "btn-z"}, {"Start", "btn-start"}, {"L", "btn-l"}, {"R", "btn-r"},
++        {"DUp", "dpad-up"}, {"DDown", "dpad-down"}, {"DLeft", "dpad-left"}, {"DRight", "dpad-right"},
++        {"CUp", "c-up"}, {"CDown", "c-down"}, {"CLeft", "c-left"}, {"CRight", "c-right"}};
++    for (const auto& x : k) if (button == x.first) return x.second;
++    return nullptr;
++}
++
++// The first setup of a Joey64 that was never configured (the position rule its Auto map gives a pad it does
++// not know, as mods/joey64-first-run.hook writes it): the bottom button is A, the left B, Z on L2.
++const char* const kJoey64Default[][2] = {
++    {"A", "k96"}, {"B", "k99"}, {"Z", "k104"}, {"Start", "k108"}, {"L", "k102"}, {"R", "k103"},
++    {"DUp", "k19"}, {"DDown", "k20"}, {"DLeft", "k21"}, {"DRight", "k22"},
++    {"CUp", "a14-"}, {"CDown", "a14+"}, {"CLeft", "a11-"}, {"CRight", "a11+"}};
++
++// A hotkey's English name, for the ones the panel already has words for.
++const char* joey64Hotkey(const std::string& action) {
++    static const std::pair<const char*, const char*> k[] = {
++        {"Save", "Save state"}, {"Load", "Load state"}, {"NextSlot", "Next state slot"},
++        {"PrevSlot", "Previous state slot"}, {"FastForward", "Fast forward"}, {"Rewind", "Rewind"},
++        {"Reset", "Reset"}, {"PauseMenu", "Pause menu"}, {"Pause", "Pause"}, {"Quit", "Quit game"}};
++    for (const auto& x : k) if (action == x.first) return x.second;
++    return nullptr;
++}
++
++// Joey64's hotkeys when it has not written hotkeys.json (Hotkeys.kt defaults, as HOTKEYS.md lists them):
++// the hotkey button (Select) then R1 saves, L1 loads, the D-pad moves the slot, R2 fast-forwards, Start quits;
++// Back alone opens the pause menu.
++void joey64DefaultHotkeys(ReadResult* res) {
++    const Input sel = Input::key(akey::kSelect);
++    res->hotkeys.push_back({"Save state", {sel, Input::key(akey::kR1)}});
++    res->hotkeys.push_back({"Load state", {sel, Input::key(akey::kL1)}});
++    res->hotkeys.push_back({"Next state slot", {sel, Input::key(22)}});
++    res->hotkeys.push_back({"Previous state slot", {sel, Input::key(21)}});
++    res->hotkeys.push_back({"Fast forward", {sel, Input::key(akey::kR2)}});
++    res->hotkeys.push_back({"Quit game", {sel, Input::key(akey::kStart)}});
++    res->hotkeys.push_back({"Pause menu", {Input::key(4)}});
++}
++
++void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
++    std::string text;
++    njson::Value v;
++    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, 256u << 10) ||
++        !njson::parse(text, &v) || !v.isObject()) {
++        joey64DefaultHotkeys(res);
++        return;
++    }
++    const njson::Value* keys = v.find("keys");
++    if (!keys || !keys->isObject()) { joey64DefaultHotkeys(res); return; }
++    const int button = v.getInt("button", akey::kSelect);
++    const bool rewindOn = v.getBool("rewindOn", false);
++    std::set<std::string> alone;
++    const njson::Value* al = v.find("alone");
++    if (al && al->isArray()) {
++        for (const auto& a : al->arr) if (a.isString()) alone.insert(a.str);
++    } else {
++        alone.insert("PauseMenu");   // a file without the list keeps the default
++    }
++    for (const auto& kv : keys->obj) {
++        const char* name = joey64Hotkey(kv.first);
++        if (!name || !kv.second.isNumber()) continue;
++        const int code = kv.second.asInt(-1);
++        if (code < 0) continue;   // -1: not set
++        // A keyboard key (the F2, F4, F6 and F8 Thimsy's Universal Hotkeys press, setup's choice) is no pad button:
++        // those hotkeys are the chord rows of the hotkey profile.
++        const bool padKey = code == 4 || (code >= 19 && code <= 22) || (code >= 96 && code <= 110);
++        if (!padKey) continue;
++        if (kv.first == "Rewind" && !rewindOn) continue;   // Rewind is off until it is turned on
++        if (alone.count(kv.first)) res->hotkeys.push_back({name, {Input::key(code)}});
++        else res->hotkeys.push_back({name, {Input::key(button), Input::key(code)}});
++    }
++}
++
++}  // namespace
++
++ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
++    ReadResult res;
++    res.emulatorName = "Joey64";
++    res.console = "n64";
++    const std::string dir = "/data/data/com.joeysretro.joey64/files/controls/";
++    std::string text;
++    njson::Value all;
++    const bool haveAll = readAppFile(env, dir + "all.json", &text, 512u << 10) && njson::parse(text, &all) &&
++                         all.isObject();
++    const njson::Value* players = haveAll ? all.find("players") : nullptr;
++    const njson::Value* p1 = players && players->isArray() && !players->arr.empty() ? &players->arr[0] : nullptr;
++    if (p1 && !p1->isObject()) p1 = nullptr;
++
++    // Player 1's controller: the built-in pad (any pad Nano shows), none, or one named pad.
++    if (p1) {
++        const njson::Value* device = p1->find("device");
++        const std::string kind = device ? device->getString("kind") : std::string("builtin");
++        if (kind == "none" || (kind == "pad" && device->getString("descriptor") != env.dev.descriptor)) {
++            res.source = Source::kNotMapped;
++            res.notMappedWhere = "Joey64 > Controls > Player 1";
++            joey64Hotkeys(env, &res);
++            return res;
++        }
++    }
++
++    for (const auto& b : kJoey64Default) bindFor(&res.binds, joey64Anchor(b[0]));
++    for (const char* s : kDirs) bindFor(&res.binds, std::string("stick-l:") + s);
++
++    std::map<std::string, std::vector<std::string>> bound;   // N64 button -> binding texts
++    std::string stick = "LeftStick";
++    if (!p1) {
++        res.source = Source::kDefaults;
++        for (const auto& b : kJoey64Default) bound[b[0]] = {b[1]};
++    } else {
++        res.source = Source::kConfig;
++        auto take = [&](const njson::Value& player, const std::set<std::string>* own) {
++            const njson::Value* buttons = player.find("buttons");
++            if (buttons && buttons->isObject())
++                for (const auto& kv : buttons->obj)
++                    if (kv.second.isString() && (!own || own->count(kv.first))) bound[kv.first] = {kv.second.str};
++            const njson::Value* extra = player.find("extra");
++            if (extra && extra->isObject())
++                for (const auto& kv : extra->obj)
++                    if (kv.second.isArray() && (!own || own->count(kv.first)))
++                        for (const auto& e : kv.second.arr) if (e.isString()) bound[kv.first].push_back(e.str);
++            if (!own || own->count("Stick")) {
++                const std::string st = player.getString("stick");
++                if (!st.empty()) stick = st;
++            }
++        };
++        take(*p1, nullptr);
++        // A game's own setup (games/<save name>.json): the rows its "own" list names replace All games'.
++        if (!ctx.romPath.empty()) {
++            std::string stem = ctx.romPath.substr(ctx.romPath.find_last_of('/') == std::string::npos ? 0 : ctx.romPath.find_last_of('/') + 1);
++            const size_t dot = stem.find_last_of('.');
++            if (dot != std::string::npos && dot > 0) stem.resize(dot);
++            std::string gtext;
++            njson::Value g;
++            if (!stem.empty() && readAppFile(env, dir + "games/" + joey64SafeName(stem) + ".json", &gtext, 512u << 10) &&
++                njson::parse(gtext, &g) && g.isObject()) {
++                const njson::Value* gp = g.find("players");
++                const njson::Value* g1 = gp && gp->isArray() && !gp->arr.empty() && gp->arr[0].isObject() ? &gp->arr[0] : nullptr;
++                if (g1) {
++                    std::set<std::string> own;
++                    const njson::Value* ow = g.find("own");
++                    const bool listed = ow && ow->isArray() && !ow->arr.empty() && ow->arr[0].isArray();
++                    if (listed) for (const auto& r : ow->arr[0].arr) if (r.isString()) own.insert(r.str);
++                    // The buttons the game owns start from nothing: its extra inputs replace All games'.
++                    for (const auto& r : own) bound.erase(r);
++                    take(*g1, listed ? &own : nullptr);
++                    res.notes.push_back("Game override: " + joey64SafeName(stem));
++                }
++            }
++        }
++    }
++
++    for (const auto& kv : bound) {
++        const char* id = joey64Anchor(kv.first);
++        if (!id) continue;
++        for (const auto& t : kv.second) {
++            Input in;
++            if (joey64Input(t, &in)) addIn(&bindFor(&res.binds, id)->in, in);
++        }
++    }
++    // The N64's analog stick: the left or right stick, or the D-pad (Joey64's Stick row).
++    const bool left = stick == "LeftStick" || stick == "LeftStickDPad";
++    const bool right = stick == "RightStick";
++    const bool dpad = stick == "DPad" || stick == "LeftStickDPad";
++    struct Dir { const char* name; int axis; int dir; int hat; int key; };
++    static const Dir kStick[] = {{"up", aaxis::kY, -1, aaxis::kHatY, 19}, {"down", aaxis::kY, 1, aaxis::kHatY, 20},
++                                 {"left", aaxis::kX, -1, aaxis::kHatX, 21}, {"right", aaxis::kX, 1, aaxis::kHatX, 22}};
++    for (const auto& d : kStick) {
++        std::vector<Input>* in = &bindFor(&res.binds, std::string("stick-l:") + d.name)->in;
++        if (left) addIn(in, Input::axis(d.axis, d.dir));
++        if (right) addIn(in, Input::axis(d.axis == aaxis::kX ? aaxis::kZ : aaxis::kRZ, d.dir));
++        if (dpad) { addIn(in, Input::key(d.key)); addIn(in, Input::axis(d.hat, d.dir)); }
++    }
++    joey64Hotkeys(env, &res);
++    return res;
++}
++
++// ============================================================================================
 +
 +ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog& cat) {
 +    const std::string& e = ctx.emulator;
@@ -25673,6 +25876,7 @@ index 00000000000..98eac6cb5e1
 +    if (e == "scummvm") return readScummvm(env, ctx);
 +    if (e == "seedlessds") return readSeedlessDs(env, ctx);
 +    if (e == "hakux") return readHakuX(env, ctx);
++    if (e == "joey64") return readJoey64(env, ctx);
 +    ReadResult res;
 +    res.emulatorName = e.empty() ? ctx.package : e;
 +    res.source = Source::kUnknown;
@@ -25684,10 +25888,10 @@ index 00000000000..98eac6cb5e1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 new file mode 100644
-index 00000000000..bf2288e101f
+index 00000000000..becfee4186b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,98 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25758,6 +25962,7 @@ index 00000000000..bf2288e101f
 +ReadResult readScummvm(const ReaderEnv& env, const Context& ctx);
 +ReadResult readSeedlessDs(const ReaderEnv& env, const Context& ctx);
 +ReadResult readHakuX(const ReaderEnv& env, const Context& ctx);
++ReadResult readJoey64(const ReaderEnv& env, const Context& ctx);
 +// The reader for ctx.emulator; source kUnknown with a note for an emulator it does not know.
 +ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog& cat);
 +
@@ -197696,6 +197901,209 @@ index 00000000000..c283db0cc90
 @@ -0,0 +1 @@
 +{"slots": [], "profiles": {"u:cubedesc": {"bind": {"A": ["k97"], "B": ["k96"], "LS_Y": ["a1"], "RT": ["a18+"]}}, "m:045e:0b13:Xbox Wireless Controller": {"bind": {"A": ["k96"], "LS_X": ["a0-"]}}}}
 \ No newline at end of file
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/all.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/all.json
+new file mode 100644
+index 00000000000..b8ff34a6db1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/all.json
+@@ -0,0 +1,32 @@
++{
++ "version": 1,
++ "players": [
++  {
++   "device": {
++    "kind": "builtin"
++   },
++   "buttons": {
++    "A": "k97",
++    "B": "k99",
++    "Z": "a18+",
++    "Start": "k108",
++    "L": "k102",
++    "R": "k103",
++    "DUp": "k19",
++    "DDown": "k20",
++    "DLeft": "k21",
++    "DRight": "k22",
++    "CUp": "a14-",
++    "CDown": "a14+",
++    "CLeft": "a11-",
++    "CRight": "a11+"
++   },
++   "stick": "RightStick",
++   "extra": {
++    "A": [
++     "k100"
++    ]
++   }
++  }
++ ]
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/games/Mario64.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/games/Mario64.json
+new file mode 100644
+index 00000000000..6d180fa8787
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/games/Mario64.json
+@@ -0,0 +1,40 @@
++{
++ "version": 1,
++ "players": [
++  {
++   "device": {
++    "kind": "builtin"
++   },
++   "buttons": {
++    "A": "k98",
++    "B": "k106",
++    "Z": "a18+",
++    "Start": "k108",
++    "L": "k102",
++    "R": "k103",
++    "DUp": "k19",
++    "DDown": "k20",
++    "DLeft": "k21",
++    "DRight": "k22",
++    "CUp": "a14-",
++    "CDown": "a14+",
++    "CLeft": "a11-",
++    "CRight": "a11+"
++   },
++   "stick": "RightStick",
++   "extra": {
++    "A": [
++     "k100"
++    ]
++   }
++  }
++ ],
++ "own": [
++  [
++   "B"
++  ],
++  [],
++  [],
++  []
++ ]
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/hotkeys.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/hotkeys.json
+new file mode 100644
+index 00000000000..25454cf5d04
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/custom/data/data/com.joeysretro.joey64/files/controls/hotkeys.json
+@@ -0,0 +1,6 @@
++{
++ "version": 5,
++ "button": 110,
++ "keys": {"Save": 103, "Load": 102, "PauseMenu": 4, "Rewind": 104, "Reset": 106, "Quit": -1},
++ "alone": ["PauseMenu"]
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/none/data/data/com.joeysretro.joey64/files/controls/all.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/none/data/data/com.joeysretro.joey64/files/controls/all.json
+new file mode 100644
+index 00000000000..3ac36065058
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/none/data/data/com.joeysretro.joey64/files/controls/all.json
+@@ -0,0 +1,27 @@
++{
++ "version": 1,
++ "players": [
++  {
++   "device": {
++    "kind": "none"
++   },
++   "buttons": {
++    "A": "k96",
++    "B": "k99",
++    "Z": "k104",
++    "Start": "k108",
++    "L": "k102",
++    "R": "k103",
++    "DUp": "k19",
++    "DDown": "k20",
++    "DLeft": "k21",
++    "DRight": "k22",
++    "CUp": "a14-",
++    "CDown": "a14+",
++    "CLeft": "a11-",
++    "CRight": "a11+"
++   },
++   "stick": "LeftStick"
++  }
++ ]
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/otherpad/data/data/com.joeysretro.joey64/files/controls/all.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/otherpad/data/data/com.joeysretro.joey64/files/controls/all.json
+new file mode 100644
+index 00000000000..73169bf9a8a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/otherpad/data/data/com.joeysretro.joey64/files/controls/all.json
+@@ -0,0 +1,29 @@
++{
++ "version": 1,
++ "players": [
++  {
++   "device": {
++    "kind": "pad",
++    "descriptor": "someotherpad",
++    "name": "Other"
++   },
++   "buttons": {
++    "A": "k96",
++    "B": "k99",
++    "Z": "k104",
++    "Start": "k108",
++    "L": "k102",
++    "R": "k103",
++    "DUp": "k19",
++    "DDown": "k20",
++    "DLeft": "k21",
++    "DRight": "k22",
++    "CUp": "a14-",
++    "CDown": "a14+",
++    "CLeft": "a11-",
++    "CRight": "a11+"
++   },
++   "stick": "LeftStick"
++  }
++ ]
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/seeded/data/data/com.joeysretro.joey64/files/controls/all.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/seeded/data/data/com.joeysretro.joey64/files/controls/all.json
+new file mode 100644
+index 00000000000..cb326caac34
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/seeded/data/data/com.joeysretro.joey64/files/controls/all.json
+@@ -0,0 +1,14 @@
++{
++ "version": 1,
++ "players": [
++  {
++   "device": {"kind": "builtin"},
++   "buttons": {
++    "A": "k96", "B": "k99", "Z": "k104", "Start": "k108", "L": "k102", "R": "k103",
++    "DUp": "k19", "DDown": "k20", "DLeft": "k21", "DRight": "k22",
++    "CUp": "a14-", "CDown": "a14+", "CLeft": "a11-", "CRight": "a11+"
++   },
++   "stick": "LeftStick"
++  }
++ ]
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/seeded/data/data/com.joeysretro.joey64/files/controls/hotkeys.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/seeded/data/data/com.joeysretro.joey64/files/controls/hotkeys.json
+new file mode 100644
+index 00000000000..10b902e1213
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/joey64/seeded/data/data/com.joeysretro.joey64/files/controls/hotkeys.json
+@@ -0,0 +1,13 @@
++{
++ "version": 5,
++ "button": 109,
++ "ffMode": "Toggle",
++ "quitTo": "Exit",
++ "rewindOn": false,
++ "keys": {
++  "Save": 132, "Load": 134, "NextSlot": 22, "PrevSlot": 21, "VolumeUp": 19, "VolumeDown": 20,
++  "Mute": -1, "PauseMenu": 4, "Pause": -1, "FastForward": 136,
++  "Rewind": 104, "Stats": 99, "Reset": -1, "Quit": 138
++ },
++ "alone": ["Save", "Load", "PauseMenu", "FastForward", "Quit"]
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/m64/builtin/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/.keep b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/m64/builtin/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/.keep
 new file mode 100644
 index 00000000000..e69de29bb2d
@@ -206797,10 +207205,10 @@ index 00000000000..a064121d604
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..159de6f4552
+index 00000000000..4cc256fb2c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,2073 @@
+@@ -0,0 +1,2134 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -207939,6 +208347,66 @@ index 00000000000..159de6f4552
 +    EXPECT_EQ("Right stick", m["stick-r"]);
 +}
 +
++// ---- Joey64 (joeyfix52-2) ----
++
++TEST(ButtonMapJoey64, SeededByPositionAndItsHotkeys) {
++    const PadModel pad = cube();
++    MapResult r = build(env("joey64/seeded"), game("joey64", "n64"), pad, cat());
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_EQ("Joey64", r.emulatorName);
++    auto m = rows(r, pad);
++    EXPECT_EQ("B", m["btn-a"]);        // k96: the bottom button, printed B on the Cube
++    EXPECT_EQ("Y", m["btn-b"]);        // k99: the left button
++    EXPECT_EQ("L2", m["btn-z"]);
++    EXPECT_EQ("L1", m["btn-l"]);
++    EXPECT_EQ("R1", m["btn-r"]);
++    EXPECT_EQ("Right stick Up", m["c-up"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    // F2, F4, F6 and F8 are keyboard keys Thimsy's hotkeys press: not rows of the map. The rest are.
++    auto h = hotkeys(r);
++    EXPECT_EQ(h.end(), h.find("Save state"));
++    EXPECT_EQ(h.end(), h.find("Quit game"));
++    EXPECT_EQ(h.end(), h.find("Rewind"));   // off until Rewind is turned on in Joey64
++    EXPECT_NE(h.end(), h.find("Next state slot"));
++}
++
++TEST(ButtonMapJoey64, CustomExtraInputsStickAndGameOverride) {
++    const PadModel pad = cube();
++    ReadResult rr = readJoey64(env("joey64/custom"), game("joey64", "n64"));
++    ASSERT_NE(nullptr, bind(rr, "btn-a"));
++    EXPECT_EQ(Input::key(97), bind(rr, "btn-a")->in.at(0));
++    EXPECT_EQ(Input::key(100), bind(rr, "btn-a")->in.at(1));   // an extra input
++    EXPECT_EQ(Input::axis(18, 1), bind(rr, "btn-z")->in.at(0));
++    EXPECT_EQ(Input::axis(aaxis::kZ, -1), bind(rr, "stick-l:left")->in.at(0));   // RightStick
++    EXPECT_EQ(Input::axis(aaxis::kRZ, 1), bind(rr, "stick-l:down")->in.at(0));
++    EXPECT_EQ(Input::key(akey::kMode), rr.hotkeys.at(0).chord.at(0));            // the hotkey button
++    // A game's own row replaces All games' for that row only.
++    rr = readJoey64(env("joey64/custom"), game("joey64", "n64", "", "/storage/emulated/0/ROMs/n64/Mario64.z64"));
++    EXPECT_EQ(Input::key(106), bind(rr, "btn-b")->in.at(0));
++    EXPECT_EQ(Input::key(97), bind(rr, "btn-a")->in.at(0));   // not in the game's own list
++    EXPECT_EQ("Game override: Mario64", rr.notes.at(0));
++}
++
++TEST(ButtonMapJoey64, NoControllerOrAnotherPadIsNotMapped) {
++    EXPECT_EQ(Source::kNotMapped, readJoey64(env("joey64/none"), game("joey64", "n64")).source);
++    const ReadResult o = readJoey64(env("joey64/otherpad"), game("joey64", "n64"));
++    EXPECT_EQ(Source::kNotMapped, o.source);
++    EXPECT_EQ("Joey64 > Controls > Player 1", o.notMappedWhere);
++}
++
++TEST(ButtonMapJoey64, NeverUsedShowsItsDefaults) {
++    nanotest::TempDir t("bmapjoey");
++    ReaderEnv e;
++    e.root = realDir(t);
++    e.dev = cubeDev();
++    const ReadResult rr = readJoey64(e, game("joey64", "n64"));
++    EXPECT_EQ(Source::kDefaults, rr.source);
++    EXPECT_EQ(Input::key(96), bind(rr, "btn-a")->in.at(0));
++    EXPECT_EQ(Input::key(akey::kSelect), rr.hotkeys.at(0).chord.at(0));
++    // Joey64 is a known emulator for its package: the overlay has a reader, not "No reader for".
++    EXPECT_NE(Source::kUnknown, build(e, game("joey64", "n64"), cube(), cat()).source);
++}
++
 +// ---- ScummVM ----
 +
 +TEST(ButtonMapScummvm, EngineDefaultsAndOverrides) {
@@ -207973,7 +208441,7 @@ index 00000000000..159de6f4552
 +    e.root = r;
 +    e.dev = cubeDev();
 +    const char* const kEmus[] = {"retroarch", "ppsspp", "dolphin", "azahar", "flycast", "armsx2", "vita3k", "watermelonds",
-+                                 "drastic-nano", "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux"};
++                                 "drastic-nano", "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux", "joey64"};
 +    for (const char* emu : kEmus) {
 +        const MapResult m = build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
 +        EXPECT_NE(Source::kUnknown, m.source) << emu;
@@ -207987,6 +208455,7 @@ index 00000000000..159de6f4552
 +                          "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg",
 +                          "/data/data/org.scummvm.scummvm/files/scummvm.ini", "/data/data/com.seedlessds.app/shared_prefs/keymap.xml",
 +                          "/data/data/com.rfandango.haku_x/files/controllers.json",
++                          "/data/data/com.joeysretro.joey64/files/controls/all.json", "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json",
 +                          "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml"})
 +        writeFile(r + f, junk);
 +    for (const char* emu : kEmus)
@@ -208006,7 +208475,7 @@ index 00000000000..159de6f4552
 +        {"retroarch", {"retroarch"}}, {"ppsspp", {"ppsspp"}}, {"dolphin", {"dolphin"}}, {"azahar", {"azahar"}},
 +        {"flycast", {"flycast"}}, {"armsx2", {"armsx2"}}, {"vita3k", {"vita3k"}}, {"watermelonds", {"watermelonds"}},
 +        {"drastic-nano", {"drastic-nano", "drastic"}}, {"m64", {"mupen64plus-fz"}}, {"scummvm", {"scummvm"}},
-+        {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}};
++        {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}, {"joey64", {"joey64"}}};
 +    const std::vector<std::pair<std::string, std::string>> raCores = {
 +        {"snes9x", "snes"}, {"mgba", "gba"}, {"mesen", "nes"}, {"genesis_plus_gx", "genesis"},
 +        {"mednafen_psx_hw", "psx"}, {"fbneo", "arcade"}};
@@ -247053,10 +247522,10 @@ index 00000000000..38fb2984ef9
 +} // namespace android::renderengine
 diff --git a/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h b/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h
 new file mode 100644
-index 00000000000..b31dfef592d
+index 00000000000..4ae67bc3718
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/include/renderengine/ThimsySurfaceFilter.h
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,180 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -247141,6 +247610,20 @@ index 00000000000..b31dfef592d
 +    const auto shader = gammaSurfaceShader();
 +    if (!shader || shader->kind != GammaSurfaceKind::Crop) return std::nullopt;
 +    return shader->crop;
++}
++
++// Emulators that draw their game into their own window (a NativeActivity, or an Activity that takes
++// its window's surface) and not into a SurfaceView: RetroArch and Joey64. A surface shader filters their
++// window layer as it would a SurfaceView.
++inline bool gammaDrawsIntoWindow(const std::string& pkg) {
++    return pkg == "com.retroarch" || pkg == "com.retroarch.aarch64" || pkg == "com.retroarch.ra32" ||
++           pkg == "com.joeysretro.joey64";
++}
++
++// Whether PKG's game is its window's layer: persist.gammaos.shader.4x3.window.<package> when set,
++// else gammaDrawsIntoWindow.
++inline bool gammaGameInWindow(const std::string& pkg) {
++    return base::GetBoolProperty("persist.gammaos.shader.4x3.window." + pkg, gammaDrawsIntoWindow(pkg));
 +}
 +
 +inline GammaShaderMode gammaShaderMode() {
@@ -249398,7 +249881,7 @@ index 313dc2e87a1..00e3d4d8ec7 100644
  
  // Parse a .slangp preset file into a GammaSlangPreset.
 diff --git a/frameworks/native/libs/renderengine/skia/filters/README.md b/frameworks/native/libs/renderengine/skia/filters/README.md
-index 6707406864c..fb967a2f0c8 100644
+index 6707406864c..da356378d55 100644
 --- a/frameworks/native/libs/renderengine/skia/filters/README.md
 +++ b/frameworks/native/libs/renderengine/skia/filters/README.md
 @@ -128,7 +128,7 @@ build dynamic UI sliders.
@@ -249415,7 +249898,7 @@ index 6707406864c..fb967a2f0c8 100644
  | `persist.gammaos.shader.lcd-shader.*` | float | LCD-shader parameters |
  | `persist.gammaos.shader.blur-fill.*` | float | Blur-fill parameters |
 +| `persist.gammaos.shader.4x3.exclude` | string | Comma-separated packages 4:3 and 8:7 Cropped skip |
-+| `persist.gammaos.shader.4x3.window.<package>` | bool | The emulator draws its game into its window, not a SurfaceView (default on for RetroArch) |
++| `persist.gammaos.shader.4x3.window.<package>` | bool | The emulator draws its game into its window, not a SurfaceView (default on for RetroArch and Joey64) |
 +| `persist.gammaos.shader.crop.reconstruct` | string | `on` or `off` (the default): 4:3 and 8:7 Cropped's pixel-grid reconstruction; `auto` is on |
 +| `persist.gammaos.shader.custom.target` | string | Where a custom preset draws, Nano's Apply To: `surface` (Just Games), `composition` (Whole Screen), or empty for the preset's own |
 +| `persist.gammaos.shader.custom.crop` | string | A custom preset on the game: `none` (the default), `4x3` or `8x7`, the crop 4:3 and 8:7 Cropped make |
@@ -249431,7 +249914,7 @@ index 6707406864c..fb967a2f0c8 100644
 +emulator Nano launched (`sys.gammaos.nano.launch_app`) on each display, whatever it shows; the
 +shader is turned off for a game it doesn't suit. The game layer is the launched package's
 +SurfaceView, then its opaque buffer layer, then the one with the largest area, so a SurfaceView
-+wins over the translucent window above it. RetroArch draws its game into its window, so it is
++wins over the translucent window above it. RetroArch and Joey64 draw their game into their window, so they are
 +filtered as if `persist.gammaos.shader.4x3.window.<package>` were set (the property can turn that
 +off); its own menu, drawn in the same window, is filtered with the game. A marked layer is client
 +composited. A window that is opaque outside its SurfaceView still covers the picture there.
@@ -264049,7 +264532,7 @@ index 50ba9bff3fd..3ff8f36e717 100644
  
      bool supportsCompositionStrategyPrediction() const override { return false; }
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
-index ec930abfc68..30e6da69bdf 100644
+index ec930abfc68..7cd13e90d4e 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 @@ -76,6 +76,7 @@
@@ -265105,7 +265588,7 @@ index ec930abfc68..30e6da69bdf 100644
              pacesetterId.getPort() != static_cast<uint8_t>(nanoPort)) {
          for (const auto& [id, physical] : mPhysicalDisplays) {
              (void)physical;
-@@ -10728,10 +11483,137 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
+@@ -10728,10 +11483,131 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
      }
  }
  
@@ -265117,11 +265600,6 @@ index ec930abfc68..30e6da69bdf 100644
 +    renderengine::GammaCrop crop = renderengine::GammaCrop::k4x3;
 +    renderengine::GammaSurfaceKind kind = renderengine::GammaSurfaceKind::Crop;
 +};
-+
-+// Thimsy: RetroArch draws its game into its window (a NativeActivity, no SurfaceView).
-+bool gammaIsRetroArch(const std::string& pkg) {
-+    return pkg == "com.retroarch" || pkg == "com.retroarch.aarch64" || pkg == "com.retroarch.ra32";
-+}
 +
 +// Thimsy: apps the surface shaders (4:3 and 8:7 Cropped, a custom preset on the game) leave alone:
 +// persist.gammaos.shader.4x3.exclude (comma-separated).
@@ -265152,8 +265630,7 @@ index ec930abfc68..30e6da69bdf 100644
 +        }
 +    });
 +    if (target.appUid == gui::Uid::INVALID) return std::nullopt;
-+    target.windowGame = base::GetBoolProperty("persist.gammaos.shader.4x3.window." + pkg,
-+                                              gammaIsRetroArch(pkg));
++    target.windowGame = renderengine::gammaGameInWindow(pkg);
 +    target.crop = shader->crop;
 +    target.kind = shader->kind;
 +    return target;
@@ -265243,7 +265720,7 @@ index ec930abfc68..30e6da69bdf 100644
          nsecs_t currentTime = systemTime();
          mLayerSnapshotBuilder.forEachVisibleSnapshot(
                  [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) {
-@@ -10756,6 +11638,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
+@@ -10756,6 +11632,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
                      refreshArgs.layers.push_back(layerFE);
                      layers.emplace_back(legacyLayer.get(), layerFE.get());
                  });

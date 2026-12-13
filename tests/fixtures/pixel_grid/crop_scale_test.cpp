@@ -80,6 +80,24 @@ TEST(ThimsyCrop, TheShaderTypeSelectsTheCrop) {
     EXPECT_TRUE(gammaShaderMode() == GammaShaderMode::Off);
 }
 
+// Joey64 takes its Activity window's surface (MainActivity: window.takeSurface), as RetroArch's NativeActivity
+// does, so its game is no SurfaceView: it is filtered as a window game by default (joeyfix52-1).
+TEST(ThimsyCrop, RetroArchAndJoey64DrawIntoTheirWindow) {
+    EXPECT_TRUE(gammaGameInWindow("com.retroarch.aarch64"));
+    EXPECT_TRUE(gammaGameInWindow("com.joeysretro.joey64"));
+    EXPECT_FALSE(gammaGameInWindow("org.mupen64plusae.v3.fzurita"));
+    EXPECT_FALSE(gammaGameInWindow("org.ppsspp.ppsspp"));
+}
+
+TEST(ThimsyCrop, ThePropertyBeatsTheWindowDefault) {
+    base::SetProperty("persist.gammaos.shader.4x3.window.com.joeysretro.joey64", "0");
+    EXPECT_FALSE(gammaGameInWindow("com.joeysretro.joey64"));
+    base::SetProperty("persist.gammaos.shader.4x3.window.org.ppsspp.ppsspp", "1");
+    EXPECT_TRUE(gammaGameInWindow("org.ppsspp.ppsspp"));
+    base::SetProperty("persist.gammaos.shader.4x3.window.com.joeysretro.joey64", "");
+    base::SetProperty("persist.gammaos.shader.4x3.window.org.ppsspp.ppsspp", "");
+}
+
 TEST(ThimsyCrop, NoneKeepsThePicture) {
     const auto s = gammaCropScale(GammaCrop::kNone, 720.f, 720.f);
     ASSERT_TRUE(s.has_value());
