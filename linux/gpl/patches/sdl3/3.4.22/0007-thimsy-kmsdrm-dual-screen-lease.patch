@@ -1,0 +1,100 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (step W40-later-dual, 2026-12-13; docs/linux/DECISIONS.md CU-DUAL-8); compiled on the build host, not yet run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 7/7] kmsdrm: open the card through the Dual Screen lease
+
+In Thimsy's Dual Screen the session leases each screen of the one DRM
+card to its own program: the game's screen to the game, the other to
+Nano's overlay. The game inherits its lease, and the plane hook hands out
+a copy of it for "/dev/dri/card0" in thimsy_plane_open_card(). On that
+descriptor the driver is DRM master of the game's screen alone, and
+drmModeGetResources lists only its connector, CRTC and planes.
+
+This SDL links the hook, so the driver's open() is libc's, not the
+hook's: the driver asks the hook by name first (KMSDRM_Thimsy_OpenCard)
+wherever it opens the card. Without the hook, without a lease, or for
+another path, the card is opened as upstream does.
+
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -53,6 +53,42 @@
+ #ifdef SDL_THIMSY
+ #include "SDL_kmsdrm_thimsy_osk.h"
+ #endif
++#ifdef SDL_THIMSY
++#include <dlfcn.h>
++#include <fcntl.h>
++/* Thimsy's Dual Screen (Thimsy OS docs/linux/DECISIONS.md CU-DUAL-4, CU-DUAL-8): the session leases
++   each screen of the one card to its own program, and the game inherits its lease. The plane hook
++   this SDL links hands out a copy of the lease for the card it was made on, in
++   thimsy_plane_open_card(): on it SDL is DRM master of the game's screen alone, and
++   drmModeGetResources lists only that screen's connector, CRTC and planes. A program reaches the
++   hook's own open() only when the hook is preloaded, so the card is asked of the hook by name first.
++   Without the hook, without a lease, or for another path, the card is opened as upstream does. */
++static int KMSDRM_Thimsy_OpenCard(const char *path, int flags)
++{
++    static int looked = 0;
++    static int (*open_card)(const char *, int) = NULL;
++    if (!looked) {
++        void *handle = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
++        if (handle) {
++            void *p = dlsym(handle, "thimsy_plane_open_card");
++            if (p) {
++                SDL_memcpy(&open_card, &p, sizeof(p));
++            } else {
++                dlclose(handle);
++            }
++        }
++        looked = 1;
++    }
++    if (open_card) {
++        const int fd = open_card(path, flags);
++        if (fd >= 0) {
++            SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: %s is the Dual Screen lease (fd %d)", path, fd);
++            return fd;
++        }
++    }
++    return open(path, flags);
++}
++#endif
+ #include <dirent.h>
+ #include <errno.h>
+ #include <poll.h>
+@@ -121,7 +157,11 @@ static int get_driindex(void)
+                         sizeof(device) - kmsdrm_dri_pathsize -
+                             kmsdrm_dri_devnamesize);
+ 
++#ifdef SDL_THIMSY
++            drm_fd = KMSDRM_Thimsy_OpenCard(device, O_RDWR | O_CLOEXEC);
++#else
+             drm_fd = open(device, O_RDWR | O_CLOEXEC);
++#endif
+             if (drm_fd >= 0) {
+                 devindex = SDL_atoi(device + kmsdrm_dri_pathsize +
+                                     kmsdrm_dri_devnamesize);
+@@ -1465,7 +1505,11 @@ static bool KMSDRM_InitDisplays(SDL_VideoDevice *_this)
+                        kmsdrm_dri_cardpath, viddata->devindex);
+ 
+     SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Opening device %s", viddata->devpath);
++#ifdef SDL_THIMSY
++    viddata->drm_fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);
++#else
+     viddata->drm_fd = open(viddata->devpath, O_RDWR | O_CLOEXEC);
++#endif
+ 
+     if (viddata->drm_fd < 0) {
+         result = SDL_SetError("Could not open %s", viddata->devpath);
+@@ -1571,7 +1615,11 @@ static bool KMSDRM_GBMInit(SDL_VideoDevice *_this, SDL_DisplayData *dispdata)
+ 
+     // Reopen the FD if we weren't able to drop master on the original one
+     if (viddata->drm_fd < 0) {
++#ifdef SDL_THIMSY
++        viddata->drm_fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);
++#else
+         viddata->drm_fd = open(viddata->devpath, O_RDWR | O_CLOEXEC);
++#endif
+         if (viddata->drm_fd < 0) {
+             return SDL_SetError("Could not reopen %s", viddata->devpath);
+         }

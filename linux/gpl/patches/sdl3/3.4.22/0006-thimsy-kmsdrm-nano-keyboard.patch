@@ -1,7 +1,7 @@
 SPDX-License-Identifier: Zlib
 Thimsy-Provenance: written for Thimsy (step W40-later-keyboard, 2026-12-13; docs/linux/DECISIONS.md CU-KEYBOARD; nano-144's keyboard bridge, NanoMenuOverlay.cpp); compiled on the build host, not yet run on a device
 From: Thimsy <thimsy@users.noreply.github.com>
-Subject: [PATCH 6/6] kmsdrm: Nano's keyboard as the screen keyboard
+Subject: [PATCH 6/7] kmsdrm: Nano's keyboard as the screen keyboard
 
 When a game starts text input, the KMSDRM driver asks Nano for its
 on-screen keyboard through the plane hook (thimsy_plane_osk_open, the

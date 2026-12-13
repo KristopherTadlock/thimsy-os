@@ -351,7 +351,7 @@ uncompiled). The `DisplayRoute` module (`src/modules/DisplayRoute.{h,cpp}`, the 
   `HDMI-A-1`) reads `connected` in `/sys/class/drm/card<N>-<connector>/status`. Nano then shows on
   that output alone, with the panel off. While Nano asks for the built-in screen for a dock notice
   (`sys.thimsy.display.panel_notice`), the output is the panel, still docked.
-- Otherwise the panel. `dual` and `mirror` leave Nano on the panel until DUAL-1b and MIRROR (their
+- Otherwise the panel. `dual` and `mirror` leave Nano on the panel until DUAL-1b2 and MIRROR (their
   choices are hidden on Linux; DUAL-1a's leases for games are below). A device whose `device.json` lists no output never docks.
 
 It publishes `sys.thimsy.display.hdmi` and `.external` at start and at each change, and `.docked`
@@ -392,7 +392,7 @@ code in libthimsy's `thimsy/kms.h`):
   and drops master. A card another program holds (`EBUSY`) is tried again later.
 - **Publishes** `sys.thimsy.display.dual` (`Cap::DualScreen`: External Display's Dual Screen choice)
   when leases work, `device.json` lists an output, and Nano can draw its home on two screens
-  (DUAL-1b; until then `0`, so the choice stays hidden and nothing below happens on a device). While
+  (DUAL-1b2; until then `0`, so the choice stays hidden and nothing below happens on a device). While
   the mode is `dual`, the first connected output `device.json` lists and a connected panel connector
   (DSI, eDP, LVDS, DPI) are both up, it publishes `sys.gammaos.display.main_now` (`monitor`, or
   `panel` when `persist.gammaos.display.main` is `panel`), which Nano's Main Screen row reads. It

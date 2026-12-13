@@ -32,7 +32,7 @@ struct DualScreenIo {
     // Opens the card (read-write, close-on-exec): the descriptor, or -1 with errno.
     std::function<int(const std::string& path)> open;
     kms::IoctlFn ioctl;
-    // Nano draws its home on two screens (DUAL-1b). Until it does, Cap::DualScreen stays off and
+    // Nano draws its home on two screens (DUAL-1b2). Until it does, Cap::DualScreen stays off and
     // the screens are never arranged as Dual Screen: the leases are made only in the tests.
     bool nanoTwoScreens = false;
 };

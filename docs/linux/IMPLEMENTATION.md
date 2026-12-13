@@ -621,7 +621,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `ScreenSaver` | marker `screen-saver` | IDLE, after the Cube check (OQ-IDLE) |
 | `PadTransforms` | marker `pad-transforms` | PADD-XFORM |
 | `PadActions` | marker `pad-actions` | PADD-ACTIONS |
-| `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, when display leases work here, `device.json` lists an output and Nano draws on two screens (DUAL-1b; until then `0`, CU-DUAL-6) |
+| `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, when display leases work here, `device.json` lists an output and Nano draws on two screens (DUAL-1b2; until then `0`, CU-DUAL-6) |
 | `QuickResume` | marker `quick-resume` | STAGE-2: thimsy-stage's record and relaunch |
 | `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack (the marker moves into it with `bt_pack.py`'s `EXTRA`; CU-AUDIO-BT-10) |
 | `KeepRunning` | marker `keep-running` | KEEPRUN |

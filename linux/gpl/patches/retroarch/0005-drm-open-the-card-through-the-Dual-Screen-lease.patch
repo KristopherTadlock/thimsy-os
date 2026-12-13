@@ -1,0 +1,117 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (step W40-later-dual, 2026-12-13) against RetroArch v1.22.2; docs/linux/DECISIONS.md CU-DUAL-8
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] drm: open the card through the plane hook's Dual Screen lease
+
+In Thimsy's Dual Screen the session leases each screen of the one DRM
+card to its own program: the game's screen to the game, the other to
+Nano's overlay. The game inherits its lease, and the plane hook that
+RetroArch links (patch 0001) hands out a copy of it for "/dev/dri/card0"
+in thimsy_plane_open_card(). On that descriptor RetroArch is DRM master
+of its own screen alone, and drmModeGetResources lists only its
+connector, CRTC and planes.
+
+The hook's own open() answers too, but only while patch 0001 keeps the
+hook ahead of libc in DT_NEEDED. So the KMS context and the DRM driver ask
+the hook by name, through drm_thimsy_open_card(), which does not depend on
+the link order. Without the hook, without a lease, or for another path,
+the card is opened as before.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ gfx/common/drm_common.c       | 41 +++++++++++++++++++++++++++++++++++++++++
+ gfx/common/drm_common.h       |  4 ++++
+ gfx/drivers/drm_gfx.c         |  2 +-
+ gfx/drivers_context/drm_ctx.c |  2 +-
+ 4 files changed, 47 insertions(+), 2 deletions(-)
+
+diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
+--- a/gfx/common/drm_common.c
++++ b/gfx/common/drm_common.c
+@@ -21,6 +21,47 @@
+ 
+ #include "drm_common.h"
+ 
++/* Thimsy: Dual Screen's display lease (Thimsy OS docs/linux/DECISIONS.md
++ * CU-DUAL-4). In Dual Screen the session leases this game's screen and the
++ * game inherits the lease. The plane hook, which RetroArch links (patch
++ * 0001), hands out a copy of it for the card it was made on in
++ * thimsy_plane_open_card(): that descriptor is DRM master of the game's
++ * screen alone. Without the hook, without a lease, or for another path, the
++ * card is opened as before. */
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <string.h>
++
++int drm_thimsy_open_card(const char *path, int flags)
++{
++   static bool looked                   = false;
++   static int (*open_card)(const char *, int) = NULL;
++
++   if (!looked)
++   {
++      void *handle = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
++      if (handle)
++      {
++         void *sym = dlsym(handle, "thimsy_plane_open_card");
++         if (sym)
++            memcpy(&open_card, &sym, sizeof(sym));
++         else
++            dlclose(handle);
++      }
++      looked = true;
++   }
++   if (open_card)
++   {
++      int fd = open_card(path, flags);
++      if (fd >= 0)
++      {
++         RARCH_LOG("[KMS] %s is the Dual Screen lease (fd %d).\n", path, fd);
++         return fd;
++      }
++   }
++   return open(path, flags);
++}
++
+ /* Thimsy: THIMSY_OUTPUT names the connector a game draws on ("HDMI-A-1" while
+  * docked), in the kernel's own spelling: the connector type's name, a dash and
+  * the type's index, as in /sys/class/drm/card0-HDMI-A-1. The names are the
+diff --git a/gfx/common/drm_common.h b/gfx/common/drm_common.h
+--- a/gfx/common/drm_common.h
++++ b/gfx/common/drm_common.h
+@@ -31,6 +31,10 @@
+ 
+ RETRO_BEGIN_DECLS
+ 
++/* Thimsy: opens a DRM card, the Dual Screen lease when the plane hook has one
++ * for this path (drm_common.c). */
++int drm_thimsy_open_card(const char *path, int flags);
++
+ extern uint32_t g_connector_id;
+ extern int g_drm_fd;
+ extern uint32_t g_crtc_id;
+diff --git a/gfx/drivers/drm_gfx.c b/gfx/drivers/drm_gfx.c
+--- a/gfx/drivers/drm_gfx.c
++++ b/gfx/drivers/drm_gfx.c
+@@ -601,7 +601,7 @@ static bool init_drm(void)
+    uint i;
+    drmModeConnector *connector;
+ 
+-   drm.fd = open("/dev/dri/card0", O_RDWR);
++   drm.fd = drm_thimsy_open_card("/dev/dri/card0", O_RDWR);
+ 
+    if (drm.fd < 0)
+    {
+diff --git a/gfx/drivers_context/drm_ctx.c b/gfx/drivers_context/drm_ctx.c
+--- a/gfx/drivers_context/drm_ctx.c
++++ b/gfx/drivers_context/drm_ctx.c
+@@ -711,7 +711,7 @@ nextgpu:
+    }
+    gpu = gpu_descriptors->elems[gpu_index++].data;
+ 
+-   drm->fd    = open(gpu, O_RDWR);
++   drm->fd    = drm_thimsy_open_card(gpu, O_RDWR);
+    if (drm->fd < 0)
+    {
+       RARCH_WARN("[KMS] Couldn't open DRM device.\n");

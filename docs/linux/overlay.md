@@ -469,9 +469,11 @@ planes to the game, the second screen's to the overlay. The game stays DRM maste
 as on one screen, and the plane hook's menu path is unchanged there; the overlay draws Nano's
 touch-only menus (dualfocus48) on the second screen with no hook in between. The game inherits its
 lease as fd 9 (`THIMSY_DRM_LEASE_FD`), the overlay through thimsy-stage's `--lease-fd`; the hook's
-`open()` (`libthimsy-plane`'s `lease.c`) turns the game's open of `/dev/dri/card0` into its lease.
-DUAL-1a (the session, the stage, the hook) is written and host-tested; the overlay drawing on its
-lease is DUAL-1b, and until then `Cap::DualScreen` stays off.
+`open()` (`libthimsy-plane`'s `lease.c`) turns the game's open of `/dev/dri/card0` into its lease,
+and Thimsy's SDL and RetroArch, which link the hook behind libc, ask its `thimsy_plane_open_card`
+first (SDL2's `0006`, SDL3's `0007`, RetroArch's `0005`; CU-DUAL-8). DUAL-1a (the session, the
+stage, the hook) and DUAL-1b1 (the game libraries) are written and host-tested; the overlay drawing
+on its lease is DUAL-1b2, and until then `Cap::DualScreen` stays off.
 
 ## 5. The input path
 
@@ -876,7 +878,7 @@ Written, uncompiled (OA-36); `DECISIONS.md` CU-SDL-PATCH-1 to 14 record the choi
 
 | Part | Where | What |
 |---|---|---|
-| The series | `linux/gpl/patches/sdl2/2.32.10/`, `linux/gpl/patches/sdl3/3.4.22/` (zlib) | 0001 adds Thimsy's KMSDRM module; 0002 routes `SDL_LoadFunction` to the hook; 0003 the KMSDRM changes; 0004 the GLES2 renderer's turn; SDL3's 0005 lists the open playback devices. Every change is under `SDL_THIMSY` |
+| The series | `linux/gpl/patches/sdl2/2.32.10/`, `linux/gpl/patches/sdl3/3.4.22/` (zlib) | 0001 adds Thimsy's KMSDRM module; 0002 routes `SDL_LoadFunction` to the hook; 0003 the KMSDRM changes; 0004 the GLES2 renderer's turn; SDL3's 0005 lists the open playback devices; then Nano's keyboard (SDL2 0005, SDL3 0006) and Dual Screen's lease (SDL2 0006, SDL3 0007; CU-DUAL-8). Every change is under `SDL_THIMSY` |
 | The pure core | `src/video/kmsdrm/SDL_kmsdrm_thimsy_core.*` (the same file in both series) | the panel rotation from `THIMSY_PANEL_ROTATION`, the picture's size, rectangles and the projection turned to the panel, the read-back turned back, copy (i)'s texture coordinates, the kernel's connector names, the rotating plane's ranking and the AFBC width rule |
 | Copy (i) | `SDL_kmsdrm_thimsy_blit.*` (same in both) | a GLES 2 context of SDL's own; the app's landscape front buffer imported by dma-buf and drawn turned, nearest, into the scanout surface; the hook's fused shader blit when it offers one |
 | The rotating plane | `SDL_kmsdrm_thimsy_plane.*` (same in both) | the planes read for the CRTC (type, rotation bits, zpos, `IN_FORMATS`), TEST_ONLY and a blocking modeset at the first frame, non-blocking flips with SDL's own event after, the plane off before SDL restores the console |

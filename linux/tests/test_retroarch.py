@@ -39,13 +39,17 @@ KERNEL_CONNECTOR_NAMES = [
     "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI", "USB",
 ]
 
-# The patch, the one file it changes, and the decision it cites.
+# The patch, the file it changes (or the files, in the order its diff lists them), and the decision
+# it cites.
 EXPECTED_PATCHES = {
     "0001-Makefile-link-the-plane-hook-first.patch": ("Makefile", "CU-RA-PATCH-1"),
     "0002-runloop-keep-video_rotation-under-a-core-rotation.patch": ("runloop.c", "CU-RA-PATCH-2"),
     "0003-drm-take-the-connector-THIMSY_OUTPUT-names.patch": ("gfx/common/drm_common.c", "CU-RA-PATCH-3"),
     "0004-unix-default-shader-folder-under-ASSETS_DIR.patch": ("frontend/drivers/platform_unix.c",
                                                               "CU-RA-PATCH-5"),
+    "0005-drm-open-the-card-through-the-Dual-Screen-lease.patch": (
+        ("gfx/common/drm_common.c", "gfx/common/drm_common.h", "gfx/drivers/drm_gfx.c",
+         "gfx/drivers_context/drm_ctx.c"), "CU-DUAL-8"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -113,7 +117,7 @@ class Patches(unittest.TestCase):
     def test_well_formed_diffs(self):
         for name, (path, _) in EXPECTED_PATCHES.items():
             files = parse_patch(read(PATCHES / name))
-            self.assertEqual([path], [f for f, _ in files], name)
+            self.assertEqual(list(path) if isinstance(path, tuple) else [path], [f for f, _ in files], name)
             for _, hunks in files:
                 self.assertTrue(hunks, name)
                 delta = 0
