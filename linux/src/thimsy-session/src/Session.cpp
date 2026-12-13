@@ -254,6 +254,7 @@ class Session : public Services {
     void finishDozeIfFree();
     void execStep(const Step& s);
     void stepVolume(int dir);
+    void setVolumeLevel(int percent);
     VolumeOutput volumeOutputNow() const;
     void followVolumeOutput(bool apply);
     void applyVolume();
@@ -1394,6 +1395,16 @@ void Session::stepVolume(int dir) {
     persistVolumeAt_ = monoNow() + kPersistRestMs;
 }
 
+// The volume request (DUAL-PANEL-b2, CU-DUAL-PANEL-6): the Control Center's volume slider sets a
+// level, as a key steps it, on the output that plays now, without Nano's volume bar (the slider is
+// its own). Persisted, and the mirror written, once the requests rest (flushPersist), as the keys'.
+void Session::setVolumeLevel(int percent) {
+    followVolumeOutput(false);
+    volumeLevel_ = std::max(0, std::min(100, percent));
+    applyVolume();
+    persistVolumeAt_ = monoNow() + kPersistRestMs;
+}
+
 // The output that plays now (core/AudioRoute.h): the card the AudioCard module published and the
 // headphone jack (EQ's Jack module publishes it while Multi-Volume is on).
 VolumeOutput Session::volumeOutputNow() const {
@@ -1816,6 +1827,7 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
         case Verb::Scrape: runSup(sup_.scrapeRequested(monoNow())); break;
         case Verb::RestartNano: runSup(sup_.restartNano(monoNow())); break;
         case Verb::Brightness: result = setBrightness(std::stoi(r.arg)); break;
+        case Verb::Volume: setVolumeLevel(std::stoi(r.arg)); break;
         case Verb::TakeOwnership: {
             std::vector<VolAction> acts;
             std::string err;

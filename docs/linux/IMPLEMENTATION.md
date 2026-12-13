@@ -563,6 +563,7 @@ Everything but a runtime key is read once, when the object is made: what the ima
 | `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL (DISPLAY-2 added `panels.pwm_floor`, which Nano reads from device.json itself, CU-DISPLAY-2-6) |
 | `ro.thimsy.device.panels.main` | `panels.main`, a video port 0 to 3 | the port | DUAL-PANEL (CU-DUAL-PANEL-1: the menu's panel, nano-144's `persist.gammaos.nano.primary_display`; Nano's display reads it, no capability) |
 | `ro.thimsy.device.panels.mount_rotation.<port>` | `panels.mount_rotation`, a port to 0 or 180 | the turn | DUAL-PANEL (CU-DUAL-PANEL-1: nano-144's `persist.gsf.rot.<port>`) |
+| `ro.thimsy.device.panels.backlight.<port>` | `panels.backlight`, a port to a name under `/sys/class/backlight` | the name | DUAL-PANEL-b2 (CU-DUAL-PANEL-6: the Control Center's brightness sliders, the main panel's the top; nano-144's `persist.gammaos.nano.cc.bl_bottom` and `bl_top`) |
 
 A derived key is written only when the block yields it; a block that is absent writes nothing, which reads as false.
 
@@ -630,7 +631,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `AppButtonMappings` | never | LineageParts is an Android app (Nano's Button and Axis Remap instead) |
 | `BatterySaver` | never | Android's own battery saver; Linux's power is Performance Mode's profiles (W40-C9, the owner's settings split; CU-W40-C9-1) |
 | `SecondScreenApps` | never | DUAL-2b: an app on Dual Screen's second screen and its moves (Move to Other Screen, Open on Monitor / Built-in Screen) wait for the session's lease re-target, after OQ-LEASES' device check (CU-DUAL-15) |
-| `ControlCenter` | never | DUAL-PANEL-b: the Control Center on the bottom panel over a game, when the overlay has the bottom panel's lease and its tiles have seams; until then its rows hide and it never opens (CU-DUAL-PANEL-3) |
+| `ControlCenter` | never | DUAL-PANEL-b: the Control Center on the bottom panel over a game, when the overlay has the bottom panel's lease (its tiles' Android calls are behind the `ControlCenter` seam since DUAL-PANEL-b2, CU-DUAL-PANEL-6); until then its rows hide and it never opens (CU-DUAL-PANEL-3) |
 
 **The row gates (step 7).** Routed through the menus' availability functions, so no other menu code changes: `ps3QuickActionAvailable` (Quick Menu > Notifications on `Cap::Notifications`, Quick Menu > Device > Performance Mode on `Cap::CpuProfiles`, Gamepad Settings > Button Mapping > Edit Button Mappings (App) on `Cap::AppButtonMappings`, through `gpAct` and the two Quick Menu builders), `ps3FeatureRowAvailable` (System Settings > Restore Default Settings on `Cap::FactoryReset`, the Game category's Applications on `Cap::Applications`), and the ES-DE menu's APPLICATIONS row on `Cap::Applications` (`NanoMenuEsdeMenu.cpp`'s `esdeAppsRowShown`; the rows after it move up). The Settings tree's Factory Reset was already on `Cap::FactoryReset` (`settingsActionAvailable`). On Android every one of them answers true, so nothing changes there.
 

@@ -33,7 +33,7 @@ namespace thimsy {
 namespace session {
 
 enum class Verb {
-    Sleep, PowerOff, Reboot, QuitGame, Eject, Scrape, RestartNano, Brightness, TakeOwnership, KeepReadOnly,
+    Sleep, PowerOff, Reboot, QuitGame, Eject, Scrape, RestartNano, Brightness, TakeOwnership, KeepReadOnly, Volume,
     Module,   // a verb a session module claimed (Request::name, Request::module)
 };
 

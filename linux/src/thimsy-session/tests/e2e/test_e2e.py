@@ -1443,6 +1443,16 @@ class SessionPower(SessionCase):
         self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
         wait_for(lambda: "persist.gammaos.nano.volume=13" in persist(), what="the mirror after a key")
 
+    def test_02a_the_volume_request_sets_a_level(self):
+        # The Control Center's slider (DUAL-PANEL-b2, CU-DUAL-PANEL-6): a level, with no volume bar.
+        persist = lambda: self.r.read("/storage/.config/thimsy/persist.props")
+        hud = self.prop("sys.thimsy.hud.volume")
+        self.set_prop("sys.thimsy.session.request", "70:volume:40")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "70:ok", what="the volume request")
+        wait_for(lambda: any(c.endswith(" 40%") for c in self.ran("amixer")), what="amixer at 40 %")
+        wait_for(lambda: "persist.gammaos.nano.volume=8" in persist(), what="the mirror after the request")
+        self.assertEqual(self.prop("sys.thimsy.hud.volume"), hud)
+
     def test_03_function_and_volume_step_the_brightness_over_a_game(self):
         game = subprocess.Popen(["sleep", "60"], start_new_session=True)
         try:

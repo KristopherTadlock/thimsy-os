@@ -23,6 +23,7 @@ constexpr VerbName kVerbs[] = {
     {"brightness", Verb::Brightness, true},
     {"take-ownership", Verb::TakeOwnership, true},
     {"keep-read-only", Verb::KeepReadOnly, true},
+    {"volume", Verb::Volume, true},
 };
 
 bool allDigits(std::string_view s) {
@@ -83,6 +84,11 @@ bool parseBuiltin(std::string_view s, Request* r, std::string* err) {
     if (r->verb == Verb::Brightness) {
         if (!allDigits(r->arg) || r->arg.size() > 3 || std::stoi(r->arg) > 100) {
             return fail(err, "brightness must be 0 to 100");
+        }
+    }
+    if (r->verb == Verb::Volume) {
+        if (!allDigits(r->arg) || r->arg.size() > 3 || std::stoi(r->arg) > 100) {
+            return fail(err, "volume must be 0 to 100");
         }
     }
     if (r->verb == Verb::Eject || r->verb == Verb::TakeOwnership || r->verb == Verb::KeepReadOnly) {

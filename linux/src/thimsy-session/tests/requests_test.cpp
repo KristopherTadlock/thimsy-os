@@ -34,6 +34,12 @@ TEST(Requests, PlainAndNumbered) {
     EXPECT_EQ(r.verb, Verb::KeepReadOnly);
     EXPECT_EQ(r.arg, "0b1c2d3e-0000-4000-8000-00000000abcd");
     EXPECT_STREQ(toString(r.verb), "keep-read-only");
+    ASSERT_TRUE(parseRequest("23:volume:45", &r));
+    EXPECT_EQ(r.verb, Verb::Volume);
+    EXPECT_EQ(r.arg, "45");
+    EXPECT_STREQ(toString(r.verb), "volume");
+    ASSERT_TRUE(parseRequest("volume:0", &r));
+    ASSERT_TRUE(parseRequest("volume:100", &r));
 }
 
 TEST(Requests, RefusesBadOnes) {
@@ -46,6 +52,10 @@ TEST(Requests, RefusesBadOnes) {
     EXPECT_FALSE(parseRequest("sleep:now", &r, &err));
     EXPECT_FALSE(parseRequest("brightness:101", &r, &err));
     EXPECT_FALSE(parseRequest("brightness:-1", &r, &err));
+    EXPECT_FALSE(parseRequest("volume", &r, &err));
+    EXPECT_FALSE(parseRequest("volume:101", &r, &err));
+    EXPECT_FALSE(parseRequest("volume:-5", &r, &err));
+    EXPECT_FALSE(parseRequest("volume:loud", &r, &err));
     EXPECT_FALSE(parseRequest("eject:../../etc", &r, &err));
     EXPECT_FALSE(parseRequest("take-ownership", &r, &err));
     EXPECT_FALSE(parseRequest("take-ownership:", &r, &err));

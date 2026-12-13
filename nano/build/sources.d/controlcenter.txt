@@ -1,0 +1,8 @@
+# DUAL-PANEL-b2 (CU-DUAL-PANEL-6): the Control Center's platform calls. Linux's volume is the
+# session's (its mirror read, its volume request sent), its backlights device.json's
+# panels.backlight; the host's records the changes. The firmware's twin,
+# platform/firmware/ControlCenter.cpp, is compiled by Android.bp's glob.
+[linux]
+platform/linux/ControlCenter.cpp
+[host]
+platform/host/ControlCenter.cpp

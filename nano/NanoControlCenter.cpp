@@ -25,6 +25,7 @@
 #include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"      // Cap::CpuProfiles and Cap::MouseMode gate two tiles
 #include "platform/seams/Apps.h"         // the bottom app's stop (CU-W40-C1)
+#include "platform/seams/ControlCenter.h" // volume, backlights, screenshot (CU-DUAL-PANEL-6)
 #include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
 #include <cutils/properties.h>
 #include <sys/system_properties.h>
@@ -132,17 +133,15 @@ int readIntFile(const char* path, int def) {
     return v;
 }
 
-// Backlight node paths. The CC renders on the BOTTOM panel; on the RG DS that panel is driven by
-// the "backlight" node and the TOP (game) panel by "backlight1" (the sysfs naming does NOT match
-// the SF primary/secondary ordering). Flip via persist.gammaos.nano.cc.bl_bottom / bl_top if wrong.
+// Backlight node paths. The CC renders on the BOTTOM panel; the platform names each panel's node
+// (nanoseam::controlcenter::backlightName: on the RG DS's firmware "backlight" is the bottom and
+// "backlight1" the top, flipped by persist.gammaos.nano.cc.bl_bottom / bl_top; on Linux device.json's
+// panels.backlight). Read once.
 const char* ccBlBri(bool bottom) {
     static std::string sBot, sTop; static bool r = false;
     if (!r) {
-        char b[PROPERTY_VALUE_MAX] = {}, t[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.nano.cc.bl_bottom", b, "backlight");
-        property_get("persist.gammaos.nano.cc.bl_top",    t, "backlight1");
-        sBot = std::string("/sys/class/backlight/") + b + "/brightness";
-        sTop = std::string("/sys/class/backlight/") + t + "/brightness";
+        sBot = std::string("/sys/class/backlight/") + nanoseam::controlcenter::backlightName(true) + "/brightness";
+        sTop = std::string("/sys/class/backlight/") + nanoseam::controlcenter::backlightName(false) + "/brightness";
         r = true;
     }
     return bottom ? sBot.c_str() : sTop.c_str();
@@ -150,11 +149,8 @@ const char* ccBlBri(bool bottom) {
 const char* ccBlMax(bool bottom) {
     static std::string sBot, sTop; static bool r = false;
     if (!r) {
-        char b[PROPERTY_VALUE_MAX] = {}, t[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.nano.cc.bl_bottom", b, "backlight");
-        property_get("persist.gammaos.nano.cc.bl_top",    t, "backlight1");
-        sBot = std::string("/sys/class/backlight/") + b + "/max_brightness";
-        sTop = std::string("/sys/class/backlight/") + t + "/max_brightness";
+        sBot = std::string("/sys/class/backlight/") + nanoseam::controlcenter::backlightName(true) + "/max_brightness";
+        sTop = std::string("/sys/class/backlight/") + nanoseam::controlcenter::backlightName(false) + "/max_brightness";
         r = true;
     }
     return bottom ? sBot.c_str() : sTop.c_str();
@@ -239,51 +235,22 @@ void ccReadBrightness() {
 // Runs on the detached worker thread. Writes ONLY the staging fields (sVol*); the render thread
 // publishes them to the live volCur/volMin/volMax under its slider guard.
 void ccReadVolume() {
-    // media_session prints, among its verbose [V] lines: "volume is <CUR> in range [<MIN>..<MAX>]".
-    // MIN is the stream's min volume (usually 0 but non-zero on absolute-volume / vendor routes), so
-    // parse all three; on any parse miss keep the previous staging values so the slider never snaps.
-    FILE* d = popen("cmd media_session volume --stream 3 --get 2>/dev/null", "r");
-    if (!d) return;
-    char line[256];
-    while (fgets(line, sizeof(line), d)) {
-        char* p = strstr(line, "volume is ");
-        if (!p) continue;
-        int cur = -1, lo = -1, hi = -1;
-        if (sscanf(p, "volume is %d in range [%d..%d]", &cur, &lo, &hi) == 3 && hi > lo && cur >= lo) {
-            sCc.sVolCur = cur;
-            sCc.sVolMin = lo;
-            sCc.sVolMax = hi;
-        }
-        break;
+    // The platform's media volume (the firmware's media_session; Linux's session level). On a miss
+    // keep the previous staging values so the slider never snaps.
+    nanoseam::controlcenter::Volume v;
+    if (nanoseam::controlcenter::readVolume(&v)) {
+        sCc.sVolCur = v.cur;
+        sCc.sVolMin = v.min;
+        sCc.sVolMax = v.max;
     }
-    pclose(d);
-
-    // Multi-volume (per-display media volume): enabled when the vendor prop is on and dualstack is not
-    // active. When on, read the per-display map (Settings.Global "gammaos_audio_display_volume_map",
-    // format "displayId=vol;.."); display 0 = bottom screen, display 2 = top screen (0..15, same range as
-    // STREAM_MUSIC). STREAM_MUSIC (sVolCur, read above) already equals max(per-display) = the master.
-    bool mv = property_get_bool("persist.gammaos.audio.multivolume", false)
-              && !property_get_bool("sys.gammaos.dualstack.active", false);
+    // Multi-volume (per-display media volume): display 0 = bottom screen, display 2 = top screen,
+    // in STREAM_MUSIC's range; STREAM_MUSIC (sVolCur, read above) already equals max(per-display) = the
+    // master. Where the platform keeps no level per panel, both follow the master.
+    int bot = sCc.sVolCur, top = sCc.sVolCur;
+    const bool mv = nanoseam::controlcenter::readPanelVolumes(sCc.sVolCur, sCc.sVolMax, &bot, &top);
     sCc.sMultiVol = mv;
-    if (mv) {
-        int bot = sCc.sVolCur, top = sCc.sVolCur;   // fall back to the master until a map entry is seen
-        FILE* m = popen("settings get global gammaos_audio_display_volume_map 2>/dev/null", "r");
-        if (m) {
-            char s[256] = {};
-            if (fgets(s, sizeof(s), m)) {
-                for (char* tok = strtok(s, ";\r\n "); tok; tok = strtok(nullptr, ";\r\n ")) {
-                    int id = -1, v = -1;
-                    if (sscanf(tok, "%d=%d", &id, &v) == 2 && v >= 0 && v <= sCc.sVolMax) {
-                        if (id == 0) bot = v; else if (id == 2) top = v;   // reject an out-of-range/corrupt map entry
-                    }
-                }
-            }
-            pclose(m);
-        }
-        sCc.sVolBot = bot; sCc.sVolTop = top;
-    } else {
-        sCc.sVolBot = sCc.sVolCur; sCc.sVolTop = sCc.sVolCur;
-    }
+    sCc.sVolBot = mv ? bot : sCc.sVolCur;
+    sCc.sVolTop = mv ? top : sCc.sVolCur;
 }
 
 void ccReadClock() {
@@ -420,6 +387,7 @@ int ccActState(int act, bool sleeping) {
 bool ccTileShown(int act) {
     if (act == A_PERF)  return nanoplat::get().has(nanoplat::Cap::CpuProfiles);
     if (act == A_MOUSE) return nanoplat::get().has(nanoplat::Cap::MouseMode);
+    if (act == A_SHOT)  return nanoseam::controlcenter::canScreenshot();
     return true;
 }
 } // namespace
@@ -1566,7 +1534,11 @@ void NanoMenu::ccTouchFrame() {
             if (mCcPage == 0) ccOnTap(mCcDownX, mCcDownY);
             else if (mCcPage == 1) {
                 int ai = ccAppAt(mCcDownX, mCcDownY);
-                if (ai >= 0 && ai < (int)mAppEntries.size()) ccLaunchBottomApp(mAppEntries[ai].packageName);
+                // An app on the bottom panel is an app on the second panel (Cap::SecondScreenApps: the
+                // firmware's am start --display; not on Linux yet, CU-DUAL-PANEL-6).
+                if (ai >= 0 && ai < (int)mAppEntries.size() &&
+                        nanoplat::get().has(nanoplat::Cap::SecondScreenApps))
+                    ccLaunchBottomApp(mAppEntries[ai].packageName);
             }
             else if (mCcPage == 2) ccOnSettingsTap(mCcDownX, mCcDownY);
         }
@@ -1582,15 +1554,16 @@ void NanoMenu::ccTouchFrame() {
         // backlight node ccApplySlider writes is VOLATILE: on wake the display framework re-applies the
         // stored brightness and clobbers it. In unified mode both panels follow system screen_brightness
         // (verified 1:1 on this panel); in split mode the top panel (slot d1) is driven+persisted through
-        // the gammaos split override the display worker re-applies. Done on release only (one shell fork,
-        // never per drag frame). Slider 0 = top (backlight1/d1), slider 1 = bottom (backlight/slot0).
+        // the gammaos split override the display worker re-applies. Done on release only (never per drag
+        // frame). Slider 0 = top (backlight1/d1), slider 1 = bottom (backlight/slot0).
         if (mCcHeldSlider == 0 || mCcHeldSlider == 1) {
             int v = (mCcHeldSlider == 0) ? sCc.briTop : sCc.briBot;
-            char c[176];
             if (mCcHeldSlider == 0 && property_get_bool("persist.gammaos.multidisplay.split_brightness", false)) {
+                char c[176];
                 snprintf(c, sizeof(c),
                     "setprop sys.gammaos.multidisplay.split_brightness.d1.override %d; "
                     "setprop persist.gammaos.multidisplay.split_brightness.d1.last %d", v, v);
+                shellCmd(c);
             } else {
                 // Unified brightness: this is nano's own level too. The home re-asserts mBrightness
                 // (applyBrightness) the moment the app exits, and a fresh process after a DRM
@@ -1600,12 +1573,11 @@ void NanoMenu::ccTouchFrame() {
                 const int mx = (mCcHeldSlider == 0) ? sCc.briTopMax : sCc.briBotMax;
                 int lvl = (mx > 0) ? (int)lroundf((float)v * 255.0f / (float)mx) : v;
                 if (lvl < 1) lvl = 1; if (lvl > 255) lvl = 255;
+                // syncBrightnessToAndroid: persist.gammaos.nano.brightness, and the platform's second
+                // record (the firmware's Settings.System screen_brightness, pushed off this thread).
                 mBrightness = lvl;
-                char pb[16]; snprintf(pb, sizeof(pb), "%d", lvl);
-                property_set("persist.gammaos.nano.brightness", pb);
-                snprintf(c, sizeof(c), "settings put system screen_brightness %d 2>/dev/null", lvl);
+                syncBrightnessToAndroid();
             }
-            shellCmd(c);
         }
         mCcHeldSlider = -1;
         sWokeThisTouch = false;
@@ -1675,15 +1647,8 @@ void NanoMenu::ccOnTap(float px, float py) {
                         mCcActiveSeeded = false;     // re-seed the idle timer so the returning CC does not auto-sleep
                     } else {
                         // Capture the CONTENT panel (the launched app on the other screen), NOT the
-                        // CC's own panel. `screencap` with no -d grabs the default display, which on a
-                        // dual-screen device is the panel the CC renders on - so it would screenshot the
-                        // dashboard. ccContentScreencapArg() resolves the primary/content display and
-                        // returns "-d <physId> " (empty on single-screen, where the default is correct).
-                        std::string darg = ccContentScreencapArg();
-                        std::string cmd =
-                            "mkdir -p /sdcard/Pictures/Screenshots 2>/dev/null; screencap " + darg +
-                            "-p /sdcard/Pictures/Screenshots/Screenshot_$(date +%Y%m%d_%H%M%S).png 2>/dev/null";
-                        shellCmd(cmd.c_str());
+                        // CC's own panel: the platform's screenshot (CU-DUAL-PANEL-6).
+                        nanoseam::controlcenter::screenshot();
                     }
                     break;
                 case A_WIFI: {
@@ -1731,28 +1696,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
     return -1;
 }
 
-// Push a media_session volume --set. This forks a shell + does a binder round-trip to system_server
-// (tens of ms), so callers DEBOUNCE it; the on-screen fill is driven by sCc.volCur separately and the
+// Set the platform's media volume (the firmware's media_session volume --set: a forked shell + a
+// binder round-trip to system_server, tens of ms; Linux's session request), so callers DEBOUNCE it; the on-screen fill is driven by sCc.volCur separately and the
 // final value is always flushed on touch release. Honors a non-zero stream floor (volMin).
 void NanoMenu::ccSendVolume(int v) {
     if (v < sCc.volMin) v = sCc.volMin;
     if (v > sCc.volMax) v = sCc.volMax;
-    char c[96]; snprintf(c, sizeof(c), "cmd media_session volume --stream 3 --set %d 2>/dev/null", v);
-    shellCmd(c);
+    nanoseam::controlcenter::setVolume(v);
     mCcVolLastSet = v; mCcVolLastSetMs = nowMs();
 }
 
-// Write the per-display media volume map (Settings.Global "gammaos_audio_display_volume_map"), which
-// AudioService's ContentObserver applies live: display 0 = bottom screen, display 2 = top screen, each
-// 0..15 (same range as STREAM_MUSIC). Forky (a settings binder round-trip), so callers debounce during
-// a drag and flush the final value on release.
+// Set the volume of each panel (the firmware's per-display media volume map, Settings.Global
+// "gammaos_audio_display_volume_map", which AudioService's ContentObserver applies live: display 0 =
+// bottom screen, display 2 = top screen, each in STREAM_MUSIC's range). Forky (a settings binder
+// round-trip), so callers debounce during a drag and flush the final value on release.
 void NanoMenu::ccSetDisplayVolMap(int bot, int top) {
     if (bot < sCc.volMin) bot = sCc.volMin; if (bot > sCc.volMax) bot = sCc.volMax;
     if (top < sCc.volMin) top = sCc.volMin; if (top > sCc.volMax) top = sCc.volMax;
-    char c[160];
-    snprintf(c, sizeof(c),
-             "settings put global gammaos_audio_display_volume_map '0=%d;2=%d' 2>/dev/null", bot, top);
-    shellCmd(c);
+    nanoseam::controlcenter::setPanelVolumes(bot, top);
     mCcMapLastBot = bot; mCcMapLastTop = top; mCcMapLastSetMs = nowMs();
 }
 

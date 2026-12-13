@@ -243,8 +243,6 @@ persist.gammaos.nano.bt.ad_mic
 persist.gammaos.nano.bt.ad_out
 persist.gammaos.nano.btlpmsleep
 persist.gammaos.nano.btstable
-persist.gammaos.nano.cc.bl_bottom
-persist.gammaos.nano.cc.bl_top
 persist.gammaos.nano.cc.bottomdisplay
 persist.gammaos.nano.cc.cache
 persist.gammaos.nano.cc.doubletapwake

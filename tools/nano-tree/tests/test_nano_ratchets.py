@@ -270,7 +270,9 @@ class BootOwnerInFirmware(unittest.TestCase):
 SETTINGS_TOOL = re.compile(r"\bsettings (?:get|put)\b")
 SETTINGS_DISPATCHER_FILES = ("NanoMenuSettingsTree.cpp", "NanoMenuSettingsTree.h")
 SETTINGS_TOOL_CEILINGS = {
-    "NanoControlCenter.cpp": 3,  # DEVINFO: the Wi-Fi tile reads wifi_on through the dispatcher
+    # NanoControlCenter.cpp: 0 since DUAL-PANEL-b2 (CU-DUAL-PANEL-6: the Multi-Volume map and the
+    # brightness record went to the ControlCenter seam and Power::mirrorBrightness; the Wi-Fi tile
+    # reads wifi_on through the dispatcher since DEVINFO).
     "NanoMenu.cpp": 1,
     "NanoMenuOverlay.cpp": 6,
     # NanoMenuPS3Menu.cpp: 0 since W40-C8 (Time Format through NanoMenu::applyTimeFormat; MENU-A moved

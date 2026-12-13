@@ -261,7 +261,8 @@ TEST_F(PropTool, BootDerivesTheCapabilityDeviceKeys) {
 TEST_F(PropTool, BootWritesTheTwoPanelKeys) {
     thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
     thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "rk3566", "model": "M",
-        "panels": {"count": 2, "main": 1, "mount_rotation": {"1": 180, "7": 180}}})");
+        "panels": {"count": 2, "main": 1, "mount_rotation": {"1": 180, "7": 180},
+                   "backlight": {"0": "backlight", "1": "backlight-dsi2", "2": "../../etc", "3": ".x"}}})");
     auto r = run({"boot"});
     EXPECT_EQ(r.code(), 0) << r.err;
     auto s = store();
@@ -270,6 +271,10 @@ TEST_F(PropTool, BootWritesTheTwoPanelKeys) {
     EXPECT_EQ(s->get("ro.thimsy.device.panels.main"), "1");
     EXPECT_EQ(s->get("ro.thimsy.device.panels.mount_rotation.1"), "180");
     EXPECT_EQ(s->get("ro.thimsy.device.panels.mount_rotation.7"), "");
+    EXPECT_EQ(s->get("ro.thimsy.device.panels.backlight.0"), "backlight");
+    EXPECT_EQ(s->get("ro.thimsy.device.panels.backlight.1"), "backlight-dsi2");
+    EXPECT_EQ(s->get("ro.thimsy.device.panels.backlight.2"), "");   // would leave /sys/class/backlight
+    EXPECT_EQ(s->get("ro.thimsy.device.panels.backlight.3"), "");
 }
 
 // The touch block's scalars, for Nano's mounting of the touchscreen (W40-C10, nanotouch::
