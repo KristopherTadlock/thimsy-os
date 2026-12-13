@@ -407,7 +407,8 @@ code in libthimsy's `thimsy/kms.h`):
 - **Two built-in panels** (DUAL-PANEL-b, CU-DUAL-PANEL-5): with `device.json`'s `panels.count` 2,
   outside Dual Screen, the module arranges the device's own panels: Nano names the panel its menu is
   on in `sys.thimsy.display.panel_main` at its splash (CU-DUAL-PANEL-1), and the module publishes the
-  other connected panel as `sys.thimsy.display.panel_second`. At a `kms` game's launch with the plane
+  other connected panel as `sys.thimsy.display.panel_second`, with `sys.thimsy.display.panels_split`
+  `1` (`Cap::ControlCenter`, CU-DUAL-PANEL-7; `0` otherwise). At a `kms` game's launch with the plane
   hook it leases the menu's panel to the game (`THIMSY_OUTPUT` naming its connector, since `panel`
   would name two) and the other to the overlay, for nano-144's Control Center there (DUAL-PANEL-b's
   Nano side, CU-DUAL-PANEL-3). Not Dual Screen: `sys.thimsy.display.dual`, `main_now` and Main

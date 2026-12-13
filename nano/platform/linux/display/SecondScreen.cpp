@@ -112,6 +112,15 @@ Want overlayWant(const std::string& second, bool leased, const std::string& main
     return w;
 }
 
+Want panelWant(const std::string& panelSecond, bool leased) {
+    Want w;
+    w.on = !panelSecond.empty() && leased;
+    // Another id than Dual Screen's for the same connector: a move between the two is a new surface.
+    w.id = w.on ? (std::hash<std::string>()("panel:" + panelSecond) | 1u) : 0;
+    w.builtInPanel = w.on;
+    return w;
+}
+
 int parseLeaseFd(const char* text) {
     if (!text || !*text) return -1;
     char* end = nullptr;

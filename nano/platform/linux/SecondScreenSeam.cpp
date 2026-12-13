@@ -39,6 +39,13 @@
 // does the home's own menu when it opens beside its main screen. When the UI is on the second screen
 // Nano's main pass draws into it (bind) and presents it (present) in place of the main screen.
 //
+// A device with two built-in panels (DUAL-PANEL-b3, CU-DUAL-PANEL-7): at a game's launch the session
+// leases the panel Nano's menu was on to the game and the other to the overlay, and names that one in
+// sys.thimsy.display.panel_second. The overlay lights it the same way (panelWant) and reports it as the
+// built-in panel, not Dual Screen: nano-144's Control Center draws on it (renderControlCenterFrame),
+// as the RG DS's overlay draws on its bottom display. The home never does; its own pass lights both
+// panels (DUAL-PANEL-a).
+//
 // Needs EGL, GLES and a card: not built by the platform tests (G10 checks its syntax). Its plan and flips
 // are display/SecondScreen.cpp, which secondscreen_test drives over a fake card.
 
@@ -85,6 +92,7 @@ const char kDeviceRotationKey[] = "ro.thimsy.device.panel.rotation";
 const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_source";
 const char kFbconRotate[] = "/sys/class/graphics/fbcon/rotate";
 const char kMainNowKey[] = "sys.gammaos.display.main_now";   // the session's DualScreen: "monitor", "panel"
+const char kPanelSecondKey[] = "sys.thimsy.display.panel_second";   // the overlay's panel (CU-DUAL-PANEL-5)
 
 int sysIoctl(int fd, unsigned long request, void* arg) { return ::ioctl(fd, request, arg); }
 
@@ -155,6 +163,11 @@ bool eglImageFunctions() {
 std::atomic<bool> sKeyChanged{true};
 int sObserver = -1;
 std::string sName;
+// The same for a two-panel device's bottom panel, and the connector poll() last chose (create's).
+std::atomic<bool> sPanelKeyChanged{true};
+int sPanelObserver = -1;
+std::string sPanelName;
+std::string sTarget;
 
 // The screen lit here. Touched on the render thread only (Nano's loop and drmStop).
 struct Screen {
@@ -357,16 +370,31 @@ bool poll(State* out) {
         sName = named;
     }
     const nanolinux::display::HomeScreen home = nanolinux::display::homeScreen();
-    const ss::Want want = home.overlay ? ss::overlayWant(sName, leaseFd() >= 0, trimmed(prop(kMainNowKey)))
-                                       : ss::homeWant(sName, home.shown, home.onOutput, home.splashes);
+    ss::Want want = home.overlay ? ss::overlayWant(sName, leaseFd() >= 0, trimmed(prop(kMainNowKey)))
+                                 : ss::homeWant(sName, home.shown, home.onOutput, home.splashes);
+    if (home.overlay && !want.on) {   // a two-panel device's bottom panel (CU-DUAL-PANEL-7)
+        if (sPanelObserver < 0) {
+            sPanelObserver = nanocompat::addPropertyObserver(
+                    kPanelSecondKey, [](std::string_view, std::string_view) { sPanelKeyChanged = true; });
+        }
+        if (sPanelKeyChanged.exchange(false)) {
+            const std::string named = trimmed(prop(kPanelSecondKey));
+            if (named != sPanelName) ALOGI("second screen: the session names the bottom panel %s",
+                                           named.empty() ? "none" : named.c_str());
+            sPanelName = named;
+        }
+        want = ss::panelWant(sPanelName, leaseFd() >= 0);
+    }
+    sTarget = !want.on ? std::string() : want.builtInPanel ? sPanelName : sName;
     State now;
     now.on = want.on;
     now.id = want.id;
     now.mainIsMonitor = want.mainIsMonitor;
+    now.builtInPanel = want.builtInPanel;
     static State sLast;
     static bool sHaveLast = false;
     const bool changed = !sHaveLast || now.on != sLast.on || now.id != sLast.id ||
-                         now.mainIsMonitor != sLast.mainIsMonitor;
+                         now.mainIsMonitor != sLast.mainIsMonitor || now.builtInPanel != sLast.builtInPanel;
     sLast = now;
     sHaveLast = true;
     if (out) *out = now;
@@ -379,7 +407,7 @@ bool create(void* eglDisplay, void* eglConfig, void* eglContext, Created* out) {
     if (sScreen.pbuffer != EGL_NO_SURFACE) release();
     const bool overlay = nanolinux::display::homeScreen().overlay;
     const int fd = overlay ? leaseFd() : android::sDrmFd;
-    if (sName.empty() || fd < 0) return false;
+    if (sTarget.empty() || fd < 0) return false;
     if (nowMs() - sLastFailMs < 1000) return false;   // one try a second while it fails
 
     Screen& s = sScreen;
@@ -392,7 +420,7 @@ bool create(void* eglDisplay, void* eglConfig, void* eglContext, Created* out) {
         sLastFailMs = nowMs();
         return false;
     }
-    if (!ss::plan(fd, io(), sName, &s.plan, &why)) {
+    if (!ss::plan(fd, io(), sTarget, &s.plan, &why)) {
         ALOGW("second screen: %s", why.c_str());
         sLastFailMs = nowMs();
         return false;

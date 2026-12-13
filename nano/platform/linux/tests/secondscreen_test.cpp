@@ -272,6 +272,22 @@ TEST(SecondScreen, TheOverlayWantsItsLease) {
     EXPECT_FALSE(ss::overlayWant("", true, "monitor").on);         // no second screen named
 }
 
+// A two-panel device: the overlay lights the bottom panel on its lease for the Control Center, not as
+// Dual Screen (DUAL-PANEL-b3, CU-DUAL-PANEL-7).
+TEST(SecondScreen, TheOverlayWantsTheBottomPanelsLease) {
+    const ss::Want w = ss::panelWant("DSI-1", /*leased=*/true);
+    EXPECT_TRUE(w.on);
+    EXPECT_TRUE(w.builtInPanel);
+    EXPECT_FALSE(w.mainIsMonitor);
+    EXPECT_NE(w.id, 0u);
+    EXPECT_EQ(ss::panelWant("DSI-1", true).id, w.id);
+    EXPECT_NE(ss::overlayWant("DSI-1", true, "panel").id, w.id);   // a move to Dual Screen is a new surface
+    EXPECT_FALSE(ss::overlayWant("DSI-1", true, "panel").builtInPanel);
+    EXPECT_FALSE(ss::panelWant("DSI-1", false).on);   // no lease from the stage
+    EXPECT_FALSE(ss::panelWant("", true).on);         // the session has not split the panels
+    EXPECT_FALSE(ss::panelWant("", true).builtInPanel);
+}
+
 TEST(SecondScreen, ParsesTheLeaseDescriptor) {
     EXPECT_EQ(ss::parseLeaseFd("9"), 9);
     EXPECT_EQ(ss::parseLeaseFd("0"), 0);

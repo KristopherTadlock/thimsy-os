@@ -480,11 +480,14 @@ Menu over a game, `uiToPanel`): Nano's main pass then binds and presents the sec
 in place of the plane hook's layer. `Cap::DualScreen` follows the card and `device.json` (CU-DUAL-13). Main Screen's trial is the
 session's (DUAL-2, CU-DUAL-14); moving a running app to the second screen waits for DUAL-2b
 (`Cap::SecondScreenApps`, CU-DUAL-15). On a device with two built-in panels (the RG DS) the
-overlay does not yet draw nano-144's Control Center on the bottom panel over a game: it needs that
-panel's lease, which DUAL-PANEL-b adds, so `Cap::ControlCenter` keeps it closed (CU-DUAL-PANEL-3).
-The session gives the overlay that lease at a hooked game's launch (CU-DUAL-PANEL-5), and the
-dashboard's Android calls (the volume, the backlights, the screenshot) are behind the
-`ControlCenter` seam, the volume set through the session's `volume:` request (CU-DUAL-PANEL-6).
+session gives the overlay the bottom panel's lease at a hooked game's launch (CU-DUAL-PANEL-5), and
+the overlay draws nano-144's Control Center there while parked: the second screen seam lights the
+panel as the built-in one (`State::builtInPanel`), not as Dual Screen, and the dashboard's frame
+and focus ring draw into it with `bind` and `present`; its touches come from `device.json`'s
+`panels.touch` (CU-DUAL-PANEL-7). `Cap::ControlCenter` follows the session's
+`sys.thimsy.display.panels_split`. The dashboard's Android calls (the volume, the backlights, the
+screenshot) are behind the `ControlCenter` seam, the volume set through the session's `volume:`
+request (CU-DUAL-PANEL-6).
 
 ## 5. The input path
 

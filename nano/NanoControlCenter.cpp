@@ -26,6 +26,7 @@
 #include "NanoPlatform.h"      // Cap::CpuProfiles and Cap::MouseMode gate two tiles
 #include "platform/seams/Apps.h"         // the bottom app's stop (CU-W40-C1)
 #include "platform/seams/ControlCenter.h" // volume, backlights, screenshot (CU-DUAL-PANEL-6)
+#include "platform/seams/SecondScreen.h"   // the bottom panel where the platform lights it (CU-DUAL-PANEL-7)
 #include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
 #include <cutils/properties.h>
 #include <sys/system_properties.h>
@@ -43,6 +44,15 @@
 #include <atomic>
 #include <mutex>
 #include <utils/Log.h>
+
+// The fd of the bottom or top panel's digitizer among the open input devices, by the name the platform
+// gives it (the Control Center seam's touchName; CU-DUAL-PANEL-7); -1 when it is not open or has no name.
+static int ccTouchFd(const std::map<int, std::string>& names, bool bottom) {
+    const std::string dev = nanoseam::controlcenter::touchName(bottom);
+    if (dev.empty()) return -1;
+    for (const auto& kv : names) if (kv.second == dev) return kv.first;
+    return -1;
+}
 
 namespace android {
 
@@ -1248,10 +1258,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
 // fd has its own kernel buffer) would accumulate for the whole session and replay through ccTouchFrame
 // on CC return, firing a spurious tap/slider from a long-stale position. Non-blocking; drains to empty.
 bool NanoMenu::ccDrainBottomTouch() {
-    char dev[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.cc.touchdev", dev, "gt9xx-0");
-    int bfd = -1;
-    for (const auto& kv : mInputFdNames) if (kv.second == dev) { bfd = kv.first; break; }
+    int bfd = ccTouchFd(mInputFdNames, true);
     if (bfd < 0) { ccTouchResync(); return false; }
     bool down = false;
     struct input_event ev;
@@ -1268,10 +1275,7 @@ bool NanoMenu::ccDrainBottomTouch() {
 // dropped taps nothing. A slider held when its lift was lost is let go as on a lift (its value is
 // saved), and a finger still down is ignored until all are up.
 void NanoMenu::ccTouchResync() {
-    char dev[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.cc.touchdev", dev, "gt9xx-0");
-    int bfd = -1;
-    for (const auto& kv : mInputFdNames) if (kv.second == dev) { bfd = kv.first; break; }
+    int bfd = ccTouchFd(mInputFdNames, true);
     if (mCcHeldSlider >= 0) {
         sCcMulti = true;   // the release saves the value and taps nothing
         mCcTouchDownRaw = false; mCcTouchWas = true;
@@ -1283,16 +1287,13 @@ void NanoMenu::ccTouchResync() {
     if (down) sCcMulti = true;
 }
 
-// Drain the TOP digitizer (gt9xx-1 by default; override persist.gammaos.nano.cc.topdev) and report a
+// Drain the TOP digitizer (the seam's touchName(false): gt9xx-1 on the RG DS) and report a
 // touch-DOWN. Used only while a bottom app runs, to switch controller focus to the top app when the user
 // taps the top screen. nano and the framework each hold their own fd, so this peek does not steal the
 // top app's touches. The caller flushes any state-1 backlog once at launch (a stale down must not switch
 // focus the instant a bottom app comes up).
 bool NanoMenu::ccPollTopTapDown() {
-    char dev[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.cc.topdev", dev, "gt9xx-1");
-    int tfd = -1;
-    for (const auto& kv : mInputFdNames) if (kv.second == dev) { tfd = kv.first; break; }
+    int tfd = ccTouchFd(mInputFdNames, false);
     if (tfd < 0) return false;
     bool down = false;
     struct input_event ev;
@@ -1412,14 +1413,11 @@ void shellCmd(const char* cmd) {
 }
 } // namespace
 
-// Read the BOTTOM digitizer (RG DS: gt9xx-0 by default; override with
-// persist.gammaos.nano.cc.touchdev) and dispatch each SYN frame. Called from the park loop so
+// Read the BOTTOM digitizer (the seam's touchName(true): gt9xx-0 on the RG DS) and dispatch each
+// SYN frame. Called from the park loop so
 // the CC has input while the render thread is not running the normal pollInput().
 void NanoMenu::ccPollTouch() {
-    char dev[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.cc.touchdev", dev, "gt9xx-0");
-    int bfd = -1;
-    for (const auto& kv : mInputFdNames) if (kv.second == dev) { bfd = kv.first; break; }
+    int bfd = ccTouchFd(mInputFdNames, true);
     if (bfd < 0) return;
     // The digitizer's raw range differs per device (RG DS 640x480, RG DS Plus 1024x768):
     // read it from the device once instead of assuming the RG DS range.
@@ -1431,7 +1429,8 @@ void NanoMenu::ccPollTouch() {
         if (!oky) oky = ioctl(bfd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum;
         mCcRawMaxX = okx ? (float)ax.maximum : 640.0f;
         mCcRawMaxY = oky ? (float)ay.maximum : 480.0f;
-        ALOGI("NanoMenu CC: bottom digitizer %s raw range %gx%g", dev, mCcRawMaxX, mCcRawMaxY);
+        ALOGI("NanoMenu CC: bottom digitizer %s raw range %gx%g",
+              nanoseam::controlcenter::touchName(true).c_str(), mCcRawMaxX, mCcRawMaxY);
     }
     struct input_event ev;
     while (read(bfd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -1803,6 +1802,9 @@ bool NanoMenu::controlCenterActive() {
     if (property_get_bool("sys.gammaos.nano.show_overlay", false)) return false;
     if (!property_get_bool("sys.gammaos.nano.app_launched", false)) return false;
     if (!hasSecondaryDisplay()) return false;
+    // A platform that lights the bottom panel itself (the second screen seam): only while the overlay
+    // holds it (Linux: the session split the panels at this game's launch, CU-DUAL-PANEL-7).
+    if (nanoseam::secondscreen::available() && !mBuiltInPanelSecond) return false;
     // KEY_ALL_APPLICATIONS override: the user asked to see the CC over whatever is running, so keep it
     // active even for a dual-stack app (excluded below). Checked before the dual-stack gate for exactly
     // that reason; a grid-launched bottom app is handled in the park loop (the CC renders over it).

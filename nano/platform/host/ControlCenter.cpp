@@ -42,6 +42,8 @@ void setPanelVolumes(int bottom, int top) {
 
 std::string backlightName(bool bottom) { return bottom ? "backlight" : "backlight1"; }
 
+std::string touchName(bool bottom) { return bottom ? "gt9xx-0" : "gt9xx-1"; }
+
 bool canScreenshot() { return true; }
 
 void screenshot() { nanohost::recordSys("ccScreenshot"); }

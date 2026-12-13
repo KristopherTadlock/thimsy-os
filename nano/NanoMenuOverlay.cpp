@@ -3807,19 +3807,44 @@ void NanoMenu::uiToPanel(bool on) {
     ALOGI("NanoMenu: UI on the %s (%dx%d)", on ? "panel" : "monitor", mWidth, mHeight);
 }
 
+// A platform that lights the second screen itself (Linux, CU-DUAL-9) says here what followDisplay0
+// reads from DisplayManager on Android: Dual Screen on or off, its second screen, and whether the main
+// screen is a monitor; or, on a two-panel device, that the overlay holds the bottom panel for the Control
+// Center (CU-DUAL-PANEL-7), which SurfaceFlinger's bottom display is on the RG DS. Android's poll never
+// reports a change. Called by render()'s dualPanelTick and by the parked overlay, which renders nothing
+// else (NanoMenu.cpp's Control Center branch).
+void NanoMenu::secondScreenTick() {
+    nanoseam::secondscreen::State second;
+    if (!nanoseam::secondscreen::poll(&second)) return;
+    if (second.builtInPanel) {
+        setDualPanel(false, 0);
+        setBuiltInPanelSecond(second.on, second.id);
+        return;
+    }
+    setBuiltInPanelSecond(false, 0);
+    mTargetMonitor = second.mainIsMonitor;
+    setDualPanel(second.on, second.id);
+}
+
+// The bottom panel's surface comes and goes with the overlay's lease of it: made on the Control Center's
+// next frame (setupSecondaryEglSurfaces), released here.
+void NanoMenu::setBuiltInPanelSecond(bool on, uint64_t id) {
+    if (on == mBuiltInPanelSecond && (!on || id == mBuiltInPanelId)) return;
+    if (mBuiltInPanelSecond) {
+        hideControlCenterLayer();   // frees the dashboard's cache while its surface is still there
+        releaseSecondarySurfaces();
+    }
+    mBuiltInPanelSecond = on;
+    mBuiltInPanelId = on ? id : 0;
+    ALOGI("NanoMenu: the bottom panel %s", on ? "is the overlay's" : "is gone");
+}
+
 // Once a frame, before anything draws: in dual screen mode the panel's surface exists on the panel's
 // current layer stack, the UI is where it belongs, and the layers show what they should. A layer
 // coming back is shown after the frame drawn into it (mOverlayPendingShow, mPanelRevealPending).
 void NanoMenu::dualPanelTick() {
     panelAppTick();
-    // A platform that lights the second screen itself (Linux, CU-DUAL-9) says here what followDisplay0
-    // reads from DisplayManager on Android: Dual Screen on or off, its second screen, and whether the
-    // main screen is a monitor. Android's poll never reports a change.
-    nanoseam::secondscreen::State second;
-    if (nanoseam::secondscreen::poll(&second)) {
-        mTargetMonitor = second.mainIsMonitor;
-        setDualPanel(second.on, second.id);
-    }
+    secondScreenTick();
     if (!mDualPanel) return;
     if (mSecondaryEglSurfaces.empty()) setupSecondaryEglSurfaces();
     uiToPanel(panelUiWanted());

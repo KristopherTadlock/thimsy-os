@@ -322,6 +322,17 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
                         c == '_' || c == '-' || c == '.' || c == ':');
         if (ok) addUnique(&src, "ro.thimsy.device.panels.backlight." + port, name);
     }
+    // DUAL-PANEL-b3 (CU-DUAL-PANEL-7): each panel's touch screen, by video port, as its evdev name (the
+    // Control Center's touches; nano-144's persist.gammaos.nano.cc.touchdev and cc.topdev). Printable
+    // ASCII, not starting with a space, and short enough for a key's value.
+    for (const auto& t : d["panels"]["touch"].members()) {
+        const std::string port = sanitizeKeyPart(t.key);
+        if (port.size() != 1 || port[0] < '0' || port[0] > '3' || !t.value.isString()) continue;
+        const std::string name = t.value.asString();
+        bool ok = !name.empty() && name.size() <= 79 && name[0] != ' ';
+        for (char c : name) ok = ok && c >= ' ' && c <= '~';
+        if (ok) addUnique(&src, "ro.thimsy.device.panels.touch." + port, name);
+    }
     return src;
 }
 
