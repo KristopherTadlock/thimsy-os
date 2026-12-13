@@ -212916,10 +212916,10 @@ index 00000000000..34e7eda3300
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayTarget_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayTarget_test.cpp
 new file mode 100644
-index 00000000000..7159887147c
+index 00000000000..2e71084c966
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayTarget_test.cpp
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,564 @@
 +// The display Nano and drastic-nano draw on (NanoDisplayTarget): a monitor as display 0 takes over,
 +// and a second screen is another panel, beside the monitor only in dual screen mode.
 +
@@ -213378,6 +213378,8 @@ index 00000000000..7159887147c
 +    EXPECT_TRUE(secondSurfaceStale(2560, 1440, 1440, 2560, 1440, 2560));
 +    // The square second screen and a monitor: either direction.
 +    EXPECT_TRUE(secondSurfaceStale(2560, 1440, 720, 720, 720, 720));
++}
++
 +// dockwake52 (owner build 51 finding): a dock removed while the device slept in Dual Screen mode left Nano in
 +// Dual Screen with no menu. SurfaceFlinger hears of the unplug only after the wake, so the monitor is still
 +// listed, its connector reading disconnected: it used to count as a second built-in panel (and as display 0).
