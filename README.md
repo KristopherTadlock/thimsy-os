@@ -893,6 +893,10 @@ It also changes Nano:
   the cursor was before the search. If a rescan removed the game, the system's list
   shows from the top. Launches from a system list, Recently Played, Favorites and
   Collections return to that list as before.
+- **Search from a game list:** the search looks the same whether it was opened from the
+  platform list or from a game list (in ES-DE, from the game's options, Search Games), with
+  the keyboard open too; the game launched from it is the one the menu returns to, also in the
+  ES-DE home with the Minima Settings Theme.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
