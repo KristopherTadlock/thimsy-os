@@ -726,6 +726,9 @@ It also changes Nano:
   (bokmål), the last seven new. The translations are keyed by the English
   text (`ps3xmb/i18n/<code>.json`); a file in `/data/system/nano_i18n/`
   overrides the shipped one.
+  The microSD card's notices (the Move to microSD prompts and results, the
+  card-out and not-brought-back lines) are in all 21; a test fails when a text
+  about the card has no translation.
 - **Boxart Scraper** is faster. Covers and fan art for every game come first
   and show as each one lands; screenshots, manuals and videos follow, lighter
   media first. Requests reuse their connections. A ScreenScraper account that

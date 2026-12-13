@@ -125967,7 +125967,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..33aaaa5d10e 100644
+index 41460c4134e..f6247750f07 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -126333,7 +126333,7 @@ index 41460c4134e..33aaaa5d10e 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1941,2052 @@
+@@ -1899,5 +1941,2070 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -127005,7 +127005,6 @@ index 41460c4134e..33aaaa5d10e 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "ينقل إعدادات المحاكي وملفات الحفظ والحالات إلى بطاقة microSD، ومعها الألعاب المثبتة في Vita3K. ملفات الحفظ الموجودة بجانب الألعاب تبقى في مكانها. لا يُستبدل أي شيء على البطاقة.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "ينقل مجلد ES-DE وقوائم الألعاب والمجموعات والمفضلة ووسائط الألعاب إلى بطاقة microSD. تصبح البطاقة بعدها تحمل النسخة الوحيدة. لا يُستبدل أي شيء عليها.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ينقل مجلد ES-DE وكل ما يحتفظ به Nano عن ألعابك (قوائم الألعاب والمجموعات والمفضلة والألعاب المخفية والعناوين وصور الأغلفة والوسائط الأخرى) إلى مجلد ES-DE على بطاقة microSD، لتحمل النسخة الوحيدة. يمكن لجهاز يشغّل ES-DE استخدام البطاقة كما هي. تبقى الملفات الموجودة على البطاقة.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ينقل إعدادات المحاكيات وملفات الحفظ وحالاتها إلى emulator_config على بطاقة microSD ويضبط كل محاكٍ على استخدامها هناك. تنتقل ألعاب Vita3K المثبتة مع ملفات حفظها، ويحتفظ WatermelonDS بملفات حفظه بجانب الألعاب. تبقى الملفات الموجودة على البطاقة.",
 + "Moving DraStic saves...": "جاري نقل ملفات حفظ DraStic...",
 + "Moving was cancelled. Nothing was changed.": "تم إلغاء النقل. لم يتغير أي شيء.",
 + "Mulberry": "توت شامي",
@@ -128385,14 +128384,33 @@ index 41460c4134e..33aaaa5d10e 100644
 + "The game list changed. Select the game again.": "تغيّرت قائمة الألعاب. اختر اللعبة مرة أخرى.",
 + "The game did not start": "لم تبدأ اللعبة",
 + "The app did not start": "لم يبدأ التطبيق",
-+ "It was stopped. You can try again.": "تم إيقافه. يمكنك المحاولة مرة أخرى."
++ "It was stopped. You can try again.": "تم إيقافه. يمكنك المحاولة مرة أخرى.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "تعذّر ضبط %s لاستخدام وحدة التخزين الداخلية. يبقى على بطاقة microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "تعذّر ضبط %s لاستخدام وحدة التخزين الداخلية. تبقى على بطاقة microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "يستخدم %s الآن الملفات من بطاقة microSD في %s. أُبقي على مجلده الخاص %s كما كان.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "لم تتم إعادة %s إلى وحدة التخزين الداخلية: يحتاج إلى %s ولم يتبقَّ سوى %s. يبقى على بطاقة microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "لم تتم إعادة %s إلى وحدة التخزين الداخلية: تعذّرت قراءة بعض ملفاته أو نسخها. يبقى على بطاقة microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "لم تتم إعادة %s إلى وحدة التخزين الداخلية: تعذّرت قراءة بعض ملفاتها أو نسخها. تبقى على بطاقة microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "لم تتم إعادة %s إلى وحدة التخزين الداخلية: لا توجد مساحة كافية (المطلوب %s، المتبقي %s). تبقى على بطاقة microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "ملفات %s موجودة على بطاقة microSD غير مُدخلة (%s). أدخل تلك البطاقة لاستخدامها.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "ملفات %s موجودة الآن في وحدة التخزين الداخلية. بقيت النسخة على بطاقة microSD؛ احذفها بنفسك عندما لا تحتاج إليها.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "لا يمكن قراءة مجلد %s على بطاقة microSD (%s). تُرك كما هو.",
++ "%s: %s are still on the microSD card": "%s: %s ما زالت على بطاقة microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "لم تُنسخ ملفات Azahar من بطاقة microSD إلى وحدة التخزين الداخلية: مجلده فيها يحتوي أصلًا على مجلدات Azahar. تبقى على البطاقة.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "تعذّر ضبط مجلد Azahar على وحدة التخزين الداخلية. يبقى على بطاقة microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "أعدها من إعدادات اللعبة > نقل ملفات المحاكي إلى microSD.",
++ "Choose a disc": "اختر قرصًا",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "ينقل إعدادات المحاكي وملفات الحفظ والحالات إلى بطاقة microSD. تبقى Vita3K وAzahar والقرص الصلب في hakuX في وحدة التخزين الداخلية. ملفات الحفظ الموجودة بجانب الألعاب تبقى في مكانها. لا يُستبدل أي شيء.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "لم تُنسخ ملفات Vita3K من بطاقة microSD إلى وحدة التخزين الداخلية: مجلده فيها ليس فارغًا. تبقى على البطاقة.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "تعذّر ضبط مجلد Vita3K على وحدة التخزين الداخلية. يبقى على بطاقة microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ينقل إعدادات المحاكيات وملفات الحفظ وحالاتها إلى emulator_config على بطاقة microSD ويضبط كل محاكٍ على استخدامها هناك. تبقى مجلدات Vita3K وAzahar (ألعابهما ونظامهما وملفات حفظهما) والقرص الصلب في hakuX في وحدة التخزين الداخلية، ويحتفظ WatermelonDS بملفات حفظه بجانب الألعاب. تبقى الملفات الموجودة على البطاقة."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..12b33dd6411
+index 00000000000..5aa6321df44
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,4010 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -129838,7 +129856,6 @@ index 00000000000..12b33dd6411
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Flytter emulatorindstillinger, gemte data og tilstande til microSD-kortet, sammen med Vita3K's installerede spil. Gemte data, der ligger ved siden af spillene, bliver, hvor de er. Intet på kortet overskrives.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Flytter ES-DE-mappen, spillister, samlinger, favoritter og spilmedier til microSD-kortet. Kortet har derefter den eneste kopi. Intet på det overskrives.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Flytter din ES-DE-mappe og alt, hvad Nano gemmer om dine spil (spillister, samlinger, favoritter, skjulte spil, titler, boxart og andre medier), til ES-DE-mappen på microSD-kortet, som derefter har den eneste kopi. En enhed med ES-DE kan bruge kortet, som det er. Filer, der allerede er på kortet, bevares.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter dine emulatorers indstillinger, gemte data og gemte tilstande til emulator_config på microSD-kortet og indstiller hver emulator til at bruge dem der. Vita3K's installerede spil følger med dets gemte data, og WatermelonDS beholder sine gemte data ved siden af spillene. Filer, der allerede er på kortet, bevares.",
 + "Moving DraStic saves...": "Flytter DraStic-gemte data...",
 + "Moving was cancelled. Nothing was changed.": "Flytningen blev annulleret. Intet blev ændret.",
 + "Mulberry": "Morbær",
@@ -132383,10 +132400,29 @@ index 00000000000..12b33dd6411
 + "The game list changed. Select the game again.": "Spillisten er ændret. Vælg spillet igen.",
 + "The game did not start": "Spillet startede ikke",
 + "The app did not start": "Appen startede ikke",
-+ "It was stopped. You can try again.": "Den blev stoppet. Du kan prøve igen."
++ "It was stopped. You can try again.": "Den blev stoppet. Du kan prøve igen.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s kunne ikke indstilles til at bruge det interne lager. Det bliver på microSD-kortet.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s kunne ikke indstilles til at bruge det interne lager. De bliver på microSD-kortet.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s bruger nu filerne fra microSD-kortet i %s. Dets egen mappe, %s, blev beholdt, som den var.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s blev ikke flyttet tilbage til det interne lager: det kræver %s, og der er kun %s tilbage. Det bliver på microSD-kortet.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s blev ikke flyttet tilbage til det interne lager: nogle af dets filer kunne ikke læses eller kopieres. Det bliver på microSD-kortet.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s blev ikke flyttet tilbage til det interne lager: nogle af deres filer kunne ikke læses eller kopieres. De bliver på microSD-kortet.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s blev ikke flyttet tilbage til det interne lager: der er ikke plads nok (%s påkrævet, %s tilbage). De bliver på microSD-kortet.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s's filer ligger på et microSD-kort, der ikke sidder i (%s). Sæt det kort i for at bruge dem.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s's filer er nu på det interne lager. Kopien på microSD-kortet blev beholdt; slet den selv, når du ikke har brug for den.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "%s's mappe på microSD-kortet (%s) kan ikke læses. Den er ladt, som den er.",
++ "%s: %s are still on the microSD card": "%s: %s ligger stadig på microSD-kortet",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Azahar's filer på microSD-kortet blev ikke kopieret tilbage: dets mappe på det interne lager indeholder allerede Azahar's mapper. De bliver på kortet.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Azahar's mappe kunne ikke indstilles til det interne lager. Den bliver på microSD-kortet.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Flyt dem tilbage med Spilindstillinger > Flyt emulatorfiler til microSD.",
++ "Choose a disc": "Vælg en disk",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Flytter emulatorindstillinger, gemte data og tilstande til microSD-kortet. Vita3K, Azahar og hakuX's harddisk bliver på det interne lager. Gemte data, der ligger ved siden af spillene, bliver, hvor de er. Intet overskrives.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Vita3K's filer på microSD-kortet blev ikke kopieret tilbage: dets mappe på det interne lager er ikke tom. De bliver på kortet.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K's mappe kunne ikke indstilles til det interne lager. Den bliver på microSD-kortet.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter dine emulatorers indstillinger, gemte data og gemte tilstande til emulator_config på microSD-kortet og indstiller hver emulator til at bruge dem der. Vita3K's og Azahar's mapper (deres spil, system og gemte data) og hakuX's harddisk bliver på det interne lager, og WatermelonDS beholder sine gemte data ved siden af spillene. Filer, der allerede er på kortet, bevares."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..997e7907e2f 100644
+index 807f860d69d..7a01614cc9b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -132752,7 +132788,7 @@ index 807f860d69d..997e7907e2f 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -133424,7 +133460,6 @@ index 807f860d69d..997e7907e2f 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Verschiebt Emulator-Einstellungen, Spielstände und Zustände auf die microSD-Karte, einschließlich der installierten Spiele von Vita3K. Spielstände neben den Spielen bleiben dort. Auf der Karte wird nichts überschrieben.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Verschiebt den ES-DE-Ordner, Spielelisten, Sammlungen, Favoriten und Spielmedien auf die microSD-Karte. Die Karte enthält dann die einzige Kopie. Auf der Karte wird nichts überschrieben.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Verschiebt Ihren ES-DE-Ordner und alles, was Nano über Ihre Spiele speichert (Spielelisten, Sammlungen, Favoriten, ausgeblendete Spiele, Titel, Boxart und andere Medien), in den ES-DE-Ordner auf der microSD-Karte, die dann die einzige Kopie enthält. Ein Gerät mit ES-DE kann die Karte unverändert verwenden. Dateien, die bereits auf der Karte sind, bleiben erhalten.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verschiebt Einstellungen, Spielstände und gespeicherte Zustände Ihrer Emulatoren nach emulator_config auf der microSD-Karte und stellt jeden Emulator so ein, dass er sie dort verwendet. Die installierten Spiele von Vita3K werden mit seinen Spielständen verschoben, und WatermelonDS speichert seine neben den Spielen. Dateien, die bereits auf der Karte sind, bleiben erhalten.",
 + "Moving DraStic saves...": "DraStic-Spielstände werden verschoben...",
 + "Moving was cancelled. Nothing was changed.": "Das Verschieben wurde abgebrochen. Es wurde nichts geändert.",
 + "Mulberry": "Maulbeere",
@@ -134806,14 +134841,33 @@ index 807f860d69d..997e7907e2f 100644
 + "The game list changed. Select the game again.": "Die Spieleliste hat sich geändert. Wählen Sie das Spiel erneut aus.",
 + "The game did not start": "Das Spiel wurde nicht gestartet",
 + "The app did not start": "Die App wurde nicht gestartet",
-+ "It was stopped. You can try again.": "Sie wurde beendet. Sie können es erneut versuchen."
++ "It was stopped. You can try again.": "Sie wurde beendet. Sie können es erneut versuchen.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s konnte nicht auf den internen Speicher umgestellt werden. Es bleibt auf der microSD-Karte.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s konnten nicht auf den internen Speicher umgestellt werden. Sie bleiben auf der microSD-Karte.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s verwendet jetzt die Dateien von der microSD-Karte, in %s. Der eigene Ordner, %s, wurde unverändert belassen.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s wurde nicht in den internen Speicher zurückgeholt: Es benötigt %s, aber nur %s sind frei. Es bleibt auf der microSD-Karte.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s wurde nicht in den internen Speicher zurückgeholt: Einige Dateien konnten nicht gelesen oder kopiert werden. Es bleibt auf der microSD-Karte.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s wurden nicht in den internen Speicher zurückgeholt: Einige ihrer Dateien konnten nicht gelesen oder kopiert werden. Sie bleiben auf der microSD-Karte.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s wurden nicht in den internen Speicher zurückgeholt: Es ist nicht genug Platz (%s nötig, %s frei). Sie bleiben auf der microSD-Karte.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Die Dateien von %s liegen auf einer microSD-Karte, die nicht eingesetzt ist (%s). Setzen Sie diese Karte ein, um sie zu verwenden.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Die Dateien von %s liegen jetzt im internen Speicher. Die Kopie auf der microSD-Karte wurde behalten; löschen Sie sie selbst, wenn Sie sie nicht mehr brauchen.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "Der Ordner von %s auf der microSD-Karte (%s) kann nicht gelesen werden. Er bleibt unverändert.",
++ "%s: %s are still on the microSD card": "%s: %s liegen noch auf der microSD-Karte",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Die Dateien von Azahar auf der microSD-Karte wurden nicht zurückkopiert: Sein Ordner im internen Speicher enthält bereits Azahar-Ordner. Sie bleiben auf der Karte.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Der Ordner von Azahar konnte nicht auf den internen Speicher umgestellt werden. Er bleibt auf der microSD-Karte.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Zurückholen unter Spieleinstellungen > Emulator-Dateien auf microSD verschieben.",
++ "Choose a disc": "Datenträger wählen",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Verschiebt Emulator-Einstellungen, Spielstände und Zustände auf die microSD-Karte. Vita3K, Azahar und die virtuelle Festplatte von hakuX bleiben im internen Speicher. Spielstände neben den Spielen bleiben dort. Es wird nichts überschrieben.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Die Dateien von Vita3K auf der microSD-Karte wurden nicht zurückkopiert: Sein Ordner im internen Speicher ist nicht leer. Sie bleiben auf der Karte.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Der Ordner von Vita3K konnte nicht auf den internen Speicher umgestellt werden. Er bleibt auf der microSD-Karte.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verschiebt Einstellungen, Spielstände und gespeicherte Zustände Ihrer Emulatoren nach emulator_config auf der microSD-Karte und stellt jeden Emulator so ein, dass er sie dort verwendet. Die Ordner von Vita3K und Azahar (ihre Spiele, ihr System und ihre Spielstände) und die virtuelle Festplatte von hakuX bleiben im internen Speicher, und WatermelonDS speichert seine Spielstände neben den Spielen. Dateien, die bereits auf der Karte sind, bleiben erhalten."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..931260ba2cd
+index 00000000000..0879757de61
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,4010 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -136259,7 +136313,6 @@ index 00000000000..931260ba2cd
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις καταστάσεις των εξομοιωτών στην κάρτα microSD, μαζί με τα εγκατεστημένα παιχνίδια του Vita3K. Οι αποθηκεύσεις δίπλα στα παιχνίδια μένουν εκεί. Τίποτα στην κάρτα δεν αντικαθίσταται.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Μετακινεί τον φάκελο ES-DE, τα gamelist, τις συλλογές, τα αγαπημένα και τα πολυμέσα παιχνιδιών στην κάρτα microSD. Η κάρτα τότε κρατά το μοναδικό αντίγραφο. Τίποτα σε αυτήν δεν αντικαθίσταται.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Μετακινεί τον φάκελο ES-DE και ό,τι κρατά το Nano για τα παιχνίδια σας (gamelist, συλλογές, αγαπημένα, κρυμμένα παιχνίδια, τίτλους, εξώφυλλα και άλλα πολυμέσα) στον φάκελο ES-DE στην κάρτα microSD, η οποία τότε κρατά το μοναδικό αντίγραφο. Μια συσκευή με ES-DE μπορεί να χρησιμοποιήσει την κάρτα ως έχει. Τα αρχεία που υπάρχουν ήδη στην κάρτα διατηρούνται.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις αποθηκευμένες καταστάσεις των εξομοιωτών σας στο emulator_config στην κάρτα microSD και ορίζει κάθε εξομοιωτή να τα χρησιμοποιεί εκεί. Τα εγκατεστημένα παιχνίδια του Vita3K πηγαίνουν μαζί με τις αποθηκεύσεις του και το WatermelonDS κρατά τις αποθηκεύσεις του δίπλα στα παιχνίδια. Τα αρχεία που υπάρχουν ήδη στην κάρτα διατηρούνται.",
 + "Moving DraStic saves...": "Μετακίνηση αποθηκεύσεων DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Η μετακίνηση ακυρώθηκε. Δεν άλλαξε τίποτα.",
 + "Mulberry": "Mulberry",
@@ -138804,10 +138857,29 @@ index 00000000000..931260ba2cd
 + "The game list changed. Select the game again.": "Η λίστα παιχνιδιών άλλαξε. Επιλέξτε ξανά το παιχνίδι.",
 + "The game did not start": "Το παιχνίδι δεν ξεκίνησε",
 + "The app did not start": "Η εφαρμογή δεν ξεκίνησε",
-+ "It was stopped. You can try again.": "Διακόπηκε. Μπορείτε να δοκιμάσετε ξανά."
++ "It was stopped. You can try again.": "Διακόπηκε. Μπορείτε να δοκιμάσετε ξανά.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "Το %s δεν μπόρεσε να οριστεί ώστε να χρησιμοποιεί τον εσωτερικό χώρο. Παραμένει στην κάρτα microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "Τα %s δεν μπόρεσαν να οριστούν ώστε να χρησιμοποιούν τον εσωτερικό χώρο. Παραμένουν στην κάρτα microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "Το %s χρησιμοποιεί τώρα τα αρχεία από την κάρτα microSD, στο %s. Ο δικός του φάκελος, %s, διατηρήθηκε όπως ήταν.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "Το %s δεν επαναφέρθηκε στον εσωτερικό χώρο: χρειάζεται %s και απομένουν μόνο %s. Παραμένει στην κάρτα microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "Το %s δεν επαναφέρθηκε στον εσωτερικό χώρο: ορισμένα αρχεία του δεν ήταν δυνατό να διαβαστούν ή να αντιγραφούν. Παραμένει στην κάρτα microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "Τα %s δεν επαναφέρθηκαν στον εσωτερικό χώρο: ορισμένα αρχεία τους δεν ήταν δυνατό να διαβαστούν ή να αντιγραφούν. Παραμένουν στην κάρτα microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "Τα %s δεν επαναφέρθηκαν στον εσωτερικό χώρο: δεν υπάρχει αρκετός χώρος (χρειάζονται %s, απομένουν %s). Παραμένουν στην κάρτα microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Τα αρχεία του %s βρίσκονται σε κάρτα microSD που δεν είναι τοποθετημένη (%s). Τοποθετήστε αυτήν την κάρτα για να τα χρησιμοποιήσετε.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Τα αρχεία του %s βρίσκονται τώρα στον εσωτερικό χώρο. Το αντίγραφο στην κάρτα microSD διατηρήθηκε· διαγράψτε το μόνοι σας όταν δεν το χρειάζεστε.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "Ο φάκελος του %s στην κάρτα microSD (%s) δεν μπορεί να διαβαστεί. Μένει όπως είναι.",
++ "%s: %s are still on the microSD card": "%s: %s βρίσκονται ακόμη στην κάρτα microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Τα αρχεία του Azahar στην κάρτα microSD δεν αντιγράφηκαν πίσω: ο φάκελός του στον εσωτερικό χώρο έχει ήδη φακέλους του Azahar. Παραμένουν στην κάρτα.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Ο φάκελος του Azahar δεν μπόρεσε να οριστεί στον εσωτερικό χώρο. Παραμένει στην κάρτα microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Επαναφέρετέ τα από Ρυθμίσεις παιχνιδιών > Μετακίνηση αρχείων εξομοιωτή στην microSD.",
++ "Choose a disc": "Επιλέξτε δίσκο",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις καταστάσεις των εξομοιωτών στην κάρτα microSD. Τα Vita3K, Azahar και ο σκληρός δίσκος του hakuX παραμένουν στον εσωτερικό χώρο. Οι αποθηκεύσεις δίπλα στα παιχνίδια μένουν εκεί. Τίποτα δεν αντικαθίσταται.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Τα αρχεία του Vita3K στην κάρτα microSD δεν αντιγράφηκαν πίσω: ο φάκελός του στον εσωτερικό χώρο δεν είναι κενός. Παραμένουν στην κάρτα.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Ο φάκελος του Vita3K δεν μπόρεσε να οριστεί στον εσωτερικό χώρο. Παραμένει στην κάρτα microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις αποθηκευμένες καταστάσεις των εξομοιωτών σας στο emulator_config στην κάρτα microSD και ορίζει κάθε εξομοιωτή να τα χρησιμοποιεί εκεί. Οι φάκελοι του Vita3K και του Azahar (τα παιχνίδια, το σύστημα και οι αποθηκεύσεις τους) και ο σκληρός δίσκος του hakuX παραμένουν στον εσωτερικό χώρο, και το WatermelonDS κρατά τις αποθηκεύσεις του δίπλα στα παιχνίδια. Τα αρχεία που υπάρχουν ήδη στην κάρτα διατηρούνται."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..f28003009ad 100644
+index 8735fdbe40f..23eb35ede5a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -139173,7 +139245,7 @@ index 8735fdbe40f..f28003009ad 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1953,2040 @@
+@@ -1911,5 +1953,2058 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -139838,7 +139910,6 @@ index 8735fdbe40f..f28003009ad 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Mueve la configuración, las partidas guardadas y los estados de los emuladores a la tarjeta microSD, junto con los juegos instalados de Vita3K. Las partidas guardadas junto a los juegos se quedan allí. No se sobrescribe nada de la tarjeta.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Mueve la carpeta de ES-DE, las listas de juegos, las colecciones, los favoritos y los archivos multimedia de los juegos a la tarjeta microSD. La tarjeta pasa a tener la única copia. No se sobrescribe nada de la tarjeta.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Mueve tu carpeta de ES-DE y todo lo que Nano guarda sobre tus juegos (listas de juegos, colecciones, favoritos, juegos ocultos, títulos, carátulas y otros archivos multimedia) a la carpeta de ES-DE de la tarjeta microSD, que pasa a tener la única copia. Un dispositivo con ES-DE puede usar la tarjeta tal cual. Los archivos que ya estén en la tarjeta se conservan.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Mueve la configuración, las partidas guardadas y los estados guardados de tus emuladores a emulator_config en la tarjeta microSD y configura cada emulador para usarlos allí. Los juegos instalados de Vita3K van con sus partidas guardadas, y WatermelonDS guarda las suyas junto a los juegos. Los archivos que ya estén en la tarjeta se conservan.",
 + "Moving DraStic saves...": "Moviendo partidas guardadas de DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Se canceló el movimiento. No se cambió nada.",
 + "Mute": "Silenciar",
@@ -141213,14 +141284,33 @@ index 8735fdbe40f..f28003009ad 100644
 + "The game list changed. Select the game again.": "La lista de juegos ha cambiado. Vuelve a seleccionar el juego.",
 + "The game did not start": "El juego no se inició",
 + "The app did not start": "La aplicación no se inició",
-+ "It was stopped. You can try again.": "Se detuvo. Puedes intentarlo de nuevo."
++ "It was stopped. You can try again.": "Se detuvo. Puedes intentarlo de nuevo.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "No se pudo configurar %s para usar el almacenamiento interno. Se queda en la tarjeta microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "No se pudo configurar %s para usar el almacenamiento interno. Se quedan en la tarjeta microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s ahora usa los archivos de la tarjeta microSD, en %s. Su propia carpeta, %s, se dejó como estaba.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s no se devolvió al almacenamiento interno: necesita %s y solo quedan %s. Se queda en la tarjeta microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s no se devolvió al almacenamiento interno: no se pudieron leer o copiar algunos de sus archivos. Se queda en la tarjeta microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s no se devolvieron al almacenamiento interno: no se pudieron leer o copiar algunos de sus archivos. Se quedan en la tarjeta microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s no se devolvieron al almacenamiento interno: no hay espacio suficiente (hacen falta %s, quedan %s). Se quedan en la tarjeta microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Los archivos de %s están en una tarjeta microSD que no está insertada (%s). Inserta esa tarjeta para usarlos.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Los archivos de %s están ahora en el almacenamiento interno. Se conservó la copia de la tarjeta microSD; bórrala tú cuando no la necesites.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "No se puede leer la carpeta de %s en la tarjeta microSD (%s). Se deja como está.",
++ "%s: %s are still on the microSD card": "%s: %s siguen en la tarjeta microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Los archivos de Azahar de la tarjeta microSD no se copiaron de vuelta: su carpeta del almacenamiento interno ya tiene carpetas de Azahar. Se quedan en la tarjeta.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "No se pudo configurar la carpeta de Azahar en el almacenamiento interno. Se queda en la tarjeta microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Tráelos de vuelta en Configuración de juegos > Mover archivos de emuladores a microSD.",
++ "Choose a disc": "Elige un disco",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Mueve la configuración, las partidas guardadas y los estados de los emuladores a la tarjeta microSD. Vita3K, Azahar y el disco duro de hakuX se quedan en el almacenamiento interno. Las partidas guardadas junto a los juegos se quedan allí. No se sobrescribe nada.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Los archivos de Vita3K de la tarjeta microSD no se copiaron de vuelta: su carpeta del almacenamiento interno no está vacía. Se quedan en la tarjeta.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "No se pudo configurar la carpeta de Vita3K en el almacenamiento interno. Se queda en la tarjeta microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Mueve la configuración, las partidas guardadas y los estados guardados de tus emuladores a emulator_config en la tarjeta microSD y configura cada emulador para usarlos allí. Las carpetas de Vita3K y Azahar (sus juegos, sistema y partidas guardadas) y el disco duro de hakuX se quedan en el almacenamiento interno, y WatermelonDS guarda las suyas junto a los juegos. Los archivos que ya estén en la tarjeta se conservan."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..cb3c92a579c
+index 00000000000..5320d9fccca
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,4010 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -142666,7 +142756,6 @@ index 00000000000..cb3c92a579c
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Siirtää emulaattoriasetukset, tallennukset ja tallennustilat microSD-kortille, ja Vita3K:n asennetut pelit mukana. Pelien vieressä olevat tallennukset jäävät paikoilleen. Kortilla mitään ei korvata.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Siirtää ES-DE-kansion, pelilistat, kokoelmat, suosikit ja pelimedian microSD-kortille. Kortilla on sen jälkeen ainoa kopio. Kortilla mitään ei korvata.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Siirtää ES-DE-kansiosi ja kaiken, mitä Nano pitää peleistäsi (pelilistat, kokoelmat, suosikit, piilotetut pelit, nimet, kansikuvat ja muu media), microSD-kortin ES-DE-kansioon, jolla on sen jälkeen ainoa kopio. ES-DE:tä käyttävä laite voi käyttää korttia sellaisenaan. Kortilla jo olevat tiedostot säilyvät.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Siirtää emulaattoreidesi asetukset, tallennukset ja tallennustilat microSD-kortin emulator_config-kansioon ja asettaa kunkin emulaattorin käyttämään niitä siellä. Vita3K:n asennetut pelit siirtyvät sen tallennusten mukana, ja WatermelonDS pitää tallennuksensa pelien vieressä. Kortilla jo olevat tiedostot säilyvät.",
 + "Moving DraStic saves...": "Siirretään DraStic-tallennuksia...",
 + "Moving was cancelled. Nothing was changed.": "Siirto peruutettiin. Mitään ei muutettu.",
 + "Mulberry": "Mulperi",
@@ -145211,10 +145300,29 @@ index 00000000000..cb3c92a579c
 + "The game list changed. Select the game again.": "Pelilista muuttui. Valitse peli uudelleen.",
 + "The game did not start": "Peli ei käynnistynyt",
 + "The app did not start": "Sovellus ei käynnistynyt",
-+ "It was stopped. You can try again.": "Se pysäytettiin. Voit yrittää uudelleen."
++ "It was stopped. You can try again.": "Se pysäytettiin. Voit yrittää uudelleen.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s: sisäisen tallennustilan käyttöön asettaminen epäonnistui. Se jää microSD-kortille.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s: sisäisen tallennustilan käyttöön asettaminen epäonnistui. Ne jäävät microSD-kortille.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s käyttää nyt microSD-kortin tiedostoja, sijainnissa %s. Sen oma kansio, %s, jätettiin ennalleen.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s: palauttaminen sisäiseen tallennustilaan epäonnistui: se tarvitsee %s, mutta tilaa on jäljellä vain %s. Se jää microSD-kortille.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s: palauttaminen sisäiseen tallennustilaan epäonnistui: osaa sen tiedostoista ei voitu lukea tai kopioida. Se jää microSD-kortille.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s: palauttaminen sisäiseen tallennustilaan epäonnistui: osaa niiden tiedostoista ei voitu lukea tai kopioida. Ne jäävät microSD-kortille.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s: palauttaminen sisäiseen tallennustilaan epäonnistui: tilaa ei ole tarpeeksi (%s tarvitaan, %s jäljellä). Ne jäävät microSD-kortille.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s: tiedostot ovat microSD-kortilla, joka ei ole paikallaan (%s). Aseta kortti paikalleen, jotta voit käyttää niitä.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s: tiedostot ovat nyt sisäisessä tallennustilassa. Kopio microSD-kortilla säilytettiin; poista se itse, kun et enää tarvitse sitä.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "%s: kansiota microSD-kortilla (%s) ei voi lukea. Se jätetään ennalleen.",
++ "%s: %s are still on the microSD card": "%s: %s on yhä microSD-kortilla",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Azahar: microSD-kortin tiedostoja ei kopioitu takaisin: sen kansiossa sisäisessä tallennustilassa on jo Azaharin kansiot. Ne jäävät kortille.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Azahar: kansiota ei voitu asettaa sisäiseen tallennustilaan. Se jää microSD-kortille.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Siirrä ne takaisin: Peliasetukset > Siirrä emulaattoritiedostot microSD-kortille.",
++ "Choose a disc": "Valitse levy",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Siirtää emulaattoriasetukset, tallennukset ja tallennustilat microSD-kortille. Vita3K, Azahar ja hakuX:n kiintolevy jäävät sisäiseen tallennustilaan. Pelien vieressä olevat tallennukset jäävät paikoilleen. Mitään ei korvata.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Vita3K: microSD-kortin tiedostoja ei kopioitu takaisin: sen kansio sisäisessä tallennustilassa ei ole tyhjä. Ne jäävät kortille.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K: kansiota ei voitu asettaa sisäiseen tallennustilaan. Se jää microSD-kortille.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Siirtää emulaattoreidesi asetukset, tallennukset ja tallennustilat microSD-kortin emulator_config-kansioon ja asettaa kunkin emulaattorin käyttämään niitä siellä. Vita3K:n ja Azaharin kansiot (niiden pelit, järjestelmä ja tallennukset) sekä hakuX:n kiintolevy jäävät sisäiseen tallennustilaan, ja WatermelonDS pitää tallennuksensa pelien vieressä. Kortilla jo olevat tiedostot säilyvät."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..83809e4ae37 100644
+index 0ced4d0cba7..1f6458f2418 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -145582,7 +145690,7 @@ index 0ced4d0cba7..83809e4ae37 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -146254,7 +146362,6 @@ index 0ced4d0cba7..83809e4ae37 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Déplace les paramètres, sauvegardes et sauvegardes d'état des émulateurs vers la carte microSD, avec les jeux installés de Vita3K. Les sauvegardes placées à côté des jeux restent où elles sont. Rien n'est écrasé sur la carte.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Déplace le dossier ES-DE, les listes de jeux, les collections, les favoris et les médias des jeux vers la carte microSD. La carte contient alors la seule copie. Rien n'y est écrasé.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Déplace votre dossier ES-DE et tout ce que Nano conserve sur vos jeux (listes de jeux, collections, favoris, jeux masqués, titres, jaquettes et autres médias) vers le dossier ES-DE de la carte microSD, qui contient alors la seule copie. Un appareil exécutant ES-DE peut utiliser la carte telle quelle. Les fichiers déjà présents sur la carte sont conservés.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Déplace les paramètres, sauvegardes et sauvegardes d'état de vos émulateurs vers emulator_config sur la carte microSD et configure chaque émulateur pour les utiliser là-bas. Les jeux installés de Vita3K suivent ses sauvegardes, et WatermelonDS garde les siennes à côté des jeux. Les fichiers déjà présents sur la carte sont conservés.",
 + "Moving DraStic saves...": "Déplacement des sauvegardes DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Le déplacement a été annulé. Rien n'a été modifié.",
 + "Mulberry": "Mûre",
@@ -147636,14 +147743,33 @@ index 0ced4d0cba7..83809e4ae37 100644
 + "The game list changed. Select the game again.": "La liste des jeux a changé. Sélectionnez à nouveau le jeu.",
 + "The game did not start": "Le jeu ne s'est pas lancé",
 + "The app did not start": "L'application ne s'est pas lancée",
-+ "It was stopped. You can try again.": "Elle a été arrêtée. Vous pouvez réessayer."
++ "It was stopped. You can try again.": "Elle a été arrêtée. Vous pouvez réessayer.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s n'a pas pu être réglé pour utiliser le stockage interne. Il reste sur la carte microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s n'ont pas pu être réglés pour utiliser le stockage interne. Ils restent sur la carte microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s utilise maintenant les fichiers de la carte microSD, dans %s. Son propre dossier, %s, a été conservé tel quel.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s n'a pas été ramené dans le stockage interne : il faut %s et il ne reste que %s. Il reste sur la carte microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s n'a pas été ramené dans le stockage interne : certains de ses fichiers n'ont pas pu être lus ou copiés. Il reste sur la carte microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s n'ont pas été ramenés dans le stockage interne : certains de leurs fichiers n'ont pas pu être lus ou copiés. Ils restent sur la carte microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s n'ont pas été ramenés dans le stockage interne : il n'y a pas assez de place (%s nécessaires, %s restants). Ils restent sur la carte microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Les fichiers de %s sont sur une carte microSD qui n'est pas insérée (%s). Insérez cette carte pour les utiliser.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Les fichiers de %s sont maintenant dans le stockage interne. La copie sur la carte microSD a été conservée ; supprimez-la vous-même quand vous n'en avez plus besoin.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "Le dossier de %s sur la carte microSD (%s) ne peut pas être lu. Il est laissé tel quel.",
++ "%s: %s are still on the microSD card": "%s : %s sont toujours sur la carte microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Les fichiers d'Azahar sur la carte microSD n'ont pas été recopiés : son dossier dans le stockage interne contient déjà des dossiers d'Azahar. Ils restent sur la carte.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Le dossier d'Azahar n'a pas pu être réglé sur le stockage interne. Il reste sur la carte microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Ramenez-les avec Paramètres de jeu > Déplacer les fichiers des émulateurs vers la microSD.",
++ "Choose a disc": "Choisissez un disque",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Déplace les paramètres, sauvegardes et sauvegardes d'état des émulateurs vers la carte microSD. Vita3K, Azahar et le disque dur de hakuX restent dans le stockage interne. Les sauvegardes placées à côté des jeux restent où elles sont. Rien n'est écrasé.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Les fichiers de Vita3K sur la carte microSD n'ont pas été recopiés : son dossier dans le stockage interne n'est pas vide. Ils restent sur la carte.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Le dossier de Vita3K n'a pas pu être réglé sur le stockage interne. Il reste sur la carte microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Déplace les paramètres, sauvegardes et sauvegardes d'état de vos émulateurs vers emulator_config sur la carte microSD et configure chaque émulateur pour les utiliser là-bas. Les dossiers de Vita3K et d'Azahar (leurs jeux, système et sauvegardes) et le disque dur de hakuX restent dans le stockage interne, et WatermelonDS garde ses sauvegardes à côté des jeux. Les fichiers déjà présents sur la carte sont conservés."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..afb7d5bb2f3
+index 00000000000..07c2078bc7b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,4010 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -149089,7 +149215,6 @@ index 00000000000..afb7d5bb2f3
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "מעביר את הגדרות האמולטורים, השמירות והמצבים לכרטיס microSD, וגם את המשחקים המותקנים של Vita3K. שמירות שנמצאות ליד המשחקים נשארות במקומן. שום דבר בכרטיס לא נדרס.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "מעביר את תיקיית ES-DE, רשימות המשחקים, האוספים, המועדפים ומדיית המשחקים לכרטיס microSD. הכרטיס יחזיק אז את העותק היחיד. שום דבר בו לא נדרס.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "מעביר את תיקיית ES-DE שלך ואת כל מה ש-Nano שומר על המשחקים שלך (רשימות משחקים, אוספים, מועדפים, משחקים מוסתרים, שמות, אמנות קופסה ומדיה אחרת) לתיקיית ES-DE בכרטיס microSD, שיחזיק אז את העותק היחיד. מכשיר שמריץ ES-DE יכול להשתמש בכרטיס כפי שהוא. קבצים שכבר בכרטיס נשמרים.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "מעביר את הגדרות האמולטורים, השמירות ומצבי השמירה שלך אל emulator_config בכרטיס microSD ומגדיר לכל אמולטור להשתמש בהם שם. המשחקים המותקנים של Vita3K עוברים עם השמירות שלו, ו-WatermelonDS שומר את השמירות שלו לצד המשחקים. קבצים שכבר בכרטיס נשמרים.",
 + "Moving DraStic saves...": "מעביר שמירות DraStic...",
 + "Moving was cancelled. Nothing was changed.": "ההעברה בוטלה. דבר לא שונה.",
 + "Mulberry": "תות עץ",
@@ -151634,10 +151759,29 @@ index 00000000000..afb7d5bb2f3
 + "The game list changed. Select the game again.": "רשימת המשחקים השתנתה. בחר שוב את המשחק.",
 + "The game did not start": "המשחק לא הופעל",
 + "The app did not start": "האפליקציה לא הופעלה",
-+ "It was stopped. You can try again.": "היא נעצרה. אפשר לנסות שוב."
++ "It was stopped. You can try again.": "היא נעצרה. אפשר לנסות שוב.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "לא ניתן היה להגדיר את %s לשימוש באחסון הפנימי. הוא נשאר בכרטיס microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "לא ניתן היה להגדיר את %s לשימוש באחסון הפנימי. הם נשארים בכרטיס microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s משתמש עכשיו בקבצים מכרטיס microSD, ב-%s. התיקייה שלו, %s, נשארה כמות שהייתה.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s לא הוחזר לאחסון הפנימי: הוא צריך %s ונשארו רק %s. הוא נשאר בכרטיס microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s לא הוחזר לאחסון הפנימי: לא ניתן היה לקרוא או להעתיק חלק מהקבצים שלו. הוא נשאר בכרטיס microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s לא הוחזרו לאחסון הפנימי: לא ניתן היה לקרוא או להעתיק חלק מהקבצים שלהם. הם נשארים בכרטיס microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s לא הוחזרו לאחסון הפנימי: אין מספיק מקום (נדרשים %s, נשארו %s). הם נשארים בכרטיס microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "הקבצים של %s נמצאים בכרטיס microSD שאינו מוכנס (%s). הכנס את הכרטיס הזה כדי להשתמש בהם.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "הקבצים של %s נמצאים עכשיו באחסון הפנימי. ההעתק בכרטיס microSD נשמר; מחק אותו בעצמך כשאין בו צורך.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "לא ניתן לקרוא את התיקייה של %s בכרטיס microSD (%s). היא נשארת כפי שהיא.",
++ "%s: %s are still on the microSD card": "%s: %s עדיין בכרטיס microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "הקבצים של Azahar בכרטיס microSD לא הועתקו בחזרה: בתיקייה שלו באחסון הפנימי כבר יש תיקיות של Azahar. הם נשארים בכרטיס.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "לא ניתן היה להגדיר את התיקייה של Azahar לאחסון הפנימי. היא נשארת בכרטיס microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "החזר אותם דרך הגדרות משחק > העבר את קובצי האמולטור ל-microSD.",
++ "Choose a disc": "בחר דיסק",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "מעביר את הגדרות האמולטורים, השמירות והמצבים לכרטיס microSD. Vita3K, Azahar והדיסק הקשיח של hakuX נשארים באחסון הפנימי. שמירות שנמצאות ליד המשחקים נשארות במקומן. שום דבר לא נדרס.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "הקבצים של Vita3K בכרטיס microSD לא הועתקו בחזרה: התיקייה שלו באחסון הפנימי אינה ריקה. הם נשארים בכרטיס.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "לא ניתן היה להגדיר את התיקייה של Vita3K לאחסון הפנימי. היא נשארת בכרטיס microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "מעביר את הגדרות האמולטורים, השמירות ומצבי השמירה שלך אל emulator_config בכרטיס microSD ומגדיר לכל אמולטור להשתמש בהם שם. התיקיות של Vita3K ושל Azahar (המשחקים, המערכת והשמירות שלהם) והדיסק הקשיח של hakuX נשארים באחסון הפנימי, ו-WatermelonDS שומר את השמירות שלו לצד המשחקים. קבצים שכבר בכרטיס נשמרים."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..78ca82d0199 100644
+index fabc43cd0d8..76cf71b34f3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -152003,7 +152147,7 @@ index fabc43cd0d8..78ca82d0199 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1946,2047 @@
+@@ -1904,5 +1946,2065 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -152670,7 +152814,6 @@ index fabc43cd0d8..78ca82d0199 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Sposta impostazioni, salvataggi e stati degli emulatori sulla scheda microSD, insieme ai giochi installati di Vita3K. I salvataggi accanto ai giochi restano dove sono. Nulla sulla scheda viene sovrascritto.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Sposta la cartella ES-DE, le gamelist, le raccolte, i preferiti e i media dei giochi sulla scheda microSD. La scheda conterrà l'unica copia. Nulla sulla scheda viene sovrascritto.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Sposta la tua cartella ES-DE e tutto ciò che Nano conserva sui tuoi giochi (gamelist, raccolte, preferiti, giochi nascosti, titoli, copertine e altri media) nella cartella ES-DE sulla scheda microSD, che conterrà l'unica copia. Un dispositivo con ES-DE può usare la scheda così com'è. I file già presenti sulla scheda vengono mantenuti.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Sposta impostazioni, salvataggi e stati degli emulatori in emulator_config sulla scheda microSD e imposta ogni emulatore per usarli da lì. I giochi installati di Vita3K vanno con i suoi salvataggi, e WatermelonDS tiene i suoi salvataggi accanto ai giochi. I file già presenti sulla scheda vengono mantenuti.",
 + "Moving DraStic saves...": "Spostamento dei salvataggi DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Spostamento annullato. Non è stato modificato nulla.",
 + "Mulberry": "Gelso",
@@ -154050,10 +154193,29 @@ index fabc43cd0d8..78ca82d0199 100644
 + "The game list changed. Select the game again.": "L'elenco dei giochi è cambiato. Seleziona di nuovo il gioco.",
 + "The game did not start": "Il gioco non si è avviato",
 + "The app did not start": "L'app non si è avviata",
-+ "It was stopped. You can try again.": "È stato interrotto. Puoi riprovare."
++ "It was stopped. You can try again.": "È stato interrotto. Puoi riprovare.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "Impossibile impostare %s per usare la memoria interna. Resta sulla scheda microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "Impossibile impostare %s per usare la memoria interna. Restano sulla scheda microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s ora usa i file della scheda microSD, in %s. La sua cartella, %s, è stata lasciata com'era.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s non è stato riportato nella memoria interna: richiede %s e ne restano solo %s. Resta sulla scheda microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s non è stato riportato nella memoria interna: alcuni file non hanno potuto essere letti o copiati. Resta sulla scheda microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s non sono stati riportati nella memoria interna: alcuni dei loro file non hanno potuto essere letti o copiati. Restano sulla scheda microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s non sono stati riportati nella memoria interna: spazio insufficiente (servono %s, restano %s). Restano sulla scheda microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "I file di %s si trovano su una scheda microSD che non è inserita (%s). Inserisci quella scheda per usarli.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "I file di %s ora sono nella memoria interna. La copia sulla scheda microSD è stata conservata; eliminala tu quando non ti serve più.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "La cartella di %s sulla scheda microSD (%s) non può essere letta. Viene lasciata com'è.",
++ "%s: %s are still on the microSD card": "%s: %s sono ancora sulla scheda microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "I file di Azahar sulla scheda microSD non sono stati ricopiati: la sua cartella nella memoria interna contiene già cartelle di Azahar. Restano sulla scheda.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Impossibile impostare la cartella di Azahar sulla memoria interna. Resta sulla scheda microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Riportali indietro con Impostazioni Gioco > Sposta file degli emulatori su microSD.",
++ "Choose a disc": "Scegli un disco",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Sposta impostazioni, salvataggi e stati degli emulatori sulla scheda microSD. Vita3K, Azahar e il disco rigido di hakuX restano nella memoria interna. I salvataggi accanto ai giochi restano dove sono. Nulla viene sovrascritto.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "I file di Vita3K sulla scheda microSD non sono stati ricopiati: la sua cartella nella memoria interna non è vuota. Restano sulla scheda.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Impossibile impostare la cartella di Vita3K sulla memoria interna. Resta sulla scheda microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Sposta impostazioni, salvataggi e stati degli emulatori in emulator_config sulla scheda microSD e imposta ogni emulatore per usarli da lì. Le cartelle di Vita3K e Azahar (i loro giochi, sistema e salvataggi) e il disco rigido di hakuX restano nella memoria interna, e WatermelonDS tiene i suoi salvataggi accanto ai giochi. I file già presenti sulla scheda vengono mantenuti."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..7a1a43d187f 100644
+index 727476b8ab2..1cc6b8900a9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -154419,7 +154581,7 @@ index 727476b8ab2..7a1a43d187f 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -155091,7 +155253,6 @@ index 727476b8ab2..7a1a43d187f 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "エミュレーターの設定、セーブ、ステートを microSD カードに移動します。Vita3K のインストール済みゲームも一緒に移動します。ゲームの隣にあるセーブはそのまま残ります。カード上のものは何も上書きされません。",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "ES-DE フォルダー、ゲームリスト、コレクション、お気に入り、ゲームのメディアを microSD カードに移動します。以後、カードが唯一のコピーになります。カード上のものは何も上書きされません。",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ES-DE フォルダーと、Nano がゲームについて保持しているすべての情報 (ゲームリスト、コレクション、お気に入り、非表示のゲーム、タイトル、ボックスアート、その他のメディア) を microSD カードの ES-DE フォルダーに移動します。以後、カードが唯一のコピーになります。ES-DE を実行しているデバイスは、そのままカードを使用できます。カード上にすでにあるファイルは保持されます。",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "エミュレーターの設定、セーブ、ステートを microSD カードの emulator_config に移動し、各エミュレーターがそこを使用するように設定します。Vita3K のインストール済みゲームはそのセーブと一緒に移動し、WatermelonDS はセーブをゲームの隣に保存します。カード上にすでにあるファイルは保持されます。",
 + "Moving DraStic saves...": "DraStic のセーブを移動しています...",
 + "Moving was cancelled. Nothing was changed.": "移動をキャンセルしました。何も変更されていません。",
 + "Mulberry": "マルベリー",
@@ -156473,10 +156634,29 @@ index 727476b8ab2..7a1a43d187f 100644
 + "The game list changed. Select the game again.": "ゲームリストが変わりました。もう一度ゲームを選択してください。",
 + "The game did not start": "ゲームを起動できませんでした",
 + "The app did not start": "アプリを起動できませんでした",
-+ "It was stopped. You can try again.": "停止しました。もう一度お試しください。"
++ "It was stopped. You can try again.": "停止しました。もう一度お試しください。",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s を内部ストレージ用に設定できませんでした。microSD カードに残ります。",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s を内部ストレージ用に設定できませんでした。microSD カードに残ります。",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s は microSD カード上のファイルを %s で使うようになりました。元のフォルダー %s はそのまま残してあります。",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s を内部ストレージに戻せませんでした。%s が必要ですが、空きは %s しかありません。microSD カードに残ります。",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s を内部ストレージに戻せませんでした。一部のファイルを読み取れないか、コピーできませんでした。microSD カードに残ります。",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s を内部ストレージに戻せませんでした。一部のファイルを読み取れないか、コピーできませんでした。microSD カードに残ります。",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s を内部ストレージに戻せませんでした。空き容量が足りません (必要 %s、残り %s)。microSD カードに残ります。",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s のファイルは、挿入されていない microSD カード上にあります (%s)。使うにはそのカードを挿入してください。",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s のファイルは現在、内部ストレージにあります。microSD カード上のコピーは残してあります。不要になったら自分で削除してください。",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "microSD カード上の %s のフォルダー (%s) を読み取れません。そのままにします。",
++ "%s: %s are still on the microSD card": "%s: %s がまだ microSD カードにあります",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "microSD カード上の Azahar のファイルはコピーして戻されませんでした。内部ストレージ側のフォルダーにすでに Azahar のフォルダーがあります。ファイルはカードに残ります。",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Azahar のフォルダーを内部ストレージに設定できませんでした。microSD カードに残ります。",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "ゲーム設定 > エミュレーターのファイルを microSD に移動 で戻せます。",
++ "Choose a disc": "ディスクを選択",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "エミュレーターの設定、セーブ、ステートを microSD カードに移動します。Vita3K、Azahar、hakuX のハードディスクは内部ストレージに残ります。ゲームの隣にあるセーブはそのまま残ります。何も上書きされません。",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD カード上の Vita3K のファイルはコピーして戻されませんでした。内部ストレージ側のフォルダーが空ではありません。ファイルはカードに残ります。",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K のフォルダーを内部ストレージに設定できませんでした。microSD カードに残ります。",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "エミュレーターの設定、セーブ、ステートを microSD カードの emulator_config に移動し、各エミュレーターがそこを使用するように設定します。Vita3K と Azahar のフォルダー (ゲーム、システム、セーブ) と hakuX のハードディスクは内部ストレージに残り、WatermelonDS はセーブをゲームの隣に保存します。カード上にすでにあるファイルは保持されます。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..ccd3ea0ecad 100644
+index 88e9a1716f1..43f3298edcc 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -156842,7 +157022,7 @@ index 88e9a1716f1..ccd3ea0ecad 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -157514,7 +157694,6 @@ index 88e9a1716f1..ccd3ea0ecad 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "에뮬레이터 설정, 저장 데이터, 상태 저장을 microSD 카드로 이동합니다. Vita3K에 설치된 게임도 함께 이동합니다. 게임 옆에 있는 저장 데이터는 그대로 남습니다. 카드에 있는 것은 아무것도 덮어쓰지 않습니다.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "ES-DE 폴더, 게임 목록, 컬렉션, 즐겨찾기, 게임 미디어를 microSD 카드로 이동합니다. 이후에는 카드에만 사본이 남습니다. 카드에 있는 것은 아무것도 덮어쓰지 않습니다.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ES-DE 폴더와 Nano가 게임에 대해 보관하는 모든 정보(게임 목록, 컬렉션, 즐겨찾기, 숨긴 게임, 제목, 박스 아트, 기타 미디어)를 microSD 카드의 ES-DE 폴더로 이동합니다. 이후에는 카드에만 사본이 남습니다. ES-DE를 실행하는 기기에서 카드를 그대로 사용할 수 있습니다. 카드에 이미 있는 파일은 유지됩니다.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "에뮬레이터의 설정, 저장 데이터, 상태 저장을 microSD 카드의 emulator_config로 이동하고 각 에뮬레이터가 그곳을 사용하도록 설정합니다. Vita3K에 설치된 게임은 저장 데이터와 함께 이동하며, WatermelonDS는 저장 데이터를 게임 옆에 보관합니다. 카드에 이미 있는 파일은 유지됩니다.",
 + "Moving DraStic saves...": "DraStic 저장 데이터 이동 중...",
 + "Moving was cancelled. Nothing was changed.": "이동이 취소되었습니다. 아무것도 변경되지 않았습니다.",
 + "Mulberry": "멀베리",
@@ -158896,14 +159075,33 @@ index 88e9a1716f1..ccd3ea0ecad 100644
 + "The game list changed. Select the game again.": "게임 목록이 바뀌었습니다. 게임을 다시 선택하세요.",
 + "The game did not start": "게임이 시작되지 않았습니다",
 + "The app did not start": "앱이 시작되지 않았습니다",
-+ "It was stopped. You can try again.": "중지되었습니다. 다시 시도할 수 있습니다."
++ "It was stopped. You can try again.": "중지되었습니다. 다시 시도할 수 있습니다.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s을(를) 내부 저장소를 사용하도록 설정하지 못했습니다. microSD 카드에 그대로 남습니다.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s을(를) 내부 저장소를 사용하도록 설정하지 못했습니다. microSD 카드에 그대로 남습니다.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s이(가) 이제 microSD 카드의 파일을 %s에서 사용합니다. 원래 폴더 %s은(는) 그대로 두었습니다.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s을(를) 내부 저장소로 되돌리지 못했습니다. %s이(가) 필요한데 %s만 남아 있습니다. microSD 카드에 그대로 남습니다.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s을(를) 내부 저장소로 되돌리지 못했습니다. 일부 파일을 읽거나 복사할 수 없었습니다. microSD 카드에 그대로 남습니다.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s을(를) 내부 저장소로 되돌리지 못했습니다. 일부 파일을 읽거나 복사할 수 없었습니다. microSD 카드에 그대로 남습니다.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s을(를) 내부 저장소로 되돌리지 못했습니다. 공간이 부족합니다(필요 %s, 남은 공간 %s). microSD 카드에 그대로 남습니다.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s의 파일이 삽입되지 않은 microSD 카드(%s)에 있습니다. 사용하려면 그 카드를 넣으세요.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s의 파일이 이제 내부 저장소에 있습니다. microSD 카드의 사본은 남겨 두었으니 필요 없을 때 직접 삭제하세요.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "microSD 카드에 있는 %s의 폴더(%s)를 읽을 수 없습니다. 그대로 둡니다.",
++ "%s: %s are still on the microSD card": "%s: %s이(가) 아직 microSD 카드에 있습니다",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "microSD 카드에 있는 Azahar의 파일을 다시 복사하지 못했습니다. 내부 저장소의 폴더에 이미 Azahar의 폴더가 있습니다. 파일은 카드에 그대로 남습니다.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Azahar의 폴더를 내부 저장소로 설정하지 못했습니다. microSD 카드에 그대로 남습니다.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "게임 설정 > 에뮬레이터 파일을 microSD로 이동에서 되돌리세요.",
++ "Choose a disc": "디스크 선택",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "에뮬레이터 설정, 저장 데이터, 상태 저장을 microSD 카드로 이동합니다. Vita3K, Azahar, hakuX의 하드 디스크는 내부 저장소에 그대로 남습니다. 게임 옆에 있는 저장 데이터는 그대로 남습니다. 아무것도 덮어쓰지 않습니다.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD 카드에 있는 Vita3K의 파일을 다시 복사하지 못했습니다. 내부 저장소의 폴더가 비어 있지 않습니다. 파일은 카드에 그대로 남습니다.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K의 폴더를 내부 저장소로 설정하지 못했습니다. microSD 카드에 그대로 남습니다.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "에뮬레이터의 설정, 저장 데이터, 상태 저장을 microSD 카드의 emulator_config로 이동하고 각 에뮬레이터가 그곳을 사용하도록 설정합니다. Vita3K와 Azahar의 폴더(게임, 시스템, 저장 데이터)와 hakuX의 하드 디스크는 내부 저장소에 그대로 남고, WatermelonDS는 저장 데이터를 게임 옆에 보관합니다. 카드에 이미 있는 파일은 유지됩니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..34d3cedb129
+index 00000000000..a7f15520715
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,4010 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -160349,7 +160547,6 @@ index 00000000000..34d3cedb129
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Flytter emulatorinnstillinger, lagringer og tilstander til microSD-kortet, sammen med Vita3Ks installerte spill. Lagringer som ligger ved siden av spillene, blir der de er. Ingenting på kortet overskrives.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Flytter ES-DE-mappen, spillistene, samlingene, favorittene og spillmediene til microSD-kortet. Kortet inneholder da den eneste kopien. Ingenting på det overskrives.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Flytter ES-DE-mappen din og alt Nano har om spillene dine (spillister, samlinger, favoritter, skjulte spill, titler, omslag og annet media) til ES-DE-mappen på microSD-kortet, som da inneholder den eneste kopien. En enhet med ES-DE kan bruke kortet som det er. Filer som allerede er på kortet beholdes.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter emulatorenes innstillinger, lagringer og lagrede tilstander til emulator_config på microSD-kortet og setter hver emulator til å bruke dem der. Vita3Ks installerte spill følger med lagringene, og WatermelonDS beholder lagringene ved siden av spillene. Filer som allerede er på kortet beholdes.",
 + "Moving DraStic saves...": "Flytter DraStic-lagringer ...",
 + "Moving was cancelled. Nothing was changed.": "Flyttingen ble avbrutt. Ingenting ble endret.",
 + "Mulberry": "Morbær",
@@ -162894,10 +163091,29 @@ index 00000000000..34d3cedb129
 + "The game list changed. Select the game again.": "Spillisten er endret. Velg spillet på nytt.",
 + "The game did not start": "Spillet startet ikke",
 + "The app did not start": "Appen startet ikke",
-+ "It was stopped. You can try again.": "Den ble stoppet. Du kan prøve igjen."
++ "It was stopped. You can try again.": "Den ble stoppet. Du kan prøve igjen.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s kunne ikke settes til å bruke intern lagring. Det blir værende på microSD-kortet.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s kunne ikke settes til å bruke intern lagring. De blir værende på microSD-kortet.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s bruker nå filene fra microSD-kortet, i %s. Den egne mappen, %s, ble beholdt slik den var.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s ble ikke flyttet tilbake til intern lagring: det trenger %s, og bare %s er igjen. Det blir værende på microSD-kortet.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s ble ikke flyttet tilbake til intern lagring: noen av filene kunne ikke leses eller kopieres. Det blir værende på microSD-kortet.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s ble ikke flyttet tilbake til intern lagring: noen av filene deres kunne ikke leses eller kopieres. De blir værende på microSD-kortet.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s ble ikke flyttet tilbake til intern lagring: det er ikke nok plass (%s trengs, %s igjen). De blir værende på microSD-kortet.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Filene til %s ligger på et microSD-kort som ikke er satt inn (%s). Sett inn det kortet for å bruke dem.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Filene til %s ligger nå på intern lagring. Kopien på microSD-kortet ble beholdt; slett den selv når du ikke trenger den.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "Mappen til %s på microSD-kortet (%s) kan ikke leses. Den blir latt stå som den er.",
++ "%s: %s are still on the microSD card": "%s: %s ligger fortsatt på microSD-kortet",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Filene til Azahar på microSD-kortet ble ikke kopiert tilbake: mappen på intern lagring har allerede mappene til Azahar. De blir værende på kortet.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Mappen til Azahar kunne ikke settes til intern lagring. Den blir værende på microSD-kortet.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Flytt dem tilbake med Spillinnstillinger > Flytt emulatorfiler til microSD.",
++ "Choose a disc": "Velg en disk",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Flytter emulatorinnstillinger, lagringer og tilstander til microSD-kortet. Vita3K, Azahar og hakuXs harddisk blir på intern lagring. Lagringer som ligger ved siden av spillene, blir der de er. Ingenting overskrives.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Filene til Vita3K på microSD-kortet ble ikke kopiert tilbake: mappen på intern lagring er ikke tom. De blir værende på kortet.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Mappen til Vita3K kunne ikke settes til intern lagring. Den blir værende på microSD-kortet.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter emulatorenes innstillinger, lagringer og lagrede tilstander til emulator_config på microSD-kortet og setter hver emulator til å bruke dem der. Mappene til Vita3K og Azahar (spillene, systemet og lagringene deres) og hakuXs harddisk blir på intern lagring, og WatermelonDS beholder lagringene ved siden av spillene. Filer som allerede er på kortet beholdes."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..0f7af192976 100644
+index 4b29a41811b..25d9fe2c1dd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -163263,7 +163479,7 @@ index 4b29a41811b..0f7af192976 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -163935,7 +164151,6 @@ index 4b29a41811b..0f7af192976 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Verplaatst emulatorinstellingen, saves en savestates naar de microSD-kaart, samen met de geïnstalleerde games van Vita3K. Saves naast de games blijven waar ze zijn. Er wordt niets op de kaart overschreven.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Verplaatst de ES-DE-map, gamelists, collecties, favorieten en game-media naar de microSD-kaart. De kaart bevat dan de enige kopie. Er wordt niets op overschreven.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Verplaatst je ES-DE-map en alles wat Nano over je games bewaart (gamelists, collecties, favorieten, verborgen games, titels, boxart en andere media) naar de ES-DE-map op de microSD-kaart, die dan de enige kopie bevat. Een apparaat met ES-DE kan de kaart gewoon gebruiken. Bestanden die al op de kaart staan blijven behouden.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verplaatst de instellingen, saves en savestates van je emulators naar emulator_config op de microSD-kaart en stelt elke emulator in om ze daar te gebruiken. De geïnstalleerde games van Vita3K gaan mee met zijn saves, en WatermelonDS bewaart zijn saves naast de games. Bestanden die al op de kaart staan blijven behouden.",
 + "Moving DraStic saves...": "DraStic-saves verplaatsen...",
 + "Moving was cancelled. Nothing was changed.": "Verplaatsen is geannuleerd. Er is niets gewijzigd.",
 + "Mulberry": "Moerbei",
@@ -165317,10 +165532,29 @@ index 4b29a41811b..0f7af192976 100644
 + "The game list changed. Select the game again.": "De gamelijst is gewijzigd. Selecteer de game opnieuw.",
 + "The game did not start": "De game is niet gestart",
 + "The app did not start": "De app is niet gestart",
-+ "It was stopped. You can try again.": "Hij is gestopt. Je kunt het opnieuw proberen."
++ "It was stopped. You can try again.": "Hij is gestopt. Je kunt het opnieuw proberen.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s kon niet worden ingesteld om de interne opslag te gebruiken. Het blijft op de microSD-kaart.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s konden niet worden ingesteld om de interne opslag te gebruiken. Ze blijven op de microSD-kaart.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s gebruikt nu de bestanden van de microSD-kaart, in %s. De eigen map, %s, is gelaten zoals hij was.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s is niet teruggezet naar de interne opslag: het heeft %s nodig en er is nog maar %s over. Het blijft op de microSD-kaart.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s is niet teruggezet naar de interne opslag: sommige bestanden konden niet worden gelezen of gekopieerd. Het blijft op de microSD-kaart.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s zijn niet teruggezet naar de interne opslag: sommige bestanden konden niet worden gelezen of gekopieerd. Ze blijven op de microSD-kaart.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s zijn niet teruggezet naar de interne opslag: er is niet genoeg ruimte (%s nodig, %s over). Ze blijven op de microSD-kaart.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "De bestanden van %s staan op een microSD-kaart die er niet in zit (%s). Plaats die kaart om ze te gebruiken.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "De bestanden van %s staan nu in de interne opslag. De kopie op de microSD-kaart is bewaard; verwijder die zelf als je hem niet meer nodig hebt.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "De map van %s op de microSD-kaart (%s) kan niet worden gelezen. Hij blijft zoals hij is.",
++ "%s: %s are still on the microSD card": "%s: %s staan nog op de microSD-kaart",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "De bestanden van Azahar op de microSD-kaart zijn niet teruggekopieerd: de map in de interne opslag bevat al mappen van Azahar. Ze blijven op de kaart.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "De map van Azahar kon niet worden ingesteld op de interne opslag. Hij blijft op de microSD-kaart.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Haal ze terug via Game-instellingen > Emulatorbestanden naar microSD verplaatsen.",
++ "Choose a disc": "Kies een schijf",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Verplaatst emulatorinstellingen, saves en savestates naar de microSD-kaart. Vita3K, Azahar en de harde schijf van hakuX blijven in de interne opslag. Saves naast de games blijven waar ze zijn. Er wordt niets overschreven.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "De bestanden van Vita3K op de microSD-kaart zijn niet teruggekopieerd: de map in de interne opslag is niet leeg. Ze blijven op de kaart.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "De map van Vita3K kon niet worden ingesteld op de interne opslag. Hij blijft op de microSD-kaart.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verplaatst de instellingen, saves en savestates van je emulators naar emulator_config op de microSD-kaart en stelt elke emulator in om ze daar te gebruiken. De mappen van Vita3K en Azahar (hun games, systeem en saves) en de harde schijf van hakuX blijven in de interne opslag, en WatermelonDS bewaart zijn saves naast de games. Bestanden die al op de kaart staan blijven behouden."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..4322dd07c54 100644
+index 15afaff1086..fcee0beebb9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -165690,7 +165924,7 @@ index 15afaff1086..4322dd07c54 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -166362,7 +166596,6 @@ index 15afaff1086..4322dd07c54 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Przenosi ustawienia emulatorów, zapisy i stany na kartę microSD, a wraz z nimi zainstalowane gry Vita3K. Zapisy przechowywane obok gier zostają na miejscu. Nic na karcie nie zostanie nadpisane.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Przenosi folder ES-DE, listy gier, kolekcje, ulubione i multimedia gier na kartę microSD. Karta będzie wtedy zawierać jedyną kopię. Nic na niej nie zostanie nadpisane.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Przenosi folder ES-DE i wszystko, co Nano przechowuje o grach (listy gier, kolekcje, ulubione, ukryte gry, tytuły, okładki i inne multimedia), do folderu ES-DE na karcie microSD, która wtedy zawiera jedyną kopię. Urządzenie z ES-DE może używać karty bez zmian. Pliki już obecne na karcie są zachowywane.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Przenosi ustawienia, zapisy i zapisane stany emulatorów do emulator_config na karcie microSD i ustawia każdy emulator tak, by używał ich stamtąd. Zainstalowane gry Vita3K trafiają razem z jej zapisami, a WatermelonDS trzyma zapisy obok gier. Pliki już obecne na karcie są zachowywane.",
 + "Moving DraStic saves...": "Przenoszenie zapisów DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Przenoszenie anulowano. Nic nie zmieniono.",
 + "Mulberry": "Morwa",
@@ -167744,10 +167977,29 @@ index 15afaff1086..4322dd07c54 100644
 + "The game list changed. Select the game again.": "Lista gier się zmieniła. Wybierz grę ponownie.",
 + "The game did not start": "Gra się nie uruchomiła",
 + "The app did not start": "Aplikacja się nie uruchomiła",
-+ "It was stopped. You can try again.": "Została zatrzymana. Możesz spróbować ponownie."
++ "It was stopped. You can try again.": "Została zatrzymana. Możesz spróbować ponownie.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "Nie udało się ustawić %s na pamięć wewnętrzną. Zostaje na karcie microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "Nie udało się ustawić %s na pamięć wewnętrzną. Zostają na karcie microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s używa teraz plików z karty microSD, w %s. Jego własny folder, %s, został zachowany bez zmian.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "Nie przywrócono %s do pamięci wewnętrznej: potrzeba %s, a zostało tylko %s. Zostaje na karcie microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "Nie przywrócono %s do pamięci wewnętrznej: nie udało się odczytać lub skopiować części plików. Zostaje na karcie microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "Nie przywrócono %s do pamięci wewnętrznej: nie udało się odczytać lub skopiować części plików. Zostają na karcie microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "Nie przywrócono %s do pamięci wewnętrznej: za mało miejsca (potrzeba %s, zostało %s). Zostają na karcie microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Pliki %s są na karcie microSD, która nie jest włożona (%s). Włóż tę kartę, aby ich używać.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Pliki %s są teraz w pamięci wewnętrznej. Kopia na karcie microSD została zachowana; usuń ją sam, gdy jej nie potrzebujesz.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "Folder %s na karcie microSD (%s) nie może zostać odczytany. Zostaje bez zmian.",
++ "%s: %s are still on the microSD card": "%s: %s nadal jest na karcie microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Pliki Azahar z karty microSD nie zostały skopiowane z powrotem: jego folder w pamięci wewnętrznej zawiera już foldery Azahar. Zostają na karcie.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Nie udało się ustawić folderu Azahar na pamięć wewnętrzną. Zostaje na karcie microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Przywróć je w Ustawienia gry > Przenieś pliki emulatorów na microSD.",
++ "Choose a disc": "Wybierz dysk",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Przenosi ustawienia emulatorów, zapisy i stany na kartę microSD. Vita3K, Azahar i dysk twardy hakuX zostają w pamięci wewnętrznej. Zapisy przechowywane obok gier zostają na miejscu. Nic nie zostanie nadpisane.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Pliki Vita3K z karty microSD nie zostały skopiowane z powrotem: jego folder w pamięci wewnętrznej nie jest pusty. Zostają na karcie.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Nie udało się ustawić folderu Vita3K na pamięć wewnętrzną. Zostaje na karcie microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Przenosi ustawienia, zapisy i zapisane stany emulatorów do emulator_config na karcie microSD i ustawia każdy emulator tak, by używał ich stamtąd. Foldery Vita3K i Azahar (ich gry, system i zapisy) oraz dysk twardy hakuX zostają w pamięci wewnętrznej, a WatermelonDS trzyma zapisy obok gier. Pliki już obecne na karcie są zachowywane."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..67982959532 100644
+index 319c4a507b1..4a8f6f95c3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -168113,7 +168365,7 @@ index 319c4a507b1..67982959532 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -168785,7 +169037,6 @@ index 319c4a507b1..67982959532 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Move as definições, os saves e os estados dos emuladores para o cartão microSD, junto com os jogos instalados do Vita3K. Os saves guardados junto aos jogos ficam onde estão. Nada no cartão é sobrescrito.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Move a pasta do ES-DE, as gamelists, as coleções, os favoritos e as mídias dos jogos para o cartão microSD. O cartão passa a ter a única cópia. Nada nele é sobrescrito.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Move sua pasta do ES-DE e tudo o que o Nano guarda sobre seus jogos (gamelists, coleções, favoritos, jogos ocultos, títulos, arte de capa e outras mídias) para a pasta do ES-DE no cartão microSD, que passa a ter a única cópia. Um dispositivo com ES-DE pode usar o cartão como está. Os arquivos que já estão no cartão são mantidos.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Move as definições, os saves e os estados dos seus emuladores para emulator_config no cartão microSD e configura cada emulador para usá-los lá. Os jogos instalados do Vita3K vão junto com os saves dele, e o WatermelonDS guarda os saves ao lado dos jogos. Os arquivos que já estão no cartão são mantidos.",
 + "Moving DraStic saves...": "Movendo saves do DraStic...",
 + "Moving was cancelled. Nothing was changed.": "A movimentação foi cancelada. Nada foi alterado.",
 + "Mulberry": "Amora",
@@ -170167,10 +170418,29 @@ index 319c4a507b1..67982959532 100644
 + "The game list changed. Select the game again.": "A lista de jogos mudou. Selecione o jogo novamente.",
 + "The game did not start": "O jogo não iniciou",
 + "The app did not start": "O app não iniciou",
-+ "It was stopped. You can try again.": "Foi interrompido. Você pode tentar de novo."
++ "It was stopped. You can try again.": "Foi interrompido. Você pode tentar de novo.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "Não foi possível configurar %s para usar o armazenamento interno. Fica no cartão microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "Não foi possível configurar %s para usar o armazenamento interno. Ficam no cartão microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s agora usa os ficheiros do cartão microSD, em %s. A sua própria pasta, %s, foi mantida como estava.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s não foi trazido de volta para o armazenamento interno: precisa de %s e só restam %s. Fica no cartão microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s não foi trazido de volta para o armazenamento interno: não foi possível ler ou copiar alguns dos seus ficheiros. Fica no cartão microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s não foram trazidos de volta para o armazenamento interno: não foi possível ler ou copiar alguns dos seus ficheiros. Ficam no cartão microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s não foram trazidos de volta para o armazenamento interno: não há espaço suficiente (%s necessários, %s restantes). Ficam no cartão microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Os ficheiros de %s estão num cartão microSD que não está inserido (%s). Insira esse cartão para os usar.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Os ficheiros de %s estão agora no armazenamento interno. A cópia no cartão microSD foi mantida; apague-a quando já não precisar dela.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "A pasta de %s no cartão microSD (%s) não pode ser lida. Fica como está.",
++ "%s: %s are still on the microSD card": "%s: %s ainda estão no cartão microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Os ficheiros do Azahar no cartão microSD não foram copiados de volta: a sua pasta no armazenamento interno já tem pastas do Azahar. Ficam no cartão.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Não foi possível configurar a pasta do Azahar para o armazenamento interno. Fica no cartão microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Traga-os de volta em Definições de Jogo > Mover ficheiros dos emuladores para o microSD.",
++ "Choose a disc": "Escolha um disco",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Move as definições, os saves e os estados dos emuladores para o cartão microSD. O Vita3K, o Azahar e o disco rígido do hakuX ficam no armazenamento interno. Os saves guardados junto aos jogos ficam onde estão. Nada é sobrescrito.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Os ficheiros do Vita3K no cartão microSD não foram copiados de volta: a sua pasta no armazenamento interno não está vazia. Ficam no cartão.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Não foi possível configurar a pasta do Vita3K para o armazenamento interno. Fica no cartão microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Move as definições, os saves e os estados dos seus emuladores para emulator_config no cartão microSD e configura cada emulador para usá-los lá. As pastas do Vita3K e do Azahar (os seus jogos, sistema e saves) e o disco rígido do hakuX ficam no armazenamento interno, e o WatermelonDS guarda os saves ao lado dos jogos. Os ficheiros que já estão no cartão são mantidos."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..ecc74a85c11 100644
+index 82805fed7da..1e11b18811e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -170536,7 +170806,7 @@ index 82805fed7da..ecc74a85c11 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -171208,7 +171478,6 @@ index 82805fed7da..ecc74a85c11 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Перемещает параметры эмуляторов, сохранения и состояния на карту microSD, вместе с ними — установленные игры Vita3K. Сохранения, лежащие рядом с играми, остаются на месте. Ничего на карте не перезаписывается.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Перемещает папку ES-DE, списки игр, коллекции, избранное и медиа игр на карту microSD. Тогда на карте будет единственная копия. Ничего на ней не перезаписывается.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Перемещает вашу папку ES-DE и всё, что Nano хранит о ваших играх (списки игр, коллекции, избранное, скрытые игры, названия, обложки и другие медиа), в папку ES-DE на карте microSD; тогда на карте будет единственная копия. Устройство с ES-DE сможет использовать карту как есть. Файлы, уже имеющиеся на карте, сохраняются.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Перемещает параметры, сохранения и сохранённые состояния ваших эмуляторов в emulator_config на карте microSD и настраивает каждый эмулятор на их использование оттуда. Установленные игры Vita3K переносятся вместе с её сохранениями, а WatermelonDS хранит сохранения рядом с играми. Файлы, уже имеющиеся на карте, сохраняются.",
 + "Moving DraStic saves...": "Перемещение сохранений DraStic...",
 + "Moving was cancelled. Nothing was changed.": "Перемещение отменено. Ничего не изменено.",
 + "Mulberry": "Тутовый",
@@ -172590,14 +172859,33 @@ index 82805fed7da..ecc74a85c11 100644
 + "The game list changed. Select the game again.": "Список игр изменился. Выберите игру ещё раз.",
 + "The game did not start": "Игра не запустилась",
 + "The app did not start": "Приложение не запустилось",
-+ "It was stopped. You can try again.": "Оно остановлено. Можно попробовать снова."
++ "It was stopped. You can try again.": "Оно остановлено. Можно попробовать снова.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "Не удалось настроить %s на использование внутренней памяти. Остаётся на карте microSD.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "Не удалось настроить %s на использование внутренней памяти. Остаются на карте microSD.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s теперь использует файлы с карты microSD, в %s. Его собственная папка, %s, оставлена как была.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s не возвращён во внутреннюю память: нужно %s, а свободно только %s. Остаётся на карте microSD.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s не возвращён во внутреннюю память: часть файлов не удалось прочитать или скопировать. Остаётся на карте microSD.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s не возвращены во внутреннюю память: часть файлов не удалось прочитать или скопировать. Остаются на карте microSD.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s не возвращены во внутреннюю память: недостаточно места (нужно %s, свободно %s). Остаются на карте microSD.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "Файлы %s находятся на карте microSD, которая не вставлена (%s). Вставьте эту карту, чтобы использовать их.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "Файлы %s теперь во внутренней памяти. Копия на карте microSD сохранена; удалите её сами, когда она не понадобится.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "Папку %s на карте microSD (%s) не удаётся прочитать. Она оставлена как есть.",
++ "%s: %s are still on the microSD card": "%s: %s всё ещё на карте microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Файлы Azahar с карты microSD не скопированы обратно: в его папке во внутренней памяти уже есть папки Azahar. Они остаются на карте.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Не удалось настроить папку Azahar на внутреннюю память. Остаётся на карте microSD.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Верните их через Параметры игр > Переместить файлы эмуляторов на microSD.",
++ "Choose a disc": "Выберите диск",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Перемещает параметры эмуляторов, сохранения и состояния на карту microSD. Vita3K, Azahar и жёсткий диск hakuX остаются во внутренней памяти. Сохранения, лежащие рядом с играми, остаются на месте. Ничего не перезаписывается.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Файлы Vita3K с карты microSD не скопированы обратно: его папка во внутренней памяти не пуста. Они остаются на карте.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Не удалось настроить папку Vita3K на внутреннюю память. Остаётся на карте microSD.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Перемещает параметры, сохранения и сохранённые состояния ваших эмуляторов в emulator_config на карте microSD и настраивает каждый эмулятор на их использование оттуда. Папки Vita3K и Azahar (их игры, система и сохранения) и жёсткий диск hakuX остаются во внутренней памяти, а WatermelonDS хранит сохранения рядом с играми. Файлы, уже имеющиеся на карте, сохраняются."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..2517aa662c9
+index 00000000000..cc4eaddacef
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,4010 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -174043,7 +174331,6 @@ index 00000000000..2517aa662c9
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Flyttar emulatorinställningar, sparfiler och sparade lägen till microSD-kortet, tillsammans med Vita3K:s installerade spel. Sparfiler som ligger bredvid spelen stannar där. Ingenting på kortet skrivs över.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "Flyttar ES-DE-mappen, spellistor, samlingar, favoriter och spelmedia till microSD-kortet. Kortet innehåller då den enda kopian. Ingenting på det skrivs över.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "Flyttar din ES-DE-mapp och allt Nano sparar om dina spel (spellistor, samlingar, favoriter, dolda spel, titlar, boxart och annat media) till ES-DE-mappen på microSD-kortet, som då innehåller den enda kopian. En enhet som kör ES-DE kan använda kortet som det är. Filer som redan finns på kortet behålls.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flyttar dina emulatorers inställningar, sparfiler och sparade lägen till emulator_config på microSD-kortet och ställer in varje emulator att använda dem där. Vita3K:s installerade spel följer med dess sparfiler, och WatermelonDS behåller sina sparfiler bredvid spelen. Filer som redan finns på kortet behålls.",
 + "Moving DraStic saves...": "Flyttar DraStic-sparfiler...",
 + "Moving was cancelled. Nothing was changed.": "Flyttningen avbröts. Ingenting ändrades.",
 + "Mulberry": "Mullbär",
@@ -176588,14 +176875,33 @@ index 00000000000..2517aa662c9
 + "The game list changed. Select the game again.": "Spellistan har ändrats. Välj spelet igen.",
 + "The game did not start": "Spelet startade inte",
 + "The app did not start": "Appen startade inte",
-+ "It was stopped. You can try again.": "Den stoppades. Du kan försöka igen."
++ "It was stopped. You can try again.": "Den stoppades. Du kan försöka igen.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s kunde inte ställas in för att använda det interna minnet. Det stannar på microSD-kortet.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s kunde inte ställas in för att använda det interna minnet. De stannar på microSD-kortet.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s använder nu filerna från microSD-kortet, i %s. Dess egen mapp, %s, behölls som den var.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s fördes inte tillbaka till det interna minnet: det behöver %s och bara %s finns kvar. Det stannar på microSD-kortet.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s fördes inte tillbaka till det interna minnet: vissa av dess filer kunde inte läsas eller kopieras. Det stannar på microSD-kortet.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s fördes inte tillbaka till det interna minnet: vissa av deras filer kunde inte läsas eller kopieras. De stannar på microSD-kortet.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s fördes inte tillbaka till det interna minnet: det finns inte tillräckligt med utrymme (%s behövs, %s kvar). De stannar på microSD-kortet.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s:s filer finns på ett microSD-kort som inte sitter i (%s). Sätt i det kortet för att använda dem.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s:s filer finns nu i det interna minnet. Kopian på microSD-kortet behölls; radera den själv när du inte behöver den.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "%s:s mapp på microSD-kortet (%s) kan inte läsas. Den lämnas som den är.",
++ "%s: %s are still on the microSD card": "%s: %s finns fortfarande på microSD-kortet",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "Azahars filer på microSD-kortet kopierades inte tillbaka: dess mapp i det interna minnet har redan Azahars mappar. De stannar på kortet.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Azahars mapp kunde inte ställas in för det interna minnet. Den stannar på microSD-kortet.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Hämta tillbaka dem med Spelinställningar > Flytta emulatorfiler till microSD.",
++ "Choose a disc": "Välj en skiva",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Flyttar emulatorinställningar, sparfiler och sparade lägen till microSD-kortet. Vita3K, Azahar och hakuX:s hårddisk stannar i det interna minnet. Sparfiler som ligger bredvid spelen stannar där. Ingenting skrivs över.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Vita3K:s filer på microSD-kortet kopierades inte tillbaka: dess mapp i det interna minnet är inte tom. De stannar på kortet.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K:s mapp kunde inte ställas in för det interna minnet. Den stannar på microSD-kortet.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flyttar dina emulatorers inställningar, sparfiler och sparade lägen till emulator_config på microSD-kortet och ställer in varje emulator att använda dem där. Mapparna för Vita3K och Azahar (deras spel, system och sparfiler) och hakuX:s hårddisk stannar i det interna minnet, och WatermelonDS behåller sina sparfiler bredvid spelen. Filer som redan finns på kortet behålls."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..0ef5bdb89e1
+index 00000000000..b08786e7008
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,4010 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -178041,7 +178347,6 @@ index 00000000000..0ef5bdb89e1
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "ย้ายการตั้งค่า เซฟ และสเตตของอีมูเลเตอร์ไปยังการ์ด microSD พร้อมเกมที่ติดตั้งของ Vita3K เซฟที่อยู่ข้างเกมจะยังอยู่ที่เดิม จะไม่เขียนทับสิ่งใดบนการ์ด",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "ย้ายโฟลเดอร์ ES-DE เกมลิสต์ คอลเลกชัน รายการโปรด และสื่อเกมไปยังการ์ด microSD จากนั้นการ์ดจะเป็นที่เก็บสำเนาเดียว จะไม่เขียนทับสิ่งใดบนการ์ด",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ย้ายโฟลเดอร์ ES-DE ของคุณ และทุกอย่างที่ Nano เก็บเกี่ยวกับเกมของคุณ (เกมลิสต์ คอลเลกชัน รายการโปรด เกมที่ซ่อน ชื่อเกม ภาพกล่อง และสื่ออื่นๆ) ไปยังโฟลเดอร์ ES-DE บนการ์ด microSD จากนั้นการ์ดจะเป็นที่เก็บสำเนาเดียว อุปกรณ์ที่รัน ES-DE ใช้การ์ดนี้ได้ทันที ไฟล์ที่มีอยู่แล้วบนการ์ดจะคงไว้",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ย้ายการตั้งค่า เซฟ และเซฟสเตตของอีมูเลเตอร์ไปยัง emulator_config บนการ์ด microSD และตั้งให้อีมูเลเตอร์แต่ละตัวใช้จากที่นั่น เกมที่ติดตั้งของ Vita3K จะย้ายไปพร้อมเซฟ ส่วน WatermelonDS เก็บเซฟไว้ข้างเกม ไฟล์ที่มีอยู่แล้วบนการ์ดจะคงไว้",
 + "Moving DraStic saves...": "กำลังย้ายเซฟ DraStic...",
 + "Moving was cancelled. Nothing was changed.": "ยกเลิกการย้ายแล้ว ไม่มีอะไรเปลี่ยนแปลง",
 + "Mulberry": "ม่วงมัลเบอร์รี",
@@ -180586,10 +180891,29 @@ index 00000000000..0ef5bdb89e1
 + "The game list changed. Select the game again.": "รายการเกมเปลี่ยนไป เลือกเกมอีกครั้ง",
 + "The game did not start": "เกมไม่เริ่มทำงาน",
 + "The app did not start": "แอปไม่เริ่มทำงาน",
-+ "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้"
++ "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "ตั้งค่า %s ให้ใช้ที่เก็บข้อมูลภายในไม่สำเร็จ จึงคงอยู่บนการ์ด microSD",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "ตั้งค่า %s ให้ใช้ที่เก็บข้อมูลภายในไม่สำเร็จ จึงคงอยู่บนการ์ด microSD",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "ตอนนี้ %s ใช้ไฟล์จากการ์ด microSD ใน %s โฟลเดอร์ของตัวเอง %s ยังคงไว้ตามเดิม",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "ไม่ได้นำ %s กลับไปยังที่เก็บข้อมูลภายใน: ต้องใช้ %s แต่เหลือเพียง %s จึงคงอยู่บนการ์ด microSD",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "ไม่ได้นำ %s กลับไปยังที่เก็บข้อมูลภายใน: อ่านหรือคัดลอกไฟล์บางไฟล์ไม่ได้ จึงคงอยู่บนการ์ด microSD",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "ไม่ได้นำ %s กลับไปยังที่เก็บข้อมูลภายใน: อ่านหรือคัดลอกไฟล์บางไฟล์ไม่ได้ จึงคงอยู่บนการ์ด microSD",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "ไม่ได้นำ %s กลับไปยังที่เก็บข้อมูลภายใน: พื้นที่ไม่พอ (ต้องใช้ %s เหลือ %s) จึงคงอยู่บนการ์ด microSD",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "ไฟล์ของ %s อยู่บนการ์ด microSD ที่ไม่ได้ใส่อยู่ (%s) ใส่การ์ดใบนั้นเพื่อใช้งานไฟล์เหล่านี้",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "ไฟล์ของ %s อยู่บนที่เก็บข้อมูลภายในแล้ว ยังคงเก็บสำเนาบนการ์ด microSD ไว้ ลบเองได้เมื่อไม่ต้องการ",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "อ่านโฟลเดอร์ของ %s บนการ์ด microSD (%s) ไม่ได้ จึงปล่อยไว้ตามเดิม",
++ "%s: %s are still on the microSD card": "%s: %s ยังอยู่บนการ์ด microSD",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "ไม่ได้คัดลอกไฟล์ของ Azahar บนการ์ด microSD กลับมา: โฟลเดอร์ของมันบนที่เก็บข้อมูลภายในมีโฟลเดอร์ของ Azahar อยู่แล้ว ไฟล์จึงคงอยู่บนการ์ด",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "ตั้งค่าโฟลเดอร์ของ Azahar ให้ใช้ที่เก็บข้อมูลภายในไม่สำเร็จ จึงคงอยู่บนการ์ด microSD",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "นำกลับได้ที่ การตั้งค่าเกม > ย้ายไฟล์อีมูเลเตอร์ไปยัง microSD",
++ "Choose a disc": "เลือกดิสก์",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "ย้ายการตั้งค่า เซฟ และสเตตของอีมูเลเตอร์ไปยังการ์ด microSD ส่วน Vita3K, Azahar และฮาร์ดดิสก์ของ hakuX จะอยู่บนที่เก็บข้อมูลภายในต่อไป เซฟที่อยู่ข้างเกมจะยังอยู่ที่เดิม จะไม่เขียนทับสิ่งใด",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "ไม่ได้คัดลอกไฟล์ของ Vita3K บนการ์ด microSD กลับมา: โฟลเดอร์ของมันบนที่เก็บข้อมูลภายในไม่ว่างเปล่า ไฟล์จึงคงอยู่บนการ์ด",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "ตั้งค่าโฟลเดอร์ของ Vita3K ให้ใช้ที่เก็บข้อมูลภายในไม่สำเร็จ จึงคงอยู่บนการ์ด microSD",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ย้ายการตั้งค่า เซฟ และเซฟสเตตของอีมูเลเตอร์ไปยัง emulator_config บนการ์ด microSD และตั้งให้อีมูเลเตอร์แต่ละตัวใช้จากที่นั่น โฟลเดอร์ของ Vita3K และ Azahar (เกม ระบบ และเซฟของทั้งสอง) กับฮาร์ดดิสก์ของ hakuX จะอยู่บนที่เก็บข้อมูลภายในต่อไป ส่วน WatermelonDS เก็บเซฟไว้ข้างเกม ไฟล์ที่มีอยู่แล้วบนการ์ดจะคงไว้"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..665b5c4e521 100644
+index 858e735ad3e..9ae849fdea0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -180955,7 +181279,7 @@ index 858e735ad3e..665b5c4e521 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1939,2072 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -181627,7 +181951,6 @@ index 858e735ad3e..665b5c4e521 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "Emülatör ayarlarını, kayıtları ve durumları microSD karta taşır; Vita3K'nın yüklü oyunları da onlarla gider. Oyunların yanında tutulan kayıtlar yerinde kalır. Karttaki hiçbir şey üzerine yazılmaz.",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "ES-DE klasörünü, oyun listelerini, koleksiyonları, favorileri ve oyun medyasını microSD karta taşır. Tek kopya o zaman kartta olur. Karttaki hiçbir şey üzerine yazılmaz.",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "ES-DE klasörünüzü ve Nano'nun oyunlarınız hakkında tuttuğu her şeyi (oyun listeleri, koleksiyonlar, favoriler, gizli oyunlar, başlıklar, kutu resimleri ve diğer medya) microSD karttaki ES-DE klasörüne taşır; tek kopya o zaman kartta olur. ES-DE çalıştıran bir cihaz kartı olduğu gibi kullanabilir. Karttaki mevcut dosyalar korunur.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Emülatörlerinizin ayarlarını, kayıtlarını ve kayıt durumlarını microSD karttaki emulator_config klasörüne taşır ve her emülatörü oradakileri kullanacak şekilde ayarlar. Vita3K'nın yüklü oyunları kayıtlarıyla birlikte gider, WatermelonDS ise kayıtlarını oyunların yanında tutar. Karttaki mevcut dosyalar korunur.",
 + "Moving DraStic saves...": "DraStic kayıtları taşınıyor...",
 + "Moving was cancelled. Nothing was changed.": "Taşıma iptal edildi. Hiçbir şey değiştirilmedi.",
 + "Mulberry": "Dut",
@@ -183009,10 +183332,29 @@ index 858e735ad3e..665b5c4e521 100644
 + "The game list changed. Select the game again.": "Oyun listesi değişti. Oyunu yeniden seçin.",
 + "The game did not start": "Oyun başlamadı",
 + "The app did not start": "Uygulama başlamadı",
-+ "It was stopped. You can try again.": "Durduruldu. Tekrar deneyebilirsiniz."
++ "It was stopped. You can try again.": "Durduruldu. Tekrar deneyebilirsiniz.",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "%s dahili depolamayı kullanacak şekilde ayarlanamadı. microSD kartta kalıyor.",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "%s dahili depolamayı kullanacak şekilde ayarlanamadı. microSD kartta kalıyorlar.",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s artık microSD karttaki dosyaları %s içinde kullanıyor. Kendi klasörü %s olduğu gibi bırakıldı.",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s dahili depolamaya geri getirilmedi: %s gerekiyor ama yalnızca %s kaldı. microSD kartta kalıyor.",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s dahili depolamaya geri getirilmedi: bazı dosyaları okunamadı veya kopyalanamadı. microSD kartta kalıyor.",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s dahili depolamaya geri getirilmedi: bazı dosyaları okunamadı veya kopyalanamadı. microSD kartta kalıyorlar.",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s dahili depolamaya geri getirilmedi: yeterli yer yok (%s gerekli, %s kaldı). microSD kartta kalıyorlar.",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s dosyaları, takılı olmayan bir microSD kartın (%s) üzerinde. Kullanmak için o kartı takın.",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s dosyaları artık dahili depolamada. microSD karttaki kopya saklandı; gerek kalmayınca kendiniz silin.",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "%s klasörü microSD kartta (%s) okunamıyor. Olduğu gibi bırakıldı.",
++ "%s: %s are still on the microSD card": "%s: %s hâlâ microSD kartta",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "microSD karttaki Azahar dosyaları geri kopyalanmadı: dahili depolamadaki klasöründe zaten Azahar klasörleri var. Kartta kalıyorlar.",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "Azahar klasörü dahili depolamaya ayarlanamadı. microSD kartta kalıyor.",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "Oyun Ayarları > Emülatör Dosyalarını microSD'ye Taşı ile geri getirin.",
++ "Choose a disc": "Bir disk seçin",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Emülatör ayarlarını, kayıtları ve durumları microSD karta taşır. Vita3K, Azahar ve hakuX'un sabit diski dahili depolamada kalır. Oyunların yanında tutulan kayıtlar yerinde kalır. Hiçbir şeyin üzerine yazılmaz.",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD karttaki Vita3K dosyaları geri kopyalanmadı: dahili depolamadaki klasörü boş değil. Kartta kalıyorlar.",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K klasörü dahili depolamaya ayarlanamadı. microSD kartta kalıyor.",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Emülatörlerinizin ayarlarını, kayıtlarını ve kayıt durumlarını microSD karttaki emulator_config klasörüne taşır ve her emülatörü oradakileri kullanacak şekilde ayarlar. Vita3K ve Azahar klasörleri (oyunları, sistemi ve kayıtları) ile hakuX'un sabit diski dahili depolamada kalır, WatermelonDS ise kayıtlarını oyunların yanında tutar. Karttaki mevcut dosyalar korunur."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..fa8efa51249 100644
+index cfdda019e0b..ae9d94c18a0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -183379,7 +183721,7 @@ index cfdda019e0b..fa8efa51249 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1955,2038 @@
+@@ -1913,5 +1955,2056 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -184042,7 +184384,6 @@ index cfdda019e0b..fa8efa51249 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "将模拟器设置、存档和即时存档移至microSD卡，Vita3K已安装的游戏也一并移动。放在游戏旁边的存档保留在原处。卡上的内容不会被覆盖。",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "将ES-DE文件夹、游戏列表、合集、收藏和游戏媒体移至microSD卡。之后卡上将是唯一的副本。卡上的内容不会被覆盖。",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "将您的ES-DE文件夹以及Nano保存的所有游戏相关数据(游戏列表、合集、收藏、已隐藏游戏、标题、封面和其他媒体)移至microSD卡上的ES-DE文件夹，之后卡上将是唯一的副本。运行ES-DE的设备可直接使用该卡。卡上已有的文件会保留。",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "将各模拟器的设置、存档和即时存档移至microSD卡上的emulator_config，并设置每个模拟器使用该位置的数据。Vita3K已安装的游戏会随其存档一起移动，WatermelonDS的存档则保存在游戏旁边。卡上已有的文件会保留。",
 + "Moving DraStic saves...": "正在移动DraStic存档...",
 + "Moving was cancelled. Nothing was changed.": "移动已取消。未做任何更改。",
 + "Mute": "静音",
@@ -185417,10 +185758,29 @@ index cfdda019e0b..fa8efa51249 100644
 + "The game list changed. Select the game again.": "游戏列表已更改。请重新选择游戏。",
 + "The game did not start": "游戏未能启动",
 + "The app did not start": "应用未能启动",
-+ "It was stopped. You can try again.": "已将其停止。你可以再试一次。"
++ "It was stopped. You can try again.": "已将其停止。你可以再试一次。",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "无法将 %s 设为使用内部存储，将保留在microSD卡上。",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "无法将 %s 设为使用内部存储，将保留在microSD卡上。",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s 现在使用microSD卡中位于 %s 的文件，其自身的文件夹 %s 保持原样。",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s 未能移回内部存储：需要 %s，但只剩 %s。将保留在microSD卡上。",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s 未能移回内部存储：部分文件无法读取或复制。将保留在microSD卡上。",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s 未能移回内部存储：部分文件无法读取或复制。将保留在microSD卡上。",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s 未能移回内部存储：空间不足（需要 %s，剩余 %s）。将保留在microSD卡上。",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s 的文件位于未插入的microSD卡上（%s）。请插入该卡以使用这些文件。",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s 的文件现在位于内部存储。microSD卡上的副本已保留，不需要时请自行删除。",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "无法读取microSD卡上 %s 的文件夹（%s），将保持原样。",
++ "%s: %s are still on the microSD card": "%s：%s 仍在microSD卡上",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "microSD卡上的Azahar文件未复制回来：其在内部存储中的文件夹已有Azahar的文件夹。文件将保留在卡上。",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "无法将Azahar的文件夹设为内部存储，将保留在microSD卡上。",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "可在 游戏设置 > 将模拟器文件移至microSD 中移回。",
++ "Choose a disc": "选择光盘",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "将模拟器设置、存档和即时存档移至microSD卡。Vita3K、Azahar和hakuX的硬盘仍留在内部存储。放在游戏旁边的存档保留在原处。不会覆盖任何内容。",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD卡上的Vita3K文件未复制回来：其在内部存储中的文件夹不是空的。文件将保留在卡上。",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "无法将Vita3K的文件夹设为内部存储，将保留在microSD卡上。",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "将各模拟器的设置、存档和即时存档移至microSD卡上的emulator_config，并设置每个模拟器使用该位置的数据。Vita3K和Azahar的文件夹（游戏、系统和存档）以及hakuX的硬盘仍留在内部存储，WatermelonDS的存档则保存在游戏旁边。卡上已有的文件会保留。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..833e84ede6d 100644
+index dfca5685285..6464f491e1c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -185787,7 +186147,7 @@ index dfca5685285..833e84ede6d 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1955,2038 @@
+@@ -1913,5 +1955,2056 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -186450,7 +186810,6 @@ index dfca5685285..833e84ede6d 100644
 + "Moves emulator settings, saves and states to the microSD card, with Vita3K's installed games. Saves kept beside the games stay there. Nothing is overwritten.": "將模擬器設定、存檔和即時存檔移至 microSD 卡，Vita3K 已安裝的遊戲也一併移動。放在遊戲旁邊的存檔保留在原處。卡上的內容不會被覆寫。",
 + "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. The card then holds the only copy. Nothing on it is overwritten.": "將 ES-DE 資料夾、遊戲清單、合輯、收藏和遊戲媒體移至 microSD 卡。之後卡上將是唯一的副本。卡上的內容不會被覆寫。",
 + "Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.": "將您的 ES-DE 資料夾以及 Nano 儲存的所有遊戲相關資料（遊戲清單、合輯、收藏、已隱藏遊戲、標題、封面和其他媒體）移至 microSD 卡上的 ES-DE 資料夾，之後卡上將是唯一的副本。執行 ES-DE 的裝置可直接使用該卡。卡上已有的檔案會保留。",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "將各模擬器的設定、存檔和即時存檔移至 microSD 卡上的 emulator_config，並設定每個模擬器使用該位置的資料。Vita3K 已安裝的遊戲會隨其存檔一起移動，WatermelonDS 的存檔則儲存在遊戲旁邊。卡上已有的檔案會保留。",
 + "Moving DraStic saves...": "正在移動 DraStic 存檔...",
 + "Moving was cancelled. Nothing was changed.": "移動已取消。未做任何變更。",
 + "Mute": "靜音",
@@ -187825,7 +188184,26 @@ index dfca5685285..833e84ede6d 100644
 + "The game list changed. Select the game again.": "遊戲清單已變更。請重新選擇遊戲。",
 + "The game did not start": "遊戲未能啟動",
 + "The app did not start": "應用程式未能啟動",
-+ "It was stopped. You can try again.": "已將其停止。你可以再試一次。"
++ "It was stopped. You can try again.": "已將其停止。你可以再試一次。",
++ "%s could not be set to use internal storage. It stays on the microSD card.": "無法將 %s 設為使用內部儲存空間，將保留在 microSD 卡上。",
++ "%s could not be set to use internal storage. They stay on the microSD card.": "無法將 %s 設為使用內部儲存空間，將保留在 microSD 卡上。",
++ "%s now uses the files from the microSD card, in %s. Its own folder, %s, was kept as it was.": "%s 現在使用 microSD 卡中位於 %s 的檔案，其自身的資料夾 %s 保持原樣。",
++ "%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.": "%s 未能移回內部儲存空間：需要 %s，但只剩 %s。將保留在 microSD 卡上。",
++ "%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.": "%s 未能移回內部儲存空間：部分檔案無法讀取或複製。將保留在 microSD 卡上。",
++ "%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card.": "%s 未能移回內部儲存空間：部分檔案無法讀取或複製。將保留在 microSD 卡上。",
++ "%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card.": "%s 未能移回內部儲存空間：空間不足（需要 %s，剩餘 %s）。將保留在 microSD 卡上。",
++ "%s's files are on a microSD card that is not in (%s). Insert that card to use them.": "%s 的檔案位於未插入的 microSD 卡上（%s）。請插入該卡以使用這些檔案。",
++ "%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it.": "%s 的檔案現在位於內部儲存空間。microSD 卡上的副本已保留，不需要時請自行刪除。",
++ "%s's folder on the microSD card (%s) cannot be read. It is left as it is.": "無法讀取 microSD 卡上 %s 的資料夾（%s），將保持原樣。",
++ "%s: %s are still on the microSD card": "%s：%s 仍在 microSD 卡上",
++ "Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card.": "microSD 卡上的 Azahar 檔案未複製回來：其在內部儲存空間中的資料夾已有 Azahar 的資料夾。檔案將保留在卡上。",
++ "Azahar's folder could not be set to internal storage. It stays on the microSD card.": "無法將 Azahar 的資料夾設為內部儲存空間，將保留在 microSD 卡上。",
++ "Bring them back with Game Settings > Move Emulator Files to microSD.": "可在 遊戲設定 > 將模擬器檔案移至 microSD 中移回。",
++ "Choose a disc": "選擇光碟",
++ "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "將模擬器設定、存檔和即時存檔移至 microSD 卡。Vita3K、Azahar 和 hakuX 的硬碟仍留在內部儲存空間。放在遊戲旁邊的存檔保留在原處。不會覆寫任何內容。",
++ "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD 卡上的 Vita3K 檔案未複製回來：其在內部儲存空間中的資料夾不是空的。檔案將保留在卡上。",
++ "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "無法將 Vita3K 的資料夾設為內部儲存空間，將保留在 microSD 卡上。",
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "將各模擬器的設定、存檔和即時存檔移至 microSD 卡上的 emulator_config，並設定每個模擬器使用該位置的資料。Vita3K 和 Azahar 的資料夾（遊戲、系統和存檔）以及 hakuX 的硬碟仍留在內部儲存空間，WatermelonDS 的存檔則儲存在遊戲旁邊。卡上已有的檔案會保留。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
@@ -199330,10 +199708,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..9be584d41eb
+index 00000000000..a5301a7b6a6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,641 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -199471,6 +199849,42 @@ index 00000000000..9be584d41eb
 +    return bytes(b)
 +
 +
++CALL_OPEN = re.compile(r'[A-Za-z_][\w:.>-]*\s*\(\s*$')
++COMPARED = re.compile(r'[=!]=\s*$')
++
++
++def without_other_strings(expr):
++    """expr without what is not text to translate: a literal compared with something (== "panel") and
++    the arguments of a nested call (refusalMessage("busy")); a ternary's two texts stay."""
++    out, i, n = [], 0, len(expr)
++    while i < n:
++        c = expr[i]
++        if c == '"':
++            m = LIT.match(expr, i)
++            end = m.end() if m else i + 1
++            if COMPARED.search(''.join(out)):
++                out.append(' ')
++            else:
++                out.append(expr[i:end])
++            i = end
++        elif c == '(' and CALL_OPEN.search(''.join(out) + '('):
++            depth = 0
++            while i < n:   # skip the whole call, strings and all
++                if expr[i] == '"':
++                    m = LIT.match(expr, i)
++                    i = m.end() if m else i + 1
++                    continue
++                depth += expr[i] == '('
++                depth -= expr[i] == ')'
++                i += 1
++                if depth == 0:
++                    break
++        else:
++            out.append(c)
++            i += 1
++    return ''.join(out)
++
++
 +def literal_groups(expr):
 +    """Maximal runs of adjacent string literals in expr (both arms of a ternary are separate)."""
 +    groups, cur, pos = [], None, 0
@@ -199538,12 +199952,11 @@ index 00000000000..9be584d41eb
 +    """English keys the sources translate: key -> 'file:line' of one use."""
 +    keys = {}
 +    for f in source_files(nano):
-+        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
-+            src = strip_comments(fh.read())
++        src = stripped_source(nano, f)
 +        pattern = (r'\b(trDyn|tfmt|fnText|comboText|comboName|EN_ONLY)\s*\(' if f == 'NanoMenuStrings.cpp'
 +                   else r'\b(trDyn|tfmt|fnText|comboText|comboName)\s*\(')
 +        for m in re.finditer(pattern, src):
-+            for g in literal_groups(first_arg(src, m.end() - 1)):
++            for g in literal_groups(without_other_strings(first_arg(src, m.end() - 1))):
 +                if g.strip():
 +                    keys.setdefault(g, '%s:%d' % (f, src.count('\n', 0, m.start()) + 1))
 +        # A module that leaves its text in English for the caller to translate lists every string in
@@ -199571,6 +199984,18 @@ index 00000000000..9be584d41eb
 +                      r'"(?P<note>(?:[^"\\\n]|\\.)*)"\}' % (_LIT, _LIT))
 +
 +
++_STRIPPED = {}
++
++
++def stripped_source(nano, f):
++    """The text of Nano's file f without comments (read once: every check scans every file)."""
++    key = (os.path.abspath(nano), f)
++    if key not in _STRIPPED:
++        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
++            _STRIPPED[key] = strip_comments(fh.read())
++    return _STRIPPED[key]
++
++
 +def source_files(nano):
 +    return sorted(f for f in os.listdir(nano)
 +                  if f.endswith(('.cpp', '.h', '.inc')) and not any(x in f for x in EXCL))
@@ -199584,8 +200009,7 @@ index 00000000000..9be584d41eb
 +    """fnText() keys (or another such call's): key -> 'file:line' of one use."""
 +    keys = {}
 +    for f in source_files(nano):
-+        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
-+            src = strip_comments(fh.read())
++        src = stripped_source(nano, f)
 +        for m in re.finditer(r'\b%s\s*\(' % call, src):
 +            for g in literal_groups(first_arg(src, m.end() - 1)):
 +                keys.setdefault(g, '%s:%d' % (f, src.count('\n', 0, m.start()) + 1))
@@ -199611,8 +200035,7 @@ index 00000000000..9be584d41eb
 +    """String literals naming the brand outside log calls and BRAND_ALLOWED: 'file:line: literal'."""
 +    out = []
 +    for f in source_files(nano):
-+        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
-+            src = strip_comments(fh.read())
++        src = stripped_source(nano, f)
 +        logs = []
 +        for m in LOG_CALL.finditer(src):
 +            depth, i = 0, m.end() - 1   # the whole call: the brand may be in any argument
@@ -199636,6 +200059,70 @@ index 00000000000..9be584d41eb
 +                continue
 +            out.append('%s:%d: %r' % (f, src.count('\n', 0, lm.start()) + 1, text))
 +    return out
++
++
++# ---- the microSD card's texts -----------------------------------------------------------------
++
++# A text the user reads about the card: a sentence or a label that names the card or internal
++# storage. It may reach the screen without a trDyn() round the literal (a dialog's body, a settings
++# row's description, a text chosen into a variable and translated where it is drawn), so every
++# literal of this kind is held to a translation, not only the ones a call names.
++CARD_WORDS = re.compile(r'micro ?SD|\bSD card|internal storage|\bcard\b', re.I)
++# Files whose card words are not shown text: the BIOS catalogue's folder paths (slotWhere) are not
++# shown on screen (its qualifier and note are, and are checked as catalogue rows), and the sound
++# driver's and the shaders' own words.
++CARD_NOT_SHOWN = ('NanoBiosCatalog.cpp', 'NanoBootChime.cpp', 'NanoMenuMusicGlobe.cpp', 'NanoMenuSystem.cpp')
++
++
++def call_spans(src, call_re):
++    """(start, end) of every call matching call_re in src (its whole argument list, strings aside)."""
++    spans = []
++    for m in call_re.finditer(src):
++        depth, i = 0, m.end() - 1
++        while i < len(src):
++            c = src[i]
++            if c in '"\'':
++                lm = (LIT if c == '"' else CHR).match(src, i)
++                i = lm.end() if lm else i + 1
++                continue
++            depth += c == '('
++            depth -= c == ')'
++            i += 1
++            if depth == 0:
++                break
++        spans.append((m.start(), i))
++    return spans
++
++
++def card_literals(nano):
++    """Texts about the card or internal storage the sources hold outside log lines (adjacent literals
++    joined, as the compiler does): text -> 'file:line'. Three words at least, not a path, a command or
++    a shader line, and not starting in lower case or as a path (a log or an identifier's text)."""
++    found = {}
++    for f in source_files(nano):
++        if f in CARD_NOT_SHOWN:
++            continue
++        src = stripped_source(nano, f)
++        logs = call_spans(src, LOG_CALL)
++        pos, cur, start = 0, None, 0
++        groups = []
++        for lm in LIT.finditer(src):
++            if cur is not None and src[pos:lm.start()].strip() == '':
++                cur += decode_c_literal(lm.group(1))
++            else:
++                if cur is not None:
++                    groups.append((start, cur))
++                cur, start = decode_c_literal(lm.group(1)), lm.start()
++            pos = lm.end()
++        if cur is not None:
++            groups.append((start, cur))
++        for at, raw in groups:
++            text = raw.decode('utf-8', 'replace')
++            if (not CARD_WORDS.search(text) or len(text.split()) < 3 or text[:1].islower() or text[:1] in '/.~'
++                    or any(x in text for x in (';', '{', '/proc', '/sys', '/data')) or any(a <= at < b for a, b in logs)):
++                continue
++            found.setdefault(text, '%s:%d' % (f, src.count('\n', 0, at) + 1))
++    return found
 +
 +
 +# ---- locating the files -----------------------------------------------------------------------
@@ -199757,6 +200244,39 @@ index 00000000000..9be584d41eb
 +                langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
 +                probs.append('%r (%s) missing in %s' % (k, where, langs))
 +        self.assertFalse(probs, report(probs, 'source strings with no translation'))
++
++    def test_card_texts_translated(self):
++        """Every text the sources hold about the microSD card or internal storage has a translation in
++        every language, whatever call (or none) carries it to the screen: the card's notices must not
++        show in English."""
++        nano = find_source_dir(NANO_ARG)
++        if not nano:
++            self.skipTest('Nano sources not reachable')
++        probs = []
++        for k, where in sorted(card_literals(nano).items()):
++            missing = [lang for lang in self.t.langs
++                       if not (isinstance(self.t.tables[lang].get(k), str) and self.t.tables[lang].get(k))]
++            if missing:
++                langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
++                probs.append('%r (%s) missing in %s' % (k, where, langs))
++        self.assertFalse(probs, report(probs, 'card texts with no translation'))
++
++    def test_card_texts_are_whole_sentences(self):
++        """A card text is one key, never English pieces put together at run time: a trDyn() argument
++        is a literal (or a choice between literals), not a sum of strings with words in them."""
++        nano = find_source_dir(NANO_ARG)
++        if not nano:
++            self.skipTest('Nano sources not reachable')
++        probs = []
++        for f in source_files(nano):
++            if f in CARD_NOT_SHOWN:
++                continue
++            src = stripped_source(nano, f)
++            for m in re.finditer(r'\btrDyn\s*\(', src):
++                arg = first_arg(src, m.end() - 1)
++                if re.search(r'"\s*\+|\+\s*"', arg) and CARD_WORDS.search(arg):
++                    probs.append('%s:%d: %s' % (f, src.count('\n', 0, m.start()) + 1, ' '.join(arg.split())[:100]))
++        self.assertFalse(probs, report(probs, 'card texts translated in pieces'))
 +
 +    def test_function_name_placeholders(self):
 +        nano = find_source_dir(NANO_ARG)

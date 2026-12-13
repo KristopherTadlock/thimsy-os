@@ -1559,6 +1559,15 @@ Each emulator's own ROM folder list gets the folders of the systems it plays whe
 - [ ] 7b. Remove a seeded folder in Dolphin or ARMSX2, reboot: it does not come back (record `/data/system/nano_romseed_offered.txt`). Pick a ROM folder that is outside Nano's usual places (for example `<card>/Games`) with PS2 folder inside: ARMSX2 gets it.
 - [ ] 8. Per-game settings: long-press a game in ARMSX2's or Dolphin's own list and change a setting; it keeps working when started from Nano.
 - Linux: NanoRomSeed is pure and shareable (nanoplat); the wiring is not done from this branch.
+### The microSD card's notices in all languages (sdnotice52, owner report build 51): done, host-tested; the screens not tried on the Cube
+OWNER_DECISIONS_45.md sdnotice52-1..3. 19 keys translated in all 21 languages; `tests/unit/test_sd_notice_i18n.py` and `test/i18n_check.py` fail on any card text without a key. Device checks (language set in Nano's Settings, a card in):
+- [ ] 1. German, Japanese and Arabic (right to left): Game Settings > Move Emulator Files to microSD: the row's description, the confirm dialog's body and the closing dialog read in the language, with the card's name as in the neighbouring card texts.
+- [ ] 2. With an earlier build's move on the card (Azahar and Vita3K folders on `emulator_config`), move again: the "not brought back" lines (no room, could not be read or copied, could not be set), the "now uses the files from the microSD card, in ..." line and the "files are on internal storage now" line are in the language; `%s` shows the emulator's name, the sizes and the folders in the right places (order differs by language: look for a name in the place of a size).
+- [ ] 3. Card out with those folders on it: "%s's files are on a microSD card that is not in" and "folder on the microSD card ... cannot be read" are translated.
+- [ ] 4. After a game that wrote 64 MB or more of new files, in French and Korean: "Name: size of new files" with "Move them with ..." and, for files an earlier move put on the card, "Name: size are still on the microSD card" with "Bring them back with ...".
+- [ ] 5. Pick a multi-disc game with the picker (ES-DE menu): its title is "Choose a disc" translated.
+- [ ] 6. Thai and Chinese: no text cut off or showing boxes in the dialogs of 1 and 2 (the long sentences wrap).
+
 ## Brand name (owner request 2026-12-10; OWNER_DECISIONS_45 brand-1..7)
 - [ ] 1. The name Windows shows: connect the Cube over USB (MTP) and start a long copy; the "is busy" text should name Thimsy. Defensive fix in `mods/05-version.sh` (rewrites GammaOS ro.product model/name, resets a GammaOS device_name once); cause unproven. If it still says GammaOS: `adb shell getprop | grep -i gamma` and `adb shell settings get global device_name`, send the output (brand-5).
 - [ ] 2. Settings > About phone and Nano's System Information: the model and name say Thimsy, nowhere GammaOS.
