@@ -35,7 +35,7 @@ The user asked for a chord that shows how the controller in hand maps onto the c
 
 | Reliable from config (with built-in defaults where config is absent) | Partial | Config only once the user maps |
 |---|---|---|
-| RetroArch (binds, autoconfig, remaps, per-core RetroPad table) · PPSSPP · Flycast · WatermelonDS · ARMSX2 · drastic-nano · M64Plus FZ (with an embedded copy of its built-in profiles) · SeedlessDS · hakuX | Dolphin (single-input expressions only, device qualifier must match) · ScummVM (engine-specific keymaps unknowable) · Vita3K (config exact, the Android→SDL step replicated) · DraStic app (closed source, profile 0 assumed) | Azahar and Dolphin: **no default pad bindings at all**. The overlay says "Not mapped in <emulator>" with where to map |
+| RetroArch (binds, autoconfig, remaps, per-core RetroPad table) · PPSSPP · Flycast · WatermelonDS · ARMSX2 · drastic-nano · M64Plus FZ (with an embedded copy of its built-in profiles) · SeedlessDS · hakuX · Joey64 (`files/controls/all.json`, per-game `games/<save name>.json`, `hotkeys.json`; joeyfix52-2) | Dolphin (single-input expressions only, device qualifier must match) · ScummVM (engine-specific keymaps unknowable) · Vita3K (config exact, the Android→SDL step replicated) · DraStic app (closed source, profile 0 assumed) | Azahar and Dolphin: **no default pad bindings at all**. The overlay says "Not mapped in <emulator>" with where to map |
 
 > §3 has the source evidence for each emulator at its shipped version. When the emulator's file is missing and it has built-in defaults, the overlay shows them and marks the panel "Default mapping".
 

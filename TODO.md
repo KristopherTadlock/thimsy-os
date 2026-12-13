@@ -80,7 +80,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] 9. ES-DE home (1.2 base only): N64 still starts M64Plus FZ (Joey64 is not offered there, joey64def-3).
 - [ ] 10. 64DD: set the IPL folder once in Joey64 and start an `.ndd`.
 - [ ] 11. Speed on the Cube and an H700 device against M64Plus FZ on a few games (no-performance-regression rule).
-- [ ] 12. The Nano button map in a Joey64 game says it is not mapped (no reader yet, joey64def-4); the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
+- [ ] 12. (The Nano button map reads Joey64 since joeyfix52-2.) the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
 
 ## Storage
 
@@ -1567,3 +1567,8 @@ Each emulator's own ROM folder list gets the folders of the systems it plays whe
 - [ ] 5. Settings > Handheld settings (full Android): the entry's icon is the Thimsy logo, readable at its size, and tinted like the other entries (light and dark theme). If it is too detailed to read, say so (brand-6).
 - [ ] 6. Look through the launcher icons of GammaEQ, GammaShares and the other prebuilt apps for a leftover cube (brand-7).
 - [ ] 7. MTP friendly name (brand-8): connect to a Windows PC that cached "GammaOS Next" for this device; the name becomes Thimsy and the manufacturer in the device properties reads Thimsy (was "unknown") (reconnect once; if it still shows the old name, uninstall the device in Device Manager once).
+
+## Joey64: global shaders and button map (joeyfix52; OWNER_DECISIONS_45 joeyfix52-1, -2), not tried on the Cube
+- [ ] 1. Set Global Shader to 4:3 Cropped (and to a custom preset with Apply To: Just Games) and start an N64 game in Joey64: the picture is cropped/filtered like in other emulators; its pause menu and Nano's overlays are not. With `adb shell setprop persist.gammaos.shader.4x3.window.com.joeysretro.joey64 0` the shader goes away again.
+- [ ] 2. Joey64's Settings > Video: Shader None or Auto, Integer scaling on and off, Aspect 4:3 and Stretch: the pixel grid locks (crop debug `sys.gammaos.shader.crop.state` shows a fit, not `x=off y=off`) at least with Shader None. Note which of Joey64's settings stop it. A device log (`logcat -s SurfaceFlinger`, the layer list from `dumpsys SurfaceFlinger`) should show Joey64's layer named after its activity, not `SurfaceView[...]`.
+- [ ] 3. Button map in a Joey64 game (Button Map Button): shows Joey64's setup (A on the bottom button, Z on L2, C buttons on the right stick) and the Select + D-pad slot rows; change a button in Joey64's Controls and the map follows after reopening; a per-game setup shows "Game override"; player 1 set to None shows "Not mapped in Joey64".
