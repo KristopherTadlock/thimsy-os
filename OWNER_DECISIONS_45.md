@@ -1511,3 +1511,25 @@ Findings: "mupen64 doesn't have a library preinitialized. attempting to search n
 
 ### romlib52-5: Linux
 - NanoRomSeed.{h,cpp} stay pure and shareable (nanoplat); the Linux wiring is still not done (romseed-6), so the folder making and the Joey64 writer are Android only. Joey64 and ARMSX2 are Android apps; Linux's emulators read plain folders and get their folders from the build.
+## searchui52: the search view the same from the platform list and from a game list, and the return to the launched game (owner build 51 findings; TODO.md, "Search view from a game list")
+
+Owner (build 51): "the appearance of the search menu is different if instigated from the platforms view compared to from the games list. Should be consistent in both and consistent with the chosen theme in both." And: "selecting an item from the search menu shows the nano menu centred on that item, but closing the game will still return to a different game. This seems to happen if the search is instigated from the games list rather than the platform list."
+
+Found by reading the code (no device log): the two entry points are Select in the platform list (the search opens at once) and, in the ES-DE home, Select in a game list (it opens that game's options, and "Search Games" there opens the search, with the options level still open behind it). The XMB, DSi and Minima homes open the search at once from either list, and render it the same way from both.
+- Appearance (ES-DE): the home draws the shared XMB chrome (which holds the search view) only for a modal or an open menu level, and a modal with the keyboard open was excluded. From the platform list there is no menu level, so with the search keyboard open the ES-DE home itself was drawn and the search view was hidden under the keyboard; from a game list the options level made the home fall to the XMB chrome and the search view showed. Fixed: the search view is drawn the same way in both (`nanosearchhome::esdeDrawsXmbChrome`, NanoSearchHome.h, host-tested).
+- Return (ES-DE with Settings Theme "Minima"): while a game's options (a menu level) are open the ES-DE home wears the Minima theme (`mEsdeSettingsMinima`, `mEsdeTheme` false). The launch moved the menu with a test of `mEsdeTheme` alone, so the ES-DE game cursor stayed on the game the list had before the search (the menu level pushed instead showed the hit centred, in Minima's list), and the ES-DE return saved that old game. From the platform list no level is open and the ES-DE cursor is moved. Fixed: the ES-DE home is either flag (`nanoreturnplace::esdeHome`), the options level's closing flips the theme back at once (`gsearchLeaveGameOptions`), and the one-shot property is not written for that home (`nanoreturnplace::usesProperty`).
+- Not provable here: whether the owner's Cube has Settings Theme set to Minima. With the default Settings Theme the return code was already right for both entries by reading; if the return is still wrong there, a device log is needed (see To check in TODO.md).
+
+### searchui52-1: one presentation of the search view in every home, from every entry
+- Chosen here: the view is the same from the platform list and from a game list in every theme: ES-DE and XMB draw the XMB-styled view (the ES-DE home has no styling of its own for it; it showed the XMB look when it showed at all), Minima its capsule list, DSi its glossy list. Full screen, the keyboard over it.
+- With Settings Theme "minima" the ES-DE home is lent to Minima while Game Options is open; the search is never lent: opening it hands the home back to ES-DE (so it draws the XMB-styled view like the platform list's), closing it re-lends Minima to the options behind it. The Minima look is only for a real Minima home.
+- Not done: an ES-DE-styled search view (the theme's own fonts and colours). It would be a second layout to keep in step with the XMB one.
+- **To change:** give ES-DE its own branch in `renderGlobalSearch` (NanoMenuSearch.cpp); the routing is `esdeDrawsXmbChrome`.
+
+### searchui52-2: a game launched from the search is the place the menu returns to, whichever list opened the search
+- Chosen here: unchanged rule of searchret-1, now independent of the home's theme flags at the moment of the launch: the hit's own system and game are looked up by path and the ES-DE, DSi, XMB and Minima homes are placed on it.
+- **To change:** `placeMenuOnGame`, `returnPlaceApply` (NanoMenuSearch.cpp).
+
+### searchui52-3: Linux
+- Shared: the two rules are in NanoReturnPlace.h and NanoSearchHome.h (pure headers). Linux's Nano gets them through nanoplat; its own search wiring is not in this branch.
+- **To change:** none; use the headers' functions in the Linux render and launch code.

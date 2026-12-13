@@ -44302,7 +44302,7 @@ index cecc918f549..08a300f1287 100644
      }
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
-index 2d621760914..fd24deff09e 100644
+index 2d621760914..60749cc2b71 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 @@ -11,21 +11,31 @@
@@ -44577,7 +44577,7 @@ index 2d621760914..fd24deff09e 100644
  // "Nano Settings" row: leave the ES-DE options overlay and hand off to the shared XMB menu stack,
  // which the ES-DE home already renders (renderPs3Xmb) and navigates (mPs3Stack) when non-empty -
  // the same path the power-hold Quick Menu uses. Push a small chooser with the two menus the built-in
-@@ -347,26 +452,83 @@ void NanoMenu::esdeOpenNanoSettings() {
+@@ -347,26 +452,85 @@ void NanoMenu::esdeOpenNanoSettings() {
      add("Full Settings", mPs3SettingsCatIdx, 44);   // settings glyph
      if (lvl.items.empty()) { mDisplayDirty = true; return; }   // no categories built -> stay on ES-DE
      mPs3Stack.push_back(lvl);
@@ -44619,7 +44619,9 @@ index 2d621760914..fd24deff09e 100644
 +    if (!mEsdeTheme && !mEsdeSettingsMinima) return;
 +    char v[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.nano.esde.settingstheme", v, "xmb");
-+    const bool want = !strcmp(v, "minima") && !mPs3Stack.empty();
++    // The search view is never lent to Minima: it draws the same from the platform list and from Game
++    // Options (item searchui52), so the ES-DE home keeps its own theme while the search is open.
++    const bool want = !strcmp(v, "minima") && !mPs3Stack.empty() && !mGSearchActive;
 +    if (want == mEsdeSettingsMinima) return;
 +    mEsdeSettingsMinima = want;
 +    mEsdeTheme = !want;
@@ -44673,7 +44675,7 @@ index 2d621760914..fd24deff09e 100644
      // Background behind the options panel. ES-DE (Window.cpp) snapshots the home on
      // menu-open, runs a 2-pass gaussian when MenuBlurBackground is set (its default) and
      // multiplies the result by a dimming factor: 0.80 for the dark / darkred schemes,
-@@ -394,6 +556,21 @@ void NanoMenu::renderEsdeMenu() {
+@@ -394,6 +558,21 @@ void NanoMenu::renderEsdeMenu() {
          // scrim at 1 - dimBright alpha (0.20 for dark, 0.40 for light).
          drawQuad(0, 0, W, H, 0.0f, 0.0f, 0.0f, (1.0f - dimBright) * a);
      }
@@ -44695,7 +44697,7 @@ index 2d621760914..fd24deff09e 100644
  
      const bool dl = (mEsdeMenuPage == ESDE_PG_DOWNLOADER);
      const bool apps = (mEsdeMenuPage == ESDE_PG_APPS);
-@@ -414,32 +591,19 @@ void NanoMenu::renderEsdeMenu() {
+@@ -414,32 +593,19 @@ void NanoMenu::renderEsdeMenu() {
      float menuY = H * 0.13f;
      menuY += (1.0f - a) * unit * 0.03f;                // slide up + fade in
  
@@ -44739,7 +44741,7 @@ index 2d621760914..fd24deff09e 100644
      float titleSc = (unit * 0.045f) / (float)FONT_CHAR_H;
      float tw = measureText(title.c_str(), titleSc);
      drawText(title.c_str(), menuX + (menuW - tw) * 0.5f,
-@@ -452,6 +616,29 @@ void NanoMenu::renderEsdeMenu() {
+@@ -452,6 +618,29 @@ void NanoMenu::renderEsdeMenu() {
      if (mEsdeMenuScroll < 0) mEsdeMenuScroll = 0;
  
      float listY = menuY + titleH;
@@ -44769,7 +44771,7 @@ index 2d621760914..fd24deff09e 100644
      float rowSc = (unit * 0.033f) / (float)FONT_CHAR_H;
      float subSc = (unit * 0.024f) / (float)FONT_CHAR_H;
      float glyphH = unit * 0.033f;
-@@ -472,21 +659,18 @@ void NanoMenu::renderEsdeMenu() {
+@@ -472,21 +661,18 @@ void NanoMenu::renderEsdeMenu() {
  
          if (mEsdeMenuPage == ESDE_PG_ROOT) {
              if (i == 0) {                              // THEME DOWNLOADER submenu row
@@ -44798,7 +44800,7 @@ index 2d621760914..fd24deff09e 100644
                           cPrim, cPrim, cPrim, a);
                  drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,
                           cPrim, cPrim, cPrim, a);
-@@ -494,6 +678,7 @@ void NanoMenu::renderEsdeMenu() {
+@@ -494,6 +680,7 @@ void NanoMenu::renderEsdeMenu() {
              }
              std::string lbl, prop; std::vector<std::pair<std::string, std::string>> opts;
              int ci = esdeMenuOptionCtx(i - 1, lbl, prop, opts);
@@ -44806,7 +44808,7 @@ index 2d621760914..fd24deff09e 100644
              std::string val = (ci >= 0 && ci < (int)opts.size()) ? opts[ci].second : std::string();
              float br = opts.empty() ? 0.314f : 1.0f;   // disabled rows dimmed (ES-DE grays these)
              float lc = cPrim * br;
-@@ -514,25 +699,25 @@ void NanoMenu::renderEsdeMenu() {
+@@ -514,25 +701,25 @@ void NanoMenu::renderEsdeMenu() {
          } else if (dl) {                               // downloader theme entry
              if (i >= (int)dlSnap.size()) continue;
              const EsdeDlEntry& e = dlSnap[i];
@@ -44837,7 +44839,7 @@ index 2d621760914..fd24deff09e 100644
              drawText(lbl, menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
          }
      }
-@@ -544,14 +729,14 @@ void NanoMenu::renderEsdeMenu() {
+@@ -544,14 +731,14 @@ void NanoMenu::renderEsdeMenu() {
      {
          int nVis = std::min(maxFit, rows - mEsdeMenuScroll);
          if (nVis < 0) nVis = 0;
@@ -44854,7 +44856,7 @@ index 2d621760914..fd24deff09e 100644
          float mw = measureText(msg, rowSc);
          drawText(msg, menuX + (menuW - mw) * 0.5f, listY + rowH * 0.5f, rowSc, cSec, cSec, cSec, a);
      }
-@@ -569,10 +754,13 @@ void NanoMenu::renderEsdeMenu() {
+@@ -569,10 +756,13 @@ void NanoMenu::renderEsdeMenu() {
      // Downloader status / progress line above the help.
      if (dl) {
          std::string status;
@@ -44871,7 +44873,7 @@ index 2d621760914..fd24deff09e 100644
          if (!status.empty()) {
              float sw = measureText(status.c_str(), subSc);
              bool err = !mEsdeDlError.empty() && !mEsdeDlInstalling.load() && !mEsdeDlFetching.load();
-@@ -597,6 +785,98 @@ void NanoMenu::renderEsdeMenu() {
+@@ -597,6 +787,98 @@ void NanoMenu::renderEsdeMenu() {
          esdeDrawHelp(mEsdeHelpElem, mEsdeHelpGamelist, mEsdeHelpPrimary, /*menuOverlayPass=*/true);
  }
  
@@ -44970,7 +44972,7 @@ index 2d621760914..fd24deff09e 100644
  // Build the ES-DE menu help prompts (icon id, label) for the currently-focused row, in the exact
  // left-to-right ORDER ES-DE's HelpComponent renders them (it draws getHelpPrompts in vector order,
  // with no priority sort - unlike the view/home bar, which esdeDrawHelp reorders to match the
-@@ -610,17 +890,21 @@ void NanoMenu::renderEsdeMenu() {
+@@ -610,17 +892,21 @@ void NanoMenu::renderEsdeMenu() {
  void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::string>>& out) const {
      out.clear();
      if (mEsdeMenuPage == ESDE_PG_ROOT) {
@@ -44993,7 +44995,7 @@ index 2d621760914..fd24deff09e 100644
          out.push_back({"up/down", "choose"});
          out.push_back({"b", "back"});
      } else {
-@@ -734,17 +1018,21 @@ void NanoMenu::esdeDlStartFetch() {
+@@ -734,17 +1020,21 @@ void NanoMenu::esdeDlStartFetch() {
                      e.name = s("name"); e.reponame = s("reponame"); e.url = s("url"); e.author = s("author");
                      e.variants = cnt("variants"); e.colorSchemes = cnt("colorSchemes");
                      e.aspectRatios = cnt("aspectRatios"); e.fontSizes = cnt("fontSizes");
@@ -45020,7 +45022,7 @@ index 2d621760914..fd24deff09e 100644
          ALOGI("esde-dl: fetch rc=%d bytes=%zu parsed=%zu", rc, text.size(), list.size());
          {
              std::lock_guard<std::mutex> lk(mEsdeDlMutex);
-@@ -752,11 +1040,12 @@ void NanoMenu::esdeDlStartFetch() {
+@@ -752,11 +1042,12 @@ void NanoMenu::esdeDlStartFetch() {
              mEsdeDlError = err;
          }
          mEsdeDlFetching.store(false);
@@ -45034,7 +45036,7 @@ index 2d621760914..fd24deff09e 100644
      const std::string root = "/data/system/nano_esde_themes";
      const std::string staging = root + "/.dl_stage";
      esdeRunProc({"/system/bin/rm", "-rf", staging});
-@@ -770,20 +1059,20 @@ std::string NanoMenu::esdeDlDoInstall(const EsdeDlEntry& e) {
+@@ -770,20 +1061,20 @@ std::string NanoMenu::esdeDlDoInstall(const EsdeDlEntry& e) {
          if (stat(zip.c_str(), &st) == 0 && st.st_size > 1000) { rc = 0; break; }
          rc = -1;
      }
@@ -45059,7 +45061,7 @@ index 2d621760914..fd24deff09e 100644
      }
      esdeRunProc({"/system/bin/rm", "-rf", staging});
      // Match the manual-install convention (system:system + the system_data_file context) so a
-@@ -807,7 +1096,7 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
+@@ -807,7 +1098,7 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
          std::string err = esdeDlDoInstall(ec);
          { std::lock_guard<std::mutex> lk(mEsdeDlMutex); mEsdeDlError = err; }
          mEsdeDlInstalling.store(false);
@@ -45068,7 +45070,7 @@ index 2d621760914..fd24deff09e 100644
      });
  }
  
-@@ -820,8 +1109,501 @@ void NanoMenu::esdeDlTick() {
+@@ -820,8 +1111,501 @@ void NanoMenu::esdeDlTick() {
      for (auto& e : mEsdeDlList)
          e.installed = access(("/data/system/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
                     || access(("/system/etc/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
@@ -70724,7 +70726,7 @@ index 92188cbb3b8..051f6f97dd9 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..3f8eeefb05e 100644
+index b0e278f3bc0..70761ff97ae 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,6 +32,8 @@
@@ -73412,22 +73414,30 @@ index b0e278f3bc0..3f8eeefb05e 100644
                  renderEsde();
                  renderEsdeMenu();
              } else {
-@@ -6377,9 +7198,12 @@ void NanoMenu::render() {
+@@ -6377,9 +7198,19 @@ void NanoMenu::render() {
                  // unskinned modals above - fall back to the shared XMB chrome to draw them. Without
                  // this the quick menu opened but rendered nothing over the ES-DE home.
                  const bool esdeNativeMenu = !mPs3Stack.empty();
 -                const bool esdeOtherModal = (ndsInModal() &&
+-                                            (!mOskActive || (mPs3WizActive && !oskOnSecondary)))
+-                                            || esdeNativeMenu;
 +                // The disc picker has its own ES-DE skin (renderEsdeDiscList), drawn over the home.
 +                const bool esdeDiscList = dlgIsDiscList() && !esdeNativeMenu && !mPs3OptActive && !mPs3OptClosing
 +                                          && !mOskActive && !mPs3WizActive && !mGSearchActive;
-+                const bool esdeOtherModal = !esdeDiscList && ((ndsInModal() &&
-                                             (!mOskActive || (mPs3WizActive && !oskOnSecondary)))
--                                            || esdeNativeMenu;
-+                                            || esdeNativeMenu);
++                // The search view (and its keyboard) is drawn the same whichever list opened it: with the
++                // keyboard open and no menu level, the plain modal rule drew the ES-DE home instead of it.
++                nanosearchhome::EsdeRoute route;
++                route.searchActive = mGSearchActive;
++                route.modalOpen = ndsInModal();
++                route.keyboardOpen = mOskActive;
++                route.wizardOnThisPanel = mPs3WizActive && !oskOnSecondary;
++                route.nativeMenuLevel = esdeNativeMenu;
++                route.discList = esdeDiscList;
++                const bool esdeOtherModal = nanosearchhome::esdeDrawsXmbChrome(route);
                  if (esdeOtherModal) {
                      renderPs3Xmb();
                  } else {
-@@ -6389,7 +7213,10 @@ void NanoMenu::render() {
+@@ -6389,7 +7220,10 @@ void NanoMenu::render() {
                      gsAutoAddTick();
                      feTick();
                      nsTick();
@@ -73439,7 +73449,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
                  }
              }
          } else {
-@@ -6402,41 +7229,19 @@ void NanoMenu::render() {
+@@ -6402,41 +7236,19 @@ void NanoMenu::render() {
          else if (mGpCalibActive) renderGamepadCalib();
          else if (mGpCaptureActive) renderGamepadCapture();
          else if (mCpActive) renderColorPicker();
@@ -73489,7 +73499,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
      } else if (mXmbMode) {
          renderXmb();
          if (mMenuState == MENU_WIFI) renderWifiScreen();
-@@ -6707,6 +7512,17 @@ void NanoMenu::render() {
+@@ -6707,6 +7519,17 @@ void NanoMenu::render() {
      }
      } // close drasticActive-else wrapper
  
@@ -73507,7 +73517,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
      // Mouse cursor overlay: drawn last (over the XMB, dialogs, OSK and scrims) while blend is
      // still enabled and before the screenshot capture, so it sits on top of everything and is
      // captured in the sys.gammaos.nano.shot PPM. Self-hides after a few idle seconds.
-@@ -6921,24 +7737,40 @@ if (sRingPrimedCount >= 2) {
+@@ -6921,24 +7744,40 @@ if (sRingPrimedCount >= 2) {
          // Scrim mode (a live app behind us) is deliberately left translucent so the
          // dimmed app keeps showing through. The surface never changes between the two,
          // so the switch is seamless and the overlay stays warm/instant.
@@ -73552,7 +73562,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
          // Restart path (returning from game): readyToRun() saw boot
          // already complete and skipped DRM splash, so the drmStop()
          // branch above never runs. Set up secondary EGL surfaces here
-@@ -6989,8 +7821,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6989,8 +7828,11 @@ if (sRingPrimedCount >= 2) {
      // instant the overlay is dismissed (show_overlay=0, also forced by overlayHide) so the opaque
      // RGBX surface never covers the running game's bottom screen. Toggle only on change.
      if (mOverlayMode && !mSecondaryWallpaperControls.empty()) {
@@ -73566,7 +73576,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
              SurfaceComposerClient::Transaction t;
              for (const auto& sc : mSecondaryWallpaperControls) {
                  if (wantShown) t.show(sc); else t.hide(sc);
-@@ -7010,7 +7845,7 @@ if (sRingPrimedCount >= 2) {
+@@ -7010,7 +7852,7 @@ if (sRingPrimedCount >= 2) {
      // it self-adjusts: identity (1x) on a normal 640x480 canvas, 2x under a 640x960 dualstack canvas,
      // and reverts automatically when dualstack ends. Re-issue the transaction only when the logical
      // height changes; poll cheaply (~every 15 frames) since the tall size only toggles on app changes.
@@ -73575,7 +73585,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
          static int sDsCoverCtr = 0;
          if ((sDsCoverCtr++ % 15) == 0) {
              for (size_t i = 0; i < mSecondaryWallpaperControls.size()
-@@ -7055,12 +7890,32 @@ if (sRingPrimedCount >= 2) {
+@@ -7055,12 +7897,32 @@ if (sRingPrimedCount >= 2) {
      // GammaOS: Render wallpaper (or bottom DS screen when drastic QR
      // is active) to secondary display(s). Switch to each secondary
      // EGL surface, render, swap.
@@ -73611,7 +73621,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -7072,15 +7927,16 @@ if (sRingPrimedCount >= 2) {
+@@ -7072,15 +7934,16 @@ if (sRingPrimedCount >= 2) {
              drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -73637,7 +73647,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
              // DSi theme dual-panel: a live secondary always shows the carousel (never the PS3
              // wave), independent of the primary's stacking mode (same resolution as primary).
              // During first-run setup, show the DSi setup backdrop instead of the home carousel
-@@ -7090,7 +7946,8 @@ if (sRingPrimedCount >= 2) {
+@@ -7090,7 +7953,8 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();       // WiFi/BT setup wizard on the bottom panel
              if (i == 0 && mGSearchActive) renderGlobalSearch();   // global search results on the bottom panel
              if (i == 0) renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -73647,7 +73657,7 @@ index b0e278f3bc0..3f8eeefb05e 100644
              // Minima live secondary (the RG DS bottom): the category + boxart panel, NOT the PS3 wave.
              // This is the pass that runs in overlay mode and after returning from an app (the DRM
              // secondary above is skipped once HWC owns the display), so it fixes the bottom showing
-@@ -7099,31 +7956,57 @@ if (sRingPrimedCount >= 2) {
+@@ -7099,31 +7963,57 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();
              if (i == 0 && mGSearchActive) renderGlobalSearch();
              if (i == 0) renderOsk();
@@ -75771,7 +75781,7 @@ index bc837715d76..2f1306baf8b 100644
  }
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
-index 6a4a89c92ff..2b03d4060c6 100644
+index 6a4a89c92ff..f5b3fae61cd 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
 @@ -6,12 +6,15 @@
@@ -75790,7 +75800,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
  
  #include <cutils/properties.h>
  #include <utils/SystemClock.h>   // uptimeMillis (touch-launch fade stamp)
-@@ -19,46 +22,230 @@
+@@ -19,46 +22,232 @@
  namespace android {
  
  namespace {
@@ -75849,6 +75859,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
 +    mGSearchMore = false;   // always the home, never a left-over "See more..." list
 +    gsearchBuildHome();
 +    mGSearchActive = true;
++    esdeApplySettingsTheme();   // opened over Game Options: the ES-DE home takes the Minima lend back for the search
 +    mDisplayDirty = true;
 +}
 +
@@ -75892,8 +75903,9 @@ index 6a4a89c92ff..2b03d4060c6 100644
      mGSearchSel = 0;
      mGSearchScrollRow = 0;
      mGSearchAnim = 0.0f;
- }
- 
++    esdeApplySettingsTheme();   // back to Game Options behind it: the Minima lend returns
++}
++
 +// Once a frame while the view is up (renderGlobalSearch calls it). While the search keyboard is open the
 +// results follow what is typed: the first character clears the home and shows the results, deleting back
 +// to nothing shows the home again. While the home is showing, it is rebuilt if the recents or the
@@ -76019,8 +76031,8 @@ index 6a4a89c92ff..2b03d4060c6 100644
 +    }
 +    gsearchRebuildRows();
 +    mDisplayDirty = true;
-+}
-+
+ }
+ 
  // Run the search across every section. Each section is lazily ensured-loaded first so
  // the libraries are parsed on demand (the same as visiting the section). Results are
 -// grouped by section and sorted by label within a section.
@@ -76033,7 +76045,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
      mGSearchResults.clear();
      mGSearchSel = 0;
      mGSearchScrollRow = 0;
-@@ -66,11 +253,17 @@ void NanoMenu::gsearchBuild(const std::string& q) {
+@@ -66,11 +255,17 @@ void NanoMenu::gsearchBuild(const std::string& q) {
      // trim surrounding whitespace
      while (!query.empty() && (query.front() == ' ' || query.front() == '\t')) query.erase(query.begin());
      while (!query.empty() && (query.back() == ' ' || query.back() == '\t')) query.pop_back();
@@ -76053,7 +76065,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
      // Every match is collected first and only then trimmed, ranked by how well it matches
      // (a label that STARTS with the query beats one that merely contains it). The old loop
      // stopped at the cap in system order, so with a large library a common word filled the
-@@ -112,7 +305,7 @@ void NanoMenu::gsearchBuild(const std::string& q) {
+@@ -112,7 +307,7 @@ void NanoMenu::gsearchBuild(const std::string& q) {
              [&](const GSearchResult& a, const GSearchResult& b) {
                  const bool pa = startsWithQuery(a.label), pb = startsWithQuery(b.label);
                  if (pa != pb) return pa;
@@ -76062,7 +76074,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
              });
          games.resize(kMaxGames);
      }
-@@ -184,83 +377,130 @@ void NanoMenu::gsearchBuild(const std::string& q) {
+@@ -184,83 +379,135 @@ void NanoMenu::gsearchBuild(const std::string& q) {
          }
      }
  
@@ -76184,7 +76196,12 @@ index 6a4a89c92ff..2b03d4060c6 100644
  // Activate the selected result via the owning section's existing path.
 +// Opened from a game's options: they stay behind the keyboard and the results until one opens.
 +void NanoMenu::gsearchLeaveGameOptions() {
-+    if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.front())) mPs3Stack.clear();
++    if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.front())) {
++        mPs3Stack.clear();
++        // The ES-DE home wore the Minima theme for those levels: it is the ES-DE home again at once, not a
++        // frame later, so the launch that follows places the menu (and saves the return) as the ES-DE home.
++        esdeApplySettingsTheme();
++    }
 +}
 +
  void NanoMenu::gsearchActivate() {
@@ -76230,7 +76247,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
              if (mOverlayMode) { overlayLaunchPackage(r.payload); return; }
              if (!isLaunchReady()) { showLaunchBusyToast(); return; }
              property_set("sys.gammaos.nano.launch_app", r.payload.c_str());
-@@ -270,40 +510,40 @@ void NanoMenu::gsearchActivate() {
+@@ -270,40 +517,40 @@ void NanoMenu::gsearchActivate() {
              property_set("persist.gammaos.nano.qr_prepared", "0");
              property_set("persist.gammaos.nano.qr_core", "");
              property_set("sys.gammaos.nano.return_apps", "1");
@@ -76277,7 +76294,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
              std::vector<Ps3Item> list;
              Ps3Item it; it.kind = PS3_RADIO_STATION; it.label = r.label; it.payloadStr = r.payload;
              list.push_back(it);
-@@ -314,10 +554,14 @@ void NanoMenu::gsearchActivate() {
+@@ -314,10 +561,14 @@ void NanoMenu::gsearchActivate() {
      }
  }
  
@@ -76295,7 +76312,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
      int W = mWidth, H = mHeight;
      float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
      mGSearchAnim += (1.0f - mGSearchAnim) * (1.0f - expf(-13.0f * dt));
-@@ -325,10 +569,16 @@ void NanoMenu::renderGlobalSearch() {
+@@ -325,10 +576,16 @@ void NanoMenu::renderGlobalSearch() {
      float a = mGSearchAnim;
      float slide = (1.0f - a) * 24.0f;
      float ts = fmaxf(1.0f, (float)H / 768.0f);
@@ -76315,7 +76332,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
      if (mMinimaTheme) {
          setUiBlend();
          const int prevOutline = mTextOutlineMode; mTextOutlineMode = 2;
-@@ -336,53 +586,108 @@ void NanoMenu::renderGlobalSearch() {
+@@ -336,53 +593,108 @@ void NanoMenu::renderGlobalSearch() {
          float ar, ag, ab; minimaAccent(ar, ag, ab);
          const float rw = (float)W, rh = (float)H;
          const float sc = rh / 336.0f;
@@ -76443,7 +76460,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
      // result is a glossy button (label left, section/subtitle right); section names are thin blue
      // dividers between them. Whole-row scroll via mGSearchScrollRow; tap handling is gsearchTouch.
      if (mNdsTheme) {
-@@ -390,67 +695,91 @@ void NanoMenu::renderGlobalSearch() {
+@@ -390,67 +702,91 @@ void NanoMenu::renderGlobalSearch() {
          const float kFontH = 16.0f;                                   // DS glyph cell height (FONT_CHAR_H)
          const bool ndsPrevFont = mNdsFontPref; mNdsFontPref = true;
          const int  ndsPrevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // DSi text is flat
@@ -76564,7 +76581,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
                  float ic = sel ? 1.0f : 0.157f;                        // white on blue sel / #282828 idle
                  float subc = sel ? 0.85f : 0.42f;
                  float sfs = S(10.0f) / kFontH;
-@@ -459,9 +788,10 @@ void NanoMenu::renderGlobalSearch() {
+@@ -459,9 +795,10 @@ void NanoMenu::renderGlobalSearch() {
                  float labMaxW = S(kNdsBw - 16.0f) - (subw > 0.0f ? subw + S(10.0f) : 0.0f);
                  float lw = measureText(g.label.c_str(), fs);
                  if (lw > labMaxW && lw > 1.0f) fs *= labMaxW / lw;
@@ -76577,7 +76594,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
              }
              // right-edge scrollbar when the list overflows (DSi track + thumb)
              if (totalRows > fitRows) {
-@@ -473,15 +803,20 @@ void NanoMenu::renderGlobalSearch() {
+@@ -473,15 +810,20 @@ void NanoMenu::renderGlobalSearch() {
              }
          }
  
@@ -76601,7 +76618,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
  
          mTextOutlineMode = ndsPrevOutline;
          mNdsFontPref = ndsPrevFont;
-@@ -489,120 +824,209 @@ void NanoMenu::renderGlobalSearch() {
+@@ -489,120 +831,209 @@ void NanoMenu::renderGlobalSearch() {
          return;
      }
  
@@ -76862,7 +76879,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
                      mGSearchSel = ridx;
                      gsearchActivate();   // select + launch/open (clears the search state itself)
                      // A touch tap has no select-key release, so stamp the launch fade here (as
-@@ -611,11 +1035,166 @@ void NanoMenu::gsearchTouch() {
+@@ -611,11 +1042,166 @@ void NanoMenu::gsearchTouch() {
                          mLaunchFadeStart = uptimeMillis();
                  }
              }
@@ -76905,8 +76922,8 @@ index 6a4a89c92ff..2b03d4060c6 100644
 +    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
 +    const int nRoms = (int)mXmbSystems[sysIdx].roms.size();
 +    if (gameIdx < 0 || gameIdx >= std::max(1, nRoms)) return false;
-+    if (mEsdeTheme) {
-+        // ES-DE: the system in the carousel, its game list open, the game selected (the same state
++    if (nanoreturnplace::esdeHome(mEsdeTheme, mEsdeSettingsMinima)) {
++        // ES-DE (also while it lends its settings levels to Minima): the system in the carousel, its game list open, the game selected (the same state
 +        // esdeApplyReturn restores), the camera snapped so it does not slide there.
 +        for (int i = 0; i < (int)mEsdeSysList.size(); i++) {
 +            if (mEsdeSysList[i] != sysIdx) continue;
@@ -76975,7 +76992,7 @@ index 6a4a89c92ff..2b03d4060c6 100644
 +            mXmbSystems, sysId, rom, [](const std::string& a, const std::string& b) { return sameFile(a, b); });
 +    if (p.kind == nanoreturnplace::Kind::None) return;
 +    if (!placeMenuOnGame(p.sys, p.game)) return;
-+    if (!persist || mEsdeTheme || mNdsTheme) return;
++    if (!nanoreturnplace::usesProperty(persist, mEsdeTheme, mEsdeSettingsMinima, mNdsTheme)) return;
 +    // The property carries the system's own id and the game's scraper key, as the ES-DE return does.
 +    std::string v = nanoreturnplace::encode(mXmbSystems[p.sys].id,
 +            p.kind == nanoreturnplace::Kind::SystemOnly ? std::string("-")
@@ -90020,10 +90037,10 @@ index 00000000000..90eddcc3215
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h b/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h
 new file mode 100644
-index 00000000000..71035eeedae
+index 00000000000..c3ba7c3b619
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,101 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -90089,6 +90106,20 @@ index 00000000000..71035eeedae
 +    if (sameSys >= 0) { out.kind = Kind::SameFile; out.sys = sameSys; out.game = sameGame; return out; }
 +    if (onlySys >= 0 && !sysId.empty()) { out.kind = Kind::SystemOnly; out.sys = onlySys; out.game = 0; }
 +    return out;
++}
++
++// Which home the menu is in. The ES-DE home lends its settings levels (Game Options among them) to the
++// Minima theme while one is open (mEsdeSettingsMinima: mEsdeTheme is false then, the menu is still the ES-DE
++// home), so the ES-DE home is either flag. A search opened from a game list's options is launched from just
++// that state: placing the menu by mEsdeTheme alone left the ES-DE game cursor on the game the list had before
++// the search, and that old game is what the ES-DE return then saved.
++inline bool esdeHome(bool esdeTheme, bool esdeSettingsMinima) { return esdeTheme || esdeSettingsMinima; }
++
++// Whether the launched game's place goes in the one-shot property that the fresh home reads: only where this
++// process exits (PERSIST) and the home that starts next has no place of its own. The ES-DE and DSi homes
++// save their own right after the menu is placed.
++inline bool usesProperty(bool persist, bool esdeTheme, bool esdeSettingsMinima, bool ndsTheme) {
++    return persist && !esdeHome(esdeTheme, esdeSettingsMinima) && !ndsTheme;
 +}
 +
 +// "<system id>|<rom key>", as the one-shot property that carries the place across a restart of Nano.
@@ -99106,10 +99137,10 @@ index 00000000000..0e975d51f19
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h b/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h
 new file mode 100644
-index 00000000000..0f1a1da2e31
+index 00000000000..63b639bc939
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSearchHome.h
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,148 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -99234,6 +99265,27 @@ index 00000000000..0f1a1da2e31
 +    });
 +    for (size_t i : fav) rows.push_back({Section::Favorite, i});
 +    return rows;
++}
++
++
++// Item searchui52 (owner, build 51): the search view looks the same whichever list it was opened from.
++// The ES-DE home draws the shared XMB chrome (instead of its own list) for a native menu level or a modal;
++// the search is one of those modals and it stays drawn while its keyboard is open. This is the whole rule
++// for that choice, with the flags the renderer has: before, the search's keyboard (a modal that hides the
++// plain modal rule) drew the ES-DE home over the search view when no menu level was open (opened from the
++// platform list) and the search view when one was (opened from Game Options in a game list).
++struct EsdeRoute {
++    bool searchActive = false;      // the search view is open
++    bool modalOpen = false;         // any modal (ndsInModal)
++    bool keyboardOpen = false;      // the on-screen keyboard is open
++    bool wizardOnThisPanel = false; // the Wi-Fi / Bluetooth wizard is open and the keyboard shares its panel
++    bool nativeMenuLevel = false;   // a menu level is open (mPs3Stack not empty)
++    bool discList = false;          // the disc picker's own ES-DE list is the modal
++};
++inline bool esdeDrawsXmbChrome(const EsdeRoute& r) {
++    if (r.searchActive) return true;   // the search view and its keyboard, from wherever the search was opened
++    if (r.discList) return false;
++    return (r.modalOpen && (!r.keyboardOpen || r.wizardOnThisPanel)) || r.nativeMenuLevel;
 +}
 +
 +}  // namespace nanosearchhome
@@ -220062,10 +220114,10 @@ index 00000000000..d3c9907bf2e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoReturnPlace_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoReturnPlace_test.cpp
 new file mode 100644
-index 00000000000..489b096ccd3
+index 00000000000..9fa9454c144
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoReturnPlace_test.cpp
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,149 @@
 +#include <gtest/gtest.h>
 +
 +#include <string>
@@ -220187,6 +220239,33 @@ index 00000000000..489b096ccd3
 +    EXPECT_FALSE(decode("psx", &id, &key));
 +    EXPECT_FALSE(decode("|key", &id, &key));
 +    EXPECT_FALSE(decode("psx|", &id, &key));
++}
++
++// Item searchui52: a search opened from a game list's Game Options launches while the ES-DE home wears the
++// Minima theme (mEsdeTheme false, mEsdeSettingsMinima true). That is still the ES-DE home: the menu is placed
++// by the ES-DE cursor, and the place does not go in the property the ES-DE home never reads.
++TEST(ReturnPlace, TheEsdeHomeIsEitherFlag) {
++    EXPECT_TRUE(esdeHome(true, false));
++    EXPECT_TRUE(esdeHome(false, true));    // the old rule (mEsdeTheme alone) said "not ES-DE" here
++    EXPECT_FALSE(esdeHome(false, false));
++}
++
++TEST(ReturnPlace, ThePropertyIsOnlyForAHomeWithNoPlaceOfItsOwn) {
++    EXPECT_TRUE(usesProperty(true, false, false, false));    // XMB, Minima
++    EXPECT_FALSE(usesProperty(false, false, false, false));  // this process stays
++    EXPECT_FALSE(usesProperty(true, true, false, false));    // ES-DE
++    EXPECT_FALSE(usesProperty(true, false, true, false));    // ES-DE lent to Minima: the same home
++    EXPECT_FALSE(usesProperty(true, false, false, true));    // DSi
++}
++
++// The place a search hit gets is the hit's own game in every entry state: the lists the search was opened
++// from play no part in it.
++TEST(ReturnPlace, TheHitsOwnGameWhateverTheListItWasOpenedFromHeld) {
++    // The list the search was opened from held game 0 of nes; the hit is game 2 of psx.
++    const Place p = resolve(lists(), "psx", "/sdcard/roms/psx/Mario.cue", sameSpelling);
++    EXPECT_EQ(p.kind, Kind::Exact);
++    EXPECT_EQ(p.sys, 1);
++    EXPECT_EQ(p.game, 2);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
@@ -222146,10 +222225,10 @@ index 00000000000..f023a8b0242
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchHome_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchHome_test.cpp
 new file mode 100644
-index 00000000000..63d5bbdbfdd
+index 00000000000..ffa1d2cb1da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchHome_test.cpp
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,258 @@
 +#include <gtest/gtest.h>
 +
 +#include <string>
@@ -222380,6 +222459,33 @@ index 00000000000..63d5bbdbfdd
 +    EXPECT_EQ(count(build(recents(30), {}, 7), Section::Recent), 7u);
 +    EXPECT_EQ(count(build(recents(30), {}, 0), Section::Recent), 0u);
 +    EXPECT_EQ(count(build(recents(30), {}, 0), Section::SeeMore), 0u);
++}
++
++// Item searchui52: the search view is drawn the same whichever list opened it (ES-DE home).
++TEST(SearchHome, TheSearchViewDrawsTheSameFromThePlatformListAndFromAGameList) {
++    for (bool kb : {false, true}) {
++        EsdeRoute fromPlatforms;   // no menu level open
++        fromPlatforms.searchActive = true; fromPlatforms.modalOpen = true; fromPlatforms.keyboardOpen = kb;
++        EsdeRoute fromGameList = fromPlatforms;   // Game Options level open behind the search
++        fromGameList.nativeMenuLevel = true;
++        EXPECT_TRUE(esdeDrawsXmbChrome(fromPlatforms)) << "keyboard " << kb;
++        EXPECT_EQ(esdeDrawsXmbChrome(fromPlatforms), esdeDrawsXmbChrome(fromGameList)) << "keyboard " << kb;
++    }
++}
++
++TEST(SearchHome, WithoutTheSearchTheOldRuleIsKept) {
++    EsdeRoute r;
++    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // the plain ES-DE home
++    r.nativeMenuLevel = true;
++    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // a menu level
++    r = EsdeRoute(); r.modalOpen = true;
++    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // a modal
++    r.keyboardOpen = true;
++    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // a keyboard alone sits over the home
++    r.wizardOnThisPanel = true;
++    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // the wizard's keyboard shares its panel
++    r = EsdeRoute(); r.modalOpen = true; r.discList = true;
++    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // the disc picker's own ES-DE list
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSuspendPlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSuspendPlan_test.cpp
 new file mode 100644

@@ -757,7 +757,9 @@ class HostTests(util.TestCase):
                      "ReturnPlace.TheGameIsNeverFoundInAnotherSystem", "ReturnPlace.TheSystemGoneMeansNothingToDo",
                      "ReturnPlace.NoSystemIdSearchesEverySystemButNeverGuesses", "ReturnPlace.AnEmptySystemListsNothing",
                      "ReturnPlace.TheExactPathBeatsAnEarlierSameFile", "ReturnPlace.EncodeDecodeRoundTrip",
-                     "ReturnPlace.MalformedInputIsRefused"):
+                     "ReturnPlace.MalformedInputIsRefused", "ReturnPlace.TheEsdeHomeIsEitherFlag",
+                     "ReturnPlace.ThePropertyIsOnlyForAHomeWithNoPlaceOfItsOwn",
+                     "ReturnPlace.TheHitsOwnGameWhateverTheListItWasOpenedFromHeld"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_search_home(self):
@@ -778,7 +780,8 @@ class HostTests(util.TestCase):
                      "CompareNamesIsCaseInsensitiveAndLocaleFree", "FavoritesAreNotLimited",
                      "AGameInBothSectionsShowsInBoth", "ARepeatedFavoriteKeyShowsOnce",
                      "AFavoriteWhoseSystemIsGoneIsLeftOut", "ARecentKeyAndAFavoriteKeyDoNotCountAsRepeats",
-                     "TheRecentLimitCanBeChanged"):
+                     "TheRecentLimitCanBeChanged",
+                     "TheSearchViewDrawsTheSameFromThePlatformListAndFromAGameList", "WithoutTheSearchTheOldRuleIsKept"):
             self.assertIn("[       OK ] SearchHome." + name + "\n", proc.stdout)
 
     def test_display_target(self):
@@ -2037,10 +2040,11 @@ class SearchReturnWiring(util.TestCase):
         apply_ = SdAdoptWiring.body(search, "void NanoMenu::returnPlaceApply(bool persist)")
         self.assertIn("nanoreturnplace::resolve(", apply_)
         self.assertIn("Kind::None) return;", apply_)
-        self.assertIn("if (!persist || mEsdeTheme || mNdsTheme) return;", apply_)   # ES-DE and DSi keep their own
+        self.assertIn("if (!nanoreturnplace::usesProperty(persist, mEsdeTheme, mEsdeSettingsMinima, mNdsTheme)) return;",
+                      apply_)   # ES-DE (also lent to Minima) and DSi keep their own
         self.assertIn('property_set("sys.gammaos.nano.return_game"', apply_)
         place = SdAdoptWiring.body(search, "bool NanoMenu::placeMenuOnGame(int sysIdx, int gameIdx)")
-        self.assertIn("if (mEsdeTheme) {", place)
+        self.assertIn("if (nanoreturnplace::esdeHome(mEsdeTheme, mEsdeSettingsMinima)) {", place)
         self.assertIn("mEsdeInGamelist = true;", place)
         self.assertIn("buildRomSubmenu(sysIdx, lvl);", place)
         self.assertIn("mListWrapSnap = true;", place)
@@ -2065,6 +2069,58 @@ class SearchReturnWiring(util.TestCase):
         self.assertIn('#include "NanoReturnPlace.h"', SdAdoptWiring.added(self.patch, "NanoMenu.h"))
         for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
             self.assertNotIn(banned, header)
+
+
+class SearchEntryWiring(util.TestCase):
+    """Item searchui52: the search view looks the same, and a launched hit is returned to, whichever list opened
+    the search (source pins; the rules are host-tested in test_return_place and test_search_home)."""
+
+    def setUp(self):
+        self.patch = util.slurp(PATCH, text=True)
+
+    def side(self, rel):
+        return section_new_side(self.patch, f"{NANO}/{rel}")
+
+    def test_the_es_de_home_draws_the_search_view_with_or_without_a_menu_level_open(self):
+        render = self.side("NanoMenuRender.cpp")
+        at = render.index("nanosearchhome::EsdeRoute route;")
+        block = render[at:at + 700]
+        for flag in ("route.searchActive = mGSearchActive;", "route.modalOpen = ndsInModal();",
+                     "route.keyboardOpen = mOskActive;", "route.nativeMenuLevel = esdeNativeMenu;",
+                     "const bool esdeOtherModal = nanosearchhome::esdeDrawsXmbChrome(route);"):
+            self.assertIn(flag, block)
+        # The plain modal rule that hid the search under its keyboard is gone from that spot.
+        self.assertNotIn("(!mOskActive || (mPs3WizActive && !oskOnSecondary)))\n                                            || esdeNativeMenu", render)
+
+    def test_a_search_from_game_options_is_the_es_de_home_again_before_the_launch_places_the_menu(self):
+        search = self.side("NanoMenuSearch.cpp")
+        leave = SdAdoptWiring.body(search, "void NanoMenu::gsearchLeaveGameOptions()")
+        self.assertLess(leave.index("mPs3Stack.clear();"), leave.index("esdeApplySettingsTheme();"))
+        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchActivate()")
+        for kind in ("case PS3_RECENT:", "case PS3_ROM:"):
+            part = act[act.index(kind):]
+            self.assertLess(part.index("gsearchLeaveGameOptions();"), part.index("launchXmbGame();"))
+            self.assertLess(part.index("gsearchLeaveGameOptions();"), part.index("overlayLaunchGame();"))
+        # The resident overlay places the menu inside the launch, in the same frame as the activation.
+        self.assertIn("returnPlaceApply(false);", self.side("NanoMenuOverlay.cpp"))
+
+    def test_the_search_view_is_never_lent_to_the_minima_settings_theme(self):
+        # Settings Theme "minima" lends the ES-DE home to Minima while a menu level is open: with the search
+        # open over Game Options that drew the Minima list instead of the platform list's view.
+        esde = self.side("NanoMenuEsdeMenu.cpp")
+        body = SdAdoptWiring.body(esde, "void NanoMenu::esdeApplySettingsTheme()")
+        self.assertIn("!mPs3Stack.empty() && !mGSearchActive", body)
+        search = self.side("NanoMenuSearch.cpp")
+        opened = SdAdoptWiring.body(search, "void NanoMenu::gsearchOpen()")
+        self.assertLess(opened.index("mGSearchActive = true;"), opened.index("esdeApplySettingsTheme();"))
+        closed = SdAdoptWiring.body(search, "void NanoMenu::gsearchClose()")
+        self.assertLess(closed.index("mGSearchActive = false;"), closed.index("esdeApplySettingsTheme();"))
+
+    def test_the_shared_rules_are_pure_headers(self):
+        for rel in ("NanoReturnPlace.h", "NanoSearchHome.h"):
+            header = arrangement.shipped_text(self.patch, f"{NANO}/{rel}")
+            for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
+                self.assertNotIn(banned, header, rel)
 
 
 class SearchHomeWiring(util.TestCase):

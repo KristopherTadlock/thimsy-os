@@ -1346,6 +1346,24 @@ A game launched from the search returns to its own system's game list with that 
 - [ ] 9. Baseline to note: does XMB or Minima return to the list after a plain list launch in the default home (probably not; searchret-5)?
 - [ ] 10. The legacy carousel (`persist.gammaos.nano.xmb_mode`): a search launch returns to the launched game, not the game of the same number in the system under the old cursor.
 - Linux: NanoReturnPlace.h is shared (nanoplat); the wiring is not done from this branch.
+## Text hairlines at 1440p (owner report 2026-12-10, OWNER_DECISIONS_45.md text): fixed in the code, not tried on a device
+
+- [ ] 1. Developer Options (the screen of the report) at 2560x1440: take an adb screencap and look at it 1:1. There must be no thin outlines around glyph cells: check the area just left of the S in "USB Debugging", the area under the e of "Debugging", and the highlighted white pill (where a hairline would be dark). The text should read as sharp as or sharper than before (65 to 128 px text is no longer magnified, text-3).
+- [ ] 2. The same screen at 1080p and at 720x720: still no hairlines, and the text looks the same as before.
+- [ ] 3. The other themes at 1440p (XMB, DSi, Minima, ES-DE) and the keyboard, dialogs and setup wizard: no hairlines, nothing missing or clipped, layout (label widths, centring, the emoji in a name) unmoved.
+- [ ] 4. Dual Screen with a monitor beside the panel: text on both screens sharp, no flicker as the atlas recycles (logcat "NanoMenu: glyph atlas recycled" should stay rare; if it fires every few seconds, the larger text fills the atlas, text-3).
+- [ ] 5. The shadow behind text looks even (whole-pixel offset, text-4); if a size looks too thin or thick, say which.
+
+### Search view from a game list (owner build 51 findings, item searchui52): done, not tried on the Cube
+The search looks the same from the platform list and from a game list, and the game launched from it is the one the menu returns to (OWNER_DECISIONS_45.md searchui52-1..3). Not compiled or run on a Cube.
+- [ ] 1. ES-DE home: from the platform list press Select (search opens), press A on the bar so the keyboard is open: the search view (title, bar, the recents and favorites) shows behind the keyboard, not the platform carousel.
+- [ ] 2. ES-DE home: from a game list press Select (the game's options), choose Search Games, press A on the bar: the same view and keyboard as in 1. Compare the two with and without the keyboard: identical.
+- [ ] 3. Repeat 1 and 2 in XMB, DSi and Minima: the same view from both lists, in each theme's own look.
+- [ ] 3b. ES-DE home with Settings Theme "Minima": from a game list, Search Games: the XMB-styled view like from the platform list (not the Minima list); Back from the search returns to the Minima-styled game options.
+- [ ] 4. ES-DE home, from a game list: Search Games, launch another system's game (and one from the same system), close it (and with Back held 3 s, and Home): the menu shows the launched game's system list with that game selected, not the game that was selected before the search. Do it with Settings Theme "Minima" (Settings > Theme settings) and with the default; with the resident overlay (`persist.gammaos.nano.overlay_home`) and with the DRM home.
+- [ ] 5. If 4 is still wrong with the default Settings Theme: take `adb logcat` and `adb shell getprop sys.gammaos.nano.esde_return` after the launch and after the return, and send them (the host code cannot tell what else moved the cursor).
+- [ ] 6. A game from the search's Recently Played row, opened from a game list: the same return as 4.
+- [ ] 7. The Quick Menu, Back held 3 s, Dual Screen: unchanged (the game on the main screen is not paused by the search on the second screen).
 ### Search home: the five recent games, See more..., and the favorites (owner request 2026-12-10, item searchhome): done, not tried on the Cube
 Search opens full screen with the bar highlighted; an empty bar lists the five recent games (and "See more..." when there are more), then the favorites A to Z; typing replaces both with the results, A to Z within each section (OWNER_DECISIONS_45.md searchhome-1..11). Nothing was run on a Cube; the code was not compiled (no AOSP build, by rule). Check in each theme (ES-DE, XMB, DSi, Minima) unless said:
 - [ ] 1. Open the search (Select, and the Search Games row of a game's options): the view fills the screen, the search bar at the top is highlighted (accent ring), no keyboard yet, the list below. Header order: "Recently Played" first, then "Favorites".
