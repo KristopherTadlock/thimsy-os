@@ -13,6 +13,7 @@
 
 #include "core/DualScreen.h"
 #include "core/Module.h"
+#include "core/Requests.h"
 #include "fake_kms.h"
 #include "gtest/gtest.h"
 #include "modules/DualScreen.h"
@@ -100,6 +101,57 @@ TEST(DualRule, PanelNames) {
     EXPECT_TRUE(isPanelConnectorName("LVDS-1"));
     EXPECT_FALSE(isPanelConnectorName("HDMI-A-1"));
     EXPECT_FALSE(isPanelConnectorName("DP-1"));
+}
+
+// ---- Main Screen's commands (DUAL-2, CU-DUAL-14) -------------------------------------------------
+
+TEST(DualMain, ParsesNanosArguments) {
+    MainCommand c = parseMainCommand("try panel");
+    EXPECT_EQ(c.kind, MainCommand::Kind::Try);
+    EXPECT_TRUE(c.panel);
+    c = parseMainCommand("try monitor game org.ppsspp.ppsspp");
+    EXPECT_EQ(c.kind, MainCommand::Kind::Try);
+    EXPECT_FALSE(c.panel);
+    EXPECT_EQ(c.game, "org.ppsspp.ppsspp");
+    EXPECT_EQ(parseMainCommand("keep").kind, MainCommand::Kind::Keep);
+    EXPECT_EQ(parseMainCommand("revert").kind, MainCommand::Kind::Revert);
+    EXPECT_EQ(parseMainCommand("try").kind, MainCommand::Kind::Bad);
+    EXPECT_EQ(parseMainCommand("try hdmi").kind, MainCommand::Kind::Bad);
+    EXPECT_EQ(parseMainCommand("try panel gam x").kind, MainCommand::Kind::Bad);
+    EXPECT_EQ(parseMainCommand("").kind, MainCommand::Kind::Bad);
+}
+
+TEST(DualMain, AnswersAsSystemServer) {
+    const MainCommand panel = parseMainCommand("try panel");
+    const MainCommand monitor = parseMainCommand("try monitor");
+    MainAnswer a = answerMainCommand(panel, true, false, false, "");
+    EXPECT_EQ(a.answer, "ok");
+    EXPECT_TRUE(a.trialStarts);
+    EXPECT_EQ(a.persist, "");
+    // Already the main screen: nothing to try.
+    EXPECT_FALSE(answerMainCommand(panel, true, false, false, "panel").trialStarts);
+    // Refusals: a trial running, a game holding the main screen, not arranged.
+    EXPECT_EQ(answerMainCommand(panel, true, true, false, "").answer, "error:trial");
+    EXPECT_EQ(answerMainCommand(panel, true, false, true, "").answer, "error:game");
+    EXPECT_EQ(answerMainCommand(monitor, true, false, true, "panel").answer, "error:game");
+    EXPECT_EQ(answerMainCommand(panel, false, false, false, "").answer, "error:dual");
+    // Keep: the trial's end, kept.
+    a = answerMainCommand(parseMainCommand("keep"), true, true, false, "");
+    EXPECT_EQ(a.answer, "ok");
+    EXPECT_TRUE(a.trialEnds);
+    EXPECT_EQ(a.persist, "panel");
+    EXPECT_EQ(answerMainCommand(parseMainCommand("keep"), true, false, false, "").answer, "error:trial");
+    // Revert is never refused.
+    a = answerMainCommand(parseMainCommand("revert"), false, true, true, "");
+    EXPECT_EQ(a.answer, "ok");
+    EXPECT_TRUE(a.trialEnds);
+    // The monitor again: no trial, the kept panel undone.
+    a = answerMainCommand(monitor, true, false, false, "panel");
+    EXPECT_EQ(a.answer, "ok");
+    EXPECT_FALSE(a.trialStarts);
+    EXPECT_EQ(a.persist, "monitor");
+    EXPECT_TRUE(answerMainCommand(monitor, true, true, false, "").trialEnds);
+    EXPECT_EQ(answerMainCommand(parseMainCommand("x"), true, false, false, "").answer, "error:bad request");
 }
 
 // ---- The module ----------------------------------------------------------------------------------
@@ -395,6 +447,87 @@ TEST_F(DualModuleTest, StoppingTheSessionTakesTheLeasesBack) {
     host.reset();
     EXPECT_TRUE(kms.leases.empty());
     EXPECT_FALSE(kms.master);
+}
+
+}  // namespace
+}  // namespace session
+}  // namespace thimsy
+
+namespace thimsy {
+namespace session {
+namespace {
+
+// Main Screen through the module (DUAL-2, CU-DUAL-14): the trial, Keep, its end and a game.
+class DualMainTest : public DualModuleTest {
+ protected:
+    void SetUp() override {
+        DualModuleTest::SetUp();
+        svc.store().set(kKeyDisplayMode, "dual");
+        start();
+    }
+    std::string ask(const std::string& args) {
+        Request r;
+        std::string err;
+        if (!parseRequest("dual-main:" + args, &r, &err, &host->verbs())) return "parse:" + err;
+        return host->request(r);
+    }
+    void advance(Ms ms) {
+        svc.clock += ms;
+        host->tick();
+    }
+};
+
+TEST_F(DualMainTest, TheSecondIdShowsTheRows) {
+    EXPECT_EQ(key(kKeyDisplaySecondId), "1");
+    hdmi(false);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplaySecondId), "-1");
+}
+
+TEST_F(DualMainTest, ATrialNotKeptGivesTheMonitorBack) {
+    EXPECT_EQ(ask("try panel"), "ok");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    EXPECT_EQ(key(kKeyDisplaySecond), "HDMI-A-1");
+    EXPECT_EQ(key(kKeyDisplayMain), "");   // not kept yet
+    EXPECT_EQ(ask("try panel"), "error:trial");
+    advance(kMainTrialSeconds * 1000 - 1);
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    advance(1);
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");
+    EXPECT_TRUE(svc.logged("trial was not kept"));
+    EXPECT_EQ(ask("keep"), "error:trial");
+}
+
+TEST_F(DualMainTest, KeepAndBack) {
+    EXPECT_EQ(ask("try panel"), "ok");
+    EXPECT_EQ(ask("keep"), "ok");
+    EXPECT_EQ(key(kKeyDisplayMain), "panel");
+    advance(kMainTrialSeconds * 1000 + 1000);
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");   // kept: the trial's timer is gone
+    EXPECT_EQ(ask("try monitor"), "ok");
+    EXPECT_EQ(key(kKeyDisplayMain), "monitor");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+}
+
+TEST_F(DualMainTest, RevertAndUnplugEndTheTrial) {
+    EXPECT_EQ(ask("try panel"), "ok");
+    EXPECT_EQ(ask("revert"), "ok");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(ask("try panel"), "ok");
+    hdmi(false);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    hdmi(true);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");   // the trial did not survive the unplug
+    EXPECT_TRUE(svc.logged("no longer arranged"));
+}
+
+TEST_F(DualMainTest, NotWhileAGameHoldsTheMainScreen) {
+    svc.gamePgidValue = 4242;
+    EXPECT_EQ(ask("try panel game org.ppsspp.ppsspp"), "error:game");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
 }
 
 }  // namespace

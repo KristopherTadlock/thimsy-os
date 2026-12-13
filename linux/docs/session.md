@@ -401,7 +401,15 @@ code in libthimsy's `thimsy/kms.h`):
   `DisplayRoute` follows, and `sys.thimsy.display.second` (the second screen's connector), which
   Nano's home lights beside the main screen (DUAL-1b2, CU-DUAL-9) and the overlay lights on its
   lease over a game (DUAL-1b3, CU-DUAL-12). It follows drm hotplugs (settled
-  1 s) and both keys.
+  1 s) and both keys. It also publishes `sys.gammaos.display.second` (`1` while arranged, `-1`
+  otherwise), which shows nano-144's Main Screen row.
+- **Main Screen** (DUAL-2, CU-DUAL-14): the verb `dual-main:<args>`, which Nano's `MonitorModes`
+  seam sends for nano-144's `gammaos-main <args>`. `try panel` (or `try panel game <pkg>`) starts a
+  15 s trial, `main_now` reading `panel` meanwhile; `keep` writes
+  `persist.gammaos.display.main=panel` and ends it; `revert`, the timer or the arrangement going away
+  gives the monitor back; `try monitor` ends any trial and keeps the monitor. Answers `ok`,
+  `error:dual` (not arranged), `error:game` (a launch runs: the game holds the main screen),
+  `error:trial` (a trial runs, or `keep` with none), `error:bad request`.
 - **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
   the card and makes two leases (`kms::planLeases`: each screen a CRTC and a primary plane of its
   own, the other planes to the first screen that can use them). The main screen's goes to the game,

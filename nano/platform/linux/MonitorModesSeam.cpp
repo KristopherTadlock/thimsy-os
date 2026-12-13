@@ -27,6 +27,7 @@
 
 #include "NanoPlatform.h"
 #include "platform/linux/MonitorModes.h"
+#include "platform/linux/SysSeams.h"
 #include "platform/linux/display/Display.h"
 #include "platform/seams/MonitorModes.h"
 
@@ -34,6 +35,10 @@ namespace nanoseam {
 namespace monitormodes {
 
 bool displayCommand(const char* verb, const std::string& args, std::string* out) {
+    // Main Screen is the session's DualScreen module (DUAL-2, CU-DUAL-14), at the home and in the
+    // overlay alike.
+    if (std::string(verb) == "gammaos-main")
+        return nanolinux::monitormodes::mainCommand(args, nanolinux::sysseams::asker(), out);
     return nanolinux::monitormodes::output().command(verb, args, out);
 }
 

@@ -25,7 +25,7 @@ namespace session {
 
 namespace {
 
-enum Timer { kTimerSettle = 1 };
+enum Timer { kTimerSettle = 1, kTimerMainTrial = 2 };
 
 // A hotplug's settle time when device.json gives none (DisplayRoute's, core/DisplayRoute.h).
 constexpr int kMaxSettleMs = 10000;
@@ -42,7 +42,7 @@ class DualScreenModule : public Module {
     const char* name() const override { return "DualScreen"; }
 
     void declare(Declarations& d) override {
-        d.uevents("drm");
+        d.verb("dual-main:").uevents("drm");
         d.watch(kKeyDisplayMode);
         d.watch(kKeyDisplayMain);
     }
@@ -79,6 +79,31 @@ class DualScreenModule : public Module {
 
     void onTimer(Context& ctx, int id) override {
         if (id == kTimerSettle) evaluate(ctx, false);
+        if (id == kTimerMainTrial && trialOpen_) {
+            trialOpen_ = false;
+            ctx.log("dual: Main Screen's trial was not kept: the monitor is the main screen again");
+            evaluate(ctx, false);
+        }
+    }
+
+    // Main Screen (DUAL-2, CU-DUAL-14): nano-144's gammaos-main, answered as system_server does.
+    std::string onRequest(Context& ctx, const Request& r) override {
+        const MainCommand c = parseMainCommand(r.arg);
+        const MainAnswer a = answerMainCommand(c, published_.active, trialOpen_, ctx.gamePgid() > 0,
+                                               ctx.store().get(kKeyDisplayMain));
+        if (!a.persist.empty()) ctx.store().set(kKeyDisplayMain, a.persist);
+        if (a.trialEnds) {
+            trialOpen_ = false;
+            ctx.cancelTimer(kTimerMainTrial);
+        }
+        if (a.trialStarts) {
+            trialOpen_ = true;
+            ctx.setTimerIn(kTimerMainTrial, kMainTrialSeconds * 1000);
+        }
+        ctx.log("dual: Main Screen " + r.arg + ": " + a.answer +
+                (a.trialStarts ? " (the built-in screen on trial)" : a.persist.empty() ? "" : " (kept as " + a.persist + ")"));
+        evaluate(ctx, false);
+        return a.answer;
     }
 
     void launchFds(Context& ctx, const GameInfo& game, LaunchFds& fds) override {
@@ -226,7 +251,7 @@ class DualScreenModule : public Module {
     DualArrangement evaluate(Context& ctx, bool force) {
         DualFacts f;
         f.mode = ctx.store().get(kKeyDisplayMode);
-        f.main = ctx.store().get(kKeyDisplayMain);
+        f.main = trialOpen_ ? std::string(kMainPanel) : ctx.store().get(kKeyDisplayMain);
         f.leasesWork = ctx.store().get(kKeyDisplayLeases) == "1";
         f.nanoTwoScreens = io_.nanoTwoScreens;
         f.listed = listed_;
@@ -237,7 +262,13 @@ class DualScreenModule : public Module {
             ctx.store().set(kKeyDisplayDual, a.cap ? "1" : "0");
             ctx.store().set(kKeyDisplayMainNow, a.mainNow);
             ctx.store().set(kKeyDisplaySecond, a.active ? a.secondOutput : "");
+            ctx.store().set(kKeyDisplaySecondId, a.active ? "1" : "-1");
             published_ = a;
+        }
+        if (!a.active && trialOpen_) {   // unplugged or out of Dual Screen: nothing left to keep
+            trialOpen_ = false;
+            ctx.cancelTimer(kTimerMainTrial);
+            ctx.log("dual: Main Screen's trial ended: the screens are no longer arranged");
         }
         return a;
     }
@@ -249,6 +280,7 @@ class DualScreenModule : public Module {
     int card_ = -1;
     std::vector<Lease> leases_;
     std::string mainNow_;
+    bool trialOpen_ = false;   // Main Screen's trial: the built-in screen is main until kept or its end
 };
 
 }  // namespace

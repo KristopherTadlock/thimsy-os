@@ -2050,8 +2050,9 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     if (!mPanelApp.empty()) out.push_back(quickActionItem("Second Screen App", QA_PANEL_APP_MENU, 83));
     // Move to Other Screen: the main screen's app to the second screen, still running (a task move,
     // NanoMoveApp.h); the second screen's app comes back to the main screen. Over a game it says
-    // "Games stay on the main screen" (plan 4.3).
-    if ((mDualPanel || mMonitorSecond) &&
+    // "Games stay on the main screen" (plan 4.3). Only where an app can run there
+    // (Cap::SecondScreenApps; not yet on Linux, CU-DUAL-15).
+    if ((mDualPanel || mMonitorSecond) && nanoplat::get().has(nanoplat::Cap::SecondScreenApps) &&
         nanomove::otherScreenRowShown(true, quickAppBehind(), nanolaunch::isValidPackageName(mOverlayPausedPkg)))
         out.push_back(quickActionItem("Move to Other Screen", QA_APP_TO_PANEL, 83));
     if (!qsTileHidden("gammashader") && nanoplat::get().has(nanoplat::Cap::GlobalShaders))
@@ -13928,7 +13929,9 @@ void NanoMenu::openXmbOpt() {
         case PS3_APP: {
             add("Start", "start", true); add("Information", "info", false);
             const std::string& p = it.payloadStr;   // package name (set at buildAppSubmenu)
-            if (mDualPanel && !p.empty()) {   // remembered for the app (screenChoiceSet)
+            // Remembered for the app (screenChoiceSet); only where an app can run on the second
+            // screen (Cap::SecondScreenApps, CU-DUAL-15).
+            if (mDualPanel && !p.empty() && nanoplat::get().has(nanoplat::Cap::SecondScreenApps)) {
                 add("Open on Monitor", "open_monitor", false);
                 add("Open on Built-in Screen", "open_panel", false);
             }

@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 
 #include "MonitorModes.h"
+#include "NanoScreenChoice.h"
 
 using nanolinux::monitormodes::DrmMode;
 using nanolinux::monitormodes::Env;
@@ -354,4 +355,35 @@ TEST(MonitorModes, BeforeAnySplash) {
     EXPECT_FALSE(o.busy());
     o.cleanExit();
     EXPECT_TRUE(env.files.empty());
+}
+
+// Main Screen asks the session (DUAL-2, CU-DUAL-14) and answers as system_server prints.
+TEST(MonitorModes, MainScreenAsksTheSession) {
+    using nanolinux::actions::SessionReply;
+    std::vector<std::string> asked;
+    SessionReply reply;
+    reply.state = SessionReply::State::Ok;
+    const nanolinux::actions::SessionAsk ask = [&](const std::string& verb, int timeoutMs) {
+        asked.push_back(verb);
+        EXPECT_EQ(timeoutMs, mm::kMainWaitMs);
+        return reply;
+    };
+    std::string out;
+    EXPECT_TRUE(mm::mainCommand("try panel", ask, &out));
+    EXPECT_EQ(out, "trial panel 15\n");
+    EXPECT_EQ(nanoscreen::mainTrialSeconds(out), 15);
+    EXPECT_TRUE(mm::mainCommand("keep", ask, &out));
+    EXPECT_EQ(out, "ok\n");
+    EXPECT_EQ(asked, std::vector<std::string>({"dual-main:try panel", "dual-main:keep"}));
+    reply.state = SessionReply::State::Error;
+    reply.error = "game";
+    EXPECT_FALSE(mm::mainCommand("try panel game org.ppsspp.ppsspp", ask, &out));
+    EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Close the game to change the main screen");
+    reply.error = "trial";
+    EXPECT_FALSE(mm::mainCommand("try panel", ask, &out));
+    EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Wait a moment, then try again");
+    reply.state = SessionReply::State::Unanswered;
+    EXPECT_FALSE(mm::mainCommand("try panel", ask, &out));
+    EXPECT_STREQ(nanoscreen::mainRefusalMessage(out), "Wait a moment, then try again");
+    EXPECT_FALSE(mm::mainCommand("try panel", nullptr, &out));
 }

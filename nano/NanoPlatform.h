@@ -737,6 +737,12 @@ enum class Cap {
     // apps are Android packages; Linux's are the emulator definitions (Emulators::padActionApps),
     // which padd keys the rules by (sys.thimsy.game.definition; CU-W40-D5-2, CU-W40-D5-6).
     PerAppPadActions,
+    // An app on Dual Screen's second screen, and moved between the screens while it runs: Move to
+    // Other Screen, Open on Monitor and Open on Built-in Screen. The firmware: system_server's task
+    // move (NanoMoveApp.h). Linux: not yet; the second screen there is the home's and the Quick
+    // Menu's, and a running app moves when the session re-targets its lease (DUAL-2b, after the
+    // device check of OQ-LEASES; DECISIONS.md CU-DUAL-15).
+    SecondScreenApps,
     Count                // not a capability: how many there are
 };
 

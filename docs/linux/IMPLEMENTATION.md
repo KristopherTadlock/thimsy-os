@@ -627,6 +627,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `KeepRunning` | marker `keep-running` | KEEPRUN |
 | `AppButtonMappings` | never | LineageParts is an Android app (Nano's Button and Axis Remap instead) |
 | `BatterySaver` | never | Android's own battery saver; Linux's power is Performance Mode's profiles (W40-C9, the owner's settings split; CU-W40-C9-1) |
+| `SecondScreenApps` | never | DUAL-2b: an app on Dual Screen's second screen and its moves (Move to Other Screen, Open on Monitor / Built-in Screen) wait for the session's lease re-target, after OQ-LEASES' device check (CU-DUAL-15) |
 
 **The row gates (step 7).** Routed through the menus' availability functions, so no other menu code changes: `ps3QuickActionAvailable` (Quick Menu > Notifications on `Cap::Notifications`, Quick Menu > Device > Performance Mode on `Cap::CpuProfiles`, Gamepad Settings > Button Mapping > Edit Button Mappings (App) on `Cap::AppButtonMappings`, through `gpAct` and the two Quick Menu builders), `ps3FeatureRowAvailable` (System Settings > Restore Default Settings on `Cap::FactoryReset`, the Game category's Applications on `Cap::Applications`), and the ES-DE menu's APPLICATIONS row on `Cap::Applications` (`NanoMenuEsdeMenu.cpp`'s `esdeAppsRowShown`; the rows after it move up). The Settings tree's Factory Reset was already on `Cap::FactoryReset` (`settingsActionAvailable`). On Android every one of them answers true, so nothing changes there.
 

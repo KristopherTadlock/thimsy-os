@@ -47,6 +47,7 @@
 #include <vector>
 
 #include "NanoMonitorHolder.h"
+#include "platform/linux/actions/Run.h"
 
 namespace nanolinux {
 namespace monitormodes {
@@ -96,6 +97,16 @@ constexpr const char kUhdProp[] = "ro.gammaos.display.uhd";
 // The keyless monitors' modes as kSessionFile keeps them: "UNIQUEID WxH@HZ" lines.
 std::string formatSession(const std::map<std::string, android::monpolicy::Mode>& modes);
 std::map<std::string, android::monpolicy::Mode> parseSession(const std::string& text);
+
+// Main Screen in Dual Screen (DUAL-2, CU-DUAL-14): nano-144's `cmd display gammaos-main ARGS`,
+// which system_server answers, asked of thimsy-session's DualScreen module as "dual-main:ARGS".
+// `out` is what Android's command prints, for NanoMenuMonitorMode.cpp's parsing: "trial panel 15"
+// for a trial of the built-in screen (NanoScreenChoice.h mainTrialSeconds), "ok" otherwise, and
+// "Error: <why>" when refused (mainRefusalMessage: "game", "trial", "busy"). True for an "ok" answer.
+constexpr const char kMainVerb[] = "dual-main:";
+constexpr int kMainTrialSeconds = 15;   // the session's (core/DualScreen.h kMainTrialSeconds)
+constexpr int kMainWaitMs = 3000;
+bool mainCommand(const std::string& args, const nanolinux::actions::SessionAsk& ask, std::string* out);
 
 class Output {
  public:

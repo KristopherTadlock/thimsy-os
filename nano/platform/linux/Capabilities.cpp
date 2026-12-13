@@ -172,6 +172,7 @@ constexpr Rule kRules[] = {
     {Cap::PadActionActivity, never(), kNone, "no Android activities (OQ-ACTIONS: the 'act' action stays hidden)"},
     {Cap::PadActionLaunch, marker("pad-actions"), kNone, "PADD-ACTIONS: padd fires them; the home starts the app, the session's PadShell runs thimsy-pad-shell (CU-W40-D5-9, -10)"},
     {Cap::PerAppPadActions, marker("pad-actions"), kNone, "PADD-ACTIONS: the picker lists the emulator definitions (CU-W40-D5-6)"},
+    {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");

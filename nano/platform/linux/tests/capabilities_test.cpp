@@ -155,6 +155,8 @@ TEST_F(CapabilityRulesTest, RuntimeKeysAreFollowed) {
     EXPECT_TRUE(caps->has(Cap::Mtp));   // the same object: the observer saw the write
     ASSERT_EQ(property_set("sys.thimsy.display.dual", "1"), 0);
     EXPECT_TRUE(caps->has(Cap::DualScreen));
+    // Dual Screen on: still no app on the second screen until DUAL-2b's re-target (CU-DUAL-15).
+    EXPECT_FALSE(caps->has(Cap::SecondScreenApps));
     ASSERT_EQ(property_set("sys.thimsy.display.dual", "0"), 0);
     EXPECT_FALSE(caps->has(Cap::DualScreen));
     // A runtime key already set when the object is made.
