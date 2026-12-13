@@ -103,7 +103,7 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 contentless_first=False, rescue=True):
+                 contentless_first=False, rescue=True, lease=False):
         self.test = test
         self.retroarch = retroarch
         self.contentless_first = contentless_first
@@ -122,6 +122,8 @@ class Stage:
         self.game_log = os.path.join(d, "game-events.log")
         self.overlay_pids = os.path.join(d, "overlay.pids")
         self.rescue_pids = os.path.join(d, "rescue.pids")
+        self.overlay_leases = os.path.join(d, "overlay.leases")
+        self.lease_file = os.path.join(d, "lease")   # the lease's stand-in: any open file
         launch = {"definition": "retroarch" if retroarch else "ppsspp",
                   "kind": "retroarch" if retroarch else "standalone",
                   "rom": "/storage/roms/x/a.bin", "output": "DSI-1"}
@@ -130,7 +132,10 @@ class Stage:
             json.dump(launch, f)
         overlay_script = os.path.join(d, "overlay.sh")
         with open(overlay_script, "w") as f:
-            f.write("#!/bin/sh\necho $$ >> '%s'\nexec sleep 1000\n" % self.overlay_pids)
+            # DUAL-1: what the overlay was given of a display lease: the variable and its fd 9.
+            f.write("#!/bin/sh\necho $$ >> '%s'\n"
+                    "echo \"$THIMSY_DRM_LEASE_FD $(readlink /proc/self/fd/9)\" >> '%s'\n"
+                    "exec sleep 1000\n" % (self.overlay_pids, self.overlay_leases))
         os.chmod(overlay_script, 0o755)
         # thimsy-rescue's stand-in: its pid and the stage.sock it was given, then a sleep.
         rescue_script = os.path.join(d, "rescue.sh")
@@ -147,9 +152,17 @@ class Stage:
                 "--overlay", overlay_script if overlay else "none",
                 "--rescue", rescue_script if rescue else "none", "--sock", self.sock,
                 "--log-dir", self.log_dir, "--no-uevents", "--verbose"]
+        passed = [child.fileno()]
+        lease_fd = -1
+        if lease:
+            lease_fd = os.open(self.lease_file, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+            args += ["--lease-fd", str(lease_fd)]
+            passed.append(lease_fd)
         self.stderr = open(os.path.join(d, "stage.log"), "w")
-        self.proc = subprocess.Popen(args, pass_fds=(child.fileno(),), env=env, stderr=self.stderr)
+        self.proc = subprocess.Popen(args, pass_fds=tuple(passed), env=env, stderr=self.stderr)
         child.close()
+        if lease_fd >= 0:
+            os.close(lease_fd)
         self.chan.settimeout(5)
         self.game = None
 
@@ -345,6 +358,24 @@ class StageE2E(unittest.TestCase):
         pids = wait_for(lambda: len(s.overlay_pid_list()) >= 2 and s.overlay_pid_list(), timeout=3,
                         what="the overlay's restart")
         self.assertNotEqual(pids[1], first)
+
+    def test_the_overlay_inherits_the_second_screens_lease_each_time_it_starts(self):
+        s = self.start(lease=True)
+        s.spawn()
+        first = wait_for(lambda: s.overlay_pid_list(), what="the overlay")[0]
+        lines = wait_for(lambda: read_text(s.overlay_leases).splitlines(), what="the overlay's lease")
+        self.assertEqual(lines[0], "9 " + s.lease_file)
+        os.kill(first, signal.SIGKILL)
+        lines = wait_for(lambda: len(read_text(s.overlay_leases).splitlines()) >= 2
+                         and read_text(s.overlay_leases).splitlines(), timeout=3, what="the restart's lease")
+        self.assertEqual(lines[1], "9 " + s.lease_file)
+
+    def test_without_a_lease_the_overlay_gets_none(self):
+        s = self.start()
+        s.spawn()
+        lines = wait_for(lambda: read_text(s.overlay_leases).splitlines(), what="the overlay")
+        self.assertNotIn(s.lease_file, lines[0])
+        self.assertTrue(lines[0].startswith(" "), lines[0])   # no THIMSY_DRM_LEASE_FD
 
     def test_a_silent_menu_is_reset_by_the_heartbeat_watchdog(self):
         s = self.start()

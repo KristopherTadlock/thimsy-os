@@ -33,6 +33,40 @@ bool validConnectorName(const std::string& s) {
     return true;
 }
 
+}  // namespace
+
+std::vector<DisplayOutputSpec> listedOutputs(Context& ctx, bool logLeftOut) {
+    std::vector<DisplayOutputSpec> listed;
+    for (const json::Value& o : ctx.device()["outputs"]["external"].elements()) {
+        DisplayOutputSpec spec;
+        spec.connector = o["connector"].asString();
+        spec.kind = o["kind"].asString("hdmi");
+        if (!validConnectorName(spec.connector)) {
+            if (logLeftOut) {
+                ctx.log("device.json outputs.external: a connector name \"" + spec.connector + "\" left out");
+            }
+            continue;
+        }
+        listed.push_back(spec);
+    }
+    return listed;
+}
+
+std::map<std::string, bool> connectedConnectors(const Sysfs& sysfs) {
+    std::map<std::string, bool> connected;
+    for (const std::string& entry : sysfs.list("/sys/class/drm")) {
+        const std::string name = drmConnectorOfEntry(entry);
+        if (name.empty()) continue;
+        std::string status;
+        const bool on = sysfs.readLine("/sys/class/drm/" + entry + "/status", &status) && connectorConnected(status);
+        bool& slot = connected[name];   // two cards with one name: connected if either is
+        slot = slot || on;
+    }
+    return connected;
+}
+
+namespace {
+
 class DisplayRouteModule : public Module {
  public:
     const char* name() const override { return "DisplayRoute"; }
@@ -46,16 +80,7 @@ class DisplayRouteModule : public Module {
 
     bool start(Context& ctx) override {
         const json::Value& outs = ctx.device()["outputs"];
-        for (const json::Value& o : outs["external"].elements()) {
-            DisplayOutputSpec spec;
-            spec.connector = o["connector"].asString();
-            spec.kind = o["kind"].asString("hdmi");
-            if (!validConnectorName(spec.connector)) {
-                ctx.log("device.json outputs.external: a connector name \"" + spec.connector + "\" left out");
-                continue;
-            }
-            listed_.push_back(spec);
-        }
+        listed_ = listedOutputs(ctx, /*logLeftOut=*/true);
         if (outs["settle_ms"].isInt()) {
             const int64_t v = outs["settle_ms"].asInt();
             settleMs_ = static_cast<int>(v < 0 ? 0 : v > kMaxSettleMs ? kMaxSettleMs : v);
@@ -111,15 +136,7 @@ class DisplayRouteModule : public Module {
         f.mode = ctx.store().get(kKeyDisplayMode);
         f.listed = listed_;
         f.panelNotice = ctx.store().get(kKeyDisplayPanelNotice) == "1";
-        for (const std::string& entry : ctx.sysfs().list("/sys/class/drm")) {
-            const std::string name = drmConnectorOfEntry(entry);
-            if (name.empty()) continue;
-            std::string status;
-            const bool on = ctx.sysfs().readLine("/sys/class/drm/" + entry + "/status", &status) &&
-                            connectorConnected(status);
-            bool& slot = f.connected[name];   // two cards with one name: connected if either is
-            slot = slot || on;
-        }
+        f.connected = connectedConnectors(ctx.sysfs());
         return f;
     }
 

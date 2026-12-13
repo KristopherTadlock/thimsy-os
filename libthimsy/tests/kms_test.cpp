@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// thimsy/kms.h against testing/fake_kms.h: the card's listing (no probe), the lease plan, and the
+// lease and master calls.
+#include "thimsy/kms.h"
+
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include "../testing/fake_kms.h"
+
+using thimsy::kms::Card;
+using thimsy::kms::LeaseSet;
+using thimsy::kms::PlaneType;
+using thimsy::testing::FakeKms;
+
+namespace {
+
+Card read(FakeKms& k) {
+    Card c;
+    std::string err;
+    EXPECT_TRUE(thimsy::kms::readCard(3, k.fn(), &c, &err)) << err;
+    return c;
+}
+
+std::vector<uint32_t> ids(std::initializer_list<uint32_t> v) { return std::vector<uint32_t>(v); }
+
+}  // namespace
+
+TEST(Kms, ConnectorNames) {
+    EXPECT_EQ(thimsy::kms::connectorName(DRM_MODE_CONNECTOR_HDMIA, 1), "HDMI-A-1");
+    EXPECT_EQ(thimsy::kms::connectorName(DRM_MODE_CONNECTOR_DSI, 2), "DSI-2");
+    EXPECT_EQ(thimsy::kms::connectorName(DRM_MODE_CONNECTOR_DisplayPort, 1), "DP-1");
+    EXPECT_STREQ(thimsy::kms::connectorTypeName(999), "Unknown");
+}
+
+TEST(Kms, ReadsTheCardWithoutProbing) {
+    FakeKms k = FakeKms::handheld();
+    k.conns[1].connected = false;
+    const Card c = read(k);
+    EXPECT_EQ(k.probes, 0);
+    EXPECT_TRUE(k.universal);
+    EXPECT_EQ(c.crtcs, ids({68, 85}));
+    ASSERT_EQ(c.connectors.size(), 2u);
+    EXPECT_EQ(c.connectors[0].name, "DSI-1");
+    EXPECT_TRUE(c.connectors[0].connected);
+    EXPECT_EQ(c.connectors[0].crtcs, ids({68, 85}));
+    EXPECT_EQ(c.connectors[1].name, "HDMI-A-1");
+    EXPECT_FALSE(c.connectors[1].connected);
+    ASSERT_EQ(c.planes.size(), 4u);
+    EXPECT_EQ(c.planes[0].type, PlaneType::Primary);
+    EXPECT_EQ(c.planes[0].crtcs, ids({68}));
+    EXPECT_EQ(c.planes[2].type, PlaneType::Overlay);
+    EXPECT_EQ(c.planes[2].crtcs, ids({68, 85}));
+    EXPECT_EQ(c.planes[3].type, PlaneType::Cursor);
+    ASSERT_NE(c.connector("HDMI-A-1"), nullptr);
+    EXPECT_EQ(c.connector("HDMI-A-1")->id, 172u);
+    EXPECT_EQ(c.connector("DP-1"), nullptr);
+}
+
+TEST(Kms, AFailingCallIsReported) {
+    FakeKms k = FakeKms::handheld();
+    k.encs.pop_back();   // HDMI's encoder is gone: GETENCODER fails
+    Card c;
+    std::string err;
+    EXPECT_FALSE(thimsy::kms::readCard(3, k.fn(), &c, &err));
+    EXPECT_NE(err.find("GETENCODER 171"), std::string::npos) << err;
+}
+
+// Main on HDMI: its first CRTC (68) and that CRTC's own primary; the panel the other. The overlay
+// plane both can use goes to the main screen, the cursor that only 68 takes with it.
+TEST(Kms, PlansTwoLeases) {
+    FakeKms k = FakeKms::handheld();
+    const Card c = read(k);
+    std::vector<LeaseSet> sets;
+    std::string why;
+    ASSERT_TRUE(thimsy::kms::planLeases(c, {"HDMI-A-1", "DSI-1"}, &sets, &why)) << why;
+    ASSERT_EQ(sets.size(), 2u);
+    EXPECT_EQ(sets[0].connector, "HDMI-A-1");
+    EXPECT_EQ(sets[0].crtcId, 68u);
+    EXPECT_EQ(sets[0].planes, ids({50, 64, 80}));
+    EXPECT_EQ(sets[0].objects(), ids({172, 68, 50, 64, 80}));
+    EXPECT_EQ(sets[1].connector, "DSI-1");
+    EXPECT_EQ(sets[1].crtcId, 85u);
+    EXPECT_EQ(sets[1].planes, ids({57}));
+}
+
+// The first connector's first CRTC would leave the second with none it can drive: it takes its
+// second, so both are served.
+TEST(Kms, PlanBacktracksForTheSecond) {
+    FakeKms k = FakeKms::handheld();
+    k.encs[0].possibleCrtcs = 0x1;   // the panel can use 68 only
+    const Card c = read(k);
+    std::vector<LeaseSet> sets;
+    std::string why;
+    ASSERT_TRUE(thimsy::kms::planLeases(c, {"HDMI-A-1", "DSI-1"}, &sets, &why)) << why;
+    EXPECT_EQ(sets[0].crtcId, 85u);
+    EXPECT_EQ(sets[0].planes, ids({57, 64}));
+    EXPECT_EQ(sets[1].crtcId, 68u);
+    EXPECT_EQ(sets[1].planes, ids({50, 80}));
+}
+
+TEST(Kms, PlanFailsWhenTheCardCannotServeBoth) {
+    FakeKms k = FakeKms::handheld();
+    k.encs[0].possibleCrtcs = 0x1;
+    k.encs[1].possibleCrtcs = 0x1;   // one CRTC for both
+    const Card c = read(k);
+    std::vector<LeaseSet> sets;
+    std::string why;
+    EXPECT_FALSE(thimsy::kms::planLeases(c, {"HDMI-A-1", "DSI-1"}, &sets, &why));
+    EXPECT_NE(why.find("no CRTC and primary plane"), std::string::npos) << why;
+    EXPECT_TRUE(thimsy::kms::planLeases(c, {"HDMI-A-1"}, &sets, &why)) << why;
+    EXPECT_FALSE(thimsy::kms::planLeases(c, {"DP-1"}, &sets, &why));
+    EXPECT_EQ(why, "DP-1 is not on the card");
+    EXPECT_FALSE(thimsy::kms::planLeases(c, {"DSI-1", "DSI-1"}, &sets, &why));
+}
+
+// A primary plane that only one CRTC has is not taken from it by a CRTC that could use another.
+TEST(Kms, PlanLeavesAPrimaryForTheCrtcThatNeedsIt) {
+    FakeKms k = FakeKms::handheld();
+    k.planes = {{50, 1, 0x3}, {57, 1, 0x1}};
+    const Card c = read(k);
+    std::vector<LeaseSet> sets;
+    std::string why;
+    ASSERT_TRUE(thimsy::kms::planLeases(c, {"HDMI-A-1", "DSI-1"}, &sets, &why)) << why;
+    EXPECT_EQ(sets[0].crtcId, 68u);
+    EXPECT_EQ(sets[0].planes, ids({57}));
+    EXPECT_EQ(sets[1].crtcId, 85u);
+    EXPECT_EQ(sets[1].planes, ids({50}));
+}
+
+TEST(Kms, LeasesNeedMaster) {
+    FakeKms k = FakeKms::handheld();
+    const Card c = read(k);
+    std::vector<LeaseSet> sets;
+    ASSERT_TRUE(thimsy::kms::planLeases(c, {"HDMI-A-1", "DSI-1"}, &sets, nullptr));
+    std::string err;
+    uint32_t lessee = 0;
+    EXPECT_EQ(thimsy::kms::createLease(3, k.fn(), sets[0].objects(), &lessee, &err), -1);
+    EXPECT_NE(err.find("CREATE_LEASE"), std::string::npos);
+
+    k.masterHeldElsewhere = true;
+    EXPECT_FALSE(thimsy::kms::setMaster(3, k.fn(), &err));
+    k.masterHeldElsewhere = false;
+    ASSERT_TRUE(thimsy::kms::setMaster(3, k.fn(), &err)) << err;
+
+    uint32_t a = 0, b = 0;
+    const int fa = thimsy::kms::createLease(3, k.fn(), sets[0].objects(), &a, &err);
+    ASSERT_GE(fa, 0) << err;
+    const int fb = thimsy::kms::createLease(3, k.fn(), sets[1].objects(), &b, &err);
+    ASSERT_GE(fb, 0) << err;
+    EXPECT_NE(a, b);
+    EXPECT_EQ(k.calls, std::vector<std::string>({"set_master", "set_master", "lease 172,68,50,64,80", "lease 170,85,57"}));
+    // An object already out is refused.
+    EXPECT_EQ(thimsy::kms::createLease(3, k.fn(), sets[1].objects(), nullptr, &err), -1);
+    EXPECT_TRUE(thimsy::kms::revokeLease(3, k.fn(), a, &err)) << err;
+    EXPECT_FALSE(thimsy::kms::revokeLease(3, k.fn(), a, &err));
+    EXPECT_TRUE(thimsy::kms::revokeLease(3, k.fn(), b, &err)) << err;
+    EXPECT_TRUE(k.leases.empty());
+    EXPECT_TRUE(thimsy::kms::dropMaster(3, k.fn(), &err)) << err;
+    EXPECT_FALSE(k.master);
+    close(fa);
+    close(fb);
+}

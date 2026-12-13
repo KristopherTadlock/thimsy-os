@@ -100,6 +100,9 @@ using session::kNanoGid;   // core/Accounts.h
 using session::kNanoUid;
 constexpr int kStageRtprio = 2;   // the overlay's SCHED_FIFO 2 (overlay.md 4.1, decision 12)
 constexpr int kGameRtprio = 0;
+// DUAL-1: the number thimsy-stage gets the overlay's display lease as (--lease-fd); the game gets
+// its own as core/Module.h's kLaunchFdNumber.
+constexpr int kStageLeaseFd = 4;
 
 constexpr int kFreezeRank = 150;   // before the game's SIGSTOP (sleeprank::kStopGame, 200)
 constexpr int kThawRank = 250;     // after the backlight, before the game's SIGCONT (300)
@@ -177,6 +180,8 @@ void overlayEnvironment(const GameInfo& game, bool withStage, const std::functio
 // The game's environment entries: launch.json's env, then the session's (Services::gameEnvironment),
 // whose values win, except LD_PRELOAD, where the session's libraries go ahead of launch.json's.
 std::vector<std::string> mergeGameEnvironment(const Spec& spec, const Env& session);
+// Sets NAME=value in a NAME=VALUE list, in place of any entry of that name.
+void setEntry(std::vector<std::string>* entries, const std::string& name, const std::string& value);
 
 // thimsy-stage --display <d> --def <id> [--output <connector>] --rotation <deg> (overlay.md 4.4),
 // then the paths the stage would otherwise guess (thimsy-stage's main.cpp): --cgroup <the game's

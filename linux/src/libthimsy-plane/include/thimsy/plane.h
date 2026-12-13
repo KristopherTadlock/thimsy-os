@@ -61,6 +61,15 @@ int thimsy_plane_osk_poll(char* text, unsigned long cap);
 /* Withdraws the request (the game stopped its text input): Nano closes its keyboard. */
 void thimsy_plane_osk_close(void);
 
+/* Dual Screen's display lease (DUAL-1; docs/linux/DECISIONS.md CU-DUAL): the session leases the
+ * game's screen and the game inherits the lease, named by THIMSY_DRM_LEASE_FD. For path
+ * "/dev/dri/card0", the card the lease was made on, this returns a new descriptor for the lease
+ * (close-on-exec when flags hold O_CLOEXEC), on which the game is DRM master of its own screen; for
+ * any other path, or with no lease, -1 with errno ENOENT, and the caller opens path itself. A
+ * preloaded hook does this in its open(); Thimsy's SDL and RetroArch, which link the hook and so
+ * reach libc's open first, ask here before they open the card. Any thread; look it up with dlsym. */
+int thimsy_plane_open_card(const char* path, int flags);
+
 /* Reserved for the fused copy (i) and shader pass (docs/linux/global-shaders.md 3.4; not written
  * yet: it needs the runner to take a source already in the picture's orientation, TODO.md
  * "SDL-PATCH"). Thimsy's SDL looks it up with dlsym and, when the hook offers it, calls

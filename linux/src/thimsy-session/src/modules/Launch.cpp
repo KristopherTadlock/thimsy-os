@@ -218,6 +218,17 @@ void overlayEnvironment(const GameInfo& game, bool withStage, const std::functio
     if (field("rotation_mode") == kRotationModeHook && field("hook") != "none") env->set(kTurnCopyVar, "1");
 }
 
+void setEntry(std::vector<std::string>* entries, const std::string& name, const std::string& value) {
+    const std::string prefix = name + "=";
+    for (std::string& e : *entries) {
+        if (e.compare(0, prefix.size(), prefix) == 0) {
+            e = prefix + value;
+            return;
+        }
+    }
+    entries->push_back(prefix + value);
+}
+
 std::vector<std::string> mergeGameEnvironment(const Spec& spec, const Env& session) {
     Env e;
     for (const auto& kv : spec.env) e.set(kv.first, kv.second);
@@ -320,6 +331,10 @@ struct ChildSetup {
     int outFd = -1;
     int errFd = -1;
     int channelFd = -1;          // dup'ed to 3 (the stage's launch channel)
+    // A module's descriptor for this child (Module::launchFds: DUAL-1's display lease) and the
+    // number it gets: kLaunchFdNumber for the game, kStageLeaseFd for the stage. -1 for none.
+    int keepFd = -1;
+    int keepAs = -1;
     std::string cwd;
     std::vector<std::string> jailMask;   // core/NanoJail.h: applied first, as root; both empty for none
     std::vector<std::string> jailDirs;
@@ -351,6 +366,16 @@ std::function<bool(std::string*)> childSetup(ChildSetup cs) {
             ssize_t n = write(2, msg, sizeof msg - 1);
             (void)n;
         }
+        // The kept descriptor first moves above every number given out below, so no dup2 there
+        // closes it (it is close-on-exec there; the dup2 to keepAs clears that).
+        int keep = -1;
+        if (cs.keepFd >= 0 && cs.keepAs >= 0) {
+            keep = fcntl(cs.keepFd, F_DUPFD_CLOEXEC, 64);
+            if (keep < 0) {
+                *err = std::string("launch descriptor: ") + strerror(errno);
+                return false;
+            }
+        }
         const int out = cs.outFd >= 0 ? cs.outFd : cs.errFd;
         if ((cs.inFd >= 0 && dup2(cs.inFd, 0) < 0) || (out >= 0 && dup2(out, 1) < 0) ||
             (cs.errFd >= 0 && dup2(cs.errFd, 2) < 0)) {
@@ -367,6 +392,10 @@ std::function<bool(std::string*)> childSetup(ChildSetup cs) {
                 *err = std::string("launch channel: ") + strerror(errno);
                 return false;
             }
+        }
+        if (keep >= 0 && dup2(keep, cs.keepAs) < 0) {
+            *err = std::string("launch descriptor: ") + strerror(errno);
+            return false;
         }
         if (!cs.cwd.empty() && chdir(cs.cwd.c_str()) != 0) {
             *err = "cd " + cs.cwd + ": " + strerror(errno);
@@ -506,6 +535,9 @@ class LaunchModule : public Module {
         bool warnedSlow = false;
         bool frozenBySession = false;
         bool stageSilentAtFreeze = false;
+        // What the modules gave this launch's children (Module::launchFds); theirs to close.
+        int gameFd = -1;
+        int overlayFd = -1;
     };
 
     bool stageInstalled(Context& ctx) const;
@@ -705,6 +737,12 @@ void LaunchModule::onLaunchReady(Context& ctx) {
     }
     ctx.store().set(kKeyGameDefinition, a_.spec.definition);
     a_.withStage = stageInstalled(ctx);
+    // Nano has let go of the card: a module may take it for this launch's children now (DUAL-1's
+    // display leases, the main screen's for the game, the second's for the overlay).
+    for (const LaunchFd& f : ctx.launchFds(gameInfoOf(a_.spec))) {
+        if (f.to == LaunchFd::To::Game) a_.gameFd = f.fd;
+        if (f.to == LaunchFd::To::Overlay) a_.overlayFd = f.fd;
+    }
     if (!a_.withStage && a_.spec.display == "wayland") {
         failStart(ctx, "a wayland definition needs thimsy-stage");
         return;
@@ -741,6 +779,13 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     s.logFile = ctx.path(kStageLog);
     s.newSession = true;
     ChildSetup cs;
+    if (a_.overlayFd >= 0) {
+        // The overlay's lease: the stage keeps it and gives it to each overlay it starts.
+        s.argv.push_back("--lease-fd");
+        s.argv.push_back(std::to_string(kStageLeaseFd));
+        cs.keepFd = a_.overlayFd;
+        cs.keepAs = kStageLeaseFd;
+    }
     if (a_.hasCgroup) cs.procsPath = tree_.stageDir(a_.n) + "/cgroup.procs";
     cs.rtprio = kStageRtprio;
     cs.rtprioRequired = false;
@@ -773,6 +818,12 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     s.logFile = ctx.path(kGameLog);
     s.newSession = true;   // its own session and process group: the session's quit-game reaches it
     ChildSetup cs;
+    if (a_.gameFd >= 0) {
+        // The game's display lease (DUAL-1): the plane hook's open() gives it for /dev/dri/card*.
+        setEntry(&s.env, kLaunchFdEnv, std::to_string(kLaunchFdNumber));
+        cs.keepFd = a_.gameFd;
+        cs.keepAs = kLaunchFdNumber;
+    }
     if (a_.hasCgroup) cs.procsPath = tree_.gameDir(a_.n) + "/cgroup.procs";
     cs.rtprio = kGameRtprio;
     cs.rtprioRequired = true;

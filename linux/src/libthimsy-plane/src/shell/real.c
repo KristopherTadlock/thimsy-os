@@ -82,6 +82,12 @@ static void resolve(void) {
     LOAD(drmModeGetConnectorCurrent);
     LOAD(drmModeGetCrtc);
     LOAD(drmModeCreatePropertyBlob);
+    LOAD(open);
+    LOAD(open64);
+    LOAD(openat);
+    LOAD(openat64);
+    tp_real.open_2 = (int (*)(const char*, int))next("__open_2");
+    tp_real.open64_2 = (int (*)(const char*, int))next("__open64_2");
 }
 
 void tp_real_resolve(void) { pthread_once(&s_once, resolve); }

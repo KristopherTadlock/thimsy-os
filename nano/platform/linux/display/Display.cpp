@@ -45,6 +45,7 @@
 #include <nanocompat/nanocompat.h>  // addPropertyObserver: the colour's keys (DISPLAY-2)
 #include <thimsy/atomic_file.h>
 #include <thimsy/json.h>
+#include <thimsy/kms.h>  // connectorTypeName, connectorName
 
 #include "NanoCanvasTurn.h"     // canvasturn::homeTurnFor (ORIENT W40-D4b)
 #include "NanoDisplayColour.h"  // DISPLAY-2
@@ -694,37 +695,10 @@ int rotationFromDegrees(const std::string& text) {
     return -1;
 }
 
-const char* connectorTypeName(uint32_t type) {
-    // drm_connector.c's drm_connector_enum_list, by DRM_MODE_CONNECTOR_* value.
-    static const char* const kNames[] = {
-        "Unknown",    // 0
-        "VGA",        // DRM_MODE_CONNECTOR_VGA
-        "DVI-I",      // DVII
-        "DVI-D",      // DVID
-        "DVI-A",      // DVIA
-        "Composite",  // Composite
-        "SVIDEO",     // SVIDEO
-        "LVDS",       // LVDS
-        "Component",  // Component
-        "DIN",        // 9PinDIN
-        "DP",         // DisplayPort
-        "HDMI-A",     // HDMIA
-        "HDMI-B",     // HDMIB
-        "TV",         // TV
-        "eDP",        // eDP
-        "Virtual",    // VIRTUAL
-        "DSI",        // DSI
-        "DPI",        // DPI
-        "Writeback",  // WRITEBACK
-        "SPI",        // SPI
-        "USB",        // USB
-    };
-    return type < sizeof(kNames) / sizeof(kNames[0]) ? kNames[type] : "Unknown";
-}
+// The names are libthimsy's (thimsy/kms.h), which the session's DualScreen module uses too.
+const char* connectorTypeName(uint32_t type) { return thimsy::kms::connectorTypeName(type); }
 
-std::string connectorName(uint32_t type, uint32_t typeId) {
-    return std::string(connectorTypeName(type)) + "-" + std::to_string(typeId);
-}
+std::string connectorName(uint32_t type, uint32_t typeId) { return thimsy::kms::connectorName(type, typeId); }
 
 uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn) {
     if (drmFd < 0 || name.empty() || ioctlFn == nullptr) return 0;

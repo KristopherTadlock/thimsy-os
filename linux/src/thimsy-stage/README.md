@@ -63,6 +63,11 @@ What it does:
   the panel opens no uevent socket.
 - **The hook's miss.** `path none <why>` (the overlay passes on the hook's path) logs the record
   `persist.thimsy.overlay.miss.<key>` would hold (`src/core/MissRecord.h`); STAGE-2 writes it.
+- **Dual Screen's second screen** (DUAL-1; `docs/linux/DECISIONS.md` CU-DUAL-3). With `--lease-fd N`
+  the session hands the stage the second screen's DRM lease; the stage keeps it for the launch (it
+  never draws on it) and gives each overlay it starts, a restart included, a copy as fd 9 with
+  `THIMSY_DRM_LEASE_FD=9`. A descriptor that is not open is logged and the overlay starts without
+  one.
 - **SIGTERM** to the stage runs `close`; a second one `close now`.
 
 ## stage.sock

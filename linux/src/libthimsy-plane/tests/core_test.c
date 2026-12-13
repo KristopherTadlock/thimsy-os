@@ -6,12 +6,15 @@
  * pass-through; a substituted flip keeps flags and user_data; a refused one re-issues the game's
  * call) come with phase O2's fake KMS (overlay.md 12, global-shaders.md 12).
  */
+#define _GNU_SOURCE /* O_CLOEXEC and O_PATH, for the lease test */
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "core/fbtable.h"
+#include "core/lease.h"
 #include "core/shadestate.h"
 #include "core/turn.h"
 
@@ -318,7 +321,27 @@ static void test_turn(void) {
     CHECK(!tp_turn_mode_name("480x640x", name, sizeof(name)) && strcmp(name, "480x640x") == 0, "nor WxH with more after");
 }
 
+/* DUAL-1: which opens get the game's display lease, and the variable that names it. */
+static void test_lease(void) {
+    CHECK(tp_lease_parse_fd("9") == 9 && tp_lease_parse_fd("0") == 0 && tp_lease_parse_fd("123") == 123, "numbers");
+    CHECK(tp_lease_parse_fd(NULL) == -1 && tp_lease_parse_fd("") == -1, "none");
+    CHECK(tp_lease_parse_fd("-1") == -1 && tp_lease_parse_fd("9 ") == -1 && tp_lease_parse_fd("x9") == -1 &&
+              tp_lease_parse_fd("99999999999") == -1,
+          "anything but a number");
+    CHECK(tp_lease_wants("/dev/dri/card0", O_RDWR | O_CLOEXEC) && tp_lease_wants("/dev/dri/card0", O_RDONLY),
+          "the card the lease was made on");
+    CHECK(!tp_lease_wants("/dev/dri/renderD128", O_RDWR), "a render node is the GPU's, not the display's");
+    CHECK(!tp_lease_wants("/dev/dri/card1", O_RDWR) && !tp_lease_wants("/dev/dri/card00", O_RDWR) &&
+              !tp_lease_wants("/dev/dri/card", O_RDWR),
+          "another card");
+    CHECK(!tp_lease_wants("card0", O_RDWR) && !tp_lease_wants(NULL, O_RDWR), "a relative path or none");
+#ifdef O_PATH
+    CHECK(!tp_lease_wants("/dev/dri/card0", O_PATH), "O_PATH opens no device");
+#endif
+}
+
 int main(void) {
+    test_lease();
     test_fbtable();
     test_actions();
     test_reshade_and_free();

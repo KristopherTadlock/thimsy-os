@@ -311,6 +311,35 @@ const char* kRetroarchLaunch = R"({
   "rom": "/storage/G/snes/a.sfc"
 })";
 
+// DUAL-1's DualScreen module, as the Launch module sees it: a descriptor for the game and one for
+// the overlay, asked for once Nano has gone and kept until the launch ends.
+class Lessor : public Module {
+ public:
+    explicit Lessor(int* ended) : ended_(ended) {}
+    const char* name() const override { return "Lessor"; }
+    void launchFds(Context&, const GameInfo&, LaunchFds& fds) override {
+        game_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        overlay_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        fds.push_back({game_, LaunchFd::To::Game});
+        fds.push_back({overlay_, LaunchFd::To::Overlay});
+    }
+    void onLaunchEnded(Context&) override {
+        ++*ended_;
+        closeAll();
+    }
+    ~Lessor() override { closeAll(); }
+
+ private:
+    void closeAll() {
+        if (game_ >= 0) close(game_);
+        if (overlay_ >= 0) close(overlay_);
+        game_ = overlay_ = -1;
+    }
+    int* ended_;
+    int game_ = -1;
+    int overlay_ = -1;
+};
+
 class LaunchTest : public testing::Test {
  protected:
     void SetUp() override {
@@ -331,9 +360,10 @@ class LaunchTest : public testing::Test {
         gStageEnd = -1;
     }
 
-    void startHost() {
+    void startHost(std::unique_ptr<Module> other = nullptr) {
         std::vector<std::unique_ptr<Module>> mods;
         mods.push_back(makeLaunchModule());
+        if (other) mods.push_back(std::move(other));
         host.reset(new ModuleHost(std::move(mods)));
         services.host = host.get();
         host->start(services);
@@ -865,6 +895,40 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_EQ(key("sys.thimsy.stage.pid"), "");
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
     EXPECT_TRUE(services.watched.empty());
+}
+
+// DUAL-1: a module's launch descriptors reach the stage (--lease-fd, for the overlay) and the game
+// (THIMSY_DRM_LEASE_FD), and the module hears the launch's end before the session restarts Nano.
+TEST_F(LaunchTest, ALaunchsDisplayLeasesReachTheStageAndTheGame) {
+    installStage();
+    int ended = 0;
+    startHost(std::unique_ptr<Module>(new Lessor(&ended)));
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    ASSERT_EQ(services.spawned.size(), 1u);
+    const std::vector<std::string>& argv = services.spawned[0].argv;
+    ASSERT_GE(argv.size(), 2u);
+    EXPECT_EQ(argv[argv.size() - 2], "--lease-fd");
+    EXPECT_EQ(argv.back(), std::to_string(launch::kStageLeaseFd));
+    EXPECT_FALSE(hasEntry(services.spawned[0].env, "THIMSY_DRM_LEASE_FD=9"));
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    ASSERT_GE(chan, 0);
+    int pipeFds[2];
+    ASSERT_EQ(pipe(pipeFds), 0);
+    ASSERT_TRUE(stageSend("hello 1"));
+    ASSERT_TRUE(stageSend("spawn stderr", pipeFds[1]));
+    close(pipeFds[1]);
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 2u);
+    EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_DRM_LEASE_FD=9"));
+    const pid_t game = services.spawnedPids[1];
+    services.endChild(game, SIGTERM);
+    EXPECT_EQ(ended, 0);
+    services.endChild(stage, SIGTERM);
+    EXPECT_EQ(ended, 1);
+    EXPECT_EQ(services.ended, 1);
+    close(pipeFds[0]);
 }
 
 // STAGE-2 (W40-D1): a power-off or reboot closes the game through the stage's ladder, on the launch

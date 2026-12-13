@@ -24,7 +24,10 @@
 // and, only where device.json asks for it, the poll.
 #pragma once
 
+#include <map>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "core/DisplayRoute.h"
 #include "core/Module.h"
@@ -33,6 +36,14 @@ namespace thimsy {
 namespace session {
 
 std::unique_ptr<Module> makeDisplayRouteModule();
+
+class Sysfs;
+// device.json's outputs.external, in its order (a malformed connector name left out, and logged
+// when logLeftOut). The DualScreen module reads the same list.
+std::vector<DisplayOutputSpec> listedOutputs(Context& ctx, bool logLeftOut);
+// Every connector of /sys/class/drm by name, true while its status reads connected (two cards with
+// one name: connected if either is).
+std::map<std::string, bool> connectedConnectors(const Sysfs& sysfs);
 
 }  // namespace session
 }  // namespace thimsy

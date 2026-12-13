@@ -18,6 +18,8 @@ struct ChildSpec {
     std::vector<std::string> argv;   // argv[0]: a path, or a name looked up in PATH
     std::vector<std::string> env;    // NAME=VALUE entries added to (or replacing) the stage's own
     std::string logFile;             // stdout and stderr appended here; "" = /dev/null
+    int keepFd = -1;                 // a descriptor of the stage's the child inherits ...
+    int keepAs = -1;                 // ... as this number (DUAL-1's lease for the overlay); -1: none
 };
 
 // fork and exec in a new session (its own process group, so a signal to -pid reaches its helpers).

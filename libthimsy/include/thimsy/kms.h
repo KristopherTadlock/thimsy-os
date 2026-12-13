@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// A DRM card's display objects and DRM leases (DUAL-1; DECISIONS.md CU-DUAL), on the kernel's uapi
+// ioctls (<drm/drm.h>, <drm/drm_mode.h>: no libdrm). Shared by thimsy-session, which leases one
+// output to a game and another to the overlay while the screens are arranged as Dual Screen, and
+// any other Linux side that reads a card's connectors.
+//
+// Every call goes through an IoctlFn, so the tests drive them with a fake card
+// (testing/fake_kms.h) and the real code passes kms::sysIoctl.
+//
+// A lease (the kernel's drm_lease.c) hands a set of objects, at least one connector and one CRTC,
+// and with universal planes at least one plane, to a new file descriptor. Its holder is DRM master
+// of those objects alone: it sees no others, sets modes and flips on them, and needs no master of
+// the card. Only the card's master can make one (the lessor); a lessee can make none. Revoking a
+// lease, or the lessor closing its descriptor, takes the objects back: the lessee's descriptor
+// stays open but every call on them fails.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace thimsy {
+namespace kms {
+
+// How a lease reaches the program that draws on it: inherited as descriptor kLeaseFdNumber, with
+// kLeaseFdEnv set to that number. thimsy-session hands the game its lease so, and thimsy-stage the
+// overlay its own; libthimsy-plane's open() (core/lease.h, which repeats these in C) gives that
+// descriptor in place of /dev/dri/card*, so a game's own KMS code draws on its lease unchanged.
+constexpr int kLeaseFdNumber = 9;
+constexpr const char kLeaseFdEnv[] = "THIMSY_DRM_LEASE_FD";
+// The card the session leases from, and the one path libthimsy-plane's open() answers with the lease.
+constexpr const char kLeaseCardPath[] = "/dev/dri/card0";
+
+// ioctl(2)'s shape. Returns 0 or -1 with errno set, as ioctl does.
+using IoctlFn = std::function<int(int fd, unsigned long request, void* arg)>;
+// The real one: ioctl, retried on EINTR and EAGAIN as libdrm's drmIoctl does.
+int sysIoctl(int fd, unsigned long request, void* arg);
+
+// The kernel's name of a connector type (drm_connector.c's drm_connector_enum_list): "HDMI-A",
+// "DSI", "DP" ...; "Unknown" for a type it does not list.
+const char* connectorTypeName(uint32_t type);
+// A connector's name as sysfs and the session name it: "<type name>-<type id>", e.g. "HDMI-A-1".
+std::string connectorName(uint32_t type, uint32_t typeId);
+
+enum class PlaneType { Overlay, Primary, Cursor };
+
+struct Connector {
+    uint32_t id = 0;
+    std::string name;             // "HDMI-A-1"
+    bool connected = false;       // DRM_MODE_CONNECTED, as the kernel last saw it (no probe)
+    std::vector<uint32_t> crtcs;  // the CRTCs its encoders can drive, by id
+};
+
+struct Plane {
+    uint32_t id = 0;
+    PlaneType type = PlaneType::Overlay;
+    std::vector<uint32_t> crtcs;  // the CRTCs it can be on, by id
+};
+
+// What a card has, in the kernel's order.
+struct Card {
+    std::vector<uint32_t> crtcs;
+    std::vector<Connector> connectors;
+    std::vector<Plane> planes;
+
+    const Connector* connector(const std::string& name) const;
+};
+
+// Reads the card: asks for universal planes (so primary and cursor planes are listed), then the
+// resources, each connector without probing it (no EDID read: one mode asked for, as Nano's
+// findConnector does), its encoders' CRTCs, and each plane with its "type" property. False with
+// *err when a call fails.
+bool readCard(int fd, const IoctlFn& io, Card* out, std::string* err);
+
+// One lease's objects: an output, the CRTC that drives it and the planes it gets.
+struct LeaseSet {
+    std::string connector;
+    uint32_t connectorId = 0;
+    uint32_t crtcId = 0;
+    std::vector<uint32_t> planes;   // its primary plane first
+
+    // Every object id, for createLease: the connector, the CRTC, the planes.
+    std::vector<uint32_t> objects() const;
+};
+
+// Splits the card between the named connectors, one lease each, in their order: each gets a CRTC of
+// its own that it can drive and that has a primary plane of its own, tried in the card's order (the
+// first connector's choice first, so the first one, the main screen, keeps the CRTC it would get
+// alone where the others allow it). Then every other plane goes to the first lease whose CRTC it can
+// be on: a plane both can use goes to the first. False with *why when a connector is not on the
+// card, or the CRTCs or primary planes do not go round.
+bool planLeases(const Card& card, const std::vector<std::string>& connectors, std::vector<LeaseSet>* out,
+                std::string* why);
+
+// DRM_IOCTL_SET_MASTER and DROP_MASTER on fd. False with *err when refused (another file is master,
+// or the caller may not be).
+bool setMaster(int fd, const IoctlFn& io, std::string* err);
+bool dropMaster(int fd, const IoctlFn& io, std::string* err);
+
+// DRM_IOCTL_MODE_CREATE_LEASE: a new descriptor (close-on-exec, read-write) holding objects, and the
+// lessee's id in *lessee. -1 with *err when refused (not master, an object already leased, a set
+// the kernel will not take).
+int createLease(int fd, const IoctlFn& io, const std::vector<uint32_t>& objects, uint32_t* lessee,
+                std::string* err);
+// DRM_IOCTL_MODE_REVOKE_LEASE.
+bool revokeLease(int fd, const IoctlFn& io, uint32_t lessee, std::string* err);
+
+}  // namespace kms
+}  // namespace thimsy

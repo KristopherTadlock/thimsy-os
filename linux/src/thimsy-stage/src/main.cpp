@@ -17,13 +17,14 @@ void usage(FILE* f) {
             "usage: thimsy-stage --display kms --def ID [--output CONNECTOR] [--rotation DEG]\n"
             "                    [--channel-fd N] [--cgroup DIR] [--launch FILE] [--overlay CMD|none]\n"
             "                    [--rescue CMD|none] [--sock PATH] [--sock-fd N] [--overlay-sock PATH]\n"
-            "                    [--sysfs DIR] [--log-dir DIR] [--no-uevents] [--verbose]\n"
+            "                    [--lease-fd N] [--sysfs DIR] [--log-dir DIR] [--no-uevents] [--verbose]\n"
             "  --channel-fd N  the launch channel (default 3)\n"
             "  --cgroup DIR    the game's cgroup (default: the sibling `game` of /proc/self/cgroup's `stage`)\n"
             "  --overlay CMD   the overlay's command line (default \"/usr/bin/thimsy-nano --overlay\")\n"
             "  --rescue CMD    the CPU Quick Menu's command line (default \"/usr/bin/thimsy-rescue\"; only with\n"
             "                  the overlay)\n"
-            "  --sock-fd N     serve stage.sock on a listening socket the session bound\n");
+            "  --sock-fd N     serve stage.sock on a listening socket the session bound\n"
+            "  --lease-fd N    the second screen's display lease, for the overlay (Dual Screen)\n");
 }
 
 bool parseInt(const std::string& s, int* out) {
@@ -81,6 +82,8 @@ int main(int argc, char** argv) {
             ok = value(&o.sockPath);
         } else if (a == "--sock-fd") {
             ok = number(&o.sockFd);
+        } else if (a == "--lease-fd") {
+            ok = number(&o.leaseFd);
         } else if (a == "--overlay-sock") {
             ok = value(&o.overlaySock);
         } else if (a == "--sysfs") {

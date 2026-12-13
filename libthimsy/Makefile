@@ -29,9 +29,9 @@ REL_FLAGS := -O2 -g
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 LIBS := -pthread
 
-LIB_NAMES := atomic_file config json uevent watch
+LIB_NAMES := atomic_file config json uevent watch kms
 TESTS := gtest_standin_test atomic_file_test json_test uevent_test watch_test config_test thimsy_prop_test \
-	shade_store_test
+	shade_store_test kms_test
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/%.o)
 ASAN_OBJS := $(LIB_NAMES:%=$(O)/asan/%.o)

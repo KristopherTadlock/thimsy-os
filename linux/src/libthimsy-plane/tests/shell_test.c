@@ -1835,6 +1835,57 @@ typedef struct {
     void (*run)(void);
 } scenario;
 
+/* DUAL-1: the preloaded hook's open() gives the game a copy of its display lease for the card, and
+ * leaves every other open alone; thimsy_plane_open_card is the same for the hook's linked users. */
+int thimsy_plane_open_card(const char* path, int flags);
+static void scenario_lease_open(void) {
+    char lease_path[700], other[700];
+    struct stat a, b;
+    int lease, fd, fd2;
+    snprintf(lease_path, sizeof(lease_path), "%s/lease", s_dir);
+    snprintf(other, sizeof(other), "%s/other", s_dir);
+    lease = open(lease_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    CHECK(lease >= 0, "a stand-in for the lease");
+    /* No lease: the card is opened as ever (here it is absent, so ENOENT from the real open). */
+    unsetenv("THIMSY_DRM_LEASE_FD");
+    errno = 0;
+    fd = thimsy_plane_open_card("/dev/dri/card0", O_RDWR);
+    CHECK(fd == -1 && errno == ENOENT, "no lease: the caller opens the card itself");
+    {
+        char var[16];
+        snprintf(var, sizeof(var), "%d", lease);
+        setenv("THIMSY_DRM_LEASE_FD", var, 1);
+    }
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(fd >= 0 && fd != lease, "open gives a copy of the lease");
+    CHECK(fstat(fd, &a) == 0 && fstat(lease, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev,
+          "the copy is the lease");
+    CHECK((fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0, "O_CLOEXEC is kept");
+    close(fd);
+    CHECK(fcntl(lease, F_GETFD) != -1, "closing the copy leaves the lease open");
+    fd = openat(AT_FDCWD, "/dev/dri/card0", O_RDWR);
+    CHECK(fd >= 0 && (fcntl(fd, F_GETFD) & FD_CLOEXEC) == 0, "openat, without O_CLOEXEC");
+    close(fd);
+    fd = open64("/dev/dri/card0", O_RDWR);
+    fd2 = thimsy_plane_open_card("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(fd >= 0 && fd2 >= 0, "open64 and the linked users' call");
+    close(fd);
+    close(fd2);
+    /* Every other path is the real open, O_CREAT's mode included. */
+    umask(022);
+    fd = open(other, O_WRONLY | O_CREAT | O_EXCL, 0640);
+    CHECK(fd >= 0 && fstat(fd, &a) == 0 && (a.st_mode & 0777) == 0640 && a.st_ino != b.st_ino,
+          "another file: the real open with its mode");
+    close(fd);
+    errno = 0;
+    CHECK(open("/dev/dri/renderD128-not-here", O_RDWR) == -1 && errno == ENOENT, "the real open's error");
+    /* A lease the game did not inherit: the card is opened as ever. */
+    setenv("THIMSY_DRM_LEASE_FD", "987", 1);
+    errno = 0;
+    CHECK(thimsy_plane_open_card("/dev/dri/card0", O_RDWR) == -1, "a descriptor that is not open");
+    close(lease);
+}
+
 static const scenario kScenarios[] = {
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
@@ -1852,6 +1903,7 @@ static const scenario kScenarios[] = {
     {"turn_landscape", scenario_turn_landscape},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},
     {"rescue_modeset", scenario_rescue_modeset},
+    {"lease_open", scenario_lease_open},
 };
 
 int main(int argc, char** argv) {

@@ -65,7 +65,8 @@ pid_t spawnChild(const ChildSpec& spec, std::string* err) {
     }
     if (pid > 0) return pid;
 
-    // The child.
+    // The child. The descriptor it keeps moves above stdio first, so the dup2s below cannot close it.
+    const int keep = spec.keepFd >= 0 && spec.keepAs >= 0 ? fcntl(spec.keepFd, F_DUPFD_CLOEXEC, 64) : -1;
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
@@ -81,6 +82,7 @@ pid_t spawnChild(const ChildSpec& spec, std::string* err) {
     }
     if (in > 2) ::close(in);
     if (out > 2) ::close(out);
+    if (keep >= 0) dup2(keep, spec.keepAs);   // dup2 clears close-on-exec on the copy
     environ = envp.data();
     execvp(argv[0], argv.data());
     childWrite(2, "thimsy-stage: exec " + spec.argv[0] + ": " + strerror(errno) + "\n");

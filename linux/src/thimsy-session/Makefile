@@ -43,7 +43,7 @@ REL_FLAGS := -O2 -g
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 LIBS := -pthread
 
-LIB_NAMES := atomic_file config json uevent watch
+LIB_NAMES := atomic_file config json uevent watch kms
 # The modules, by name (src/modules/*.cpp without ModuleList.cpp), sorted.
 MODULE_NAMES := $(sort $(basename $(notdir $(filter-out %/ModuleList.cpp,$(wildcard $(SRC)/src/modules/*.cpp)))))
 CORE_NAMES := core/InputCodes core/KeyMachine core/SleepPlan core/VolumePolicy core/Supervisor core/Requests \
