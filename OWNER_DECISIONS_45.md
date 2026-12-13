@@ -1206,7 +1206,7 @@ Review of everything merged since test 50 (`1d88099`) up to `9246fb0` (gridtoast
 - **The pixel grid's nearest-lock tolerance** at 1.5 <= scale < 1.57 no longer drops a lock one texel off (low confidence; screenshot-tested code left unchanged).
 - **Swapped roles, pop-ups over a game** take the controller (a monitor takes no pop-up).
 - **The logo's licence record:** ATTRIBUTION says Thimsy's own and the generated drawable says Apache-2.0, while ASSETS.md still asks the owner to confirm the source drawing.
-- **hakuX F2/F4 hotkeys** are bound before the thimsy2 build that handles them is pinned (thimsy1 ignores them).
+- **hakuX save and load hotkeys** are not offered (hakuxsave52-1); they come back when a hakuX release has a way to reach them.
 - **device_name** is reset to Thimsy only on a fresh setup: an Update keeps "GammaOS" as the MTP name.
 - **Two tests skip on the package builder** (no AOSP tree in its container): the androidx parse of Joey64's file and romseed's Android.bp pin.
 
@@ -1378,7 +1378,7 @@ The request: when the ROMs folder is chosen in the ES-DE menus, or playlists are
 ## hakuxkeys: hakuX's global hotkeys (owner report 2026-12-10: "global hotkeys are not setup correctly for hakux")
 Found by reading hakuX's source at a7cdb5a (nothing ran on a device). hakuX's game activity has no key, intent or broadcast for save, load, menu, exit, screenshot, speed or reset. Back opens its in-game menu (Save state and Load state are in it only while the game runs in push-buffer mode; Exit to library is a force stop with no save). It also ignores a virtual keyboard's keys (not a game controller), which is what Thimsy injects. So the profile had `none` for save and load, and Anbernic + R1 and + L1 did nothing in hakuX.
 
-### hakuxkeys-1: save and load use state slot 1, on F2 and F4, taken by a hakuX patch
+### hakuxkeys-1: save and load use state slot 1, on F2 and F4, taken by a hakuX patch (superseded by hakuxsave52-1: the patch is gone)
 - Chosen: `tools/hakux/patches/0006-keyboard-state-keys.patch` (Thimsy's own, in the thimsy2 build, not built or mirrored yet): `NativeCoreActivity.dispatchKeyEvent` takes F2 (save slot 1) and F4 (load slot 1 if it exists) from a device that is not a game controller, only while `nativeStatesAvailable()` is true and no menu or controls editor is open; the same code the menu's Save state and Load state run. `mods/hotkeys/hakux.json` sends F2 and F4 (as every other emulator's profile), so the chords are the Universal ones. Until the thimsy2 APK is installed (thimsy1 ignores both keys) the two chords do nothing, as before.
 - Slot 1 only: the chord has no slot choice (Thimsy has no slot actions; the menu has all 10).
 - To change: another slot is the `1` in `saveStates.save(1)` and `load(1)` in the patch; a different key is the profile's `key` and the patch's keycodes.
@@ -1392,8 +1392,27 @@ Found by reading hakuX's source at a7cdb5a (nothing ran on a device). hakuX's ga
 - To change: an autosave on quit would be a save slot written by the patch before exit (a driver `key` F2 then `exit`, as ARMSX2 does with F8).
 
 ### hakuxkeys-4: not used
-- The `debug.hakux.state` property (`save:<slot>` / `load:<slot>`, polled every 500 ms in the shipped hakuX, no debug build needed) would work with the thimsy1 APK, but needs a new setprop driver in system_server, an SELinux grant not checked here, and a changed value per press. A blind key sequence through the menu was rejected: with states unavailable the fourth item is Exit to library, so Enter would close the game.
+- The `debug.hakux.state` property (`save:<slot>` / `load:<slot>`, polled every 500 ms; wrongly noted here as in the shipped hakuX: see hakuxsave52-2, it is a debug build only) would not work with the thimsy1 APK, but needs a new setprop driver in system_server, an SELinux grant not checked here, and a changed value per press. A blind key sequence through the menu was rejected: with states unavailable the fourth item is Exit to library, so Enter would close the game.
 - Not proven: that the injected key reaches hakuX's `dispatchKeyEvent` (owner decision 43 saw an injected Back reach it), that `nativeStatesAvailable()` is true in each game state, and that a load (it relaunches hakuX with the state) works under Thimsy's overlay.
+## hakuxsave52: hakuX's save and load state hotkeys, with no hakuX patch (owner report, build 51: "save state and load state hotkeys still not working for hakux"; owner direction 2026-12-13: "we shouldn't have to patch hakuX to get hotkeys to work ... we will switch to hakuX public releases as soon as it supports custom drivers for Mali GPUs")
+Found by reading hakuX's source at a7cdb5a (the Thimsy build's tree; nothing ran on a device). Why they did not work: the profile sent F2 and F4, which only the unbuilt thimsy2 build's patch 0006 took; the thimsy1 APK on the Cube has no key for them (its game screen ignores a virtual keyboard's keys, which are not a game controller's, except Back). A device log would only confirm that `GammaHotkeys` logs `save_state -> com.rfandango.haku_x (hakux, key)` and hakuX does nothing.
+
+What stock hakuX offers a caller outside the app:
+- Manifest: only `LauncherActivity` is exported (launcher and a VIEW filter for files); `RelaunchActivity` and `NativeCoreActivity` are not; no receiver but the internal update one, no service, no provider.
+- No broadcast, no key (`NativeCoreActivity.dispatchKeyEvent` takes Back and, from a game controller, the Mode button for its menu; the router drops everything from a device that is not a game controller), no socket, monitor or debug server in its native core (it is not a QEMU monitor build).
+- `debug.hakux.state` (`save:<slot>`, `load:<slot>`) is polled only `if (BuildConfig.DEBUG)` in `onResume`; the release APK never starts it. The earlier note that it needs no debug build was wrong.
+- Load by intent: Nano runs as the system and could start the non-exported `RelaunchActivity` with `loadstate=<path>`, but the path is `files/native/states/<title ID.version>/slot<N>.hxs` (a game key Nano cannot know), it needs hakuX killed first, and it skips the check the running core makes. Save has no such route at all, so it would be half a feature on an internal layout.
+- Driving the menu with keys: Back, then Down and Enter into Save state or Load state. The list changes with the game (Save and Load appear only in push-buffer mode, which Nano cannot see, and Cheats may be there), and with states missing the same presses reach Controllers or Exit to library, which closes the game and loses its progress. Load's list holds only saved slots. Rejected as unsafe. Taps at fixed positions are as fragile, and need the game's screen on the other display layout.
+
+### hakuxsave52-1: save and load are not offered for hakuX
+- Chosen: patch `0006-keyboard-state-keys.patch` is deleted and out of the series (the build keeps the four upstream fixes and the density patch, which hakuX needs on a monitor, not for input). `mods/hotkeys/hakux.json` has `none` for `save_state` and `load_state`; Nano's table says "Not available" and Anbernic + R1 and + L1 do nothing in hakuX, as they do for the other apps with no way in. HOTKEYS.md says "not available on stock hakuX". Save and load stay in hakuX's own menu (Back).
+- To change: give `save_state` and `load_state` a `driver` in `mods/hotkeys/hakux.json` once a hakuX release has a key or command for them; the `key`, `key_sequence`, `intent` and `retroarch_cmd` drivers need no new engine code for a key, an exported intent or a UDP command.
+
+### hakuxsave52-2: condition for the hakuX public releases, and what would make hotkeys work in them
+- The owner's plan: Thimsy's build stays until a public hakuX supports custom drivers for Mali GPUs (and the owner's sentence about it was cut off: a further condition is not known). Then the mirrored APK and `tools/hakux` are retired, and `added-apps.txt` points at the release.
+- Hotkeys then work only if hakuX itself gains a way in: the best is a keyboard binding or an exported intent for save and load state (a request to rfandango/hakuX), or `debug.hakux.state` polled in release builds. Nothing in Thimsy asks for it yet.
+- To change: until then, the hotkey is the only thing that differs from the other emulators; a Thimsy patch for it is the old hakuxkeys-1 and needs the owner's say.
+
 ## brand: Thimsy's name in every text a user reads (owner request 2026-12-10: "gamma os next is busy ... should say thimsy"; TODO.md, "Brand name")
 Strings audit (Nano, i18n in 21 languages, Settings and framework resources, product models, installer). Almost everything was already Thimsy; what changed, and what was kept on purpose:
 
