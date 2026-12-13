@@ -89,6 +89,10 @@ READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "Nan
 READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
+    # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
+    # dock removed while the device sleeps in Dual Screen is a single screen at the first look after.
+    "dockstate": (("NanoDisplayTarget.h", "NanoDockState.h"), ("NanoDisplayTarget.cpp",),
+                  "test/unit/NanoDockState_test.cpp"),
     # Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed, item romseed49; pure).
     "romseed": (("NanoRomSeed.h",), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
@@ -799,6 +803,29 @@ class HostTests(util.TestCase):
                      "ScreenRoles.PopUpsAndTheHomeStayOnTheMainScreenWhenTheSecondIsAMonitor",
                      "ScreenRoles.TheBuiltInTouchscreenIsTheGamesWhileTheMenuIsOnTheMonitor"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_dock_removed_while_asleep(self):
+        """A dock removed while the device sleeps in Dual Screen (dockwake52, owner build 51 finding):
+        SurfaceFlinger still lists the monitor after the wake with its connector disconnected. It is
+        neither a panel nor a monitor in use, never Nano's target or a second screen, so Nano draws on
+        the built-in screen and the second screen's state is cleaned up (NanoDisplayTarget ghost,
+        NanoDockState)."""
+        proc = self.build_and_run("displaytarget")
+        for name in ("AMonitorThatIsGoneButStillListedIsNeitherAPanelNorAMonitor",
+                     "TheMonitorUnpluggedAsleepInDualScreenLeavesThePanelAsTheScreen",
+                     "TheMonitorUnpluggedAsleepWithThePanelAsTheMainScreen",
+                     "ADisplayThatIsGoneIsNeverTheTargetEvenWhileTheScreensAreOff",
+                     "ThePanelThatIsBlankedWhileTheMonitorIsGoneIsNotChosenAsDisplay0",
+                     "TwoPanelsAMonitorThatIsGoneLeavesThePrimaryPanel",
+                     "TheCpuMenuNeverGoesToAMonitorThatIsGone"):
+            self.assertIn("[       OK ] DisplayTarget." + name + "\n", proc.stdout)
+        proc = self.build_and_run_plain("dockstate")
+        for name in ("DualScreenWithTheMonitorAsTheMainScreen", "DualScreenWithThePanelAsTheMainScreen",
+                     "TheDockRemovedWhileAsleepIsASingleScreenAtTheFirstLookAfterTheWake",
+                     "TheDockRemovedWhileAsleepWithThePanelAsTheMainScreen",
+                     "TheMonitorGoneForGoodIsTheSameAfterSurfaceFlingerHearsOfIt",
+                     "ThePanelBlankedAroundSleepDoesNotEndDualScreen", "ADockPluggedBackInIsDualScreenAgain"):
+            self.assertIn("[       OK ] DockState." + name + "\n", proc.stdout)
 
     def test_scrape_plan(self):
         """Boxart scraper (build 44): no lookup for a cover or fan art already at its ES-DE name with

@@ -2691,6 +2691,10 @@ In Dual Screen mode both screens stay on. With the monitor as main screen
 screen. Main Screen (below) changes that. The controller never has focus on
 the second screen, whichever it is: buttons, sticks and keyboards go to the
 main screen only, and the second screen is for touch.
+Unplugging the dock while the device sleeps is the same as unplugging it awake: Nano works the screens
+out from the displays that are there when it wakes, ignores a monitor that is gone but still listed,
+and is a single screen again, with its menus and the controller on the Cube's screen, until the dock
+is back.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for

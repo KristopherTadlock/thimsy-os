@@ -1567,3 +1567,12 @@ Each emulator's own ROM folder list gets the folders of the systems it plays whe
 - [ ] 5. Settings > Handheld settings (full Android): the entry's icon is the Thimsy logo, readable at its size, and tinted like the other entries (light and dark theme). If it is too detailed to read, say so (brand-6).
 - [ ] 6. Look through the launcher icons of GammaEQ, GammaShares and the other prebuilt apps for a leftover cube (brand-7).
 - [ ] 7. MTP friendly name (brand-8): connect to a Windows PC that cached "GammaOS Next" for this device; the name becomes Thimsy and the manufacturer in the device properties reads Thimsy (was "unknown") (reconnect once; if it still shows the old name, uninstall the device in Device Manager once).
+
+### Dock removed while asleep in Dual Screen (dockwake52, owner finding on build 51): done, host-tested only, not tried on the Cube
+OWNER_DECISIONS_45.md dockwake52-1 to -4. Look at `adb logcat -s GammaOSNano` for `a monitor that is no longer connected is still listed`, `the second screen is gone`, `dual screen off`.
+- [ ] 1. Dual Screen (monitor main), a game running on the monitor, power button to sleep, unplug the dock, wake: within a second or two Nano is a single screen: the Cube's screen shows Nano (the menu is reachable with the Quick Menu hotkey and Back hold 3 s), the controller works there, the second screen's wave is gone. Log: `the second screen is gone` then `dual screen off` (and `a monitor ... still listed` if SurfaceFlinger was late).
+- [ ] 2. The same with Main Screen: Built-in Screen (the monitor the second screen), and with Nano's home in front instead of a game.
+- [ ] 3. Plug the dock back in afterwards: Dual Screen comes back with the same Main Screen choice (`dual screen on`); no stale surface on the Cube's screen.
+- [ ] 4. An app opened on the second screen before the sleep: after the unplug it is closed (`the panel's app ... has gone`), not left running behind.
+- [ ] 5. Unplug while the device is awake (the earlier behaviour) and unplug with the screens just off (lid/power key a moment before): both end in a single screen, the menu reachable.
+- [ ] 6. If the Cube still shows the dock's picture or the game stays on a dead display after the wake: send the log lines above and `dumpsys SurfaceFlinger | grep -i display` (dockwake52-4: system_server may need to re-read the connector too).
