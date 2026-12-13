@@ -46,6 +46,10 @@
  *                   never probes
  *   output_gone     THIMSY_OUTPUT names a connector that is unplugged, or nothing is named: every
  *                   connector shows, untouched
+ *   stack           THIMSY_OUTPUT_BELOW (Dual-Stack Display, CU-DUAL-PANEL-9): the top panel's
+ *                   connector lists one 640x960 mode; its mode set lights both CRTCs, the lower at
+ *                   y=480; each flip goes to both, the lower with no event; the atomic cap is refused
+ *   stack_mismatch  panels of two widths: the top panel's own mode, and the atomic cap passes
  *   colour          the colour file as DISPLAY-2 writes it (matrix, gains, dim): with a CTM and a
  *                   GAMMA_LUT, CTM = matrix and the gains as a ramp of GAMMA_LUT_SIZE, on the CRTC
  *                   after the game's first SetCrtc, once; a change during the game applied again;
@@ -1120,6 +1124,93 @@ static void scenario_output_filter(void) {
     no_violations();
 }
 
+/* Dual-Stack Display (DUAL-PANEL-c2, CU-DUAL-PANEL-9): the session leased both of an RG DS's
+ * panels, DSI-1 (connector 70, on CRTC) on top and DSI-2 (72, on VP1) below. */
+static void dev_two_panels(void) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 640, 480, 60);
+    fk_add_crtc(VP1, 640, 480, 60);
+    p = plane(31, 1, 1, 1);
+    p.crtc_id = CRTC;
+    fk_add_plane(&p);
+    p = plane(41, 1, 1, 1);
+    p.possible_crtcs = 2u;
+    fk_add_plane(&p);
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 640, 480, 60, 1);
+    fk_add_connector(72, DRM_MODE_CONNECTOR_DSI, 2, 1);
+    fk_add_connector_mode(72, 640, 480, 60, 1);
+    fk_check_viewport(1);
+}
+
+static void scenario_stack(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    drmModeModeInfo mode;
+    game g;
+    uint32_t conn;
+    int at;
+    setenv("THIMSY_OUTPUT", "DSI-1", 1);
+    setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
+    dev_two_panels();
+    res = drmModeGetResources(10);
+    CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 70, "the game sees the top panel's connector alone");
+    CHECK(res != NULL && res->count_crtcs == 2, "and both CRTCs");
+    drmModeFreeResources(res);
+    memset(&mode, 0, sizeof(mode));
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 960,
+          "one mode, both panels stacked (%d modes, %ux%u)", c ? c->count_modes : -1, c ? c->modes[0].hdisplay : 0,
+          c ? c->modes[0].vdisplay : 0);
+    CHECK(c != NULL && c->modes[0].vtotal == 1005 && c->modes[0].vrefresh == 60 && strcmp(c->modes[0].name, "640x960") == 0,
+          "its timing keeps the panels' refresh rate (vtotal %u, %u Hz, '%s')", c ? c->modes[0].vtotal : 0,
+          c ? c->modes[0].vrefresh : 0, c ? c->modes[0].name : "");
+    if (c != NULL) mode = c->modes[0];
+    drmModeFreeConnector(c);
+    c = drmModeGetConnector(10, 72);
+    CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED, "the lower panel's connector is hidden");
+    drmModeFreeConnector(c);
+    errno = 0;
+    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == -1 && errno == EOPNOTSUPP && !fk_cap_atomic(),
+          "the atomic cap is refused: the stacked view is legacy");
+
+    fk_log_clear();
+    game_buffers(&g, 640, 960);
+    conn = 70;
+    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
+    at = log_find("setcrtc", 0, "crtc=40 ", "640x480");
+    CHECK(at >= 0 && strstr(fk_log_line(at), " y=") == NULL, "the top panel shows the frame's top half: '%s'", fk_log());
+    CHECK(log_find("setcrtc", 0, "crtc=45 ", "640x480 @60 y=480") >= 0, "the lower panel its bottom half: '%s'", fk_log());
+    fk_log_clear();
+    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip");
+    CHECK(log_find("flip", 0, "crtc=40 ", "flags=0x1") >= 0, "the top flips with the game's event: '%s'", fk_log());
+    CHECK(log_find("flip", 0, "crtc=45 ", "flags=0x0 ud=(nil)") >= 0, "the lower one too, with no event: '%s'", fk_log());
+    fk_log_clear();
+    CHECK(drmModeSetCrtc(10, CRTC, 0, 0, 0, NULL, 0, NULL) == 0, "the game turns its CRTC off");
+    CHECK(log_find("setcrtc", 0, "crtc=45 ", "fb=0") >= 0, "and the lower panel's goes off with it: '%s'", fk_log());
+    no_violations();
+}
+
+/* Stacking needs two panels of one width: a lower panel 480 wide leaves the game the top one. */
+static void scenario_stack_mismatch(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    setenv("THIMSY_OUTPUT", "DSI-1", 1);
+    setenv("THIMSY_OUTPUT_BELOW", "DSI-3", 1);
+    dev_two_panels();
+    fk_add_connector(73, DRM_MODE_CONNECTOR_DSI, 3, 1);
+    fk_add_connector_mode(73, 480, 640, 60, 1);
+    res = drmModeGetResources(10);
+    drmModeFreeResources(res);
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 480, "the top panel's own mode (%ux%u)",
+          c ? c->modes[0].hdisplay : 0, c ? c->modes[0].vdisplay : 0);
+    drmModeFreeConnector(c);
+    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0, "the atomic cap is the game's again");
+    no_violations();
+}
+
 static void scenario_output_gone(void) {
     drmModeResPtr res;
     drmModeConnectorPtr c;
@@ -1894,6 +1985,7 @@ static const scenario kScenarios[] = {
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},
+    {"stack", scenario_stack},                 {"stack_mismatch", scenario_stack_mismatch},
     {"colour_dim", scenario_colour_dim},       {"colour_atomic", scenario_colour_atomic},
     {"refresh_lock", scenario_refresh_lock},
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},

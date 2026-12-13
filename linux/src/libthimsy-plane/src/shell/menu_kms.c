@@ -606,7 +606,7 @@ static int ensure_atomic(void) {
     if (MK->game_atomic) MK->caps_atomic = 1;
     if (MK->caps_atomic < 0 && fd_ok()) {
         /* The kernel refuses it to a process whose name starts with X (drm_ioctl.c): path (c). */
-        MK->caps_atomic = drmSetClientCap(tp_g.drm_fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0;
+        MK->caps_atomic = tp_real_set_client_cap(tp_g.drm_fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0;
         if (!MK->caps_atomic) tp_log("DRM_CLIENT_CAP_ATOMIC refused");
         MK->probed = 0; /* the atomic properties are listed now */
     }
@@ -624,7 +624,7 @@ static void probe(void) {
     read_driver();
     if (MK->game_atomic) MK->caps_atomic = MK->caps_universal = 1;
     if (MK->caps_universal < 0)
-        MK->caps_universal = drmSetClientCap(tp_g.drm_fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) == 0;
+        MK->caps_universal = tp_real_set_client_cap(tp_g.drm_fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) == 0;
     n = read_planes(pl, PROBE_MAX);
     MK->crtc_index = crtc_index_of(tp_g.crtc_id);
     for (i = 0; i < n; i++) info[i] = pl[i].info;

@@ -17,6 +17,7 @@
 #include "core/lease.h"
 #include "core/shadestate.h"
 #include "core/turn.h"
+#include "core/stack.h"
 
 static int s_tests, s_failed;
 
@@ -340,6 +341,36 @@ static void test_lease(void) {
 #endif
 }
 
+/* Dual-Stack Display's stacked view (CU-DUAL-PANEL-9): the RG DS's two 640x480 panels make one
+ * 640x960 mode at the top panel's refresh rate. */
+static void test_stack(void) {
+    tp_stack_timing top = {24000, 640, 656, 720, 800, 0, 480, 490, 492, 500, 0, 60};
+    tp_stack_timing below = top, out;
+    char name[16], buf[8];
+    CHECK(tp_stack_mode(&top, &below, &out), "two panels of one width stack");
+    CHECK(out.hdisplay == 640 && out.htotal == 800, "the top's horizontal timing");
+    CHECK(out.vdisplay == 960 && out.vsync_start == 970 && out.vsync_end == 972 && out.vtotal == 980,
+          "the lower panel's lines added to the active part: %u %u %u %u", out.vdisplay, out.vsync_start,
+          out.vsync_end, out.vtotal);
+    CHECK(out.clock == 47040, "the clock grows with the total (%u)", out.clock);
+    CHECK(out.vrefresh == 60, "the top's refresh rate");
+    CHECK(tp_stack_below_y(0, &top) == 480 && tp_stack_below_y(8, &top) == 488, "the lower part starts under the top's");
+    below.hdisplay = 854;
+    CHECK(!tp_stack_mode(&top, &below, &out) && out.vdisplay == 960, "other widths do not stack");
+    below = top;
+    below.vdisplay = 0;
+    CHECK(!tp_stack_mode(&top, &below, &out), "an empty mode does not stack");
+    below = top;
+    below.vdisplay = 65500;
+    CHECK(!tp_stack_mode(&top, &below, &out), "a total past 16 bits does not stack");
+    tp_stack_mode_name(640, 960, name, sizeof(name));
+    CHECK(strcmp(name, "640x960") == 0, "the name '%s'", name);
+    CHECK(tp_stack_below("DSI-2", buf, sizeof(buf)) && strcmp(buf, "DSI-2") == 0, "the lower panel's name");
+    CHECK(!tp_stack_below("", buf, sizeof(buf)) && buf[0] == '\0', "empty names none");
+    CHECK(!tp_stack_below(NULL, buf, sizeof(buf)), "unset names none");
+    CHECK(!tp_stack_below("HDMI-A-1x", buf, sizeof(buf)), "too long names none");
+}
+
 int main(void) {
     test_lease();
     test_fbtable();
@@ -348,6 +379,7 @@ int main(void) {
     test_report_and_rotation();
     test_panel_rotation_fixture();
     test_turn();
+    test_stack();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

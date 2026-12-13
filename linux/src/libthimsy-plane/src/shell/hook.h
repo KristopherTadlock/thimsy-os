@@ -59,6 +59,7 @@ typedef struct {
     drmModeResPtr (*drmModeGetResources)(int);
     drmModeConnectorPtr (*drmModeGetConnector)(int, uint32_t);
     drmModeConnectorPtr (*drmModeGetConnectorCurrent)(int, uint32_t);
+    int (*drmSetClientCap)(int, uint64_t, uint64_t); /* the stacked view's refusal (CU-DUAL-PANEL-9) */
     /* The turned copy's landscape view (ORIENT D4c, interpose.c): the hook's own calls go here, so
      * they see the real modes. */
     drmModeCrtcPtr (*drmModeGetCrtc)(int, uint32_t);
@@ -82,6 +83,9 @@ void tp_real_resolve(void);
 /* The hook's own drmModeGetCrtc and drmModeCreatePropertyBlob: the real ones, past the turned
  * copy's landscape view (NULL, or -ENOSYS, when libdrm lacks them). */
 drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id);
+/* The real drmSetClientCap, for the hook's own caps (menu_kms.c): the interposer refuses a stacked
+ * game the atomic cap (CU-DUAL-PANEL-9). drmSetClientCap's return; -1 with ENOSYS when missing. */
+int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value);
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id);
 
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */

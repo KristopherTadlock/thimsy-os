@@ -571,7 +571,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | Cap | Linux rule | Turned on by |
 |---|---|---|
 | `OverlayApps` | runtime key `sys.thimsy.overlay.process` | OVERLAY-NANO: `main_linux --overlay` writes `1`, the home `0` (CU-OVERLAY-NANO-9) |
-| `DualStack` | never | DUAL-PANEL-c: a game across both panels, when libthimsy-plane splits its frame over the two CRTCs; until then the per-app Dual-Stack Display row hides (CU-DUAL-PANEL-4) |
+| `DualStack` | device key `panels` (two) and runtime key `sys.thimsy.display.panels_split` | DUAL-PANEL-c: the per-app Dual-Stack Display row; a listed game gets one lease of both panels (CU-DUAL-PANEL-8) and the plane hook stacks them, the frame's top half on one CRTC and the rest on the other (CU-DUAL-PANEL-9). Without the session's split the row hides (CU-DUAL-PANEL-4) |
 | `SystemSettingsApp` | never | Nano's menus are the only settings |
 | `FactoryReset` | marker `factory-reset` | SESSION-SYS: the FactoryReset module and S00base's wipe |
 | `ResetRadios` | define `NANO_FEATURE_RESET_RADIOS` | SEAM-SYS: the Radios seam |

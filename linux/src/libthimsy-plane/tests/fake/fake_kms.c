@@ -106,6 +106,7 @@ static int s_nplanes;
 static crtc_t s_crtcs[MAX_CRTCS];
 static int s_ncrtcs;
 static fb_t s_fbs[MAX_FBS];
+static int s_check_viewport; /* fk_check_viewport */
 static unsigned char s_handles[MAX_HANDLES]; /* 1: open; handle n is index n (0 unused) */
 static int s_cap_atomic, s_cap_universal;
 static conn_t s_conns[MAX_CONNS];
@@ -229,6 +230,7 @@ int fk_log_count(const char* op) {
 
 void fk_reset(const char* driver) {
     pthread_mutex_lock(&s_lock);
+    s_check_viewport = 0;
     snprintf(s_driver, sizeof(s_driver), "%s", driver ? driver : "fake");
     memset(s_planes, 0, sizeof(s_planes));
     memset(s_crtcs, 0, sizeof(s_crtcs));
@@ -331,6 +333,12 @@ void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = crtc_id;
     }
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_check_viewport(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_check_viewport = on;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1411,16 +1419,23 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
     crtc_t* c;
     int ok;
     (void)fd;
-    (void)x;
-    (void)y;
     (void)connectors;
     (void)count;
-    fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0, mode ? mode->vdisplay : 0,
-            mode ? mode->vrefresh : 0);
+    if (y)
+        fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u y=%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
+                mode ? mode->vdisplay : 0, mode ? mode->vrefresh : 0, y);
+    else
+        fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
+                mode ? mode->vdisplay : 0, mode ? mode->vrefresh : 0);
     pthread_mutex_lock(&s_lock);
     c = crtc_by_id(crtc_id);
     p = primary_of(crtc_id);
     ok = c != NULL && p != NULL && (buffer_id == 0 || fb_live(buffer_id));
+    /* The kernel refuses a viewport that runs off the buffer (drm_crtc_check_viewport). */
+    if (ok && s_check_viewport && buffer_id && mode) {
+        const fb_t* f = &s_fbs[buffer_id - FB_BASE];
+        if ((uint64_t)x + mode->hdisplay > f->w || (uint64_t)y + mode->vdisplay > f->h) ok = 0;
+    }
     if (ok) {
         if (mode) {
             c->w = mode->hdisplay;

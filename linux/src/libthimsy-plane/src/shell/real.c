@@ -80,6 +80,7 @@ static void resolve(void) {
     LOAD(drmModeGetResources);
     LOAD(drmModeGetConnector);
     LOAD(drmModeGetConnectorCurrent);
+    LOAD(drmSetClientCap);
     LOAD(drmModeGetCrtc);
     LOAD(drmModeCreatePropertyBlob);
     LOAD(open);
@@ -95,6 +96,15 @@ void tp_real_resolve(void) { pthread_once(&s_once, resolve); }
 drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id) {
     tp_real_resolve();
     return tp_real.drmModeGetCrtc ? tp_real.drmModeGetCrtc(fd, crtc_id) : NULL;
+}
+
+int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value) {
+    tp_real_resolve();
+    if (tp_real.drmSetClientCap == NULL) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return tp_real.drmSetClientCap(fd, capability, value);
 }
 
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id) {
@@ -145,6 +155,7 @@ EGLBoolean eglTerminate(EGLDisplay);
 drmModeResPtr drmModeGetResources(int);
 drmModeConnectorPtr drmModeGetConnector(int, uint32_t);
 drmModeConnectorPtr drmModeGetConnectorCurrent(int, uint32_t);
+int drmSetClientCap(int, uint64_t, uint64_t);
 drmModeCrtcPtr drmModeGetCrtc(int, uint32_t);
 int drmModeCreatePropertyBlob(int, const void*, size_t, uint32_t*);
 
@@ -170,6 +181,7 @@ void* tp_interposer_for(const char* name) {
         {"drmModeGetResources", (void*)drmModeGetResources},
         {"drmModeGetConnector", (void*)drmModeGetConnector},
         {"drmModeGetConnectorCurrent", (void*)drmModeGetConnectorCurrent},
+        {"drmSetClientCap", (void*)drmSetClientCap},
         {"drmModeGetCrtc", (void*)drmModeGetCrtc},
         {"drmModeCreatePropertyBlob", (void*)drmModeCreatePropertyBlob},
     };
