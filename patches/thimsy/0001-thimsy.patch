@@ -6209,10 +6209,10 @@ index 00000000000..9255eb18083
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
 new file mode 100644
-index 00000000000..8b4f6a8be42
+index 00000000000..45b534505a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,155 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6258,6 +6258,10 @@ index 00000000000..8b4f6a8be42
 +inline constexpr const char* kVita3kConfig = "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml";
 +inline constexpr const char* kVita3kDefPref = "/storage/emulated/0/Android/data/org.vita3k.emulator/files/vita";
 +inline constexpr const char* kAzaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
++inline constexpr const char* kYaba2Prefs = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
++// Its version note: without a last_version_code the app takes a first start with settings present for an upgrade from the old
++// release and wipes them, the BIOS choice with them.
++inline constexpr const char* kYaba2Meta = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml";
 +inline constexpr const char* kSeedlessPrefs = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml";
 +inline constexpr const char* kSeedlessUserDir = "/data/data/com.seedlessds.app/files/SeedlessDS/user";
 +inline constexpr const char* kExternalStorageTree = "content://com.android.externalstorage.documents/tree/";
@@ -9162,10 +9166,10 @@ index 00000000000..5d320e97068
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..db9342be46c
+index 00000000000..bf76fdbaf5c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1245 @@
+@@ -0,0 +1,1252 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9212,7 +9216,7 @@ index 00000000000..db9342be46c
 +    // Required
 +    {"ps2", SEC_REQUIRED, true, "PlayStation 2", "ARMSX2", "", "Any other PS2 BIOS that ARMSX2 accepts is installed too."},
 +    {"vita", SEC_REQUIRED, true, "PS Vita", "Vita3K", "", "Free download from Sony, any version 3.60 or later."},
-+    {"saturn", SEC_REQUIRED, true, "Saturn", "Beetle Saturn", "", "Beetle Saturn needs the BIOS of the game's region."},
++    {"saturn", SEC_REQUIRED, true, "Saturn", "Beetle Saturn, YabaSanshiro 2", "", "Beetle Saturn needs the BIOS of the game's region."},
 +    {"3do", SEC_REQUIRED, true, "3DO", "Opera", "", ""},
 +    {"lynx", SEC_REQUIRED, false, "Atari Lynx", "Beetle Lynx", "", ""},
 +    {"coleco", SEC_REQUIRED, false, "ColecoVision", "GearColeco", "", ""},
@@ -9306,11 +9310,14 @@ index 00000000000..db9342be46c
 +    File{"vita", "PSVUPDAT.PUP", "System software", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
 +    File{"vita", "PSP2UPDAT.PUP", "Font package", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
 +
-+    // Saturn: Beetle Saturn reads sega_101.bin (Japan) and mpr-17933.bin (USA, Europe). saturn_bios.bin
-+    // (Japan v1.00) was the YabaSanshiro core's file; it is still copied for Japan, as a spare name.
-+    F("saturn", "mpr-17933.bin", "USA / Europe", 524288, "faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3", "3240872c70984b6cbfda1586cab68dbe", REC_USA | REC_EUR, RA("")),
-+    F("saturn", "sega_101.bin", "Japan", 524288, "df94c5b4d47eb3cc404d88b33a8fda237eaf4720", "85ec9ca47d8f6807718151cbcca8b964", REC_JPN, RA("")),
-+    F("saturn", "saturn_bios.bin", "Japan v1.00", 524288, "2b8cb4f87580683eb4d760e4ed210813d667f0a2", "af5828fdff51384f99b3c4926be27762", 0, RA("", SLOTF_SATURN_SEL)),
++    // Saturn: Beetle Saturn reads sega_101.bin (Japan) and mpr-17933.bin (USA, Europe) in RetroArch's
++    // system folder. YabaSanshiro 2 reads one BIOS file of its own, from its app folder (files/bios,
++    // under any name; its setting names the one it uses), so each file goes there too, and the setting
++    // follows (the worker's step 5). saturn_bios.bin (Japan v1.00) was the YabaSanshiro core's file; it is
++    // still copied for Japan, as a spare name, and YabaSanshiro 2 takes it when it is all there is.
++    F("saturn", "mpr-17933.bin", "USA / Europe", 524288, "faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3", "3240872c70984b6cbfda1586cab68dbe", REC_USA | REC_EUR, RA(""), S(SLOT_YABA2, "", SLOTF_SELECT)),
++    F("saturn", "sega_101.bin", "Japan", 524288, "df94c5b4d47eb3cc404d88b33a8fda237eaf4720", "85ec9ca47d8f6807718151cbcca8b964", REC_JPN, RA(""), S(SLOT_YABA2, "", SLOTF_SELECT)),
++    F("saturn", "saturn_bios.bin", "Japan v1.00", 524288, "2b8cb4f87580683eb4d760e4ed210813d667f0a2", "af5828fdff51384f99b3c4926be27762", 0, RA("", SLOTF_SATURN_SEL), S(SLOT_YABA2, "", SLOTF_SATURN_SEL | SLOTF_SELECT)),
 +
 +    F("lynx", "lynxboot.img", "", 512, "e4ed47fae31693e016b081c6bda48da5b70d7ccb", "fcd403db69f54290b51035d82f835e7b", REC_ALL, RA("")),
 +    F("coleco", "colecovision.rom", "", 8192, "45bedc4cbdeac66c7df59e9e599195c778d86a92", "2c66f5911e5b42b8ebe113403548eee7", REC_ALL, RA("")),
@@ -10038,6 +10045,7 @@ index 00000000000..db9342be46c
 +        case SLOT_SEEDLESSDS: return "com.seedlessds.app";
 +        case SLOT_MAME4DROID: return "com.seleuco.mame4d2024";
 +        case SLOT_HAKUX_C: return "com.rfandango.haku_x";
++        case SLOT_YABA2: return "org.devmiyax.yabasanshioro2";
 +        default: return "";
 +    }
 +}
@@ -10059,6 +10067,7 @@ index 00000000000..db9342be46c
 +        case SLOT_SEEDLESSDS: return "SeedlessDS";
 +        case SLOT_MAME4DROID: return "MAME4droid 2024";
 +        case SLOT_HAKUX_C: return "hakuX";
++        case SLOT_YABA2: return "YabaSanshiro 2";
 +        default: return "";
 +    }
 +}
@@ -10081,6 +10090,7 @@ index 00000000000..db9342be46c
 +        case SLOT_SEEDLESSDS: return "SeedlessDS's app folder, files/SeedlessDS/system";
 +        case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
 +        case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
++        case SLOT_YABA2: return "YabaSanshiro 2's app folder, files/bios (and its BIOS setting)";
 +        default: return "";
 +    }
 +}
@@ -10102,6 +10112,7 @@ index 00000000000..db9342be46c
 +        case SLOT_SEEDLESSDS: return "unchanged";
 +        case SLOT_MAME4DROID: return "unchanged";
 +        case SLOT_HAKUX_C: return "unchanged";   // hakuX's hard disk stays on internal storage (hakuxhdd-1)
++        case SLOT_YABA2: return "unchanged";
 +        default: return "";
 +    }
 +}
@@ -10413,10 +10424,10 @@ index 00000000000..db9342be46c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..7b1b56d19b5
+index 00000000000..34d56978823
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,209 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10486,13 +10497,14 @@ index 00000000000..7b1b56d19b5
 +    SLOT_SEEDLESSDS,      // /data/data/com.seedlessds.app/files/SeedlessDS/system
 +    SLOT_MAME4DROID,      // Android/data/com.seleuco.mame4d2024/files/roms (in Nano's -rompath for it)
 +    SLOT_HAKUX_C,         // /data/data/com.rfandango.haku_x/files/native/hdd/Partition2 (the emulated C: drive)
++    SLOT_YABA2,           // /data/data/org.devmiyax.yabasanshioro2/files/bios (YabaSanshiro 2's own BIOS folder)
 +    SLOT_KIND_COUNT
 +};
 +
 +// Slot flags.
 +enum {
 +    SLOTF_SATURN_SEL = 1,   // the saturn_bios.bin spare name: only for Japan, or when no other Saturn BIOS is there
-+    SLOTF_SELECT = 2,       // the emulator has one selection (ARMSX2 bios pref): recommended region first
++    SLOTF_SELECT = 2,       // the emulator has one selection (ARMSX2's and YabaSanshiro 2's BIOS setting): recommended region first
 +    SLOTF_IF_ABSENT = 4,    // name-matched: install only when the target does not exist
 +    SLOTF_PREF_64DD = 8,    // M64Plus FZ: set japanIdlPath64dd when empty
 +    SLOTF_PAL = 16,         // MATCH_GCIPL: only for an IPL whose header says PAL
@@ -12881,10 +12893,10 @@ index 00000000000..09d8083bbe6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..38e85e8ceea
+index 00000000000..b43351ddc90
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1394 @@
+@@ -0,0 +1,1440 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12952,6 +12964,10 @@ index 00000000000..38e85e8ceea
 +// The core reads the BIOS and firmware from <its data folder>/system, the data folder being
 +// files/SeedlessDS (EmuAssets.DATA_DIR, PathCache.systemDir).
 +const char kSeedlessSys[] = "/data/data/com.seedlessds.app/files/SeedlessDS/system";
++// YabaSanshiro 2 reads its BIOS from files/bios in its app folder (BiosManager.getBiosDir), the one its
++// setting names (pref_bios_selected) once pref_bios_type is "file"; with the type unset it runs its
++// built-in BIOS, which cannot start most games.
++const char kYaba2Files[] = "/data/data/org.devmiyax.yabasanshioro2/files/bios";
 +const char kMame4droidRoms[] = "/data/media/0/Android/data/com.seleuco.mame4d2024/files/roms";
 +const char kVita3kPkg[] = "org.vita3k.emulator";
 +const char kVita3kAppPrefs[] = "/data/data/org.vita3k.emulator/shared_prefs/vita3k_app.xml";
@@ -13630,6 +13646,7 @@ index 00000000000..38e85e8ceea
 +            case SLOT_HAKUX: b = P(kHakuxConsole); break;
 +            case SLOT_HAKUX_C: b = P(kHakuxC); break;
 +            case SLOT_SEEDLESSDS: b = P(kSeedlessSys); break;
++            case SLOT_YABA2: b = P(kYaba2Files); break;
 +            case SLOT_MAME4DROID: b = P(kMame4droidRoms); break;
 +            default: break;
 +        }
@@ -13945,6 +13962,47 @@ index 00000000000..38e85e8ceea
 +                    lines.push_back(tfmt("ARMSX2 uses %s", baseName(app).c_str()));
 +                } else {
 +                    ALOGW("bios: ARMSX2's BIOS setting could not be written");
++                }
++            }
++        }
++    }
++    {   // YabaSanshiro 2's one BIOS: kept when set to a file that is there; unset (the app was never told), or gone,
++        // it takes the recommended region's file. Its type "builtin" chosen in the app stays as chosen.
++        int best = -1, bestScore = -1;
++        for (size_t i = 0; i < ops.size(); i++) {
++            const BiosOp& op = ops[i];
++            if (op.kind != SLOT_YABA2 || !(op.flags & SLOTF_SELECT) || (op.state != 1 && op.state != 2)) continue;
++            const BiosMatch& m = matches[op.match];
++            const File& c = cat[m.file];
++            int r = m.region;
++            if (r < 0) r = !strncmp(c.desc, "USA", 3) ? REGION_USA : !strncmp(c.desc, "Europe", 6) ? REGION_EUR
++                         : !strncmp(c.desc, "Japan", 5) ? REGION_JPN : -1;
++            const int score = (c.rec & regionBit(region)) ? 3 : r == (int)region ? 2 : 1;
++            if (score > bestScore) { bestScore = score; best = (int)i; }
++        }
++        if (best >= 0) {
++            std::string prefs;
++            appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
++            const std::string type = sdPrefsGet(prefs, "pref_bios_type"), cur = sdPrefsGet(prefs, "pref_bios_selected");
++            const std::string name = baseName(ops[best].dst);
++            const bool gone = type == "file"
++                && (cur.empty() || cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
++            if (type.empty() || gone) {
++                forceStop("org.devmiyax.yabasanshioro2");
++                appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
++                if (sdPrefsSet(&prefs, "pref_bios_type", "file") && sdPrefsSet(&prefs, "pref_bios_selected", name)
++                    && sdPrefsSet(&prefs, "pref_bios_filename", name)
++                    && appFileWrite(P(appdef::kYaba2Prefs), prefs, env.run, R)) {
++                    // An app never started has no version note, and with settings present its first start would
++                    // reset them all as an upgrade from its old release. A note at the shipped version stops that.
++                    std::string meta;
++                    appPrefsRead(P(appdef::kYaba2Meta), &meta, R);
++                    if (sdPrefsGetInt(meta, "last_version_code", 0) == 0
++                        && !(sdPrefsSetInt(&meta, "last_version_code", 372) && appFileWrite(P(appdef::kYaba2Meta), meta, env.run, R)))
++                        ALOGW("bios: YabaSanshiro 2's version note could not be written");
++                    ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
++                } else {
++                    ALOGW("bios: YabaSanshiro 2's BIOS setting could not be written");
 +                }
 +            }
 +        }
@@ -125382,6 +125440,19 @@ index 00000000000..01225259cbf
 +  ]
 +}
 \ No newline at end of file
+diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/SegaSaturn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/SegaSaturn.json
+index 496609841c7..caa9fce3ccc 100644
+--- a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/SegaSaturn.json
++++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/SegaSaturn.json
+@@ -39,7 +39,7 @@
+       "uniqueId": "saturn.org.devmiyax.yabasanshioro2",
+       "description": "Supported extensions: bin, ccd, chd, cue, iso, m3u, mds, toc, zip.",
+       "acceptedFilenameRegex": "^(.*)\\.(?:bin|ccd|chd|cue|iso|m3u|mds|toc|zip)$",
+-      "amStartArguments": "-n org.devmiyax.yabasanshioro2/org.uoyabause.android.Yabause\n -a android.intent.action.VIEW\n -e org.uoyabause.android.FileNameUri {file.path}\n --activity-clear-task\n --activity-clear-top\n --activity-no-history",
++      "amStartArguments": "-n org.devmiyax.yabasanshioro2/org.uoyabause.android.Yabause\n -a android.intent.action.VIEW\n -e org.uoyabause.android.FileNameEx {file.path}\n --activity-clear-task\n --activity-clear-top\n --activity-no-history",
+       "killPackageProcesses": false,
+       "killPackageProcessesWarning": true,
+       "extra": ""
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/SegaTitanVideo.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/SegaTitanVideo.json
 new file mode 100644
 index 00000000000..1c1f9f4be96
@@ -193806,10 +193877,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..1efbe19cbad
+index 00000000000..21b95e1ce38
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,862 @@
+@@ -0,0 +1,962 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -194397,6 +194468,36 @@ index 00000000000..1efbe19cbad
 +  std::string dolphinFiles, gc, cdrive;
 +};
 +
++// YabaSanshiro 2 (owner, build 51: "doesn't preinstall bios"): the Saturn BIOS goes to its own app folder,
++// files/bios, and its setting (pref_bios_type "file", pref_bios_selected) follows, since it runs a built-in
++// BIOS that cannot start most games until it is told otherwise.
++class SaturnE2e : public BiosE2e {
++protected:
++  void SetUp() override {
++    BiosE2e::SetUp();
++    put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
++        "org.devmiyax.yabasanshioro2 10110 0 /data/user/0/org.devmiyax.yabasanshioro2 default 3003\n");
++    app = root + "/data/data/org.devmiyax.yabasanshioro2";
++    mkdirs(app);
++    bios = app + "/files/bios";
++    prefsPath = app + "/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
++    metaPath = app + "/shared_prefs/app_metadata.xml";
++  }
++  // A stand-in for a real Saturn BIOS image: the catalogue knows it by name and a synthetic SHA-1.
++  std::string fake(const char* name, unsigned seed) {
++    const std::string data = pattern(524288, seed);
++    for (auto& f : catalog)
++      if (!strcmp(f.name, name) && !strcmp(f.row, "saturn")) {
++        sha.push_back(sha1Hex(data.data(), data.size()));   // reserved room: catalog keeps pointing into sha
++        f.sha1 = sha.back().c_str();
++      }
++    put(folder + "/" + name, data);
++    return data;
++  }
++  std::string prefs() { return get(prefsPath); }
++  std::string app, bios, prefsPath, metaPath;
++};
++
 +}  // namespace
 +
 +// The owner's IPL.bin (test 43) is no Redump-verified dump: recognised by its header, installed to
@@ -194671,6 +194772,76 @@ index 00000000000..1efbe19cbad
 +  put(cdrive + "/xboxdash.xbe", "there");   // hakuX has one: nothing to say
 +  p = install();
 +  EXPECT_FALSE(hasLine(p, "no dashboard found")) << allLines(p);
++}
++
++TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {
++  const std::string usa = fake("mpr-17933.bin", 41), jpn = fake("sega_101.bin", 42);
++  const InstallProgress p = install();
++  const std::string report = allLines(p);
++  EXPECT_EQ(usa, get(bios + "/mpr-17933.bin")) << report;
++  EXPECT_EQ(jpn, get(bios + "/sega_101.bin")) << report;
++  EXPECT_EQ(usa, get(raSystem + "/mpr-17933.bin")) << report;   // Beetle Saturn's as before
++  EXPECT_FALSE(hasLine(p, "YabaSanshiro 2 not installed")) << report;
++  const std::string x = prefs();
++  EXPECT_NE(std::string::npos, x.find("<string name=\"pref_bios_type\">file</string>")) << x;
++  EXPECT_NE(std::string::npos, x.find("<string name=\"pref_bios_selected\">mpr-17933.bin</string>")) << x;   // Europe
++  EXPECT_NE(std::string::npos, x.find("<string name=\"pref_bios_filename\">mpr-17933.bin</string>")) << x;
++  EXPECT_EQ(1u, rec.forceStopped().count("org.devmiyax.yabasanshioro2"));
++  // The app's first start must not take the settings for an old release's and reset them.
++  EXPECT_NE(std::string::npos, get(metaPath).find("<int name=\"last_version_code\" value=\"372\" />")) << get(metaPath);
++}
++
++TEST_F(SaturnE2e, AVersionNoteTheAppMadeIsKept) {
++  fake("mpr-17933.bin", 48);
++  put(metaPath, "<map>\n    <int name=\"last_version_code\" value=\"380\" />\n</map>\n");
++  install();
++  EXPECT_NE(std::string::npos, get(metaPath).find("value=\"380\"")) << get(metaPath);
++  EXPECT_EQ(std::string::npos, get(metaPath).find("372")) << get(metaPath);
++}
++
++TEST_F(SaturnE2e, ADeviceInJapanTakesTheJapaneseFile) {
++  env.region = REGION_JPN;
++  fake("mpr-17933.bin", 43);
++  fake("sega_101.bin", 44);
++  install();
++  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">sega_101.bin</string>")) << prefs();
++}
++
++TEST_F(SaturnE2e, AChoiceMadeInTheAppIsKeptAndAGoneFileIsReplaced) {
++  fake("mpr-17933.bin", 45);
++  put(prefsPath, "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
++                 "    <string name=\"pref_bios_type\">builtin</string>\n</map>\n");
++  install();
++  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_type\">builtin</string>")) << prefs();
++  EXPECT_EQ(std::string::npos, prefs().find("pref_bios_selected")) << prefs();
++  EXPECT_TRUE(exists(bios + "/mpr-17933.bin"));   // the file is there for when it is wanted
++  EXPECT_EQ(0u, rec.forceStopped().count("org.devmiyax.yabasanshioro2"));
++  // A file chosen that is still there: left alone. One that is gone: the region's file instead.
++  put(bios + "/mine.bin", "mine");
++  put(prefsPath, "<map>\n    <string name=\"pref_bios_type\">file</string>\n"
++                 "    <string name=\"pref_bios_selected\">mine.bin</string>\n</map>\n");
++  install();
++  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">mine.bin</string>")) << prefs();
++  unlink((bios + "/mine.bin").c_str());
++  install();
++  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">mpr-17933.bin</string>")) << prefs();
++}
++
++TEST_F(SaturnE2e, TheSpareNameIsTakenWhenItIsAllThereIs) {
++  const std::string spare = fake("saturn_bios.bin", 46);
++  install();
++  EXPECT_EQ(spare, get(bios + "/saturn_bios.bin"));
++  EXPECT_NE(std::string::npos, prefs().find("<string name=\"pref_bios_selected\">saturn_bios.bin</string>")) << prefs();
++}
++
++TEST_F(SaturnE2e, WithoutTheAppNothingIsMadeForIt) {
++  put(root + "/data/system/packages.list",
++      "com.retroarch.aarch64 10101 0 /data/user/0/com.retroarch.aarch64 default:targetSdkVersion=34 3003\n");
++  fake("mpr-17933.bin", 47);
++  const InstallProgress p = install();
++  EXPECT_FALSE(exists(bios)) << allLines(p);
++  EXPECT_FALSE(exists(prefsPath));
++  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 not installed")) << allLines(p);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
@@ -204766,10 +204937,10 @@ index 00000000000..bcf0a74f34f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
 new file mode 100644
-index 00000000000..63b3cacb40a
+index 00000000000..043a6a22db5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
-@@ -0,0 +1,648 @@
+@@ -0,0 +1,674 @@
 +#include <gtest/gtest.h>
 +
 +#include <fcntl.h>
@@ -205417,6 +205588,32 @@ index 00000000000..63b3cacb40a
 +  EXPECT_EQ(std::string(big.begin(), big.end()), out);
 +  EXPECT_FALSE(zipMemberRead(d / "t.zip", dir[2], &out));   // its contents are not what the directory says
 +  EXPECT_EQ("", out);
++}
++
++// YabaSanshiro 2 reads one Saturn BIOS from files/bios in its app folder: every Saturn file goes there as
++// well as to RetroArch, and the three are told apart for its single setting (SLOTF_SELECT).
++TEST(BiosCatalog, SaturnFilesAlsoGoToYabaSanshiro2) {
++  EXPECT_STREQ(slotPackage(SLOT_YABA2), "org.devmiyax.yabasanshioro2");
++  EXPECT_STREQ(slotAppName(SLOT_YABA2), "YabaSanshiro 2");
++  int n = 0;
++  for (const auto& f : files()) {
++    if (strcmp(f.row, "saturn")) continue;
++    SCOPED_TRACE(f.name);
++    n++;
++    bool ra = false, yaba = false;
++    for (const auto& s : f.slots) {
++      ra |= s.kind == SLOT_RA;
++      if (s.kind != SLOT_YABA2) continue;
++      yaba = true;
++      EXPECT_STREQ(s.path, "");   // under its own name
++      EXPECT_TRUE(s.flags & SLOTF_SELECT);
++    }
++    EXPECT_TRUE(ra);
++    EXPECT_TRUE(yaba);
++  }
++  EXPECT_EQ(n, 3);
++  for (const auto& r : rows())
++    if (!strcmp(r.id, "saturn")) EXPECT_NE(nullptr, strstr(r.emulators, "YabaSanshiro 2"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
 new file mode 100644
@@ -237012,10 +237209,10 @@ index 00000000000..fa2bdfcb1be
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java
 new file mode 100644
-index 00000000000..00ed5e9be7f
+index 00000000000..e542bd09412
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,173 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -237071,7 +237268,8 @@ index 00000000000..00ed5e9be7f
 +            "me.magnum.melondualds",
 +            "com.rfandango.haku_x",
 +            "org.vita3k.emulator",
-+            "org.scummvm.scummvm");
++            "org.scummvm.scummvm",
++            "org.devmiyax.yabasanshioro2");
 +
 +    /** Why a package gets the groups or not. */
 +    public enum Reason {
@@ -237294,7 +237492,7 @@ index b91d1046e25..0995ae359af 100644
                      Slog.w(TAG, "unknown cmd verb: " + verb);
              }
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
-index 1b40fe50ca4..e0959666939 100644
+index 1b40fe50ca4..95be6acb68a 100644
 --- a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 @@ -15,7 +15,7 @@
@@ -237334,7 +237532,7 @@ index 1b40fe50ca4..e0959666939 100644
  import java.util.Set;
  
  public final class NanoPermGrantBridge {
-@@ -60,8 +73,27 @@ public final class NanoPermGrantBridge {
+@@ -60,8 +73,28 @@ public final class NanoPermGrantBridge {
      private static final String AUTOGRANT_PROP = "persist.gammaos.perm.autogrant";
      // Chunked allowlist (base + _0.._4) of packages that may receive all-files access.
      private static final String MES_ALLOWLIST_PROP = "persist.gammaos.perm.mestorage";
@@ -237360,11 +237558,12 @@ index 1b40fe50ca4..e0959666939 100644
 +        "com.rfandango.haku_x",
 +        "org.vita3k.emulator",
 +        "org.scummvm.scummvm",
++        "org.devmiyax.yabasanshioro2",
 +    };
  
      // Runtime permissions we auto-grant when an app declares them. Mirrors the STORAGE and
      // MICROPHONE groups in DefaultPermissionGrantPolicy. READ/WRITE_EXTERNAL_STORAGE are
-@@ -148,6 +180,7 @@ public final class NanoPermGrantBridge {
+@@ -148,6 +181,7 @@ public final class NanoPermGrantBridge {
                  PackageInfo pi = pm.getPackageInfo(pkg,
                          PackageManager.GET_PERMISSIONS
                                  | PackageManager.MATCH_UNINSTALLED_PACKAGES);
@@ -237372,7 +237571,7 @@ index 1b40fe50ca4..e0959666939 100644
                  grantForPackage(context, pm, pi, android.os.Process.myUserHandle());
              } catch (Throwable t) {
                  Slog.w(TAG, "sweepPackage failed for " + pkg + ": " + t);
-@@ -169,6 +202,7 @@ public final class NanoPermGrantBridge {
+@@ -169,6 +203,7 @@ public final class NanoPermGrantBridge {
                              | PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
                  // One bad app must not abort the whole sweep.
                  try {
@@ -237380,7 +237579,7 @@ index 1b40fe50ca4..e0959666939 100644
                      grantForPackage(mContext, pm, pi, user);
                  } catch (Throwable t) {
                      Slog.w(TAG, "grantForPackage failed for "
-@@ -261,14 +295,98 @@ public final class NanoPermGrantBridge {
+@@ -261,14 +296,98 @@ public final class NanoPermGrantBridge {
          }
      }
  
@@ -271669,10 +271868,10 @@ index 0fe633ca92a..b56271b669a 100644
          try {
 diff --git a/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
 new file mode 100644
-index 00000000000..f0733d92301
+index 00000000000..78c624fb75d
 --- /dev/null
 +++ b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,632 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -271754,6 +271953,7 @@ index 00000000000..f0733d92301
 +            "com.rfandango.haku_x",
 +            "org.vita3k.emulator",
 +            "org.scummvm.scummvm",
++            "org.devmiyax.yabasanshioro2",
 +    };
 +
 +    /**
