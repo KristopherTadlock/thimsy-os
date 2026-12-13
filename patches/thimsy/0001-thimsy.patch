@@ -88364,10 +88364,10 @@ index 00000000000..add38969faf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..2cde9abf5c4
+index 00000000000..08b8c75ed67
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,404 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -88670,6 +88670,10 @@ index 00000000000..2cde9abf5c4
 +        close(false);
 +        return;
 +    }
++    // The overlay's heartbeat before the kill: freeing the app's GPU context can let the overlay
++    // draw again at once, even before terminate() returns, and a frame counted into the snapshot
++    // would never read as its recovery (the overlay restarted 5 s later for nothing).
++    const nanorescue::Snapshot hb = mEnv.heartbeat();
 +    const CallResult r = mActions.terminate(f, mNativePid);
 +    if (r == CallResult::Refused) {
 +        // An explicit no is final: nothing is killed another way. Back to the menu (Resume, Restart).
@@ -88690,8 +88694,8 @@ index 00000000000..2cde9abf5c4
 +        }
 +    }
 +    mSuspended = false;
-+    // Watch the overlay come back: killing the app frees its GPU context.
-+    const nanorescue::Snapshot hb = mEnv.heartbeat();
++    // Watch the overlay come back, from the heartbeat before the kill: killing the app frees its GPU
++    // context.
 +    mRecoverFrame = hb.frameSeq;
 +    mRecoverProgress = hb.progressSeq;
 +    mRecoverPid = hb.pid;
