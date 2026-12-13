@@ -801,6 +801,26 @@ class HostTests(util.TestCase):
                      "DisplayTarget.ALaunchWaitsForTheArrangement"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
+    def test_second_screen_surface_follows_its_display(self):
+        """Item dualcrash52: the second screen's surface is made again once its display shows another
+        size on two looks in a row (the monitor given the built-in screen's id while the screens
+        exchange roles was drawn square in a corner), and never at a size that is not known."""
+        proc = self.build_and_run("displaytarget")
+        self.assertIn("[       OK ] DisplayTarget.TheSecondScreensSurfaceFollowsItsDisplaysSizeOnceItHasSettled\n",
+                      proc.stdout)
+
+    def test_a_game_is_held_while_the_main_screen_changes(self):
+        """Item dualcrash52: a running game is suspended as the main screen swap is asked for and waits
+        for the screens to settle before it runs: Keep waits for the swap's own settling, a revert for
+        its late swap back, never longer than the hold's cap, and a menu that pauses a game keeps the
+        pause."""
+        proc = self.build_and_run("screenchoice")
+        for name in ("AGameIsHeldWhileTheScreensChangeAndOnlyThen",
+                     "KeepWaitsOnlyForTheSwapsOwnSettlingAndARevertForTheLateSwapBack",
+                     "TheHoldIsSetWhereTheSwapIsAnsweredNotWhereTheOverlayDraws",
+                     "WhenTheHoldEndsAMenuThatPausesTheGameKeepsThePause"):
+            self.assertIn("[       OK ] ScreenChoice." + name + "\n", proc.stdout)
+
     def test_swapped_second_screen(self):
         """Dual Screen with the built-in screen as the main screen (swaproles49): the monitor beside it
         is the second screen and takes Nano's surfaces (the second screen is the panel beside a monitor,
