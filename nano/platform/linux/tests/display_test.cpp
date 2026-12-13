@@ -853,6 +853,18 @@ TEST_F(FindConnectorTest, ByTheKernelsName) {
     EXPECT_FALSE(card.probed);  // never an EDID read for a name
 }
 
+// DUAL-PANEL-b (CU-DUAL-PANEL-5): the main panel's connector, named for the session only when Nano
+// lit two panels and no output.
+TEST_F(FindConnectorTest, TheMainPanelOfTwo) {
+    card.connectors = {{55, DRM_MODE_CONNECTOR_DSI, 1}, {56, DRM_MODE_CONNECTOR_DSI, 2}};
+    EXPECT_EQ(connectorNameById(9, 56, fakeCardIoctl), "DSI-2");
+    EXPECT_EQ(connectorNameById(9, 99, fakeCardIoctl), "");
+    EXPECT_FALSE(card.probed);
+    EXPECT_EQ(panelMainConnector(9, 56, 2, false, fakeCardIoctl), "DSI-2");
+    EXPECT_EQ(panelMainConnector(9, 56, 1, false, fakeCardIoctl), "");   // one panel: nothing to split
+    EXPECT_EQ(panelMainConnector(9, 56, 2, true, fakeCardIoctl), "");    // on the output: not the panels
+}
+
 TEST_F(FindConnectorTest, NoSuchConnector) {
     EXPECT_EQ(findConnector(9, "HDMI-A-2", fakeCardIoctl), 0u);
     EXPECT_EQ(findConnector(9, "DP-1", fakeCardIoctl), 0u);

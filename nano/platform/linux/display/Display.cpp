@@ -752,6 +752,24 @@ uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn) {
     return 0;
 }
 
+std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn) {
+    if (drmFd < 0 || id == 0 || ioctlFn == nullptr) return "";
+    struct drm_mode_modeinfo mode;
+    struct drm_mode_get_connector conn;
+    memset(&conn, 0, sizeof(conn));
+    conn.connector_id = id;
+    conn.count_modes = 1;   // as findConnector: no probe
+    conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0) return "";
+    return connectorName(conn.connector_type, conn.connector_type_id);
+}
+
+std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
+                               IoctlFn ioctlFn) {
+    if (onOutput || panelsLit < 2) return "";
+    return connectorNameById(drmFd, menuConnectorId, ioctlFn);
+}
+
 int pickOutputMode(const std::vector<OutputMode>& modes) {
     auto fits = [](const OutputMode& m) {
         return !m.interlaced && m.width > 0 && m.height > 0 && m.width <= kMaxOutputWidth &&

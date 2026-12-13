@@ -38,6 +38,7 @@
 #include <string>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include "NanoCanvasTurn.h"  // canvasturn::turnedFirst: the home turn in the rebuilt matrix
@@ -155,11 +156,23 @@ class DrmKms : public Kms {
         }
         lookedUp_ = output_;
         android::drmEarlySplash(fd);
+        publishPanelMain();
         if (android::sDrmOutputConnector == 0) {
             nanolinux::monitormodes::output().panels();
         } else {
             nanolinux::monitormodes::output().lit(android::drmOnPlatformOutput());
         }
+    }
+
+    // The panel the menu is on, when two are lit (CU-DUAL-PANEL-5): the session leases it to a game.
+    static void publishPanelMain() {
+        const int idx = android::sDrmPrimaryIdx;
+        const bool valid = idx >= 0 && idx < (int)android::sDrmDisplays.size();
+        const std::string name =
+            valid ? panelMainConnector(android::sDrmFd, android::sDrmDisplays[idx].connId, android::sDrmDisplays.size(),
+                                       android::sDrmOutputConnector != 0, sysIoctl)
+                  : std::string();
+        if (property_set(kPanelMainConnectorKey, name.c_str()) != 0) ALOGW("could not write %s", kPanelMainConnectorKey);
     }
 
     void useOutput(const std::string& connector) override {
