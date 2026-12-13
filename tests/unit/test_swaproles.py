@@ -26,8 +26,8 @@ TARGET = NANO + "NanoDisplayTarget.cpp"
 class SwapRoles(dual.Sections):
     def test_the_monitor_gets_the_second_screen_surfaces_while_the_built_in_screen_is_main(self):
         follow = dual.function(self.left(OVERLAY), "void NanoMenu::followDisplay0() {")
-        self.assertIn('nanodisplay::secondScreen(c, mainScreenNow() == "panel")', follow)
-        self.assertIn("setDualPanel(sec.index >= 0, sec.index >= 0 ? ids[sec.index].value : 0);", follow)
+        self.assertIn('nanodock::derive(c, mainScreenNow() == "panel", mDualPanel,', follow)
+        self.assertIn("setDualPanel(screens.dual, screens.dual ? ids[screens.secondIndex].value : 0);", follow)
         # The usual path is the same call as before: the panel beside a monitor is c.second.
         target = self.left(TARGET)
         second = dual.function(target, "SecondScreen secondScreen(const Choice& c, bool panelIsMain) {")
