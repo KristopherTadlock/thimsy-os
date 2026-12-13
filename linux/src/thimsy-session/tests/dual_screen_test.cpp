@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -611,6 +612,41 @@ TEST_F(PanelModuleTest, NanosMenuPanelGoesToTheGameTheOtherToTheOverlay) {
     EXPECT_EQ(env.entries()[0], "THIMSY_OUTPUT=DSI-2");   // the panel by name: "panel" names two
     holder->end(*holder->ctx_);
     EXPECT_TRUE(kms.leases.empty());
+}
+
+// Dual-Stack Display (CU-DUAL-PANEL-8): a game launch.json marks gets one lease of both panels, the
+// menu's on top, and the overlay none; the hook is told the lower panel.
+TEST_F(PanelModuleTest, ADualStackGameLeasesBothPanels) {
+    start();
+    set(kKeyDisplayPanelMain, "DSI-2");
+    holder->game.extra[kLaunchDualStack] = "1";
+    launch();
+    ASSERT_EQ(holder->fds.size(), 1u);
+    EXPECT_EQ(holder->fds[0].to, LaunchFd::To::Game);
+    EXPECT_EQ(key(kKeyDisplayLeased), "DSI-2+DSI-1");
+    ASSERT_EQ(kms.leases.size(), 1u);
+    const std::vector<uint32_t>& objs = kms.leases.begin()->second;
+    for (uint32_t conn : {172u, 170u})
+        EXPECT_NE(std::find(objs.begin(), objs.end(), conn), objs.end()) << conn;
+    Env env;
+    host->gameEnvironment(holder->game, env);
+    EXPECT_EQ(env.entries(), (std::vector<std::string>{"THIMSY_OUTPUT=DSI-2", "THIMSY_OUTPUT_BELOW=DSI-1"}));
+    holder->end(*holder->ctx_);
+    EXPECT_TRUE(kms.leases.empty());
+    EXPECT_EQ(key(kKeyDisplayLeased), "");
+    Env after;
+    host->gameEnvironment(holder->game, after);
+    EXPECT_TRUE(after.entries().empty());
+}
+
+// A Dual-Stack game on one screen (or one panel left) is an ordinary game.
+TEST_F(DualModuleTest, DualStackNeedsTwoPanels) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    holder->game.extra[kLaunchDualStack] = "1";
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);   // Dual Screen's two leases, as for any game
+    EXPECT_EQ(holder->fds[1].to, LaunchFd::To::Overlay);
 }
 
 TEST_F(PanelModuleTest, OnePanelLeftIsOneScreen) {

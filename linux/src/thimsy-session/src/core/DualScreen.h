@@ -68,6 +68,13 @@ constexpr const char kKeyDisplayPanelSecond[] = "sys.thimsy.display.panel_second
 // "1" while it has (DUAL-PANEL-b3, CU-DUAL-PANEL-7): Nano's Cap::ControlCenter, the Control Center the
 // overlay draws on the bottom panel over a game.
 constexpr const char kKeyDisplayPanelsSplit[] = "sys.thimsy.display.panels_split";
+
+// Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): launch.json's "dual_stack" is "1" for a game on
+// Nano's list (persist.gammaos.dualstack.pkgs). On two panels it gets one lease of both; the hook is
+// told the lower panel by THIMSY_OUTPUT_BELOW (THIMSY_OUTPUT names the top one) and shows the game
+// one screen twice as tall, its top half on the top panel and its bottom half on the other.
+constexpr const char kLaunchDualStack[] = "dual_stack";
+constexpr const char kEnvOutputBelow[] = "THIMSY_OUTPUT_BELOW";
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
 

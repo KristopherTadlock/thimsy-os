@@ -4,8 +4,9 @@
 # LAUNCH-NANO's platform tests (CU-LAUNCH-NANO), included by ../platform.mk: the launcher builds each
 # launch from the emulator definitions (NanoEmuDefs.cpp with NanoJson.cpp, the process's set from
 # Emulators.cpp), reads a ScummVM game's ID with NanoLaunch.cpp's readLaunchFileId and writes
-# launch.json with NanoJson.cpp. Every test that links Launcher.cpp links them too.
+# launch.json with NanoJson.cpp, and reads Dual-Stack Display's list with NanoPkgList.cpp. Every test
+# that links Launcher.cpp links them too.
 PLAT_SRCS_launcher_test += Emulators.cpp
-PLAT_NANO_SRCS_launcher_test += NanoEmuDefs.cpp NanoJson.cpp NanoLaunch.cpp
-PLAT_NANO_SRCS_emulators_test += NanoLaunch.cpp
-PLAT_NANO_SRCS_linuxplatform_test += NanoLaunch.cpp
+PLAT_NANO_SRCS_launcher_test += NanoEmuDefs.cpp NanoJson.cpp NanoLaunch.cpp NanoPkgList.cpp
+PLAT_NANO_SRCS_emulators_test += NanoLaunch.cpp NanoPkgList.cpp
+PLAT_NANO_SRCS_linuxplatform_test += NanoLaunch.cpp NanoPkgList.cpp

@@ -414,6 +414,14 @@ code in libthimsy's `thimsy/kms.h`):
   Nano side, CU-DUAL-PANEL-3). Not Dual Screen: `sys.thimsy.display.dual`, `main_now` and Main
   Screen are untouched. A game without the hook gets the whole card, as before. Nano's home lights
   both panels itself (CU-DUAL-PANEL-1).
+- **Dual-Stack Display** (DUAL-PANEL-c, CU-DUAL-PANEL-8): a game whose `launch.json` has
+  `"dual_stack": "1"` (its package is on Nano's list, `persist.gammaos.dualstack.pkgs`, and it is not
+  docked) gets, on two arranged panels, one lease that holds both: the menu's panel and the other one,
+  each with its CRTC and planes. The overlay gets none, so no Control Center (nano-144 keeps it off a
+  dual-stack app). The game's environment names the top panel in `THIMSY_OUTPUT` and the one under it
+  in `THIMSY_OUTPUT_BELOW`; the plane hook shows the game one screen twice as tall and splits each
+  frame between them (CU-DUAL-PANEL-9). `sys.thimsy.display.leased` reads `<top>+<below>`. On one
+  screen, or under Dual Screen, the field changes nothing.
 - **Main Screen** (DUAL-2, CU-DUAL-14): the verb `dual-main:<args>`, which Nano's `MonitorModes`
   seam sends for nano-144's `gammaos-main <args>`. `try panel` (or `try panel game <pkg>`) starts a
   15 s trial, `main_now` reading `panel` meanwhile; `keep` writes
@@ -597,7 +605,8 @@ file's. A `wayland` game (O7) gets none of 4.2's variables.
 **`/run/thimsy/launch.json`** (written by Nano's launcher, LAUNCH-NANO: `nano/platform/linux/Launcher.cpp` `launchJson`, from the
 emulator definition's `launch.linux` entry; written, uncompiled, DECISIONS.md CU-LAUNCH-NANO-1 to 7. It also
 writes the stage's `close`, `close_grace_ms` and `first_frame_timeout_s`, and the strings `system`, `core`,
-`package`, `entry`, `exit_key`, `close_key`, `rotation_mode` and `sdl_program`, which the session keeps in
+`package`, `entry`, `exit_key`, `close_key`, `rotation_mode`, `sdl_program` and `dual_stack` (`1` for a
+Dual-Stack Display game, CU-DUAL-PANEL-8; else left out), which the session keeps in
 `extra` (a `rotation_mode` of `hook` gives the game `THIMSY_TURN_COPY=1` while the hook is in it, DECISIONS.md
 CU-W40-D4-4). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
 and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never `ALSA_CARD`):

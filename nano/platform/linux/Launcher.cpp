@@ -49,6 +49,7 @@
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
+#include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "ShellGate.h"        // platformExecve
@@ -752,6 +753,7 @@ GameFacts gameFactsNow() {
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
+    f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
     return f;
 }
 
@@ -1185,6 +1187,10 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     if (!plan.core.empty()) v.set("core") = njson::Value::makeString(plan.core);
     if (!plan.package.empty()) v.set("package") = njson::Value::makeString(plan.package);
     v.set("entry") = njson::Value::makeString(plan.entry);
+    // Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): the session leases such a game both panels.
+    if (!facts.docked && !plan.package.empty() &&
+        std::find(facts.dualStack.begin(), facts.dualStack.end(), plan.package) != facts.dualStack.end())
+        v.set("dual_stack") = njson::Value::makeString("1");
     return njson::serialize(v, true) + "\n";
 }
 

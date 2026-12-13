@@ -36,6 +36,7 @@
 #include <utils/Log.h>
 
 #include "NanoMenu.h"
+#include "NanoPkgList.h"   // nanoPkgListRead: persist.gammaos.nano.extra_apps
 #include "NanoMenuShaders.h"
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
