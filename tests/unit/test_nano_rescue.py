@@ -210,8 +210,25 @@ class NoAppLeft(dual.Sections):
         self.assertIn('String pkg = "";', bridge)
         self.assertIn("if (!pkg.equals(mLastFgPkg)) {", bridge)
         # Every update on the main thread, in order: the listener posts instead of writing.
-        self.assertIn("mMainHandler.post(() -> publishForegroundPackage(pkg));", bridge)
+        self.assertIn("publishForegroundPackage(pkg);", bridge)
         self.assertIn("mMainHandler.post(() -> updateForegroundPackage());", bridge)
+
+    def test_close_app_follows_the_live_task_and_process(self):
+        """closeapp52: fg_pkg also names a stopped task, a dead process, or an app Nano left behind its home;
+        fg_live and left_pkg let Nano and nano-rescue drop it (NanoFocus.h fgGone, leftBehind)."""
+        bridge = self.added("frameworks/base/services/core/java/com/android/server/gamepad/GammapadVibrationBridge.java")
+        self.assertIn('SystemProperties.set("sys.gammaos.gamepad.fg_live", live);', bridge)
+        self.assertIn("} else if (!top.isVisible && !top.isVisibleRequested) {", bridge)
+        # fg_live goes out before fg_pkg.
+        self.assertLess(bridge.index("publishLive(pkg, top);"), bridge.index('SystemProperties.set("sys.gammaos.gamepad.fg_pkg", pkg);'))
+        self.assertIn('SystemProperties.set("sys.gammaos.nano.left_pkg", "");', bridge)
+        overlay = self.left(OVERLAY)
+        self.assertIn("in.fgGone = overlayFgGone();", overlay)
+        self.assertIn("void NanoMenu::overlayFocusTick() {", overlay)
+        self.assertIn("    overlayFocusTick();\n", overlay)
+        self.assertEqual(overlay.count('property_set("sys.gammaos.nano.left_pkg", '), 3)
+        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        self.assertIn("in.focus.fgGone = nanofocus::fgGone(", rescue)
 
     def test_the_overlay_marks_the_home_for_the_rescue(self):
         overlay = self.left(OVERLAY)

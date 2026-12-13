@@ -1584,3 +1584,15 @@ Opening the Flycast app itself (not a game) is started by the component its game
 - [ ] 4. Over a RetroArch game, the overlay's Applications > Flycast replaces the game with Flycast's game list. In Dual Screen, Second Screen App > Flycast opens it on the second screen and the pad stays on the main screen's game.
 - [ ] 5. Another app (PPSSPP, Dolphin) opened from Applications still opens as before.
 - Linux: not applicable (no Android activity); the table is shared code and has no Linux entry.
+
+## Close App only with an app open (owner finding, build 51, OWNER_DECISIONS_45.md closeapp52): fixed in the code, not tried on a device
+
+- [ ] 1. Open a game from Nano, hold Back 3 s (home), then press the Anbernic button: the Quick Menu must have no Close Game / Close App row. Repeat with the game set to Keep Running in Background (Applications > the app > Keep Running in Background): no Close row either. `adb shell getprop sys.gammaos.gamepad.fg_pkg sys.gammaos.gamepad.fg_live sys.gammaos.nano.left_pkg` should show the kept app and its pid, and left_pkg naming it.
+- [ ] 2. Launch the kept-alive app again from Nano: the Close row is there, and left_pkg is empty after the app comes to the front.
+- [ ] 3. Kill an open game from outside (Settings > Apps > Force stop, or `adb shell am force-stop <package>`) while the Quick Menu is up over it: within a second the Close row goes and a Close dialog open for it closes. With the game killed while Nano's home is up: no Close row.
+- [ ] 4. A launch that fails (a ROM the core cannot load) and returns to the menu: no Close row.
+- [ ] 5. An app started from outside Nano (`adb shell monkey -p <pkg> 1`, a USB-attach intent): the Close App row is there. A browser a game opened: Close App.
+- [ ] 6. Dual Screen with an app on the second screen and Nano's home on the main screen: no Close row (the Second Screen App row is there). With a game on the main screen: Close Game.
+- [ ] 7. The launch of a heavy game (a few seconds before its first frame): Anbernic button during the launch must not leave the row wrong afterwards (it is there once the game is up; a launching app reads -1 for its first 4 seconds). If the row is missing on a running game, send `getprop sys.gammaos.gamepad.fg_live` (a `0` for a visible game means system_server's check is too strict).
+- [ ] 8. The Quick Menu opens in every case above (never hidden), and holding Back 3 s still brings Nano to the front.
+- [ ] 9. Linux parity: the Linux port publishes the same two facts as Android (`fg_live` beside its focused package, `left_pkg` when Nano leaves an app running behind its home) and its menu reads them through NanoFocus.h; until then Close App on Linux still follows the focused package alone. Check with a killed app and a kept-alive app on a Linux build.
