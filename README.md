@@ -363,8 +363,9 @@ build (`thimsy2`, not built or mirrored yet): a game is no longer closed when
 the display changes under it. A monitor has its own density (284 dpi at
 1440p), and a new density made hakuX's game screen again, which ended the
 game (a game moved to a monitor, or a monitor's new mode).
-The same build takes Thimsy's save and load state keys: F2 saves state slot 1
-and F4 loads it (the keys Thimsy's hotkeys inject), as hakuX's menu does.
+hakuX is not patched for the hotkeys: save and load state are in its menu
+(Back), and the Universal Hotkeys do not offer them for hakuX until a hakuX
+release has a key or command for them (OWNER_DECISIONS_45.md, hakuxsave52).
 
 It is the release variant, built by `tools/hakux` (see "hakuX from source"),
 signed with this project's key and mirrored in this repo's `app-mirror-1`
