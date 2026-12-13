@@ -354,7 +354,7 @@ uncompiled). The `DisplayRoute` module (`src/modules/DisplayRoute.{h,cpp}`, the 
 - Arranged as Dual Screen (`DualScreen`'s `sys.gammaos.display.main_now`, below), the main screen:
   the listed output for `monitor`, the panel for `panel`, never docked (DUAL-1b2, CU-DUAL-11).
 - Otherwise the panel. `mirror`, and `dual` while the screens are not arranged as Dual Screen, leave
-  Nano on the panel (Mirror is MIRROR; Dual Screen's choice is hidden until DUAL-1b3). A device whose `device.json` lists no output never docks.
+  Nano on the panel (Mirror is MIRROR). A device whose `device.json` lists no output never docks.
 
 It publishes `sys.thimsy.display.hdmi` and `.external` at start and at each change, and `.docked`
 and `.output` when the route changes, except while a game runs: the game keeps the screen it opened,
@@ -394,12 +394,13 @@ code in libthimsy's `thimsy/kms.h`):
   and drops master. A card another program holds (`EBUSY`) is tried again later.
 - **Publishes** `sys.thimsy.display.dual` (`Cap::DualScreen`: External Display's Dual Screen choice)
   when leases work, `device.json` lists an output, and Nano can draw its home on two screens
-  (DUAL-1b2; until then `0`, so the choice stays hidden and nothing below happens on a device). While
+  (DUAL-1b2 and DUAL-1b3, CU-DUAL-13). While
   the mode is `dual`, the first connected output `device.json` lists and a connected panel connector
   (DSI, eDP, LVDS, DPI) are both up, it publishes `sys.gammaos.display.main_now` (`monitor`, or
   `panel` when `persist.gammaos.display.main` is `panel`), which Nano's Main Screen row reads and
   `DisplayRoute` follows, and `sys.thimsy.display.second` (the second screen's connector), which
-  Nano's home lights beside the main screen (DUAL-1b2, CU-DUAL-9). It follows drm hotplugs (settled
+  Nano's home lights beside the main screen (DUAL-1b2, CU-DUAL-9) and the overlay lights on its
+  lease over a game (DUAL-1b3, CU-DUAL-12). It follows drm hotplugs (settled
   1 s) and both keys.
 - **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
   the card and makes two leases (`kms::planLeases`: each screen a CRTC and a primary plane of its

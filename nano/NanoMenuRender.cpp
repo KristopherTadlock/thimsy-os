@@ -6836,7 +6836,10 @@ void NanoMenu::render() {
     // GammaOS: Primary pass — wallpaper + full menu (XMB or normal). When
     // DRM zero-copy is active, binds sAhbTarget (primary AHB). When post-
     // boot, the default SurfaceFlinger-backed FBO is used via the EGL path.
-    if (sDrmActive && sDrmZeroCopy) {
+    // The UI on a second screen the platform lights itself (Linux, CU-DUAL-12) draws into that
+    // screen's buffers (bind, below), not the main screen's ring.
+    const bool uiOnSecondScreen = nanoseam::secondscreen::owns(mSurface);
+    if (sDrmActive && sDrmZeroCopy && !uiOnSecondScreen) {
         drmBindNextFbo();
     }
     // GammaOS: When GL rotation is active AND we are rendering into the DRM zero-copy
@@ -6853,6 +6856,7 @@ void NanoMenu::render() {
     // that rule; a turned canvas (the Linux overlay over a portrait panel, ORIENT) takes its own size.
     nanoTargetViewport(mWidth, mHeight);
     uploadRotationMatrices();
+    nanoseam::secondscreen::bind(mSurface);   // its own buffer and viewport; nothing for another surface
     // Overlay: show the FULL PS3 WALLPAPER (opaque) ONLY in launcher/no-app state
     // (mOverlayWallpaper). When there is a LIVE APP behind us (the in-game overlay),
     // keep the translucent scrim at EVERY level - top AND submenus - so the user
@@ -7571,7 +7575,7 @@ void NanoMenu::render() {
     // - Zero-copy: GPU rendered straight into the scanout FBO; just page flip.
     // - Fallback: glReadPixels → CPU copy to dumb buffer → page flip.
     // Either way, skip eglSwapBuffers (it blocks when HWC doesn't consume buffers).
-    if (sDrmActive) {
+    if (sDrmActive && !uiOnSecondScreen) {
         if (sDrmZeroCopy) {
             // XMB ring path: same triple-buffer mechanism used by drastic QR.
             // Decouples glFinish (GPU wait, ~11 ms on RK3576 1080x1920) from
@@ -7767,7 +7771,10 @@ if (sRingPrimedCount >= 2) {
         overlayInjectGpuStall();   // test only: a "GPU lock" before the swap (PLAN.md section 5)
         // The overlay's frames go out through its layer (platform/seams/OverlayLayer.h: Android's is
         // this same eglSwapBuffers; Linux's sends the frame to the plane hook, CU-OVERLAY-SEAM).
-        if (mOverlayMode) nanoseam::overlaylayer::present(mDisplay, mSurface);
+        // The UI on a second screen the platform lights itself goes out through that screen (Linux's
+        // flip on its own CRTC, CU-DUAL-12), in the overlay as at the home.
+        if (nanoseam::secondscreen::present(mDisplay, mSurface)) {}
+        else if (mOverlayMode) nanoseam::overlaylayer::present(mDisplay, mSurface);
         else eglSwapBuffers(mDisplay, mSurface);
         if (mOverlayMode && mOverlayShown && mHb) {
             nanorescue::gpuEnd(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC), true);

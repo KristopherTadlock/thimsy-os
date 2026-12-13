@@ -74,6 +74,7 @@
 #include <log/log.h>
 
 #include "NanoMenuDrmBuffers.h"
+#include "platform/linux/display/DrmBuffersGbm.h"
 
 #ifndef DRM_FORMAT_MOD_INVALID
 #define DRM_FORMAT_MOD_INVALID ((1ULL << 56) - 1)
@@ -211,13 +212,18 @@ AHardwareBuffer* allocBuffer(int drmFd, uint32_t w, uint32_t h, const char* labe
 namespace android {
 
 bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarget* target, const char* label) {
+    return drmAllocAhbTargetOn(sDrmFd, eglDpy, w, h, target, label);
+}
+
+bool drmAllocAhbTargetOn(int drmFd, EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarget* target,
+                         const char* label) {
     if (sDrmAfbcMode) {
         // B.8: a back end that can't allocate AFBC fails in AFBC mode. (rk356x's Low Latency
         // dual-display mode, drastic-nano only: not on Linux.)
         ALOGW("DRM zero-copy (%s): AFBC mode is not supported by the GBM back end", label);
         return false;
     }
-    if (sDrmFd < 0 || w == 0 || h == 0 || !sEglCreateImageKHR || !sEglDestroyImageKHR ||
+    if (drmFd < 0 || w == 0 || h == 0 || !sEglCreateImageKHR || !sEglDestroyImageKHR ||
         !sGlEGLImageTargetTexture2DOES) {
         ALOGW("DRM zero-copy (%s): no DRM fd or no EGL image functions", label);
         return false;
@@ -227,7 +233,7 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarge
         return false;
     }
 
-    AHardwareBuffer* b = allocBuffer(sDrmFd, w, h, label);
+    AHardwareBuffer* b = allocBuffer(drmFd, w, h, label);
     if (!b) return false;
 
     // The dma-buf as an EGL image. The explicit modifier only when the driver says it knows one
@@ -284,7 +290,7 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarge
         return false;
     }
 
-    // The scanout framebuffer, on the gbm_bo's own GEM handle (it was made on sDrmFd).
+    // The scanout framebuffer, on the gbm_bo's own GEM handle (it was made on drmFd).
     struct drm_mode_fb_cmd2 cmd = {};
     cmd.width = w;
     cmd.height = h;
@@ -296,7 +302,7 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarge
         cmd.flags = DRM_MODE_FB_MODIFIERS;
         cmd.modifier[0] = b->modifier;
     }
-    if (cmd.handles[0] == 0 || ioctl(sDrmFd, DRM_IOCTL_MODE_ADDFB2, &cmd) != 0 || cmd.fb_id == 0) {
+    if (cmd.handles[0] == 0 || ioctl(drmFd, DRM_IOCTL_MODE_ADDFB2, &cmd) != 0 || cmd.fb_id == 0) {
         ALOGW("DRM zero-copy (%s): ADDFB2 failed: %s", label, strerror(errno));
         glDeleteFramebuffers(1, &fbo);
         glDeleteTextures(1, &tex);

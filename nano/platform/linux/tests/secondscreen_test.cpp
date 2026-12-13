@@ -242,3 +242,44 @@ TEST(SecondScreen, AFailedModesetIsReported) {
     EXPECT_NE(why.find("SETCRTC 85"), std::string::npos) << why;
     EXPECT_FALSE(chain.lit());
 }
+
+// The home lights the second screen only beside its own (CU-DUAL-11), anew after a splash.
+TEST(SecondScreen, TheHomeWantsTheOtherKindOfScreen) {
+    const ss::Want panel = ss::homeWant("DSI-1", /*shown=*/true, /*onOutput=*/true, 0);
+    EXPECT_TRUE(panel.on);
+    EXPECT_TRUE(panel.mainIsMonitor);
+    EXPECT_NE(panel.id, 0u);
+    EXPECT_NE(ss::homeWant("DSI-1", true, true, 1).id, panel.id);   // after a splash: made again
+    EXPECT_TRUE(ss::homeWant("HDMI-A-1", true, false, 0).on);       // the monitor beside the panel
+    EXPECT_FALSE(ss::homeWant("HDMI-A-1", true, true, 0).on);       // the same kind as the main screen
+    EXPECT_FALSE(ss::homeWant("DSI-1", false, true, 0).on);         // the home is not shown
+    EXPECT_FALSE(ss::homeWant("", true, true, 0).on);               // not Dual Screen
+    EXPECT_EQ(ss::homeWant("", true, true, 0).id, 0u);
+}
+
+// The overlay lights it on its lease while Dual Screen is arranged (CU-DUAL-12).
+TEST(SecondScreen, TheOverlayWantsItsLease) {
+    const ss::Want w = ss::overlayWant("DSI-1", /*leased=*/true, "monitor");
+    EXPECT_TRUE(w.on);
+    EXPECT_TRUE(w.mainIsMonitor);
+    EXPECT_NE(w.id, 0u);
+    EXPECT_EQ(ss::overlayWant("DSI-1", true, "monitor").id, w.id);   // steady while nothing changes
+    const ss::Want monitor = ss::overlayWant("HDMI-A-1", true, "panel");
+    EXPECT_TRUE(monitor.on);
+    EXPECT_FALSE(monitor.mainIsMonitor);
+    EXPECT_FALSE(ss::overlayWant("DSI-1", false, "monitor").on);   // no lease from the stage
+    EXPECT_FALSE(ss::overlayWant("DSI-1", true, "").on);           // not arranged
+    EXPECT_FALSE(ss::overlayWant("", true, "monitor").on);         // no second screen named
+}
+
+TEST(SecondScreen, ParsesTheLeaseDescriptor) {
+    EXPECT_EQ(ss::parseLeaseFd("9"), 9);
+    EXPECT_EQ(ss::parseLeaseFd("0"), 0);
+    EXPECT_EQ(ss::parseLeaseFd("1023"), 1023);
+    EXPECT_EQ(ss::parseLeaseFd(nullptr), -1);
+    EXPECT_EQ(ss::parseLeaseFd(""), -1);
+    EXPECT_EQ(ss::parseLeaseFd("9x"), -1);
+    EXPECT_EQ(ss::parseLeaseFd("-1"), -1);
+    EXPECT_EQ(ss::parseLeaseFd("1024"), -1);
+    EXPECT_EQ(ss::parseLeaseFd("99999999999999999999"), -1);
+}
