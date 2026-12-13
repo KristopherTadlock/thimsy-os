@@ -120,6 +120,8 @@ PLAIN = {
     # and diskSpelling), apart from NanoLaunch_test, which needs NanoJson and the launch templates.
     "launchdisk": (("NanoLaunch.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                    ("NanoLaunch.cpp",), "test/unit/NanoLaunchDisk_test.cpp"),
+    # Item flycastapp52-1: opening an app itself (NanoLaunch's plainApp functions).
+    "applaunch": (("NanoLaunch.h",), ("NanoLaunch.cpp",), "test/unit/NanoAppLaunch_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
     "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
@@ -425,6 +427,18 @@ class HostTests(util.TestCase):
         for name in ("NanoLaunchUri.SafSubfoldersAndVolumes", "NanoLaunchEquivalence.BundledTemplatesFound",
                      "NanoLaunchFileId.ScummvmTemplatePassesTheId"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_open_app_itself(self):
+        """Item flycastapp52-1 (all of test/unit/NanoAppLaunch_test.cpp, with NanoLaunch.cpp as the patch
+        leaves it; no AOSP tree needed): opening an app itself is started by the component its games are
+        started with where the app has an entry (Flycast: the MainActivity alias), as an intent file and as
+        the shell lookup the overlay and the second screen use; every other app keeps the lookup of its
+        launcher activity."""
+        proc = self.build_and_run_plain("applaunch")
+        for name in ("NanoPlainApp.FlycastIsOpenedByTheComponentItsGamesUse", "NanoPlainApp.OtherAppsKeepTheLauncherLookup",
+                     "NanoPlainApp.TheShellCommandNamesTheComponentWithoutALookup"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertRegex(proc.stdout, r"\n3 tests, 0 failed\n$")
 
     def test_launch_disk_spelling(self):
         """Item dolfix (all of test/unit/NanoLaunchDisk_test.cpp, with NanoLaunch.cpp as the patch
