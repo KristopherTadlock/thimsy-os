@@ -34,6 +34,7 @@
 #include "platform/seams/FactoryReset.h"
 #include "platform/seams/PerfMode.h"
 #include "platform/seams/Radios.h"
+#include "platform/seams/UsbTransfer.h"
 
 using namespace nanohost;
 using headless_test::TmpDir;
@@ -152,6 +153,14 @@ TEST_F(FirmwareSysTest, SetFromInternetWithoutADateHeader) {
     shell::setRules({none}, 0);
     EXPECT_FALSE(nanoseam::sysclock::setFromInternet());
     EXPECT_EQ(log().find("cmd alarm set-time"), std::string::npos);
+}
+
+// UsbTransfer (CU-W40-D8-2): on the firmware Nano sets the gadget up itself, as before (usbModeTick),
+// and ensureOn runs nothing.
+TEST_F(FirmwareSysTest, UsbTransferIsNanosOwn) {
+    EXPECT_TRUE(nanoseam::usbtransfer::nanoSetsGadget());
+    nanoseam::usbtransfer::ensureOn();
+    EXPECT_EQ(log().find("gammaos-net"), std::string::npos);
 }
 
 }  // namespace

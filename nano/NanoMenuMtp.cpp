@@ -53,6 +53,7 @@
 #include "NanoUsbGuard.h"
 #include "NanoWriteBuffer.h"
 #include "platform/seams/DeviceInfo.h"   // writeBufferMounts (CU-W40-C1)
+#include "platform/seams/UsbTransfer.h"  // who sets the gadget up (CU-W40-D8-2)
 
 #include <binder/IServiceManager.h>
 #include <cutils/properties.h>
@@ -536,6 +537,9 @@ std::string NanoMenu::usbMode() const { return usbModeProp(); }
 // USB Settings: store the mode (usbModeTick applies it at once when a computer is connected).
 void NanoMenu::setUsbMode(const std::string& mode) {
     const std::string m = mode.empty() ? std::string("none") : mode;
+    // Where the platform owns the gadget (Linux: thimsy-session), File Transfer is asked of it; it
+    // keeps a connection that is up (platform/seams/UsbTransfer.h).
+    if (!nanoseam::usbtransfer::nanoSetsGadget() && m == "mtp") nanoseam::usbtransfer::ensureOn();
     property_set("persist.gammaos.nano.usb_mode", m.c_str());
     mUsbLastApplyMs = 0;   // apply it now, not after a failed attempt's back-off
     if (m == "mtp")
@@ -1140,6 +1144,10 @@ void NanoMenu::usbModeTick() {
     mUsbLastPollMs = now;
     // The dock notice on screen (noticeTick sets it), and the panel for it.
     dockNoticeTick();
+    // Where the platform sets the gadget up (Linux: thimsy-session's gadget and umtprd, mtp_plan.md
+    // 4.2), nothing below runs: no gammaos-net, no MtpService wait, no /proc search for its host, so
+    // a gadget bound there is never mistaken for Android's (platform/seams/UsbTransfer.h).
+    if (!nanoseam::usbtransfer::nanoSetsGadget()) return;
     // During boot the mode is applied (in the background, usbApplyAsync) once system_server's USB
     // service is up: before that the helper, a Java process, only failed and retried, taking CPU
     // from the boot. Looked for only with a cable in.
