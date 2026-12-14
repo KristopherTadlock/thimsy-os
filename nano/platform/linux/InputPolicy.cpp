@@ -48,6 +48,12 @@ constexpr size_t kRecordSize = 8;
 // The largest batch read at once: a whole pad's worth of changes and its SYN_REPORT fit many times.
 constexpr size_t kMaxPacket = 512 * kRecordSize;
 
+std::string prop(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
 bool interceptOn() {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get(kInterceptKey, v, "");
@@ -94,6 +100,17 @@ int LinuxInputPolicy::connectTap() const {
 void LinuxInputPolicy::closeTapLocked() {
     if (tap_ >= 0) close(tap_);
     tap_ = -1;
+}
+
+nanotouch::DigitizerMount LinuxInputPolicy::digitizerMount() {
+    const nanotouch::DigitizerMount m = nanotouch::mountFromDevice(
+        prop(kTouchKey), prop(kTouchSwapKey), prop(kTouchInvertXKey), prop(kTouchInvertYKey));
+    if (m.known) {
+        ALOGI("touch: %s (swap %d, invert x %d, invert y %d)",
+              m.turnWithPanel ? "turned back with the panel" : "device.json's calibration",
+              m.swap ? 1 : 0, m.flipX ? 1 : 0, m.flipY ? 1 : 0);
+    }
+    return m;
 }
 
 void LinuxInputPolicy::silenceGamePad(bool on) {

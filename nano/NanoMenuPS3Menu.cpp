@@ -14161,11 +14161,15 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     // on, the mounting is turned back here from that property instead, as InputReader does for apps
     // (TouchInputMapper::computeInputTransforms step 2, with GammaOS's 180 -> 90 quirk), so such a
     // device is right without them. persist.gammaos.nano.touch_orientation (0/90/180/270) overrides
-    // it. DRM-direct mode draws panel-native and uses only the osk_touch props.
+    // it. DRM-direct mode draws panel-native and uses the osk_touch props; when none of them is on,
+    // the platform's mounting of the touchscreen (InputPolicy::digitizerMount, W40-C10): the
+    // firmware has none, so nano-144 is unchanged; Linux's comes from device.json's touch block or
+    // the panel's rotation (nano/NanoTouchMount.h).
     if (!mOskTouchTuneRead) {
         mOskTouchSwap  = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_swap", false);
         mOskTouchFlipX = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipx", false);
         mOskTouchFlipY = android::base::GetBoolProperty("persist.gammaos.nano.osk_touch_flipy", false);
+        mDigitizerMount = nanoplat::get().input->digitizerMount();
         mOskTouchTuneRead = true;
     }
     if (!sDrmActive) {
@@ -14182,16 +14186,11 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
             mTouchDevRot = rot;
             ALOGI("touch: digitizer turned back %d degrees", rot * 90);
         }
-        switch (mTouchDevRot) {   // the inverse rotation of the mounting
-            case 1: { float t = nx; nx = ny;        ny = 1.0f - t; break; }
-            case 2: {               nx = 1.0f - nx; ny = 1.0f - ny; break; }
-            case 3: { float t = nx; nx = 1.0f - ny; ny = t;        break; }
-            default: break;
-        }
+        nanotouch::turnBack(mTouchDevRot, nx, ny);   // the inverse rotation of the mounting
+    } else if (!mOskTouchSwap && !mOskTouchFlipX && !mOskTouchFlipY) {
+        nanotouch::apply(mDigitizerMount, sDrmRotationDeg, nx, ny);   // the platform's mounting
     }
-    if (mOskTouchSwap)  { float t = nx; nx = ny; ny = t; }
-    if (mOskTouchFlipX) nx = 1.0f - nx;
-    if (mOskTouchFlipY) ny = 1.0f - ny;
+    nanotouch::calibrate(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a
     // landscape-native panel) in the SF-composited overlay: the digitizer keeps
     // reporting panel-native axes while mWidth/mHeight become the rotated logical
@@ -14224,12 +14223,9 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         // analog of TouchInputMapper Step 2). Hence: apply inverse(rotation), NOT the
         // rotation itself (that was the 180-inverted first pass). ROTATION_0 = identity
         // (the validated landscape case), ROTATION_180 is its own inverse.
-        switch (mOverlayRotation) {
-            case 1:  { float t = nx; nx = ny;        ny = 1.0f - t;  break; }  // display ROTATION_90  -> inverse (270)
-            case 2:  {               nx = 1.0f - nx; ny = 1.0f - ny; break; }  // display ROTATION_180 -> inverse (180)
-            case 3:  { float t = nx; nx = 1.0f - ny; ny = t;         break; }  // display ROTATION_270 -> inverse (90)
-            default: break;                                                    // display ROTATION_0   -> identity
-        }
+        // display ROTATION_90 -> inverse (270), ROTATION_180 -> inverse (180), ROTATION_270 ->
+        // inverse (90), ROTATION_0 -> identity.
+        nanotouch::turnBack(mOverlayRotation, nx, ny);
     }
     if (nx < 0.0f) nx = 0.0f; else if (nx > 1.0f) nx = 1.0f;
     if (ny < 0.0f) ny = 0.0f; else if (ny > 1.0f) ny = 1.0f;

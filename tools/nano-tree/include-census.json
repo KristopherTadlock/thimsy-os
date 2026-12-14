@@ -679,6 +679,7 @@
     "nano:NanoSystemsHeal.h",
     "nano:NanoThreadPriority.h",
     "nano:NanoTouch.h",
+    "nano:NanoTouchMount.h",
     "nano:NanoTsDemux.h",
     "nano:NanoUsbGuard.h",
     "nano:NanoWifiResult.h",
@@ -1671,6 +1672,7 @@
   },
   "NanoPlatform.h": {
    "includes": [
+    "nano:NanoTouchMount.h",
     "nano:NanoWifiResult.h"
    ]
   },
@@ -5381,6 +5383,12 @@
     "nano:NanoTextWrap.h"
    ]
   },
+  "test/unit/NanoTouchMount_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoTouchMount.h"
+   ]
+  },
   "test/unit/NanoTouch_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8908,6 +8916,12 @@
    "needs": {}
   },
   "test/unit/NanoTextWrap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoTouchMount_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

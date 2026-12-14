@@ -274,7 +274,9 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
         std::string v;
         if (scalarText(m.value, &v)) addUnique(&src, "ro.thimsy.device." + sanitizeKeyPart(m.key), v);
     }
-    for (const char* section : {"panel", "audio"}) {
+    // touch: the calibration flags (swap_xy, invert_x, invert_y) Nano's mounting of the touchscreen
+    // reads, W40-C10 (nano/platform/linux/InputPolicy.h).
+    for (const char* section : {"panel", "audio", "touch"}) {
         for (const auto& m : d[section].members()) {
             std::string v;
             if (scalarText(m.value, &v))

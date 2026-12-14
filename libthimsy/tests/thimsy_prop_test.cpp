@@ -122,7 +122,7 @@ TEST_F(PropTool, BootWritesReadOnlyKeysAndSeals) {
     EXPECT_EQ(s->get("ro.thimsy.device.model"), "Anbernic RG ARC-D");
     EXPECT_EQ(s->get("ro.thimsy.device.ram_mb"), "2048");
     EXPECT_EQ(s->get("ro.thimsy.device.panel.rotation"), "90");
-    EXPECT_EQ(s->list("ro.thimsy.device.pad").size(), 0u);  // only top-level, panel and audio scalars
+    EXPECT_EQ(s->list("ro.thimsy.device.pad").size(), 0u);  // only top-level, panel, audio and touch scalars
     // D20sound's card (linux/docs/init.md) and D35bluetooth's switch.
     EXPECT_EQ(s->get("ro.thimsy.device.audio.card"), "rk817_ext");
     EXPECT_EQ(s->get("ro.thimsy.device.audio.card_index"), "1");
@@ -254,6 +254,26 @@ TEST_F(PropTool, BootDerivesTheCapabilityDeviceKeys) {
     EXPECT_EQ(s->get("ro.thimsy.device.accelerometer"), "1");
     EXPECT_EQ(s->get("ro.thimsy.device.slide"), "1");
     EXPECT_EQ(s->get("ro.thimsy.device.panels"), "2");
+}
+
+// The touch block's scalars, for Nano's mounting of the touchscreen (W40-C10, nanotouch::
+// mountFromDevice): written as they are, false included, since a written flag means the block
+// states the whole calibration; the match object is not a scalar and writes nothing.
+TEST_F(PropTool, BootWritesTheTouchBlocksScalars) {
+    thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
+    thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "rk3566", "model": "M",
+        "touch": {"present": true, "match": {"name": "Goodix Capacitive TouchScreen"},
+                  "size_x": 640, "size_y": 480, "swap_xy": true, "invert_x": false}})");
+    auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 0) << r.err;
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("ro.thimsy.device.touch"), "1");
+    EXPECT_EQ(s->get("ro.thimsy.device.touch.swap_xy"), "true");
+    EXPECT_EQ(s->get("ro.thimsy.device.touch.invert_x"), "false");
+    EXPECT_EQ(s->get("ro.thimsy.device.touch.invert_y"), "");
+    EXPECT_EQ(s->get("ro.thimsy.device.touch.size_x"), "640");
+    EXPECT_EQ(s->list("ro.thimsy.device.touch.match").size(), 0u);
 }
 
 TEST_F(PropTool, BootDerivesNoDeviceKeyFromAbsentBlocks) {
