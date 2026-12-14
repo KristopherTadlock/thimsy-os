@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "A block of device.json (device.schema.json's panels). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. DISPLAY-2 filled it (CU-DISPLAY-2-6); DUAL-PANEL adds the second panel's fields.",
-  "description": "The panels as a set: how many (thimsy-prop boot writes ro.thimsy.device.panels; Cap::DualStack from two) and the backlight's PWM floor for DC Dimming Emulation (Nano's display reads it from device.json itself); on a two-panel device (DUAL-PANEL), which panel is Nano's main one and which is mounted turned (thimsy-prop writes ro.thimsy.device.panels.main and ro.thimsy.device.panels.mount_rotation.<port>).",
+  "description": "The panels as a set: how many (thimsy-prop boot writes ro.thimsy.device.panels; Cap::DualStack from two) and the backlight's PWM floor for DC Dimming Emulation (Nano's display reads it from device.json itself); on a two-panel device (DUAL-PANEL), which panel is Nano's main one and which is mounted turned (thimsy-prop writes ro.thimsy.device.panels.main and ro.thimsy.device.panels.mount_rotation.<port>); and each panel's backlight by video port (thimsy-prop writes ro.thimsy.device.panels.backlight.<port>; the Control Center's brightness sliders, DUAL-PANEL-b2).",
   "type": "object",
   "properties": {
     "count": {
@@ -34,6 +34,17 @@
           0,
           180
         ]
+      }
+    },
+    "backlight": {
+      "type": "object",
+      "description": "Each panel's backlight, by video port: its name under /sys/class/backlight (the Control Center's brightness slider for that panel; nano-144's persist.gammaos.nano.cc.bl_bottom and bl_top, backlight and backlight1 on the RG DS's Android). The main panel's (main) is the top one, the other the bottom one. Without it the Control Center's brightness sliders do nothing.",
+      "propertyNames": {
+        "pattern": "^[0-3]$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_:-][A-Za-z0-9_.:-]{0,63}$"
       }
     }
   }

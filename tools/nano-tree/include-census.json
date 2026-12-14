@@ -365,6 +365,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/Apps.h",
+    "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -2286,6 +2287,14 @@
     "nano:platform/seams/Clock.h"
    ]
   },
+  "platform/firmware/ControlCenter.cpp": {
+   "includes": [
+    "nano:platform/seams/ControlCenter.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h"
+   ]
+  },
   "platform/firmware/DeviceInfo.cpp": {
    "includes": [
     "nano:platform/seams/DeviceInfo.h",
@@ -2640,6 +2649,12 @@
    "includes": [
     "nano:NanoButtonMap.h",
     "nano:platform/seams/ButtonMapPaths.h"
+   ]
+  },
+  "platform/host/ControlCenter.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/ControlCenter.h"
    ]
   },
   "platform/host/DeviceInfo.cpp": {
@@ -3130,6 +3145,13 @@
     "nano:platform/seams/Clock.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/ControlCenter.cpp": {
+   "includes": [
+    "nano:platform/linux/ControlKeys.h",
+    "nano:platform/seams/ControlCenter.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/ControlKeys.cpp": {
@@ -4061,6 +4083,14 @@
     "missing:Capabilities.h",
     "missing:Settings.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/controlcenter_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/ControlCenter.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -8630,6 +8660,16 @@
    ],
    "needs": {}
   },
+  "platform/firmware/ControlCenter.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "stub": [
+     "gui/SurfaceComposerClient.h"
+    ]
+   }
+  },
   "platform/firmware/DeviceInfo.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9967,6 +10007,7 @@
    "platform/firmware/ButtonMapPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Clock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/ControlCenter.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/DeviceInfo.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Dock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

@@ -482,6 +482,9 @@ session's (DUAL-2, CU-DUAL-14); moving a running app to the second screen waits 
 (`Cap::SecondScreenApps`, CU-DUAL-15). On a device with two built-in panels (the RG DS) the
 overlay does not yet draw nano-144's Control Center on the bottom panel over a game: it needs that
 panel's lease, which DUAL-PANEL-b adds, so `Cap::ControlCenter` keeps it closed (CU-DUAL-PANEL-3).
+The session gives the overlay that lease at a hooked game's launch (CU-DUAL-PANEL-5), and the
+dashboard's Android calls (the volume, the backlights, the screenshot) are behind the
+`ControlCenter` seam, the volume set through the session's `volume:` request (CU-DUAL-PANEL-6).
 
 ## 5. The input path
 

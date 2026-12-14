@@ -309,6 +309,19 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
         if (port.size() == 1 && port[0] >= '0' && port[0] <= '3' && m.value.isInt())
             addUnique(&src, "ro.thimsy.device.panels.mount_rotation." + port, std::to_string(m.value.asInt()));
     }
+    // DUAL-PANEL-b2 (CU-DUAL-PANEL-6): each panel's backlight, by video port, as a name under
+    // /sys/class/backlight (the Control Center's brightness sliders; nano-144's
+    // persist.gammaos.nano.cc.bl_bottom and bl_top). A name that could leave that folder is skipped.
+    for (const auto& b : d["panels"]["backlight"].members()) {
+        const std::string port = sanitizeKeyPart(b.key);
+        if (port.size() != 1 || port[0] < '0' || port[0] > '3' || !b.value.isString()) continue;
+        const std::string name = b.value.asString();
+        bool ok = !name.empty() && name.size() <= 64 && name[0] != '.';
+        for (char c : name)
+            ok = ok && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                        c == '_' || c == '-' || c == '.' || c == ':');
+        if (ok) addUnique(&src, "ro.thimsy.device.panels.backlight." + port, name);
+    }
     return src;
 }
 
