@@ -457,3 +457,54 @@ TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
     EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1);
     EXPECT_FALSE(d.router->intercept());
 }
+
+// ---- the two-finger tap over a game (W40-D3d; nano/NanoTwoFingerTap.h, core/TouchTap.h) ----
+
+TEST(RouterTwoFingerTap, OffByDefault) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    EXPECT_FALSE(a.router->twoFingerTapOn());
+    EXPECT_FALSE(a.router->twoFingerTap(100 * kMs));
+    EXPECT_FALSE(a.host.called("summon 1 player 1"));
+}
+
+TEST(RouterTwoFingerTap, OnOverAGameItOpensTheQuickMenuAsTheFunctionButtonDoes) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}, {pp::kTwoFingerTapKey, "true"}});
+    EXPECT_TRUE(a.router->twoFingerTapOn());
+    a.router->tapConnected(7, 0);
+    EXPECT_TRUE(a.router->twoFingerTap(100 * kMs));
+    // The function button's summon: the lease first, then Android's keys and the tap's record.
+    EXPECT_TRUE(a.router->intercept());
+    EXPECT_TRUE(a.router->leased(7));
+    EXPECT_EQ(a.host.store[pp::kSummonKey], "1");
+    EXPECT_EQ(a.host.store[pp::kShowOverlayKey], "1");
+    EXPECT_LT(a.host.at("intercept on"), a.host.at("summon 1 player 1"));
+    // The menu is shown: a second tap does nothing (Android's show_overlay test).
+    a.host.calls.clear();
+    EXPECT_FALSE(a.router->twoFingerTap(200 * kMs));
+    EXPECT_EQ(a.host.calls, std::vector<std::string>{});
+}
+
+TEST(RouterTwoFingerTap, NotWithoutAGameNorWithNoNanoMenuOverIt) {
+    // Nano's own screen: its menus read the touches themselves (NanoMenu::multiTouchFrame).
+    Arc home({{pp::kOverlayPathKey, "a"}, {pp::kTwoFingerTapKey, "1"}});
+    EXPECT_FALSE(home.router->twoFingerTap(100 * kMs));
+    // A game with no Nano menu over it: nothing to open (the function button asks the game's own).
+    Arc bare({{pp::kOverlayPathKey, "none"}, {pp::kStagePidKey, "100"}, {pp::kTwoFingerTapKey, "1"}});
+    EXPECT_FALSE(bare.router->twoFingerTap(100 * kMs));
+    EXPECT_FALSE(bare.host.called("summon 1 player 1"));
+    // show_overlay already "1" (the menu up, no lease yet): Android's nanoOverApp says no.
+    Arc shown({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}, {pp::kTwoFingerTapKey, "1"},
+               {pp::kShowOverlayKey, "1"}});
+    EXPECT_FALSE(shown.router->twoFingerTap(100 * kMs));
+}
+
+TEST(RouterTwoFingerTap, TheSwitchIsReadWhenItChanges) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.set(pp::kTwoFingerTapKey, "yes", 10);
+    EXPECT_TRUE(a.router->twoFingerTapOn());
+    a.set(pp::kTwoFingerTapKey, "false", 20);
+    EXPECT_FALSE(a.router->twoFingerTapOn());
+    // Its key wakes padd (padd_settings.d/chords.inc), but it is no Settings row (nano-144 has none).
+    EXPECT_TRUE(pp::isWatched(pp::kTwoFingerTapKey));
+    EXPECT_FALSE(pp::isPaddSetting(pp::kTwoFingerTapKey));
+}

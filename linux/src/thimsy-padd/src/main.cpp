@@ -58,6 +58,7 @@
 #include "core/Players.h"
 #include "core/Router.h"
 #include "core/Rumble.h"
+#include "core/TouchTap.h"
 #include "io/Control.h"
 #include "io/EvdevSource.h"
 #include "io/UinputSink.h"
@@ -143,6 +144,7 @@ enum Kind : uint32_t {
     kLedTimer,
     kTapClient,  // index: the client's fd
     kKeyboard,   // index: Daemon::keyboards_
+    kTouch,      // index: Daemon::touches_
 };
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
 
@@ -350,6 +352,10 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void grabKeyboards();
     void releaseKeyboards();
     void keyboardEvents(size_t i);
+    // Touchscreens watched for the two-finger tap (core/TouchTap.h) while its switch is on: opened,
+    // never grabbed or hidden (the game reads every touch); closed when the switch goes off.
+    void syncTouchscreens();
+    void touchEvents(size_t i);
 
     Options opt_;
     PadSpec spec_;
@@ -383,6 +389,14 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
         std::unique_ptr<EvdevSource> src;
     };
     std::vector<Keyboard> keyboards_;
+
+    // The touchscreens watched (syncTouchscreens); an empty slot is reused (the epoll tag's index).
+    struct Touch {
+        std::string event;
+        std::unique_ptr<EvdevSource> src;
+        std::unique_ptr<TouchTap> tap;
+    };
+    std::vector<Touch> touches_;
 
     // The shader worker (toggleShader): started at the first flip, ended at exit.
     std::thread shaderThread_;
@@ -533,6 +547,8 @@ void Daemon::scan() {
     }
     // A keyboard plugged in while the menu is shown is the menu's too.
     if (router_.intercept()) grabKeyboards();
+    // A touchscreen plugged in while the two-finger tap is on is watched too.
+    syncTouchscreens();
     // A pad left to games that went (or whose node number another device took) is forgotten.
     for (auto it = abandoned_.begin(); it != abandoned_.end();) {
         bool there = false;
@@ -800,6 +816,8 @@ void Daemon::present(bool timedOut) {
     if (control_) control_->setReady(true);
     // The hotkey layer's settings, now that the pad's layout is known, and the players.
     router_.padReady(eventNodeOf(opt_.sysDir, pad_->sysName()), nowNs());
+    // The two-finger tap's switch is read now: the touchscreens, if it is on.
+    syncTouchscreens();
     say("%s ready", kPadName);
 }
 
@@ -889,6 +907,7 @@ void Daemon::stopAllRumble() {
 void Daemon::applyControl() {
     const MotorLevel motor = router_.motorLevel();
     router_.applySettings(nowNs());
+    syncTouchscreens();
     // PWM Enable or Intensity changed during a rumble: what plays now, again, at the new level.
     const VibCommand now = rumble_.current(nowNs());
     if (resendOnLevelChange(motor, router_.motorLevel(), now, rumbleOn_)) vibrate({now});
@@ -992,6 +1011,59 @@ void Daemon::releaseKeyboards() {
         k.src.reset();  // closing ends the grab: the game reads it again
     }
     keyboards_.clear();
+}
+
+void Daemon::syncTouchscreens() {
+    if (!router_.twoFingerTapOn()) {
+        for (Touch& t : touches_) {
+            if (t.src) epoll_ctl(ep_, EPOLL_CTL_DEL, t.src->fd(), nullptr);
+        }
+        touches_.clear();
+        return;
+    }
+    EvdevSource::Paths paths;
+    paths.devInputDir = opt_.devInputDir;
+    paths.privateDir = opt_.privateDir;
+    for (const NodeEntry& n : listNodes(opt_.sysDir)) {
+        if (openEvents_.count(n.event) || mirrorEvents_.count(n.event) || !isTouchscreenNode(n.cls)) continue;
+        bool taken = false;
+        for (const Touch& t : touches_) taken = taken || (t.src && t.event == n.event);
+        if (taken) continue;
+        std::string err;
+        std::unique_ptr<EvdevSource> s = EvdevSource::open(n, paths, &err);
+        if (!s) {
+            if (opt_.verbose) say("%s: touchscreen: %s", n.event.c_str(), err.c_str());
+            continue;
+        }
+        size_t i = 0;
+        while (i < touches_.size() && touches_[i].src) ++i;
+        if (i == touches_.size()) touches_.emplace_back();
+        if (!add(s->fd(), tag(kTouch, static_cast<uint32_t>(i)))) {
+            say("%s: epoll: %s", n.event.c_str(), strerror(errno));
+            continue;
+        }
+        if (opt_.verbose) say("%s (%s): touchscreen watched for the two-finger tap", n.event.c_str(), n.name.c_str());
+        touches_[i].event = n.event;
+        touches_[i].tap = std::make_unique<TouchTap>(s->caps());
+        touches_[i].src = std::move(s);
+    }
+}
+
+void Daemon::touchEvents(size_t i) {
+    Touch& t = touches_[i];
+    std::vector<SourceEvent> in;
+    const EvdevSource::Read r = t.src->readEvents(0, &in);
+    for (const SourceEvent& e : in) {
+        if (t.tap->event(e) && router_.twoFingerTap(nowNs()) && opt_.verbose) {
+            say("%s: two-finger tap: Quick Menu", t.event.c_str());
+        }
+    }
+    if (r != EvdevSource::Read::Ok) {
+        say("%s: touchscreen %s", t.event.c_str(), r == EvdevSource::Read::Gone ? "gone" : "read failed");
+        epoll_ctl(ep_, EPOLL_CTL_DEL, t.src->fd(), nullptr);
+        t.src.reset();
+        t.tap.reset();
+    }
 }
 
 void Daemon::keyboardEvents(size_t i) {
@@ -1142,6 +1214,9 @@ int Daemon::run() {
                 case kKeyboard:
                     if (idx < keyboards_.size() && keyboards_[idx].src) keyboardEvents(idx);
                     break;
+                case kTouch:
+                    if (idx < touches_.size() && touches_[idx].src) touchEvents(idx);
+                    break;
                 case kPad:
                     if (!pad_->handleRequests(this)) say("uinput read: %s", strerror(errno));
                     break;
@@ -1199,6 +1274,7 @@ int Daemon::run() {
     router_.clearPlayers();
     stopShaderWorker();
     releaseKeyboards();
+    touches_.clear();
     if (control_) control_->set(thimsy::padd::kFnKey, "");
     // No padd, no intercept: the mirror says so.
     if (control_) control_->set(kInterceptKey, "0");

@@ -195,6 +195,22 @@ class CommittedRecipes(unittest.TestCase):
         for h in v["THIMSY_PADD_NANO_HEADERS"].split():
             self.assertTrue((REPO / "nano" / h).is_file(), h)
 
+    def test_padd_unpacks_every_nano_header_it_includes(self):
+        """The image build gives padd only the Nano headers the recipe lists (its unpack), and
+        CMakeLists.txt checks the same list, so a Nano header padd's sources include and the list
+        leaves out breaks the image only (NanoBackHold.h was such a one until W40-D3d)."""
+        mk = LINUX / "package/thimsy-padd/thimsy-padd.mk"
+        listed = set(lp.Recipe(mk).vars["THIMSY_PADD_NANO_HEADERS"].split())
+        src = LINUX / "src/thimsy-padd"
+        included = set()
+        for f in list((src / "src").rglob("*.cpp")) + list((src / "src").rglob("*.h")):
+            included |= set(re.findall(r'^#include "(Nano\w+\.h)"', f.read_text(encoding="utf-8"), re.M))
+        self.assertTrue(included)
+        self.assertEqual(sorted(included - listed), [])
+        cmake = (src / "CMakeLists.txt").read_text(encoding="utf-8")
+        checked = set(re.findall(r"Nano\w+\.h", cmake[cmake.index("foreach(_h"):cmake.index("endforeach()")]))
+        self.assertEqual(sorted(listed ^ checked), [])
+
     def test_gpl_package_menu_is_sourced(self):
         top = (LINUX / "Config.in").read_text(encoding="utf-8")
         self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/Config.in"', top)

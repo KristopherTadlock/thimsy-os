@@ -30,6 +30,11 @@ What it does for every pad, the built-in one and each mirror alike:
   off gives the button to games. Back (`pad.hotkey.back`) acts on release, and doubles as the
   function button on devices with none (`pad.hotkey.fallback`). PADD-CHORDS
   (`docs/linux/DECISIONS.md`).
+- **The two-finger tap over a game** (W40-D3d, `docs/linux/DECISIONS.md` CU-W40-D3-7): while
+  `persist.gammaos.nano.two_finger_quickmenu` is on (off by default, as nano-144), padd opens every
+  direct-touch panel (`core/TouchTap.h`'s `isTouchscreenNode`), never grabbing or hiding it, and a
+  two-finger tap over a game opens the Quick Menu as the function button does, with nano-144's rule
+  (`nano/NanoTwoFingerTap.h`). With the switch off nothing reads the touchscreen.
 - **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
   Save, load, fast forward, rewind, quit and the menu action run the running definition's hotkey
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from

@@ -30,7 +30,8 @@ THIMSY_PADD_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-sh
 # NanoPadTransform.h and NanoPadRemap.h (the pad settings, PADD-XFORM) are dual-licensed
 # Apache-2.0 OR MIT (decision I5).
 THIMSY_PADD_NANO_HEADERS = NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h \
-	NanoPadMerge.h NanoRumbleRoute.h NanoPadLights.h NanoPadTransform.h NanoPadRemap.h
+	NanoPadMerge.h NanoRumbleRoute.h NanoPadLights.h NanoPadTransform.h NanoPadRemap.h NanoBackHold.h \
+	NanoTwoFingerTap.h
 define THIMSY_PADD_NANO_HEADERS_UNPACK
 	mkdir -p $(@D)/nano-shared
 	$(TAR) -xzf $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/nano-$(THIMSY_GIT_SHA).tar.gz \

@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "NanoBackHold.h"
+#include "NanoTwoFingerTap.h"
 #include "NanoRumbleRoute.h"
 #include "core/PadClass.h"
 #include "core/Xform.h"
@@ -453,6 +454,24 @@ void Router::tick(int64_t nowNs) {
     chords_.tick(nowNs, &actions_);
     hot_.tick(nowNs, &hotOut_);
     runActions();
+}
+
+// Android's NanoTwoFingerTap posts nanoSummonQuickMenu (qs_summon and show_overlay) when nanoOverApp()
+// holds; here the summon goes the function button's way, so the leases, the tap's record and the
+// keys are the same. nanoOverApp's other tests (the screen awake, the boot over, no drastic-nano
+// session, no rescue) have no Linux counterpart: a game in front is the stage's or the session's pid.
+bool Router::twoFingerTap(int64_t nowNs) {
+    now_ = nowNs;
+    const ChordConfig& c = chords_.config();
+    const bool menuShown = intercept_ || host_->get(pp::kShowOverlayKey) == "1";
+    if (!android::twofinger::summons(c.twoFingerTap, chords_.gameRunning(), menuShown, c.overlay)) return false;
+    ChordAction a;
+    a.kind = ChordAction::Kind::Summon;
+    a.summon = 1;
+    a.controller = Chords::kBuiltIn;
+    actions_.push_back(a);
+    runActions();
+    return true;
 }
 
 int64_t Router::nextDeadlineNs() const {

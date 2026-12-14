@@ -43,3 +43,10 @@ THIMSY_PADD_WATCH(kOverlayPathKey)
 // (C-7a: "menu", the game's own menu, when no overlay is there). The hotkey router (PADD-ROUTER) or
 // the session (STAGE-2) acts on a new seq.
 THIMSY_PADD_KEY(kActionKey, "sys.thimsy.padd.action")
+
+// The two-finger tap over a game (W40-D3d, nano/NanoTwoFingerTap.h's kProp; FEATURE-GAPS Q-18): on,
+// padd watches the touchscreen and a two-finger tap over a game opens the Quick Menu. Off by default,
+// as nano-144. Not a setting: nano-144 has no row for it (a property set by hand), so neither does
+// Linux; padd only hears its change.
+THIMSY_PADD_KEY(kTwoFingerTapKey, "persist.gammaos.nano.two_finger_quickmenu")
+THIMSY_PADD_WATCH(kTwoFingerTapKey)
