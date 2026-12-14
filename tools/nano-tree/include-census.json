@@ -1287,6 +1287,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/sys/system_properties.h",

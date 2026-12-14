@@ -79272,10 +79272,10 @@ index 0fe8f2e31e5..0aaddaf06f3 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
 new file mode 100644
-index 00000000000..cec409951fb
+index 00000000000..27f0e86e127
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
-@@ -0,0 +1,812 @@
+@@ -0,0 +1,815 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -79327,6 +79327,7 @@ index 00000000000..cec409951fb
 +
 +#include "NanoOverlayRaise.h"   // kSummonQuickMenu, for a pop-up that yields to the Quick Menu
 +#include "NanoOverlayPause.h"   // which raises hold the game (overlaypause::raiseHolds)
++#include "platform/seams/OverlayLayer.h"   // whether the overlay has its layer (CU-OVERLAY-SEAM, CU-W40-D3-4)
 +
 +namespace android {
 +
@@ -79412,7 +79413,9 @@ index 00000000000..cec409951fb
 +    if (mOverlayMode) {
 +        if (mOverlayLaunchPending) return "app launching";
 +        if (property_get_bool("sys.gammaos.nano.killing", false)) return "app closing";
-+        if (!mOverlayShown && mFlingerSurfaceControl == nullptr) return "no layer";
++        // The overlay layer seam's own word (CU-W40-D3-4): Linux's plane-hook layer has no
++        // SurfaceControl, and a pop-up over a game raises it like Android's.
++        if (!mOverlayShown && !nanoseam::overlaylayer::ready()) return "no layer";
 +    } else if (mExitRequested || mWaitForRelease || mLaunchFadeStart > 0) {
 +        return "app launching";
 +    }
@@ -80181,7 +80184,7 @@ index 92188cbb3b8..200a33be0ea 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..d2368e70dd2 100644
+index b0e278f3bc0..0a579d84560 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,6 +32,8 @@
@@ -82345,7 +82348,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          mTopRingShown = true;
      }
  }
-@@ -5178,17 +5917,92 @@ void NanoMenu::renderTopFocusRing() {
+@@ -5178,17 +5917,99 @@ void NanoMenu::renderTopFocusRing() {
  void NanoMenu::hideTopFocusRing() {
      if (!mTopRingShown) return;
      if (mOverlayShown) { mTopRingShown = false; return; }   // never hide a layer the real overlay owns
@@ -82367,8 +82370,13 @@ index b0e278f3bc0..d2368e70dd2 100644
 +// about every 250 ms.
 +void NanoMenu::bannerParkedTick() {
 +    if (!mOverlayMode || mOverlayShown) return;
-+    const bool show = mBanner.up && mPromptOwner && mDisplayShown && mFlingerSurfaceControl != nullptr &&
-+                      !property_get_bool("sys.gammaos.drastic_nano.session", false);
++    // The layer is the overlay layer seam's (CU-OVERLAY-SEAM): ready() is the layer's own word that it
++    // exists, on every platform (Android: the same SurfaceControl as mFlingerSurfaceControl in overlay
++    // mode; Linux: the plane hook's layer, which has no SurfaceControl, CU-W40-D3-4). Asked last: on
++    // Linux it also binds the layer's next target, which the banner's frame then draws into.
++    const bool show = mBanner.up && mPromptOwner && mDisplayShown &&
++                      !property_get_bool("sys.gammaos.drastic_nano.session", false) &&
++                      nanoseam::overlaylayer::ready();
 +    // mUiOnPanel follows only as Nano draws (dualPanelTick): parked after a menu over the game, it
 +    // still says the panel. The parked layer is the monitor's: the UI's surface goes back to it (the
 +    // next raise puts the UI where it belongs again).
@@ -82389,7 +82397,7 @@ index b0e278f3bc0..d2368e70dd2 100644
 +// The parked layer stops being the banner's: its crop goes (the overlay and the focus ring draw the
 +// whole layer), hidden too when hide is set. Nothing when the banner does not have it.
 +void NanoMenu::bannerLayerRelease(bool hide) {
-+    if (mBannerLayerShown && mFlingerSurfaceControl != nullptr) {
++    if (mBannerLayerShown && nanoseam::overlaylayer::ready()) {
 +        nanoseam::overlaylayer::setCrop(0, 0, 0, 0,   // empty: no crop
 +                                        hide ? nanoseam::overlaylayer::Visibility::Hide
 +                                             : nanoseam::overlaylayer::Visibility::Keep);
@@ -82398,6 +82406,8 @@ index b0e278f3bc0..d2368e70dd2 100644
 +    mBannerDrawnGen = 0;
 +}
 +
++// Called from bannerParkedTick only, just after the seam's ready() (which, on Linux, bound the layer's
++// next target in this context; the make-current below keeps that binding).
 +void NanoMenu::renderParkedBanner() {
 +    eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
 +    glViewport(0, 0, mWidth, mHeight);
@@ -82442,7 +82452,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[0], mSecondaryEglSurfaces[0], mContext);
      glViewport(0, 0, mWidth, mHeight);
      {
-@@ -5226,6 +6040,7 @@ void NanoMenu::ccHideForIme() {
+@@ -5226,6 +6047,7 @@ void NanoMenu::ccHideForIme() {
  }
  
  void NanoMenu::renderControlCenterFrame() {
@@ -82450,7 +82460,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      if (mSecondaryEglSurfaces.empty()) {
          setupSecondaryEglSurfaces();
          if (mSecondaryEglSurfaces.empty()) return;   // genuine single-screen / setup failed
-@@ -5586,6 +6401,21 @@ void NanoMenu::refreshUserFontScale() {
+@@ -5586,6 +6408,21 @@ void NanoMenu::refreshUserFontScale() {
  }
  
  void NanoMenu::render() {
@@ -82472,7 +82482,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      static bool sFirstFrame = true;
      if (sFirstFrame) {
          sFirstFrame = false;
-@@ -5593,12 +6423,29 @@ void NanoMenu::render() {
+@@ -5593,12 +6430,29 @@ void NanoMenu::render() {
      // Perf probe (dual-screen SetupWizard): per-frame render() start time. Logged (throttled) only
      // while the wizard runs, so we can see nano's per-frame CPU cost while setup.sh provisions.
      const int64_t sSetupRenderT0 = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -82502,7 +82512,7 @@ index b0e278f3bc0..d2368e70dd2 100644
  
      // GammaOS System Update (OTA): pump the check/download state machine + live download %
      // while the flow owns the shared dialog (NanoMenuOta.cpp). A handoff exits the process.
-@@ -5614,7 +6461,11 @@ void NanoMenu::render() {
+@@ -5614,7 +6468,11 @@ void NanoMenu::render() {
  
      // Allow at most one glyph-atlas recycle per frame (see ensureGlyph): the
      // first overflow rewinds the atlas, later overflows in the same frame fall
@@ -82515,7 +82525,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      mGlyphAtlasReset = false;
  
      // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text
-@@ -5639,9 +6490,8 @@ void NanoMenu::render() {
+@@ -5639,9 +6497,8 @@ void NanoMenu::render() {
      // provisioning script needs the SoC. Skip the animated wallpaper on the primary (plain black
      // behind the setup UI) and skip all wallpaper/backdrop rendering on the secondary panel, while
      // still drawing the interactive touch overlays (net wizard / global search / OSK) so Wi-Fi/BT
@@ -82527,7 +82537,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      // The INSTALLING step is where setup.sh provisions (the CPU-critical phase; no user interaction,
      // no OSK). There, additionally skip the secondary panel entirely and throttle the render loop to
      // ~10fps (see the end of render()). nano's render thread runs SCHED_FIFO (RT), so a 60fps loop
-@@ -5658,7 +6508,7 @@ void NanoMenu::render() {
+@@ -5658,7 +6515,7 @@ void NanoMenu::render() {
      // page-flip drain that paces the frame waited on it every frame and the wizard ran at
      // 26 to 30 fps even when the render itself fit a vblank. With the secondary skipped the
      // frame is gated by the top panel alone; the bottom panel simply keeps its last (black)
@@ -82536,7 +82546,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      // secondary render pass below: nothing is drawn there during setup anyway.
      static int sSetupSecondaryBlackFrames = 0;
      if (setupBlankDual) { if (sSetupSecondaryBlackFrames < 64) sSetupSecondaryBlackFrames++; }
-@@ -5715,13 +6565,13 @@ void NanoMenu::render() {
+@@ -5715,13 +6572,13 @@ void NanoMenu::render() {
      // Half Resolution (Theme Settings): three INDEPENDENT per-subsystem toggles - wave wallpaper, glass
      // icons, and the PSP clock - each renders ONLY its subsystem at half res and sharp-linear upscales it.
      // Shared scope: the TRUE PS3 XMB home only - not DSi/Minima (mPs3Xmb is shared by all three home
@@ -82553,7 +82563,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                             !(mVidActive || mVidEnterT > 0.001f) &&
                             !(mOverlayMode && !mOverlayWallpaper);
      mWaveHalfActive  = mPs3HalfResWave  && halfScope;
-@@ -5771,7 +6621,7 @@ void NanoMenu::render() {
+@@ -5771,7 +6628,7 @@ void NanoMenu::render() {
          float textScale = fminf((float)vpW / 1080.0f, (float)vpH / 720.0f);
          if (textScale < 0.5f) textScale = 0.5f;
          float loadScale = 2.5f * textScale;
@@ -82562,7 +82572,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          float msgW = measureText(msg, loadScale);
          float msgX = ((float)vpW - msgW) / 2.0f;
          float msgY = (float)vpH * 0.78f;
-@@ -5815,33 +6665,14 @@ void NanoMenu::render() {
+@@ -5815,33 +6672,14 @@ void NanoMenu::render() {
                    : (mNdsStackMode == 1 || (mNdsStackMode == 0 && ndsTallSingle));
      }
  
@@ -82599,7 +82609,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      }
  
      // GammaOS: Secondary display pass — wallpaper only, no menu/icons/text.
-@@ -5861,6 +6692,7 @@ void NanoMenu::render() {
+@@ -5861,6 +6699,7 @@ void NanoMenu::render() {
          glClearColor(0.0f, 0.0f, 0.0f, nanoSecondaryClearAlpha(mOverlayMode, mOverlayWallpaper));
          glClear(GL_COLOR_BUFFER_BIT);
          mRenderingPanel = 1;   // this whole pass targets the BOTTOM panel: pick the bottom wallpaper
@@ -82607,7 +82617,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -5875,22 +6707,7 @@ void NanoMenu::render() {
+@@ -5875,22 +6714,7 @@ void NanoMenu::render() {
              // on rotated single-display devices (RK3576 1080x1920).
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -82631,7 +82641,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // DSi theme dual-panel: the carousel (bottom DS screen) renders onto the
              // secondary panel. A live secondary always shows DSi content (never the PS3 wave),
              // independent of the primary's stacking mode. The NDS draw helpers project via
-@@ -5917,8 +6734,9 @@ void NanoMenu::render() {
+@@ -5917,8 +6741,9 @@ void NanoMenu::render() {
              // DSi theme), so the results never appeared - draw them here on the secondary panel.
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -82642,7 +82652,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // Minima dual-panel: the interactive list is on the PRIMARY (top) panel; the secondary
              // (bottom) panel wears the Minima backdrop + big clock, not the XMB wave. The setup
              // wizard / global search / OSK still draw on this touch panel.
-@@ -5929,7 +6747,7 @@ void NanoMenu::render() {
+@@ -5929,7 +6754,7 @@ void NanoMenu::render() {
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();
              mWidth = sw; mHeight = sh;
@@ -82651,7 +82661,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // ES-DE dual-panel: a plain themed backdrop on the bottom for now (the
              // interactive views stay on the primary). Remap to the secondary AHB dims.
              int sw = mWidth, sh = mHeight;
-@@ -5942,11 +6760,10 @@ void NanoMenu::render() {
+@@ -5942,11 +6767,10 @@ void NanoMenu::render() {
          } else {
              glEnable(GL_BLEND);
              glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -82665,7 +82675,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // ring rotates, so we write the CURRENT slot every frame (fresh or cached) - no stale slot.
              // While the OSK is up on this panel, DISABLE the 30fps cache: the cached-frame blit alternates
              // with fresh frames and re-presents a snapshot taken BEFORE the keyboard, so the OSK backdrop
-@@ -5959,17 +6776,8 @@ void NanoMenu::render() {
+@@ -5959,17 +6783,8 @@ void NanoMenu::render() {
                  bottomClockCacheBlit();   // re-present the cached wave+clock (skips renderEffect + clock)
              } else {
                  renderEffect();
@@ -82685,7 +82695,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                  if (bottomClock) {
                      int sw = mWidth, sh = mHeight;
                      mWidth = sAhbTargetSecondary.w; mHeight = sAhbTargetSecondary.h;
-@@ -5991,7 +6799,14 @@ void NanoMenu::render() {
+@@ -5991,7 +6806,14 @@ void NanoMenu::render() {
              }
              glDisable(GL_BLEND);
          }
@@ -82700,7 +82710,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          maybeNanoScreenshotSecondary();   // debug capture of the DRM bottom (AHB) panel
      }
  
-@@ -6024,7 +6839,8 @@ void NanoMenu::render() {
+@@ -6024,7 +6846,8 @@ void NanoMenu::render() {
      // always sees the dimmed running app, never the wallpaper (user request). The
      // scrim is dark but the live app stays visible (persist.gammaos.nano.overlay.dim
      // default 0.90 = 90% black, 10% app showing through - user request).
@@ -82710,7 +82720,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      if (mOverlayMode && !ovWallpaper) {
          // In-game XMB top level: clear to a BLACK scrim baked into the alpha
          // channel (0,0,0, dim). SurfaceFlinger shows the LIVE app at (1-dim)
-@@ -6054,6 +6870,10 @@ void NanoMenu::render() {
+@@ -6054,6 +6877,10 @@ void NanoMenu::render() {
              // and the clock's own backdrop-blur darken (ramps with clockReveal) fades the game
              // gently into the scrim as the disc drops in (user: no black on summon).
              ovScrim = 0.0f;
@@ -82721,7 +82731,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          } else if (mPs3Xmb && mPspClockEnabled && mPspClockReveal > 0.0f) {
              float clkReveal = (mPspClockReveal - 0.3f) / 0.7f;
              if (clkReveal < 0.0f) clkReveal = 0.0f;
-@@ -6115,7 +6935,7 @@ void NanoMenu::render() {
+@@ -6115,7 +6942,7 @@ void NanoMenu::render() {
              static int sOvWave = -1;
              if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
              bool mpWavesVis = (mMpActive && mMpVis == 0);
@@ -82730,7 +82740,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                  ps3::layoutComputeNative(mWidth, mHeight);
                  ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
                                sDrmActive && sDrmGlRotation, /*compositeToScreen=*/mpWavesVis);
-@@ -6130,11 +6950,11 @@ void NanoMenu::render() {
+@@ -6130,11 +6957,11 @@ void NanoMenu::render() {
          // ES-DE has no wave) - and a theme with no background element should show the dark clear, not
          // a wave. Skipping renderEffect() there avoids loading the 85-keyframe wave (~21 MB) and its
          // cold-GPU render-thread stall for a wallpaper that cannot be seen. Keep it on any frame that
@@ -82744,7 +82754,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                                    && mPs3Stack.empty()
                                    && (mEsdeMenuActive || mEsdeMenuClosing
                                        || (!ndsInModal() && !mOskActive));
-@@ -6181,31 +7001,39 @@ void NanoMenu::render() {
+@@ -6181,31 +7008,39 @@ void NanoMenu::render() {
      // overlays), so the OSK/IME must render on the PRIMARY instead of the (now blank) bottom panel -
      // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
      // primary for the whole of setup.
@@ -82798,7 +82808,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          // a media player, or the in-game scrim overlay); stopped otherwise.
          // Also silence the home BGM the instant a launch begins (the home launch fade, or an
          // overlay launch) so it does not bleed into the game/app (user: stop the bgm when we
-@@ -6214,7 +7042,7 @@ void NanoMenu::render() {
+@@ -6214,7 +7049,7 @@ void NanoMenu::render() {
          // app_launched is the LIVE "a nano app is running" signal; mOverlayWallpaper is only
          // re-evaluated on overlay show, so after a launch FROM the overlay it stays stale-true
          // and the ambiance would keep playing over the game. Gate on app_launched directly.
@@ -82807,7 +82817,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                          && !(mOverlayMode && !mOverlayWallpaper)
                          && mLaunchFadeStart == 0 && !mOverlayLaunchPending
                          && !property_get_bool("sys.gammaos.nano.app_launched", false)
-@@ -6224,28 +7052,17 @@ void NanoMenu::render() {
+@@ -6224,28 +7059,17 @@ void NanoMenu::render() {
                          && property_get_bool("persist.gammaos.nano.nds.ambiance", true));
          // PS3 XMB theme: hold card0 open through the pre-boot-complete window so nav SFX are audible
          // in the early menu (self-gates to !mNdsTheme; the DSi hold is ndsAmbianceTick above). Runs
@@ -82840,7 +82850,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // GammaOS: PSP Go slide clock summoned (slide-close) in a non-XMB theme. Render via the
              // XMB path for the summon's duration so drawPspClock (inside renderPs3Xmb, which also
              // fills the wave FBO/workTex + rotation the clock's glass samples) runs; the full-screen
-@@ -6263,12 +7080,12 @@ void NanoMenu::render() {
+@@ -6263,12 +7087,12 @@ void NanoMenu::render() {
              // used) - see drawPspClockThemeBackdrop.
              drawPspClockThemeBackdrop();
              renderPs3Xmb();
@@ -82855,7 +82865,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // On a true dual-panel device (RG DS) the DSi TOP screen fills the primary
              // panel and the carousel renders onto the secondary panel via the secondary
              // passes (DRM AHB above / SF EGL below). Detect a live secondary render target.
-@@ -6279,6 +7096,7 @@ void NanoMenu::render() {
+@@ -6279,6 +7103,7 @@ void NanoMenu::render() {
              appInfoTick();   // App Information submenu: renderPs3Xmb (which normally ticks it) is
                               // skipped in this theme, so drive the async framework fill here too -
                               // otherwise an app's Information hangs forever on "Loading...".
@@ -82863,7 +82873,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              fbTick();        // File Explorer / folder browser: adopt a directory listing the worker
                               // finished (same reason as appInfoTick - without this the browser is
                               // stuck on "Loading..." forever in the DSi theme).
-@@ -6302,10 +7120,10 @@ void NanoMenu::render() {
+@@ -6302,10 +7127,10 @@ void NanoMenu::render() {
                  if (mPs3WizActive) renderNetWizard();
                  if (mGSearchActive) renderGlobalSearch();
              }
@@ -82876,7 +82886,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // Minima home + its own modals. The option menu / list+slider choosers render as a Minima
              // side panel; confirm/message dialogs as a Minima dialog. Other modals (tz/lang pickers,
              // net wizard, global search, game info / boxart page, photo grid) still use the XMB chrome
-@@ -6332,12 +7150,13 @@ void NanoMenu::render() {
+@@ -6332,12 +7157,13 @@ void NanoMenu::render() {
              // OSK is on the bottom (oskOnSecondary true) so the top keeps the old behaviour.
              const bool minOtherModal = ndsInModal() && !minSidePanel && !minInfoPage && !minDialog
                                         && !minSearch && (!mOskActive || (mPs3WizActive && !oskOnSecondary))
@@ -82891,7 +82901,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                  fbTick();    // File Explorer / folder browser: adopt a finished directory listing
                               // (renderPs3Xmb, which normally ticks this, is skipped for the Minima
                               // home - without it the browser is stuck on "Loading..." forever).
-@@ -6352,10 +7171,10 @@ void NanoMenu::render() {
+@@ -6352,10 +7178,10 @@ void NanoMenu::render() {
                  else if (minDialog)  renderMinimaDialog(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                  else if (minSearch)  renderGlobalSearch();   // Minima-styled results overlay (see renderGlobalSearch)
              }
@@ -82904,7 +82914,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // ES-DE theme engine home (renderEsde). renderPs3Xmb is skipped for the home,
              // so pump the shared per-frame lifecycle ticks here exactly as DSi/Minima do,
              // or App Info / File Explorer / bulk-add would hang on "Loading...". Modals
-@@ -6365,10 +7184,12 @@ void NanoMenu::render() {
+@@ -6365,10 +7191,12 @@ void NanoMenu::render() {
                  esdeDlTick();            // join a finished downloader worker
                  scraperArtTick();
                  appInfoTick();
@@ -82917,7 +82927,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                  renderEsde();
                  renderEsdeMenu();
              } else {
-@@ -6377,19 +7198,26 @@ void NanoMenu::render() {
+@@ -6377,19 +7205,26 @@ void NanoMenu::render() {
                  // unskinned modals above - fall back to the shared XMB chrome to draw them. Without
                  // this the quick menu opened but rendered nothing over the ES-DE home.
                  const bool esdeNativeMenu = !mPs3Stack.empty();
@@ -82947,7 +82957,7 @@ index b0e278f3bc0..d2368e70dd2 100644
                  }
              }
          } else {
-@@ -6402,41 +7230,19 @@ void NanoMenu::render() {
+@@ -6402,41 +7237,19 @@ void NanoMenu::render() {
          else if (mGpCalibActive) renderGamepadCalib();
          else if (mGpCaptureActive) renderGamepadCapture();
          else if (mCpActive) renderColorPicker();
@@ -82997,7 +83007,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      } else if (mXmbMode) {
          renderXmb();
          if (mMenuState == MENU_WIFI) renderWifiScreen();
-@@ -6707,6 +7513,17 @@ void NanoMenu::render() {
+@@ -6707,6 +7520,17 @@ void NanoMenu::render() {
      }
      } // close drasticActive-else wrapper
  
@@ -83015,7 +83025,7 @@ index b0e278f3bc0..d2368e70dd2 100644
      // Mouse cursor overlay: drawn last (over the XMB, dialogs, OSK and scrims) while blend is
      // still enabled and before the screenshot capture, so it sits on top of everything and is
      // captured in the sys.gammaos.nano.shot PPM. Self-hides after a few idle seconds.
-@@ -6921,24 +7738,42 @@ if (sRingPrimedCount >= 2) {
+@@ -6921,24 +7745,42 @@ if (sRingPrimedCount >= 2) {
          // Scrim mode (a live app behind us) is deliberately left translucent so the
          // dimmed app keeps showing through. The surface never changes between the two,
          // so the switch is seamless and the overlay stays warm/instant.
@@ -83063,7 +83073,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          // Restart path (returning from game): readyToRun() saw boot
          // already complete and skipped DRM splash, so the drmStop()
          // branch above never runs. Set up secondary EGL surfaces here
-@@ -6989,8 +7824,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6989,8 +7831,11 @@ if (sRingPrimedCount >= 2) {
      // instant the overlay is dismissed (show_overlay=0, also forced by overlayHide) so the opaque
      // RGBX surface never covers the running game's bottom screen. Toggle only on change.
      if (mOverlayMode && !mSecondaryWallpaperControls.empty()) {
@@ -83077,7 +83087,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              SurfaceComposerClient::Transaction t;
              for (const auto& sc : mSecondaryWallpaperControls) {
                  if (wantShown) t.show(sc); else t.hide(sc);
-@@ -7010,7 +7848,7 @@ if (sRingPrimedCount >= 2) {
+@@ -7010,7 +7855,7 @@ if (sRingPrimedCount >= 2) {
      // it self-adjusts: identity (1x) on a normal 640x480 canvas, 2x under a 640x960 dualstack canvas,
      // and reverts automatically when dualstack ends. Re-issue the transaction only when the logical
      // height changes; poll cheaply (~every 15 frames) since the tall size only toggles on app changes.
@@ -83086,7 +83096,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          static int sDsCoverCtr = 0;
          if ((sDsCoverCtr++ % 15) == 0) {
              for (size_t i = 0; i < mSecondaryWallpaperControls.size()
-@@ -7055,12 +7893,32 @@ if (sRingPrimedCount >= 2) {
+@@ -7055,12 +7900,32 @@ if (sRingPrimedCount >= 2) {
      // GammaOS: Render wallpaper (or bottom DS screen when drastic QR
      // is active) to secondary display(s). Switch to each secondary
      // EGL surface, render, swap.
@@ -83122,7 +83132,7 @@ index b0e278f3bc0..d2368e70dd2 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -7072,15 +7930,16 @@ if (sRingPrimedCount >= 2) {
+@@ -7072,15 +7937,16 @@ if (sRingPrimedCount >= 2) {
              drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -83148,7 +83158,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // DSi theme dual-panel: a live secondary always shows the carousel (never the PS3
              // wave), independent of the primary's stacking mode (same resolution as primary).
              // During first-run setup, show the DSi setup backdrop instead of the home carousel
-@@ -7090,7 +7949,8 @@ if (sRingPrimedCount >= 2) {
+@@ -7090,7 +7956,8 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();       // WiFi/BT setup wizard on the bottom panel
              if (i == 0 && mGSearchActive) renderGlobalSearch();   // global search results on the bottom panel
              if (i == 0) renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -83158,7 +83168,7 @@ index b0e278f3bc0..d2368e70dd2 100644
              // Minima live secondary (the RG DS bottom): the category + boxart panel, NOT the PS3 wave.
              // This is the pass that runs in overlay mode and after returning from an app (the DRM
              // secondary above is skipped once HWC owns the display), so it fixes the bottom showing
-@@ -7099,31 +7959,57 @@ if (sRingPrimedCount >= 2) {
+@@ -7099,31 +7966,57 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();
              if (i == 0 && mGSearchActive) renderGlobalSearch();
              if (i == 0) renderOsk();
