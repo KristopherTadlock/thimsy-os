@@ -497,20 +497,26 @@ Sleep, Volume or Brightness key is tapped there and does what the device's own k
 
 In order: `sys.thimsy.power.state=sleeping`; SIGSTOP to the game's process group; Wi-Fi stopped
 (`/etc/init.d/deferred/D30net stop`, when `/run/wpa_supplicant.pid` names a running process);
-backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
+every backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
 `power.mem_sleep`, default `deep`, if the kernel offers it, else `s2idle`); `mem` (else `freeze`)
 into `/sys/power/state`, which returns when the device wakes. Then the reverse: the hook's
-`sleep-post`; the backlight back; SIGCONT to the game; `D30net start`; `sys.thimsy.power.state=awake`.
-The family hook is run as `sh /usr/share/thimsy/family/<family>/hook sleep-pre`. A backlight that
-reads 0 when the sleep starts (Nano blanked the panel before it asked) is not written back at the
-wake, so it cannot undo Nano's own relight.
+`sleep-post`; the backlights back; SIGCONT to the game; `D30net start`; `sys.thimsy.power.state=awake`.
+The family hook is run as `sh /usr/share/thimsy/family/<family>/hook sleep-pre`.
+
+The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel
+device has one for each panel, and they are blanked and lit together, as the `brightness` request
+sets them together (nano-144's `NanoBacklight.h` drives every node). The sleep reads each one's
+`brightness`, writes 0 to it and keeps the level it read, by backlight; the wake writes each kept
+level back to its own backlight. A backlight that reads 0 when the sleep starts (Nano blanked the
+panel before it asked) is not kept and so not written at the wake, which cannot then undo Nano's own
+relight; the others are still given back. With no backlight device the plan has neither step.
 
 **The doze (W37-screen).** A sleep asked for while `thimsy-nano-scrape` runs does not suspend, as on
 Android, where the scraper's `nano_scrape` wakelock keeps the device up with the screen off. The
 session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, SIGSTOP to the game's
-group, the backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
+group, every backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
 (`D30net stop`, `sync`, the hook, `mem_sleep`, `state`) and the full wake follows it. Power, released
-1 s or more after the doze began and with the lid open, wakes it instead: the backlight back, SIGCONT
+1 s or more after the doze began and with the lid open, wakes it instead: the backlights back, SIGCONT
 to the game, `sys.thimsy.power.state=awake`. Opening the lid wakes it the same way, as on Android,
 on a clamshell such as the RG35XXSP: the doze keeps the device up, so the kernel's lid wake never
 comes, and without this the screen would stay dark and the game stopped until the scrape ends.
@@ -520,9 +526,9 @@ Thimsy Base has no logind (DECISIONS.md W37-screen-3).
 
 While a launch runs, its sleep's freeze and thaw go through the stage first (Launches, below).
 
-**A wake kept dark (SESSION-POWER's PlugWake).** A module's wake step that runs before the backlight
-comes back may keep the wake dark (`keepScreenOff`): the backlight stays off and its level stays saved
-(a later sleep does not read the dark panel's 0 over it), and once the wake's steps are done the
+**A wake kept dark (SESSION-POWER's PlugWake).** A module's wake step that runs before the backlights
+come back may keep the wake dark (`keepScreenOff`): every backlight stays off and the kept levels stay
+saved (a later sleep does not read the dark panels' 0 over them), and once the wake's steps are done the
 session sleeps again, as a doze while a module holds one. A module ends a doze with the screen on
 through `wakeScreen`, as Power does.
 
