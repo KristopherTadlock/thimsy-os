@@ -26,13 +26,20 @@
 //     no handler: it ends at once).
 //   - send opens the queue write-only and non-blocking, never O_CREAT (a queue made by the session
 //     would be root's), and sends the text and its NUL, as `umtprd -cmd:` does.
-//   - leftover: at the session's start, a UDC still bound to the gadget is unbound and a umtprd a
-//     session before left (its pid file names a live umtprd) gets SIGTERM. Taking such a
-//     connection over instead is mtp_plan.md 4.2's adoption, not built yet (TODO.md M4).
+//   - A session that restarts: liveConnection finds a connection a session before left whole (the
+//     gadget's UDC file names the UDC and the pid file a live umtprd), which the module adopts
+//     (watchExit: a pidfd for its end; readKept: what its slots held, /run/thimsy/usb/slots, kept
+//     with writeKept after each change). Anything less is a leftover: clearLeftover unbinds the
+//     UDC, sends SIGTERM to a live umtprd the pid file names, detaches the slots and removes the
+//     kept file (W40-D8d, mtp_plan.md 4.2).
+//   - An eject: releaseSlot unmounts the slot's bind with a plain umount (no MNT_DETACH), so it
+//     fails with EBUSY while the responder has a file of the drive open; the module retries it
+//     with pause between tries.
 //
 // On fake hardware (--fake-hw) configfs, FunctionFS and the tmpfs are folders under the root, the
 // binds and the queue's messages are lines in <root>/run/fake-hw/usb.log, mq_unlink is skipped, the
-// responder is the tool directory's umtprd (no jail), and the UDC file is a plain file.
+// responder is the tool directory's umtprd (no jail), and the UDC file is a plain file. A slot's
+// release is busy while <root>/run/fake-hw/usb-busy exists, and pause does not sleep.
 #pragma once
 
 #include <sys/types.h>
@@ -48,6 +55,7 @@ namespace session {
 namespace usb {
 
 constexpr const char kFakeLog[] = "/run/fake-hw/usb.log";
+constexpr const char kFakeBusy[] = "/run/fake-hw/usb-busy";
 
 enum class SendResult { Ok, Again, Error };
 
@@ -71,6 +79,9 @@ class UsbIo {
 
     virtual bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) = 0;
     virtual void unbindSlot(size_t slot) = 0;
+    // An eject's plain unmount of the slot (above); Ok when nothing is mounted there.
+    virtual ReleaseResult releaseSlot(size_t slot) = 0;
+    virtual void pause(Ms ms) = 0;
 
     // Writes conf, removes the old queue, starts umtprd; onExit runs on the session's loop when it
     // is reaped. Its pid, or -1.
@@ -78,6 +89,13 @@ class UsbIo {
     virtual void stopResponder(pid_t pid) = 0;
     virtual SendResult send(const std::string& text) = 0;
 
+    // At start: a connection a session before left whole, its umtprd's pid (0: none).
+    virtual pid_t liveConnection(const std::string& udc) = 0;
+    // A descriptor that becomes readable when pid ends (a pidfd), or -1.
+    virtual int watchExit(pid_t pid) = 0;
+    virtual std::string readKept() = 0;
+    // "" removes the file.
+    virtual void writeKept(const std::string& text) = 0;
     // At start: what a session before left (above).
     virtual void clearLeftover() = 0;
 };

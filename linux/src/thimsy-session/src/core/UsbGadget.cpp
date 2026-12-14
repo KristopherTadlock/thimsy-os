@@ -3,6 +3,7 @@
 #include "core/UsbGadget.h"
 
 #include <cstdio>
+#include <string>
 
 namespace thimsy {
 namespace session {
@@ -205,6 +206,82 @@ std::array<uint64_t, kSlotCount> SlotTable::gens() const {
     std::array<uint64_t, kSlotCount> g{};
     for (size_t s = 0; s < kSlotCount; ++s) g[s] = fill_[s].gen;
     return g;
+}
+
+uint64_t SlotTable::seed(size_t slot, const std::string& id, const std::string& path, bool readOnly) {
+    if (slot >= kSlotCount) return 0;
+    fill_[slot].id = id;
+    fill_[slot].path = path;
+    fill_[slot].readOnly = readOnly;
+    fill_[slot].gen = nextGen_++;
+    return fill_[slot].gen;
+}
+
+size_t SlotTable::slotOf(const std::string& id) const {
+    for (size_t s = 0; s < kSlotCount; ++s) {
+        if (!fill_[s].empty() && fill_[s].id == id) return s;
+    }
+    return kSlotCount;
+}
+
+std::string renderKept(const SlotTable& table, const std::array<uint64_t, kSlotCount>& bound,
+                       const std::array<uint64_t, kSlotCount>& have) {
+    std::string out;
+    for (size_t s = 0; s < kSlotCount; ++s) {
+        const bool isBound = bound[s] != 0 && table.at(s).gen == bound[s];
+        const char* shown = have[s] == 0 ? "none" : (isBound && have[s] == bound[s] ? "same" : "stale");
+        if (!isBound && have[s] == 0) continue;
+        const SlotFill& f = table.at(s);
+        out += std::to_string(s) + "\t" + (isBound ? "1" : "0") + "\t" + shown + "\t" +
+               (isBound && f.readOnly ? "1" : "0") + "\t" + (isBound ? f.id : "-") + "\t" + (isBound ? f.path : "-") + "\n";
+    }
+    return out;
+}
+
+std::vector<KeptSlot> parseKept(const std::string& text) {
+    std::vector<KeptSlot> out;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        if (nl == std::string::npos) nl = text.size();
+        const std::string line = text.substr(at, nl - at);
+        at = nl + 1;
+        std::vector<std::string> f;
+        size_t p = 0;
+        for (;;) {
+            const size_t t = line.find('\t', p);
+            f.push_back(line.substr(p, t == std::string::npos ? std::string::npos : t - p));
+            if (t == std::string::npos) break;
+            p = t + 1;
+        }
+        if (f.size() != 6) continue;
+        if (f[0].empty() || f[0].size() > 2 || f[0].find_first_not_of("0123456789") != std::string::npos) continue;
+        const size_t slot = static_cast<size_t>(std::stoul(f[0]));
+        if (slot >= kSlotCount) continue;
+        KeptSlot k;
+        k.slot = slot;
+        if (f[1] != "0" && f[1] != "1") continue;
+        k.bound = f[1] == "1";
+        if (f[2] == "none") {
+            k.shown = KeptSlot::Shown::None;
+        } else if (f[2] == "same") {
+            k.shown = KeptSlot::Shown::Same;
+        } else if (f[2] == "stale") {
+            k.shown = KeptSlot::Shown::Stale;
+        } else {
+            continue;
+        }
+        k.readOnly = f[3] == "1";
+        if (k.bound) {
+            if (f[4].empty() || f[4] == "-" || f[5].compare(0, 9, "/storage/") != 0 || f[5].find("..") != std::string::npos) continue;
+            k.id = f[4];
+            k.path = f[5];
+        } else if (k.shown != KeptSlot::Shown::Stale) {
+            continue;   // unbound and not shown: nothing to keep
+        }
+        out.push_back(k);
+    }
+    return out;
 }
 
 std::vector<SlotSync::Message> SlotSync::pending() const {
@@ -419,6 +496,20 @@ Ms Connection::nextDeadline() const {
     if (phase_ == Phase::Binding) return bindAt_;
     if (phase_ == Phase::Backoff) return retryAt_;
     return kNever;
+}
+
+void Connection::adopt(pid_t pid, Ms now) {
+    if (!supported_ || pid <= 0) return;
+    ready_ = true;
+    asleep_ = false;
+    responder_ = pid;
+    bound_ = true;
+    phase_ = Phase::Up;
+    configured_ = false;
+    upSince_ = now;
+    failures_ = 0;
+    bindAt_ = bindUntil_ = retryAt_ = kNever;
+    why_.clear();
 }
 
 void Connection::evaluate(Ms) {

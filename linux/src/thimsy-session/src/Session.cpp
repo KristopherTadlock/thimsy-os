@@ -1658,7 +1658,12 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
         case Verb::Eject: {
             std::vector<VolAction> acts;
             std::string err;
-            if (!vols_.eject(r.arg, &acts, &err)) {
+            const Volume* before = vols_.byId(r.arg);
+            // A module holding a mount of the drive (the Usb module's MTP slot) lets go first.
+            const std::string held = before && before->state == VolState::Mounted ? modules_.releaseDrive(r.arg) : "";
+            if (!held.empty()) {
+                result = "error:" + held;
+            } else if (!vols_.eject(r.arg, &acts, &err)) {
                 result = "error:" + err;
             } else {
                 runVol(acts);

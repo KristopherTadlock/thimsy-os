@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -1079,6 +1080,9 @@ class UsbTransfer(SessionCase):
         os.write(fd, msg.encode())
         os.close(fd)
 
+    def usb_log(self) -> str:
+        return self.r.read("/run/fake-hw/usb.log")
+
     def gadget(self, rel: str) -> str:
         return self.r.read(self.GADGET + "/" + rel).strip()
 
@@ -1117,6 +1121,28 @@ class UsbTransfer(SessionCase):
         self.set_prop("sys.thimsy.session.request", "1:usb:transfer:on")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="usb:transfer:on answered")
         self.assertEqual(len(self.ran("umtprd")), 1)   # a connection that is up is kept
+        # Eject (W40-D8d): the computer is told first, then the slot's bind goes. While the
+        # responder has a file of the card open (the fake's usb-busy), the eject is refused and
+        # the computer gets the card back.
+        self.uevent("add", "mmcblk2", "disk")
+        self.uevent("add", "mmcblk2p1", "partition")
+        wait_for(lambda: (self.volume("1234-ABCD") or {}).get("state") == "mounted", what="the card mounted")
+        wait_for(lambda: re.search(r"^bind \S*/storage/1234-ABCD (\S+) ", self.usb_log(), re.M), what="the card in its slot")
+        slot = re.search(r"^bind \S*/storage/1234-ABCD (\S+) ", self.usb_log(), re.M).group(1)
+        self.r.write("/run/fake-hw/usb-busy", "")
+        self.set_prop("sys.thimsy.session.request", "3:eject:1234-ABCD")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("3:"), what="a busy eject answered")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "3:error:busy: a computer is copying a file on it")
+        self.assertEqual(self.volume("1234-ABCD")["state"], "mounted")
+        log = self.usb_log()
+        self.assertLess(log.rindex("mq unmount:SD card"), log.rindex("mq mount:SD card"))
+        os.unlink(self.r.p("/run/fake-hw/usb-busy"))
+        self.set_prop("sys.thimsy.session.request", "4:eject:1234-ABCD")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "4:ok", what="the eject")
+        self.assertEqual(self.volume("1234-ABCD")["state"], "ejected")
+        log = self.usb_log()
+        self.assertLess(log.rindex("mq unmount:SD card"), log.rindex("release " + slot))
+        self.assertGreater(log.rindex("mq unmount:SD card"), log.rindex("mq mount:SD card"))
         # Unplugged: unbound, the responder stopped, and the next connection gets a new serial.
         self.r.write("/sys/class/udc/fcc00000.usb/state", "not attached\n")
         self.cable("USB=0\nSDP=0\n")
@@ -1127,6 +1153,50 @@ class UsbTransfer(SessionCase):
         wait_for(lambda: not os.path.exists(self.r.p("/run/thimsy/usb/umtprd.pid")), what="the pid file gone")
         self.set_prop("sys.thimsy.session.request", "2:usb:transfer:off")
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="a bad usb verb")
+        self.assertIsNone(self.proc.poll())
+
+
+class UsbAdopt(SessionCase):
+    """A session that restarts with a computer connected (W40-D8d; mtp_plan.md 4.2): the gadget's
+    UDC file names the UDC and the pid file a live umtprd, so the Usb module takes the connection
+    over (no gadget made again, no new umtprd) with the slots the last session kept, and hears of
+    that umtprd's end through a pidfd: a fresh connection follows, from the tool directory."""
+
+    leftover = None
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare(r)
+        r.write("/sys/class/extcon/extcon0/state", "USB=1\nSDP=1\n")
+        r.write("/sys/class/udc/fcc00000.usb/state", "configured\n")
+        r.write(UsbTransfer.GADGET + "/UDC", "fcc00000.usb\n")
+        cls.leftover = subprocess.Popen(["umtprd-left-over", "60"], executable="/bin/sleep", start_new_session=True)
+        r.write("/run/thimsy/usb/umtprd.pid", "%d\n" % cls.leftover.pid)
+        r.write("/run/thimsy/usb/slots", "0\t1\tsame\t0\tGONE-0001\t/storage/GONE-0001\n")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        super().tearDownClass()
+        if cls.leftover and cls.leftover.poll() is None:
+            cls.leftover.kill()
+        if cls.leftover:
+            cls.leftover.wait()
+
+    def test_the_connection_is_taken_over(self):
+        pid = self.leftover.pid
+        wait_for(lambda: "Usb: adopted umtprd %d" % pid in self.log(), what="the connection adopted")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connected", what="connected")
+        self.assertEqual(self.prop("sys.thimsy.usb.responder"), str(pid))
+        self.assertEqual(self.ran("umtprd"), [])
+        self.assertFalse(os.path.exists(self.r.p(UsbTransfer.GADGET + "/idVendor")))   # not made again
+        # The kept slot's drive is not mounted now: the computer is told it went.
+        wait_for(lambda: "mq unmount:Game card" in self.r.read("/run/fake-hw/usb.log"), what="unmount:Game card")
+        # The adopted umtprd ends: heard through its pidfd, and a fresh connection follows.
+        self.leftover.kill()
+        self.leftover.wait()
+        wait_for(lambda: self.ran("umtprd"), what="a fresh umtprd")
+        self.assertIn("umtprd %d ended" % pid, self.log())
+        wait_for(lambda: self.prop("sys.thimsy.usb.responder") not in ("", str(pid)), what="the new responder")
         self.assertIsNone(self.proc.poll())
 
 

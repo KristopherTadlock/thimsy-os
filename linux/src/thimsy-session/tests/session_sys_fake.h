@@ -16,6 +16,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -96,6 +97,11 @@ class FakeServices : public Services {
     bool nanoRunning() const override { return true; }
     void dozeReasonsChanged() override {}
     Env gameEnvironment(const GameInfo&) override { return Env(); }
+    bool watchFd(int fd) override {
+        watched.insert(fd);
+        return true;
+    }
+    void unwatchFd(int fd) override { watched.erase(fd); }
 
     // --- the test's side ---
     const std::string& root() const { return root_; }
@@ -148,6 +154,7 @@ class FakeServices : public Services {
     pid_t nextPid = 700;
     std::vector<SpawnSpec> spawned;
     std::vector<pid_t> pids;
+    std::set<int> watched;   // the descriptors a module watches
     std::map<pid_t, ExitFn> exits;
     std::vector<std::string> logs;
     std::vector<std::string> requests;

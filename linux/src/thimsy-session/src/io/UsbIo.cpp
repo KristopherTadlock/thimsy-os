@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <string>
@@ -220,6 +221,55 @@ class SystemUsbIo : public UsbIo {
         unlink(ctx_.path(kPidFile).c_str());
     }
 
+    ReleaseResult releaseSlot(size_t slot) override {
+        const std::string to = ctx_.path(slotPath(slot));
+        if (fake_) {
+            struct stat st;
+            if (stat(ctx_.path(kFakeBusy).c_str(), &st) == 0) return ReleaseResult::Busy;
+            return fakeLog("release " + slotPath(slot), nullptr) ? ReleaseResult::Ok : ReleaseResult::Error;
+        }
+        if (umount2(to.c_str(), 0) == 0 || errno == EINVAL) return ReleaseResult::Ok;
+        if (errno == EBUSY) return ReleaseResult::Busy;
+        ctx_.log("cannot unmount " + to + ": " + strerror(errno));
+        return ReleaseResult::Error;
+    }
+
+    void pause(Ms ms) override {
+        if (fake_ || ms <= 0) return;
+        struct timespec ts;
+        ts.tv_sec = ms / 1000;
+        ts.tv_nsec = (ms % 1000) * 1000000L;
+        while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
+        }
+    }
+
+    pid_t liveConnection(const std::string& udc) override {
+        std::string bound;
+        if (!ctx_.sysfs().readLine(std::string(kGadgetDir) + "/UDC", &bound) || bound != udc) return 0;
+        const pid_t pid = readPidFile(ctx_.path(kPidFile));
+        if (pid <= 0 || !alive(pid) || cmdline(pid).find("umtprd") == std::string::npos) return 0;
+        return pid;
+    }
+
+    int watchExit(pid_t pid) override { return pidfdOpen(pid); }
+
+    std::string readKept() override {
+        std::string text;
+        if (!readFile(ctx_.path(kKeptFile), &text)) return "";
+        return text;
+    }
+
+    void writeKept(const std::string& text) override {
+        const std::string path = ctx_.path(kKeptFile);
+        if (text.empty()) {
+            unlink(path.c_str());
+            return;
+        }
+        AtomicWriteOptions o;
+        o.durable = false;
+        if (!makeDirs(ctx_.path(kRunDir)) || !writeFileAtomic(path, text, o)) ctx_.log("cannot write " + path);
+    }
+
     SendResult send(const std::string& text) override {
         if (fake_) return fakeLog("mq " + text, nullptr) ? SendResult::Ok : SendResult::Error;
         const mqd_t q = mq_open(kQueueName, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
@@ -246,6 +296,7 @@ class SystemUsbIo : public UsbIo {
             if (!fake_) kill(-pid, SIGTERM);
         }
         unlink(ctx_.path(kPidFile).c_str());
+        unlink(ctx_.path(kKeptFile).c_str());
         if (!fake_) {
             for (size_t s = 0; s < kSlotCount; ++s) unbindSlot(s);
         }

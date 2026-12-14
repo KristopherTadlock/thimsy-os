@@ -5,7 +5,10 @@
 // UDC; nothing before Nano's first frame; a computer gets the slots bound, a config, a responder and
 // a bind; the UDC's state makes it connected; drives that come and go while connected are bound and
 // told to the responder, a full queue is tried again; unplug, the responder's end, sleep and
-// usb:transfer:on.
+// usb:transfer:on; an eject that lets the slot go first, or finds it busy; a connection a session
+// before left, adopted.
+#include <unistd.h>
+
 #include <memory>
 #include <string>
 #include <utility>
@@ -46,6 +49,24 @@ class FakeUsbIo : public usb::UsbIo {
         return true;
     }
     void unbindSlot(size_t slot) override { calls.push_back("unbindslot " + std::to_string(slot)); }
+    usb::ReleaseResult releaseSlot(size_t slot) override {
+        calls.push_back("release " + std::to_string(slot));
+        if (busyReleases > 0) {
+            --busyReleases;
+            return usb::ReleaseResult::Busy;
+        }
+        return releaseResult;
+    }
+    void pause(Ms ms) override { paused += ms; }
+    pid_t liveConnection(const std::string& u) override { return u == "fcc00000.usb" ? live : 0; }
+    int watchExit(pid_t) override {
+        int p[2];
+        if (pipe(p) != 0) return -1;
+        exitWrite = p[1];
+        return p[0];
+    }
+    std::string readKept() override { return kept; }
+    void writeKept(const std::string& text) override { kept = text; }
     pid_t startResponder(const std::string& c, Services::ExitFn onExit) override {
         conf = c;
         calls.push_back("start");
@@ -62,7 +83,13 @@ class FakeUsbIo : public usb::UsbIo {
         calls.push_back("send " + text);
         return usb::SendResult::Ok;
     }
-    void clearLeftover() override { calls.push_back("leftover"); }
+    void clearLeftover() override {
+        calls.push_back("leftover");
+        kept.clear();
+    }
+    ~FakeUsbIo() override {
+        if (exitWrite >= 0) close(exitWrite);
+    }
 
     bool count(const std::string& c) const {
         for (const std::string& s : calls) {
@@ -77,6 +104,12 @@ class FakeUsbIo : public usb::UsbIo {
     std::string extcon = "USB=0\nUSB-HOST=0\nSDP=0\nCDP=0\nDCP=0\n";
     usb::BindResult bindResult = usb::BindResult::Ok;
     int sendAgain = 0;
+    int busyReleases = 0;
+    usb::ReleaseResult releaseResult = usb::ReleaseResult::Ok;
+    Ms paused = 0;
+    pid_t live = 0;
+    int exitWrite = -1;
+    std::string kept;
     std::string prepared;
     std::string conf;
     std::vector<std::string> calls;
@@ -339,4 +372,161 @@ TEST(UsbModule, NoTimerWhileUnplugged) {
     EXPECT_NE(r.host->nextDeadline(), kNever);   // the UDC's state, once a second
     r.cable("USB=0\n");
     EXPECT_EQ(r.host->nextDeadline(), kNever);
+}
+
+// ---- Eject (W40-D8d) --------------------------------------------------------------------------------
+
+TEST(UsbModule, AnEjectTellsTheComputerThenLetsTheSlotGo) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.connect();
+    r.io->calls.clear();
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "");
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"send unmount:USB drive 1", "release 5"}));
+    // The eject's volumes.json (the drive ejected) changes nothing more.
+    r.io->calls.clear();
+    r.volumes("");
+    EXPECT_TRUE(r.io->calls.empty());
+    EXPECT_EQ(r.io->kept, "");
+    // Another drive, or none in a slot, is none of this module's business.
+    EXPECT_EQ(r.host->releaseDrive("9602-C755"), "");
+    EXPECT_TRUE(r.io->calls.empty());
+}
+
+TEST(UsbModule, AnEjectWhileAFileIsCopiedIsBusyAndTheComputerGetsTheDriveBack) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.connect();
+    r.io->calls.clear();
+    r.io->busyReleases = 1000;
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "busy: a computer is copying a file on it");
+    EXPECT_EQ(r.io->paused, usb::kReleaseWindowMs);
+    ASSERT_GE(r.io->calls.size(), 3u);
+    EXPECT_EQ(r.io->calls.front(), "send unmount:USB drive 1");
+    EXPECT_EQ(r.io->calls.back(), "send mount:USB drive 1");
+    EXPECT_FALSE(r.io->count("unbindslot 5"));
+    EXPECT_NE(r.io->kept.find("5\t1\tsame\t0\tAAAA-0001\t/storage/AAAA-0001\n"), std::string::npos);
+    // The file ends within the window: the eject goes on.
+    r.io->calls.clear();
+    r.io->paused = 0;
+    r.io->busyReleases = 3;
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "");
+    EXPECT_EQ(r.io->paused, 3 * usb::kReleaseRetryMs);
+    EXPECT_FALSE(r.io->count("send mount:USB drive 1"));
+}
+
+TEST(UsbModule, AFailedEjectBringsTheDriveBackWithTheNextVolumesJson) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.connect();
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "");
+    r.io->calls.clear();
+    r.volumes(vol("AAAA-0001", "usb", false));   // still mounted: the drive's own umount failed
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"bindslot 5 /storage/AAAA-0001", "send mount:USB drive 1"}));
+}
+
+TEST(UsbModule, AnEjectWithNoComputerHasNothingToLetGo) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.io->calls.clear();
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "");
+    EXPECT_TRUE(r.io->calls.empty());
+}
+
+TEST(UsbModule, ASlotThatCannotBeUnmountedRefusesTheEject) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("AAAA-0001", "usb", false));
+    r.connect();
+    r.io->releaseResult = usb::ReleaseResult::Error;
+    EXPECT_EQ(r.host->releaseDrive("AAAA-0001"), "its file transfer slot could not be detached");
+    EXPECT_TRUE(r.io->count("send mount:USB drive 1"));
+}
+
+// ---- What a session that restarts finds (W40-D8d) ------------------------------------------------
+
+TEST(UsbModule, TheSlotsAreKeptForASessionThatRestarts) {
+    UsbRig r;
+    r.startModule();
+    r.volumes(vol("9602-C755", "sd", true) + "," + vol("AAAA-0001", "usb", false));
+    r.connect();
+    EXPECT_EQ(r.io->kept,
+              "0\t1\tsame\t0\t9602-C755\t/storage/9602-C755\n"
+              "5\t1\tsame\t0\tAAAA-0001\t/storage/AAAA-0001\n");
+    r.cable("USB=0\n");
+    EXPECT_EQ(r.io->kept, "");
+}
+
+struct AdoptRig : UsbRig {
+    void startAdopting(const std::string& kept, const std::string& udc, const std::string& extcon) {
+        svc.setDevice(kArc);
+        std::unique_ptr<FakeUsbIo> owned(new FakeUsbIo(&svc));
+        io = owned.get();
+        io->live = 4242;
+        io->kept = kept;
+        io->udc = udc;
+        io->extcon = extcon;
+        svc.store().set(usb::kFirstFrameKey, "1");
+        start(std::unique_ptr<Module>(new UsbModule(std::move(owned))));
+    }
+};
+
+TEST(UsbModule, ALiveConnectionIsAdopted) {
+    AdoptRig r;
+    r.svc.write(usb::kVolumesJson, "{\"version\":1,\"volumes\":[" + vol("AAAA-0001", "usb", false) + "," +
+                                       vol("1234-ABCD", "sd", false) + "]}");
+    r.startAdopting("5\t1\tsame\t0\tAAAA-0001\t/storage/AAAA-0001\n", "configured", "USB=1\nSDP=1\n");
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+    EXPECT_EQ(r.key(usb::kStateKey), "connected");
+    EXPECT_EQ(r.key(usb::kResponderKey), "4242");
+    EXPECT_TRUE(r.io->prepared.empty());   // the gadget is bound: left as it is
+    EXPECT_FALSE(r.io->count("leftover"));
+    EXPECT_FALSE(r.io->count("start"));
+    EXPECT_FALSE(r.io->count("bindslot 5 /storage/AAAA-0001"));
+    // The card that came while no session ran is added as for any insert.
+    EXPECT_TRUE(r.io->count("bindslot 1 /storage/1234-ABCD"));
+    EXPECT_TRUE(r.io->count("send mount:SD card"));
+    EXPECT_FALSE(r.io->count("send mount:USB drive 1"));
+    EXPECT_EQ(r.svc.watched.size(), 1u);
+    EXPECT_TRUE(r.svc.logged("adopted umtprd 4242"));
+    // Its end comes through the pidfd: a fresh connection after the back-off.
+    const int fd = *r.svc.watched.begin();
+    r.host->fdReady(fd);
+    EXPECT_EQ(r.key(usb::kStateKey), "failed:responder");
+    EXPECT_TRUE(r.svc.watched.empty());
+    EXPECT_TRUE(r.io->count("unbindslot 5"));
+    r.advance(usb::retryDelay(1));
+    EXPECT_EQ(r.svc.spawned.size(), 1u);
+}
+
+TEST(UsbModule, AnAdoptedConnectionWhoseDriveWentIsToldSo) {
+    AdoptRig r;
+    r.svc.write(usb::kVolumesJson, "{\"version\":1,\"volumes\":[]}");
+    r.startAdopting("5\t1\tsame\t0\tAAAA-0001\t/storage/AAAA-0001\n3\t0\tstale\t0\t-\t-\n", "configured",
+                    "SDP=1\n");
+    EXPECT_TRUE(r.io->count("send unmount:USB drive 1"));
+    EXPECT_TRUE(r.io->count("unbindslot 5"));
+    EXPECT_TRUE(r.io->count("send unmount:SD card 3"));
+    EXPECT_EQ(r.io->kept, "");
+}
+
+TEST(UsbModule, AnAdoptedConnectionWithNoComputerEnds) {
+    AdoptRig r;
+    r.startAdopting("", "configured", "USB=0\n");
+    EXPECT_TRUE(r.io->count("unbind"));
+    EXPECT_TRUE(r.io->count("stop 4242"));
+    EXPECT_EQ(r.key(usb::kStateKey), "unplugged");
+    EXPECT_TRUE(r.svc.watched.empty());
+}
+
+TEST(UsbModule, NoLiveConnectionMeansTheLeftoverIsCleared) {
+    UsbRig r;
+    r.startModule();
+    EXPECT_TRUE(r.io->count("leftover"));
+    EXPECT_FALSE(r.io->prepared.empty());
 }

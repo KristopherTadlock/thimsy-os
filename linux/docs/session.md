@@ -127,7 +127,7 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget was made at start; `0` otherwise (USB file transfer, below). |
 | `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
-| `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch (D8d) reads its threads. |
+| `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch (D8e) reads its threads. |
 | `sys.thimsy.usb.serial` | session (`Usb` module) | Bumped when a connection ends (unplug, sleep, the responder's end): the next one is a fresh connection. |
 | `sys.thimsy.boot.reason` | `S00base`, from the kernel command line's `thimsy.boot_reason=` | `charger` when a charger switched the device on (U-Boot's `boot.cmd`); unset on every other boot. The `Charge` module reads it at its start (Charge screen, below). |
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
@@ -704,6 +704,9 @@ module holds Nano at a time; the Launch module is the one that does.
 - hold a doze: while its doze reason is not empty, a sleep turns the screen off and waits (Sleep,
   above). It tells the session when the reason ends, so a doze nobody holds any more becomes the
   sleep.
+- hold back an eject (`releaseDrive(id)`, W40-D8d): the session asks every module before it
+  unmounts a mounted drive, and a module that still uses the drive lets go of it first or answers
+  why it can't, which becomes the eject's `error:` answer. The `Usb` module is the one that does.
 
 **Shared runtime keys.** Keys that several catch-up packages of one wave write and read, fixed here
 so they agree. Each is written by one module only.
@@ -1189,13 +1192,20 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
 
 - **At start.** No `usb.gadget` block or no `/sys/class/udc/<udc>`: `sys.thimsy.usb.supported=0` and
   nothing else. Otherwise it clears what a session before it left (the UDC unbound, a `umtprd` named
-  in `/run/thimsy/usb/umtprd.pid` sent SIGTERM, the slot binds detached; adopting a live connection
-  is D8d), mounts configfs if needed and makes `/sys/kernel/config/usb_gadget/thimsy`: vendor
+  in `/run/thimsy/usb/umtprd.pid` sent SIGTERM, the slot binds detached), mounts configfs if needed and makes `/sys/kernel/config/usb_gadget/thimsy`: vendor
   `0x1d6b`, product `0x0100`, manufacturer `Thimsy`, product string the `device.json` model,
   a serial number hashed from the unit's serial (`/run/thimsy/unit-serial`, else the device tree's),
   `max_speed` from the block, one config with `ffs.mtp`. FunctionFS `mtp` is mounted at
   `/run/thimsy/usb/ffs`, and `/run/thimsy/mtp` is a small read-only shared tmpfs with the 16 slot
   folders. A failure there is a kmsg line and `supported=0`.
+- **After a restart** (W40-D8d; CU-W40-D8-4). When the gadget's `UDC` file names the UDC and the pid
+  file names a live process whose command line has `umtprd`, the module takes that connection over
+  instead of clearing it: nothing is made again, the slots come from `/run/thimsy/usb/slots` (the
+  table the last session kept, rewritten whenever it changes; one line a slot: slot, bound,
+  `none`/`same`/`stale`, read-only, id, path), and a pidfd tells it when that `umtprd` ends. A
+  kept drive that is no longer mounted is told to `umtprd` as gone; a slot the last session had
+  not yet told is told again. Bad lines in the file are left out. Anything less than a live
+  connection is cleared as above.
 - **When.** Nothing runs before Nano's first frame (`sys.thimsy.nano.first_frame=1`, latched). Then
   a computer on the cable (extcon `SDP`, `CDP` or `USB`; `DCP` is a charger) starts a connection.
   A device whose block says `cable: udc` reads the UDC's state alone, once a second.
@@ -1209,6 +1219,13 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   (`unmount:<name>` on the `/umtprd` queue, once the host has configured the device) and its bind
   detached after; a drive that comes is bound, then told (`mount:<name>`). A full queue is tried
   again at the next look.
+- **Eject** (W40-D8d; `mtp_plan.md` 4.4). Before the session unmounts a drive that sits in a slot,
+  the `Usb` module lets it go (the `Module::releaseDrive` hook): `unmount:<name>` on the queue, then
+  the slot's bind detached with a plain unmount, tried again every 100 ms for 2 s while it is busy.
+  When it stays busy (the computer has a file of it open) the computer gets the drive back
+  (`mount:<name>` again) and the eject answers `error:busy: a computer is copying a file on it`;
+  another failure answers `error:its file transfer slot could not be detached`. With no computer,
+  or a drive in no slot, the eject runs as before.
 - **The end.** Unplug, the sleep step and the session's stop: the UDC unbound, `umtprd` sent SIGTERM,
   the slot binds detached and `sys.thimsy.usb.serial` bumped. A `umtprd` that ends on its own while
   the computer is there is `failed:responder`, and a fresh connection starts after 1, 2, 5, 10 and
@@ -1216,14 +1233,14 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
 - **Sleep.** A step before the suspend (rank 450) ends the connection; one after the wake (rank
   460) reads the cable again, and a computer still there gets a fresh connection.
 - **Fake hardware.** The gadget's files are written under the root, nothing is mounted, the UDC
-  bind is a write of the `UDC` file, and slot binds and queue messages are lines in
-  `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`.
+  bind is a write of the `UDC` file, and slot binds, releases and queue messages are lines in
+  `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`. While
+  `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
-Not in this step (D8d): adopting a connection after the session restarts, the eject order (unmount
-on the queue, then the bind's busy check), Nano's transfer watch (OA-81) and its check of
+Not in this step (D8e): Nano's transfer watch (OA-81) and its check of
 `umtprd`'s thread names, and the write buffer (`mtp_plan.md` 4.8). `umtprd` runs as root in Nano's
 jail until OA-27. Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
-the 2 s bind window, and that the slot binds reach the responder through the jail's slave
+the 2 s bind window, the 2 s release window (it holds the session's loop that long at most), and that the slot binds reach the responder through the jail's slave
 namespace.
 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)

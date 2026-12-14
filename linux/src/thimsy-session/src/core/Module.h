@@ -312,6 +312,12 @@ class Module {
     // game's group itself (Supervisor::quitGame).
     virtual Ms closeGame(Context&, bool /*now*/) { return 0; }
 
+    // The session is about to eject a mounted drive (`eject:<id>`, its id in volumes.json): a module
+    // that holds a mount of it lets go first, so the eject leaves nothing of the drive mounted. ""
+    // lets the eject go on; anything else is why it cannot, and the eject answers error:<that>
+    // with the drive left as it was. The Usb module detaches the drive's MTP slot here (W40-D8d).
+    virtual std::string releaseDrive(Context&, const std::string& /*id*/) { return ""; }
+
     // Adds to the environment of each Nano the session starts (after the GPU pack's environment;
     // the session's ALSA_CARD is set after the modules, unless a contribution set one).
     virtual void nanoEnvironment(Context&, Env&) {}
@@ -375,6 +381,8 @@ class ModuleHost {
     void launchReady();
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
     Ms closeGame(bool now);
+    // Module::releaseDrive on each running module in turn: the first refusal, or "".
+    std::string releaseDrive(const std::string& id);
 
     // The running modules' sleep steps (SleepContext::moduleSteps).
     std::vector<ModuleStep> sleepSteps() const;
