@@ -78,6 +78,7 @@ NanoOtaCheck.cpp
 NanoMenuOta.cpp
 NanoDisplayTarget.cpp
 NanoMonitorMode.cpp
+NanoMonitorPolicy.cpp
 NanoMenuMonitorMode.cpp
 NanoMenuSetupWizard.cpp
 NanoMenuStrings.cpp
@@ -406,6 +407,7 @@ NanoTypec.cpp
 NanoUsbGuard.cpp
 NanoWriteBuffer.cpp
 NanoMonitorMode.cpp
+NanoMonitorPolicy.cpp
 NanoEmuSync.cpp
 NanoManual.cpp
 NanoTextWrap.cpp
@@ -452,6 +454,7 @@ test/unit/NanoMameProfiles_test.cpp
 test/unit/NanoManual_test.cpp
 test/unit/NanoMenuUtils_test.cpp
 test/unit/NanoMonitorMode_test.cpp
+test/unit/NanoMonitorPolicy_test.cpp
 test/unit/NanoMonitor_test.cpp
 test/unit/NanoMoveApp_test.cpp
 test/unit/NanoMoveGate_test.cpp

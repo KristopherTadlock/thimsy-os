@@ -1603,6 +1603,11 @@
     "nano:NanoMonitorMode.h"
    ]
   },
+  "NanoMonitorPolicy.cpp": {
+   "includes": [
+    "nano:NanoMonitorPolicy.h"
+   ]
+  },
   "NanoNdsBanner.cpp": {
    "includes": [
     "lib:zlib:zlib.h",
@@ -5463,6 +5468,13 @@
     "nano:NanoMonitorMode.h"
    ]
   },
+  "test/unit/NanoMonitorPolicy_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMonitorPolicy.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoMonitor_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7808,6 +7820,13 @@
    ],
    "needs": {}
   },
+  "NanoMonitorPolicy.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoNdsBanner.cpp": {
    "modules": [
     "gammaos-nano",
@@ -9090,6 +9109,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoMonitorPolicy_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoMonitor_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9441,6 +9466,7 @@
    "NanoMenuOta.cpp": "",
    "NanoDisplayTarget.cpp": "",
    "NanoMonitorMode.cpp": "",
+   "NanoMonitorPolicy.cpp": "",
    "NanoMenuMonitorMode.cpp": "",
    "NanoMenuSetupWizard.cpp": "",
    "NanoMenuStrings.cpp": "",
