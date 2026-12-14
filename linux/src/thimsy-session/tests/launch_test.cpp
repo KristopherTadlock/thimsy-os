@@ -593,12 +593,14 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     EXPECT_EQ(e.get("SDL_VIDEODRIVER"), "kmsdrm");
     EXPECT_EQ(e.get("SDL_JOYSTICK_HIDAPI"), "0");
     EXPECT_EQ(e.get("THIMSY_OVERLAY_SOCK"), "/run/thimsy/overlay.sock");
+    EXPECT_EQ(e.get("THIMSY_RESCUE_SOCK"), "/run/thimsy/rescue.sock");   // the CPU Quick Menu (D13c)
     EXPECT_EQ(e.get("LD_PRELOAD"), std::string(launch::kSdlLib32) + ":" + launch::kHookLib32);
     // No stage, a missing library, hook none, wayland.
     Env f;
     present.clear();
     launch::overlayEnvironment(g, false, exists, &f);
     EXPECT_FALSE(f.has("THIMSY_OVERLAY_SOCK"));
+    EXPECT_FALSE(f.has("THIMSY_RESCUE_SOCK"));
     EXPECT_FALSE(f.has("LD_PRELOAD"));
     GameInfo w = g;
     w.display = "wayland";
@@ -750,6 +752,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_TRUE(hasEntry(g.env, "SDL_VIDEODRIVER=kmsdrm"));
     EXPECT_TRUE(hasEntry(g.env, "LANG=en_US.UTF-8"));
     EXPECT_EQ(envValue(g.env, "THIMSY_OVERLAY_SOCK"), "<unset>");   // no stage, no overlay
+    EXPECT_EQ(envValue(g.env, "THIMSY_RESCUE_SOCK"), "<unset>");
     EXPECT_EQ(envValue(g.env, "LD_PRELOAD"), "/usr/lib/game-own.so");   // RetroArch links the hook
     ASSERT_EQ(services.answers.size(), 1u);
     EXPECT_EQ(services.answers[0], "1:ok");
@@ -820,6 +823,7 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     ASSERT_EQ(services.spawned.size(), 2u);
     const pid_t game = services.spawnedPids[1];
     EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock"));
+    EXPECT_TRUE(hasEntry(services.spawned[1].env, "THIMSY_RESCUE_SOCK=/run/thimsy/rescue.sock"));
     bool gotFd = false;
     EXPECT_EQ(stageRecv(&gotFd), "spawned " + std::to_string(game));
     EXPECT_TRUE(gotFd);   // the pidfd (Linux 5.3+)

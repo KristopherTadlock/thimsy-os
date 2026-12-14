@@ -103,7 +103,7 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 contentless_first=False):
+                 contentless_first=False, rescue=True):
         self.test = test
         self.retroarch = retroarch
         self.contentless_first = contentless_first
@@ -121,6 +121,7 @@ class Stage:
         self.sock = os.path.join(d, "stage.sock")
         self.game_log = os.path.join(d, "game-events.log")
         self.overlay_pids = os.path.join(d, "overlay.pids")
+        self.rescue_pids = os.path.join(d, "rescue.pids")
         launch = {"definition": "retroarch" if retroarch else "ppsspp",
                   "kind": "retroarch" if retroarch else "standalone",
                   "rom": "/storage/roms/x/a.bin", "output": "DSI-1"}
@@ -131,6 +132,11 @@ class Stage:
         with open(overlay_script, "w") as f:
             f.write("#!/bin/sh\necho $$ >> '%s'\nexec sleep 1000\n" % self.overlay_pids)
         os.chmod(overlay_script, 0o755)
+        # thimsy-rescue's stand-in: its pid and the stage.sock it was given, then a sleep.
+        rescue_script = os.path.join(d, "rescue.sh")
+        with open(rescue_script, "w") as f:
+            f.write("#!/bin/sh\necho \"$$ $THIMSY_STAGE_SOCK\" >> '%s'\nexec sleep 1000\n" % self.rescue_pids)
+        os.chmod(rescue_script, 0o755)
 
         self.chan, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         env = dict(os.environ)
@@ -138,7 +144,8 @@ class Stage:
         env["THIMSY_PERSIST_FILE"] = os.path.join(d, "persist.props")
         args = [BIN, "--display", "kms", "--def", launch["definition"], "--output", "DSI-1",
                 "--channel-fd", str(child.fileno()), "--cgroup", self.cg, "--launch", self.launch,
-                "--overlay", overlay_script if overlay else "none", "--sock", self.sock,
+                "--overlay", overlay_script if overlay else "none",
+                "--rescue", rescue_script if rescue else "none", "--sock", self.sock,
                 "--log-dir", self.log_dir, "--no-uevents", "--verbose"]
         self.stderr = open(os.path.join(d, "stage.log"), "w")
         self.proc = subprocess.Popen(args, pass_fds=(child.fileno(),), env=env, stderr=self.stderr)
@@ -208,6 +215,13 @@ class Stage:
     def overlay_pid_list(self):
         return [int(x) for x in read_text(self.overlay_pids).split()]
 
+    def rescue_list(self):
+        """[(pid, THIMSY_STAGE_SOCK)] for every thimsy-rescue started."""
+        return [(int(p), sock) for p, sock in (line.split() for line in read_text(self.rescue_pids).splitlines())]
+
+    def key(self, name: str) -> str:
+        return read_text(os.path.join(self.run_dir, name))
+
     def wait_exit(self, timeout=5.0) -> int:
         return self.proc.wait(timeout=timeout)
 
@@ -218,7 +232,7 @@ class Stage:
         if self.game and self.game.poll() is None:
             self.game.kill()
             self.game.wait()
-        for pid in self.overlay_pid_list():
+        for pid in self.overlay_pid_list() + [p for p, _s in self.rescue_list()]:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
@@ -345,6 +359,49 @@ class StageE2E(unittest.TestCase):
         self.assertIn("reasons=none", status)
         self.assertIn("heartbeat=off", status)
         self.assertIsNone(s.game.poll())   # the game keeps running
+
+    def test_the_rescue_starts_beside_the_overlay_and_ends_with_the_launch(self):
+        s = self.start()
+        s.spawn()
+        (pid, sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        self.assertEqual(sock, s.sock)   # it reaches the stage's verbs
+        self.assertEqual(s.key("sys.gammaos.nano.rescue_active"), "0")
+        self.assertIn("rescue=%d" % pid, s.verb("status"))
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertFalse(os.path.exists("/proc/%d" % pid))   # stopped and reaped before the stage exited
+
+    def test_the_overlay_waits_while_the_cpu_menu_is_up(self):
+        s = self.start()
+        s.spawn()
+        first = wait_for(lambda: s.overlay_pid_list(), what="the overlay")[0]
+        wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        self.assertEqual(s.verb("rescue-active 1"), "ok")
+        self.assertIn("rescue-active=1", s.verb("status"))
+        os.kill(first, signal.SIGKILL)
+        time.sleep(1.6)   # a crash is restarted after 1 s
+        self.assertEqual(s.overlay_pid_list(), [first])
+        self.assertEqual(s.verb("rescue-active 0"), "ok")
+        wait_for(lambda: len(s.overlay_pid_list()) >= 2, timeout=2, what="the overlay's restart")
+
+    def test_a_rescue_that_dies_with_its_menu_up_clears_the_key_and_is_restarted(self):
+        s = self.start()
+        s.spawn()
+        (first, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        self.assertEqual(s.verb("rescue-active 1"), "ok")
+        write_in_place(os.path.join(s.run_dir, "sys.gammaos.nano.rescue_active"), "1")   # as the rescue does
+        os.kill(first, signal.SIGKILL)
+        wait_for(lambda: s.key("sys.gammaos.nano.rescue_active") == "0", what="rescue_active cleared")
+        self.assertNotIn("rescue-active=1", s.verb("status"))
+        wait_for(lambda: len(s.rescue_list()) >= 2, timeout=3, what="the rescue's restart")
+
+    def test_no_rescue_without_the_overlay(self):
+        s = self.start(overlay=False)
+        s.spawn()
+        self.assertNotIn("rescue=", s.verb("status"))
+        self.assertEqual(s.rescue_list(), [])
 
     def test_retroarch_is_paused_and_resumed_by_its_status(self):
         s = self.start(retroarch=True)

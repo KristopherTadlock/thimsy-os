@@ -40,6 +40,7 @@
 #include "io/Netlink.h"
 #include "io/Proc.h"
 #include "io/Sysfs.h"
+#include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/config.h"
 #include "thimsy/json.h"
@@ -65,6 +66,10 @@ constexpr bool kNanoRunsAsNano = false;
 constexpr const char* kLogDir = "/run/thimsy/log";
 constexpr const char* kVolumesJson = "/run/thimsy/volumes.json";
 constexpr const char* kMediaRwDir = "/run/thimsy/media_rw";
+// The overlay's heartbeat for thimsy-rescue (overlay.md 8.1): NanoRescueShm.h keeps Android's
+// /dev/nano/overlay_hb, so /dev/nano links to this tmpfs folder, which the overlay (Nano's uid) writes.
+constexpr const char* kNanoShmDir = "/run/thimsy/nano";
+constexpr const char* kNanoShmLink = "/dev/nano";
 constexpr const char* kDeviceJson = "/usr/share/thimsy/device.json";
 constexpr const char* kGpuJson = "/usr/share/thimsy/gpu.json";
 constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
@@ -202,6 +207,7 @@ class Session : public Services {
     void loadBootDisk();
     std::vector<std::string> jailPlan() const;
     void killOrphanNano();
+    void linkHeartbeatDir();
     void killOrphanFsck();
     void checkNanoJail();
     void addFd(int fd, Tag t);
@@ -616,6 +622,33 @@ std::vector<std::string> Session::jailPlan() const {
     return plan;
 }
 
+// overlay.md 8.1 (D13c): Android's init makes /dev/nano (gammaos-nano.rc); here /dev is devtmpfs,
+// so the session links it to a folder on /run every boot. A /dev/nano that is something else is left
+// alone and logged: the overlay then has no heartbeat and only the CPU Quick Menu setting acts.
+void Session::linkHeartbeatDir() {
+    const std::string dir = P(kNanoShmDir);
+    if (!makeDirs(dir)) {
+        log(std::string("cannot make ") + kNanoShmDir + ": " + strerror(errno));
+        return;
+    }
+    // The overlay writes the heartbeat as Nano's user: root today, nano once OA-27's switch is on.
+    if (kNanoRunsAsNano && chown(dir.c_str(), launch::kNanoUid, launch::kNanoGid) != 0) {
+        log(std::string("chown ") + kNanoShmDir + ": " + strerror(errno));
+    }
+    const std::string link = P(kNanoShmLink);
+    makeDirs(P("/dev"));
+    struct stat st;
+    if (lstat(link.c_str(), &st) == 0) {
+        char target[256];
+        const ssize_t n = S_ISLNK(st.st_mode) ? readlink(link.c_str(), target, sizeof target - 1) : -1;
+        if (n < 0 || std::string(target, static_cast<size_t>(n)) != kNanoShmDir) {
+            log(std::string(kNanoShmLink) + " is not a link to " + kNanoShmDir + ": left as it is");
+        }
+        return;
+    }
+    if (symlink(kNanoShmDir, link.c_str()) != 0) log(std::string("link ") + kNanoShmLink + ": " + strerror(errno));
+}
+
 void Session::killOrphanNano() {
     pid_t pid = readPidFile(P("/run/thimsy/nano.pid"));
     if (pid <= 1 || !alive(pid)) return;
@@ -731,6 +764,7 @@ bool Session::init() {
     sigfd_ = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
 
     for (const char* d : {kRunDir, kPropsDir, kStateDir, kFsckDir, kLogDir, kMediaRwDir}) makeDirs(P(d));
+    linkHeartbeatDir();
     logFd_ = open(P(std::string(kLogDir) + "/session.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     log("thimsy-session starting" + std::string(opts_.fakeHw ? " (fake hardware)" : "") +
         (opts_.root.empty() ? "" : ", root " + opts_.root));

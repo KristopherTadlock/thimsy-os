@@ -17,6 +17,10 @@ TEST(Protocol, EveryStageSockVerbParses) {
     EXPECT_EQ(parseVerb("heartbeat").kind, VerbKind::Heartbeat);
     EXPECT_EQ(parseVerb("heartbeat off").kind, VerbKind::HeartbeatOff);
     EXPECT_EQ(parseVerb("overlay-reset").kind, VerbKind::OverlayReset);
+    EXPECT_EQ(parseVerb("rescue-active 1").kind, VerbKind::RescueActive);
+    EXPECT_EQ(parseVerb("rescue-active 1").arg, "1");
+    EXPECT_EQ(parseVerb("rescue-active 0\n").arg, "0");
+    EXPECT_EQ(parseVerb("rescue-active yes").kind, VerbKind::Invalid);
     EXPECT_EQ(parseVerb("status").kind, VerbKind::Status);
     Verb ra = parseVerb("ra SAVE_STATE");
     EXPECT_EQ(ra.kind, VerbKind::Ra);

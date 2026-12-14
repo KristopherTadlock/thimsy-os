@@ -22,8 +22,8 @@ What it does:
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
   game's main process ends, `cgroup.kill` sweeps up its helpers (gptokeyb, scripts, anything that
-  called `setsid`). When the cgroup is empty, the overlay gets SIGTERM (SIGKILL after 1 s) and the
-  stage exits 0.
+  called `setsid`). When the cgroup is empty, the overlay and `thimsy-rescue` get SIGTERM (SIGKILL
+  after 1 s) and the stage exits 0.
 - **Closes the game.** `close` runs the ladder: QUIT on RetroArch's stdin, or SIGTERM to the
   game's process group; 3 s later SIGCONT and SIGTERM; 3 s later `cgroup.kill`. `close now`
   (Close Game / Close App, OA-80) writes `cgroup.kill` at once, with no QUIT, key or SIGTERM, so
@@ -41,6 +41,15 @@ What it does:
   5th crash within a minute gives up and sets `sys.thimsy.overlay.path=none`, so padd's hotkey tap
   opens the emulator's own menu. Any exit of the overlay drops its reasons (RetroArch gets its
   `PAUSE_TOGGLE` back).
+- **Keeps the CPU Quick Menu alive** (W40-D13c; `overlay.md` 8.1). With the overlay, `thimsy-rescue`
+  (`--rescue`, default `/usr/bin/thimsy-rescue`; `none` for no CPU menu) is forked after it, in its
+  own process group, with `THIMSY_STAGE_SOCK` set and its log at `rescue.log`, and restarted by the
+  same rule in a slot of its own (giving up leaves only the overlay's menu). The stage writes
+  `sys.gammaos.nano.rescue_active=0` first, since a key left at 1 keeps the overlay from raising.
+  While the rescue says its menu is up (`rescue-active 1`, sent with the key), the overlay's restart
+  waits, so a crash under a wedged GPU does not use up the overlay's five; at `rescue-active 0` it
+  goes on. A rescue that exits with its menu up has the stage write the key back to 0. The launch's
+  end stops both children (SIGTERM, SIGKILL after 1 s) and the stage exits once both have gone.
 - **Watches the heartbeat.** While the menu is shown the overlay sends `heartbeat` every 500 ms
   and `heartbeat off` when it hides. 2 s without one (on `CLOCK_MONOTONIC`; never while the
   session's sleep holds the game; restarted from zero by `thaw sleep`) drops the overlay's reasons,
@@ -69,9 +78,10 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `close now` | the overlay (`GamePause::closeGame`), padd | `cgroup.kill` at once |
 | `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |
 | `heartbeat`, `heartbeat off` | the overlay | the watchdog |
-| `overlay-reset` | padd (the 10 s hold) | as the watchdog firing |
+| `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
+| `rescue-active <0\|1>` | `thimsy-rescue` | the CPU Quick Menu is up (1): the overlay's restart waits; down (0) |
 | `path <a\|b\|c\|d\|none> [why]` | the overlay | the hook's path, for `status` and the miss record |
-| `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... overlay=... path=... heartbeat=...` |
+| `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... overlay=... [rescue=... rescue-active=1] path=... heartbeat=...` |
 
 ## The launch channel
 

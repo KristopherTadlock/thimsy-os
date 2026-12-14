@@ -115,6 +115,12 @@ Verb parseAny(std::string_view packet, bool channel) {
         v.kind = VerbKind::OverlayReset;
         return v;
     }
+    if (word == "rescue-active") {
+        if (rest != "0" && rest != "1") return invalid("rescue-active takes 0 or 1");
+        v.kind = VerbKind::RescueActive;
+        v.arg = std::string(rest);
+        return v;
+    }
     if (word == "path") {
         std::string_view why;
         std::string_view letter = firstWord(rest, &why);
@@ -160,6 +166,7 @@ const char* toString(VerbKind k) {
         case VerbKind::Heartbeat: return "heartbeat";
         case VerbKind::HeartbeatOff: return "heartbeat off";
         case VerbKind::OverlayReset: return "overlay-reset";
+        case VerbKind::RescueActive: return "rescue-active";
         case VerbKind::Path: return "path";
         case VerbKind::Status: return "status";
         case VerbKind::FreezeSleep: return "freeze sleep";

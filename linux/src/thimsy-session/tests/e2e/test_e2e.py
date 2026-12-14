@@ -409,6 +409,11 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertEqual(self.ran("nano-env"), ["nano-env GALLIUM_DRIVER=softpipe ALSA_CARD=1"])
         self.assertIn("GPU environment for Nano: GALLIUM_DRIVER=softpipe", self.log())
 
+    def test_01c_dev_nano_links_the_heartbeat_folder(self):
+        # overlay.md 8.1 (D13c): the overlay's heartbeat keeps Android's /dev/nano path.
+        self.assertEqual(os.readlink(self.r.p("/dev/nano")), "/run/thimsy/nano")
+        self.assertTrue(os.path.isdir(self.r.p("/run/thimsy/nano")))
+
     def test_02_first_frame_runs_the_deferred_services_once(self):
         self.assertEqual(self.ran("rcD"), [])
         self.set_prop("sys.thimsy.nano.first_frame", "1")

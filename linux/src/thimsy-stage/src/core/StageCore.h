@@ -19,6 +19,11 @@
 //   the overlay   restarted by Respawn.h's rule; when it gives up, sys.thimsy.overlay.path=none, so
 //                 padd's hotkey tap opens the emulator's own menu (4.5). Any exit of the overlay
 //                 removes its reasons (menu, clock), so RetroArch gets its PAUSE_TOGGLE back.
+//   the rescue    thimsy-rescue, the CPU Quick Menu (overlay.md 8.1, RESCUE), started beside the
+//                 overlay and restarted by the same rule in a slot of its own. While it says its
+//                 menu is up (`rescue-active 1`, as it sets sys.gammaos.nano.rescue_active) the
+//                 overlay's restart waits; a rescue that exits with its menu up has the stage clear
+//                 the key, which nothing else would. The launch's end stops it with the overlay.
 //   heartbeat     Watchdog.h; when it fires, or at padd's `overlay-reset`, the overlay's reasons go,
 //                 the overlay is killed and started again at once. The game keeps running.
 //   path          the hook's path, kept for `status`; `path none` emits the miss record (Act Miss).
@@ -43,6 +48,9 @@ namespace stage {
 
 constexpr const char* kKeyStageDisplay = "sys.thimsy.stage.display";
 constexpr const char* kKeyOverlayPath = "sys.thimsy.overlay.path";
+// Written by thimsy-rescue (NanoRescueCore's setRescueActive) and read by the overlay; the stage only
+// clears it when no rescue can (at start, and when the rescue exits with its menu up).
+constexpr const char* kKeyRescueActive = "sys.gammaos.nano.rescue_active";
 
 constexpr int kExitDone = 0;
 constexpr int kExitSpawnFailed = 1;
@@ -61,6 +69,7 @@ struct StageSetup {
     LaunchInfo launch;          // retroarch(), the miss key
     bool haveCgroup = true;     // the game's cgroup is there (else signals to its group only)
     bool overlay = true;        // start and keep `nano --overlay`
+    bool rescue = false;        // start and keep `thimsy-rescue` beside it (only with the overlay)
     bool watchOutput = false;   // the launch's output is an external one (Output.h)
     std::string display = "kms";
 };
@@ -81,6 +90,9 @@ class StageCore {
     // The overlay's fork: pid > 0, or a failure (pid <= 0).
     Acts overlayStarted(Ms now, int pid);
     Acts overlayExited(Ms now);
+    // thimsy-rescue's fork (pid > 0, or a failure) and its exit.
+    Acts rescueStarted(Ms now, int pid);
+    Acts rescueExited(Ms now);
 
     struct Answer {
         Acts acts;
@@ -104,6 +116,8 @@ class StageCore {
     const RunState& runState() const { return runState_; }
     const Ladder& ladder() const { return ladder_; }
     const Respawner& overlay() const { return overlay_; }
+    const Respawner& rescue() const { return rescue_; }
+    bool rescueActive() const { return rescueActive_; }
     const Watchdog& watchdog() const { return watchdog_; }
     const std::string& path() const { return path_; }
 
@@ -112,9 +126,17 @@ class StageCore {
 
     Acts startOverlay(Ms now);
     Acts resetOverlay(Ms now, const std::string& why);
+    Acts startRescue(Ms now);
+    bool rescueOn() const { return setup_.overlay && setup_.rescue; }
+    // The CPU Quick Menu is up (rescue-active) or down: the overlay's restart waits while it is up.
+    Acts setRescueActive(bool on);
+    // Neither child runs or is being forked (finish() waits for that).
+    bool childrenGone() const;
+    // finish(): SIGTERM to every child that runs; true when one does.
+    bool stopChildren(Ms now, Acts* out);
     Acts close(Ms now);
     Acts closeNow(Ms now);
-    // The launch is over (or given up): stop the overlay, then exit with status.
+    // The launch is over (or given up): stop the overlay and the rescue, then exit with status.
     Acts finish(Ms now, int status);
     Acts exitNow();
 
@@ -123,6 +145,7 @@ class StageCore {
     Ladder ladder_;
     RunState runState_;
     Respawner overlay_;
+    Respawner rescue_;
     Watchdog watchdog_;
     UnplugWatch unplug_;
     GameState state_ = GameState::Starting;
@@ -130,9 +153,10 @@ class StageCore {
     int gamePid_ = 0;
     bool mainExited_ = false;
     bool killPending_ = false;      // the stage killed the overlay to restart it
-    bool stopping_ = false;         // finish(): waiting for the overlay to exit
-    Ms overlayStopAt_ = kNever;     // SIGKILL to an overlay that ignored SIGTERM
-    Ms exitAt_ = kNever;            // exit even if the overlay's exit never shows
+    bool rescueActive_ = false;     // thimsy-rescue said its menu is up
+    bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
+    Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM
+    Ms exitAt_ = kNever;            // exit even if a child's exit never shows
     int exitStatus_ = kExitDone;
     int terminations_ = 0;
     bool done_ = false;

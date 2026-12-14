@@ -213,7 +213,10 @@ void overlayEnvironment(const GameInfo& game, bool withStage, const std::functio
     if (game.display == "wayland") return;   // O7's Stage sets its own
     env->set("SDL_VIDEODRIVER", "kmsdrm");
     env->set("SDL_JOYSTICK_HIDAPI", "0");
-    if (withStage) env->set("THIMSY_OVERLAY_SOCK", kOverlaySock);
+    if (withStage) {
+        env->set("THIMSY_OVERLAY_SOCK", kOverlaySock);
+        env->set("THIMSY_RESCUE_SOCK", kRescueSock);   // the stage runs thimsy-rescue beside the overlay
+    }
     const bool armhf = game.abi == "armhf";
     auto field = [&](const char* name) {
         auto it = game.extra.find(name);

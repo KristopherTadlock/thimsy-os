@@ -276,6 +276,12 @@ TEST(RescueActions, TheMenuTakesThePadAndMarksItselfActive) {
     a.setRescueActive(false);
     EXPECT_EQ(f.drops, (std::vector<bool>{true, false}));
     EXPECT_EQ(f.props[kRescueActiveKey], "0");
+    // The stage is told too, so it holds the overlay's restart (D13c); a stage that is gone changes
+    // nothing for the key.
+    EXPECT_EQ(f.stage, (std::vector<std::string>{"rescue-active 1", "rescue-active 0"}));
+    f.stageUp = false;
+    a.setRescueActive(true);
+    EXPECT_EQ(f.props[kRescueActiveKey], "1");
 }
 
 // ---- The shared core over the Linux side --------------------------------------------------------
@@ -339,8 +345,10 @@ TEST(RescueCore, AGpuStuckUnderTheOverlayOpensTheCpuMenuOverThePausedGame) {
     EXPECT_GT(surface.posts, 0);
     EXPECT_EQ(f.props[kRescueActiveKey], "1");
     EXPECT_EQ(f.drops, (std::vector<bool>{true}));
-    ASSERT_FALSE(f.stage.empty());
-    EXPECT_EQ(f.stage.front(), "pause");
+    // The stage holds the overlay's restart before the game is paused.
+    ASSERT_GE(f.stage.size(), 2u);
+    EXPECT_EQ(f.stage[0], "rescue-active 1");
+    EXPECT_EQ(f.stage[1], "pause");
     nshm::unmap(hb);
 }
 
@@ -366,7 +374,7 @@ TEST(RescueCore, TheSettingOpensTheCpuMenuAtTheSummon) {
     core.tick();
     EXPECT_TRUE(core.shown());
     // No game: nothing to pause.
-    EXPECT_TRUE(f.stage.empty());
+    EXPECT_EQ(f.stage, (std::vector<std::string>{"rescue-active 1"}));
     nshm::unmap(hb);
 }
 

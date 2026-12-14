@@ -22,6 +22,7 @@ struct Options {
     std::string cgroupDir;              // --cgroup: the game's cgroup ("" = from /proc/self/cgroup)
     std::string launchFile = "/run/thimsy/launch.json";
     std::string overlayCmd = "/usr/bin/thimsy-nano --overlay";   // --overlay; "none" = no overlay
+    std::string rescueCmd = "/usr/bin/thimsy-rescue";           // --rescue; "none" = no CPU Quick Menu
     std::string sockPath;               // --sock ("" = $THIMSY_STAGE_SOCK, else /run/thimsy/stage.sock)
     int sockFd = -1;                    // --sock-fd: a listening socket the session bound for us
     std::string overlaySock = "/run/thimsy/overlay.sock";
