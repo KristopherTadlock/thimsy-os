@@ -582,7 +582,7 @@ For a row that closes the menu, if the hook does not answer `hidden` within 500 
 ### 5.6 After close
 
 - Back at the top level, or the hotkey tap at any depth, resumes (`overlayResume`).
-- The overlay releases its intercept lease. Held inputs stay suppressed until they are released. The parked loop gives it back, not the hide: the hide only writes `sys.gammaos.nano.drop_input=0`, and a parked overlay never reaches `pollInput`, so its parked branch calls `menuFeedPoll(true)` on every pass, which ends the pad's silence whatever `drop_input` says and gives back a lease that came with a summon the menu did not take (a raise left to the CPU menu, one the relaunch guard held back).
+- The overlay releases its intercept lease. Held inputs stay suppressed until they are released. The parked loop gives it back, not the hide: the hide only writes `sys.gammaos.nano.drop_input=0`, and a parked overlay never reaches `pollInput`, so its parked branch calls `menuFeedPoll(true)` on every pass, which ends the pad's silence whatever `drop_input` says and gives back a lease that came with a summon the menu did not take (a raise left to the CPU menu, one the relaunch guard held back). It is given back at the read after the one that found it, so a summon that lands between the parked pass's read of the show key and its read of the feed is taken by the menu at the next pass, never given to the game in between (DECISIONS.md CU-REVIEW-44).
 - The plane is disabled and the pause gate lifted (4.4).
 - **Q4's pass rule applies:** held buttons released within one frame, and one built-in pad visible over 20 launches.
 
