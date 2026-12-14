@@ -216,7 +216,7 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarge
 }
 
 bool drmAllocAhbTargetOn(int drmFd, EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarget* target,
-                         const char* label) {
+                         const char* label, bool dropHandle) {
     if (sDrmAfbcMode) {
         // B.8: a back end that can't allocate AFBC fails in AFBC mode. (rk356x's Low Latency
         // dual-display mode, drastic-nano only: not on Linux.)
@@ -311,6 +311,13 @@ bool drmAllocAhbTargetOn(int drmFd, EGLDisplay eglDpy, uint32_t w, uint32_t h, A
         return false;
     }
 
+    if (dropHandle) {
+        // The GEM handle closed on drmFd (D1); the device stays until the buffer is released.
+        std::lock_guard<std::mutex> l(gMu);
+        gbm_bo_destroy(b->bo);
+        b->bo = nullptr;
+    }
+
     target->ahb = b;
     target->eglImage = image;
     target->glTexture = tex;   // left bound to GL_TEXTURE_2D, as the Android back end leaves it
@@ -319,8 +326,8 @@ bool drmAllocAhbTargetOn(int drmFd, EGLDisplay eglDpy, uint32_t w, uint32_t h, A
     target->h = h;
     target->drmFbId = cmd.fb_id;
     target->drmGemHandle = 0;  // the gbm_bo owns the handle; AHardwareBuffer_release closes it
-    ALOGI("DRM zero-copy (%s): gbm %ux%u stride %u mod 0x%llx -> fb %u, fbo %u", label, w, h, b->stride,
-          (unsigned long long)b->modifier, cmd.fb_id, fbo);
+    ALOGI("DRM zero-copy (%s): gbm %ux%u stride %u mod 0x%llx -> fb %u, fbo %u%s", label, w, h, b->stride,
+          (unsigned long long)b->modifier, cmd.fb_id, fbo, dropHandle ? " (no handle kept)" : "");
     return true;
 }
 

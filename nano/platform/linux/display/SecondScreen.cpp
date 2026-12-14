@@ -21,10 +21,15 @@
 #include "SecondScreen.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <drm.h>
+#include <drm_mode.h>
+
 #include <functional>
+#include <vector>
 
 #include <log/log.h>
 
@@ -242,6 +247,48 @@ bool FlipChain::present(std::string* err) {
     queued_ = slot;
     waiting_ = -1;
     return true;
+}
+
+int removeFileFbs(int fd, const thimsy::kms::IoctlFn& io, std::string* err) {
+    std::vector<uint32_t> ids;
+    for (int tries = 0;; ++tries) {
+        struct drm_mode_card_res res;
+        memset(&res, 0, sizeof(res));
+        if (io(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0) {
+            if (err) *err = std::string("GETRESOURCES: ") + strerror(errno);
+            return -1;
+        }
+        if (res.count_fbs == 0) return 0;
+        ids.assign(res.count_fbs, 0);
+        struct drm_mode_card_res got;
+        memset(&got, 0, sizeof(got));
+        got.count_fbs = res.count_fbs;
+        got.fb_id_ptr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ids.data()));
+        if (io(fd, DRM_IOCTL_MODE_GETRESOURCES, &got) != 0) {
+            if (err) *err = std::string("GETRESOURCES: ") + strerror(errno);
+            return -1;
+        }
+        if (got.count_fbs <= res.count_fbs) {
+            ids.resize(got.count_fbs);
+            break;
+        }
+        if (tries == 3) {
+            if (err) *err = "GETRESOURCES: the framebuffer list kept changing";
+            return -1;
+        }
+    }
+    int removed = 0;
+    bool failed = false;
+    for (uint32_t id : ids) {
+        std::string why;
+        if (thimsy::kms::removeFb(fd, io, id, &why)) {
+            removed++;
+        } else if (!failed) {
+            failed = true;
+            if (err) *err = why;
+        }
+    }
+    return removed;
 }
 
 void FlipChain::off() {

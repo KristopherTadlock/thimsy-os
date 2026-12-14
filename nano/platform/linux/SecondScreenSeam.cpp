@@ -141,6 +141,15 @@ int leaseFd() {
             fd = n;
             fcntl(fd, F_SETFD, FD_CLOEXEC);   // a child Nano starts never takes the lease with it
             ALOGI("second screen: the overlay draws on its Dual Screen lease (fd %d)", fd);
+            // Round 2's D1 (CU-REVIEW-46): the lease's file is thimsy-stage's for the whole launch, so
+            // the buffers of an overlay that crashed are still on it. Their framebuffers are all it
+            // holds (create's drmAllocAhbTargetOn with dropHandle), removed here, once, before this
+            // overlay makes any.
+            std::string err;
+            const int removed = ss::removeFileFbs(fd, io(), &err);
+            if (removed > 0)
+                ALOGI("second screen: removed %d framebuffer(s) an earlier overlay left on the lease", removed);
+            if (!err.empty()) ALOGW("second screen: the lease's leftover framebuffers: %s", err.c_str());
         }
     }
     return fd;
@@ -446,7 +455,7 @@ bool create(void* eglDisplay, void* eglConfig, void* eglContext, Created* out) {
     for (int i = 0; ok && i < ss::FlipChain::kSlots; i++) {
         s.slots[i].eglImage = EGL_NO_IMAGE_KHR;
         ok = android::drmAllocAhbTargetOn(fd, s.dpy, s.plan.mode.width, s.plan.mode.height, &s.slots[i],
-                                          "second screen") &&
+                                          "second screen", overlay) &&
              s.slots[i].drmFbId != 0;
         fbIds[i] = s.slots[i].drmFbId;
     }

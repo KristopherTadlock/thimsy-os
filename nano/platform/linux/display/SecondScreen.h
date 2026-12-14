@@ -148,6 +148,14 @@ Want overlayChoice(const Want& dual, const Want& panel);
 // between 0 and 1023.
 int parseLeaseFd(const char* text);
 
+// Round 2's D1 (docs/linux/DECISIONS.md CU-REVIEW-46): removes, with RMFB, every framebuffer fd's
+// open file still holds (GETRESOURCES lists the calling file's own framebuffers only). The overlay
+// calls it on its Dual Screen lease before its first second screen: the lease's file outlives an
+// overlay that crashed, and that overlay's buffers stay with it until RMFB, as the lease is
+// thimsy-stage's until the launch ends. The number removed (0 when there were none); -1 with *err
+// when the list cannot be read, and with *err the first RMFB refused (the rest are still tried).
+int removeFileFbs(int fd, const thimsy::kms::IoctlFn& io, std::string* err);
+
 // The three buffers of a lit second screen (above).
 class FlipChain {
  public:
