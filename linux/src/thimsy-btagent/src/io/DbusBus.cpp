@@ -914,12 +914,9 @@ DeviceInfo DbusBus::device(const std::string& path) {
 std::string DbusBus::devicePath(const std::string& mac) {
     if (!validMac(mac)) return "";
     if (adapter_.empty() && !findAdapter()) return "";
-    std::string path = adapter_ + "/dev_" + mac;
-    for (size_t i = adapter_.size(); i < path.size(); i++) {
-        if (path[i] == ':') path[i] = '_';
-        else path[i] = (char)toupper((unsigned char)path[i]);
-    }
-    return device(path).known ? path : std::string();
+    // (The loop that was here upper-cased "/dev_" with the address: no path of BlueZ's.)
+    const std::string path = devicePathOf(adapter_, mac);
+    return !path.empty() && device(path).known ? path : std::string();
 }
 
 std::vector<std::string> DbusBus::pairedDevices() {

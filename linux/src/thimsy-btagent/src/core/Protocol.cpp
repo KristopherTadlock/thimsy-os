@@ -69,6 +69,13 @@ std::string macOfPath(const std::string& path) {
     return validMac(mac) ? mac : std::string();
 }
 
+std::string devicePathOf(const std::string& adapter, const std::string& mac) {
+    if (adapter.empty() || !validMac(mac)) return "";
+    std::string path = adapter + "/dev_";
+    for (char c : mac) path += c == ':' ? '_' : (char)toupper((unsigned char)c);
+    return path;
+}
+
 std::string passkeyText(uint32_t passkey) {
     char buf[16];
     snprintf(buf, sizeof buf, "%06u", (unsigned)passkey);

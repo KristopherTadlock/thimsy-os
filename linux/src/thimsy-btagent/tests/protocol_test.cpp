@@ -21,6 +21,19 @@ TEST(Protocol, MacsAndPaths) {
     EXPECT_EQ(macOfPath("/org/bluez/hci0/dev_AA_BB"), "");
 }
 
+// Review round 2 (M10): the path was built with "/dev_" in upper case too ("/DEV_AA_..."), which is
+// no path of BlueZ's, so every pairing Nano asked for by address was answered "unknown device".
+TEST(Protocol, ADevicesPathFromItsAddress) {
+    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "AA:BB:CC:DD:EE:0F"), "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_0F");
+    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "aa:bb:cc:dd:ee:0f"), "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_0F");
+    EXPECT_EQ(devicePathOf("/org/bluez/hci1", "00:1a:7d:da:71:13"), "/org/bluez/hci1/dev_00_1A_7D_DA_71_13");
+    // The controller's own path is left as it is, and the path reads back as the address.
+    EXPECT_EQ(macOfPath(devicePathOf("/org/bluez/hci0", "aa:bb:cc:dd:ee:0f")), "AA:BB:CC:DD:EE:0F");
+    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "AA:BB:CC:DD:EE"), "");
+    EXPECT_EQ(devicePathOf("/org/bluez/hci0", "AA-BB-CC-DD-EE-FF"), "");
+    EXPECT_EQ(devicePathOf("", "AA:BB:CC:DD:EE:FF"), "");
+}
+
 TEST(Protocol, Passkeys) {
     EXPECT_EQ(passkeyText(1234), "001234");
     EXPECT_EQ(passkeyText(999999), "999999");
