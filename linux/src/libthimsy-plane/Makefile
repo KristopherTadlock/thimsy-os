@@ -13,7 +13,8 @@
 #                   (needs only their headers): the menu's paths, the gate, the watchdog, the video
 #                   reinit with a shader on, and the display extras (the output filter, the colour,
 #                   Refresh Rate Lock, the docked menu plane, the target line). UBSan only:
-#                   AddressSanitizer would itself call the hook's dlsym before the process is set up
+#                   AddressSanitizer would itself call the hook's dlsym before the process is set up.
+#                   Skipped, and said so, where pkg-config finds no libdrm, gbm, egl or glesv2
 #   make clean
 #
 # The hook is C11 with no libstdc++ (overlay.md 10): it is loaded into arbitrary games. It links
@@ -40,6 +41,7 @@ INC := -I$(SRC)/include -I$(SRC)/src -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_
 REL_FLAGS := -O2 -g -fPIC -fvisibility=hidden
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
+HAVE_SYS := $(shell $(PKG_CONFIG) --exists libdrm gbm egl glesv2 2>/dev/null && echo yes)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
 CORE_NAMES := core/fbtable core/shadestate core/turn core/menu core/menu_proto core/menu_plane core/osk core/lease core/stack
@@ -146,8 +148,13 @@ $(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SRC)/src/core/menu_proto.c 
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests -I$(SRC)/src $(SYS_CFLAGS) $< $(SRC)/src/core/menu_proto.c -L$(SHELL_DIR) \
 		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -o $@
 
+ifeq ($(HAVE_SYS),yes)
 check-shell: guard $(SHELL_DIR)/shell_test
 	THIMSY_SHADERS_DIR=$(abspath $(SRC)/../thimsy-shaders/builtin) $(TEST_RUN) $(SHELL_DIR)/shell_test
+else
+check-shell: guard
+	@echo "libthimsy-plane: no libdrm, GBM, EGL or GLES headers (pkg-config libdrm gbm egl glesv2): the shell test is skipped" >&2
+endif
 
 clean:
 	rm -rf $(O)
