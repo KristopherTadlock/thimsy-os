@@ -87,6 +87,7 @@ int sPendingFlipEvents = 0;
 uint32_t sDrmSeamRotCrtc = 0;
 int sDrmSecondaryRotDeg = 0;       // mount rotation of the VOP port 1 panel (persist.gsf.rot.1 / persist.gsf.sec_rot)
 int sDrmVp1DisplayIdx = -1;        // index in sDrmDisplays of the panel on VOP video port 1, -1 if none
+                                   // (both: of the port the platform's mount-turn hook names, where it names another)
 bool sDrmPrimaryTurned = false;    // nano home: the primary ring's panel is the turned (port 1) one
 bool sDrmSecondaryTurned = false;  // nano home: the secondary ring's panel is the turned one
 
@@ -223,8 +224,9 @@ void drmResolveTurnedTargets(int idx) {
 }
 
 int drmPanelMountRotationDeg(int port) {
+    // The platform's (DUAL-PANEL): it names any port's turn itself, port 0's included.
+    if (sDrmPanelMountTurnHook) return port >= 0 ? sDrmPanelMountTurnHook(port) : 0;
     if (port <= 0) return 0;   // port 0 is SurfaceFlinger's primary: ro.surface_flinger.primary_display_orientation
-    if (sDrmPanelMountTurnHook) return sDrmPanelMountTurnHook(port);   // the platform's (DUAL-PANEL)
     auto toDeg = [](const char* s) -> int {
         if (!strcmp(s, "ORIENTATION_90")  || !strcmp(s, "90"))  return 90;
         if (!strcmp(s, "ORIENTATION_180") || !strcmp(s, "180")) return 180;
@@ -1429,12 +1431,23 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
         // persist.gsf.rot.1 as that display's physical orientation, and the
         // DRM-direct producers apply the same prop here. Only 180 is supported on
         // this path (a quarter turn would need the panel dimensions swapped).
-        sDrmSecondaryRotDeg = drmPanelMountRotationDeg(1);
+        // The firmware's turned panel is port 1's. A platform that names the mount turn itself
+        // (sDrmPanelMountTurnHook; Linux: device.json's panels.mount_rotation, ports 0 to 3) may
+        // name another port: this path half-turns one panel, the lowest port it names.
+        int turnedPort = 1;
+        if (sDrmPanelMountTurnHook) {
+            int named = 0;
+            for (int p = 3; p >= 0; p--)
+                if (sDrmPanelMountTurnHook(p) != 0) { turnedPort = p; named++; }
+            if (named > 1)
+                ALOGW("NanoMenu DRM: %d ports name a mount rotation, only port %d's is drawn", named, turnedPort);
+        }
+        sDrmSecondaryRotDeg = drmPanelMountRotationDeg(turnedPort);
         if (sDrmSecondaryRotDeg != 0 && sDrmSecondaryRotDeg != 180)
-            ALOGW("NanoMenu DRM: port 1 mount rotation %d not supported on the DRM path, ignoring", sDrmSecondaryRotDeg);
+            ALOGW("NanoMenu DRM: port %d mount rotation %d not supported on the DRM path, ignoring", turnedPort, sDrmSecondaryRotDeg);
         sDrmVp1DisplayIdx = -1;
         for (size_t i = 0; i < sDrmDisplays.size(); i++)
-            if (drmCrtcIndex(sDrmFd, sDrmDisplays[i].crtcId) == 1) sDrmVp1DisplayIdx = (int)i;
+            if (drmCrtcIndex(sDrmFd, sDrmDisplays[i].crtcId) == turnedPort) sDrmVp1DisplayIdx = (int)i;
         sDrmSeamRotCrtc = 0;
         if (sDrmSecondaryRotDeg == 180 && sDrmVp1DisplayIdx >= 0)
             sDrmSeamRotCrtc = sDrmDisplays[sDrmVp1DisplayIdx].crtcId;
@@ -1448,8 +1461,8 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
             sDrmPrimaryTurned   = rot && primIsVp1  && !sDrmAfbcClient;
             sDrmSecondaryTurned = rot && !primIsVp1 && !sDrmAfbcClient;
             if (sDrmSecondaryRotDeg)
-                ALOGW("NanoMenu DRM: port 1 mount rotation=%d vp1 display idx %d primary idx %d -> seamRotCrtc %u, turned primary=%d secondary=%d",
-                      sDrmSecondaryRotDeg, sDrmVp1DisplayIdx, sDrmPrimaryIdx, sDrmSeamRotCrtc,
+                ALOGW("NanoMenu DRM: port %d mount rotation=%d vp1 display idx %d primary idx %d -> seamRotCrtc %u, turned primary=%d secondary=%d",
+                      turnedPort, sDrmSecondaryRotDeg, sDrmVp1DisplayIdx, sDrmPrimaryIdx, sDrmSeamRotCrtc,
                       sDrmPrimaryTurned ? 1 : 0, sDrmSecondaryTurned ? 1 : 0);
         }
         if (property_get_bool("sys.gammaos.drastic_nano.phase_probe", false))
