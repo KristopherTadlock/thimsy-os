@@ -400,12 +400,19 @@ announce() {
 	{ echo change > "$R/sys/class/block/$1/uevent"; } 2>/dev/null || :
 }
 
-# exfat_id: EXFAT_ID, the new drive's volume id as thimsy-session names its
-# folder (/storage/<id>; VolumePolicy volumeIdFor, Blkid's serial4x4): the
-# boot sector's VolumeSerialNumber (byte 100) as XXXX-XXXX, upper case.
+# exfat_id PART: EXFAT_ID, the new drive's volume id as thimsy-session names
+# its folder (/storage/<id>; VolumePolicy volumeIdFor, Blkid's serial4x4): the
+# boot sector's VolumeSerialNumber (byte 100) as XXXX-XXXX, upper case. Read
+# through PART's own node, the one mkfs.exfat wrote through: the kernel keeps
+# a cache per block device node, so the whole disk's node may still give what
+# create_entry's look at this sector read before the format (another program
+# holding the disk open keeps that cache), which is no serial or an older
+# filesystem's.
 exfat_id() {
 	EXFAT_ID=
-	read_disk $((GE_START * SSZ)) 1 || return 1
+	rm -f "$PROBE"
+	"$DD" if="$R/dev/$1" of="$PROBE" bs=512 skip=0 count=1 2>/dev/null &&
+		[ -s "$PROBE" ] || return 1
 	le 100 4 || return 1
 	rm -f "$PROBE"
 	[ "$LE_OUT" -ne 0 ] || return 1
@@ -441,12 +448,13 @@ seed_packins() {
 		thimsy_warn $TAG "some pack-in games could not be copied onto $1"
 		return 1
 	fi
-	seed_index || thimsy_warn $TAG "Nano's box art index for the pack-in games was not written"
+	seed_index "$1" || thimsy_warn $TAG "Nano's box art index for the pack-in games was not written"
 	return 0
 }
 
-# seed_index: Nano's box art index for the pack-in games (nano-index.json),
-# @GAMES@ replaced by the new drive's folder, unless Nano already has one.
+# seed_index PART: Nano's box art index for the pack-in games (nano-index.json),
+# @GAMES@ replaced by the new drive's folder (PART's), unless Nano already has
+# one.
 seed_index() {
 	[ -f "$PACKINS/nano-index.json" ] || return 0
 	_index=$NANO_INDEX_DIR/index.json
@@ -454,7 +462,7 @@ seed_index() {
 		thimsy_log $TAG "Nano has a box art index already: the pack-in games' art stays in ES-DE's lists"
 		return 0
 	fi
-	exfat_id || {
+	exfat_id "$1" || {
 		thimsy_warn $TAG "could not read the new drive's serial"
 		return 1
 	}

@@ -189,23 +189,47 @@ sha256sum)
 	;;
 dd)
 	# The disk's bytes are dev/<disk>.img (rcs_fake_tool.py); none: a blank
-	# disk (zeros). THIMSY_FAKE_FAIL=dd: a read error.
+	# disk (zeros). A partition's node reads its disk's bytes from the
+	# partition's start (sys/class/block/<disk>/<partition>/start, in 512-byte
+	# sectors; the scripts read with bs=512). THIMSY_FAKE_FAIL=dd: a read error.
 	case " ${THIMSY_FAKE_FAIL:-} " in
 	*" dd "*) exit 1 ;;
 	esac
+	img= pstart=0 skipped=
+	for a in "$@"; do
+		case $a in
+		if=*)
+			f=${a#if=}
+			if [ -f "$f.img" ]; then
+				img=$f.img
+			else
+				for s in "$R"/sys/class/block/*/"${f##*/}"/start; do
+					[ -f "$s" ] || continue
+					d=${s%/*}
+					d=${d%/*}
+					[ -f "$R/dev/${d##*/}.img" ] || continue
+					img=$R/dev/${d##*/}.img
+					read -r pstart < "$s"
+				done
+			fi
+			;;
+		esac
+	done
 	n=$#
 	while [ "$n" -gt 0 ]; do
 		a=$1
 		shift
 		n=$((n - 1))
 		case $a in
-		if=*)
-			a=if=${a#if=}.img
-			[ -f "${a#if=}" ] || a=if=/dev/zero
+		if=*) a=if=${img:-/dev/zero} ;;
+		skip=*)
+			a=skip=$((${a#skip=} + pstart))
+			skipped=1
 			;;
 		esac
 		set -- "$@" "$a"
 	done
+	[ -n "$skipped" ] || set -- "$@" "skip=$pstart"
 	exec dd "$@"
 	;;
 dbus-daemon)
@@ -3092,6 +3116,14 @@ class TestD60PackIns(D60Case):
         self.assertEqual(self.w.read(self.SEED + "/ROMs/nes/LICENSE.txt"), "MIT")
         self.assertEqual(self.w.read(self.SEED + "/ES-DE/gamelists/nes/gamelist.xml"), "<gameList/>")
         # The fake exFAT's serial is 0x1234ABCD: thimsy-session mounts it at /storage/1234-ABCD.
+        # Read through the partition's node, which mkfs.exfat wrote through, not the disk's
+        # (review of #54: the two nodes have a cache each).
+        dd = [c["args"] for c in self.w.calls() if c["tool"] == "dd"]
+        mkfs = next(i for i, c in enumerate(self.w.calls()) if c["tool"] == "mkfs.exfat")
+        after = [c["args"] for c in self.w.calls()[mkfs:] if c["tool"] == "dd"]
+        self.assertEqual([a[0] for a in after], ["if=/dev/mmcblk1p6"], dd)
+        self.assertIn("skip=0", after[0])
+        self.assertIn("count=1", after[0])
         item, = json.loads(self.w.read(self.INDEX))["items"]
         self.assertEqual(item["rom"], "/storage/1234-ABCD/ROMs/nes/New.nes")
         self.assertEqual(item["box"], "/storage/1234-ABCD/ES-DE/downloaded_media/nes/covers/New.png")
