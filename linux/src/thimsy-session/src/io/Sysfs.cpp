@@ -201,5 +201,11 @@ std::string Sysfs::backlight() const {
     return l.empty() ? std::string() : "/sys/class/backlight/" + l.front();
 }
 
+std::vector<std::string> Sysfs::backlights() const {
+    std::vector<std::string> out;
+    for (const std::string& name : list("/sys/class/backlight")) out.push_back("/sys/class/backlight/" + name);
+    return out;
+}
+
 }  // namespace session
 }  // namespace thimsy

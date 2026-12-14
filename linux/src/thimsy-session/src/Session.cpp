@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "core/AudioRoute.h"
@@ -324,7 +325,8 @@ class Session : public Services {
     Ms persistBrightnessAt_ = kNever;
     uint64_t volumesSerial_ = 0;
     uint64_t powerLongCount_ = 0;
-    std::string savedBrightness_;
+    // The sleep's saved levels: each backlight that was lit and the level the wake gives back.
+    std::vector<std::pair<std::string, std::string>> savedBrightness_;
     // SESSION-POWER. The long Power hold (core/PowerWatch.h, OA-17).
     PowerWatch powerWatch_;
     pid_t guardPid_ = 0;                // the forked 60 s guard (a device only)
@@ -705,15 +707,16 @@ void Session::ownNanoLogs() {
     }
 }
 
-// The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and the backlight's
-// brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano).
+// The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and every backlight's
+// brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano; Nano
+// drives every backlight, NanoBacklight.h, and a two-panel device's Control Center each by name).
 void Session::applyNodePolicy() {
     int set = 0;
     for (const std::string& name : listDevNodes(P("/dev"))) set += applyNodePolicyTo(name, true) ? 1 : 0;
     if (set > 0) log("node policy: " + std::to_string(set) + " nodes set");
-    const std::string bl = sysfs_.backlight();
     gid_t nano = kNanoGid;
-    if (!bl.empty() && opts_.root.empty() && accounts_.gid(kNanoName, &nano)) {
+    if (!opts_.root.empty() || !accounts_.gid(kNanoName, &nano)) return;
+    for (const std::string& bl : sysfs_.backlights()) {
         std::string err;
         if (applyFile(bl + "/brightness", 0, nano, 0664, &err) == NodeResult::Failed) log(err);
     }
@@ -1543,19 +1546,29 @@ void Session::flushPersist(Ms now, bool all) {
     }
 }
 
+// Every backlight gets the level, each scaled to its own max_brightness: a device with two panels
+// has two, and nano-144 drives them together (NanoBacklight.h's nanoBacklightSet). The first that
+// cannot be set is the answer's error; the others are still set.
 std::string Session::setBrightness(int percent) {
-    std::string bl = sysfs_.backlight();
-    if (bl.empty()) return "error:no backlight";
-    std::string maxText;
-    int64_t max = 0;
-    if (!sysfs_.readLine(bl + "/max_brightness", &maxText) || !parseInt64(maxText, &max) || max <= 0) {
-        return "error:no max_brightness";
+    const std::vector<std::string> all = sysfs_.backlights();
+    if (all.empty()) return "error:no backlight";
+    std::string result = "ok", raws;
+    for (const std::string& bl : all) {
+        std::string maxText, err;
+        int64_t max = 0;
+        if (!sysfs_.readLine(bl + "/max_brightness", &maxText) || !parseInt64(maxText, &max) || max <= 0) {
+            if (result == "ok") result = "error:no max_brightness";
+            continue;
+        }
+        const int64_t raw = percent == 0 ? 0 : std::max<int64_t>(1, (max * percent + 50) / 100);
+        if (!sysfs_.write(bl + "/brightness", std::to_string(raw), &err)) {
+            if (result == "ok") result = "error:" + err;
+            continue;
+        }
+        raws += (raws.empty() ? "" : ", ") + std::to_string(raw);
     }
-    int64_t raw = percent == 0 ? 0 : std::max<int64_t>(1, (max * percent + 50) / 100);
-    std::string err;
-    if (!sysfs_.write(bl + "/brightness", std::to_string(raw), &err)) return "error:" + err;
-    log("brightness " + std::to_string(percent) + "% (" + std::to_string(raw) + ")");
-    return "ok";
+    if (!raws.empty()) log("brightness " + std::to_string(percent) + "% (" + raws + ")");
+    return result;
 }
 
 // Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
@@ -1672,12 +1685,15 @@ void Session::execStep(const Step& s) {
             // The last wake was kept dark (keepScreenOff): the backlight is off already and
             // savedBrightness_ still holds the level the next real wake gives back.
             if (screenDark_) break;
-            std::string bl = sysfs_.backlight();
             savedBrightness_.clear();
-            if (!bl.empty() && sysfs_.readLine(bl + "/brightness", &savedBrightness_)) sysfs_.write(bl + "/brightness", "0");
-            // Already off (Nano blanked the panel before it asked for the sleep): nothing to give
-            // back, and writing 0 at the wake could undo Nano's own relight.
-            if (savedBrightness_ == "0") savedBrightness_.clear();
+            for (const std::string& bl : sysfs_.backlights()) {   // both panels of a two-panel device
+                std::string level;
+                if (!sysfs_.readLine(bl + "/brightness", &level)) continue;
+                sysfs_.write(bl + "/brightness", "0");
+                // Already off (Nano blanked the panel before it asked for the sleep): nothing to
+                // give back, and writing 0 at the wake could undo Nano's own relight.
+                if (level != "0") savedBrightness_.emplace_back(bl, level);
+            }
             break;
         }
         case StepKind::BacklightRestore: {
@@ -1685,8 +1701,7 @@ void Session::execStep(const Step& s) {
                 screenDark_ = true;
                 break;
             }
-            std::string bl = sysfs_.backlight();
-            if (!bl.empty() && !savedBrightness_.empty()) sysfs_.write(bl + "/brightness", savedBrightness_);
+            for (const auto& saved : savedBrightness_) sysfs_.write(saved.first + "/brightness", saved.second);
             screenDark_ = false;
             break;
         }

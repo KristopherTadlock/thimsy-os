@@ -1025,6 +1025,40 @@ class DockedDozeWake(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the next doze")
 
 
+class TwoBacklights(SessionCase):
+    """A device with two panels has two backlights (the RG DS: backlight and backlight1). The session
+    sets, blanks and lights them together, each on its own scale, as nano-144's NanoBacklight.h
+    drives every node (review of #82: only the first was driven)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/sys/class/backlight/backlight1/brightness", "40\n")
+        r.write("/sys/class/backlight/backlight1/max_brightness", "100\n")
+        r.write("/sys/class/power_supply/ac/type", "Mains\n")
+        r.write("/sys/class/power_supply/ac/online", "1\n")
+
+    def levels(self):
+        return [self.r.read("/sys/class/backlight/%s/brightness" % n).strip() for n in ("backlight", "backlight1")]
+
+    def test_01_a_sleep_blanks_both_and_the_wake_lights_both(self):
+        # A docked doze keeps the device up with the screen off, so the blanked levels can be read.
+        self.set_prop("sys.thimsy.display.hdmi", "1")
+        wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
+        self.assertEqual(self.levels(), ["0", "0"])
+        self.set_prop("sys.thimsy.session.request", "80:wake")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "80:ok", what="wake done")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.assertEqual(self.levels(), ["100", "40"])
+
+    def test_02_the_brightness_request_sets_both_on_their_own_scale(self):
+        self.set_prop("sys.thimsy.session.request", "81:brightness:50")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "81:ok", what="brightness done")
+        self.assertEqual(self.levels(), ["128", "50"])
+        self.assertIn("brightness 50% (128, 50)", self.log())
+
+
 class Leds(SessionCase):
     """The RGB stick LEDs (RGB-LED; modules/Leds.h, DECISIONS.md CU-RGB-LED): on a device whose
     device.json has a multicolor leds block, the Leds module marks effects 1-5 offered, shows Solid
