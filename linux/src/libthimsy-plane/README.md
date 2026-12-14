@@ -26,8 +26,14 @@ CU-DUAL-PANEL-8), the game sees the top connector alone with one mode, the two p
 (`src/core/stack.*`: the width of both, the heights added, the clock scaled so the refresh rate is
 the panels'). Its mode set of that mode becomes the top panel's own mode on its CRTC and a mode set
 of the lease's other CRTC at the frame's lower half (`y` = the top panel's height); each flip also
-flips the other CRTC, with no event. A stacked game is refused the atomic cap, so it stays on the
-legacy calls the view is made of, and gets no shader buffer. The colour file's colour goes on both
+flips the other CRTC, with no event. A lower-CRTC flip the kernel refuses as busy (its last flip
+still pending) is a frame that panel skips while the game goes on flipping; once the game has not
+flipped for 2 frame periods (held at the gate, or stalled) the hook's thread sends that frame
+again, so the two halves do not stay a frame apart, unless the game has removed the framebuffer or
+set a mode since. A stacked game is refused the atomic cap, so it stays on the
+legacy calls the view is made of, and gets no shader buffer. The cap is refused only once the
+panels are known to stack: a game that asks for it before it has read the device has the hook
+make those reads first, and keeps the cap when the panels do not stack. The colour file's colour goes on both
 CRTCs, each by its own properties: the lower one's when it is first lit and when the file changes.
 Panels of two widths, a lease of other than two CRTCs or the turned copy (at a quarter turn or at
 180 degrees) leave the game the top panel alone. The game's touch is not remapped: each panel's

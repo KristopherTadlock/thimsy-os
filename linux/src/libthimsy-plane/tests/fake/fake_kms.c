@@ -70,6 +70,7 @@ typedef struct {
     uint64_t ctm[9];
     int gamma_n;
     uint16_t gamma[MAX_GAMMA * 3];
+    int flip_busy; /* fk_flip_busy: page flips still to refuse */
 } crtc_t;
 
 /* Connectors (PLANE-DISPLAY's output filter and Refresh Rate Lock). */
@@ -334,6 +335,14 @@ void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = crtc_id;
     }
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_flip_busy(uint32_t crtc_id, int count) {
+    crtc_t* c;
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL) c->flip_busy = count;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1416,14 +1425,22 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
 
 int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
     plane_t* p;
-    int ok;
+    crtc_t* c;
+    int ok, busy = 0;
     (void)fd;
     fk_logf("flip crtc=%u fb=%u flags=0x%x ud=%p", crtc_id, fb_id, flags, user_data);
     pthread_mutex_lock(&s_lock);
     p = primary_of(crtc_id);
+    c = crtc_by_id(crtc_id);
     ok = p != NULL && fb_live(fb_id);
-    if (ok) p->val[P_FB_ID] = fb_id;
+    if (ok && c != NULL && c->flip_busy > 0) { /* the CRTC's last flip has not completed */
+        c->flip_busy--;
+        busy = 1;
+    } else if (ok) {
+        p->val[P_FB_ID] = fb_id;
+    }
     pthread_mutex_unlock(&s_lock);
+    if (busy) return -EBUSY;
     return ok ? 0 : -EINVAL;
 }
 

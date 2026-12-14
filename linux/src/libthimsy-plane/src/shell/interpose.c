@@ -34,6 +34,8 @@ static void record_fb(const tp_fb* fb) {
     pthread_mutex_unlock(&tp_g.lock);
 }
 
+static void stack_fb_removed_locked(uint32_t fb_id);
+
 static void forget_fb(uint32_t fb_id) {
     tp_fb removed;
     pthread_mutex_lock(&tp_g.lock);
@@ -41,6 +43,7 @@ static void forget_fb(uint32_t fb_id) {
     if (tp_g.last_game_fb == fb_id) tp_g.last_game_fb = 0;
     /* Path (d) puts back, and `frozen` hands Nano, last_shown_fb first: never a removed one. */
     if (tp_g.last_shown_fb == fb_id) tp_g.last_shown_fb = 0;
+    stack_fb_removed_locked(fb_id); /* nor is a removed one sent to the lower panel again */
     pthread_mutex_unlock(&tp_g.lock);
 }
 
@@ -392,8 +395,15 @@ static struct {
     uint32_t top_crtc, below_crtc;
     uint32_t below_y;      /* the lower part's first line in the game's framebuffer */
     int below_lit;         /* the lower CRTC shows the game's framebuffer */
-    unsigned busy;         /* the lower CRTC's flips refused (a frame it then skips) */
+    unsigned busy;         /* the lower CRTC's flips refused (a frame it skips, or gets late) */
     uint64_t colour_hash;  /* the colour file's text whose colour is on the lower CRTC; 0 for none */
+    /* A lower-CRTC flip refused with EBUSY, for the hook's thread to send again if the game flips
+     * no more (core/stack.h): */
+    uint32_t retry_fb;     /* its framebuffer, the game's own; 0 for none */
+    uint32_t retry_flags;  /* its flags */
+    int retry_fd;          /* the fd it was made on */
+    int64_t retry_at;      /* when it is next tried */
+    int retry_left;        /* tries left */
 } s_stack;
 
 /* The turned copy at any angle keeps the game on the top panel: at 180 degrees too the frame shown
@@ -530,6 +540,7 @@ static int is_stacked_mode(const drmModeModeInfo* m) {
  * same, at the lower part's line. A refusal is logged; the top panel keeps the game. */
 static void stack_set_below_locked(int fd, uint32_t fb, uint32_t x, uint32_t y) {
     int r;
+    s_stack.retry_fb = 0; /* this mode set says what the lower panel shows now */
     if (fb == 0) {
         if (s_stack.below_lit) tp_real.drmModeSetCrtc(fd, s_stack.below_crtc, 0, 0, 0, NULL, 0, NULL);
         s_stack.below_lit = 0;
@@ -543,15 +554,62 @@ static void stack_set_below_locked(int fd, uint32_t fb, uint32_t x, uint32_t y) 
     s_stack.below_lit = r == 0;
 }
 
+static void stack_wake_thread(void) {
+    uint64_t one = 1;
+    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
+    }
+}
+
 /* With tp_g.lock held, after the top CRTC's flip to fb went through: the lower CRTC to the same
- * framebuffer, keeping its offset, with no event (the game waits for the top's alone). Refused (its
- * last flip still pending), the lower panel skips that frame. */
+ * framebuffer, keeping its offset, with no event (the game waits for the top's alone). Refused, the
+ * lower panel skips that frame while the game goes on flipping. A frame refused because the lower
+ * CRTC's last flip was still pending (EBUSY) is kept for the hook's thread, which sends it again if
+ * the game flips no more (tp_stack_thread_locked): the two halves would else stay a frame apart for
+ * as long as the game is paused. The kept frame is fb, the one on the top CRTC now, so the game does
+ * not draw into it; it is dropped at the game's next flip or mode set (which show a newer one on
+ * both panels), when the game removes the framebuffer, and when it tears its device down. */
 static void stack_flip_below_locked(int fd, uint32_t crtc_id, uint32_t fb, uint32_t flags) {
+    const uint32_t below_flags = flags & ~(uint32_t)(DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC);
+    const int kept = s_stack.retry_fb != 0; /* the hook's thread already has a time to look at */
+    int r;
     if (!s_stack.active || !s_stack.below_lit || crtc_id != s_stack.top_crtc) return;
-    if (tp_real.drmModePageFlip(fd, s_stack.below_crtc, fb, flags & ~(uint32_t)(DRM_MODE_PAGE_FLIP_EVENT |
-                                                                                 DRM_MODE_PAGE_FLIP_ASYNC), NULL) != 0 &&
-        s_stack.busy++ == 0)
-        tp_log("Dual-Stack Display: a lower-panel flip was refused; it skips such frames");
+    s_stack.retry_fb = 0; /* an older refused frame is not wanted any more */
+    r = tp_real.drmModePageFlip(fd, s_stack.below_crtc, fb, below_flags, NULL);
+    if (r == 0) return;
+    if (s_stack.busy++ == 0)
+        tp_log("Dual-Stack Display: a lower-panel flip was refused (%d); a game that goes on flipping skips such frames", r);
+    if (r != -EBUSY) return; /* not a pending flip: sending it again would be refused again */
+    s_stack.retry_fb = fb;
+    s_stack.retry_flags = below_flags;
+    s_stack.retry_fd = fd;
+    s_stack.retry_left = TP_STACK_RETRY_TRIES;
+    s_stack.retry_at = tp_stack_retry_at(tp_now_ns(), tp_g.shade.frame_period_ns);
+    /* The thread's sleep may be endless: it learns of the try here. With a frame kept already it
+     * wakes at that one's time and finds this one's, so a game whose every flip is refused (flips
+     * faster than the lower panel's refresh) does not wake it per frame. */
+    if (!kept) stack_wake_thread();
+}
+
+/* With tp_g.lock held: the game removes fb_id (the kernel may hand the id out again at once). */
+static void stack_fb_removed_locked(uint32_t fb_id) {
+    if (s_stack.retry_fb == fb_id) s_stack.retry_fb = 0;
+}
+
+/* The hook's thread, tp_g.lock held: sends a refused lower-panel frame again once it is due, which
+ * is once the game has not flipped since (a flip drops or replaces the kept frame). No event, as at
+ * the game's own flip. Returns when the thread must look again, 0 for never. */
+int64_t tp_stack_thread_locked(int64_t now) {
+    int r;
+    if (s_stack.retry_fb == 0) return 0;
+    if (now < s_stack.retry_at) return s_stack.retry_at;
+    r = tp_real.drmModePageFlip(s_stack.retry_fd, s_stack.below_crtc, s_stack.retry_fb, s_stack.retry_flags, NULL);
+    if (r == -EBUSY && --s_stack.retry_left > 0) {
+        s_stack.retry_at = tp_stack_retry_at(now, tp_g.shade.frame_period_ns);
+        return s_stack.retry_at;
+    }
+    if (r != 0) tp_log("Dual-Stack Display: the lower panel's frame could not be sent again (%d)", r);
+    s_stack.retry_fb = 0;
+    return 0;
 }
 
 /* With tp_g.lock held, for a game that asks for the atomic cap: whether it is, or will be, shown the
@@ -1294,6 +1352,7 @@ static void display_forget_locked(void) {
     s_colour.crtc = 0;
     s_colour.hash = 0;
     s_stack.colour_hash = 0;
+    s_stack.retry_fb = 0; /* its fd may close next */
     s_lockmode.valid = 0;
 }
 

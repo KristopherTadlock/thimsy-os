@@ -51,3 +51,8 @@ void tp_stack_mode_name(uint32_t w, uint32_t h, char* out, unsigned cap) {
 uint32_t tp_stack_below_y(uint32_t game_y, const tp_stack_timing* top) {
     return game_y + (top != NULL ? top->vdisplay : 0);
 }
+
+int64_t tp_stack_retry_at(int64_t at_ns, int64_t frame_period_ns) {
+    if (frame_period_ns < 1) frame_period_ns = 16666667;
+    return at_ns + TP_STACK_RETRY_PERIODS * frame_period_ns;
+}

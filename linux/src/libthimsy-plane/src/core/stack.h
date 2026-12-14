@@ -51,6 +51,21 @@ void tp_stack_mode_name(uint32_t w, uint32_t h, char* out, unsigned cap);
  * top panel's height. */
 uint32_t tp_stack_below_y(uint32_t game_y, const tp_stack_timing* top);
 
+/* A lower-panel flip the kernel refuses with EBUSY (that panel's last flip has not completed) leaves
+ * the panel a frame behind the top one. A game that goes on flipping puts that right itself: its
+ * next frame goes to both. For a game that does not (held at the gate under the Quick Menu, or
+ * stalled), the hook's thread sends the refused frame again: first once the game has not flipped for
+ * TP_STACK_RETRY_PERIODS frame periods (the re-shade's rule for "paused or stalled",
+ * shadestate.h), then that long after each try the kernel still refuses, TP_STACK_RETRY_TRIES tries
+ * in all. Not sooner: a frame sent again while the game still flips would itself be the pending
+ * flip that gets the game's next one refused. */
+#define TP_STACK_RETRY_PERIODS 2
+#define TP_STACK_RETRY_TRIES 5
+
+/* When the frame refused, or last tried, at at_ns is tried next. A frame period under 1 ns (none
+ * known) counts as 60 Hz's. */
+int64_t tp_stack_retry_at(int64_t at_ns, int64_t frame_period_ns);
+
 #ifdef __cplusplus
 }
 #endif

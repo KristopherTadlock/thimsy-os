@@ -355,6 +355,10 @@ static void test_stack(void) {
     CHECK(out.clock == 47040, "the clock grows with the total (%u)", out.clock);
     CHECK(out.vrefresh == 60, "the top's refresh rate");
     CHECK(tp_stack_below_y(0, &top) == 480 && tp_stack_below_y(8, &top) == 488, "the lower part starts under the top's");
+    /* A refused lower-panel flip is sent again once the game has not flipped for 2 frame periods. */
+    CHECK(tp_stack_retry_at(1000, 20000000) == 40001000, "a refused frame is tried again 2 frame periods on");
+    CHECK(tp_stack_retry_at(1000, 0) == 33334334, "with no period known, 60 Hz's");
+    CHECK(TP_STACK_RETRY_TRIES >= 2, "and more than once");
     below.hdisplay = 854;
     CHECK(!tp_stack_mode(&top, &below, &out) && out.vdisplay == 960, "other widths do not stack");
     below = top;

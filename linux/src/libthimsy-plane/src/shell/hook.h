@@ -537,6 +537,11 @@ const char* tp_colour_path(void);
  * is applied again on that CRTC (a blocking property set, once per change); before it, nothing. */
 void tp_colour_changed_locked(void);
 
+/* The hook's thread, tp_g.lock held, each wake-up (Dual-Stack Display's stacked view, core/stack.h):
+ * a lower-panel flip the kernel refused as busy is sent again once the game has not flipped for 2
+ * frame periods. Returns when it is next due (ns), 0 for none. */
+int64_t tp_stack_thread_locked(int64_t now);
+
 /* ---- Path (c) (menu_quad.c) -------------------------------------------------------------------- */
 
 /* At the game's swap, tp_g.lock held, path (c): draws the menu over framebuffer 0 in the game's

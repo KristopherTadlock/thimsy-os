@@ -212,6 +212,7 @@ static void* thread_main(void* arg) {
     int pending_reshade = 0; /* settings not yet on screen that a re-shade may still have to show */
     int64_t menu_next = 0;   /* when the menu's watchdog or solo commit is next due; 0: never */
     int64_t sample_next = 0; /* when Follow Screen's next sample is due; 0: not sampling */
+    int64_t stack_next = 0;  /* when a refused lower-panel flip is sent again (interpose.c); 0: none */
     watches w;
     const char* colour_file = tp_colour_path();
     (void)arg;
@@ -265,6 +266,7 @@ static void* thread_main(void* arg) {
         now = tp_now_ns();
         wake_by(&timeout_ms, menu_next, now);
         wake_by(&timeout_ms, sample_next, now);
+        wake_by(&timeout_ms, stack_next, now);
         if (tp_g.attached && ofd < 0 && !tp_menu_live()) wake_by(&timeout_ms, tp_overlay_next_try(), now);
         rescue_connectable = 0;
         if (rfd < 0 && tp_g.attached && tp_rescue_wanted()) {
@@ -368,6 +370,8 @@ static void* thread_main(void* arg) {
         /* Follow Screen over the game (sample.c): after the frame's own work, at its own rate. */
         tp_sample_run_locked(tp_now_ns());
         sample_next = tp_sample_due_locked();
+        /* Dual-Stack Display: a lower-panel frame the kernel refused, once the game has stopped. */
+        stack_next = tp_stack_thread_locked(tp_now_ns());
         pthread_mutex_unlock(&tp_g.lock);
         tp_menu_gate_notify(); /* the gate listener, outside the lock (SDL-PATCH, CU-SDL-PATCH-9) */
         tp_menu_thread_unlocked(); /* path (b)'s vblank, without the lock */

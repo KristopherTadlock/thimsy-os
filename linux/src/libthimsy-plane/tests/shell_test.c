@@ -52,6 +52,8 @@
  *   stack_mismatch  panels of two widths: the top panel's own mode, and the atomic cap passes
  *   stack_mismatch_caps  the same for a game that asks for the atomic cap before it reads the device
  *   stack_caps_first  two panels that stack, the cap asked for first: refused, then the stacked mode
+ *   stack_busy      a lower-panel flip refused as busy: sent again by the hook's thread once the game
+ *                   has stopped flipping; not when the game flips on, or removes the framebuffer
  *   stack_turned    the turned copy at 180 degrees: not stacked, the top panel's own mode
  *   stack_colour    a stacked game's colour file goes on both CRTCs, and again on both when it changes
  *   colour          the colour file as DISPLAY-2 writes it (matrix, gains, dim): with a CTM and a
@@ -1261,6 +1263,90 @@ static void scenario_stack_caps_first(void) {
     no_violations();
 }
 
+/* A lower-panel flip the kernel refuses as busy (review of #85, round 2: it was dropped, so a game
+ * that then stopped flipping, held at the gate under the Quick Menu, kept its two halves a frame
+ * apart). The hook's thread sends the frame again once the game has not flipped for 2 frame
+ * periods; a game that goes on flipping, or removes the framebuffer, gets nothing sent again. */
+static void scenario_stack_busy(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    drmModeModeInfo mode;
+    game g;
+    uint32_t conn = 70, third = 0;
+    uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+    struct drm_mode_create_dumb cd;
+    char fb0[32], fb1[32];
+    int i, at;
+    setenv("THIMSY_OUTPUT", "DSI-1", 1);
+    setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
+    dev_two_panels();
+    res = drmModeGetResources(10);
+    drmModeFreeResources(res);
+    memset(&mode, 0, sizeof(mode));
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 960, "the stacked mode");
+    if (c != NULL && c->count_modes == 1) mode = c->modes[0];
+    drmModeFreeConnector(c);
+    game_buffers(&g, 640, 960);
+    memset(&cd, 0, sizeof(cd)); /* a third buffer, as a game with a longer swap chain has */
+    cd.width = 640;
+    cd.height = 960;
+    cd.bpp = 32;
+    drmIoctl(10, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+    handles[0] = cd.handle;
+    pitches[0] = cd.pitch;
+    drmModeAddFB2(10, 640, 960, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &third, 0);
+    snprintf(fb0, sizeof(fb0), "fb=%u ", (unsigned)g.fbs[0]);
+    snprintf(fb1, sizeof(fb1), "fb=%u ", (unsigned)g.fbs[1]);
+    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
+    CHECK(fk_plane_fb(41) == g.fbs[0], "both panels show the first frame");
+
+    /* The game goes on flipping: its next frame goes to both panels, and the refused one is never
+     * put back over it. */
+    fk_log_clear();
+    fk_flip_busy(VP1, 1);
+    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "the game's flip goes through: the refusal is the hook's to deal with");
+    CHECK(drmModePageFlip(10, CRTC, g.fbs[0], EVENT, UD) == 0, "the game's next flip");
+    sleep_ms(200);
+    CHECK(fk_plane_fb(41) == g.fbs[0], "the lower panel keeps the newer frame: '%s'", fk_log());
+
+    /* The game stops after a refused flip: the frame is sent again, and again when that try is
+     * refused too, with no event and without touching the top CRTC. */
+    fk_log_clear();
+    fk_flip_busy(VP1, 2);
+    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip whose lower half is refused");
+    for (i = 0; i < 150 && fk_plane_fb(41) != g.fbs[1]; i++) sleep_ms(20);
+    CHECK(fk_plane_fb(41) == g.fbs[1], "the lower panel gets the frame once the game has stopped: '%s'", fk_log());
+    sleep_ms(200);
+    at = log_find("flip", 0, "crtc=45 ", fb1);
+    at = at < 0 ? -1 : log_find("flip", at + 1, "crtc=45 ", fb1);
+    at = at < 0 ? -1 : log_find("flip", at + 1, "crtc=45 ", fb1);
+    CHECK(at >= 0 && strstr(fk_log_line(at), "flags=0x0 ud=(nil)") != NULL, "sent with no event: '%s'", fk_log());
+    CHECK(at >= 0 && log_find("flip", at + 1, "crtc=45 ", NULL) < 0, "and not again once it went through: '%s'", fk_log());
+    CHECK(fk_log_count("flip") == 4 && log_find("flip", 0, "crtc=40 ", fb1) >= 0,
+          "the top CRTC had the game's one flip alone: '%s'", fk_log());
+
+    /* Two flips refused in a row, then the game stops: the frame sent again is the newer one. */
+    CHECK(drmModePageFlip(10, CRTC, g.fbs[0], EVENT, UD) == 0 && fk_plane_fb(41) == g.fbs[0], "a flip that reaches both panels");
+    fk_flip_busy(VP1, 2);
+    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip whose lower half is refused");
+    CHECK(third != 0 && drmModePageFlip(10, CRTC, third, EVENT, UD) == 0, "and the next one's too");
+    for (i = 0; i < 150 && fk_plane_fb(41) != third; i++) sleep_ms(20);
+    sleep_ms(200);
+    CHECK(fk_plane_fb(41) == third, "the lower panel ends on the newer frame: '%s'", fk_log());
+
+    /* The game removes the framebuffer of a refused flip: its id is not sent again (the kernel may
+     * give the id to another buffer). */
+    fk_log_clear();
+    fk_flip_busy(VP1, 1);
+    CHECK(drmModePageFlip(10, CRTC, g.fbs[0], EVENT, UD) == 0, "another flip whose lower half is refused");
+    CHECK(drmModeRmFB(10, g.fbs[0]) == 0, "the game removes that framebuffer");
+    sleep_ms(200);
+    at = log_find("rmfb", 0, "fb=", NULL);
+    CHECK(at >= 0 && log_find("flip", at, "crtc=45 ", fb0) < 0, "a removed framebuffer is not sent again: '%s'", fk_log());
+    no_violations();
+}
+
 static void scenario_output_gone(void) {
     drmModeResPtr res;
     drmModeConnectorPtr c;
@@ -2189,6 +2275,7 @@ static const scenario kScenarios[] = {
     {"output_none", scenario_output_none},     {"colour", scenario_colour},
     {"stack", scenario_stack},                 {"stack_mismatch", scenario_stack_mismatch},
     {"stack_mismatch_caps", scenario_stack_mismatch_caps}, {"stack_caps_first", scenario_stack_caps_first},
+    {"stack_busy", scenario_stack_busy},
     {"stack_turned", scenario_stack_turned},   {"stack_colour", scenario_stack_colour},
     {"colour_dim", scenario_colour_dim},       {"colour_atomic", scenario_colour_atomic},
     {"refresh_lock", scenario_refresh_lock},

@@ -55,6 +55,9 @@ uint32_t fk_plane_crtc(uint32_t plane_id);
 uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value an atomic commit set */
 /* A live framebuffer's size: 1 with *w and *h set, 0 when fb_id names none. */
 int fk_fb_size(uint32_t fb_id, uint32_t* w, uint32_t* h);
+/* The CRTC's next count page flips are refused with EBUSY and change nothing, as the kernel refuses
+ * a flip while the CRTC's last one has not completed. */
+void fk_flip_busy(uint32_t crtc_id, int count);
 /* SetCrtc refuses (EINVAL) a mode whose viewport at x, y runs off its framebuffer, as the kernel
  * does; off by default (older scenarios set a larger mode over the game's last buffers). */
 void fk_check_viewport(int on);
