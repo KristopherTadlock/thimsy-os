@@ -156,7 +156,12 @@ std::vector<Drive> mountedDrives(const json::Value& volumes) {
         if (d.id.empty() || d.path.compare(0, 9, "/storage/") != 0 || d.path.find("..") != std::string::npos) continue;
         d.kind = v["kind"].asString();
         d.bootDisk = v["boot_disk"].asBool();
-        d.readOnly = v["read_only"].asBool();
+        // Read-only for Nano is read-only for the computer: the device itself (a card's lock
+        // switch), or an ext4 drive the session mounted read-only for nano (OA-29: no decision yet,
+        // declined, or a filesystem that went read-only). The slot's bind takes its flags from this,
+        // not from the mount it binds, so a drive left out here would be writable through MTP.
+        const std::string own = v["ownership"].asString();
+        d.readOnly = v["read_only"].asBool() || own == "needs_decision" || own == "declined" || own == "fs_error";
         out.push_back(d);
     }
     return out;
@@ -328,12 +333,14 @@ std::string confString(std::string_view s) {
     return out;
 }
 
-std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>& filled) {
+std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>& filled,
+                       const std::array<bool, kSlotCount>& readOnly) {
     std::string c;
     c += "# Written by thimsy-session for one connection (linux/docs/session.md, Usb).\n";
     c += "loop_on_disconnect 0\n";
     for (size_t s = 0; s < kSlotCount; ++s) {
-        c += "storage \"" + slotPath(s) + "\" \"" + slots()[s].name + "\" \"rw,removable";
+        c += "storage \"" + slotPath(s) + "\" \"" + slots()[s].name + "\" \"";
+        c += filled[s] && readOnly[s] ? "ro,removable" : "rw,removable";
         if (!filled[s]) c += ",notmounted";
         c += "\"\n";
     }

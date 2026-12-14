@@ -46,6 +46,7 @@ class FakeUsbIo : public usb::UsbIo {
     void unbind() override { calls.push_back("unbind"); }
     bool bindSlot(size_t slot, const usb::SlotFill& f, std::string*) override {
         calls.push_back("bindslot " + std::to_string(slot) + " " + f.path);
+        boundReadOnly[slot] = f.readOnly;
         return true;
     }
     void unbindSlot(size_t slot) override { calls.push_back("unbindslot " + std::to_string(slot)); }
@@ -113,6 +114,7 @@ class FakeUsbIo : public usb::UsbIo {
     std::string prepared;
     std::string conf;
     std::vector<std::string> calls;
+    std::array<bool, usb::kSlotCount> boundReadOnly{};   // as the last bindSlot of each slot asked
 
  private:
     FakeServices* svc_;
@@ -230,6 +232,28 @@ TEST(UsbModule, AComputerGetsTheDrivesAResponderAndABind) {
     EXPECT_NE(r.io->conf.find("product \"Thimsy\""), std::string::npos);
     // Nothing to tell the responder: its config has it all.
     for (const std::string& c : r.io->calls) EXPECT_EQ(c.find("send"), std::string::npos) << c;
+}
+
+// U1: a drive mounted read-only for nano (OA-29) is bound read-only and offered read-only, and
+// taking ownership of it during the connection binds it again writable.
+TEST(UsbModule, ADriveReadOnlyForNanoIsBoundAndOfferedReadOnly) {
+    UsbRig r;
+    r.startModule();
+    const std::string foreign =
+        "{\"id\":\"ext4-1\",\"state\":\"mounted\",\"path\":\"/storage/ext4-1\",\"kind\":\"usb\",\"boot_disk\":false,"
+        "\"read_only\":false,\"ownership\":\"";
+    r.volumes(vol("9602-C755", "sd", true) + "," + foreign + "needs_decision\"}");
+    r.connect();
+    EXPECT_TRUE(r.io->count("bindslot 5 /storage/ext4-1"));
+    EXPECT_FALSE(r.io->boundReadOnly[0]);
+    EXPECT_TRUE(r.io->boundReadOnly[5]);
+    EXPECT_NE(r.io->conf.find("\"Game card\" \"rw,removable\"\n"), std::string::npos);
+    EXPECT_NE(r.io->conf.find("\"USB drive 1\" \"ro,removable\"\n"), std::string::npos);
+
+    r.io->calls.clear();
+    r.volumes(vol("9602-C755", "sd", true) + "," + foreign + "nano\"}");
+    EXPECT_TRUE(r.io->count("bindslot 5 /storage/ext4-1"));
+    EXPECT_FALSE(r.io->boundReadOnly[5]);
 }
 
 TEST(UsbModule, TheSystemNameIsWhatTheComputerShows) {

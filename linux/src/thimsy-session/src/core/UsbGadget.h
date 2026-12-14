@@ -177,6 +177,8 @@ struct Drive {
     std::string path;
     std::string kind;     // sd, usb, virtio, other
     bool bootDisk = false;
+    // Read-only for Nano: "read_only" (the device), or "ownership" needs_decision, declined or
+    // fs_error (an ext4 drive mounted read-only for nano). The computer gets no more than Nano.
     bool readOnly = false;
 };
 std::vector<Drive> mountedDrives(const json::Value& volumes);
@@ -274,9 +276,13 @@ struct ConfInfo {
     std::string version;   // the release
 };
 // uMTP's config: loop_on_disconnect 0 (one responder per connection), the sixteen slots in order
-// ("rw,removable", with ",notmounted" for an empty one), the strings, FunctionFS endpoints under
-// kFfsDir. sync_when_close is left out (0: nano-144 mtpjam-4, no fsync per file).
-std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>& filled);
+// ("rw,removable", with ",notmounted" for an empty one and "ro,removable" for a filled one whose
+// drive is read-only), the strings, FunctionFS endpoints under kFfsDir. sync_when_close is left out
+// (0: nano-144 mtpjam-4, no fsync per file). The config is read once, when the responder starts: a
+// slot filled or changed during the connection keeps the access of its line until the next one,
+// and the slot's own bind (UsbIo::bindSlot) is what refuses a write meanwhile.
+std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>& filled,
+                       const std::array<bool, kSlotCount>& readOnly = {});
 // A string fit for a quoted uMTP value: no '"' (it toggles quoting), no '#' (it ends the line even
 // inside quotes, mtp_cfg.c is_end_line), no control character; cut to 126 bytes at a whole UTF-8
 // character. "" stays "".

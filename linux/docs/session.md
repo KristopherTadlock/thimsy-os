@@ -1382,6 +1382,14 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   name; no `sync_when_close`), `umtprd -conf` starts in its own session inside Nano's jail, and
   100 ms later the UDC is bound, retried every 100 ms while it is busy, for 2 s. `connecting` until
   the UDC reads `configured` (polled once a second while a connection exists), then `connected`.
+- **Read-only drives.** The computer gets no more than Nano has. A drive is read-only for the
+  computer when `volumes.json` says `read_only` (the device) or its `ownership` is `needs_decision`,
+  `declined` or `fs_error` (an ext2/3/4 drive mounted read-only for `nano`, OA-29): its slot's bind
+  is remounted read-only, and its `storage` line says `ro,removable` instead of `rw,removable`. The
+  bind takes its flags from this, not from the mount it binds, so the flag has to be asked for.
+  `take-ownership` during a connection is a new filling: the slot is bound again writable. `umtprd`
+  reads its config once, so the access the computer is told for a slot (filled later, or changed)
+  is the one of its line until the next connection; the bind is what refuses a write meanwhile.
 - **Drives that change.** While a connection exists, a drive that goes is told to `umtprd` first
   (`unmount:<name>` on the `/umtprd` queue, once the host has configured the device) and its bind
   detached after; a drive that comes is bound, then told (`mount:<name>`). A full queue is tried

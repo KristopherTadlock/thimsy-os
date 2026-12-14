@@ -236,6 +236,7 @@ void UsbModule::applyDrives(Context& ctx) {
 
 void UsbModule::startResponder(Context& ctx) {
     std::array<bool, kSlotCount> filled{};
+    std::array<bool, kSlotCount> readOnly{};
     for (size_t s = 0; s < kSlotCount; ++s) {
         const SlotFill& f = table_.at(s);
         if (f.empty()) continue;
@@ -243,6 +244,7 @@ void UsbModule::startResponder(Context& ctx) {
         if (io_->bindSlot(s, f, &err)) {
             bound_[s] = f.gen;
             filled[s] = true;
+            readOnly[s] = f.readOnly;
         } else {
             ctx.log(err);
         }
@@ -253,7 +255,7 @@ void UsbModule::startResponder(Context& ctx) {
     info.serial = serialFor(io_->unitSerial());
     info.version = ctx.store().get(kBuildVersionKey);
     Context* c = &ctx;
-    pid_ = io_->startResponder(renderConf(info, filled), [this, c](pid_t pid, int status) {
+    pid_ = io_->startResponder(renderConf(info, filled, readOnly), [this, c](pid_t pid, int status) {
         responderEnded(*c, pid, "exited " + std::to_string(exitCodeOf(status)));
     });
     if (pid_ > 0) ctx.log("umtprd " + std::to_string(pid_) + " started");

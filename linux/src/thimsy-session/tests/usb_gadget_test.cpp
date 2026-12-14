@@ -25,9 +25,10 @@ json::Value parsed(const std::string& text) {
 }
 
 std::string volume(const std::string& id, const std::string& kind, bool boot, const std::string& state = "mounted",
-                   bool ro = false) {
+                   bool ro = false, const std::string& ownership = "") {
     return "{\"id\":\"" + id + "\",\"state\":\"" + state + "\",\"path\":\"/storage/" + id + "\",\"kind\":\"" + kind +
-           "\",\"boot_disk\":" + (boot ? "true" : "false") + ",\"read_only\":" + (ro ? "true" : "false") + "}";
+           "\",\"boot_disk\":" + (boot ? "true" : "false") + ",\"read_only\":" + (ro ? "true" : "false") +
+           (ownership.empty() ? "" : ",\"ownership\":\"" + ownership + "\"") + "}";
 }
 
 std::vector<Drive> drives(const std::vector<std::string>& vols) {
@@ -186,6 +187,35 @@ TEST(UsbSlots, ARemountedDriveIsANewFilling) {
     EXPECT_TRUE(t.at(5).readOnly);
 }
 
+// OA-29: an ext4 drive the session mounted read-only for nano (no decision yet, declined, or a
+// filesystem that went read-only) has "read_only" false in volumes.json, since the device is
+// writable. Its slot was writable all the same: the bind's remount set no read-only flag.
+TEST(UsbSlots, ADriveReadOnlyForNanoIsReadOnlyForTheComputer) {
+    const std::vector<Drive> d =
+        drives({volume("A", "usb", false, "mounted", false, "needs_decision"), volume("B", "usb", false, "mounted", false, "declined"),
+                volume("C", "usb", false, "mounted", false, "fs_error"), volume("D", "usb", false, "mounted", false, "nano"),
+                volume("E", "usb", false, "mounted", false, "idmapped"), volume("F", "usb", false),
+                volume("G", "usb", false, "mounted", true)});
+    ASSERT_EQ(d.size(), 7u);
+    EXPECT_TRUE(d[0].readOnly);
+    EXPECT_TRUE(d[1].readOnly);
+    EXPECT_TRUE(d[2].readOnly);
+    EXPECT_FALSE(d[3].readOnly);
+    EXPECT_FALSE(d[4].readOnly);
+    EXPECT_FALSE(d[5].readOnly);
+    EXPECT_TRUE(d[6].readOnly);
+
+    // take-ownership makes it writable for Nano: a new filling, so the slot is bound again writable.
+    SlotTable t;
+    t.update(drives({volume("A", "usb", false, "mounted", false, "needs_decision")}));
+    EXPECT_TRUE(t.at(5).readOnly);
+    const uint64_t first = t.at(5).gen;
+    auto ch = t.update(drives({volume("A", "usb", false, "mounted", false, "nano")}));
+    ASSERT_EQ(ch.size(), 1u);
+    EXPECT_NE(ch[0].after.gen, first);
+    EXPECT_FALSE(t.at(5).readOnly);
+}
+
 TEST(UsbSlots, TheMessagesASlotChangeNeeds) {
     SlotTable t;
     t.update(drives({volume("G", "sd", true)}));
@@ -250,6 +280,16 @@ TEST(UsbConf, TheResponderConfig) {
     EXPECT_NE(c.find("usb_product_id 0x0100\n"), std::string::npos);
     // nano-144 mtpjam-4: no fsync per file.
     EXPECT_EQ(c.find("sync_when_close"), std::string::npos);
+
+    // A filled slot whose drive is read-only is offered read-only; the flag of an empty slot is not
+    // used (its line stays as it was: the drive that fills it later is not known yet).
+    std::array<bool, kSlotCount> readOnly{};
+    readOnly[5] = true;
+    readOnly[6] = true;
+    const std::string r = renderConf(info, filled, readOnly);
+    EXPECT_NE(r.find("storage \"/run/thimsy/mtp/game\" \"Game card\" \"rw,removable\"\n"), std::string::npos);
+    EXPECT_NE(r.find("storage \"/run/thimsy/mtp/usb1\" \"USB drive 1\" \"ro,removable\"\n"), std::string::npos);
+    EXPECT_NE(r.find("storage \"/run/thimsy/mtp/usb2\" \"USB drive 2\" \"rw,removable,notmounted\"\n"), std::string::npos);
 
     const std::string bare = renderConf(ConfInfo(), {});
     EXPECT_NE(bare.find("product \"Thimsy\"\n"), std::string::npos);
