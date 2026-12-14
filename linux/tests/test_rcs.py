@@ -667,7 +667,9 @@ class TestS00Base(WorldCase):
         self.assertNotIn("/root", targets)
 
     def binds(self) -> List[List[str]]:
-        return [c["args"] for c in self.w.calls() if c["tool"] == "mount" and "--bind" in c["args"]]
+        """bind_home's binds (run_dirs' props/ro bind onto itself left out)."""
+        return [c["args"] for c in self.w.calls() if c["tool"] == "mount" and "--bind" in c["args"]
+                and c["args"][-1] != "/run/thimsy/props/ro"]
 
     def build_type(self, typ: str) -> None:
         self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=%s\n" % typ)
@@ -743,7 +745,7 @@ class TestS00Base(WorldCase):
             for a in c[1:]:
                 self.assertFalse(a.startswith(cfg + "/ssh") or a.startswith(cfg + "/home"), c)
         self.assertEqual((self.w.root / cfg.lstrip("/")).stat().st_mode & 0o7777, 0o1770)
-        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "1\n")
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "2\n")
         for f in ("persist.props", "persist.lock"):
             self.assertEqual((self.w.root / cfg.lstrip("/") / f).stat().st_mode & 0o777, 0o600, f)
         self.w.clear_calls()
@@ -767,6 +769,16 @@ class TestS00Base(WorldCase):
         self.assertEqual(len(rh), 1)
         self.assertNotIn("/storage/emulated/0", rh[0])
         self.assertIn("/storage/emulated/0 is a link: not given to nano", self.w.read("dev/kmsg"))
+
+    # W40-D14c: props/ro is bound onto itself, so nano (group-writable props/, no sticky bit) cannot
+    # rename it aside; not again when it already is a mount point.
+    def test_props_ro_is_a_mount_point(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        ro = "/run/thimsy/props/ro"
+        binds = [c["args"] for c in self.w.calls() if c["tool"] == "mount" and c["args"][:1] == ["--bind"]]
+        self.assertIn(["--bind", ro, ro], binds)
+        self.assertTrue((self.w.root / ro.lstrip("/")).is_dir())
 
     # W40-D14b: the config folders Nano writes, where they exist, and the time zone's link itself.
     def test_nano_owner_gives_nanos_config_folders_and_the_zone_link(self) -> None:

@@ -509,10 +509,10 @@ definition needs the stage and is refused. A Nano whose launcher still forks the
 (LAUNCH-NANO's test switch, `THIMSY_LAUNCH_FORK=1` in Nano's environment) writes `sys.thimsy.game.pid` and exits; the session waits for that
 game as before.
 
-**Users.** The stage and the game run as the user Nano runs as. Today that is root: OA-27's switch
-(`kNanoRunsAsNano` in `Session.cpp`, `kRunAsNano` in `modules/Launch.h`) is off until L3; the
-`nano` user, its groups, the node policy and FAT's `uid=` options are in the image since L1
-(W40-D14a). With the switch on, both run as
+**Users.** The stage and the game run as the user Nano runs as, `nano`, since OA-27's switch
+(W40-D14c: `kNanoRunsAsNano` in `Session.cpp`, `kRunAsNano` in `modules/Launch.h`); the `nano`
+user, its groups, the node policy and FAT's `uid=` options are in the image since L1 (W40-D14a).
+Both run as
 `nano` (1000) in the groups `video`, `render`, `input` and `audio` from `/etc/group`; a port's game
 also in `uinput` (OA-45), the stage never; and `launch-<n>/game` with its `cgroup.procs`,
 `cgroup.threads`, `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is
@@ -686,9 +686,9 @@ The staging mount is detached in every case. A respawned session reads an adopte
 from `/proc/self/mountinfo`: a read-only superblock means `fs_error`; else `idmapped` in the mount's
 own options means `idmapped`, and `ro` there means `needs_decision` (or `declined`, as above).
 
-Until Nano runs as `nano` (OA-27's switch; `kNanoRunsAsNano` in `Session.cpp`), Nano runs as root and
-ext2/3/4 drives are mounted as they are, with no `ownership`: root needs no mapping, and could not
-create files through one, since uid 0 is not mapped in it.
+Nano runs as `nano` since OA-27's switch (W40-D14c; `kNanoRunsAsNano` in `Session.cpp`), so ext2/3/4
+drives get the `ownership` above. With the switch off, Nano would be root and the drives mounted as
+they are, with no `ownership`: root needs no mapping, and could not create files through one.
 
 A check that exits above 1 (above 3 for `e2fsck`) leaves the drive `check_failed`. A card pulled while
 being checked stops the check and is never mounted; one pulled while mounted is detached
@@ -1141,11 +1141,10 @@ the documented paths and keys and shares no code with Nano (I5).
   `full`, `random` and `urandom` (no disks, no loop control), binds `/sys` over itself read-only and
   not recursively (configfs, the cgroup tree and debugfs below it are hidden), and makes
   `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a container runtime
-  does. Then, while Nano is root (`kRunAsNano` false until OA-27's switch), it drops every
-  capability (bounding set too), locks `SECBIT_NOROOT` and sets `no_new_privs`; with `kRunAsNano`
-  true it becomes nano (1000:1000), its home given to nano first. Until that switch the daemon can
-  still signal root's processes (the session, Nano), since its uid matches theirs, and talk as root
-  to services that trust uid 0 (the D-Bus system bus); running as nano removes that. A failure
+  does. Then it becomes nano (1000:1000), its home given to nano first (`kRunAsNano`, on since
+  OA-27's switch, W40-D14c). With `kRunAsNano` off it would drop every capability (bounding set
+  too), lock `SECBIT_NOROOT` and set `no_new_privs`, still able to signal root's processes and talk
+  as root to services that trust uid 0; running as nano removes that. A failure
   there exits 126 before the program runs; the reason is in the log.
 - **Supervision:** a daemon that ends while switched on is started again after 2 s, 5 s, 10 s, 30 s,
   then every 60 s (back to 2 s after a run of a minute or more); after 1 s when it ended with 0 or 3

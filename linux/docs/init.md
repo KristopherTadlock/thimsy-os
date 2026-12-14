@@ -270,14 +270,21 @@ After the tree, `S00base` gives Nano's trees to `nano` (uid and gid 1000,
 `/storage/.config/thimsy/.owner`, so a power cut repeats it): `data/`,
 `/storage/.config/retroarch`, the store's `persist.props` and `persist.lock`
 (made empty first if missing, so they are nano's from the first boot),
-`/storage/emulated/0` and `/storage/thimsy`, with `chown -Rh`; a path that is
-a link is skipped and logged. `ssh/` and `home/root` stay root's. At every
+`/storage/emulated/0` and `/storage/thimsy`, and the config folders Nano
+writes (`net/`, `nano_bios/`, `hotkeys/`, `display/`, `syncthing/`, where they
+exist; W40-D14b), with `chown -Rh`; a path that is a link is skipped and
+logged. The `localtime` link itself is given with `chown -h`, since Nano
+replaces it by a rename in the sticky folder. `ssh/` and `home/root` stay root's. At every
 boot `/storage/.config/thimsy` itself is root:nano 1770: the persist file is
 replaced by a rename in it, and the sticky bit keeps nano from renaming
 root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
-(`keepOwner`), so root's writes (S01props, the session) leave it nano's. Until
-Nano runs as `nano` (L3) it is root and writes files as root in these trees;
-L3 raises `OWNER_VERSION` to 2 to give them to `nano` again.
+(`keepOwner`), so root's writes (S01props, the session) leave it nano's. Before
+L3 Nano was root and wrote files as root in these trees, so L3 (W40-D14c), which
+starts Nano as `nano`, raised `OWNER_VERSION` to 2 to give them to `nano` again.
+
+`run_dirs` also binds `/run/thimsy/props/ro` onto itself: `props/` is
+group-writable without the sticky bit, and a mount point cannot be renamed, so
+`nano` cannot put its own `ro/` in place of root's (W40-D14c).
 
 ### Root's home
 

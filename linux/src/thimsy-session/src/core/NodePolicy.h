@@ -20,8 +20,8 @@
 // permission, beside NanoJail's mount namespace), and links are not followed. The walk covers /dev
 // and one level of its subdirectories (dri/, input/, snd/), never a mount below it (pts/, shm/).
 //
-// Nano still runs as root until L3 (Session.cpp kNanoRunsAsNano): until then the groups change
-// nothing for it, since root opens any node.
+// Nano runs as nano since L3 (W40-D14c, Session.cpp kNanoRunsAsNano), so these groups are how it
+// opens the GPU, input and sound nodes.
 #pragma once
 
 #include <sys/stat.h>

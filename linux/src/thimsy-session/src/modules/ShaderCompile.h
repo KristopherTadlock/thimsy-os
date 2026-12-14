@@ -60,7 +60,7 @@ constexpr const char kCgroupName[] = "shaderc";
 // Nano's user (OA-27; core/Accounts.h), as Syncthing's.
 using session::kNanoGid;
 using session::kNanoUid;
-constexpr bool kRunAsNano = false;
+constexpr bool kRunAsNano = true;   // OA-27's switch (W40-D14c)
 constexpr int kOomScoreAdj = 500;
 
 // How a child's end reads: waitStatus from waitpid; killedFor is Ended::TimedOut or

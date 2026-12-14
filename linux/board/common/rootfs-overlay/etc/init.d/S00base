@@ -20,9 +20,9 @@ MOUNTED=
 # number, as this runs before anything reads /etc/group.
 NANO_ID=1000
 # The version of the /storage ownership migration (nano_owner). Raised when
-# the trees must be given to nano again: L3, which starts Nano as nano, raises
-# it to 2 for the files a root Nano wrote meanwhile.
-OWNER_VERSION=1
+# the trees must be given to nano again: 2 since L3 (W40-D14c), which starts
+# Nano as nano, for the files a root Nano wrote meanwhile.
+OWNER_VERSION=2
 
 read_mounts() {
 	MOUNTED=' '
@@ -77,6 +77,14 @@ run_dirs() {
 	done
 	"$CHOWN" "0:$NANO_ID" "$R/run/thimsy" "$R/run/thimsy/props" || return 1
 	chmod 1775 "$R/run/thimsy" && chmod 2770 "$R/run/thimsy/props" || return 1
+	# props/ro is root's (0755), but props is group-writable without the
+	# sticky bit (the store's writers replace each other's keys), so nano
+	# could rename ro/ aside and put its own there. A mount point cannot be
+	# renamed or removed (EBUSY), so ro/ is bound onto itself (W40-D14c).
+	read_mounts
+	is_mounted /run/thimsy/props/ro ||
+		"$MOUNT" --bind "$R/run/thimsy/props/ro" "$R/run/thimsy/props/ro" ||
+		thimsy_warn $TAG "props/ro is not a mount point: nano could rename it"
 	# Nano's Linux Updater prepares an update in /run/thimsy/update (0700).
 	mkdir -p "$R/run/thimsy/update" &&
 		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/update" &&
