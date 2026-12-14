@@ -332,8 +332,10 @@ void UsbModule::publish(Context& ctx) {
         ctx.store().set(kResponderKey, "");
         return;
     }
-    ctx.store().set(kStateKey, conn_.state());
+    // The responder first: whoever sees the state change then reads the pid that goes with it
+    // (Nano's transfer counters; a reader that saw "unplugged" must not find the old pid).
     ctx.store().set(kResponderKey, conn_.responder() > 0 ? std::to_string(conn_.responder()) : "");
+    ctx.store().set(kStateKey, conn_.state());
 }
 
 std::unique_ptr<Module> makeUsbModule() { return std::unique_ptr<Module>(new UsbModule()); }
