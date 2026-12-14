@@ -84,6 +84,9 @@ namespace {
 // rule there: a fragment row replaces the base row with the same match). A new fragment file is also
 // named here (test_registries.py fails on a controlkeys.d file this list does not name).
 const Row kControlFragmentRows[] = {
+#if __has_include("controlkeys.d/dock-wake.inc")
+#include "controlkeys.d/dock-wake.inc"
+#endif
 #if __has_include("controlkeys.d/ota.inc")
 #include "controlkeys.d/ota.inc"
 #endif

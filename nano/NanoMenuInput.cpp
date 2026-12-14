@@ -68,6 +68,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
 #include "platform/seams/MenuFeed.h"   // menuFeedPoll: the menu feed (CU-W40-D3-1)
+#include "platform/seams/Dock.h"        // heldAwakeForDock: the platform's docked doze (CU-W40-D7-4)
 #include "NanoPlatform.h"       // nanoplat::get().input: the devices' grab (G7-input); .power: the screen holds
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
@@ -1378,6 +1379,14 @@ bool NanoMenu::enterDrmSleep() {
                     asleep = false;
                     mLastInputMs = android::uptimeMillis();
                     ALOGI("NanoMenu: a button on a docked Cube -> waking");
+                } else if (usbguard::dockWakeInput(wake.type, wake.code, wake.value, true)
+                           && nanoseam::dock::heldAwakeForDock()) {
+                    // The same button while the platform holds the device up for a dock (Linux: the
+                    // session's docked doze; platform/seams/Dock.h). The firmware's is always false:
+                    // dockedNow() above already covers its docks.
+                    asleep = false;
+                    mLastInputMs = android::uptimeMillis();
+                    ALOGI("NanoMenu: a button while the platform holds a dock -> waking");
                 }
             }
         }

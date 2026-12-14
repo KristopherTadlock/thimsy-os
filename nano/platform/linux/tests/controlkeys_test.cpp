@@ -99,10 +99,14 @@ TEST_F(ControlKeysTest, ParkRestartRestartsNano) {
     EXPECT_EQ(get("sys.gammaos.nano.park_restart"), std::string("0"));
 }
 
-TEST_F(ControlKeysTest, DowakeOnlyResets) {
+// W40-D7d (CU-W40-D7-4, controlkeys.d/dock-wake.inc): Nano's wake from its home's own sleep loop
+// ends the session's docked doze, its request "wake"; the reset stays.
+TEST_F(ControlKeysTest, DowakeAsksTheSessionToWakeAndResets) {
     property_set("sys.gammaos.nano.dowake", "1");
-    EXPECT_TRUE(requests.empty());
+    EXPECT_EQ(requests, (std::vector<std::string>{"wake"}));
     EXPECT_EQ(get("sys.gammaos.nano.dowake"), std::string("0"));
+    property_set("sys.gammaos.nano.dowake", "0");
+    EXPECT_EQ(requests.size(), 1u);
 }
 
 // S-4b (CU-SEAM-SYS, controlkeys.d/sys.inc): the hook's fixedperf actions write sysfs as root, so

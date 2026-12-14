@@ -80,6 +80,11 @@
 // ("1" Start and Select held together on one pad, "0" after). A "1" left by an earlier padd is
 // cleared when the pad stands.
 //
+// Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
+// and a launch is in front, each pad's event is asked of the dock wake before the merger or a mirror
+// sees it; a button asks the session's "wake" (sys.thimsy.session.request), at most once per 2 s, and
+// the game does not get it.
+//
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
 // whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands;
 // sys.thimsy.padd.merged for the merged pad; and sys.thimsy.padd.pads, every pad's handle and player.
@@ -102,6 +107,7 @@
 #include "NanoPadMerge.h"
 #include "core/ButtonActions.h"
 #include "core/Chords.h"
+#include "core/DockWake.h"
 #include "core/HotkeyRouter.h"
 #include "core/Merger.h"
 #include "core/Mirror.h"
@@ -386,6 +392,10 @@ class Router {
     int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
     Chords chords_;
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
+    DockWake dockWake_;        // a button wakes a docked, sleeping device (CU-W40-D7-4)
+    // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.
+    bool dockWakeTakes(int pad, const SourceEvent& e);
+    static int dockPadBuiltIn(int source) { return -1 - source; }
     std::vector<ChordAction> actions_;
     // Custom Button Actions (core/ButtonActions.h; CU-W40-D5-1) and what fired in the call in progress,
     // by controller.

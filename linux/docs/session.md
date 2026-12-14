@@ -400,6 +400,19 @@ comes back may keep the wake dark (`keepScreenOff`): the backlight stays off and
 session sleeps again, as a doze while a module holds one. A module ends a doze with the screen on
 through `wakeScreen`, as Power does.
 
+**The docked doze (DOZE's `Doze` module, W40-D7d).** Docked to a TV or monitor (`sys.thimsy.display.hdmi`
+or `.docked` is `1`) on outside power, a sleep is a doze, as nano-144's `nano_dock` wakelock keeps a
+docked Cube up: the screen off and the game stopped, no suspend, so a controller's button can wake it
+(OWNER_DECISIONS_43 fix-nanousb-6; DECISIONS.md CU-W40-D7-4; `controls.md` Q9). While it dozes for
+this, `sys.thimsy.dock.idle` is `1`. Under a game, padd sends the request `wake` for a button or the
+d-pad (never a stick, at most once per 2 s), and the game gets none of that press; at the home, Nano's
+own sleep loop reads the buttons and wakes, and its `sys.gammaos.nano.dowake=1` is the same `wake`
+(its control keys' row). `wake` ends the doze with the screen on, as Power does. Pulling the TV or
+the power while dozing lets the doze go and the sleep completes (the suspend). On battery or undocked
+nothing changes. nano-144 also wakes a sleeping Cube when a monitor is plugged in; here an undocked
+device suspends, and a TV's hot-plug is no wakeup source (Phase 0, TODO.md). `device.json`
+`power.dock_wake` false turns it off.
+
 Modules can hold a doze too (a doze reason, Modules below): a sleep asked for while one does dozes
 the same way, the log names what holds it, and the rest of the sleep runs once neither the scraper
 nor any module holds it. Modules also add steps of their own to the sleep and the wake, at a rank
@@ -692,7 +705,7 @@ so they agree. Each is written by one module only.
 |---|---|---|---|
 | `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
 | `sys.thimsy.display.docked`, `.output`, `.hdmi`, `.external` | DISP-OUT's `DisplayRoute` module | Nano (its Linux Display reads `.output`; `Cap::ExternalDisplay` reads `.external`); the session's sound card for Nano and AUDIO-ROUTE (`.docked`); STAGE-2's unplug ladder (`.hdmi` with `.docked`); LAUNCH-NANO's `THIMSY_OUTPUT` (`.output`) | Docked output, above. |
-| `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
+| `sys.thimsy.dock.idle` | DOZE's `Doze` module (W40-D7d) | PADD-ACTIONS' dock wake (thimsy-padd, under a game, asks the session's `wake` for a button, at most once per 2 s); Nano's Linux Dock seam (its home sleep loop wakes on a button) | `1` while the device dozes docked (a TV or monitor connected, on outside power, a sleep turned into a doze that a button wakes); `0` otherwise (The docked doze, above; DECISIONS.md CU-W40-D7-4). |
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
 | `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
@@ -718,6 +731,7 @@ in wave 3, SYNCTHING's `Syncthing` (Syncthing, below).
 |---|---|---|
 | `Battery` | `power_supply` uevents; a wake step (rank 850) | Reads `/sys/class/power_supply` (a supply with `scope` Device, a pad's battery, is left out) at each uevent, every 60 s and after each wake. While not on outside power: the `battery_low` notice once at 20 % and once at 10 % (re-armed by outside power or the level back at 25 %); at 0 % or under `device.json` `power.shutdown_mv`, read again 10 s later, the notice, then `poweroff` 3 s after it. |
 | `PlugWake` | `power_supply` uevents; `sys.thimsy.power.state`; a sleep step (rank 650) and a wake step (rank 150) | Before the suspend, each charger's `power/wakeup` on (`device.json` `power.charger_wakeup`, else each charger's `device/power/wakeup`); after the wake, back as it was. A plug change that woke the device (its `wakeup_count` rose; with no readable count, or one that did not rise, the wake lights as usual): a plug-in after 20 s without power, or the first since boot, lights the screen, except at 95 % or more less than 5 minutes after an unplug at 95 % or more once a plug-in met the wake rule (fix-review2-3); any other change inside 20 s, a full replug, or an unplug at 95 % or more, keeps the wake dark; an unplug after 20 s with power keeps it dark, holds a doze 10 s and lights the screen if the power is still out. The same while dozing. Times on `CLOCK_BOOTTIME`. `device.json` `power.plug_wake` false turns it off. |
+| `Doze` | `power_supply` uevents; `sys.thimsy.display.hdmi`, `.docked`; `sys.thimsy.power.state`; the verb `wake` | Holds a doze (its reason "docked on outside power") while docked on outside power, so a sleep keeps the device up; lets it go when undocked or unplugged. Writes `sys.thimsy.dock.idle` (`1` while dozing for it, else `0`). `wake`: ends a doze with the screen on (`wakeScreen`); awake, nothing (The docked doze, above; W40-D7d). `device.json` `power.dock_wake` false turns it off. |
 | `Sounds` | `power_supply` uevents; a sleep step (rank 150) and a wake step (rank 250) | With the marker `/usr/share/thimsy/features/charging-sounds` and `persist.thimsy.sound.charging` not `0`: `charging.wav` when outside power comes. With the marker `lock-sounds` and `persist.thimsy.sound.lock` not `0`: `lock.wav` before the sleep (waited for, under 0.9 s) and `unlock.wav` after a wake that lights the screen; neither while the screen is kept dark (a dark wake and the sleep again after it). `aplay -q -D default` from `/usr/share/thimsy/sounds`, with the `ALSA_CARD` Nano was started with. |
 
 Two calls on the session were added for PlugWake (`Services`, not pure virtual): `keepScreenOff` and
@@ -1147,6 +1161,12 @@ time; this covers a Nano restarted mid-compile.
 
 Nothing per frame: the module's 1 s timer runs only while a compile runs. Fake hardware runs the tool
 directory's `thimsy-shaderc` as the session's user, without joining the cgroup or dropping privileges.
+
+## The docked doze's wake (`Doze`, W40-D7d)
+
+| Verb | Does | Answer |
+|---|---|---|
+| `wake` | Ends a doze with the screen on, as Power does (The docked doze, above). padd sends it for a controller's button under a game while `sys.thimsy.dock.idle` is `1`; Nano's `sys.gammaos.nano.dowake=1` sends it at the home. Awake, nothing. | `ok`; `error:wake takes no argument` |
 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 
