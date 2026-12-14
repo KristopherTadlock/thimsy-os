@@ -56,6 +56,7 @@ class Guard(unittest.TestCase):
                   % (self.dir / "docker.out", self.dir / "docker.rc"))
         self.write("wsl.rc", "0")
         self.write("docker.rc", "0")
+        self.write("version", "Linux version 6.6.87.2-microsoft-standard-WSL2 (root@host) #1 SMP\n")
 
     # -- fixtures ------------------------------------------------------------
 
@@ -90,6 +91,7 @@ class Guard(unittest.TestCase):
             "THIMSY_GUARD_LOCK": str(self.lock),
             "THIMSY_GUARD_MEMINFO": str(self.dir / "meminfo"),
             "THIMSY_GUARD_LOADAVG": str(self.dir / "loadavg"),
+            "THIMSY_GUARD_PROC_VERSION": str(self.dir / "version"),
         }
         env.update(extra)
         return env
@@ -155,6 +157,35 @@ class Guard(unittest.TestCase):
         self.assertRefused(self.guard(), "wsl.exe -l --running failed")
         self.assertRefused(self.guard(THIMSY_GUARD_WSL=str(self.dir / "absent" / "wsl.exe")),
                            "not found (is WSL interop on?)")
+
+    def test_outside_wsl_the_lock_and_distros_are_only_noted(self):
+        # A CI runner or a plain Linux host (CU-W40-A3-1): no WSL lock directory, no wsl.exe.
+        self.write("version", "Linux version 6.8.0-1017-azure (buildd@lcy02) #20-Ubuntu SMP\n")
+        env = dict(THIMSY_GUARD_LOCK=str(self.dir / "no" / "such" / "dir" / "x"),
+                   THIMSY_GUARD_WSL=str(self.dir / "absent" / "wsl.exe"))
+        code, _, err = self.guard("--light", "--target", "check-unit", **env)
+        self.assertEqual(code, 0, err)
+        self.assertIn("note: not WSL: no build lock", err)
+        self.assertIn("note: not WSL: no WSL distros to check", err)
+        # Memory, load and the Android build's containers still refuse.
+        self.set_mem(5000000)
+        self.assertRefused(self.guard(**env), "under the floor")
+        self.set_mem(12000000)
+        self.set_load("9.00 1 1 1/1 1")
+        self.assertRefused(self.guard(**env), "above 8")
+        self.set_load("1.00 1 1 1/1 1")
+        self.set_docker(["thimsy-aosp-build-1"])
+        self.assertRefused(self.guard(**env), "docker container thimsy-aosp-build-1 is running")
+
+    def test_wsl_or_an_unreadable_proc_version_keeps_every_check(self):
+        env = dict(THIMSY_GUARD_WSL=str(self.dir / "absent" / "wsl.exe"))
+        self.assertRefused(self.guard(**env), "not found (is WSL interop on?)")
+        self.assertRefused(self.guard(THIMSY_GUARD_PROC_VERSION=str(self.dir / "nope"), **env),
+                           "not found (is WSL interop on?)")
+        # Outside WSL, a lock that does open is still probed.
+        self.write("version", "Linux version 6.8.0 (buildd) #1 SMP\n")
+        self.hold_lock()
+        self.assertRefused(self.guard(), "is held by another build")
 
     def test_android_build_container(self):
         self.set_docker(["buildroot-cache", "thimsy-aosp-build-1"])

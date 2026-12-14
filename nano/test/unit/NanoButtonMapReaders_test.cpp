@@ -7,7 +7,6 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <limits.h>
-#include <openssl/md5.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -25,6 +24,7 @@
 
 #include "NanoButtonMap.h"
 #include "NanoButtonMapReaders.h"
+#include "NanoDigest.h"
 #include "nano_test_fs.h"
 
 using namespace android;
@@ -1076,10 +1076,7 @@ TEST(ButtonMapM64, PerGameProfileByRomMd5) {
     const std::string r = realDir(t);
     const std::string rom = "N64 ROM BYTES\n";
     writeFile(r + "/data/media/0/ROMs/n64/Game.z64", rom);
-    unsigned char d[MD5_DIGEST_LENGTH];
-    MD5((const unsigned char*)rom.data(), rom.size(), d);
-    char hex[33];
-    for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+    const std::string hex = nanodigest::md5Hex(rom.data(), rom.size());
     const std::string prefs = r + "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
     writeFile(prefs + std::string(hex) + "_preferences.xml",
               "<map>\n    <string name=\"controllerProfile1Game\">Xbox</string>\n</map>\n");

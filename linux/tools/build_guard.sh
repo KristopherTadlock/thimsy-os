@@ -27,10 +27,14 @@
 # --force=I-checked-no-android-build-runs: skips the memory and load checks
 #   only; the lock, distro and container checks always run. --force without
 #   the exact words is refused.
+# Outside WSL (/proc/version names no Microsoft kernel: a CI runner, a Linux
+#   workstation), no Android build can share this kernel through WSL, so a lock
+#   that can't be opened and a missing wsl.exe are only noted; the memory, load
+#   and container checks still run (CU-W40-A3-1).
 #
 # Every probe is overridable, for the tests: THIMSY_GUARD_LOCK, _MEMINFO,
 # _LOADAVG, _MEM_FLOOR_KB, _LIGHT_MEM_FLOOR_KB, _LOAD_MAX, _DOCKER, _WSL,
-# _AOSP_DISTRO, _CONTAINER_GLOB, _SMALL_TARGETS (all THIMSY_GUARD_*).
+# _AOSP_DISTRO, _CONTAINER_GLOB, _SMALL_TARGETS, _PROC_VERSION (all THIMSY_GUARD_*).
 #
 # Exit status: 0 passed (or COMMAND's status), 2 usage, 3 refused.
 set -u
@@ -43,6 +47,7 @@ LIGHT_MEM_FLOOR_KB="${THIMSY_GUARD_LIGHT_MEM_FLOOR_KB:-6000000}"
 LOAD_MAX="${THIMSY_GUARD_LOAD_MAX:-8}"
 DOCKER="${THIMSY_GUARD_DOCKER:-docker}"
 WSL="${THIMSY_GUARD_WSL:-wsl.exe}"
+PROC_VERSION="${THIMSY_GUARD_PROC_VERSION:-/proc/version}"
 AOSP_DISTRO="${THIMSY_GUARD_AOSP_DISTRO:-thimsy-aosp}"
 CONTAINER_GLOB="${THIMSY_GUARD_CONTAINER_GLOB:-thimsy-*build*}"
 SMALL_TARGETS="${THIMSY_GUARD_SMALL_TARGETS:-check-compat check-unit-0 libthimsy thimsy-session thimsy-padd libthimsy-audioroute thimsy-eq}"
@@ -85,6 +90,13 @@ add_android() { android="$android$1$NL"; }
 add_hard() { hard="$hard$1$NL"; }
 add_note() { notes="$notes$1$NL"; }
 
+# WSL unless /proc/version is readable and names no Microsoft kernel: an
+# unreadable one keeps every check.
+wsl=1
+if [ -r "$PROC_VERSION" ] && ! grep -qi -e microsoft -e wsl "$PROC_VERSION" 2>/dev/null; then
+  wsl=0
+fi
+
 tmp=""
 cleanup() { [ -z "$tmp" ] || rm -f "$tmp"; }
 trap cleanup EXIT
@@ -96,7 +108,11 @@ locked=0
 if ! command -v flock >/dev/null 2>&1; then
   add_android "cannot check the build lock: flock not found"
 elif ! (: >>"$LOCK") 2>/dev/null; then
-  add_android "cannot open the build lock $LOCK"
+  if [ "$wsl" = 1 ]; then
+    add_android "cannot open the build lock $LOCK"
+  else
+    add_note "not WSL: no build lock at $LOCK to check"
+  fi
 else
   exec 9>>"$LOCK"
   if [ "$light" = 0 ] && [ "$have_cmd" = 1 ]; then
@@ -136,7 +152,9 @@ fi
 
 # The Android build's own distro, seen through WSL interop. wsl.exe prints
 # UTF-16 (or UTF-8 with WSL_UTF8=1) with CRLF line ends and " (Default)" marks.
-if ! command -v "$WSL" >/dev/null 2>&1; then
+if [ "$wsl" = 0 ] && ! command -v "$WSL" >/dev/null 2>&1; then
+  add_note "not WSL: no WSL distros to check"
+elif ! command -v "$WSL" >/dev/null 2>&1; then
   add_android "cannot list running WSL distros: $WSL not found (is WSL interop on?)"
 else
   tmp=$(mktemp "${TMPDIR:-/tmp}/build_guard.XXXXXX") || { say "refused: mktemp failed"; exit 3; }

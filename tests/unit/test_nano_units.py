@@ -67,10 +67,10 @@ PROGRAMS = {
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
-# NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
-# the SHA1_* functions BoringSSL keeps deprecated).
+# NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (its digests go through
+# NanoDigest.h's EVP calls, which OpenSSL 3 doesn't deprecate, CU-W40-A3-4).
 FILEJOB_STUBS = os.path.join(util.TESTS, "fixtures", "nano_filejob", "stubs")
-ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
+ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoDigest.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
                   "test/unit/nano_test_util.h", "test/unit/nano_test_zip.h")
 ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
 # Linked into those programs: a sync() that flushes nothing. A global sync() on a build host (a WSL
@@ -95,7 +95,7 @@ MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h")}
 # the patch creates (the catalogue and the fixture trees, one of them binary), taken with git apply.
 READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoButtonMapArcade.cpp",
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
-READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h",
+READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoDigest.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadStandard.h", "NanoSystemsHeal.h",
                    "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
@@ -217,7 +217,7 @@ class HostTests(util.TestCase):
         headers, helpers, test = PLAIN[name]
         return self.build_and_run_sources(name, headers, helpers, test, list(libs))
 
-    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None):
+    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), env_extra=None):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
         that the patch creates, put in place with git apply (binary files too), the test reading
         them as its fixtures (NANO_TEST_FIXTURES). ENV_EXTRA: more environment variables for the
@@ -251,14 +251,11 @@ class HostTests(util.TestCase):
             objs = []
             for rel in helpers:
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
-                extra = (["-Wno-deprecated-declarations"]
-                         if rel == "NanoBiosCatalog.cpp" or rel in deprecated else [])
-                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
+                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"]
                                        + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
                 objs.append(obj)
             exe = os.path.join(work, name)
-            extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN + extra
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN
                                    + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
                                    + libs + ["-pthread", "-o", exe], timeout=300))
@@ -343,9 +340,7 @@ class HostTests(util.TestCase):
             self.skipTest("OpenSSL's or zlib's headers aren't installed")
         proc = self.build_and_run_sources("readers", READERS_HEADERS, READERS_HELPERS,
                                           "test/unit/NanoButtonMapReaders_test.cpp", ["-lcrypto", "-lz"],
-                                          data=READERS_DATA,
-                                          deprecated=("NanoButtonMapReaders.cpp",
-                                                      "test/unit/NanoButtonMapReaders_test.cpp"))
+                                          data=READERS_DATA)
         for name in ("ButtonMapRead.MoveLinksLeadOnlyToTheCardsEmulatorFolders",
                      "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots",
                      "ButtonMapArcade.MameSf2ProfilesOnAndOff", "ButtonMapArcade.MameCfgOverTheLayout",

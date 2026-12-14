@@ -25,6 +25,7 @@
 #include <thread>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <poll.h>
 #include <string.h>

@@ -17,11 +17,11 @@
 // The BIOS catalogue (see NanoBiosCatalog.h). ~/thimsy/BIOS.md is generated from these tables.
 
 #include "NanoBiosCatalog.h"
+#include "NanoDigest.h"   // streaming SHA-1 and MD5 on EVP (OpenSSL 3 deprecates SHA1_*, MD5_*)
 
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <openssl/md5.h>
 #include <openssl/sha.h>
 #include <string.h>
 #include <strings.h>
@@ -967,26 +967,22 @@ std::string sha1Hex(const void* data, size_t len) {
 bool hashFile(const std::string& path, std::string* sha1, std::string* md5, bool noFollow) {
     const int fd = openRegular(path, noFollow);
     if (fd < 0) return false;
-    SHA_CTX s;
-    MD5_CTX m;
-    SHA1_Init(&s);
-    MD5_Init(&m);
+    nanodigest::Digest s(EVP_sha1()), m(EVP_md5());
     std::vector<unsigned char> buf(1 << 16);
     bool ok = true;
     for (;;) {
         const ssize_t n = read(fd, buf.data(), buf.size());
         if (n < 0) { ok = false; break; }
         if (n == 0) break;
-        SHA1_Update(&s, buf.data(), (size_t)n);
-        if (md5) MD5_Update(&m, buf.data(), (size_t)n);
+        s.update(buf.data(), (size_t)n);
+        if (md5) m.update(buf.data(), (size_t)n);
     }
     close(fd);
     if (!ok) return false;
-    unsigned char d[SHA_DIGEST_LENGTH], dm[MD5_DIGEST_LENGTH];
-    SHA1_Final(d, &s);
-    MD5_Final(dm, &m);
-    if (sha1) *sha1 = hex(d, sizeof(d));
-    if (md5) *md5 = hex(dm, sizeof(dm));
+    const std::string d = s.finish(), dm = md5 ? m.finish() : std::string();
+    if (d.empty() || (md5 && dm.empty())) return false;
+    if (sha1) *sha1 = hex(reinterpret_cast<const unsigned char*>(d.data()), d.size());
+    if (md5) *md5 = hex(reinterpret_cast<const unsigned char*>(dm.data()), dm.size());
     return true;
 }
 

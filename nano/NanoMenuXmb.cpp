@@ -56,7 +56,7 @@
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list, content extensions (CU-EMU-DEFS)
-#include <openssl/md5.h>
+#include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
 #include <fstream>
 #include <cstdarg>
 
@@ -117,8 +117,7 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
         }
     }
     lseek(fd, 0, SEEK_SET);
-    MD5_CTX ctx;
-    MD5_Init(&ctx);
+    android::nanodigest::Digest ctx(EVP_md5());
     std::vector<uint8_t> buf(1 << 20);
     std::vector<uint8_t> first(64);
     bool haveFirst = false;
@@ -133,14 +132,11 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
             for (size_t i = 0; i + 3 < len; i += 4) { std::swap(buf[i], buf[i + 3]); std::swap(buf[i + 1], buf[i + 2]); }
         }
         if (!haveFirst) { memcpy(first.data(), buf.data(), 64); haveFirst = true; }
-        MD5_Update(&ctx, buf.data(), len);
+        ctx.update(buf.data(), len);
     }
     close(fd);
-    unsigned char dig[16];
-    MD5_Final(dig, &ctx);
-    char hex[33];
-    for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02X", dig[i]);
-    md5Hex = hex;
+    md5Hex = android::nanodigest::toHex(ctx.finish(), /*upper=*/true);
+    if (md5Hex.empty()) return false;
     char crcbuf[24];
     uint32_t c1 = ((uint32_t)first[0x10] << 24) | ((uint32_t)first[0x11] << 16) | ((uint32_t)first[0x12] << 8) | first[0x13];
     uint32_t c2 = ((uint32_t)first[0x14] << 24) | ((uint32_t)first[0x15] << 16) | ((uint32_t)first[0x16] << 8) | first[0x17];

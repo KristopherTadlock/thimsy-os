@@ -53,6 +53,7 @@
 extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/Log.h>
 #include <utils/SystemClock.h>
+#include <utils/Timers.h>       // systemTime()
 
 #include "NanoBacklight.h"
 #include "NanoDeviceKeys.h"

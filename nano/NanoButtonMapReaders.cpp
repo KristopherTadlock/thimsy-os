@@ -18,11 +18,11 @@
 // are in button_map_overlay_plan.md §3.
 
 #include "NanoButtonMapReaders.h"
+#include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
 
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <openssl/md5.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -2513,18 +2513,12 @@ std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
     if (fd < 0) return std::string();
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (128 << 20)) { close(fd); return std::string(); }
-    MD5_CTX c;
-    MD5_Init(&c);
+    nanodigest::Digest c(EVP_md5());
     char buf[65536];
     ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0) MD5_Update(&c, buf, (size_t)n);
+    while ((n = read(fd, buf, sizeof(buf))) > 0) c.update(buf, (size_t)n);
     close(fd);
-    unsigned char d[MD5_DIGEST_LENGTH];
-    MD5_Final(d, &c);
-    std::string hex;
-    char h[3];
-    for (unsigned char b : d) { snprintf(h, sizeof(h), "%02x", b); hex += h; }
-    return hex;
+    return nanodigest::toHex(c.finish());
 }
 
 }  // namespace

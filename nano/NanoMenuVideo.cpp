@@ -38,6 +38,7 @@
 
 #include <media/NdkMediaExtractor.h>
 #include <media/NdkMediaFormat.h>
+#include <utils/Log.h>
 
 #include <cutils/properties.h>
 

@@ -47,6 +47,7 @@
 extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/Log.h>
 #include <utils/SystemClock.h>
+#include <utils/Timers.h>       // systemTime()
 #include <sched.h>
 #include <pthread.h>
 #include <sys/resource.h>
@@ -64,6 +65,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#include <EGL/egl.h>
 #include <EGL/eglext.h>
 
 // DRM direct rendering subsystem (structs, variables, functions)

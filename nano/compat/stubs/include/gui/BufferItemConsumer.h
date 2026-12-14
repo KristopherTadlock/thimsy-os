@@ -46,6 +46,8 @@ class BufferItemConsumer : public virtual RefBase {
     status_t releaseBuffer(const BufferItem& /*item*/, const sp<Fence>& /*releaseFence*/ = Fence::NO_FENCE) {
         return NO_INIT;
     }
+    // ConsumerBase::abandon(): the PS3 clock's mirror drops its consumer with it (nano-144).
+    void abandon() {}
 };
 
 }  // namespace android

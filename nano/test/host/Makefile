@@ -135,9 +135,6 @@ GCC_SUPPRESS := -Wno-class-memaccess -Wno-stringop-truncation -Wno-format-trunca
 UNIT_STD := -std=gnu++17
 UNIT_WARN := -Wall -Werror $(GCC_SUPPRESS)
 UNIT_FLAGS := $(COMPAT_ASAN_FLAGS)
-# Nano's MD5 and SHA-1 calls OpenSSL 3 deprecates (Android's BoringSSL keeps them); tests/unit's
-# HostTests build the same files with the same flag.
-OPENSSL3_DEPRECATED := NanoBiosCatalog NanoButtonMapReaders test/unit/NanoButtonMapReaders_test
 # compat/include first (NANOCOMPAT_CPPFLAGS), then nano/ and Android.bp's local_include_dirs, then the
 # tests' helpers: the order tools/nano-tree/include_census.py resolves includes in.
 NANO_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(NANO) -I$(NANO)/liba52/include -I$(NANO)/nanosvg
@@ -165,7 +162,6 @@ UNIT_O := $(O)/unit
 unit_bin = $(UNIT_O)/bin/$(1)
 unit_objs = $(UNIT_O)/obj/test/unit/$(1).o $(patsubst %.cpp,$(UNIT_O)/obj/%.o,$(UNIT_SRCS_$(1)))
 
-$(OPENSSL3_DEPRECATED:%=$(UNIT_O)/obj/%.o): UNIT_WARN += -Wno-deprecated-declarations
 $(UNIT_O)/obj/%.o: $(NANO)/%.cpp | host-guard compat-guard
 	@mkdir -p $(@D)
 	$(COMPAT_CC_RUN) $(CXX) $(UNIT_STD) $(UNIT_WARN) $(UNIT_FLAGS) $(UNIT_CPPFLAGS) -MMD -MP -c $< -o $@
