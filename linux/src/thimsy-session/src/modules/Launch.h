@@ -100,6 +100,10 @@ using session::kNanoGid;   // core/Accounts.h
 using session::kNanoUid;
 constexpr int kStageRtprio = 2;   // the overlay's SCHED_FIFO 2 (overlay.md 4.1, decision 12)
 constexpr int kGameRtprio = 0;
+// What the stage's child may still do as nano besides its SCHED_FIFO (kStageRtprio, set by the
+// launch itself): nice and mlockall as Nano has them (core/Accounts.h kNanoLimits), for the overlay
+// (setpriority, mlockall) and the rescue screen (mlockall) it starts. The game gets neither.
+constexpr UserLimits stageLimits() { return UserLimits{-1, kNanoLimits.nice, kNanoLimits.memlockBytes}; }
 // DUAL-1: the number thimsy-stage gets the overlay's display lease as (--lease-fd); the game gets
 // its own as core/Module.h's kLaunchFdNumber.
 constexpr int kStageLeaseFd = 4;

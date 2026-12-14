@@ -342,6 +342,10 @@ struct ChildSetup {
     uid_t uid = 0;
     gid_t gid = 0;
     std::vector<gid_t> groups;
+    // RLIMIT_NICE and RLIMIT_MEMLOCK set while still root, for asNano (rtprio above is the
+    // launch's own): the stage's, whose overlay and rescue screen lock their memory and raise
+    // their priority as they did as root. Left as inherited (negative) for the game.
+    UserLimits limits;
 };
 
 std::function<bool(std::string*)> childSetup(ChildSetup cs) {
@@ -401,9 +405,19 @@ std::function<bool(std::string*)> childSetup(ChildSetup cs) {
             *err = "cd " + cs.cwd + ": " + strerror(errno);
             return false;
         }
-        if (cs.asNano && !becomeUser(cs.uid, cs.gid, cs.groups, err)) {   // io/Privileges.h
-            *err = "dropping to nano: " + *err;
-            return false;
+        // io/Privileges.h: the limits (one that cannot be set is said in the child's log and
+        // skipped), the user, then no_new_privs, so no set-uid program in the image gives a
+        // game or the stage root back.
+        if (cs.asNano) {
+            UserCreds creds;
+            creds.uid = cs.uid;
+            creds.gid = cs.gid;
+            creds.groups = cs.groups;
+            creds.limits = cs.limits;
+            if (!dropToUser(creds, err)) {
+                *err = "dropping to nano: " + *err;
+                return false;
+            }
         }
         return true;
     };
@@ -793,6 +807,7 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     ctx.launchJail(&cs.jailMask, &cs.jailDirs);   // the overlay's Nano and every helper inherit it
     cs.asNano = kRunAsNano && !ctx.fakeHw();
     if (cs.asNano) setNanoCreds(ctx, groupNamesFor(a_.spec.kind, false), &cs);
+    cs.limits = stageLimits();
     s.preExec = childSetup(cs);
     Context* c = &ctx;
     const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int st) { stageExited(*c, p, st); });

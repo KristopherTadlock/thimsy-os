@@ -19,6 +19,7 @@
 #include "core/Accounts.h"
 #include "gtest/gtest.h"
 #include "io/Privileges.h"
+#include "modules/Launch.h"
 
 using namespace thimsy::session;
 
@@ -114,7 +115,54 @@ int becomeWithoutGroups() {
     return n == 0 ? 0 : 2;
 }
 
+// What modules/Launch.cpp's childSetup does for the stage: its own RLIMIT_RTPRIO, then dropToUser
+// with stageLimits().
+int stageDropAndCheck() {
+    struct rlimit rl;
+    rl.rlim_cur = rl.rlim_max = launch::kStageRtprio;
+    if (setrlimit(RLIMIT_RTPRIO, &rl) != 0 && gLimits) return 1;
+    UserCreds c = nanoCreds(accounts(), nanoGroupNames(), launch::stageLimits(), nullptr);
+    std::string err;
+    if (!dropToUser(c, &err)) return 2;
+    if (geteuid() != 1000) return 3;
+    if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return 4;
+    if (!gLimits) return 0;
+    if (getrlimit(RLIMIT_RTPRIO, &rl) != 0 || rl.rlim_cur != 2 || rl.rlim_max != 2) return 5;   // kept
+    if (getrlimit(RLIMIT_NICE, &rl) != 0 || rl.rlim_cur != 40) return 6;
+    if (getrlimit(RLIMIT_MEMLOCK, &rl) != 0 || rl.rlim_cur != (512u << 20)) return 7;
+    if (setpriority(PRIO_PROCESS, 0, -4) != 0) return 8;   // the overlay's own priority
+    return 0;
+}
+
+// And for the game: no limit of its own beyond the launch's RLIMIT_RTPRIO 0, and no_new_privs.
+int gameDropAndCheck() {
+    struct rlimit before;
+    if (getrlimit(RLIMIT_NICE, &before) != 0) return 1;
+    UserCreds c = nanoCreds(accounts(), nanoGroupNames(true), UserLimits{}, nullptr);
+    std::string err;
+    if (!dropToUser(c, &err)) return 2;
+    if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return 3;
+    struct rlimit after;
+    if (getrlimit(RLIMIT_NICE, &after) != 0 || after.rlim_cur != before.rlim_cur) return 4;
+    if (before.rlim_cur < 21 && setpriority(PRIO_PROCESS, 0, -1) == 0) return 5;   // nano may not raise itself
+    return 0;
+}
+
 }  // namespace
+
+TEST(Privileges, TheStagesLimitsAreNanosNiceAndMemlockOnly) {
+    EXPECT_EQ(launch::stageLimits().rtprio, -1);   // the launch sets kStageRtprio itself
+    EXPECT_EQ(launch::stageLimits().nice, kNanoLimits.nice);
+    EXPECT_EQ(launch::stageLimits().memlockBytes, kNanoLimits.memlockBytes);
+}
+
+TEST(Privileges, ALaunchedChildCannotGainPrivilegesAndTheStageKeepsItsLimits) {
+    if (geteuid() != 0) GTEST_SKIP() << "needs root";
+    gLimits = inChild(canRaiseLimits) == 0;
+    if (!gLimits) std::printf("note: this root cannot raise a hard limit; the limits are not checked\n");
+    EXPECT_EQ(inChild(stageDropAndCheck), 0);
+    EXPECT_EQ(inChild(gameDropAndCheck), 0);
+}
 
 TEST(Privileges, DropToNanoInAChild) {
     if (geteuid() != 0) GTEST_SKIP() << "needs root";

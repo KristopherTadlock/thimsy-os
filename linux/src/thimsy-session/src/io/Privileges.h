@@ -15,8 +15,8 @@
 //
 // Nano itself and its scraper (W40-D14c, nonroot_nano_plan.md 4.2) take dropToUser: their rlimits
 // first (while still root, which may raise a hard limit), then the groups, gid and uid, checked,
-// then no_new_privs. The launcher's stage and game take becomeUser alone (modules/Launch.cpp),
-// after their own RLIMIT_RTPRIO.
+// then no_new_privs. The launcher's stage and game take it too (modules/Launch.cpp), after their
+// own RLIMIT_RTPRIO: the stage with Nano's nice and memlock limits, the game with none.
 #pragma once
 
 #include <sys/types.h>
