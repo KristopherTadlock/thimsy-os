@@ -172,8 +172,9 @@ class RomSeedGrantList(util.TestCase):
         game folder is [config] Dreamcast.ContentPath in emu.cfg in its home folder (home_directory of its own
         preferences, on the card when its files are kept there), plain paths, no grant. Filled only while
         empty or missing, joined with ';' from the folders of the systems Nano gives to Flycast (its table:
-        plan() groups by player, so Naomi and Atomiswave are included only where their launch package is
-        Flycast, which the built-in table does not do), through the same plan, guards, backup, offered record
+        plan() groups by player, so any enabled system whose player is Flycast (Standalone) adds its folder:
+        offered for arcade, atomiswave, consolearcade, mame, naomi, naomi2 and naomigd, none of which uses it
+        by default; a mixed arcade or MAME folder would be added in full if the player picks it), through the same plan, guards, backup, offered record
         and running check as the others. The file is never created (Flycast writes emu.cfg when it closes).
         The merge and the sync are host-tested in NanoRomSeed_test.cpp (RomSeedFlycast, RomSeedSync)."""
         header, engine, glue, app_files = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp", "NanoAppFiles.h")
