@@ -4,9 +4,17 @@
 # to be loaded first; the loop driver is syncthing.fragment's already. Which
 # compression the runtimes use is not known here, so the four common ones are
 # built in (checked on the device, TODO.md W40-D10).
+# One decompressor per CPU (speed only): on kernels whose squashfs has the
+# threads= mount option (6.12, the QEMU disk's kernel, among them) the choice
+# entry is SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU, which selects
+# SQUASHFS_DECOMP_MULTI_PERCPU; the latter has no prompt there, so a line that
+# sets it alone is dropped and the choice keeps its default. Both are stated:
+# before that change the second was the choice entry itself, and Kconfig drops
+# the name a kernel does not offer.
 # SPDX-License-Identifier: MIT
 CONFIG_SQUASHFS=y
 CONFIG_SQUASHFS_FILE_CACHE=y
+CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU=y
 CONFIG_SQUASHFS_DECOMP_MULTI_PERCPU=y
 CONFIG_SQUASHFS_XATTR=y
 CONFIG_SQUASHFS_ZLIB=y

@@ -219,6 +219,18 @@ class CommittedTree(unittest.TestCase):
             with self.subTest(option=k):
                 self.assertEqual(have.get(k), v)
 
+    def test_rk3566_portmaster_fragment_names_the_squashfs_choice_entry(self):
+        # fs/squashfs/Kconfig since the threads= mount option: the user-settable name of the
+        # per-CPU decompressor is the choice entry SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU, and
+        # SQUASHFS_DECOMP_MULTI_PERCPU has no prompt, so a fragment naming only the latter loses it.
+        have = kconfig_values(LINUX / "board" / "rk3566" / "linux.d" / "portmaster.fragment")
+        self.assertEqual(have.get("CONFIG_SQUASHFS"), "y")
+        self.assertEqual(have.get("CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU"), "y")
+        for other in ("CONFIG_SQUASHFS_CHOICE_DECOMP_BY_MOUNT", "CONFIG_SQUASHFS_COMPILE_DECOMP_SINGLE",
+                      "CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI", "CONFIG_SQUASHFS_DECOMP_SINGLE",
+                      "CONFIG_SQUASHFS_DECOMP_MULTI"):
+            self.assertNotEqual(have.get(other), "y", other)   # one entry of the choice only
+
     def test_rk3566_kernel_fragment_has_hardware_video_decode(self):
         # OA-64, A59 (docs/linux/video-decode.md): the V4L2 stateless decoders built in, since the
         # image loads only the modules device.json names; the media core (which carries the
