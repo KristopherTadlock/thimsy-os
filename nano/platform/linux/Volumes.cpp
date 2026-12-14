@@ -180,6 +180,16 @@ class LinuxVolumes : public nanoplat::Volumes {
         return false;
     }
 
+    // The list was read and no drive is on its way (drivesSettled in Volumes.h).
+    bool settled() {
+        const std::vector<VolumeEntry> list = snapshot();
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!readOk_) return false;
+        }
+        return drivesSettledIn(list, [this](const VolumeEntry& v) { return inUse(v); });
+    }
+
     // No FUSE layer to skip: /storage/<id> is the drive's own mount, so links keep naming it.
     bool directMountOk(const std::string& /*id*/) override { return false; }
 
@@ -202,8 +212,10 @@ class LinuxVolumes : public nanoplat::Volumes {
             std::vector<VolumeEntry> list;
             if (readText(opt_.file, &text, &err) && parseVolumesJson(text, &list, &err)) {
                 lastError_.clear();
+                readOk_ = true;
             } else {
                 list.clear();
+                readOk_ = false;
                 dirty_->store(true);
                 if (err != lastError_) ALOGW("volumes: %s; no drive is in until it can be read", err.c_str());
                 lastError_ = err;
@@ -219,6 +231,7 @@ class LinuxVolumes : public nanoplat::Volumes {
     std::mutex mu_;
     std::vector<VolumeEntry> list_;
     std::string lastError_;
+    bool readOk_ = false;   // list_ is the session's list as last read, not the empty stand-in
 };
 
 bool memberString(const Value& o, const char* key, const std::string& where, std::string* out, std::string* err) {
@@ -356,6 +369,17 @@ std::string bootGamesDriveIn(const std::vector<VolumeEntry>& list,
         if (best.empty() || v.path < best) best = v.path;
     }
     return best;
+}
+
+bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<bool(const VolumeEntry&)>& inUse) {
+    for (const VolumeEntry& v : list)
+        if (v.state == "checking" || (v.state == "mounted" && !inUse(v))) return false;
+    return true;
+}
+
+bool drivesSettled(nanoplat::Volumes& volumes) {
+    LinuxVolumes* lv = dynamic_cast<LinuxVolumes*>(&volumes);
+    return lv != nullptr && lv->settled();
 }
 
 std::string bootGamesDrive(nanoplat::Volumes& volumes) {

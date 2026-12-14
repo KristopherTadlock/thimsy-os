@@ -606,6 +606,53 @@ class OtherVolumes : public nanoplat::Volumes {
 
 }  // namespace
 
+// ROM seeding's readiness on Linux (review fix for #53; the EmulatorPaths seam's romSeedReady): the
+// session's list has been read and no drive is still on its way. A USB drive counts as much as the
+// card (a system's folder may be on either), and a drive that will not mount by itself holds nothing up.
+TEST_F(VolumesTest, DrivesSettled) {
+    const std::string card = drive("AAAA-0001"), usb = drive("0000-0002"), late = drive("BBBB-0003");
+    mounts.erase(late);   // listed mounted, but its folder is not a mount yet
+    auto v = make();
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // no list yet: the session has not written one
+    publish({});
+    EXPECT_TRUE(nanolinux::drivesSettled(*v));    // read, no drive: internal storage only
+
+    publish({entry("AAAA-0001", "checking", card, "sd"), entry("0000-0002", "mounted", usb, "usb")});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // the card is being checked
+    publish({entry("AAAA-0001", "mounted", card, "sd"), entry("0000-0002", "checking", usb, "usb")});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // so is a USB drive
+    publish({entry("AAAA-0001", "mounted", card, "sd"), entry("0000-0002", "mounted", usb, "usb")});
+    EXPECT_TRUE(nanolinux::drivesSettled(*v));
+
+    publish({entry("BBBB-0003", "mounted", late, "sd")});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // listed mounted before its mount shows
+    mounts.insert(late);
+    EXPECT_TRUE(nanolinux::drivesSettled(*v));    // the mount is looked at again each time
+
+    for (const char* state : {"ejected", "check_failed", "mount_failed", "unsupported", "no_id", "duplicate"}) {
+        publish({entry("AAAA-0001", state, card, "sd"), entry("0000-0002", "mounted", usb, "usb")});
+        EXPECT_TRUE(nanolinux::drivesSettled(*v)) << state;
+    }
+
+    // A list that cannot be read is no list.
+    writeText(file, "not json");
+    property_set("sys.thimsy.volumes.serial", std::to_string(++serial).c_str());
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));
+    publish({});
+    EXPECT_TRUE(nanolinux::drivesSettled(*v));
+
+    OtherVolumes other;   // another platform's Volumes: not Linux's list
+    EXPECT_FALSE(nanolinux::drivesSettled(other));
+
+    // The rule by itself.
+    const auto never = [](const VolumeEntry&) { return false; };
+    EXPECT_TRUE(nanolinux::drivesSettledIn({}, never));
+    VolumeEntry e;
+    e.state = "mounted";
+    EXPECT_FALSE(nanolinux::drivesSettledIn({e}, never));
+    EXPECT_TRUE(nanolinux::drivesSettledIn({e}, [](const VolumeEntry&) { return true; }));
+}
+
 TEST(VolumesJson, TheBootCardsGamesDrive) {
     std::vector<VolumeEntry> list(4);
     list[0] = {"AAAA-0002", "mounted", "/storage/AAAA-0002", "", "vfat", "", "sd", false, false, ""};

@@ -130,6 +130,18 @@ std::string bootGamesDrive(nanoplat::Volumes& volumes);
 // ever under a drive that is in use, so never on the data partition (G12).
 std::string defaultStoreFolder(nanoplat::Volumes& volumes);
 
+// --- Drives settled (ROM seeding's readiness on Linux; the EmulatorPaths seam's romSeedReady) -----
+
+// No drive of `list` is still on its way: none is being checked ("checking"), and none is listed
+// "mounted" before its folder is a mount (`inUse` false). A drive that failed, was ejected, is a
+// clone or is unsupported will not mount by itself, so it holds nothing up; an empty list is settled.
+bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<bool(const VolumeEntry&)>& inUse);
+
+// The session's list could be read (the newest, as every answer here) and drivesSettledIn says so.
+// false while volumes.json is missing or unreadable (the session writes its first list before Nano
+// starts), and for another platform's `volumes`.
+bool drivesSettled(nanoplat::Volumes& volumes);
+
 struct VolumesOptions {
     std::string file = "/run/thimsy/volumes.json";
     std::string serialKey = "sys.thimsy.volumes.serial";   // watched through the property store

@@ -95,6 +95,16 @@ bool romSeedInstalled(const std::string& package);
 // RetroArch (the menu finds its config through Launcher::retroarchFiles) and for any other package.
 // Linux and the host: "" (C2: of the writers, only RetroArch's has a Linux emulator).
 std::string romSeedSettingsFile(const std::string& package);
+// What the seeding waits for after a cold boot, where the home starts before storage is up: true
+// once the folders it reads and the settings files it writes can be trusted. One look, no wait: the
+// caller (NanoMenuRomSeed.cpp's worker thread, never the render thread) asks again each second.
+// The firmware's: the test the menu made itself before the seam, unchanged (the boot is complete,
+// primary storage is served to apps, every drive under /mnt/media_rw is served under /storage, and
+// NanoNetBridge is up for the grants). Linux's: Nano's first frame is out (sys.boot_completed) and
+// thimsy-session's drive list (/run/thimsy/volumes.json) could be read and has no drive still on
+// its way (none being checked, none listed mounted before its mount shows); Linux has no storage
+// service or bridge to wait for. The host's: false, as the firmware's test always was there.
+bool romSeedReady();
 
 // ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
 // The folder RetroArch uses when retroarch.cfg's savefile_directory, or savestate_directory, is
