@@ -23,6 +23,7 @@
 
 #include "io/Privileges.h"
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 
 namespace thimsy {
 namespace session {
@@ -334,6 +335,13 @@ class SystemSyncthingIo : public SyncthingIo {
         const std::string home = ctx_.path(kHome);
         if (!makeDirs(home, 0700)) return fail(err, "make " + home);
         chmod(home.c_str(), 0700);   // config.xml holds the API key and the GUI's sign-in
+        // The run folder holds the pid file root writes and the pack's mount point. /run/thimsy lets
+        // nano make a name in it, and this runs long after Nano started (when the switch goes on),
+        // so a folder nano made first, or a link, is refused rather than written into as root
+        // (io/RunPaths.h). The fake hardware's root is the test's own.
+        const std::string runDir = ctx_.path(kRunDir);
+        if (!makeDirs(runDir.substr(0, runDir.rfind('/')), 0755)) return fail(err, "make " + runDir);
+        if (!fake_ && !trustedDir(runDir, true, err)) return false;
         const std::string mountPoint = ctx_.path(kPackMount);
         if (!makeDirs(mountPoint, 0755)) return fail(err, "make " + mountPoint);
         const std::string logDir = ctx_.path("/run/thimsy/log");
@@ -376,6 +384,8 @@ class SystemSyncthingIo : public SyncthingIo {
     bool alive(pid_t pid) override { return pid > 0 && session::alive(pid); }
 
     pid_t leftover() override {
+        // Only root's own pid file names a daemon to signal: not one in a folder nano made.
+        if (!runDirIsOurs()) return 0;
         const pid_t pid = readPidFile(ctx_.path(kPidFile));
         if (pid <= 0 || !session::alive(pid)) return 0;
         // A pid reused by another program is not ours.
@@ -385,7 +395,8 @@ class SystemSyncthingIo : public SyncthingIo {
     void recordPid(pid_t pid) override {
         const std::string path = ctx_.path(kPidFile);
         const std::string text = std::to_string(pid) + "\n";
-        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (!runDirIsOurs()) return;   // prepare() made it; never a write through nano's folder
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (fd < 0) return;
         ssize_t n = write(fd, text.data(), text.size());
         (void)n;
@@ -404,6 +415,8 @@ class SystemSyncthingIo : public SyncthingIo {
     }
 
  private:
+    bool runDirIsOurs() const { return fake_ || trustedDir(ctx_.path(kRunDir), false, nullptr); }
+
     Context& ctx_;
     const bool fake_;
 };

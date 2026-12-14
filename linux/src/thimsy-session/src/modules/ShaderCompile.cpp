@@ -21,6 +21,7 @@
 #include "io/Cgroup.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
 
@@ -85,30 +86,30 @@ class SystemShaderCompileIo : public ShaderCompileIo {
 
     bool prepare(std::string* err) override {
         const std::string dir = ctx_.path(ls::kRunDir);
-        if (!makeDirs(dir, 0755)) {
+        if (!kRunAsNano || fake_) {
+            if (makeDirs(dir, 0755)) return true;
             *err = "make " + dir + ": " + strerror(errno);
             return false;
         }
-        if (kRunAsNano && !fake_ && chown(dir.c_str(), kNanoUid, kNanoGid) != 0) {
-            *err = "chown " + dir + ": " + strerror(errno);
+        // Nano's folder, in /run/thimsy where nano can replace a folder it owns: given through its
+        // own descriptor at every start, so a link left in its place is refused (io/RunPaths.h).
+        const std::string parent = dir.substr(0, dir.rfind('/'));
+        if (!makeDirs(parent, 0755)) {
+            *err = "make " + parent + ": " + strerror(errno);
             return false;
         }
-        return true;
+        return ownDir(dir, kNanoUid, kNanoGid, 0755, err);
     }
 
     bool readJob(std::string* text) override {
-        // Nano's folder once Nano is nano: a link there is not followed by root.
-        const int fd = open(ctx_.path(ls::kJobFile).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd < 0) return false;
-        text->clear();
-        char buf[4096];
-        ssize_t n;
-        while ((n = read(fd, buf, sizeof buf)) > 0) {
-            text->append(buf, static_cast<size_t>(n));
-            if (text->size() > 64 * 1024) break;   // no job is this long
-        }
-        close(fd);
-        return n == 0;
+        // Nano's folder and Nano's file: neither is followed when it is a link, and a FIFO or a
+        // device in the job's place is refused without waiting on it, so nothing nano leaves there
+        // holds the session's loop or makes root read another file. No job is 64 KiB long.
+        std::string why;
+        const std::string job = ls::kJobFile;
+        const std::string dir = ls::kRunDir;
+        return job.compare(0, dir.size() + 1, dir + "/") == 0 &&
+               readRegularIn(ctx_.path(dir), job.substr(dir.size() + 1), 64 * 1024, text, &why);
     }
 
     unsigned long long ramBytes() override {

@@ -42,6 +42,7 @@
 #include "io/Netlink.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
@@ -217,6 +218,7 @@ class Session : public Services {
     void killOrphanFsck();
     void checkNanoJail();
     void ownRunDirs();
+    void ownNanoLogs();
     void applyNodePolicy();
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
     void addFd(int fd, Tag t);
@@ -682,6 +684,22 @@ void Session::ownRunDirs() {
     }
 }
 
+// The log files Nano's programs open themselves, as nano since OA-27's switch (W40-D14c):
+// thimsy-stage appends the game's output to game.log and starts the overlay and thimsy-rescue with
+// overlay.log and rescue.log, and Nano's log ring opens nano.log again to cut it back at 128 KiB.
+// /run/thimsy/log stays root's, 0755: the session opens its own logs there by path with O_CREAT, so
+// nano must not be able to put a link in it, and so nano cannot make a file in it either. The
+// session makes these four and gives them to nano (io/RunPaths.h giveFileIn: no link, no second
+// name). Nano still cannot rename in the folder, so its ring keeps no older half (nano.log.1): the
+// file is cut to nothing instead. Not in a test root, whose user is not root.
+void Session::ownNanoLogs() {
+    if (!kNanoRunsAsNano || !opts_.root.empty()) return;
+    for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) {
+        std::string err;
+        if (!giveFileIn(kLogDir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
+    }
+}
+
 // The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and the backlight's
 // brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano).
 void Session::applyNodePolicy() {
@@ -730,13 +748,16 @@ bool Session::applyNodePolicyTo(const std::string& devname, bool quiet) {
 // alone and logged: the overlay then has no heartbeat and only the CPU Quick Menu setting acts.
 void Session::linkHeartbeatDir() {
     const std::string dir = P(kNanoShmDir);
-    if (!makeDirs(dir)) {
+    // The overlay writes the heartbeat as Nano's user, nano since OA-27's switch (W40-D14c). The
+    // folder is nano's from then on, and /run/thimsy lets nano replace a folder it owns, so a session
+    // that starts again gives it through its own descriptor (io/RunPaths.h): a link nano left in
+    // its place is refused, never followed by a chown.
+    if (kNanoRunsAsNano) {
+        std::string err;
+        if (!ownDir(dir, launch::kNanoUid, launch::kNanoGid, 0755, &err)) log(std::string(kNanoShmDir) + ": " + err);
+    } else if (!makeDirs(dir)) {
         log(std::string("cannot make ") + kNanoShmDir + ": " + strerror(errno));
         return;
-    }
-    // The overlay writes the heartbeat as Nano's user, nano since OA-27's switch (W40-D14c).
-    if (kNanoRunsAsNano && chown(dir.c_str(), launch::kNanoUid, launch::kNanoGid) != 0) {
-        log(std::string("chown ") + kNanoShmDir + ": " + strerror(errno));
     }
     const std::string link = P(kNanoShmLink);
     makeDirs(P("/dev"));
@@ -873,6 +894,7 @@ bool Session::init() {
     logFd_ = open(P(std::string(kLogDir) + "/session.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     log("thimsy-session starting" + std::string(opts_.fakeHw ? " (fake hardware)" : "") +
         (opts_.root.empty() ? "" : ", root " + opts_.root));
+    ownNanoLogs();
 
     ConfigStore::Roots roots;
     roots.persistFile = P(kPersistFile);

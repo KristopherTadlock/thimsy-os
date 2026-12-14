@@ -18,6 +18,7 @@
 
 #include "core/NanoJail.h"
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 #include "io/Sysfs.h"
 #include "thimsy/atomic_file.h"
 
@@ -74,6 +75,7 @@ class SystemUsbIo : public UsbIo {
     }
 
     bool prepare(const Gadget& g, const std::string& model, const std::string& serial, std::string* err) override {
+        if (!runDirIsOurs(true, err)) return false;
         if (!mountConfigfs(err)) return false;
         const std::string gd = ctx_.path(kGadgetDir);
         if (!makeDirs(gd)) {
@@ -246,6 +248,7 @@ class SystemUsbIo : public UsbIo {
     pid_t liveConnection(const std::string& udc) override {
         std::string bound;
         if (!ctx_.sysfs().readLine(std::string(kGadgetDir) + "/UDC", &bound) || bound != udc) return 0;
+        if (!runDirIsOurs(false, nullptr)) return 0;
         const pid_t pid = readPidFile(ctx_.path(kPidFile));
         if (pid <= 0 || !alive(pid) || cmdline(pid).find("umtprd") == std::string::npos) return 0;
         return pid;
@@ -290,7 +293,8 @@ class SystemUsbIo : public UsbIo {
 
     void clearLeftover() override {
         unbind();
-        const pid_t pid = readPidFile(ctx_.path(kPidFile));
+        // A pid file in a folder nano made names nothing of the session's.
+        const pid_t pid = runDirIsOurs(false, nullptr) ? readPidFile(ctx_.path(kPidFile)) : 0;
         if (pid > 0 && alive(pid) && cmdline(pid).find("umtprd") != std::string::npos) {
             ctx_.log("stopping the umtprd a session before left (" + std::to_string(pid) + ")");
             if (!fake_) kill(-pid, SIGTERM);
@@ -303,6 +307,19 @@ class SystemUsbIo : public UsbIo {
     }
 
  private:
+    // The run folder (the config umtprd reads, the pid file, FunctionFS's mount point) is in
+    // /run/thimsy, where Nano's user can make a name: only a folder that is root's alone is used,
+    // never one nano made first or a link (io/RunPaths.h). The fake hardware's root is the test's.
+    bool runDirIsOurs(bool make, std::string* err) {
+        if (fake_) return true;
+        const std::string dir = ctx_.path(kRunDir);
+        if (make && !makeDirs(dir.substr(0, dir.rfind('/')))) {
+            if (err) *err = dir + ": " + strerror(errno);
+            return false;
+        }
+        return trustedDir(dir, make, err);
+    }
+
     bool mountConfigfs(std::string* err) {
         const std::string root = ctx_.path(std::string(kConfigfs) + "/usb_gadget");
         struct stat st;

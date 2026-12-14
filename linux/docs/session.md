@@ -188,6 +188,16 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    first Nano.
 3. Gives `/run/thimsy` (root:nano 1775) and the store's run dir (root:nano 2770) their group, as
    `S00base` did at boot, and applies the device-node policy (Device nodes, below).
+   Nano's user can make names in `/run/thimsy` and replace a folder it owns there, so root never
+   hands such a name to `chown` or a plain `open` (`src/io/RunPaths.h`): the folders that are
+   nano's (`/run/thimsy/nano`, `/run/thimsy/shaderc`) are opened without following a link and given
+   through the descriptor, a job file is read only when it is a regular file of that folder (a FIFO
+   or a link is refused without waiting on it), and the folders that hold root's own files
+   (`/run/thimsy/syncthing`, `/run/thimsy/usb`) are used only while they are root's alone.
+   `/run/thimsy/log` stays root's, 0755; the session makes `nano.log`, `overlay.log`, `rescue.log`
+   and `game.log` there and gives them to nano, the four that Nano's programs open themselves.
+   Nano cannot rename in that folder, so its log ring keeps no `nano.log.1`: at 128 KiB the file is
+   cut to nothing.
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
