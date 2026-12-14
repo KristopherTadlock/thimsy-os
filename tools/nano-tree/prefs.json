@@ -41,6 +41,7 @@
     {"match": "ro.*", "class": "R", "note": "Read-only build, board and device identity (inv_props.md class 3); DeviceInfo's job, never a pref."},
     {"match": "init.svc.*", "class": "R", "note": "Android init's service state."},
     {"match": "init.svc.gammaos-nano-scrape", "class": "R", "owner": "thimsy-session", "note": "The scrape service's state (nanoscraper::kServiceProp): Nano reads it to follow a run, notice a scraper that died and wait for the last one to exit. Android init writes it; on Linux thimsy-session, the scraper's init, keeps it: stopped at start and at the scraper's exit, running from its spawn (W37-docs)."},
+    {"match": "init.svc.nano-rescue", "class": "R", "owner": "thimsy-stage", "note": "The CPU Quick Menu's service state: the overlay reads it before it leaves a raise to the CPU menu (overlayRescueRunning, NanoMenuOverlay.cpp). Android init writes it; on Linux thimsy-stage, thimsy-rescue's init, keeps it: stopped at its own start and at the rescue's exit, running from the fork (DECISIONS.md CU-REVIEW-18)."},
     {"match": "init.svc_debug_pid.*", "class": "R", "note": "Android init's pid of a running service: the overlay finds drastic-nano's, nano-rescue the overlay's (nano-144, W34). Nothing writes it on Linux."},
     {"match": "ctl.*", "class": "R", "note": "Android init's control keys (control-keys.json)."},
     {"match": "service.*", "class": "R", "note": "Boot animation control (service.bootanim.*)."},
