@@ -4877,41 +4877,9 @@ void actStoreRules(const std::string& prefix, const std::vector<NanoActRule>& ru
     property_set("persist.gammaos.gamepad.config_version", nv);
 }
 
-// Common keyboard / media / system key targets (evdev). Offered alongside the
-// gamepad buttons; the daemon routes these through the companion keyboard.
-struct GpKey { int code; const char* name; };
-const GpKey kActionKeys[] = {
-    // System / navigation
-    {158,"Back"}, {172,"Home"}, {139,"Menu"}, {217,"Search"}, {171,"Settings"},
-    {116,"Power"}, {142,"Sleep"}, {143,"Wake"}, {212,"Camera"},
-    {582,"Voice Command"}, {583,"Assistant"}, {226,"Media Key"},
-    // Volume / brightness
-    {115,"Volume Up"}, {114,"Volume Down"}, {113,"Mute"},
-    {225,"Brightness Up"}, {224,"Brightness Down"},
-    // Media transport
-    {164,"Play / Pause"}, {207,"Play"}, {119,"Pause"}, {128,"Stop"},
-    {163,"Next Track"}, {165,"Previous Track"}, {168,"Rewind"}, {208,"Fast Forward"},
-    {167,"Record"}, {161,"Eject"},
-    // Radios
-    {238,"Wi-Fi"}, {237,"Bluetooth"}, {247,"Airplane Mode"},
-    // Editing / navigation keys
-    {28,"Enter"}, {1,"Escape"}, {15,"Tab"}, {57,"Space"}, {14,"Backspace"}, {111,"Delete"},
-    {103,"Up"}, {108,"Down"}, {105,"Left"}, {106,"Right"},
-    {104,"Page Up"}, {109,"Page Down"}, {102,"Home Key"}, {107,"End"}, {110,"Insert"},
-    {133,"Copy"}, {135,"Paste"}, {137,"Cut"},
-    // Function keys
-    {59,"F1"}, {60,"F2"}, {61,"F3"}, {62,"F4"}, {63,"F5"}, {64,"F6"},
-    {65,"F7"}, {66,"F8"}, {67,"F9"}, {68,"F10"}, {87,"F11"}, {88,"F12"},
-    // Apps
-    {155,"Email"}, {140,"Calculator"}, {144,"Files"},
-    // Digits
-    {11,"0"}, {2,"1"}, {3,"2"}, {4,"3"}, {5,"4"}, {6,"5"}, {7,"6"}, {8,"7"}, {9,"8"}, {10,"9"},
-    // Letters
-    {30,"A"}, {48,"B"}, {46,"C"}, {32,"D"}, {18,"E"}, {33,"F"}, {34,"G"}, {35,"H"},
-    {23,"I"}, {36,"J"}, {37,"K"}, {38,"L"}, {50,"M"}, {49,"N"}, {24,"O"}, {25,"P"},
-    {16,"Q"}, {19,"R"}, {31,"S"}, {20,"T"}, {22,"U"}, {47,"V"}, {17,"W"}, {45,"X"},
-    {21,"Y"}, {44,"Z"},
-};
+// Common keyboard / media / system key targets (evdev), offered alongside the gamepad buttons: the
+// list is NanoPadActions.h's, which thimsy-padd reads too (Thimsy Keys carries every one, CU-W40-D5-7).
+using android::padactions::kActionKeys;
 } // namespace
 
 std::string NanoMenu::actScopePrefix() {

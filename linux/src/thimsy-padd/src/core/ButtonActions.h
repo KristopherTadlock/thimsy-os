@@ -22,9 +22,12 @@
 //   menu's. A press under way when the menu opens is forgotten (clear), with nothing fired.
 // - The function button (device.json pad.hotkey.button, and BTN_MODE on every pad) is never taken:
 //   it is the hotkey layer's, and a rule on it would take the menu away.
-// - What a fired action does (plan): a key below BTN_MISC is tapped on Thimsy Keys, a gamepad button
+// - What a fired action does (plan): a keyboard key is tapped on Thimsy Keys, a gamepad button
 //   on the pad it came from; DPAD/Analog Swap turns both transform keys over together, as Nano's tile
-//   writes them; Set Property writes the key when it is one of Android's own gammaos keys
+//   writes them (a keyboard key is any of the editor's Keys & Media list, kActionKeys, which
+//   Thimsy Keys carries: the program in front gets it, and the session acts on the system keys among
+//   them, Power, Sleep, Volume and Brightness, as it does on the device's own keys, CU-W40-D5-7);
+//   Set Property writes the key when it is one of Android's own gammaos keys
 //   (persist.gammaos. or sys.gammaos.), and refuses Thimsy's runtime keys and anything else; Launch
 //   App, Launch Activity and Run Shell Command are not carried out on Linux yet (Nano hides them:
 //   Cap::PadActionLaunch, Cap::PadActionActivity) and are only noted.
@@ -106,6 +109,12 @@ class ButtonActions {
     static std::vector<ActionStep> plan(int controller, const std::string& spec, const Getter& get);
     // Whether Set Property may write key on Linux.
     static bool propAllowed(const std::string& key);
+    // The keys Nano's editor offers for a Key action (NanoPadActions.h's kActionKeys: keyboard keys, most
+    // below BTN_MISC, Voice Command and Assistant above the buttons), which Thimsy Keys carries
+    // (CU-W40-D5-7).
+    static const std::set<uint16_t>& actionKeys();
+    // What a Key action may tap on Thimsy Keys: the router's keys and the action keys.
+    static const std::set<uint16_t>& tapKeys();
 
  private:
     std::map<int, android::padactions::Rule> rules_;

@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "NanoPadTransform.h"
+#include "core/HotkeyRouter.h"
 #include "thimsy/padd_protocol.h"
 
 namespace padd {
@@ -109,6 +110,26 @@ int64_t ButtonActions::nextDeadlineNs() const {
     return next < 0 ? -1 : next * 1000000;
 }
 
+const std::set<uint16_t>& ButtonActions::actionKeys() {
+    static const std::set<uint16_t> keys = [] {
+        std::set<uint16_t> s;
+        for (const pa::ActionKey& k : pa::kActionKeys) {
+            if (k.code > 0 && k.code <= KEY_MAX) s.insert(static_cast<uint16_t>(k.code));
+        }
+        return s;
+    }();
+    return keys;
+}
+
+const std::set<uint16_t>& ButtonActions::tapKeys() {
+    static const std::set<uint16_t> keys = [] {
+        std::set<uint16_t> s = routerKeys();
+        s.insert(actionKeys().begin(), actionKeys().end());
+        return s;
+    }();
+    return keys;
+}
+
 bool ButtonActions::propAllowed(const std::string& key) {
     // Android's gammaos keys: the persist or sys namespace, then "gammaos" (CU-W40-D5-4). Checked by
     // name part, so no key prefix is spelled here (the settings inventory lists keys, not checks).
@@ -140,7 +161,10 @@ std::vector<ActionStep> ButtonActions::plan(int controller, const std::string& s
                 s.value = "key action without a key: " + spec;
                 break;
             }
-            s.kind = a.key < BTN_MISC ? ActionStep::Kind::KeyTap : ActionStep::Kind::PadTap;
+            // A keyboard key: below BTN_MISC, or one of the editor's keys above the buttons (Voice
+            // Command, Assistant).
+            s.kind = a.key < BTN_MISC || actionKeys().count(static_cast<uint16_t>(a.key)) ? ActionStep::Kind::KeyTap
+                                                                                         : ActionStep::Kind::PadTap;
             s.code = static_cast<uint16_t>(a.key);
             break;
         case pa::Type::DpadSwap: {

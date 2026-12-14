@@ -576,8 +576,9 @@ void HotkeyRouter::endSequence(int64_t now, std::vector<HotkeyOut>* out) {
     }
 }
 
-bool HotkeyRouter::tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* out) {
-    if (!routerKeys().count(code)) return false;
+bool HotkeyRouter::tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* out,
+                          const std::set<uint16_t>& allowed) {
+    if (!allowed.count(code)) return false;
     tap(code, {}, nowNs, out);
     return true;
 }

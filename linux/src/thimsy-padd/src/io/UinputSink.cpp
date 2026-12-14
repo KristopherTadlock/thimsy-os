@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "core/ButtonActions.h"
 #include "core/HotkeyRouter.h"
 #include "core/Mirror.h"
 #include "core/PadClass.h"
@@ -82,8 +83,8 @@ DeviceSetup keysSetup(const Layout& l) {
 
 DeviceSetup thimsyKeysSetup(const Layout& l) {
     DeviceSetup s = keysSetup(l);
-    const std::set<uint16_t>& router = routerKeys();
-    s.keys.insert(router.begin(), router.end());
+    const std::set<uint16_t>& tap = ButtonActions::tapKeys();  // the router's keys and the actions'
+    s.keys.insert(tap.begin(), tap.end());
     return s;
 }
 

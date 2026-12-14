@@ -18,6 +18,10 @@
 //          (padd's sys.thimsy.padd.fn, KeyContext::fnHeld) it is a brightness step instead (C-9b,
 //          OA-69 Q14), or nothing when Nano's own menu is in front and steps the brightness itself
 //          (KeyContext::nanoHandlesFn): never a volume step.
+//   sleep  a press of KEY_SLEEP is SleepKey: a sleep, never a wake (Android's KEYCODE_SLEEP).
+//   bright a press or autorepeat of KEY_BRIGHTNESSUP/DOWN is a brightness step, Nano's menu in front
+//          or not (Nano reads no brightness keys). These two come from a button action's key on
+//          padd's Thimsy Keys (CU-W40-D5-7) or a keyboard that has them.
 //   lid    SW_LID closing is a sleep. Opening is LidOpen: after a suspend the kernel has already
 //          woken the device, so the session acts on it only while it dozes (the scraper keeps the
 //          device up, so nothing else would light the screen).
@@ -48,8 +52,9 @@ enum class KeyAction {
     PowerLongPress,  // Nano is running: a long press for its power menu
     VolumeUp,
     VolumeDown,
-    BrightnessUp,    // function + Volume Up (C-9b)
-    BrightnessDown,  // function + Volume Down
+    BrightnessUp,    // function + Volume Up (C-9b), or KEY_BRIGHTNESSUP
+    BrightnessDown,  // function + Volume Down, or KEY_BRIGHTNESSDOWN
+    SleepKey,        // KEY_SLEEP: a sleep, never a wake
     LidOpen,  // SW_LID went from closed to open
 };
 

@@ -42,10 +42,12 @@ struct DeviceSetup {
 // "thimsy-padd/p1" and the keyboard's "thimsy-padd/keys" (core/PadClass.h's prefix).
 DeviceSetup padSetup(const Layout& l, int ffEffectsMax);
 DeviceSetup keysSetup(const Layout& l);
-// Thimsy Keys as the daemon makes it: keysSetup's keys and every key the hotkey router can send
+// Thimsy Keys as the daemon makes it: keysSetup's keys, every key the hotkey router can send
 // (core/HotkeyRouter.h's routerKeys: F1-F12, Page Up and Down, Space, the letters, Ctrl and Alt and
-// the rest of its names), so it always stands, and a profile's key or an overlay's key request always
-// reaches the game.
+// the rest of its names) and every key a button action can tap (ButtonActions::actionKeys: Nano's
+// Keys & Media list, Power, Volume, Back, Home and the media keys among them, CU-W40-D5-7), so it
+// always stands, and a profile's key, an overlay's key request or an action's key always reaches the
+// game. With Power and Volume on it, the session reads it as it reads the device's own keys.
 DeviceSetup thimsyKeysSetup(const Layout& l);
 // An external pad's mirror: its name, bus, vendor, product and version, keys, axes (ranges kept,
 // each at its rest value, core/Mirror.h), input properties and FF bits with its ff_effects_max,
