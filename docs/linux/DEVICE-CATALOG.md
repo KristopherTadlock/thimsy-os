@@ -1059,10 +1059,13 @@ Where the check runs:
   RG353VS, and the ARC-D under routes (a) and (b)): `rgxx3-rk3566` sets
   `fdtfile` from its own detection. `boot.cmd` compares `${fdtfile}` with the
   device's `uboot_fdtfile`, which the FIT carries (a `/thimsy` node with
-  `device`, `model` and `fdtfile`, written by `fit.py`); on a mismatch, or an
-  empty `fdtfile`, it prints "This card is for <model>" on U-Boot's console
-  and runs `poweroff` (`CMD_POWEROFF`, with the RK817's power-off; a guess to
-  check in Phase 0), never `bootm`.
+  `device`, `model`, `fdtfile` and `enforced`, written by `fit.py --board-id`
+  from the device's `board-id`); on a mismatch, or an empty `fdtfile`, it
+  prints "This card is for <model>" on U-Boot's console, and where the family
+  enforces the check it runs `poweroff` (`CMD_POWEROFF`, with the RK817's
+  power-off; a guess to check in Phase 0), never `bootm`. Not enforced, it
+  boots after the message, as `S04board` only warns. A FIT without the node
+  (an identity not known yet) is not checked (W40-D16c, CU-W40-D16-3).
 - **In Linux, always**, because under the ARC-D's route (d) or any vendor
   loader there is no mainline U-Boot to run `boot.cmd`. A new synchronous
   step `S04board`, after `S03modules` (the SARADC driver can be a module),
@@ -1222,11 +1225,15 @@ The import's conformance tests (`test_conformance_check.py`) gain
 `test_emmc_present_on_a_no_emmc_device_is_wrong_board`,
 `test_iio_device_found_by_name`, `test_reads_no_device_tree_model`.
 
-`tests/test_post_image.py` (boot.cmd, with its fake U-Boot):
-`test_board_mismatch_prints_model_and_powers_off` (a different `fdtfile`
-prints "This card is for Anbernic RG ARC-D" and reaches `poweroff`, never
-`bootm`), `test_empty_fdtfile_powers_off`, `test_board_check_before_bootm`,
-`test_fit_carries_thimsy_node` (`fit.py`).
+`tests/test_post_image.py` (`BootCmdTest`, reading boot.cmd as text; there is
+no fake U-Boot to run it): `test_board_check_before_bootm` (the check sits
+between `fdt addr` and `bootm`, compares `${fdtfile}` with the node's
+`fdtfile`, prints the model, and reaches `poweroff` only when `enforced` is
+"1"), `test_board_node_names_match_fit_py`,
+`test_boot_img_script_passes_the_board_id`. `tests/test_fit.py`
+(`BoardNodeTest`): the catalog's `board-id` gives the node, the `.its` carries
+it, `verify_fit` and `check_boot_img` read it back, an unknown identity writes
+none, and a wrong device, a bad `fdtfile`, `enforced` or model are refused.
 
 C++ (thimsy-session, `tests/volume_policy_test.cpp`, written, run with the
 session's tests): `TEST(Classify, TheBootDisksInfoIsNeverADriveWhateverItsType)`
@@ -1355,7 +1362,8 @@ spec, `card_image.py` its Python writer, and `linux/tests/fixtures/fwpack/`
 the golden fixture (the installer's copy and test are still to come). The
 other families have no layout yet. Not yet: `fwpack` and complete images
 (6.4), the root without loadable firmware (6.4), `thimsy-firmware-builtin`
-(6.3), U-Boot's board check (7), and the C++ parts (6.2, 7, 8). No device is
+(6.3), and the C++ parts (6.2, 8); U-Boot's board check (7) is written but
+not run on a unit. No device is
 installable: the ARC-D and the ARC-S are still blocked by their level (no
 build reported), the family's board check (not enforced) and their
 unexpanded firmware patterns (the import has not run with a linux-firmware

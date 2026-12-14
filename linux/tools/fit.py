@@ -276,7 +276,16 @@ def verify_fit(blob: bytes, *, expect_kernel: Optional[bytes] = None,
                                        "compression": kernel.str("compression")},
         "fdt": {"name": fname, "size": len(fdata), "description": fdt.str("description")},
         "bootargs": bootargs,
+        "board": board_node(root),
     }
+
+
+def board_node(root: "Node") -> Optional[Dict[str, str]]:
+    """boot.cmd's board check's facts, from the FIT's /thimsy node (None without one)."""
+    node = root.children.get("thimsy")
+    if node is None:
+        return None
+    return {k: node.str(k) or "" for k in ("device", "model", "fdtfile", "enforced")}
 
 
 # --------------------------------------------------------------------------
@@ -343,6 +352,42 @@ def resolve(family: str, device: Optional[str], dtb: Optional[str],
     return cfg
 
 
+# The board identity tools/catalog.py writes (board/<family>/devices/<id>.board-id; DEVICE-CATALOG.md
+# 7): what boot.cmd's board check reads from the FIT's /thimsy node (CU-W40-D16-3).
+BOARD_FDTFILE = re.compile(r"^[a-z0-9_-]+/[A-Za-z0-9_.,-]+\.dtb$")
+
+
+def read_board_id(path: str, device: str) -> Optional[Dict[str, str]]:
+    """The /thimsy node's properties from a board-id file: device, model, fdtfile (the name the
+    device's mainline U-Boot sets ${fdtfile} to) and enforced ("1" or "0"). None when the device's
+    identity is not known yet (BOARD_ID_KNOWN=0, or no BOARD_ID_UBOOT_FDTFILE): the card's U-Boot
+    then checks nothing, as S04board does."""
+    keys: Dict[str, str] = {}
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            k, sep, v = line.partition("=")
+            if not sep:
+                raise FitError("%s: not a KEY=value line: %r" % (path, line))
+            keys[k] = v
+    if keys.get("BOARD_ID_DEVICE") != device:
+        raise FitError("%s is for %r, not %r" % (path, keys.get("BOARD_ID_DEVICE"), device))
+    fdtfile = keys.get("BOARD_ID_UBOOT_FDTFILE", "")
+    if keys.get("BOARD_ID_KNOWN") != "1" or not fdtfile:
+        return None
+    if not BOARD_FDTFILE.match(fdtfile):
+        raise FitError("%s: BOARD_ID_UBOOT_FDTFILE must be <vendor>/<name>.dtb, got %r" % (path, fdtfile))
+    enforced = keys.get("BOARD_ID_ENFORCED", "0")
+    if enforced not in ("0", "1"):
+        raise FitError("%s: BOARD_ID_ENFORCED must be 0 or 1, got %r" % (path, enforced))
+    model = keys.get("BOARD_ID_MODEL") or device
+    if any(c in model for c in '"\\$;') or not model.isprintable():
+        raise FitError("%s: BOARD_ID_MODEL %r has a character boot.cmd cannot print" % (path, model))
+    return {"device": device, "model": model, "fdtfile": fdtfile, "enforced": enforced}
+
+
 def _dts_str(s: str) -> str:
     return '"%s"' % s.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -388,9 +433,14 @@ def write_its(cfg: Dict[str, Any]) -> str:
         "\t\t\tbootargs = %s;" % _dts_str(cfg["bootargs"]),
         "\t\t};",
         "\t};",
-        "};",
-        "",
     ]
+    board = cfg.get("board")
+    if board:
+        # boot.cmd's board check (CU-W40-D16-3): every value a string, read with "fdt get value".
+        lines += ["", "\tthimsy {"]
+        lines += ["\t\t%s = %s;" % (k, _dts_str(board[k])) for k in ("device", "model", "fdtfile", "enforced")]
+        lines += ["\t};"]
+    lines += ["};", ""]
     return "\n".join(lines)
 
 
@@ -469,8 +519,15 @@ def wrap(fit: bytes, magic: bytes) -> bytes:
     return make_header(len(fit), magic) + fit + b"\0" * pad
 
 
+def with_board(cfg: Dict[str, Any], board_id: Optional[str]) -> Dict[str, Any]:
+    if board_id:
+        cfg["board"] = read_board_id(board_id, cfg["device"])
+    return cfg
+
+
 def cmd_its(args: argparse.Namespace) -> int:
-    cfg = resolve(args.family, args.device, args.dtb, args.device_json, args.bootargs_append)
+    cfg = with_board(resolve(args.family, args.device, args.dtb, args.device_json, args.bootargs_append),
+                     args.board_id)
     text = write_its(cfg)
     if args.output and args.output != "-":
         with open(args.output, "w", encoding="utf-8", newline="\n") as f:
@@ -481,7 +538,8 @@ def cmd_its(args: argparse.Namespace) -> int:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
-    cfg = resolve(args.family, args.device, args.dtb, args.device_json, args.bootargs_append)
+    cfg = with_board(resolve(args.family, args.device, args.dtb, args.device_json, args.bootargs_append),
+                     args.board_id)
     out = args.out_dir
     os.makedirs(out, exist_ok=True)
     kz = os.path.join(out, KERNEL_NAME)
@@ -512,6 +570,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     problems = res["problems"] + check_map(cfg, fit_len=len(fit), kernel_size=ksize)
     if res.get("bootargs") != cfg["bootargs"]:
         problems.append("bootargs read back differ from those written")
+    if res.get("board") != cfg.get("board"):
+        problems.append("the /thimsy node read back differs from the board identity written")
     if problems:
         for p in problems:
             print("FAIL: %s" % p)
@@ -554,7 +614,7 @@ def check_boot_img(blob: bytes, family: str) -> Dict[str, Any]:
         if len(fit) < sectors * SECTOR:
             problems.append("header says %d sectors; the file has fewer" % sectors)
     v = verify_fit(fit)
-    res.update({k: v[k] for k in ("default", "kernel", "fdt", "bootargs", "fdt_size")})
+    res.update({k: v[k] for k in ("default", "kernel", "fdt", "bootargs", "fdt_size", "board")})
     problems += v["problems"]
     if res["header"] is not None and \
             (v["fdt_size"] + SECTOR - 1) // SECTOR > res["header"]["sectors"]:
@@ -589,6 +649,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--device", help="the device id (overrides the JSON)")
         p.add_argument("--dtb", help="the DTB's file name (overrides the JSON)")
         p.add_argument("--bootargs-append", default="", help="appended to the bootargs")
+        p.add_argument("--board-id", help="the device's board-id (tools/catalog.py): the FIT's /thimsy "
+                                          "node, which boot.cmd's board check reads")
 
     p = sub.add_parser("its", help="write the .its")
     device_args(p)

@@ -394,6 +394,8 @@ class CommittedCatalogTest(unittest.TestCase):
         self.assertIn("BOARD_ID_EMMC=1\n", text)
         self.assertIn("BOARD_ID_ADC_IIO=fe720000.saradc\n", text)
         self.assertIn("BOARD_ID_ENFORCED=0\n", text)   # RK3566's board check is not enforced yet
+        # U-Boot's half (fit.py --board-id, boot.cmd): the name mainline U-Boot sets ${fdtfile} to.
+        self.assertIn("BOARD_ID_UBOOT_FDTFILE=rockchip/rk3566-anbernic-rg-arc-d.dtb\n", text)
         self.assertIn("BOARD_ID_EMMC=0\n", (LINUX / "board/rk3566/devices/anbernic-rg-arc-s.board-id")
                       .read_text(encoding="utf-8"))
 

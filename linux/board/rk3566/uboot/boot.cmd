@@ -19,7 +19,8 @@
 # environment file as FlipBase's board/my355/uboot.env does.
 # TODO(Phase 2a): embed it there.
 #
-# Needs CMD_MMC, CMD_PART, PARTITION_UUIDS, CMD_SETEXPR, CMD_FDT, FIT.
+# Needs CMD_MMC, CMD_PART, PARTITION_UUIDS, CMD_SETEXPR, CMD_FDT, FIT,
+# CMD_POWEROFF.
 # Charging while off (below) also needs gpl/board/rk3566/uboot/patches/0900-*
 # and ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON unset: mainline's rgxx3 defconfig
 # sets it, and the PMIC then switches the device off at once on a charger's
@@ -53,6 +54,19 @@
 #   - (guess) nothing else reads or writes sector 0x3fff, and "mmc write"
 #     works on the SD slot (CONFIG_MMC_WRITE, CMD_MEMORY's mw);
 #   - (guess) U-Boot's GPT reader sees entries 8 and 9 (it reads all 128).
+#
+# The board check (DEVICE-CATALOG.md 7; DECISIONS.md CU-W40-D16-3): a FIT
+# made for a device whose identity is known carries a /thimsy node (fit.py
+# --board-id: device, model, fdtfile, enforced). Mainline U-Boot's rgxx3
+# board sets ${fdtfile} from its own detection (the SARADC value and the
+# eMMC). When it differs from the node's fdtfile, or is empty, the script
+# prints "This card is for <model>"; where the family enforces the check
+# (enforced "1", catalog/families.json) it runs poweroff and never bootm.
+# Not enforced, it only prints and boots, as S04board only warns. A FIT
+# without the node (an identity not known yet) is not checked.
+# Guesses, to check on the ARC-D and ARC-S (TEST-PLAN.md, W40-D16c):
+#   - (guess) U-Boot's ${fdtfile} on each is the catalog's uboot_fdtfile;
+#   - (guess) CMD_POWEROFF is built and switches the RK817 off.
 #
 # Charging while off (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN;
 # linux/docs/init.md, "The charge screen"): patch 0900 sets boot_mode_raw (the
@@ -113,6 +127,7 @@ setexpr.l thimsy_n *${thimsy_a}
 setexpr thimsy_fs ${thimsy_bs} + 1
 if mmc read ${thimsy_fit} ${thimsy_fs} ${thimsy_n}; then echo "thimsy: FIT read"; else echo "thimsy: reading the FIT failed"; exit; fi
 fdt addr ${thimsy_fit}
+if fdt get value thimsy_bf /thimsy fdtfile; then fdt get value thimsy_bm /thimsy model; fdt get value thimsy_be /thimsy enforced; if test "${fdtfile}" != "${thimsy_bf}"; then echo "thimsy: This card is for ${thimsy_bm} (${fdtfile})"; if test "${thimsy_be}" = "1"; then poweroff; exit; fi; fi; fi
 fdt get value thimsy_conf /configurations default
 fdt get value thimsy_args /configurations/${thimsy_conf} bootargs
 if part uuid mmc ${thimsy_dev}:3 thimsy_root; then echo "thimsy: root ${thimsy_root}"; else echo "thimsy: no entry 3"; exit; fi

@@ -79,7 +79,7 @@ KERNEL = ZSTD + bytes((0xA0,)) + struct.pack("<I", 40 * 1024 * 1024) + b"kernel"
 
 
 def fake_fit(*, compression="zstd", hash_node=False, bootargs="init=/init ro",
-             kernel=KERNEL, dtb=DTB, external=False):
+             kernel=KERNEL, dtb=DTB, external=False, board=None):
     kprops = [("description", s("Linux kernel")), ("type", s("kernel")),
               ("arch", s("arm64")), ("os", s("linux")), ("compression", s(compression)),
               ("load", u32(0x02000000)), ("entry", u32(0x02000000))]
@@ -100,7 +100,7 @@ def fake_fit(*, compression="zstd", hash_node=False, bootargs="init=/init ro",
     tree = ("", [("description", s("test")), ("#address-cells", u32(1))], [
         ("images", [], [("kernel", kprops, kchildren), ("fdt", fprops, [])]),
         ("configurations", [("default", s("conf"))], [("conf", conf, [])]),
-    ])
+    ] + ([("thimsy", [(k, s(v)) for k, v in board.items()], [])] if board else []))
     blob = fdt(tree)
     if external:
         blob += b"\0" * ((-len(blob)) % 4) + kernel + b"\0" * ((-len(kernel)) % 4) + dtb
@@ -334,6 +334,85 @@ class MapTest(unittest.TestCase):
         image[56:60] = b"ARMd"
         self.assertEqual(fit.arm64_image_size(bytes(image)), 30 * 1024 * 1024)
         self.assertIsNone(fit.arm64_image_size(bytes(64)))
+
+
+BOARD_ID = os.path.join(os.path.dirname(HERE), "board", "rk3566", "devices", "anbernic-rg-arc-d.board-id")
+BOARD = {"device": "anbernic-rg-arc-d", "model": "Anbernic RG ARC-D",
+         "fdtfile": "rockchip/rk3566-anbernic-rg-arc-d.dtb", "enforced": "0"}
+
+
+class BoardNodeTest(unittest.TestCase):
+    """The FIT's /thimsy node, which boot.cmd's board check reads (CU-W40-D16-3)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="fitboard")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def board_id(self, **over):
+        keys = {"BOARD_ID_DEVICE": "anbernic-rg-arc-d", "BOARD_ID_MODEL": "Anbernic RG ARC-D",
+                "BOARD_ID_ENFORCED": "0", "BOARD_ID_KNOWN": "1",
+                "BOARD_ID_UBOOT_FDTFILE": "rockchip/rk3566-anbernic-rg-arc-d.dtb"}
+        keys.update(over)
+        path = os.path.join(self.tmp, "x.board-id")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("# a comment\n" + "".join("%s=%s\n" % kv for kv in keys.items() if kv[1] is not None))
+        return path
+
+    def test_catalogs_board_id_gives_the_node(self):
+        self.assertEqual(fit.read_board_id(BOARD_ID, "anbernic-rg-arc-d"), BOARD)
+
+    def test_its_carries_the_node(self):
+        cfg = fit.with_board(fit.resolve("rk3566", "anbernic-rg-arc-d", "rk3566-anbernic-rg-arc-d.dtb",
+                                         None), BOARD_ID)
+        its = fit.write_its(cfg)
+        self.assertIn("\tthimsy {\n", its)
+        for k, v in BOARD.items():
+            self.assertIn('\t\t%s = "%s";' % (k, v), its)
+        # Without --board-id the .its is the golden one: no node.
+        plain = fit.write_its(fit.resolve("rk3566", "anbernic-rg-arc-d", "rk3566-anbernic-rg-arc-d.dtb", None))
+        self.assertNotIn("thimsy {", plain)
+        rc, out, err = run(["its", "--family", "rk3566", "--device", "anbernic-rg-arc-d",
+                            "--dtb", "rk3566-anbernic-rg-arc-d.dtb", "--board-id", BOARD_ID])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.rstrip("\n"), its.rstrip("\n"))
+
+    def test_read_back(self):
+        self.assertIsNone(fit.verify_fit(fake_fit())["board"])
+        res = fit.verify_fit(fake_fit(board=BOARD))
+        self.assertEqual(res["problems"], [])
+        self.assertEqual(res["board"], BOARD)
+        img = fit.check_boot_img(fit.wrap(fake_fit(board=BOARD), fit.FAMILIES["rk3566"]["magic"]), "rk3566")
+        self.assertEqual(img["board"], BOARD)
+
+    def test_enforced_and_model_default(self):
+        got = fit.read_board_id(self.board_id(BOARD_ID_ENFORCED="1", BOARD_ID_MODEL=None),
+                                "anbernic-rg-arc-d")
+        self.assertEqual(got["enforced"], "1")
+        self.assertEqual(got["model"], "anbernic-rg-arc-d")
+
+    def test_unknown_identity_checks_nothing(self):
+        self.assertIsNone(fit.read_board_id(self.board_id(BOARD_ID_KNOWN="0"), "anbernic-rg-arc-d"))
+        self.assertIsNone(fit.read_board_id(self.board_id(BOARD_ID_UBOOT_FDTFILE=None),
+                                            "anbernic-rg-arc-d"))
+
+    def test_refusals(self):
+        for over, dev in (({}, "anbernic-rg-arc-s"),
+                          ({"BOARD_ID_UBOOT_FDTFILE": "rk3566-anbernic-rg-arc-d.dtb"}, "anbernic-rg-arc-d"),
+                          ({"BOARD_ID_UBOOT_FDTFILE": "rockchip/a;poweroff.dtb"}, "anbernic-rg-arc-d"),
+                          ({"BOARD_ID_ENFORCED": "yes"}, "anbernic-rg-arc-d"),
+                          ({"BOARD_ID_MODEL": 'RG "ARC"'}, "anbernic-rg-arc-d"),
+                          ({"BOARD_ID_MODEL": "RG ${x}"}, "anbernic-rg-arc-d"),
+                          ({"BOARD_ID_MODEL": "RG; reset"}, "anbernic-rg-arc-d")):
+            with self.subTest(over=over, dev=dev):
+                with self.assertRaises(fit.FitError):
+                    fit.read_board_id(self.board_id(**over), dev)
+        path = os.path.join(self.tmp, "bad.board-id")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("BOARD_ID_DEVICE\n")
+        with self.assertRaises(fit.FitError):
+            fit.read_board_id(path, "anbernic-rg-arc-d")
 
 
 class BuildTest(unittest.TestCase):
