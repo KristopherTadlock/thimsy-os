@@ -6,6 +6,7 @@
 #   - every file in gammaos-nano's srcs is in exactly one of [core], [drm] and [firmware];
 #   - [dropped-linux] is a subset of [firmware];
 #   - [scrape] equals gammaos-nano-scrape's srcs;
+#   - [rescue] is nano-rescue's srcs less its Android main and what [core] or [firmware] holds;
 #   - [test-unit]'s production files equal gammaos_nano_unit_tests' srcs, and its tests equal
 #     test/unit/*_test.cpp without DsScreenLayout_test.cpp (drastic-nano's, a sibling's test);
 #   - every listed file exists.
@@ -355,6 +356,13 @@ NanoScraper.cpp
 NanoJson.cpp
 NanoI18n.cpp
 NanoScummvmList.cpp
+
+# nano-rescue's shared files that [core] does not hold, for thimsy-rescue (RESCUE, CU-W40-D13-1):
+# the CPU Quick Menu's core and its CPU raster (its binder suspend client is [firmware]'s). Its Linux files (platform/linux/rescue/) are in
+# [linux] through sources.d/rescue.txt; NanoDeviceKeys.cpp and NanoJson.cpp come from [core].
+[rescue]
+NanoRescueCore.cpp
+NanoCpuRaster.cpp
 
 # The host unit tests: gammaos_nano_unit_tests' production files, then its test/unit/*_test.cpp
 # without DsScreenLayout_test.cpp. Each test builds into its own program with its production-file

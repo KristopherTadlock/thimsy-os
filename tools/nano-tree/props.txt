@@ -428,6 +428,7 @@ persist.gammaos.nano.system_name
 persist.gammaos.nano.touch_input
 persist.gammaos.nano.touch_orientation
 persist.gammaos.nano.triple_buffer
+persist.gammaos.nano.two_finger_quickmenu
 persist.gammaos.nano.tz_olson
 persist.gammaos.nano.urot_reset
 persist.gammaos.nano.usb_mode

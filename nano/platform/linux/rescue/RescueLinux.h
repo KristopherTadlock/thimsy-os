@@ -1,0 +1,143 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// thimsy-rescue's Linux side of nano-rescue (RESCUE, W40-D13; docs/linux/overlay.md 8.1): the
+// Env, Actions and Clock that nano/NanoRescueCore.h declares, so the shared core, menu, raster and
+// heartbeat reader run unchanged (OA-73). The Surface is RescueSocket.h's, over the plane hook.
+//
+//   Env      the summon keys padd mirrors (show_overlay, qs_summon); the game the stage runs as a
+//            native game (sys.thimsy.game.pid alive: nanofocus's NativeGame, closed and paused by
+//            pid through the stage); /run/thimsy/launch.json's ROM and definition for the Close
+//            dialog's name; the screen from sys.thimsy.power.state; the CPU Quick Menu setting
+//            (persist.gammaos.nano.rescue.always); the overlay alive from the heartbeat's pid.
+//   Actions  suspend and resume: the stage's `pause` and `resume`; terminate: `close now` (OA-80);
+//            killDirect: the session's `quit-game` request; thawDirect: `resume` again; power: the
+//            session's `poweroff` and `reboot`; restartOverlay: `overlay-reset`; setDropInput: the
+//            intercept lease on thimsy-rescue's own tap connection (a callback, the main's input);
+//            setRescueActive: sys.gammaos.nano.rescue_active (the overlay leaves the raise to the
+//            CPU menu, the stage holds the overlay's respawn); clearSummon: nothing (padd's
+//            summons are records, not held keys); raiseHome: nothing (no overlay home on Linux).
+//
+// Everything outside the process is behind Options' functions, so the host tests run the whole
+// core through these classes with a fake stage, session and property store.
+#pragma once
+
+#include <stdint.h>
+
+#include <functional>
+#include <map>
+#include <string>
+
+#include "NanoRescueCore.h"
+#include "NanoRescueShm.h"
+#include "thimsy/padd_protocol.h"
+
+namespace nanolinux {
+namespace rescue {
+
+namespace nrc = android::nanorescuecore;
+
+constexpr const char* kLaunchJson = "/run/thimsy/launch.json";
+// The session's and padd's keys, named once in libthimsy's thimsy/padd_protocol.h.
+using thimsy::padd::kGamePidKey;
+using thimsy::padd::kPowerStateKey;
+using thimsy::padd::kShowOverlayKey;
+constexpr const char* kQsSummonKey = thimsy::padd::kSummonKey;
+// nano-144's own keys (nano/rescue/nano_rescue.cpp reads the same).
+constexpr const char* kForcedKey = "persist.gammaos.nano.rescue.always";
+constexpr const char* kRescueActiveKey = "sys.gammaos.nano.rescue_active";
+
+// What thimsy-rescue reads of launch.json for the Close dialog: the ROM and the definition.
+struct LaunchFacts {
+    std::string rom;
+    std::string definition;
+};
+// launch.json's text to its facts ("" fields when absent or not JSON).
+LaunchFacts parseLaunch(const std::string& json);
+
+// The screen is on unless sys.thimsy.power.state is "sleeping" (the session's sleep or doze,
+// SleepPlan.h); an empty or other value ("awake") reads as on.
+bool screenOnFrom(const std::string& powerState);
+
+// A pid property's value to a pid: a positive decimal number, else 0.
+int pidFrom(const std::string& value);
+
+struct Options {
+    // A property's value ("" when unset): default property_get.
+    std::function<std::string(const std::string&)> prop;
+    // Sets a property: default property_set.
+    std::function<void(const std::string&, const std::string&)> setProp;
+    // A file's text, false when it cannot be read: default a whole read.
+    std::function<bool(const std::string&, std::string*)> readFile;
+    // Whether a process runs: default kill(pid, 0) == 0 (EPERM counts as running).
+    std::function<bool(int)> alive;
+    // One stage verb (stage.sock): default gamepause::sendStageVerb on the stage's socket.
+    std::function<bool(const std::string&)> stageVerb;
+    // One session request: default controlkeys::sessionRequest. true when written.
+    std::function<bool(const std::string&)> sessionRequest;
+    // padd's intercept lease on thimsy-rescue's tap connection (the main's input): on, off.
+    std::function<void(bool)> dropInput;
+    // The heartbeat's file: default nanorescue::kHeartbeatPath (/dev/nano, a link to /run/thimsy/nano).
+    std::string heartbeatPath;
+    std::string launchJson = kLaunchJson;
+    // Log lines: default ALOGI.
+    std::function<void(const std::string&)> log;
+};
+
+// Fills every Options function left empty with its default.
+Options withDefaults(Options o);
+
+class LinuxEnv : public nrc::Env {
+public:
+    explicit LinuxEnv(const Options& options) : mOpt(options) {}
+    nrc::Inputs read() override;
+    android::nanorescue::Snapshot heartbeat() override;
+    bool targetAlive(const android::nanofocus::Focus& f, int nativePid) override;
+    bool overlayRunning(const android::nanorescue::Snapshot& hb) override;
+
+private:
+    const Options& mOpt;
+    android::nanorescue::OverlayHeartbeat* mHb = nullptr;
+};
+
+class LinuxActions : public nrc::Actions {
+public:
+    explicit LinuxActions(const Options& options) : mOpt(options) {}
+    nrc::CallResult suspend(const android::nanofocus::Focus& f, int nativePid) override;
+    nrc::CallResult resume(const android::nanofocus::Focus& f, int nativePid) override;
+    nrc::CallResult terminate(const android::nanofocus::Focus& f, int nativePid) override;
+    bool killDirect(const android::nanofocus::Focus& f, int nativePid) override;
+    void thawDirect(const android::nanofocus::Focus& f, int nativePid) override;
+    void power(bool reboot) override;
+    void restartOverlay() override;
+    void setDropInput(bool on) override;
+    void setRescueActive(bool on) override;
+    void clearSummon(bool) override {}
+    void raiseHome() override {}
+    void log(const std::string& line) override;
+
+private:
+    nrc::CallResult verb(const char* v);
+    const Options& mOpt;
+};
+
+class MonoClock : public nrc::Clock {
+public:
+    int64_t nowMs() override;
+};
+
+}  // namespace rescue
+}  // namespace nanolinux
