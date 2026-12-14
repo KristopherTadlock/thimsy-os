@@ -954,7 +954,16 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         if (!emudefs::expand(e.second, vars, &v, &why)) return fail(error, def->id + ": " + e.first + ": " + why);
         plan->env.emplace_back(e.first, v);
     }
-    if (entry->rotation.mode == "config") {
+    // RetroArch turns its own picture: retroarchAppend writes video_rotation at every launch
+    // (CU-W40-D2-4). So a retroarch-kind launch never asks anything else for a turn, whatever its
+    // definition says: a rotation mode "hook" there would have the plane hook's copy turn the
+    // picture a second time (CU-W40-D4-4 is for a port whose own SDL cannot be replaced).
+    const bool isRetroarch = def->kind == emudefs::Kind::RetroArch;
+    if (isRetroarch && entry->rotation.mode != "none")
+        ALOGW("%s: rotation mode %s ignored: RetroArch turns its own picture (video_rotation)", def->id.c_str(),
+              entry->rotation.mode.c_str());
+    const std::string rotationMode = isRetroarch ? std::string("none") : entry->rotation.mode;
+    if (rotationMode == "config") {
         // W40-D2e: the emulator turns its own picture from its settings, so Thimsy's SDL must not
         // turn it again (the hook still reads the panel's rotation for its shader pass).
         std::string why;
@@ -963,7 +972,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         plan->rotationValues = entry->rotation.values;
         if (entry->sdl) plan->env.emplace_back(kSdlRotateVar, "0");
     }
-    if (entry->rotation.mode == "hook" && entry->sdl) {
+    if (rotationMode == "hook" && entry->sdl) {
         // ORIENT D4d (CU-W40-D4-4): the plane hook turns this game's frames (the session's
         // THIMSY_TURN_COPY from launch.json's rotation_mode), so a Thimsy SDL that does get loaded
         // must not turn them as well.
@@ -1000,9 +1009,9 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->closeGraceMs = entry->close.graceMs;
     plan->firstFrameTimeoutS = entry->firstFrameTimeoutS;
     plan->exitKey = entry->exitKey;
-    plan->rotationMode = entry->rotation.mode;
+    plan->rotationMode = rotationMode;
     plan->sdl = entry->sdl;
-    plan->retroarch = def->kind == emudefs::Kind::RetroArch;
+    plan->retroarch = isRetroarch;
     plan->rom = rom;
     plan->system = request.system;
     plan->core = core;

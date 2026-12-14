@@ -95,7 +95,7 @@ std::string retroarchDef(const std::string& dir) {
   "launch": {"linux": [{"id": "retroarch",
     "argv": [")" + bin + R"(", "-L", "{core.path}", "--config", "{config}", "--appendconfig", "{append}", "{file.path}"],
     "core_file": "{core}_libretro.so", "frontend": "libretro", "hook": "linked", "display": "kms", "sdl": false,
-    "rotation": {"mode": "hook"}, "first_frame_timeout_s": 20,
+    "rotation": {"mode": "none"}, "first_frame_timeout_s": 20,
     "close": {"step": "retroarch_quit", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
 }
 
@@ -989,7 +989,7 @@ TEST(LauncherPlan, RetroArchFromItsDefinition) {
     EXPECT_EQ(plan.close, "retroarch");
     EXPECT_EQ(plan.closeGraceMs, 5000);
     EXPECT_EQ(plan.exitKey, "hotkey+start");
-    EXPECT_EQ(plan.rotationMode, "hook");
+    EXPECT_EQ(plan.rotationMode, "none");   // RetroArch turns itself (video_rotation, CU-W40-D2-4)
     EXPECT_TRUE(plan.retroarch);
     EXPECT_EQ(plan.core, "snes9x");
     EXPECT_EQ(plan.corePath, "/usr/lib/libretro/snes9x_libretro.so");
@@ -1067,6 +1067,36 @@ TEST(LauncherPlan, ScummvmTakesTheGamesId) {
     EXPECT_FALSE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", d / "empty.scummvm"), defs,
                                               context(), &plan, &err));
     EXPECT_NE(err.find("no game ID"), std::string::npos) << err;
+}
+
+// Review fix for #17 and #28: RetroArch is turned once. The launcher writes its video_rotation at every
+// launch (CU-W40-D2-4), so a retroarch-kind definition that asks for another turn (the shipped ones said
+// "hook" until this fix, and thimsy-session then set THIMSY_TURN_COPY=1 as well) is planned as "none":
+// launch.json carries no rotation_mode the session would turn by, and nothing is told to Thimsy's SDL.
+TEST(LauncherPlan, ARetroArchLaunchIsNeverTurnedByAnythingElse) {
+    for (const char* mode : {"hook", "sdl", "none"}) {
+        std::string def = retroarchDef("");
+        const std::string was = "\"rotation\": {\"mode\": \"none\"}";
+        ASSERT_NE(def.find(was), std::string::npos);
+        def.replace(def.find(was), was.size(), std::string("\"rotation\": {\"mode\": \"") + mode + "\"}");
+        LaunchPlan plan;
+        std::string err;
+        ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("snes9x", "/storage/9602-C755/snes/a.sfc"),
+                                                 {parseDef(def)}, context(), &plan, &err))
+                << mode << ": " << err;
+        EXPECT_TRUE(plan.retroarch);
+        EXPECT_EQ(plan.rotationMode, "none") << mode;
+        EXPECT_TRUE(plan.env.empty()) << mode;
+        GameFacts facts;
+        facts.panelRotation = 90;
+        const std::string json = nanolinux::launcher::launchJson(plan, facts, {});
+        EXPECT_NE(json.find("\"rotation_mode\": \"none\""), std::string::npos) << json;
+        EXPECT_EQ(json.find("\"rotation_mode\": \"hook\""), std::string::npos) << json;
+        // The one turn: RetroArch's own.
+        EXPECT_NE(nanolinux::launcher::retroarchAppend(plan, facts, "/run/thimsy/autoconfig")
+                          .find("video_rotation = \"1\""),
+                  std::string::npos);
+    }
 }
 
 // ORIENT D4d (CU-W40-D4-4): a hook rotation. The plane hook turns the game's frames (the session sets
