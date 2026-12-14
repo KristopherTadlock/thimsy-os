@@ -420,7 +420,7 @@ bool create(void* eglDisplay, void* eglConfig, void* eglContext, Created* out) {
         sLastFailMs = nowMs();
         return false;
     }
-    if (!ss::plan(fd, io(), sTarget, &s.plan, &why)) {
+    if (!ss::plan(fd, io(), sTarget, &s.plan, &why, overlay)) {
         ALOGW("second screen: %s", why.c_str());
         sLastFailMs = nowMs();
         return false;

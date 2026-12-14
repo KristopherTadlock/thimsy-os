@@ -106,7 +106,12 @@ int panelTurn(const std::string& rotationSource, const std::string& panelOrienta
 
 // Reads the card on fd and plans the connector: false with *why when it is not on the card, not
 // connected, has no CRTC left or no mode. The turn is the caller's (panelTurn) and left 0.
-bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, Plan* out, std::string* why);
+// lease: fd is a lease of the second screen's objects (the overlay's), so every CRTC it lists is the
+// caller's own, lit or not: an overlay the stage started again finds the CRTC still lit by the one
+// before it (the stage holds the lease open), and lights it again. On the whole card (the home) a
+// lit CRTC is the main screen's and is left alone.
+bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, Plan* out, std::string* why,
+          bool lease = false);
 
 // What poll() says (the seam's State): whether Dual Screen's second screen is lit here, an id that
 // changes when it must be made again, and whether the main screen is a monitor.

@@ -158,7 +158,8 @@ int panelTurn(const std::string& rotationSource, const std::string& panelOrienta
             nullptr);
 }
 
-bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, Plan* out, std::string* why) {
+bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, Plan* out, std::string* why,
+          bool lease) {
     thimsy::kms::Card card;
     if (!thimsy::kms::readCard(fd, io, &card, why)) return false;
     const thimsy::kms::Connector* c = card.connector(connector);
@@ -170,9 +171,10 @@ bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, 
         if (why) *why = connector + " is not connected";
         return false;
     }
-    // The CRTCs the splash lit (the main screen) are taken.
+    // The CRTCs the splash lit (the main screen) are taken. A lease lists only its own, and one of
+    // those that is lit was lit by the overlay before this one.
     std::vector<uint32_t> lit;
-    for (uint32_t crtc : card.crtcs) {
+    for (uint32_t crtc : lease ? std::vector<uint32_t>() : card.crtcs) {
         bool on = false;
         if (!thimsy::kms::crtcLit(fd, io, crtc, &on, why)) return false;
         if (on) lit.push_back(crtc);

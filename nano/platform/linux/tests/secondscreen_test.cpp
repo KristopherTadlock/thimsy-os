@@ -192,6 +192,38 @@ TEST(SecondScreen, PlanRefusals) {
     EXPECT_EQ(why, "DSI-1 lists no mode");
 }
 
+// The overlay's lease lists the second screen's objects alone. An overlay the stage started again
+// finds the CRTC lit by the one before it, plans it all the same and lights it with its own buffer.
+TEST(SecondScreen, AnOverlayStartedAgainPlansTheCrtcItsLeaseLeftLit) {
+    FakeKms k = litHandheld();
+    k.crtcs = {85};                                        // the lease: the panel, its CRTC, its plane
+    k.conns.erase(k.conns.begin() + 1);
+    k.encs = {{169, 0x1}};
+    k.planes = {{57, 1, 0x1}};
+    k.crtcState.clear();
+    k.crtcState[85].fb = 4;                                // the last overlay's frame is still shown
+    ss::Plan p;
+    std::string why;
+    EXPECT_FALSE(ss::plan(3, k.fn(), "DSI-1", &p, &why));  // as the whole card: taken
+    EXPECT_NE(why.find("every CRTC"), std::string::npos) << why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why, /*lease=*/true)) << why;
+    EXPECT_EQ(p.crtcId, 85u);
+    EXPECT_EQ(p.connectorId, 170u);
+    const uint32_t fbs[3] = {1, 2, 3};
+    ss::FlipChain chain(3, k.fn(), p, fbs);
+    ASSERT_TRUE(chain.present(&why)) << why;
+    EXPECT_EQ(k.kmsCalls, std::vector<std::string>({"setcrtc 85 fb 1 conn 170 480x640"}));
+}
+
+// The whole card (the home) still leaves a lit CRTC to the main screen.
+TEST(SecondScreen, TheHomesPlanStillLeavesALitCrtcAlone) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why, /*lease=*/false)) << why;
+    EXPECT_EQ(p.crtcId, 85u);                              // not 68, which the splash lit
+}
+
 // The first frame lights the CRTC; the next ones flip without an event; a flip refused while the last
 // is queued keeps its frame for the next present, drawn over in the same buffer; nothing ever draws
 // into the buffer on the screen or the one queued.
