@@ -19,6 +19,14 @@
 //     "panel" (nano-144's default "monitor"); the other is the second screen, where the Quick Menu
 //     draws over a game. sys.gammaos.display.main_now names it as Nano's Main Screen row reads it:
 //     "monitor" or "panel", empty while the screens are not arranged as Dual Screen.
+//   - Main Screen (DUAL-2, CU-DUAL-14): nano-144's `cmd display gammaos-main` as the request
+//     "dual-main:<args>" (answerMainCommand below). "try panel" makes the built-in screen main for a
+//     15 s trial, "keep" keeps it (persist.gammaos.display.main "panel"), "revert" or the trial's end
+//     gives the monitor back; "try monitor" makes the monitor main again with no trial. While a launch
+//     runs the game holds the main screen's lease, so the main screen is not changed then ("game",
+//     which Nano shows as "Close the game to change the main screen").
+//     sys.gammaos.display.second, which nano-144's system_server sets to the second screen's display
+//     id, is "1" while arranged and "-1" otherwise, so Nano's Main Screen row shows.
 // While a game runs arranged so, the module leases the main screen to the game and the second to
 // the overlay (kms::planLeases), and gives both back when the launch ends.
 #pragma once
@@ -47,6 +55,11 @@ constexpr const char kKeyDisplayMainNow[] = "sys.gammaos.display.main_now";
 // lights it beside the main screen (DUAL-1b2, CU-DUAL-9; nano/platform/linux/SecondScreenSeam.cpp).
 // The main screen is DisplayRoute's output (core/DisplayRoute.h, from kKeyDisplayMainNow).
 constexpr const char kKeyDisplaySecond[] = "sys.thimsy.display.second";
+// nano-144's second display id (> 0 while arranged), which Nano's Main Screen row and its signature
+// read (NanoScreenChoice.h dualScreenRowsShown).
+constexpr const char kKeyDisplaySecondId[] = "sys.gammaos.display.second";
+// The trial's seconds: system_server's (`trial panel 15`), which Nano's Keep This Main Screen? counts down.
+constexpr int kMainTrialSeconds = 15;
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
 
@@ -60,7 +73,8 @@ inline bool isPanelConnectorName(std::string_view name) {
 
 struct DualFacts {
     std::string mode;                          // persist.gammaos.display.mode
-    std::string main;                          // persist.gammaos.display.main
+    std::string main;                          // the main screen now: persist.gammaos.display.main, or
+                                               // "panel" while Main Screen's trial runs
     bool leasesWork = false;                   // the module's probe
     bool nanoTwoScreens = false;               // Nano draws its home on two screens (DUAL-1b2)
     std::vector<DisplayOutputSpec> listed;     // device.json's outputs, in its order
@@ -133,6 +147,96 @@ inline DualArrangement chooseDualArrangement(const DualFacts& f) {
     a.secondOutput = panelMain ? monitor : panel;
     a.mainNow = panelMain ? kMainPanel : kMainMonitor;
     a.why = "dual: " + a.mainOutput + " is the main screen, " + a.secondOutput + " the second";
+    return a;
+}
+
+// One Main Screen command (the text after "dual-main:"): nano-144's gammaos-main arguments,
+// NanoScreenChoice.h mainTryArgs ("try panel", "try monitor game <pkg>"), "keep" and "revert".
+struct MainCommand {
+    enum class Kind { Try, Keep, Revert, Bad };
+    Kind kind = Kind::Bad;
+    bool panel = false;   // Try: the built-in screen
+    std::string game;     // Try: the game Nano names ("" when none)
+};
+
+inline MainCommand parseMainCommand(std::string_view args) {
+    std::vector<std::string> w;
+    size_t i = 0;
+    while (i < args.size()) {
+        while (i < args.size() && args[i] == ' ') i++;
+        size_t j = i;
+        while (j < args.size() && args[j] != ' ') j++;
+        if (j > i) w.emplace_back(args.substr(i, j - i));
+        i = j;
+    }
+    MainCommand c;
+    if (w.size() == 1 && w[0] == "keep") {
+        c.kind = MainCommand::Kind::Keep;
+    } else if (w.size() == 1 && w[0] == "revert") {
+        c.kind = MainCommand::Kind::Revert;
+    } else if ((w.size() == 2 || (w.size() == 4 && w[2] == "game")) && w[0] == "try" &&
+               (w[1] == kMainPanel || w[1] == kMainMonitor)) {
+        c.kind = MainCommand::Kind::Try;
+        c.panel = w[1] == kMainPanel;
+        if (w.size() == 4) c.game = w[3];
+    }
+    return c;
+}
+
+// What the module does for a command, and its answer.
+struct MainAnswer {
+    std::string answer;         // "ok", or "error:<why>" (why: "game", "trial", "dual", "bad request")
+    bool trialStarts = false;   // the built-in screen is main for kMainTrialSeconds
+    bool trialEnds = false;     // the trial is over (kept or given back)
+    std::string persist;        // persist.gammaos.display.main's new value, "" for none
+};
+
+// arranged: the screens are arranged as Dual Screen; trialOpen: a trial runs; launchRuns: a game
+// holds the main screen; persisted: persist.gammaos.display.main.
+inline MainAnswer answerMainCommand(const MainCommand& c, bool arranged, bool trialOpen, bool launchRuns,
+                                    const std::string& persisted) {
+    MainAnswer a;
+    switch (c.kind) {
+        case MainCommand::Kind::Bad:
+            a.answer = "error:bad request";
+            return a;
+        case MainCommand::Kind::Keep:
+            if (!trialOpen) {
+                a.answer = "error:trial";   // nothing to keep: the trial ended (its time, an unplug)
+                return a;
+            }
+            a.trialEnds = true;
+            a.persist = kMainPanel;
+            a.answer = "ok";
+            return a;
+        case MainCommand::Kind::Revert:
+            a.trialEnds = trialOpen;
+            a.answer = "ok";   // system_server reverts at the trial's end anyway: never refused
+            return a;
+        case MainCommand::Kind::Try:
+            break;
+    }
+    if (!arranged) {
+        a.answer = "error:dual";
+        return a;
+    }
+    if (launchRuns) {
+        a.answer = "error:game";   // the game holds the main screen's lease (OQ-MOVES, DUAL-2b)
+        return a;
+    }
+    if (c.panel) {
+        if (trialOpen) {
+            a.answer = "error:trial";
+            return a;
+        }
+        if (persisted != kMainPanel) a.trialStarts = true;
+        a.answer = "ok";
+        return a;
+    }
+    // The monitor, the default: no trial (a trial running is given back).
+    a.trialEnds = trialOpen;
+    if (persisted == kMainPanel) a.persist = kMainMonitor;
+    a.answer = "ok";
     return a;
 }
 

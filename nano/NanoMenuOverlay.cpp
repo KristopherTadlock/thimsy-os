@@ -4100,6 +4100,7 @@ bool NanoMenu::mainScreenGame() {
 // remove the app's old task first; no second screen named yet (with nothing to swap).
 bool NanoMenu::moveAppRequest(bool toMain, bool swap) {
     if (!mOverlayMode || !(mDualPanel || mMonitorSecond)) return false;
+    if (!nanoplat::get().has(nanoplat::Cap::SecondScreenApps)) return false;   // CU-DUAL-15
     const bool appBehind = !mOverlayWallpaper && !mOverlayPausedPkg.empty();
     const std::string mainApp = appBehind ? mOverlayPausedPkg : std::string();
     const std::string pkg = toMain ? mPanelApp : mainApp;

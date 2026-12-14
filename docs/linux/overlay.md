@@ -477,7 +477,9 @@ stage, the hook), DUAL-1b1 (the game libraries) and DUAL-1b2 (Nano's home on two
 written and host-tested. The overlay takes descriptor 9 from the stage, plans and lights the second
 screen on it and draws there whenever nano-144's rule puts its UI on the second screen (the Quick
 Menu over a game, `uiToPanel`): Nano's main pass then binds and presents the second screen's buffer
-in place of the plane hook's layer. `Cap::DualScreen` follows the card and `device.json` (CU-DUAL-13).
+in place of the plane hook's layer. `Cap::DualScreen` follows the card and `device.json` (CU-DUAL-13). Main Screen's trial is the
+session's (DUAL-2, CU-DUAL-14); moving a running app to the second screen waits for DUAL-2b
+(`Cap::SecondScreenApps`, CU-DUAL-15).
 
 ## 5. The input path
 

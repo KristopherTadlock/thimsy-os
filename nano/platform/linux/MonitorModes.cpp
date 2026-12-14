@@ -253,9 +253,28 @@ void Output::lit(bool onOutput) {
     holder_->activeChanged(onOutput ? picked_ : -1);
 }
 
+bool mainCommand(const std::string& args, const nanolinux::actions::SessionAsk& ask, std::string* out) {
+    const nanolinux::actions::SessionReply r =
+            ask ? ask(std::string(kMainVerb) + args, kMainWaitMs) : nanolinux::actions::SessionReply();
+    switch (r.state) {
+        case nanolinux::actions::SessionReply::State::Ok:
+            // A trial of the built-in screen, as system_server prints it; the rest just "ok".
+            *out = args.compare(0, 9, "try panel") == 0 ? "trial panel " + std::to_string(kMainTrialSeconds) + "\n"
+                                                        : std::string("ok\n");
+            return true;
+        case nanolinux::actions::SessionReply::State::Error:
+            *out = "Error: " + r.error + "\n";
+            return false;
+        case nanolinux::actions::SessionReply::State::Unanswered:
+            break;
+    }
+    *out = "Error: busy (the session did not answer)\n";
+    return false;
+}
+
 bool Output::command(const std::string& verb, const std::string& args, std::string* out) {
-    if (verb == "gammaos-main") {
-        *out = "Error: there is no Dual Screen on this device\n";
+    if (verb == "gammaos-main") {   // the seam asks the session itself (mainCommand)
+        *out = "Error: Main Screen is the session's\n";
         return false;
     }
     if (verb != "gammaos-monitor-mode") {

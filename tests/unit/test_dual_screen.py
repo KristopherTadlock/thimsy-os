@@ -614,7 +614,10 @@ class MoveApp(Sections):
         menu = self.left(NANO + "NanoMenuPS3Menu.cpp")
         items = function(menu, "void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {")
         self.assertIn('out.push_back(quickActionItem("Move to Other Screen", QA_APP_TO_PANEL, 83));', items)
-        self.assertIn("if ((mDualPanel || mMonitorSecond) &&" + chr(10) + "        nanomove::otherScreenRowShown(true, quickAppBehind(),", items)
+        # Only where an app can run on the second screen (Cap::SecondScreenApps; Linux not yet,
+        # CU-DUAL-15).
+        self.assertIn("if ((mDualPanel || mMonitorSecond) && nanoplat::get().has(nanoplat::Cap::SecondScreenApps) &&"
+                      + chr(10) + "        nanomove::otherScreenRowShown(true, quickAppBehind(),", items)
         self.assertNotIn("Move Current App to Built-in Screen", menu)
         sub = function(menu, "void NanoMenu::buildSecondScreenSubmenu(Ps3Level& out) {")
         self.assertIn("nanomove::toMainRowShown(quickAppBehind()", sub)

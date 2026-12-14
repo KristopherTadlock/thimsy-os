@@ -107,6 +107,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::PadActionActivity:   // gammapad launches the activity
         case Cap::PadActionLaunch:     // gammapad launches the app, runs the command
         case Cap::PerAppPadActions:    // the app in front's rules
+        case Cap::SecondScreenApps:    // system_server's task move (NanoMoveApp.h)
             return true;
         case Cap::Count:
             return false;

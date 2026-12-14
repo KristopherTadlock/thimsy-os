@@ -3340,13 +3340,15 @@
   },
   "platform/linux/MonitorModes.h": {
    "includes": [
-    "nano:NanoMonitorHolder.h"
+    "nano:NanoMonitorHolder.h",
+    "nano:platform/linux/actions/Run.h"
    ]
   },
   "platform/linux/MonitorModesSeam.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
     "nano:platform/linux/MonitorModes.h",
+    "nano:platform/linux/SysSeams.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/seams/MonitorModes.h",
     "shim:compat/include/log/log.h"
@@ -4206,7 +4208,8 @@
   "platform/linux/tests/monitormodes_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "missing:MonitorModes.h"
+    "missing:MonitorModes.h",
+    "nano:NanoScreenChoice.h"
    ]
   },
   "platform/linux/tests/network_test.cpp": {
