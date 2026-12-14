@@ -53,6 +53,18 @@ def quiet(fn, *args, **kw):
     return code, out.getvalue(), err.getvalue()
 
 
+def hard_coded_build_dir(mk: Path) -> list:
+    """The lines of recipe MK that name Buildroot's out-of-source build folder
+    (buildroot-build) outside a comment, unless the recipe asks for that folder with
+    <PKG>_SUPPORTS_IN_SOURCE_BUILD = NO. Each as "<package>/<file>:<line>: <text>"."""
+    lines = mk.read_text(encoding="utf-8").splitlines()
+    if any(re.match(r"^[A-Z0-9_]+_SUPPORTS_IN_SOURCE_BUILD\s*:?=\s*NO\s*$", line) for line in lines):
+        return []
+    return ["%s/%s:%d: %s" % (mk.parent.name, mk.name, n, line.strip())
+            for n, line in enumerate(lines, 1)
+            if "buildroot-build" in line.split("#", 1)[0]]
+
+
 class CommittedRecipes(unittest.TestCase):
     """The real tree."""
 
@@ -251,6 +263,21 @@ class CommittedRecipes(unittest.TestCase):
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
 
+    def test_a_package_that_selects_bash_selects_its_visibility_symbol(self):
+        # Buildroot's bash depends on BR2_PACKAGE_BUSYBOX_SHOW_OTHERS (package/bash/Config.in), which
+        # is off while BusyBox is in the image. A select does not turn its target's dependencies on,
+        # so a package that selects bash alone gets "unmet direct dependencies" in every config
+        # run; Buildroot's own packages select both.
+        seen = 0
+        for cfg in sorted(LINUX.glob("package/*/Config.in")) + sorted(LINUX.glob("gpl/package/*/Config.in")):
+            selects = re.findall(r"^\tselect (BR2_[A-Z0-9_]+)", cfg.read_text(encoding="utf-8"), re.M)
+            if "BR2_PACKAGE_BASH" not in selects:
+                continue
+            seen += 1
+            with self.subTest(package=cfg.parent.name):
+                self.assertIn("BR2_PACKAGE_BUSYBOX_SHOW_OTHERS", selects)
+        self.assertTrue(seen, "thimsy-portmaster selects bash: the test checks nothing")
+
     def test_libretro_macro_is_included_first(self):
         mk = (LINUX / "external.mk").read_text(encoding="utf-8")
         self.assertLess(mk.index("package/libretro/libretro.mk"), mk.index("package/*/*.mk"))
@@ -258,11 +285,66 @@ class CommittedRecipes(unittest.TestCase):
         for name in ("libretro-core-package =", "libretro-cmake-core-package =", "LIBRETRO_CORE_NAMES +="):
             self.assertIn(name, macro)
 
+    def test_no_recipe_names_the_out_of_source_folder_without_asking_for_it(self):
+        # Buildroot's cmake-package builds in $(@D) unless <PKG>_SUPPORTS_IN_SOURCE_BUILD = NO;
+        # only then is there a $(@D)/buildroot-build. $(<PKG>_BUILDDIR) names the folder either way.
+        self.assertEqual([e for mk in sorted((LINUX / "package").glob("*/*.mk"))
+                          for e in hard_coded_build_dir(mk)], [])
+
+    def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
+        for pkg in ("thimsy-gptokeyb", "thimsy-gptokeyb2"):
+            prefix = lp.prefix_of(pkg)
+            text = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            install = text[text.index("define %s_INSTALL_TARGET_CMDS" % prefix):]
+            install = install[:install.index("endef")]
+            sources = re.findall(r"\$\(INSTALL\) -D -m 0755 (\S+)", install)
+            self.assertTrue(sources, pkg)
+            for src in sources:
+                self.assertTrue(src.startswith("$(%s_BUILDDIR)/" % prefix), (pkg, src))
+
     @unittest.skipUnless(os.environ.get("THIMSY_BUILDROOT"), "THIMSY_BUILDROOT is not set")
     def test_buildroot_check_package(self):
         rep = lp.Report()
         lp.check_package_tool(rep, LINUX, Path(os.environ["THIMSY_BUILDROOT"]))
         self.assertEqual(rep.errors, [])
+
+
+class BuildDirRule(unittest.TestCase):
+    """hard_coded_build_dir on scratch recipes."""
+
+    def recipe(self, text: str) -> list:
+        with tempfile.TemporaryDirectory() as tmp:
+            mk = Path(tmp) / "foo" / "foo.mk"
+            mk.parent.mkdir()
+            mk.write_text(textwrap.dedent(text), encoding="utf-8")
+            return hard_coded_build_dir(mk)
+
+    def test_a_hard_coded_folder_is_reported(self):
+        found = self.recipe("""\
+            FOO_VERSION = 1
+            define FOO_INSTALL_TARGET_CMDS
+            \t$(INSTALL) -D -m 0755 $(@D)/buildroot-build/foo $(TARGET_DIR)/usr/bin/foo
+            endef
+            $(eval $(cmake-package))
+            """)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith("foo/foo.mk:3: "), found)
+
+    def test_the_build_folder_variable_and_comments_pass(self):
+        self.assertEqual(self.recipe("""\
+            # not $(@D)/buildroot-build: cmake-package builds in the source folder
+            define FOO_INSTALL_TARGET_CMDS
+            \t$(INSTALL) -D -m 0755 $(FOO_BUILDDIR)/foo $(TARGET_DIR)/usr/bin/foo
+            endef
+            """), [])
+
+    def test_a_recipe_that_asks_for_the_folder_may_name_it(self):
+        self.assertEqual(self.recipe("""\
+            FOO_SUPPORTS_IN_SOURCE_BUILD = NO
+            define FOO_INSTALL_TARGET_CMDS
+            \t$(INSTALL) -D -m 0755 $(@D)/buildroot-build/foo $(TARGET_DIR)/usr/bin/foo
+            endef
+            """), [])
 
 
 class ScratchLint(unittest.TestCase):
@@ -534,6 +616,30 @@ class PinHashes(unittest.TestCase):
         self.assertEqual(self.run_tool()[0], 0)
         self.assertEqual(h.read_text(encoding="utf-8").strip(),
                          "sha256  %s  COPYING" % self.digest("one"))
+
+    def test_a_longer_named_packages_build_folders_are_not_this_ones(self):
+        # retroarch beside retroarch-assets and retroarch-joypad-autoconfig: "retroarch-*" takes all
+        # three packages' folders, and retroarch's COPYING was never found.
+        h = self.package("thimsy-foo", "# TODO(G10): wait.\n# sha256  <hash>  COPYING\n")
+        other = self.package("thimsy-foo-assets", "# sha256  <hash>  COPYING\n")
+        self.write("build/thimsy-foo-1.0/COPYING", "foo's")
+        self.write("build/thimsy-foo-assets-1.2/COPYING", "the assets'")
+        self.write("build/thimsy-foo-assets-extra-3/COPYING", "no package of this tree")
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(h.read_text(encoding="utf-8").splitlines()[1:],
+                         ["sha256  %s  COPYING" % self.digest("foo's")])
+        self.assertNotIn("TODO(G10)", h.read_text(encoding="utf-8"))
+        # thimsy-foo-assets has two folders of its own pattern left, so it still waits.
+        self.assertEqual(other.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
+
+    def test_two_build_folders_of_one_package_stay_ambiguous(self):
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.package("thimsy-foo-assets", "# sha256  <hash>  NOTHING\n")
+        self.write("build/thimsy-foo-1.0/COPYING", "one")
+        self.write("build/thimsy-foo-2.0/COPYING", "two")
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
 
     def test_check_finds_a_mismatch_and_dry_run_writes_nothing(self):
         h = self.package("thimsy-foo", "sha256  %s  foo-1.0.tar.gz\n# sha256  <hash>  COPYING\n"

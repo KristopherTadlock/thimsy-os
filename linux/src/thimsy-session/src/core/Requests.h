@@ -9,8 +9,9 @@
 //   done     <seq>:ok | <seq>:error:<why>   (the verb instead of <seq> when none was given)
 //
 // <seq> is a decimal number Nano increments per request. A request is acted on at every write of
-// the key (the session watches the file, not the value), except that a numbered request whose
-// <seq> equals the last one handled is ignored. Verbs: sleep, poweroff, reboot, quit-game,
+// the key (the session watches the file, not the value), except that a numbered request that
+// repeats the last one handled is ignored while the key has held nothing else (RequestFilter).
+// Verbs: sleep, poweroff, reboot, quit-game,
 // eject:<volume id>, scrape, restart-nano, brightness:<0-100>, take-ownership:<volume id> (OA-29:
 // the user agreed that a read-only ext4 drive's top folder becomes nano's), keep-read-only:<volume
 // id> (the user declined: the drive stays read-only, and Nano is not asked again for it).
@@ -95,13 +96,23 @@ bool parsePowerctl(std::string_view value, Request* out);
 // trailing ':' ("perf:ok").
 std::string doneValue(const Request& r, std::string_view result);
 
-// Drops a numbered request that repeats the last one handled.
+// Drops a numbered request that repeats the last one handled: the same number and the same verb
+// and argument, which is one write of the key seen twice. Nano numbers a request from the key's
+// value as it finds it (ControlKeys.cpp nextRequest: that number plus one, or 1 when the value has
+// no number), so the remembered request counts only while the key still holds it. Anything else in
+// the key in between, an unnumbered request (padd's pad-shell, quit-game and dock-wake) or a value
+// that is no request, starts Nano's numbers again at 1, and that 1 is a new request even when the
+// last one handled was a 1 too.
 class RequestFilter {
  public:
     bool accept(const Request& r);
+    // The key held something that is not a numbered request (a value that did not parse, or
+    // nothing): no request is remembered.
+    void forget();
 
  private:
     std::string lastSeq_;
+    std::string lastBody_;   // the verb, the module's verb and the argument of that request
 };
 
 // Whether the pid in sys.thimsy.game.pid may be signalled (OA-27; nonroot_nano_plan.md 4.2): the

@@ -26,6 +26,14 @@ changes, and once at start (with an empty list), so it always exists while the s
 each write the session sets `sys.thimsy.volumes.serial` to a new, larger number: watch that key
 (or the file) and re-read the file when it changes.
 
+The list at start is empty whatever is plugged in: the drives that were in at boot are announced
+only when the deferred services run, after Nano's first frame (`D10cards`, below), and a first boot's
+games drive later still (`D60firstboot`). A reader that needs "these are the drives", not "the
+drives so far", also waits for rcD's `/run/thimsy/boot/deferred-done` (`init.md`), which is written
+after the last deferred script and stays for the boot. Nano's ROM seeding does (`Volumes.h`,
+`drivesSettled` and `firstScanDoneIn`; with no such folder it does not wait, and it stops waiting
+300 s after `deferred-start`).
+
 ```json
 {
   "version": 1,
@@ -80,8 +88,13 @@ done      <seq>:ok
 
 `<seq>` is a decimal number that Nano increments per request. The session acts on every write of the
 key (it watches the file, so writing the same text twice is two requests), except that a numbered
-request whose `<seq>` equals the last one handled is ignored. Without a `<seq>` the answer starts with
-the verb instead (`quit-game:error:no game`). Values follow the store's limit of 91 bytes.
+request that repeats the last one handled (the same `<seq>`, verb and argument) is ignored: that is
+one write seen twice. Nano takes its next `<seq>` from the key's value (that number plus one, or 1
+when the value has none), so the last request is remembered only while the key has held nothing
+else: an unnumbered request (padd's `pad-shell`, `quit-game` and `dock-wake`), a value that is no
+request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
+`<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
+store's limit of 91 bytes.
 
 | Verb | Does | Answer |
 |---|---|---|
@@ -92,11 +105,11 @@ the verb instead (`quit-game:error:no game`). Values follow the store's limit of
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
-| `brightness:<0-100>` | Sets the first backlight to that share of `max_brightness` (0 is off; anything above 0 is at least 1). | `ok`, or `error:...` without a backlight |
+| `brightness:<0-100>` | Sets every backlight (a two-panel device has two) to that share of its own `max_brightness` (0 is off; anything above 0 is at least 1), as nano-144's `NanoBacklight.h` drives every node. | `ok`, or `error:...` without a backlight, or the first one that could not be set |
 | `volume:<0-100>` | Sets the volume of the output that plays now to that level, as the volume keys step it (amixer on the output's mixer), without Nano's volume bar (DUAL-PANEL-b2, CU-DUAL-PANEL-6: the Control Center's slider). The level is persisted, and Nano's mirror (`persist.gammaos.nano.volume` out of `volmax`) written, 1 s after the last request, as the keys' are. | `ok` |
 | `take-ownership:<id>` | For a mounted drive whose `ownership` is `needs_decision` or `declined`, once the user agreed (OA-29): chowns the drive's top folder (only that folder) to `nano` and mounts the drive again writable; `ownership` becomes `nano`, and a kept `keep-read-only` for the drive is dropped. | `error:...` when there is no such mounted drive, it has no decision pending, its filesystem is read-only after an error (`fs_error`), or the change failed (the drive then stays read-only, shows `fs_error` if its filesystem turned out read-only, or shows `mount_failed` if it lost its mount) |
 | `keep-read-only:<id>` | For a mounted drive whose `ownership` is `needs_decision` (or already `declined`), once the user declined (OA-29): the drive stays read-only and its `ownership` becomes `declined`, now and at every later mount of that id (saved in `/storage/.config/thimsy/keep-read-only`, Files). | `error:...` when there is no such mounted drive or it has no decision pending; `error:the choice could not be saved` when that file could not be written (the drive is still `declined` until the session restarts) |
-| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`), which writes the spare halves and starts a trial boot (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
+| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`, read only when that name is a regular file of at most 8 KiB, never through a link, and never repeated in the answer), which writes the spare halves and starts a trial boot (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
 
 A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumbered one only logged.
 
@@ -119,6 +132,7 @@ listed under System modules.
 | `sys.thimsy.game.start_ms` | `thimsy-stage` | When the launch's stage started, in ms of `CLOCK_BOOTTIME` (the clock Nano's `elapsedRealtime` reads); cleared when the stage exits. Nano's launch guard measures its 20 s and 30 s rules from it on Linux (`platform/linux/LaunchWatch.cpp`, DECISIONS.md CU-W40-C3). |
 | `sys.thimsy.game.drawn` | `thimsy-stage` | The launch's definition id once the game's first frame reached the plane hook (the hook's first `path` on `stage.sock`; the overlay's `path none no-hook` does not count); empty from the stage's start until then, and cleared when the stage exits. Nano's launch guard reads it as Android's `win_drawn_pkg` (CU-W40-C3). |
 | `sys.gammaos.nano.app_launched`, `sys.gammaos.nano.app_drawn` | Nano; the session | Android's framework sets them when an app starts and clears them when it returns to the home. On Linux Nano's launcher sets `app_launched=1` when it takes a launch (so its menu's exit path does not wait for it); the session sets both back to `0` when the game Nano left running ends, and before it starts Nano with no game running (a stale `1` would read as a game in front of Nano). |
+| `sys.gammaos.nano.media.state`, `sys.gammaos.nano.media.kind` | Nano; the session | Nano's now-playing state (`bluetooth.md`: `thimsy-btagent` shows it to a Bluetooth remote). Nano's players run in its own process and its way out publishes nothing, so the session sets them to an idle Nano's values (`stopped`, `none`) when Nano exits, for a launch or a crash, and before it starts a Nano: a remote does not show "playing" through a game. The next Nano publishes its own state at its first frame. `.pos`, `.dur` and `.meta` are left as they were. |
 | `sys.powerctl` | Nano (Android's key) | `shutdown[,reason]` or `reboot[,reason]`: as the `poweroff` and `reboot` requests. |
 | `sys.gammaos.nano.scrape_run` | Nano | Any new value starts the scraper (decision I25), as `gammaos-nano.rc`'s trigger does. |
 | `sys.gammaos.ota.package` | Nano | The update file System Update chose (empty when its path is longer than a key holds; the `update` request then reads `/run/thimsy/update/source`). |
@@ -188,6 +202,16 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    first Nano.
 3. Gives `/run/thimsy` (root:nano 1775) and the store's run dir (root:nano 2770) their group, as
    `S00base` did at boot, and applies the device-node policy (Device nodes, below).
+   Nano's user can make names in `/run/thimsy` and replace a folder it owns there, so root never
+   hands such a name to `chown` or a plain `open` (`src/io/RunPaths.h`): the folders that are
+   nano's (`/run/thimsy/nano`, `/run/thimsy/shaderc`) are opened without following a link and given
+   through the descriptor, a job file is read only when it is a regular file of that folder (a FIFO
+   or a link is refused without waiting on it), and the folders that hold root's own files
+   (`/run/thimsy/syncthing`, `/run/thimsy/usb`) are used only while they are root's alone.
+   `/run/thimsy/log` stays root's, 0755; the session makes `nano.log`, `overlay.log`, `rescue.log`
+   and `game.log` there and gives them to nano, the four that Nano's programs open themselves.
+   Nano cannot rename in that folder, so its log ring keeps no `nano.log.1`: at 128 KiB the file is
+   cut to nothing.
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
@@ -259,7 +283,7 @@ never a mount inside it (`pts`, `shm`).
 | | `uinput` | `uinput` (a port's game only, OA-45) |
 | `video.conf` | `video*`, `media*` (the V4L2 decoders) | `video` |
 
-All are `root:<group> 0660`. The backlight's `brightness` is `root:nano 0664`. Groups come from
+All are `root:<group> 0660`. Every backlight's `brightness` is `root:nano 0664`. Groups come from
 `/etc/group` (users.table: `nano` 1000 in `video`, `render`, `input` and `audio`; `uinput` with no
 member). Until Nano runs as `nano` (L3) it is root, and the groups change nothing for it.
 
@@ -392,7 +416,8 @@ code in libthimsy's `thimsy/kms.h`):
 - **Probes** whether the kernel makes leases (`sys.thimsy.display.leases`: `1`, `0`, unset while not
   tried): at its start when Nano is not running, else at the first launch, once Nano has let go of
   the card. It takes master of `/dev/dri/card0`, leases the first connected connector, revokes it
-  and drops master. A card another program holds (`EBUSY`) is tried again later.
+  and drops master. A card another program holds (`EBUSY`), or one that cannot be opened yet (its
+  node not made when the session starts), is no answer: it is tried again at the first launch.
 - **Publishes** `sys.thimsy.display.dual` (`Cap::DualScreen`: External Display's Dual Screen choice)
   when leases work, `device.json` lists an output, and Nano can draw its home on two screens
   (DUAL-1b2 and DUAL-1b3, CU-DUAL-13). While
@@ -406,7 +431,8 @@ code in libthimsy's `thimsy/kms.h`):
   otherwise), which shows nano-144's Main Screen row.
 - **Two built-in panels** (DUAL-PANEL-b, CU-DUAL-PANEL-5): with `device.json`'s `panels.count` 2,
   outside Dual Screen, the module arranges the device's own panels: Nano names the panel its menu is
-  on in `sys.thimsy.display.panel_main` at its splash (CU-DUAL-PANEL-1), and the module publishes the
+  on in `sys.thimsy.display.panel_main` after its splash and after each take-back of the display
+  (CU-DUAL-PANEL-1, CU-REVIEW-17), and the module publishes the
   other connected panel as `sys.thimsy.display.panel_second`, with `sys.thimsy.display.panels_split`
   `1` (`Cap::ControlCenter`, CU-DUAL-PANEL-7; `0` otherwise). At a `kms` game's launch with the plane
   hook it leases the menu's panel to the game (`THIMSY_OUTPUT` naming its connector, since `panel`
@@ -425,8 +451,10 @@ code in libthimsy's `thimsy/kms.h`):
 - **Main Screen** (DUAL-2, CU-DUAL-14): the verb `dual-main:<args>`, which Nano's `MonitorModes`
   seam sends for nano-144's `gammaos-main <args>`. `try panel` (or `try panel game <pkg>`) starts a
   15 s trial, `main_now` reading `panel` meanwhile; `keep` writes
-  `persist.gammaos.display.main=panel` and ends it; `revert`, the timer or the arrangement going away
-  gives the monitor back; `try monitor` ends any trial and keeps the monitor. Answers `ok`,
+  `persist.gammaos.display.main=panel` and ends it; `revert`, the timer, the arrangement going away
+  or a launch beginning (Nano, which asks Keep, has gone, and the timer must not change the main
+  screen under the game's lease) gives the monitor back; `try monitor` ends any trial and keeps the
+  monitor. Answers `ok`,
   `error:dual` (not arranged), `error:game` (a launch runs: the game holds the main screen),
   `error:trial` (a trial runs, or `keep` with none), `error:bad request`.
 - **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
@@ -436,7 +464,9 @@ code in libthimsy's `thimsy/kms.h`):
   game's `THIMSY_OUTPUT` is the main screen's connector (`panel` when the panel is the main screen).
   The game opens `/dev/dri/card0` as usual and the plane hook's `open()` hands it the lease
   (libthimsy-plane, `thimsy_plane_open_card`). A game without the hook, or a Wayland one, gets no
-  lease and runs as on one screen.
+  lease and runs as on one screen; so does a launch whose hook will not run by `ShaderPreload`'s
+  rule (safe mode, or no hook copy installed for the game's ABI), which would otherwise find the
+  session master of the card and show nothing.
 - **At the launch's end** (`onLaunchEnded`), and when the session stops, it revokes both leases,
   drops master and closes the card, before Nano is started again.
 
@@ -475,20 +505,26 @@ Sleep, Volume or Brightness key is tapped there and does what the device's own k
 
 In order: `sys.thimsy.power.state=sleeping`; SIGSTOP to the game's process group; Wi-Fi stopped
 (`/etc/init.d/deferred/D30net stop`, when `/run/wpa_supplicant.pid` names a running process);
-backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
+every backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
 `power.mem_sleep`, default `deep`, if the kernel offers it, else `s2idle`); `mem` (else `freeze`)
 into `/sys/power/state`, which returns when the device wakes. Then the reverse: the hook's
-`sleep-post`; the backlight back; SIGCONT to the game; `D30net start`; `sys.thimsy.power.state=awake`.
-The family hook is run as `sh /usr/share/thimsy/family/<family>/hook sleep-pre`. A backlight that
-reads 0 when the sleep starts (Nano blanked the panel before it asked) is not written back at the
-wake, so it cannot undo Nano's own relight.
+`sleep-post`; the backlights back; SIGCONT to the game; `D30net start`; `sys.thimsy.power.state=awake`.
+The family hook is run as `sh /usr/share/thimsy/family/<family>/hook sleep-pre`.
+
+The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel
+device has one for each panel, and they are blanked and lit together, as the `brightness` request
+sets them together (nano-144's `NanoBacklight.h` drives every node). The sleep reads each one's
+`brightness`, writes 0 to it and keeps the level it read, by backlight; the wake writes each kept
+level back to its own backlight. A backlight that reads 0 when the sleep starts (Nano blanked the
+panel before it asked) is not kept and so not written at the wake, which cannot then undo Nano's own
+relight; the others are still given back. With no backlight device the plan has neither step.
 
 **The doze (W37-screen).** A sleep asked for while `thimsy-nano-scrape` runs does not suspend, as on
 Android, where the scraper's `nano_scrape` wakelock keeps the device up with the screen off. The
 session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, SIGSTOP to the game's
-group, the backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
+group, every backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
 (`D30net stop`, `sync`, the hook, `mem_sleep`, `state`) and the full wake follows it. Power, released
-1 s or more after the doze began and with the lid open, wakes it instead: the backlight back, SIGCONT
+1 s or more after the doze began and with the lid open, wakes it instead: the backlights back, SIGCONT
 to the game, `sys.thimsy.power.state=awake`. Opening the lid wakes it the same way, as on Android,
 on a clamshell such as the RG35XXSP: the doze keeps the device up, so the kernel's lid wake never
 comes, and without this the screen would stay dark and the game stopped until the scrape ends.
@@ -498,9 +534,9 @@ Thimsy Base has no logind (DECISIONS.md W37-screen-3).
 
 While a launch runs, its sleep's freeze and thaw go through the stage first (Launches, below).
 
-**A wake kept dark (SESSION-POWER's PlugWake).** A module's wake step that runs before the backlight
-comes back may keep the wake dark (`keepScreenOff`): the backlight stays off and its level stays saved
-(a later sleep does not read the dark panel's 0 over it), and once the wake's steps are done the
+**A wake kept dark (SESSION-POWER's PlugWake).** A module's wake step that runs before the backlights
+come back may keep the wake dark (`keepScreenOff`): every backlight stays off and the kept levels stay
+saved (a later sleep does not read the dark panels' 0 over them), and once the wake's steps are done the
 session sleeps again, as a doze while a module holds one. A module ends a doze with the screen on
 through `wakeScreen`, as Power does.
 
@@ -511,7 +547,9 @@ docked Cube up: the screen off and the game stopped, no suspend, so a controller
 this, `sys.thimsy.dock.idle` is `1`. Under a game, padd sends the request `wake` for a button or the
 d-pad (never a stick, at most once per 2 s), and the game gets none of that press; at the home, Nano's
 own sleep loop reads the buttons and wakes, and its `sys.gammaos.nano.dowake=1` is the same `wake`
-(its control keys' row). `wake` ends the doze with the screen on, as Power does. Pulling the TV or
+(its control keys' row). `wake` ends the doze with the screen on, as Power does; a Power press under
+way when it comes is that wake's press, as after a resume, so its release does not doze again (Nano's
+home wakes on Power's press and asks for `wake` before the release). Pulling the TV or
 the power while dozing lets the doze go and the sleep completes (the suspend). On battery or undocked
 nothing changes. nano-144 also wakes a sleeping Cube when a monitor is plugged in; here an undocked
 device suspends, and a TV's hot-plug is no wakeup source (Phase 0, TODO.md). `device.json`
@@ -545,12 +583,14 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    [--output <connector>] --rotation <deg> --cgroup <launch-<n>/game> --launch
    /run/thimsy/launch.json` (and `--sysfs <root>/sys` under `--root`; the paths are under the
    root there) in `launch-<n>/stage`, in its own session, with
-   `RLIMIT_RTPRIO` 2, the launch channel as fd 3, and `THIMSY_LAUNCH_ID=<n>`,
+   `RLIMIT_RTPRIO` 2 (and, as nano, Nano's own `RLIMIT_NICE` 40 and no `RLIMIT_MEMLOCK`, for
+   the overlay and the rescue screen it starts, then `no_new_privs`), the launch channel as fd 3,
+   and `THIMSY_LAUNCH_ID=<n>`,
    `THIMSY_LAUNCH_KIND=<kind>`, `THIMSY_LAUNCH_FD=3` and `THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-<n>`
    (empty with no cgroup) in its environment; its output goes to `/run/thimsy/log/stage.log`. It
    writes `sys.thimsy.stage.pid` and answers the request `ok`.
 5. At the stage's `spawn` the session forks the game into `launch-<n>/game`: its own session and
-   process group (`setsid`), `RLIMIT_RTPRIO` 0, the stdio the stage passed (stdin, stdout, stderr; a
+   process group (`setsid`), `RLIMIT_RTPRIO` 0, `no_new_privs` as nano, the stdio the stage passed (stdin, stdout, stderr; a
    missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
    and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
    with the game's pidfd. One game per launch: a second `spawn` is answered `spawn-failed`. A stage
@@ -609,7 +649,8 @@ writes the stage's `close`, `close_grace_ms` and `first_frame_timeout_s`, and th
 Dual-Stack Display game, CU-DUAL-PANEL-8; else left out), which the session keeps in
 `extra` (a `rotation_mode` of `hook` gives the game `THIMSY_TURN_COPY=1` while the hook is in it, DECISIONS.md
 CU-W40-D4-4). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
-and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never `ALSA_CARD`):
+and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked, or in Dual Screen with the
+monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 
 ```json
 {
@@ -636,7 +677,7 @@ and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never 
 | `kind` | `retroarch`, `standalone`, `port` or `app`. The definition's own kind wins; one of them must give it. |
 | `argv` | The program and its arguments, run as given (never through a shell). Required, non-empty strings. |
 | `env` | Variables for the game, `NAME: value` (shell names; no newline in a value). Optional. |
-| `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments. Optional (default connector, 0). |
+| `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments. Optional (default connector, 0). Nano names `output`, with rotation 0, while docked, or in Dual Screen with the monitor as the main screen (CU-REVIEW-35): the stage watches a named output for an unplug. |
 | `hook` | `linked` (the hook is in Thimsy's SDL and RetroArch), `preload` or `none`. Default: `linked` for `retroarch`, else `preload`. Nano writes it when the definition entry names a hook and leaves it out otherwise, so this default applies to a definition that names none (DECISIONS.md CU-LAUNCH-NANO-4, CU-W40-D15-3). |
 | `display` | `kms` (default) or `wayland` (O7's Stage). |
 | `sdl` | `system` (default) or `preload` (Thimsy's SDL2 replaces a port's bundled copy). |
@@ -783,7 +824,7 @@ left out (logged) until the session starts again; one that throws is logged and 
 |---|---|
 | Request verbs, by prefix (`perf:`, `launch`, `reboot:safe`) | A request the built-in verbs refuse goes to the module with the longest matching prefix. A prefix matches a body equal to it, a body starting with it when it ends in `:`, or a body starting with it and then `:`. Built-ins win: a built-in's bare name, or anything under a built-in that takes an argument (`eject:`), is refused at start and logged. The module answers at once (`ok`, `error:<why>`) or later, through its context. |
 | Uevent subsystems (`drm`, `power_supply`, `extcon`, `udc` ...) | Added to the uevent filter (`io/Netlink.h`); each event of the subsystem goes to the modules that declared it. Events of a subsystem nobody declared are dropped before they are parsed. |
-| Store keys to watch: a key, or a prefix ending in `.` or `*` | The module hears of a change of value (not of a write of the same value; a removed key reads empty). Keys in the run directory come through the session's existing watch. `persist.*` keys live in one file, so the session watches that file's directory too, only when some module watches a `persist.*` key, and compares the watched keys after each replace. |
+| Store keys to watch: a key, or a prefix ending in `.` or `*` | The module hears of a change of value (not of a write of the same value, unless a module asked for the key's next write with `Context::hearNextWrite`, as `WriteBuffer` does after a write that failed; a removed key reads empty). Keys in the run directory come through the session's existing watch. `persist.*` keys live in one file, so the session watches that file's directory too, only when some module watches a `persist.*` key, and compares the watched keys after each replace. |
 | Sleep steps: before the suspend or after the wake, at a rank | Put into the sleep plan by rank (`core/SleepPlan.h`'s `sleeprank`: 100 the power state, 200 the game stopped, 300 Wi-Fi, 400 the backlight, 500 sync, 600 the family hook, 700 `mem_sleep`, 800 the suspend; after the wake 100 the hook, 200 the backlight, 300 the game continued, 400 Wi-Fi, 900 the power state). A step runs after the built-in steps of its rank or lower; nothing runs after the suspend or after `sys.thimsy.power.state=awake`. Steps run on the session's thread and keep under a second. |
 
 **What a module gets** (`Context`): the store, the clock, `sysfs()` and `path()` under `--root`
@@ -1207,7 +1248,11 @@ the documented paths and keys and shares no code with Nano (I5).
   and the module starts it again after 1 s, as init does on Android), nice
   10, best-effort I/O at the lowest level, `oom_score_adj` 300. Output to
   `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at every 10
-  minutes while it runs). The home is made mode 0700. A fresh config serves the GUI on loopback only.
+  minutes while it runs). The home is made mode 0700 and the daemon's user's before each start, on the
+  folder's own descriptor: `/storage/.config/thimsy` lets nano replace a name it owns, so a link
+  where the home was is refused and the daemon is not started (the problem is published). Nothing
+  below the home is changed by the session; a home that root's daemon of an earlier image filled is
+  given to nano by `S00base` at boot. A fresh config serves the GUI on loopback only.
 - **Its sandbox** (device only; CU-SYNCTHING-7): before it starts, the child makes its own mount
   namespace (a slave of the session's, so drives that come later appear), loop-mounts the pack
   read-only at `/run/thimsy/syncthing/pack` (autoclear: the loop device goes with the namespace),
@@ -1218,8 +1263,8 @@ the documented paths and keys and shares no code with Nano (I5).
   `full`, `random` and `urandom` (no disks, no loop control), binds `/sys` over itself read-only and
   not recursively (configfs, the cgroup tree and debugfs below it are hidden), and makes
   `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a container runtime
-  does. Then it becomes nano (1000:1000), its home given to nano first (`kRunAsNano`, on since
-  OA-27's switch, W40-D14c). With `kRunAsNano` off it would drop every capability (bounding set
+  does. Then it becomes nano (1000:1000; `kRunAsNano`, on since OA-27's switch, W40-D14c; the home
+  is nano's already). With `kRunAsNano` off it would drop every capability (bounding set
   too), lock `SECBIT_NOROOT` and set `no_new_privs`, still able to signal root's processes and talk
   as root to services that trust uid 0; running as nano removes that. A failure
   there exits 126 before the program runs; the reason is in the log.
@@ -1233,8 +1278,8 @@ the documented paths and keys and shares no code with Nano (I5).
   SIGKILL deadline; while waiting to start again, the back-off.
 - **Fake hardware:** the tool directory's `syncthing` with the same arguments, under the root
   (`--home=<root>/storage/.config/thimsy/syncthing`), with no namespace and no change of user; the
-  pack file under the root still decides whether it starts. The E2E's `Syncthing` and
-  `SyncthingWithoutPack` run it.
+  pack file under the root still decides whether it starts. The E2E's `Syncthing`,
+  `SyncthingWithoutPack` and `SyncthingHomeIsALink` run it.
 
 ## Shader compiles
 
@@ -1326,7 +1371,11 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   a serial number hashed from the unit's serial (`/run/thimsy/unit-serial`, else the device tree's),
   `max_speed` from the block, one config with `ffs.mtp`. FunctionFS `mtp` is mounted at
   `/run/thimsy/usb/ffs`, and `/run/thimsy/mtp` is a small read-only shared tmpfs with the 16 slot
-  folders. A failure there is a kmsg line and `supported=0`.
+  folders. A failure there is a kmsg line and `supported=0`. Both names are in `/run/thimsy`,
+  where Nano's user can make a name first: `unit-serial` is read only when it is a regular file of
+  the session's own user (a link, a FIFO or a file nano made is skipped with a log line, and the
+  device tree's serial is used), and the tmpfs is mounted only on a folder that is the session's
+  alone, never on a link (`trustedDir`, as `/run/thimsy/usb`).
 - **After a restart** (W40-D8d; CU-W40-D8-4). When the gadget's `UDC` file names the UDC and the pid
   file names a live process whose command line has `umtprd`, the module takes that connection over
   instead of clearing it: nothing is made again, the slots come from `/run/thimsy/usb/slots` (the
@@ -1337,13 +1386,26 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   connection is cleared as above.
 - **When.** Nothing runs before Nano's first frame (`sys.thimsy.nano.first_frame=1`, latched). Then
   a computer on the cable (extcon `SDP`, `CDP` or `USB`; `DCP` is a charger) starts a connection.
-  A device whose block says `cable: udc` reads the UDC's state alone, once a second.
+  A device whose block says `cable: udc` reads the UDC's state alone, once a second. A UDC reads
+  `not attached` while no gadget is bound to it, so such a device binds first: after Nano's first
+  frame the responder runs and the gadget stays bound while awake, the state reads `unplugged`
+  until the UDC shows a host, and when a host that was seen goes that connection ends and a fresh
+  one is bound a second later. No device file uses `udc` yet, so this is checked in unit tests only;
+  the first extcon that shows a cable is the one read when a unit has two with a USB line.
 - **A connection.** The mounted drives of `volumes.json` are bound into their slots (`game` 0, `sd`
   1-4, `usb` 5-15; a slot keeps its drive while it stays mounted), the config is written to
   `/run/thimsy/usb/umtprd.conf` (16 `storage` lines, the empty ones `notmounted`; product the system
   name; no `sync_when_close`), `umtprd -conf` starts in its own session inside Nano's jail, and
   100 ms later the UDC is bound, retried every 100 ms while it is busy, for 2 s. `connecting` until
   the UDC reads `configured` (polled once a second while a connection exists), then `connected`.
+- **Read-only drives.** The computer gets no more than Nano has. A drive is read-only for the
+  computer when `volumes.json` says `read_only` (the device) or its `ownership` is `needs_decision`,
+  `declined` or `fs_error` (an ext2/3/4 drive mounted read-only for `nano`, OA-29): its slot's bind
+  is remounted read-only, and its `storage` line says `ro,removable` instead of `rw,removable`. The
+  bind takes its flags from this, not from the mount it binds, so the flag has to be asked for.
+  `take-ownership` during a connection is a new filling: the slot is bound again writable. `umtprd`
+  reads its config once, so the access the computer is told for a slot (filled later, or changed)
+  is the one of its line until the next connection; the bind is what refuses a write meanwhile.
 - **Drives that change.** While a connection exists, a drive that goes is told to `umtprd` first
   (`unmount:<name>` on the `/umtprd` queue, once the host has configured the device) and its bind
   detached after; a drive that comes is bound, then told (`mount:<name>`). A full queue is tried
@@ -1367,8 +1429,13 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
 Nano's transfer watch (W40-D8e, CU-W40-D8-5) reads the byte count of `umtprd`'s `io_thread`
-from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). `umtprd` runs as root in Nano's
-jail until OA-27. Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
+from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). The kernel shows
+a thread's `io` file only to the process's own user, so `umtprd` runs as Nano's user: in Nano's jail,
+as nano (1000:1000) with no other group and `no_new_privs`, since OA-27's switch
+(`core/UsbGadget.h` `kRunAsNano`; `mtp_plan.md` 4.2). FunctionFS is mounted with
+`uid=1000,gid=1000` so it can open `ep0` and the endpoints, and a file a computer writes to an
+ext4 drive is nano's. Unchecked on a unit: that `umtprd` 1.8.1 starts as nano (its queue, the
+endpoints). Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
 the 2 s bind window, the 2 s release window (it holds the session's loop that long at most), and that the slot binds reach the responder through the jail's slave
 namespace.
 
@@ -1405,7 +1472,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/usr/share/thimsy/gpu.json` | read: the GPU pack's environment for Nano (At start) |
 | `/run/thimsy/nano.pid`, `/run/thimsy/padd.pid` | the processes it supervises |
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |
-| `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start |
+| `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start: only as a regular file of at most 64 KiB, with no link followed and a FIFO not waited on (the folder is one `nano` can make names in); anything else is a log line and an empty set |
 | `/storage/thimsy/packs/syncthing.erofs` | read: the Syncthing pack, mounted only inside the daemon's namespace (Syncthing, above) |
 | `/storage/.config/thimsy/syncthing/` | the Syncthing daemon's home (`config.xml`, its keys and database), mode 0700 |
 | `/run/thimsy/syncthing/pack`, `/run/thimsy/syncthing/syncthing.pid` | the pack's mount point (empty outside the daemon's namespace) and the daemon's pid; `/run/thimsy/log/syncthing.log` its output |

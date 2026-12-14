@@ -23,13 +23,19 @@
 //            pid through the stage); /run/thimsy/launch.json's ROM and definition for the Close
 //            dialog's name; the screen from sys.thimsy.power.state; the CPU Quick Menu setting
 //            (persist.gammaos.nano.rescue.always); the overlay alive from the heartbeat's pid.
-//   Actions  suspend and resume: the stage's `pause` and `resume`; terminate: `close now` (OA-80);
-//            killDirect: the session's `quit-game` request; thawDirect: `resume` again; power: the
+//   Actions  suspend and resume: the stage's `pause rescue` and `resume rescue` (a reason of its
+//            own: the overlay's exit drops only the overlay's, and the stage drops this one when
+//            thimsy-rescue exits); terminate: `close now` (OA-80);
+//            killDirect: the session's `quit-game` request; thawDirect: `resume rescue` again; power: the
 //            session's `poweroff` and `reboot`; restartOverlay: `overlay-reset`; setDropInput: the
 //            intercept lease on thimsy-rescue's own tap connection (a callback, the main's input);
 //            setRescueActive: sys.gammaos.nano.rescue_active (the overlay leaves the raise to the
-//            CPU menu) and the stage's `rescue-active` (it holds the overlay's respawn); clearSummon: nothing (padd's
-//            summons are records, not held keys); raiseHome: nothing (no overlay home on Linux).
+//            CPU menu) and the stage's `rescue-active` (it holds the overlay's respawn); clearSummon:
+//            qs_summon=0 and, with overlayToo, show_overlay=0, as nano-144's (padd writes both as
+//            keys that stay set, Router.cpp's Summon, and only the overlay's own hide cleared
+//            show_overlay: left at 1 after a menu the overlay never showed, the core read the
+//            next tick as a new summon and Resume reopened the menu); raiseHome: nothing (no
+//            overlay home on Linux).
 //
 // Everything outside the process is behind Options' functions, so the host tests run the whole
 // core through these classes with a fake stage, session and property store.
@@ -125,7 +131,7 @@ public:
     void restartOverlay() override;
     void setDropInput(bool on) override;
     void setRescueActive(bool on) override;
-    void clearSummon(bool) override {}
+    void clearSummon(bool overlayToo) override;
     void raiseHome() override {}
     void log(const std::string& line) override;
 

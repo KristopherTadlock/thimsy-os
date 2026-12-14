@@ -1037,6 +1037,34 @@ TEST_F(SharedBackTest, WithTheMenuShownItIsTheMenusBack) {
     EXPECT_TRUE(actions.empty());
 }
 
+// The guarantee's delay goes by the device (Android's NanoKeys.sharedBack, given to nanoBackHoldKey
+// at every Back press), not by the path the press took: 4.5 s with the menu shown too, and with
+// Toolbox's switch off (CU-W40-C4-2).
+TEST_F(SharedBackTest, WithTheMenuShownTheGuaranteeStillWaitsFourAndAHalfSeconds) {
+    chords.setMenuShown(true);
+    key(kPad, KEY_BACK, true, 0);
+    tick(3000);
+    EXPECT_TRUE(actions.empty());
+    EXPECT_EQ(chords.nextDeadlineNs(), 4500 * kMs);
+    tick(4499);
+    EXPECT_TRUE(actions.empty());
+    tick(4500);
+    EXPECT_EQ(actions, Strings{"go-home"});
+}
+
+TEST_F(SharedBackTest, WithTheToolboxSwitchOffTheGuaranteeStillWaitsFourAndAHalfSeconds) {
+    ChordConfig c = chords.config();
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    key(kPad, KEY_BACK, true, 0);
+    tick(500);
+    EXPECT_EQ(actions, Strings{"quit -1"});  // plain Back's long press
+    tick(3000);
+    EXPECT_EQ(actions.size(), 1u);
+    tick(4500);
+    EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
+}
+
 TEST(ChordConfig, ThePackagesKeys) {
     std::map<std::string, std::string> p;
     auto prop = [&](const std::string& k) {

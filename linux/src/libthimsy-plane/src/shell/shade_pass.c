@@ -73,6 +73,10 @@ static GLuint s_dead_textures[TP_FB_MAX * 2];
 static int s_dead_texture_count;
 static tp_scanout s_retired[TP_RING];          /* an old ring, freed after the next flip */
 static int s_retired_count;
+/* The turned copy's old ring, in slots of its own: sharing the shader's, a size change with both on
+ * found them full and removed the turned buffer the plane was still showing. */
+static tp_scanout s_turn_retired[TP_RING];
+static int s_turn_retired_count;
 static int64_t s_retired_at;
 static long s_budget_px = -1;
 /* The pixel grid on path S2: its passes in the game's context (tp_g.s2_ctx), made there. */
@@ -614,6 +618,8 @@ static void free_retired(void) {
     int i;
     for (i = 0; i < s_retired_count; i++) free_scanout(&s_retired[i]);
     s_retired_count = 0;
+    for (i = 0; i < s_turn_retired_count; i++) free_scanout(&s_turn_retired[i]);
+    s_turn_retired_count = 0;
 }
 
 static void free_ring(int keep_on_screen) {
@@ -1045,7 +1051,7 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
         return 0;
     }
     adopt_pending_locked();
-    if (s_retired_count && tp_g.shade.last_flip_ns > s_retired_at) free_retired(); /* needs the context */
+    if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired(); /* needs the context */
     if (tp_g.chain == NULL) { /* still compiling: unshaded until it is linked (divergence 5) */
         restore_current(&sv);
         return 0;
@@ -1182,8 +1188,8 @@ static int turn_program_locked(void) {
 static void turn_free_ring(int keep_on_screen) {
     int i;
     for (i = 0; i < tp_g.turn_ring_count; i++) {
-        if (keep_on_screen && s_retired_count < TP_RING) {
-            s_retired[s_retired_count++] = tp_g.turn_ring[i];
+        if (keep_on_screen && s_turn_retired_count < TP_RING) {
+            s_turn_retired[s_turn_retired_count++] = tp_g.turn_ring[i];
             s_retired_at = tp_now_ns();
         } else
             free_scanout(&tp_g.turn_ring[i]);
@@ -1284,7 +1290,7 @@ uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     if (tp_g.turn_deg == 0 || tp_g.turn_failed) return 0;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
-    if (s_retired_count && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
+    if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
     tex = shade_ring_texture(fb_id, &like);
     fb = tex ? &like : NULL;
     if (fb == NULL) {
@@ -1813,6 +1819,8 @@ void tp_shade_free_locked(void) {
         }
         for (i = 0; i < tp_g.ring_count; i++) tp_g.ring[i].renderbuffer = tp_g.ring[i].fbo = tp_g.ring[i].tex = 0;
         for (i = 0; i < s_retired_count; i++) s_retired[i].renderbuffer = s_retired[i].fbo = s_retired[i].tex = 0;
+        for (i = 0; i < s_turn_retired_count; i++)
+            s_turn_retired[i].renderbuffer = s_turn_retired[i].fbo = s_turn_retired[i].tex = 0;
     }
     for (i = 0; i < TP_FB_MAX; i++) {
         if (tp_g.fbs.fbs[i].in_use && tp_g.fbs.fbs[i].cookie) {

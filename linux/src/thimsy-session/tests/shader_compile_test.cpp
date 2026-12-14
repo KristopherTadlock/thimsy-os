@@ -180,6 +180,21 @@ TEST(ShaderCompile, AnUnreadableJobOrArgumentIsRefused) {
     EXPECT_TRUE(r.io.started.empty());
 }
 
+// Nano's ids come from its clock and stay within nine digits (ShadeCompile.h jobId, kJobIdMax): the
+// largest one runs and its result carries it; one digit more is not a job.
+TEST(ShaderCompile, TheLargestJobIdRunsAndALongerOneIsRefused) {
+    ShadercRig r;
+    r.begin();
+    r.io.job = "id " + std::to_string(ls::kJobIdMax) + "\npreset /data/media/0/RetroArch/shaders/crt.slangp\n";
+    EXPECT_EQ(r.ask("shaderc"), "ok");
+    ASSERT_EQ(r.io.started.size(), 1u);
+    r.end(0, exitStatus(0));
+    EXPECT_EQ(r.result(), "999999999 exited 0");
+    r.io.job = "id 1036800000\npreset /data/media/0/RetroArch/shaders/crt.slangp\n";   // a clock's 12 days
+    EXPECT_EQ(r.ask("shaderc"), "error:bad id");
+    EXPECT_EQ(r.io.started.size(), 1u);
+}
+
 TEST(ShaderCompile, AFailedStartIsNotStarted) {
     ShadercRig r;
     r.io.failStart = true;

@@ -17,7 +17,9 @@
 #include <vector>
 
 #include "core/NanoJail.h"
+#include "io/Privileges.h"
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 #include "io/Sysfs.h"
 #include "thimsy/atomic_file.h"
 
@@ -74,6 +76,7 @@ class SystemUsbIo : public UsbIo {
     }
 
     bool prepare(const Gadget& g, const std::string& model, const std::string& serial, std::string* err) override {
+        if (!runDirIsOurs(true, err)) return false;
         if (!mountConfigfs(err)) return false;
         const std::string gd = ctx_.path(kGadgetDir);
         if (!makeDirs(gd)) {
@@ -114,19 +117,18 @@ class SystemUsbIo : public UsbIo {
 
     std::string extconState() override {
         const Sysfs& fs = ctx_.sysfs();
+        std::vector<std::string> texts;
         for (const std::string& n : fs.list("/sys/class/extcon")) {
             std::string text;
-            Cable c;
-            if (fs.readAll("/sys/class/extcon/" + n + "/state", &text) && extconCable(text, &c)) return text;
+            if (fs.readAll("/sys/class/extcon/" + n + "/state", &text)) texts.push_back(text);
         }
-        return "";
+        return pickExtcon(texts);
     }
 
     std::string unitSerial() override {
-        for (const char* f : kUnitSerialFiles) {
-            std::string s;
-            if (ctx_.sysfs().readAll(f, &s) && !s.empty()) return s;
-        }
+        std::string s;
+        if (publishedSerial(&s) && !s.empty()) return s;
+        if (ctx_.sysfs().readAll(kDeviceTreeSerial, &s) && !s.empty()) return s;
         return "";
     }
 
@@ -203,8 +205,11 @@ class SystemUsbIo : public UsbIo {
         if (!fake_) {
             std::vector<std::string> mask, dirs;
             ctx_.launchJail(&mask, &dirs);
+            // The jail as root, then Nano's user with no other group and no_new_privs
+            // (io/Privileges.h; kRunAsNano's comment says why). The log is already open.
             s.preExec = [mask, dirs](std::string* err) {
-                return (mask.empty() && dirs.empty()) || applyJail(mask, dirs, err);
+                if (!(mask.empty() && dirs.empty()) && !applyJail(mask, dirs, err)) return false;
+                return !kRunAsNano || dropPrivileges(true, kNanoUid, kNanoGid, err);
             };
         }
         const pid_t pid = ctx_.spawn(std::move(s), std::move(onExit));
@@ -246,6 +251,7 @@ class SystemUsbIo : public UsbIo {
     pid_t liveConnection(const std::string& udc) override {
         std::string bound;
         if (!ctx_.sysfs().readLine(std::string(kGadgetDir) + "/UDC", &bound) || bound != udc) return 0;
+        if (!runDirIsOurs(false, nullptr)) return 0;
         const pid_t pid = readPidFile(ctx_.path(kPidFile));
         if (pid <= 0 || !alive(pid) || cmdline(pid).find("umtprd") == std::string::npos) return 0;
         return pid;
@@ -290,7 +296,8 @@ class SystemUsbIo : public UsbIo {
 
     void clearLeftover() override {
         unbind();
-        const pid_t pid = readPidFile(ctx_.path(kPidFile));
+        // A pid file in a folder nano made names nothing of the session's.
+        const pid_t pid = runDirIsOurs(false, nullptr) ? readPidFile(ctx_.path(kPidFile)) : 0;
         if (pid > 0 && alive(pid) && cmdline(pid).find("umtprd") != std::string::npos) {
             ctx_.log("stopping the umtprd a session before left (" + std::to_string(pid) + ")");
             if (!fake_) kill(-pid, SIGTERM);
@@ -303,6 +310,38 @@ class SystemUsbIo : public UsbIo {
     }
 
  private:
+    // The run folder (the config umtprd reads, the pid file, FunctionFS's mount point) is in
+    // /run/thimsy, where Nano's user can make a name: only a folder that is root's alone is used,
+    // never one nano made first or a link (io/RunPaths.h). The fake hardware's root is the test's.
+    bool runDirIsOurs(bool make, std::string* err) {
+        if (fake_) return true;
+        const std::string dir = ctx_.path(kRunDir);
+        if (make && !makeDirs(dir.substr(0, dir.rfind('/')))) {
+            if (err) *err = dir + ": " + strerror(errno);
+            return false;
+        }
+        return trustedDir(dir, make, err);
+    }
+
+    // The published serial (kUnitSerialDir is /run/thimsy, where Nano's user can make a name): read
+    // only when it is a regular file of the session's own user. A link or a FIFO is never opened
+    // through or waited on (readRegularIn), and a file nano planted is not this unit's serial.
+    // /run/thimsy's sticky bit keeps a file that passed the owner test in place for the read.
+    bool publishedSerial(std::string* out) {
+        const std::string dir = ctx_.path(kUnitSerialDir);
+        const std::string path = dir + "/" + kUnitSerialName;
+        struct stat st;
+        if (lstat(path.c_str(), &st) != 0) return false;
+        std::string why;
+        if (!S_ISREG(st.st_mode) || st.st_uid != geteuid()) {
+            why = path + " is not the session's own regular file";
+        } else if (readRegularIn(dir, kUnitSerialName, kUnitSerialMax, out, &why)) {
+            return true;
+        }
+        ctx_.log("unit serial not read: " + why);
+        return false;
+    }
+
     bool mountConfigfs(std::string* err) {
         const std::string root = ctx_.path(std::string(kConfigfs) + "/usb_gadget");
         struct stat st;
@@ -326,7 +365,10 @@ class SystemUsbIo : public UsbIo {
             return false;
         }
         if (fake_ || isMountPoint(dir)) return true;
-        if (mount(kFfsName, dir.c_str(), "functionfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0) {
+        // For the responder's user (ffsMountData): a nano umtprd must open ep0 and the endpoints.
+        const std::string data = ffsMountData(kRunAsNano, kNanoUid, kNanoGid);
+        if (mount(kFfsName, dir.c_str(), "functionfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
+                  data.empty() ? nullptr : data.c_str()) != 0) {
             *err = std::string("mount functionfs: ") + strerror(errno);
             return false;
         }
@@ -335,10 +377,14 @@ class SystemUsbIo : public UsbIo {
 
     bool makeSlotRoot(std::string* err) {
         const std::string root = ctx_.path(kSlotRoot);
-        if (!makeDirs(root)) {
+        // Under /run/thimsy, as the run folder: the tmpfs is mounted, and the slots are made, only on
+        // a folder that is the session's alone, never on a link or on one nano made first
+        // (io/RunPaths.h). The session's own tmpfs from a run before this one passes the same test.
+        if (!makeDirs(root.substr(0, root.rfind('/')))) {
             *err = root + ": " + strerror(errno);
             return false;
         }
+        if (!trustedDir(root, true, err)) return false;
         if (fake_) {
             for (size_t s = 0; s < kSlotCount; ++s) makeDirs(ctx_.path(slotPath(s)));
             return true;

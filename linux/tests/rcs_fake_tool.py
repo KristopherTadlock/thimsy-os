@@ -191,10 +191,25 @@ def read_bytes(path: Path, offset: int, length: int) -> bytes:
 
 EXFAT_HEAP = 256          # ClusterHeapOffset, in volume sectors
 EXFAT_ROOT_CLUSTER = 4
+EXFAT_SERIAL = 0x1234ABCD  # the first format's VolumeSerialNumber
+
+
+def exfat_serial(formats: int) -> int:
+    """The serial of a disk's format number FORMATS (0 is the first). The real
+    mkfs.exfat gives each format a new serial; so does the fake, in a way a
+    test can name: 1234-ABCD, then 1235-ABCE, 1236-ABCF, ..."""
+    return (EXFAT_SERIAL + 0x00010001 * formats) & 0xFFFFFFFF
+
+
+def exfat_serial_name(formats: int) -> str:
+    """exfat_serial as thimsy-session names the drive's folder (XXXX-XXXX)."""
+    n = exfat_serial(formats)
+    return "%04X-%04X" % (n >> 16, n & 0xFFFF)
 
 
 def exfat_boot_sector(volume_bytes: int, bpss: int = 9, spcs: int = 3,
-                      root_cluster: int = EXFAT_ROOT_CLUSTER) -> bytes:
+                      root_cluster: int = EXFAT_ROOT_CLUSTER,
+                      serial: int = EXFAT_SERIAL) -> bytes:
     """An exFAT main boot sector (Microsoft's exFAT specification, 3.1)."""
     b = bytearray(1 << bpss)
     b[0:3] = b"\xeb\x76\x90"
@@ -203,7 +218,7 @@ def exfat_boot_sector(volume_bytes: int, bpss: int = 9, spcs: int = 3,
     heap = EXFAT_HEAP
     clusters = max(0, (vol - heap) >> spcs)
     struct.pack_into("<QQIIIIIIHHBBBB", b, 64, 0, vol, 128, 128, heap, clusters,
-                     root_cluster, 0x1234ABCD, 0x0100, 0, bpss, spcs, 1, 0x80)
+                     root_cluster, serial, 0x0100, 0, bpss, spcs, 1, 0x80)
     b[510:512] = b"\x55\xaa"
     return bytes(b)
 
@@ -218,12 +233,13 @@ def exfat_label_entry(label: str) -> bytes:
 
 
 def write_exfat(path: Path, offset: int, volume_bytes: int, label: str, *,
-                bpss: int = 9, spcs: int = 3, complete: bool = True) -> None:
+                bpss: int = 9, spcs: int = 3, complete: bool = True,
+                serial: int = EXFAT_SERIAL) -> None:
     """A small exFAT at byte OFFSET of PATH: the main and backup boot sectors
     (sectors 0 and 12) and, when complete, the root directory's first entries
     (volume label, allocation bitmap, up-case table)."""
     ss = 1 << bpss
-    boot = exfat_boot_sector(volume_bytes, bpss, spcs)
+    boot = exfat_boot_sector(volume_bytes, bpss, spcs, serial=serial)
     patch_bytes(path, offset, boot)
     patch_bytes(path, offset + 12 * ss, boot)
     if not complete:
@@ -420,9 +436,12 @@ def mkfs_exfat(args: List[str]) -> int:
     img = image_path(root, info["disk"])
     if mode in ("torn", None, "after") and img.exists():
         ss = d["sector_size"]
+        # A new serial at each format of this disk, as the real tool gives.
+        formats = d.get("exfat_formats", 0)
+        d["exfat_formats"] = formats + 1
         write_exfat(img, p["start"] * ss, p["size"] * ss, label,
                     bpss=ss.bit_length() - 1, spcs=3 if ss == 512 else 0,
-                    complete=mode != "torn")
+                    complete=mode != "torn", serial=exfat_serial(formats))
     if mode == "torn":
         p["fs"] = {"type": "exfat", "label": label, "complete": False}
         save_disk(root, d)

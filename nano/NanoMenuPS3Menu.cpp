@@ -4987,14 +4987,18 @@ std::string NanoMenu::actionAppLabel(const std::string& pkg) {
 void NanoMenu::padOpenTick() {
     // Launch App on Linux (CU-W40-D5-9): padd asked the home to start an app. Four times a second;
     // only while the home could start it now, so a request that waits too long goes stale in the
-    // seam (kPadOpenFreshMs) and never starts something late. Always empty on the firmware.
+    // seam (kPadOpenFreshMs) and never starts something late. Never asked on the firmware.
     const int64_t now = uptimeMillis();
     if (now - mPadOpenPolledMs < 250) return;
     mPadOpenPolledMs = now;
-    if (mOverlayMode || !isLaunchReady() || biosWorkerBusy() || mLaunchPending || mWaitForRelease
-            || mLaunchFadeStart != 0)
-        return;
-    if (std::optional<std::string> id = nanoseam::padopen::take()) {
+    // Whether the home could start it is asked only with a request waiting (takeWhenReady): on the
+    // idle home isLaunchReady() would start and use up the one-time waits for the card and for the
+    // screens, which belong to a launch (platform/seams/PadOpen.h).
+    const std::optional<std::string> id = nanoseam::padopen::takeWhenReady([this]() {
+        return !mOverlayMode && isLaunchReady() && !biosWorkerBusy() && !mLaunchPending && !mWaitForRelease
+               && mLaunchFadeStart == 0;
+    });
+    if (id) {
         ALOGI("NanoMenu: a button action launches %s", id->c_str());
         launchInstalledApp(*id, false);
     }
@@ -11979,6 +11983,18 @@ std::string gsRootPath(const GsRoot& r, const std::string& raDir) {
     return nanoseam::shadercompile::rootPath(r.kind);
 }
 
+// The browser's roots as they are named now, for shaderc's --root list. Not only those that exist:
+// each compile passes the ones that resolve then (ShadeLauncher::start), so a games drive mounted
+// after Nano started, or a config folder RetroArch made since, is searched.
+std::vector<std::string> shaderCompileRoots(const std::string& raDir) {
+    std::vector<std::string> roots;
+    for (int i = 0; i < kNumShaderRoots; i++) {
+        const std::string root = gsRootPath(kShaderRoots[i], raDir);
+        if (!root.empty()) roots.push_back(root);
+    }
+    return roots;
+}
+
 // An option chooser row's spec, "key|v1:l1,v2:l2,...|title", from one of the shared lists.
 std::string gsOptSpec(const char* key, const gs_option* opts, int n, const char* title) {
     std::string spec = std::string(key) + "|";
@@ -12134,6 +12150,9 @@ void NanoMenu::shaderApplyType(int sel) {
         if (gs_type_is_custom(t)) {
             unlink(kShaderMetaPath);
             mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
+            // Where Nano launches the compile: the launcher writes the metadata again, also when
+            // the type chosen is the one already on (no key changed then).
+            if (nanoshade::running()) nanoshade::picked(shaderCompileRoots(retroarchDirRaw()));
         }
     }
     shaderLoadParams();
@@ -12525,20 +12544,13 @@ void NanoMenu::shaderMetaTick() {
 }
 
 // Where Nano launches the custom-preset compile (Linux), the driver's thread, with the browser's
-// roots that exist as shaderc's --root list (nanoshade::start does nothing elsewhere). Called from
-// the loop's half-second checks once storage is up; acts once per process.
+// roots as shaderc's --root list (nanoshade::start does nothing elsewhere). Called from the loop's
+// half-second checks once storage is up; acts once per process.
 void NanoMenu::shaderCompileStart() {
     static bool sStarted = false;
     if (sStarted) return;
     sStarted = true;
-    const std::string raDir = retroarchDirRaw();
-    std::vector<std::string> roots;
-    for (int i = 0; i < kNumShaderRoots; i++) {
-        const std::string root = gsRootPath(kShaderRoots[i], raDir);
-        struct stat st;
-        if (!root.empty() && stat(root.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) roots.push_back(root);
-    }
-    nanoshade::start(roots);
+    nanoshade::start(shaderCompileRoots(retroarchDirRaw()));
 }
 
 // Open the custom-preset browser at the RetroArch subfolder that matches the active
@@ -12636,7 +12648,9 @@ void NanoMenu::shaderSelectPreset(const std::string& path) {
     unlink(kShaderValsPath);
     mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
     mShaderParams.clear();
-    nanoshade::nudge();   // where Nano launches the compile: look the preset up now
+    // Where Nano launches the compile: look the preset up now, also when it is the one already on
+    // (no key changed then, and the launcher writes the metadata removed above again).
+    if (nanoshade::running()) nanoshade::picked(shaderCompileRoots(retroarchDirRaw()));
     // Stay in the file browser so the user can try shaders back to back: the chosen
     // preset applies live (SurfaceFlinger reloads on the prop change) and the browser
     // row marks the active one (see resolvePs3ItemValue). No stack pop, no menu close.
@@ -14170,7 +14184,9 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         }
         nanotouch::turnBack(mTouchDevRot, nx, ny);   // the inverse rotation of the mounting
     } else if (!mOskTouchSwap && !mOskTouchFlipX && !mOskTouchFlipY) {
-        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), nx, ny);   // the platform's mounting
+        // The platform's mounting; the home's own turn (Screen Orientation, Linux) is told apart so
+        // a mounting given by flags still follows it. 0 on the firmware and for the overlay's canvas.
+        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
     }
     nanotouch::calibrate(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a

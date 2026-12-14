@@ -189,23 +189,47 @@ sha256sum)
 	;;
 dd)
 	# The disk's bytes are dev/<disk>.img (rcs_fake_tool.py); none: a blank
-	# disk (zeros). THIMSY_FAKE_FAIL=dd: a read error.
+	# disk (zeros). A partition's node reads its disk's bytes from the
+	# partition's start (sys/class/block/<disk>/<partition>/start, in 512-byte
+	# sectors; the scripts read with bs=512). THIMSY_FAKE_FAIL=dd: a read error.
 	case " ${THIMSY_FAKE_FAIL:-} " in
 	*" dd "*) exit 1 ;;
 	esac
+	img= pstart=0 skipped=
+	for a in "$@"; do
+		case $a in
+		if=*)
+			f=${a#if=}
+			if [ -f "$f.img" ]; then
+				img=$f.img
+			else
+				for s in "$R"/sys/class/block/*/"${f##*/}"/start; do
+					[ -f "$s" ] || continue
+					d=${s%/*}
+					d=${d%/*}
+					[ -f "$R/dev/${d##*/}.img" ] || continue
+					img=$R/dev/${d##*/}.img
+					read -r pstart < "$s"
+				done
+			fi
+			;;
+		esac
+	done
 	n=$#
 	while [ "$n" -gt 0 ]; do
 		a=$1
 		shift
 		n=$((n - 1))
 		case $a in
-		if=*)
-			a=if=${a#if=}.img
-			[ -f "${a#if=}" ] || a=if=/dev/zero
+		if=*) a=if=${img:-/dev/zero} ;;
+		skip=*)
+			a=skip=$((${a#skip=} + pstart))
+			skipped=1
 			;;
 		esac
 		set -- "$@" "$a"
 	done
+	[ -n "$skipped" ] || set -- "$@" "skip=$pstart"
 	exec dd "$@"
 	;;
 dbus-daemon)
@@ -610,6 +634,62 @@ class TestS00Base(WorldCase):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
 
+    # Review fix for #58 to #60. Root's scripts write through these names after Nano runs, and
+    # nano may write /run/thimsy (1775) and /tmp: they are made here, as root's, so the sticky bit
+    # keeps nano from putting a link or a folder of its own under the name first.
+    def test_names_root_writes_later_are_made_before_nano_runs(self) -> None:
+        self.w.mounted_root("179:19")
+        (self.w.root / "tmp").mkdir(exist_ok=True)
+        os.symlink("../tmp/resolv.conf", str(self.w.root / "etc/resolv.conf"))
+        self.w.run(INITD + "/S00base", "start")
+        for d, mode in (("run/thimsy/net", 0o755), ("tmp/dbus", 0o755), ("run/thimsy/ssh", 0o700)):
+            self.assertTrue((self.w.root / d).is_dir(), d)
+            self.assertEqual((self.w.root / d).stat().st_mode & 0o7777, mode, d)
+        # D15swap's and D50ssh's locks, which they open with O_CREAT as root
+        for f in ("swap.lock", "ssh.lock"):
+            self.assertTrue((self.w.root / "run/thimsy" / f).is_file(), f)
+            self.assertIn("LOCK=$R/run/thimsy/" + f,
+                          (self.w.root / INITD / "deferred" / ("D15swap" if f[1] == "w" else "D50ssh")).read_text())
+        self.assertIn("RUN_DIR=$R/run/thimsy/ssh\n", (self.w.root / INITD / "deferred/D50ssh").read_text())
+        # /etc/resolv.conf's file in /tmp (Buildroot's link), which wpa-action writes through
+        self.assertEqual(self.w.read("tmp/resolv.conf"), "")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        for c in chown:
+            for a in c[1:]:
+                self.assertFalse(a.startswith(("/run/thimsy/net", "/run/thimsy/ssh", "/tmp"))
+                                 or a in ("/run/thimsy/swap.lock", "/run/thimsy/ssh.lock"), c)
+
+    def test_a_resolv_conf_that_is_a_file_is_left_alone(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.write("etc/resolv.conf", "nameserver 192.0.2.1\n")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read("etc/resolv.conf"), "nameserver 192.0.2.1\n")
+
+    # Review fix for #58 to #60 (C2). The log folder stays root's, and the logs Nano's user opens by
+    # name are nano's files in it: Nano's ring (log.cpp opens nano.log again and cuts it back) and
+    # the stage's game.log, overlay.log and rescue.log (Stage.cpp; the stage runs as nano).
+    def test_nanos_logs_are_nanos_files_in_roots_log_folder(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        log = self.w.root / "run/thimsy/log"
+        self.assertEqual(log.stat().st_mode & 0o7777, 0o755)
+        names = ["nano.log", "game.log", "overlay.log", "rescue.log"]
+        for n in names:
+            self.assertTrue((log / n).is_file(), n)
+            self.assertEqual((log / n).stat().st_mode & 0o777, 0o644, n)
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertIn(["1000:1000"] + ["/run/thimsy/log/" + n for n in names], chown)
+        for c in chown:   # the folder itself, and root's logs in it, are never given away
+            self.assertNotIn("/run/thimsy/log", c)
+            self.assertNotIn("/run/thimsy/log/boot.log", c)
+        stage = (LINUX / "src/thimsy-stage/src/Stage.cpp").read_text(encoding="utf-8")
+        for n in names[1:]:
+            self.assertIn('opts_.logDir + "/%s"' % n, stage)
+        self.assertIn('std::string logDir = "/run/thimsy/log";',
+                      (LINUX / "src/thimsy-stage/src/Stage.h").read_text(encoding="utf-8"))
+        self.assertIn('kLogFile = "/run/thimsy/log/nano.log";',
+                      (LINUX.parent / "nano/platform/linux/main_linux.cpp").read_text(encoding="utf-8"))
+
     # wbuf-6 (DECISIONS.md CU-W40-D8-5): the write buffer's idle size, nano-144's post-fs-data
     # values, which are NanoWriteBufferCap.h's kIdleCap and half of it.
     def test_write_buffer_is_set_before_storage(self) -> None:
@@ -714,7 +794,7 @@ class TestS00Base(WorldCase):
     # protected_* switches against files nano plants in them.
     def test_run_dirs_for_group_nano(self) -> None:
         self.w.mounted_root("179:19")
-        for f in ("protected_regular", "protected_fifos"):
+        for f in ("protected_regular", "protected_fifos", "protected_symlinks", "protected_hardlinks"):
             self.w.write("proc/sys/fs/" + f, "0\n")
         self.w.run(INITD + "/S00base", "start")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
@@ -729,6 +809,138 @@ class TestS00Base(WorldCase):
         self.assertEqual((self.w.root / "run/thimsy/osk").stat().st_mode & 0o7777, 0o700)
         for f in ("protected_regular", "protected_fifos"):
             self.assertEqual(self.w.read("proc/sys/fs/" + f), "2")
+        # The kernel leaves these two off; nothing else in the image turns them on.
+        for f in ("protected_symlinks", "protected_hardlinks"):
+            self.assertEqual(self.w.read("proc/sys/fs/" + f), "1")
+
+    # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
+    # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
+    GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm", "/storage/.config/drastic",
+                  "/storage/.config/flycast", "/storage/.config/mupen64plus",
+                  "/storage/.local", "/storage/.cache", "/storage/ports"]
+
+    def owned_trees(self) -> List[str]:
+        """The paths of nano_owner's one recursive chown."""
+        rh = [c["args"] for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"]
+        self.assertEqual(len(rh), 1, rh)
+        self.assertEqual(rh[0][1], "1000:1000")
+        return rh[0][2:]
+
+    def test_game_folders_are_made_and_given_to_nano(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        for d in self.GAME_TREES + ["/storage/.local/share"]:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+        for d in self.GAME_TREES:
+            self.assertIn(d, owned)
+        # /storage and /storage/.config stay root's: never in the list themselves.
+        self.assertNotIn("/storage", owned)
+        self.assertNotIn("/storage/.config", owned)
+
+    def test_every_folder_a_definition_names_is_in_a_tree_of_nanos(self) -> None:
+        """Each /storage path mods/emulators/*.json names for a Linux launch with HOME=/storage
+        (its config home and file, its folders, its BIOS folders), XDG's data and cache homes
+        under that HOME, and PortMaster's folder, are inside a tree S00base made and gave to
+        nano: a game, as nano, can make the rest itself."""
+        defs = LINUX.parent / "mods" / "emulators"
+        if not defs.is_dir():
+            self.skipTest("mods/emulators is not in this tree")
+        wanted: Dict[str, str] = {}
+        for f in sorted(defs.glob("*.json")):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            launches = (d.get("launch") or {}).get("linux") or []
+            homes = {(l.get("env") or {}).get("HOME") for l in launches} - {None}
+            if not homes:
+                continue
+            self.assertEqual(homes, {"/storage"}, f.name)
+            home = (d.get("config") or {}).get("home", "")
+            paths = [home, (d.get("config") or {}).get("main", "")]
+            paths += list((d.get("folders") or {}).values())
+            for b in d.get("bios") or []:
+                paths += [b.get("dir", ""), b.get("no_card_dir", "")]
+            for path in paths:
+                path = path.replace("{home}", home)
+                if path.startswith("/storage/") and "{" not in path:
+                    wanted[path] = f.name
+        self.assertIn("/storage/.config/ppsspp", wanted)          # the definitions were read
+        wanted["/storage/.local/share"] = "XDG_DATA_HOME under HOME=/storage"
+        wanted["/storage/.cache"] = "XDG_CACHE_HOME under HOME=/storage"
+        wanted["/storage/.cache/thimsy/shaders"] = "thimsy-shaderc's cache (review C4)"
+        mk = (LINUX / "package/thimsy-portmaster/thimsy-portmaster.mk").read_text(encoding="utf-8")
+        self.assertIn("ln -sfn /storage/ports $(TARGET_DIR)/roms/ports", mk)
+        wanted["/storage/ports/PortMaster"] = "thimsy-portmaster (/roms/ports)"
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        for path, why in sorted(wanted.items()):
+            with self.subTest(path=path, why=why):
+                tree = [t for t in owned if path == t or path.startswith(t + "/")]
+                self.assertTrue(tree, "nothing S00base gives to nano holds %s" % path)
+                self.assertTrue((self.w.root / tree[0].lstrip("/")).is_dir(), tree[0])
+
+    def test_a_card_of_the_tree_before_gets_the_game_folders_once(self) -> None:
+        """A card whose tree and owners are the versions before (.tree-v1, .owner 2): the folders
+        are made, a folder a root game left is kept with its files, and all are given to nano."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        for d in self.GAME_TREES:
+            shutil.rmtree(str(self.w.root / d.lstrip("/")))
+        self.w.write("storage/.config/drastic/config/drastic.cfg", "roots\n")
+        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v1").write_text("", encoding="utf-8")
+        (cfg / ".owner").write_text("2\n", encoding="utf-8")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        for d in self.GAME_TREES:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+            self.assertIn(d, owned)
+        self.assertEqual(self.w.read("storage/.config/drastic/config/drastic.cfg"), "roots\n")
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertFalse((cfg / ".tree-v1").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        # Once: the next boot makes and gives nothing.
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"])
+
+    def test_a_tree_finished_at_a_later_boot_is_given_then(self) -> None:
+        """A boot that could not make one folder still records the owners' version; the boot that
+        finishes the tree gives the trees again, so the late folder is not left root's."""
+        self.w.mounted_root("179:19")
+        self.w.write("storage/ports", "in the way\n")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        self.assertIn("the /storage tree is incomplete", self.w.read("dev/kmsg"))
+        self.assertFalse((cfg / ".tree-v2").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        (self.w.root / "storage/ports").unlink()
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((self.w.root / "storage/ports").is_dir())
+        self.assertIn("/storage/ports", self.owned_trees())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+
+    def test_a_game_folder_that_is_a_link_is_not_given(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        ports = self.w.root / "storage/ports"
+        os.rmdir(str(ports))
+        os.symlink("/root", str(ports))
+        (self.w.root / "storage/.config/thimsy/.owner").unlink()
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        self.assertNotIn("/storage/ports", owned)
+        self.assertIn("/storage/.cache", owned)
+        self.assertIn("/storage/ports is a link: not given to nano", self.w.read("dev/kmsg"))
 
     # OA-27: Nano's trees on /storage become nano's once per version; ssh/ and home/ stay root's,
     # and the config folder is root:nano 1770 at every boot.
@@ -738,25 +950,125 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = "/storage/.config/thimsy"
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertIn(["0:1000", cfg], chown)
+        # Review fix (round 2) for #58: the store's lock is root's with group nano, like the
+        # folder, at every boot, and is no longer one of the trees given to nano (this test had
+        # it nano's, 0600: root's O_CREAT open of it is refused on a device, see
+        # test_the_persist_lock_is_roots_and_made_new_at_every_boot).
+        self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
         self.assertIn(["-Rh", "1000:1000", cfg + "/data", "/storage/.config/retroarch",
-                       cfg + "/persist.props", cfg + "/persist.lock", "/storage/emulated/0",
-                       "/storage/thimsy"], chown)
+                       cfg + "/persist.props", "/storage/emulated/0",
+                       "/storage/thimsy"] + self.GAME_TREES, chown)
         for c in chown:
             if c[0] == "0:0":
                 continue   # bind_home's
             for a in c[1:]:
                 self.assertFalse(a.startswith(cfg + "/ssh") or a.startswith(cfg + "/home"), c)
         self.assertEqual((self.w.root / cfg.lstrip("/")).stat().st_mode & 0o7777, 0o1770)
-        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "2\n")
-        for f in ("persist.props", "persist.lock"):
-            self.assertEqual((self.w.root / cfg.lstrip("/") / f).stat().st_mode & 0o777, 0o600, f)
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "3\n")
+        if os.name != "nt":
+            self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.props").stat().st_mode & 0o777, 0o600)
+            self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.lock").stat().st_mode & 0o777, 0o660)
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertIn(["0:1000", cfg], chown)
+        self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
         self.assertFalse([c for c in chown if c[0] == "-Rh"], chown)
+
+    # Review fix (round 2) for #58 (M1). With fs.protected_regular at 2 the kernel refuses an
+    # O_CREAT open, root's too, of a file in a sticky group-writable folder that is neither the
+    # folder owner's nor the caller's: the lock was nano's in the config folder (root:nano 1770),
+    # so every persist write by root failed on a device. It is root's now, group nano, 0660, and
+    # made new at every boot: a lock an earlier image gave to nano, or a link nano left under the
+    # name while it could, is gone, and what the link named is not touched.
+    @needs_links
+    def test_the_persist_lock_is_roots_and_made_new_at_every_boot(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        top = self.w.root / cfg.lstrip("/")
+        lock = top / "persist.lock"
+        for c in [c["args"] for c in self.w.calls() if c["tool"] == "chown"]:
+            if "1000:1000" in c[:2]:
+                self.assertNotIn(cfg + "/persist.lock", c, "the lock was given to nano")
+        cases = ("an older image's lock", "a link", "a folder")
+        for what in cases:
+            with self.subTest(what=what):
+                victim = self.w.root / "victim"
+                write_lf(victim, "keep\n")
+                os.chmod(str(victim), 0o600)
+                if lock.is_dir() and not lock.is_symlink():
+                    shutil.rmtree(str(lock))
+                elif os.path.lexists(str(lock)):
+                    lock.unlink()
+                if what == "a link":
+                    os.symlink(str(victim), str(lock))
+                elif what == "a folder":
+                    (lock / "inside").mkdir(parents=True)
+                else:
+                    write_lf(lock, "")
+                    os.chmod(str(lock), 0o600)
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.run(INITD + "/S00base", "start")
+                self.assertTrue(lock.is_file() and not lock.is_symlink(), what)
+                self.assertEqual(lock.stat().st_mode & 0o777, 0o660)
+                self.assertEqual(lock.read_bytes(), b"")
+                self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+                self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
+                chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+                self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
+                self.assertEqual((top / ".owner").read_text(encoding="utf-8"), "3\n")
+
+    # Review fix (round 2) for #58 (P1). persist.props is nano's in a folder nano may write, and
+    # root's scripts read it: a FIFO under the name held the open (bind_home's read of the SSH
+    # switch, so the boot), and a link had root read another file. S00base removes such a name and
+    # makes the file again as nano's; the release build's read of the SSH switch then sees no value.
+    @needs_links
+    def test_a_persist_file_that_is_a_fifo_or_a_link_is_made_again(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        self.build_type("release")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        props = self.w.root / cfg.lstrip("/") / "persist.props"
+        elsewhere = self.w.root / "elsewhere.props"
+        for what in ("fifo", "link"):
+            with self.subTest(what=what):
+                write_lf(elsewhere, "persist.thimsy.ssh.enabled=1\n")
+                props.unlink()
+                if what == "fifo":
+                    os.mkfifo(str(props), 0o600)
+                else:
+                    os.symlink(str(elsewhere), str(props))
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.write("dev/kmsg", "")
+                self.w.run(INITD + "/S00base", "start")        # a blocked open would time out
+                self.assertTrue(props.is_file() and not props.is_symlink(), what)
+                self.assertEqual(props.read_bytes(), b"")
+                self.assertEqual(props.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(elsewhere.read_text(encoding="utf-8"), "persist.thimsy.ssh.enabled=1\n")
+                chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+                self.assertIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+                self.assertIn(cfg + "/persist.props is not a regular file", self.w.read("dev/kmsg"))
+                # The link's file says SSH is on: it was not read, so /root is not bound.
+                self.assertEqual(self.home_chowns(), [])
+
+    # A regular persist.props is left as it is, and nothing is chowned for it at a later boot.
+    def test_a_regular_persist_file_is_kept(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        self.w.write(cfg.lstrip("/") + "/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/persist.props"), "persist.thimsy.wifi.enabled=1\n")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertNotIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+        self.assertNotIn("is not a regular file", self.w.read("dev/kmsg"))
 
     def test_nano_owner_skips_a_link(self) -> None:
         self.w.mounted_root("179:19")
@@ -925,14 +1237,17 @@ class TestS00Base(WorldCase):
         for d in ("data/system", "data/local/tmp", "data/data", "data/misc", "data/gammaos_ota",
                   "ssh", "home/root/.ssh"):
             self.assertTrue((cfg / d).is_dir(), d)
-        for d in ("storage/emulated/0", "storage/.config/retroarch", "storage/thimsy"):
+        for d in ("storage/emulated/0", "storage/.config/retroarch", "storage/thimsy",
+                  "storage/.config/ppsspp", "storage/.config/scummvm", "storage/.config/drastic",
+                  "storage/.config/flycast", "storage/.config/mupen64plus",
+                  "storage/.local/share", "storage/.cache", "storage/ports"):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertEqual(os.readlink(str(cfg / "data/user/0")), "../data")
         self.assertEqual(os.readlink(str(cfg / "data/media/0")), "/storage/emulated/0")
         self.assertEqual(os.readlink(str(self.w.root / "storage/self/primary")),
                          "/storage/emulated/0")
         self.assertEqual(os.readlink(str(cfg / "localtime")), "/usr/share/zoneinfo/Etc/UTC")
-        self.assertTrue((cfg / ".tree-v1").exists())
+        self.assertTrue((cfg / ".tree-v2").exists())
         if os.name != "nt":
             self.assertEqual((cfg / "ssh").stat().st_mode & 0o777, 0o700)
             self.assertEqual((cfg / "data/local/tmp").stat().st_mode & 0o7777, 0o1777)
@@ -942,7 +1257,7 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
         # A power cut before the stamp: everything is made again over itself.
-        (cfg / ".tree-v1").unlink()
+        (cfg / ".tree-v2").unlink()
         os.unlink(str(cfg / "data/media/0"))
         (cfg / "data/system/nano_state.txt").write_text("kept\n", encoding="utf-8")
         self.w.reboot()
@@ -951,7 +1266,83 @@ class TestS00Base(WorldCase):
         self.assertEqual(os.readlink(str(cfg / "data/user/0")), "../data")
         self.assertFalse((cfg / "data/data/0").exists())  # no link made inside the link
         self.assertEqual((cfg / "data/system/nano_state.txt").read_text(encoding="utf-8"), "kept\n")
-        self.assertTrue((cfg / ".tree-v1").exists())
+        self.assertTrue((cfg / ".tree-v2").exists())
+
+    # Review fix (round 2) for the first-boot tree's new stamp (P4). A card an earlier image set
+    # up has data and all in it as nano's, so nano can have left a link where one of its folders
+    # was; the new stamp makes the tree again, and root followed the link with mkdir, ln and
+    # chmod 1777. A folder that is a link, or behind one, is left alone now.
+    def upgraded_card(self) -> Path:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v1").write_text("", encoding="utf-8")
+        for d in self.GAME_TREES:
+            shutil.rmtree(str(self.w.root / d.lstrip("/")))
+        return cfg
+
+    def again(self) -> None:
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.write("dev/kmsg", "")
+        self.w.run(INITD + "/S00base", "start")
+
+    @needs_links
+    def test_the_tree_is_not_made_through_a_link_at_local_tmp(self) -> None:
+        cfg = self.upgraded_card()
+        # ssh/ is root's, 0700: chmod 1777 through the link would open it to nano.
+        os.rmdir(str(cfg / "data/local/tmp"))
+        os.symlink(str(cfg / "ssh"), str(cfg / "data/local/tmp"))
+        self.again()
+        self.assertEqual((cfg / "ssh").stat().st_mode & 0o7777, 0o700)
+        self.assertTrue((cfg / "data/local/tmp").is_symlink())
+        self.assertIn("/storage/.config/thimsy/data/local/tmp is or is behind a link", self.w.read("dev/kmsg"))
+        # The rest of the tree is made, and the stamp is written.
+        for d in self.GAME_TREES:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertFalse((cfg / ".tree-v1").exists())
+
+    @needs_links
+    def test_the_tree_is_not_made_through_a_link_on_the_way(self) -> None:
+        cfg = self.upgraded_card()
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        os.chmod(str(elsewhere), 0o700)
+        for name in ("local", "user", "media"):
+            p = cfg / "data" / name
+            for child in list(p.iterdir()):
+                if child.is_symlink():
+                    child.unlink()
+                else:
+                    os.rmdir(str(child))
+            os.rmdir(str(p))
+            os.symlink(str(elsewhere), str(p))
+        self.again()
+        self.assertEqual(list(elsewhere.iterdir()), [])          # no tmp, no "0" links
+        self.assertEqual(elsewhere.stat().st_mode & 0o7777, 0o700)
+        log = self.w.read("dev/kmsg")
+        for name in ("local", "local/tmp", "user", "media"):
+            self.assertIn("/storage/.config/thimsy/data/%s is or is behind a link" % name, log)
+        self.assertTrue((cfg / "data/system").is_dir())
+        self.assertTrue((cfg / ".tree-v2").exists())
+
+    @needs_links
+    def test_the_tree_is_not_made_through_a_link_at_data(self) -> None:
+        cfg = self.upgraded_card()
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        shutil.rmtree(str(cfg / "data"))
+        os.symlink(str(elsewhere), str(cfg / "data"))
+        self.again()
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertIn("/storage/.config/thimsy/data is a link: Nano's /data tree is not made",
+                      self.w.read("dev/kmsg"))
+        for d in self.GAME_TREES:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertNotIn("/storage/.config/thimsy/data", self.owned_trees())
 
     # the firmware pack (DEVICE-CATALOG.md 6.2) ---------------------------------------
     PARAM = "sys/module/firmware_class/parameters/path"
@@ -1116,6 +1507,47 @@ class TestJsonReaders(unittest.TestCase):
 
     def test_missing_key(self) -> None:
         self.assertEqual(self.read('{"format":1}', "release", "manifest_version"), ["<none>", "<none>"])
+
+
+@needs_sh
+class TestPersistReader(unittest.TestCase):
+    """lib.sh's thimsy_persist, which root's scripts read nano's persist.props with (review fix,
+    round 2, for #58): a regular file is read; a FIFO under the name is not opened (the open would
+    wait for a writer) and a link is not followed, and either reads as the default."""
+
+    def read(self, make: Any, key: str = "persist.thimsy.ssh.enabled") -> str:
+        assert SH is not None
+        tmp = Path(tempfile.mkdtemp(prefix="rcs-persist-"))
+        try:
+            cfg = tmp / "storage/.config/thimsy"
+            cfg.mkdir(parents=True)
+            make(tmp, cfg / "persist.props")
+            lib = LINUX / check_rcs.LIB
+            r = subprocess.run(SH + ["-c", '. "$1"; thimsy_persist "$2" dflt; printf "%s\\n" "$PERSIST_OUT"',
+                                     "sh", posix(lib), key],
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp)), stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=30)   # a blocked open would time out
+            self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
+            return r.stdout.decode().strip()
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+    def test_a_regular_file_is_read(self) -> None:
+        self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\npersist.thimsy.ssh.enabled=1\n")), "1")
+        self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\n")), "dflt")
+        self.assertEqual(self.read(lambda tmp, p: None), "dflt")          # no file
+
+    def test_a_fifo_is_not_opened(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        self.assertEqual(self.read(lambda tmp, p: os.mkfifo(str(p), 0o600)), "dflt")
+
+    @needs_links
+    def test_a_link_is_not_followed(self) -> None:
+        def make(tmp: Path, p: Path) -> None:
+            write_lf(tmp / "elsewhere", "persist.thimsy.ssh.enabled=1\n")
+            os.symlink(str(tmp / "elsewhere"), str(p))
+        self.assertEqual(self.read(make), "dflt")
 
 
 class TestFirmwarePackStatic(unittest.TestCase):
@@ -2235,6 +2667,34 @@ class TestD35Bluetooth(WorldCase):
         self.w.run(self.D35, "stop")
         self.assertEqual(self.daemon_calls(), [])
 
+    # Review fix for #58 to #60: /run/thimsy is group nano's to write, so the lock is in /run,
+    # root's own. A link Nano's user put at the lock's old name is not opened (the open would make
+    # the file it names, as root).
+    @needs_links
+    def test_the_lock_is_not_in_the_folder_nano_may_write(self) -> None:
+        self.device("true", "1")
+        os.symlink(posix(self.w.root / "storage/made-by-root"),
+                   str(self.w.root / "run/thimsy/bluetooth.lock"))
+        self.w.run(self.D35, "start")
+        self.w.run(self.D35, "stop")
+        self.assertFalse((self.w.root / "storage/made-by-root").exists())
+        self.assertTrue((self.w.root / "run/thimsy-bluetooth.lock").is_file())
+
+    # The pairings' folder is in the config folder, which nano may write: a link there is not
+    # followed (bluetoothd would keep its link keys where it leads), and nothing starts.
+    @needs_links
+    def test_a_link_for_the_pairings_folder_starts_nothing(self) -> None:
+        self.device("true", "1")
+        other = self.w.root / "storage/elsewhere"
+        other.mkdir(parents=True)
+        os.chmod(str(other), 0o755)
+        os.symlink(posix(other), str(self.w.root / "storage/.config/thimsy/bluetooth"))
+        r = self.w.run(self.D35, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.daemon_calls(), [])
+        self.assertEqual(other.stat().st_mode & 0o777, 0o755)
+        self.assertIn("/storage/.config/thimsy/bluetooth is not root's own folder", self.w.boot_log())
+
     @unittest.skipUnless(os.name == "posix", "the shell's kill needs the processes' own pids")
     def test_stop_ends_bluetoothd_then_the_bus(self) -> None:
         # Two real processes stand in for the daemons, each noting its TERM; the fake /proc says
@@ -2297,7 +2757,7 @@ class TestD35Bluetooth(WorldCase):
         import fcntl
         (self.w.bin / "flock").unlink()  # the real flock(1)
         self.device("true", "1")
-        lock = self.w.root / "run/thimsy/bluetooth.lock"
+        lock = self.w.root / "run/thimsy-bluetooth.lock"   # in /run, root's own (not /run/thimsy)
         with open(str(lock), "a") as held:
             fcntl.flock(held.fileno(), fcntl.LOCK_EX)
             start = self.w.popen(self.D35, "start")
@@ -2915,11 +3375,16 @@ class TestD60Readopt(D60Case):
 @needs_sh
 class TestD60PackIns(D60Case):
     """CU-W40-D9b-1: the first boot copies /usr/share/thimsy/pack-ins onto the new exFAT while
-    entry 6 is still Linux reserved, and writes Nano's box art index naming the drive's folder.
-    The fake mount mounts nothing, so the copy lands in the mount point itself."""
+    entry 6 is still Linux reserved, and, once it is retyped, writes Nano's box art index naming
+    the drive's folder. The fake mount mounts nothing, so the copy lands in the mount point itself.
+    The index is in Nano's /data tree, which is the config folder's data (the root's /data is a
+    link to it); S00base makes data/system before any deferred script runs."""
 
     SEED = "run/thimsy/firstboot.seed"
-    INDEX = "data/system/nano_scrape/index.json"
+    CONFIG = "storage/.config/thimsy"
+    INDEX_DIR = CONFIG + "/data/system/nano_scrape"
+    INDEX = INDEX_DIR + "/index.json"
+    INDEX_TMP = "storage/.config/.thimsy-nano-index.tmp"
 
     def setUp(self) -> None:
         super().setUp()
@@ -2930,6 +3395,9 @@ class TestD60PackIns(D60Case):
 
     def pack_ins(self, w: Optional["World"] = None) -> None:
         w = w or self.w
+        (w.root / self.CONFIG / "data/system").mkdir(parents=True, exist_ok=True)
+        if not os.path.lexists(str(w.root / "data")):
+            os.symlink(self.CONFIG + "/data", str(w.root / "data"))  # as 10-android-links.sh makes it
         w.write("usr/share/thimsy/pack-ins/ROMs/nes/New.nes", "NEW")
         w.write("usr/share/thimsy/pack-ins/ROMs/nes/LICENSE.txt", "MIT")
         w.write("usr/share/thimsy/pack-ins/ES-DE/gamelists/nes/gamelist.xml", "<gameList/>")
@@ -2960,13 +3428,34 @@ class TestD60PackIns(D60Case):
         self.assertEqual(self.w.read(self.SEED + "/ROMs/nes/LICENSE.txt"), "MIT")
         self.assertEqual(self.w.read(self.SEED + "/ES-DE/gamelists/nes/gamelist.xml"), "<gameList/>")
         # The fake exFAT's serial is 0x1234ABCD: thimsy-session mounts it at /storage/1234-ABCD.
+        # Read through the partition's node, which mkfs.exfat wrote through, not the disk's
+        # (review of #54: the two nodes have a cache each).
+        dd = [c["args"] for c in self.w.calls() if c["tool"] == "dd"]
+        mkfs = next(i for i, c in enumerate(self.w.calls()) if c["tool"] == "mkfs.exfat")
+        after = [c["args"] for c in self.w.calls()[mkfs:] if c["tool"] == "dd"]
+        self.assertEqual([a[0] for a in after], ["if=/dev/mmcblk1p6"], dd)
+        self.assertIn("skip=0", after[0])
+        self.assertIn("count=1", after[0])
         item, = json.loads(self.w.read(self.INDEX))["items"]
         self.assertEqual(item["rom"], "/storage/1234-ABCD/ROMs/nes/New.nes")
         self.assertEqual(item["box"], "/storage/1234-ABCD/ES-DE/downloaded_media/nes/covers/New.png")
         self.assertEqual(os.stat(str(self.w.root / self.INDEX)).st_mode & 0o777, 0o600)
-        self.assertEqual(os.stat(str(self.w.root / "data/system/nano_scrape")).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(str(self.w.root / self.INDEX)).st_nlink, 1)
+        self.assertEqual(os.stat(str(self.w.root / self.INDEX_DIR)).st_mode & 0o777, 0o700)
+        # Nano's (uid 1000), which reads and rewrites it: the folder, and the index before it
+        # takes its name (review C3: both were root's, 0700 and 0600, so Nano could not open them).
+        # Round 2, P5: the folder is named from inside data/system and the index is written in
+        # root's /storage/.config, so no path through nano's tree is given to chown or to a write.
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertEqual(chown, [["-h", "1000:1000", "nano_scrape"],
+                                 ["-h", "1000:1000", "/" + self.INDEX_TMP]])
+        self.assertFalse((self.w.root / self.INDEX_TMP).exists())
+        self.assertEqual(sorted(os.listdir(str(self.w.root / self.INDEX_DIR))), ["index.json"])
         props = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
         self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1234-ABCD"], props)
+        # Round 2, S2: the index is written after the retype, when this format is the last.
+        log = self.w.boot_log()
+        self.assertLess(log.index("retyping entry 6 basic data"), log.index("Nano's box art index lists"))
 
     def test_no_pack_ins_no_mount(self) -> None:
         shutil.rmtree(str(self.w.root / "usr/share/thimsy/pack-ins"))
@@ -2989,6 +3478,88 @@ class TestD60PackIns(D60Case):
         self.w.run(self.D60, "start")
         self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
 
+    def planted(self, name: str) -> Path:
+        """NAME in the config folder (data, data/system or the index folder) is a link to a
+        folder elsewhere that has what the tree would have under that name."""
+        elsewhere = self.w.root / "elsewhere"
+        rest = (self.INDEX_DIR[len(self.CONFIG) + 1:] + "/")[len(name) + 1:]
+        (elsewhere / rest).mkdir(parents=True)
+        at = self.w.root / self.CONFIG / name
+        if at.is_dir():
+            shutil.rmtree(str(at))
+        os.symlink(str(elsewhere), str(at))
+        return elsewhere
+
+    def assert_nothing_through(self, elsewhere: Path, said: str) -> None:
+        self.assert_done()
+        self.assertEqual([str(p.relative_to(elsewhere)) for p in elsewhere.rglob("*") if not p.is_dir()], [])
+        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown"])
+        self.assertFalse((self.w.root / self.INDEX_TMP).exists())
+        self.assertIn(said, self.w.read("dev/kmsg"))
+        self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
+        # The drive is made and has its games all the same.
+        self.assertEqual(self.w.read(self.SEED + "/ROMs/nes/New.nes"), "NEW")
+
+    def test_an_index_folder_that_is_a_link_is_not_written_through(self) -> None:
+        # /data/system is nano's: root neither writes nor changes owners through a link there.
+        elsewhere = self.planted("data/system/nano_scrape")
+        self.w.run(self.D60, "start")
+        self.assert_nothing_through(elsewhere, "/data/system/nano_scrape is a link")
+
+    def test_a_link_on_the_way_to_the_index_folder_is_not_written_through(self) -> None:
+        # Round 2, P5: data and data/system are nano's too. With a link there, the old
+        # "mkdir -p", "chmod" and the redirection went where the link named, as root.
+        for name in ("data/system", "data"):
+            with self.subTest(name=name):
+                self.setUp()
+                elsewhere = self.planted(name)
+                self.w.run(self.D60, "start")
+                self.assert_nothing_through(elsewhere, "/data/system is behind a link")
+
+    def test_an_index_that_is_a_link_is_replaced_not_followed(self) -> None:
+        # The name is nano's: what a link there names is neither read nor written.
+        for kind in ("file", "folder", "nothing"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                elsewhere = self.w.root / "elsewhere"
+                elsewhere.mkdir()
+                target = elsewhere / "target"
+                if kind == "file":
+                    target.write_text("keep")
+                elif kind == "folder":
+                    target.mkdir()
+                (self.w.root / self.INDEX_DIR).mkdir()
+                os.symlink(str(target), str(self.w.root / self.INDEX))
+                self.w.run(self.D60, "start")
+                self.assert_done()
+                self.assertFalse(os.path.islink(str(self.w.root / self.INDEX)))
+                self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+                if kind == "file":
+                    self.assertEqual(target.read_text(), "keep")
+                elif kind == "folder":
+                    self.assertEqual(os.listdir(str(target)), [])
+                else:
+                    self.assertFalse(target.exists())
+                self.assertFalse((self.w.root / self.INDEX_TMP).exists())
+
+    def test_an_existing_index_folder_keeps_its_mode(self) -> None:
+        # Nano's folder: no chmod and no chown of a folder that is there (round 2, P5).
+        (self.w.root / self.INDEX_DIR).mkdir()
+        os.chmod(str(self.w.root / self.INDEX_DIR), 0o750)
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertEqual(os.stat(str(self.w.root / self.INDEX_DIR)).st_mode & 0o777, 0o750)
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertEqual(chown, [["-h", "1000:1000", "/" + self.INDEX_TMP]])
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+
+    def test_no_data_tree_no_index(self) -> None:
+        shutil.rmtree(str(self.w.root / self.CONFIG / "data"))
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertFalse((self.w.root / self.CONFIG / "data").exists())
+        self.assertIn("Nano's box art index is not written", self.w.read("dev/kmsg"))
+
     def test_a_mount_failure_still_makes_the_drive(self) -> None:
         self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "mount-exfat"})
         self.assert_done()
@@ -2999,14 +3570,17 @@ class TestD60PackIns(D60Case):
         """A re-written card keeps its library as it is (device-safety-2): no copy."""
         self.w.run(self.D60, "start")
         TestD60Readopt.rewrite_image(self)
-        shutil.rmtree(str(self.w.root / "data"), ignore_errors=True)
+        shutil.rmtree(str(self.w.root / self.INDEX_DIR))
         self.w.run(self.D60, "start")
         self.assertNotIn("mount", self.order())
         self.assertFalse((self.w.root / self.INDEX).exists())
 
     def test_power_cut_copies_again(self) -> None:
         """A cut after mkfs, during the copy or before the retype leaves entry 6 reserved: the
-        next boot formats it and copies the games again."""
+        next boot formats it and copies the games again. The second format has a new serial
+        (the fake's second is 1235-ABCE), and the index names that one (round 2, S2: written
+        before the retype, the first format's index was kept as "Nano's own")."""
+        self.assertEqual([fake.exfat_serial_name(n) for n in (0, 1)], ["1234-ABCD", "1235-ABCE"])
         for step, mode in (("mkfs", "after"), ("retype", "before")):
             with self.subTest(step=step, mode=mode):
                 w = World(Path(tempfile.mkdtemp(prefix="test-rcs-cut-")))
@@ -3021,11 +3595,31 @@ class TestD60PackIns(D60Case):
                 w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "%s:%s" % (step, mode)}, check=False)
                 self.assertTrue((w.root / ".powercut").exists(), "the cut did not happen")
                 self.assertEqual(w.disk("mmcblk1")["parts"]["6"]["type"], RESERVED)
+                self.assertFalse((w.root / self.INDEX).exists(), "an index for a format that is not the last")
                 w.reboot()
                 w.run(self.D60, "start")
                 self.assert_done()
                 self.assertEqual(w.read(self.SEED + "/ROMs/nes/New.nes"), "NEW")
-                self.assertIn("/storage/1234-ABCD/", w.read(self.INDEX))
+                index = w.read(self.INDEX)
+                self.assertIn("/storage/1235-ABCE/", index)
+                self.assertNotIn("1234-ABCD", index)
+                props = [c["args"] for c in w.calls() if c["tool"] == "thimsy-prop"]
+                self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1235-ABCE"], props)
+
+    def test_power_cut_after_the_retype_leaves_no_wrong_index(self) -> None:
+        """A cut once the retype is on the card: the drive is ready with its games, and the next
+        boot formats nothing. Today the index is then never written (recorded as open, so this
+        does not ask for that); what must not be there is an index for another serial."""
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "retype:after"}, check=False)
+        self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
+        self.assertEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], BASICDATA)
+        self.w.reboot()
+        self.w.clear_calls()
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertNotIn("mkfs", self.steps())
+        if (self.w.root / self.INDEX).exists():
+            self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
 
 
 @needs_sh

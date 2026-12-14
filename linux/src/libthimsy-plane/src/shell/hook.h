@@ -59,6 +59,7 @@ typedef struct {
     drmModeResPtr (*drmModeGetResources)(int);
     drmModeConnectorPtr (*drmModeGetConnector)(int, uint32_t);
     drmModeConnectorPtr (*drmModeGetConnectorCurrent)(int, uint32_t);
+    int (*drmSetClientCap)(int, uint64_t, uint64_t); /* the stacked view's refusal (CU-DUAL-PANEL-9) */
     /* The turned copy's landscape view (ORIENT D4c, interpose.c): the hook's own calls go here, so
      * they see the real modes. */
     drmModeCrtcPtr (*drmModeGetCrtc)(int, uint32_t);
@@ -82,6 +83,9 @@ void tp_real_resolve(void);
 /* The hook's own drmModeGetCrtc and drmModeCreatePropertyBlob: the real ones, past the turned
  * copy's landscape view (NULL, or -ENOSYS, when libdrm lacks them). */
 drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id);
+/* The real drmSetClientCap, for the hook's own caps (menu_kms.c): the interposer refuses a stacked
+ * game the atomic cap (CU-DUAL-PANEL-9). drmSetClientCap's return; -1 with ENOSYS when missing. */
+int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value);
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id);
 
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */
@@ -532,6 +536,11 @@ const char* tp_colour_path(void);
 /* The hook's thread, tp_g.lock held: the colour file changed. After the game's first mode set it
  * is applied again on that CRTC (a blocking property set, once per change); before it, nothing. */
 void tp_colour_changed_locked(void);
+
+/* The hook's thread, tp_g.lock held, each wake-up (Dual-Stack Display's stacked view, core/stack.h):
+ * a lower-panel flip the kernel refused as busy is sent again once the game has not flipped for 2
+ * frame periods. Returns when it is next due (ns), 0 for none. */
+int64_t tp_stack_thread_locked(int64_t now);
 
 /* ---- Path (c) (menu_quad.c) -------------------------------------------------------------------- */
 

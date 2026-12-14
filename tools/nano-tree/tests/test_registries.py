@@ -205,7 +205,7 @@ class Capabilities(unittest.TestCase):
                           ("PerAppPadActions", 'marker("pad-actions")'),
                           ("SecondScreenApps", "never()"),
                           ("ControlCenter", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")'),
-                          ("DualStack", "never()")):
+                          ("DualStack", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")')):
             self.assertRegex(linux, r"\{Cap::%s, %s" % (cap, re.escape(cond)), cap)
         # The defines the rules read are the ones the feature fragments set.
         for d in re.findall(r'define\("(NANO_FEATURE_\w+)"', linux):

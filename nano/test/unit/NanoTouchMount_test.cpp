@@ -33,8 +33,9 @@ Pt turned(int q, Pt p) {
     return p;
 }
 
-Pt applied(const DigitizerMount& m, int deg, Pt p) {
-    nanotouch::apply(m, deg, p.x, p.y);
+// deg: the turn the picture is drawn with; homeDeg: the Screen Orientation row's part of it.
+Pt applied(const DigitizerMount& m, int deg, Pt p, int homeDeg = 0) {
+    nanotouch::apply(m, deg, homeDeg, p.x, p.y);
     return p;
 }
 
@@ -110,6 +111,39 @@ TEST(TouchMount, ACalibratedMountIgnoresThePanelRotation) {
     m.known = true;
     m.flipX = true;
     expectPt(applied(m, 90, {0.1f, 0.2f}), 0.9f, 0.2f);
+}
+
+// Review fix for #26: Display > Screen Orientation turns the home on the panel (Linux), and the touch
+// follows it whichever way the mounting is given. A mounting by flags stands in for the panel's own
+// rotation only, so with flags that describe a panel turned by i quarters it lands where the turning
+// mounting does on such a panel, for every home turn. Before the fix the flags ignored the home's turn.
+TEST(TouchMount, ACalibratedMountStillFollowsTheHomesTurn) {
+    DigitizerMount flags[4];
+    for (DigitizerMount& m : flags) m.known = true;
+    flags[1].swap = true;  flags[1].flipY = true;    // turnBack(1): (x, y) -> (y, 1 - x)
+    flags[2].flipX = true; flags[2].flipY = true;    // turnBack(2)
+    flags[3].swap = true;  flags[3].flipX = true;    // turnBack(3): (x, y) -> (1 - y, x)
+    DigitizerMount turning;
+    turning.known = true;
+    turning.turnWithPanel = true;
+    for (int i = 0; i < 4; i++) {
+        for (int h = 0; h < 4; h++) {
+            const int content = ((i + h) % 4) * 90;
+            const Pt want = applied(turning, content, {0.1f, 0.2f}, h * 90);
+            const Pt got = applied(flags[i], content, {0.1f, 0.2f}, h * 90);
+            EXPECT_FLOAT_EQ(got.x, want.x) << "install " << i * 90 << " home " << h * 90;
+            EXPECT_FLOAT_EQ(got.y, want.y) << "install " << i * 90 << " home " << h * 90;
+        }
+    }
+    // One case by hand: flipX on an unturned panel, the home turned 180: mirrored, then the half turn.
+    DigitizerMount m;
+    m.known = true;
+    m.flipX = true;
+    expectPt(applied(m, 180, {0.1f, 0.2f}, 180), 0.1f, 0.8f);
+    // No home turn: the flags alone, whatever the panel's rotation (as before).
+    expectPt(applied(m, 90, {0.1f, 0.2f}, 0), 0.9f, 0.2f);
+    // A mounting that is not known still changes nothing (the firmware).
+    expectPt(applied(DigitizerMount(), 180, {0.1f, 0.2f}, 180), 0.1f, 0.2f);
 }
 
 TEST(TouchMount, FlagText) {

@@ -27,6 +27,8 @@
 #include <sys/sysinfo.h>
 #include <time.h>
 
+#include <algorithm>
+
 #include <log/log.h>
 
 #include "ControlKeys.h"
@@ -64,9 +66,17 @@ SessionShadeIo::~SessionShadeIo() {
 }
 
 bool SessionShadeIo::spawn(const ts::CompileJob& job) {
-    unsigned long id = static_cast<unsigned long>(clock_());
-    if (id <= id_) id = id_ + 1;
-    if (!writeFile(paths_.jobFile, ls::jobText(job, id))) {
+    // Within the nine digits the session reads, whatever the uptime (ShadeCompile.h jobId).
+    const unsigned long id = ls::jobId(clock_(), id_);
+    // No text: a path the job file cannot carry (not absolute, a newline, SB_PATH_MAX bytes or more).
+    // An empty job would be refused by the session with no result line, and the wait below would run
+    // its whole 90 s before the error showed.
+    const std::string text = ls::jobText(job, id);
+    if (text.empty()) {
+        ALOGW("shader compile: no job for %s: a path the job file cannot carry", job.preset.c_str());
+        return false;
+    }
+    if (!writeFile(paths_.jobFile, text)) {
         ALOGW("shader compile: cannot write %s (%s): is thimsy-session's ShaderCompile module up?",
               paths_.jobFile.c_str(), strerror(errno));
         return false;
@@ -117,13 +127,24 @@ bool SessionShadeIo::claim() {
     return true;
 }
 
-ts::ShadeConfig linuxConfig(const std::string& builtinDir) {
+ts::ShadeConfig linuxConfig(const std::string& builtinDir, const std::string& compilerFile) {
     ts::ShadeConfig c;
     c.binary = ls::kBinary;
     c.cacheDir = ls::kCacheDir;
     c.userDir = ls::kUserDir;
     c.statusPath = ls::kStatusFile;
     if (isDir(builtinDir)) c.builtinDir = builtinDir;
+    // The first line of the file thimsy-shaderc's build installs. A cached bundle whose manifest
+    // names another compiler is compiled again (ShadeCompile.h's lookup).
+    std::string line;
+    if (FileShadeIo().readFile(compilerFile, &line)) {
+        line.erase(std::min(line.find('\n'), line.size()));
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.size() < SB_TEXT_MAX) c.compiler = line;
+    }
+    if (c.compiler.empty())
+        ALOGW("shader compile: no compiler line in %s: a bundle an earlier thimsy-shaderc cached is not told apart",
+              compilerFile.c_str());
     struct sysinfo si;
     if (sysinfo(&si) == 0) c.ramBytes = static_cast<unsigned long long>(si.totalram) * si.mem_unit;
     return c;

@@ -4,7 +4,8 @@
 // Bluetooth media buttons (FEATURE-GAPS M-5; DECISIONS.md CU-BT-MEDIA-1): the Linux side of what
 // nano-144's NanoMediaBridge does in system_server. Pure: BlueZ is the MediaBus interface
 // (io/DbusBus.h on the device, a fake in tests/media_test.cpp), the store is the agent's Keys, the
-// file reader and the clock are functions. The main loop's thread calls everything.
+// file reader and the clock are functions. The main loop's thread calls everything. (The one
+// function here that touches a file is readMetaFile, the reader the daemon passes in.)
 //
 // Nano's side is shared code (NanoMenuMedia.cpp) and unchanged; the key formats here are written
 // from its documented behaviour, nothing of Nano is copied or linked:
@@ -14,7 +15,11 @@
 //   - Nano publishes its player: sys.gammaos.nano.media.state ("playing", "paused", "stopped"),
 //     .kind ("music", "radio", "video", "stream", "none"), .pos and .dur (whole seconds), and on a
 //     track change writes /data/system/nano_media_meta.json ({"title", "artist", "album", "kind",
-//     "dur"}) and then bumps .meta, a generation number.
+//     "dur"}) and then bumps .meta, a generation number. A generation whose file cannot be read
+//     shows no title, artist or album (never the last track's). The number counts from 1 again in
+//     every Nano process, and Nano exits at each game launch, so the bridge forgets the one it read
+//     whenever the player has nothing loaded: the first track after a game may carry a number seen
+//     before, and its file is read all the same.
 //
 // BlueZ's AVRCP target talks to a registered MPRIS player (org.bluez.Media1.RegisterPlayer): it
 // calls the player's Play, Pause, Stop, Next and Previous for the remote's buttons and shows the
@@ -24,9 +29,13 @@
 //
 // Position: BlueZ counts it on from the last value while playing, so the bridge sends it with a
 // status or track change, and otherwise only when Nano's .pos is more than kSeekToleranceMs away
-// from that count (a seek): Nano's once-a-second .pos never wakes the remote by itself.
+// from that count (a seek): Nano's once-a-second .pos never wakes the remote by itself. What BlueZ
+// asks for itself (the registration's properties, Properties.Get and GetAll) gets the position as
+// it is now, counted on the same way (stateNow): the value last sent would leave the remote behind
+// by however long ago that was.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -46,6 +55,8 @@ constexpr const char* kDur = "sys.gammaos.nano.media.dur";
 constexpr const char* kMeta = "sys.gammaos.nano.media.meta";
 // The metadata file Nano writes (through /data, the link to the card's writable tree, I14).
 constexpr const char* kMetaPath = "/data/system/nano_media_meta.json";
+// The most of it that is read (readMetaFile): Nano's own file is a few hundred bytes.
+constexpr size_t kMetaMaxBytes = 64 * 1024;
 // The keys the main loop watches (.pos included, for a seek).
 extern const char* const kWatched[5];
 }  // namespace mediakeys
@@ -87,6 +98,26 @@ std::string mprisStatus(const std::string& nanoState);
 bool parseMeta(const std::string& text, PlayerState* out);
 // A whole-second key ("12") -> microseconds; 0 for anything else.
 int64_t secondsUs(const std::string& value);
+// Nano's metadata file for the bridge's reader: at most kMetaMaxBytes of a regular file; "" for
+// anything else. The agent is root and the file's folder is user nano's, so the name is not trusted:
+// it is opened without waiting (a FIFO put there would otherwise stop the agent's one thread, pairing
+// and the media buttons with it, until Bluetooth restarts) and not through a link at the name, and
+// only a regular file is read.
+std::string readMetaFile(const std::string& path);
+// BlueZ's ObjectManager said interfaces left the object at path (InterfacesRemoved). True when the
+// player registered on the controller `adapter` went with them: the controller itself
+// (org.bluez.Adapter1) or its media interface (org.bluez.Media1) left that object. bluetoothd stays
+// (no NameOwnerChanged), so the player has to be registered again once a controller is there.
+bool removalDropsPlayer(const std::string& adapter, const std::string& path,
+                        const std::vector<std::string>& interfaces);
+
+// BlueZ's ObjectManager said interfaces came to the object at path (InterfacesAdded). True when the
+// player can be registered now: the media interface (org.bluez.Media1) came to the controller the
+// agent uses (`adapter`), or to any object when it knows no controller yet ("": the interface is
+// only ever a controller's). This, not a timer, is what brings the registration when a controller
+// appears after the agent started or comes back after it went.
+bool additionOffersPlayer(const std::string& adapter, const std::string& path,
+                          const std::vector<std::string>& interfaces);
 
 class MediaBridge {
  public:
@@ -101,7 +132,11 @@ class MediaBridge {
     bool method(const std::string& name);
     // Nano's keys may have changed: reads them, and tells the bus what changed.
     void keysChanged();
+    // The player as last told to the bus (its position as last sent).
     const PlayerState& state() const { return state_; }
+    // The same with the position as it is now: counted on from the last one sent while playing, as
+    // BlueZ counts it, and no further than the track's length. For what BlueZ asks for itself.
+    PlayerState stateNow() const;
 
  private:
     Keys& keys_;
@@ -110,7 +145,7 @@ class MediaBridge {
     std::function<Ms()> now_;
     std::function<void(const std::string&)> log_;
     PlayerState state_;
-    std::string metaGen_;         // the .meta generation last read
+    std::string metaGen_;         // the .meta generation last read; none while nothing is loaded
     Ms positionAt_ = 0;           // when state_.positionUs was sent
 };
 

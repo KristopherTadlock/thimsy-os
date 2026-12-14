@@ -16,6 +16,11 @@ Ms retryDelay(int failures) {
     return 30000;
 }
 
+std::string ffsMountData(bool asNano, uid_t uid, gid_t gid) {
+    if (!asNano) return "";
+    return "uid=" + std::to_string(uid) + ",gid=" + std::to_string(gid);
+}
+
 const char* toString(Cable c) {
     switch (c) {
         case Cable::None: return "none";
@@ -67,6 +72,17 @@ bool extconCable(std::string_view text, Cable* out) {
     else if (sdp || usb) *out = Cable::Sdp;
     else *out = Cable::None;
     return true;
+}
+
+std::string pickExtcon(const std::vector<std::string>& stateTexts) {
+    const std::string* first = nullptr;
+    for (const std::string& text : stateTexts) {
+        Cable c = Cable::None;
+        if (!extconCable(text, &c)) continue;
+        if (c != Cable::None) return text;
+        if (!first) first = &text;
+    }
+    return first ? *first : std::string();
 }
 
 Cable udcCable(std::string_view state) {
@@ -140,7 +156,12 @@ std::vector<Drive> mountedDrives(const json::Value& volumes) {
         if (d.id.empty() || d.path.compare(0, 9, "/storage/") != 0 || d.path.find("..") != std::string::npos) continue;
         d.kind = v["kind"].asString();
         d.bootDisk = v["boot_disk"].asBool();
-        d.readOnly = v["read_only"].asBool();
+        // Read-only for Nano is read-only for the computer: the device itself (a card's lock
+        // switch), or an ext4 drive the session mounted read-only for nano (OA-29: no decision yet,
+        // declined, or a filesystem that went read-only). The slot's bind takes its flags from this,
+        // not from the mount it binds, so a drive left out here would be writable through MTP.
+        const std::string own = v["ownership"].asString();
+        d.readOnly = v["read_only"].asBool() || own == "needs_decision" || own == "declined" || own == "fs_error";
         out.push_back(d);
     }
     return out;
@@ -312,12 +333,14 @@ std::string confString(std::string_view s) {
     return out;
 }
 
-std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>& filled) {
+std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>& filled,
+                       const std::array<bool, kSlotCount>& readOnly) {
     std::string c;
     c += "# Written by thimsy-session for one connection (linux/docs/session.md, Usb).\n";
     c += "loop_on_disconnect 0\n";
     for (size_t s = 0; s < kSlotCount; ++s) {
-        c += "storage \"" + slotPath(s) + "\" \"" + slots()[s].name + "\" \"rw,removable";
+        c += "storage \"" + slotPath(s) + "\" \"" + slots()[s].name + "\" \"";
+        c += filled[s] && readOnly[s] ? "ro,removable" : "rw,removable";
         if (!filled[s]) c += ",notmounted";
         c += "\"\n";
     }
@@ -368,6 +391,18 @@ void Connection::setReady(Ms now) {
 
 void Connection::setCable(Cable c, Ms now) {
     cable_ = c;
+    if (cableFromUdc_) {
+        // The gadget is bound before any cable (the header says why): only a host that was seen
+        // and went ends the connection; a failed one keeps its back-off.
+        if (isComputer(c)) {
+            if (phase_ == Phase::Up) hostSeen_ = true;
+        } else if (phase_ == Phase::Up && hostSeen_) {
+            end(true);
+            startAt_ = now + kUdcRestartMs;
+        }
+        evaluate(now);
+        return;
+    }
     if (!isComputer(c)) {
         if (active()) end(true);
         if (phase_ == Phase::Backoff) phase_ = Phase::Down;
@@ -405,10 +440,11 @@ void Connection::exited(pid_t pid, Ms now) {
     }
     const bool wasUp = phase_ == Phase::Up;
     configured_ = false;
-    if (wasUp) acts_.push_back(Act::BumpSerial);
-    if (isComputer(cable_) && !asleep_) {
+    if (wasUp && (!cableFromUdc_ || hostSeen_)) acts_.push_back(Act::BumpSerial);
+    if ((cableFromUdc_ || isComputer(cable_)) && !asleep_) {
         fail("responder", now);
     } else {
+        hostSeen_ = false;
         phase_ = Phase::Down;
     }
 }
@@ -471,6 +507,7 @@ void Connection::tick(Ms now) {
         retryAt_ = kNever;
         evaluate(now);
     }
+    if (cableFromUdc_) evaluate(now);   // a start that waited for startAt_
 }
 
 std::vector<Act> Connection::take() {
@@ -480,10 +517,14 @@ std::vector<Act> Connection::take() {
 }
 
 std::string Connection::state() const {
+    // A device that reads its UDC is bound while it waits for a cable: that is "unplugged".
+    const bool waiting = cableFromUdc_ && !isComputer(cable_);
     switch (phase_) {
-        case Phase::Up: return configured_ ? "connected" : "connecting";
+        case Phase::Up:
+            if (configured_) return "connected";
+            return waiting ? "unplugged" : "connecting";
         case Phase::Starting:
-        case Phase::Binding: return "connecting";
+        case Phase::Binding: return waiting ? "unplugged" : "connecting";
         case Phase::Backoff: return "failed:" + why_;
         case Phase::Down: break;
     }
@@ -495,6 +536,7 @@ std::string Connection::state() const {
 Ms Connection::nextDeadline() const {
     if (phase_ == Phase::Binding) return bindAt_;
     if (phase_ == Phase::Backoff) return retryAt_;
+    if (cableFromUdc_ && phase_ == Phase::Down && supported_ && ready_ && !asleep_) return startAt_;
     return kNever;
 }
 
@@ -509,11 +551,14 @@ void Connection::adopt(pid_t pid, Ms now) {
     upSince_ = now;
     failures_ = 0;
     bindAt_ = bindUntil_ = retryAt_ = kNever;
+    hostSeen_ = false;
+    startAt_ = 0;
     why_.clear();
 }
 
-void Connection::evaluate(Ms) {
-    if (!supported_ || !ready_ || asleep_ || !isComputer(cable_) || phase_ != Phase::Down) return;
+void Connection::evaluate(Ms now) {
+    if (!supported_ || !ready_ || asleep_ || phase_ != Phase::Down) return;
+    if (cableFromUdc_ ? now < startAt_ : !isComputer(cable_)) return;
     phase_ = Phase::Starting;
     configured_ = false;
     acts_.push_back(Act::StartResponder);
@@ -529,9 +574,11 @@ void Connection::end(bool disconnect) {
         acts_.push_back(Act::StopResponder);
         responder_ = 0;
     }
-    if (disconnect && wasConnection) acts_.push_back(Act::BumpSerial);
+    // A bound gadget no host has seen (cableFromUdc_) was no connection to anyone.
+    if (disconnect && wasConnection && (!cableFromUdc_ || hostSeen_)) acts_.push_back(Act::BumpSerial);
     phase_ = Phase::Down;
     configured_ = false;
+    hostSeen_ = false;
     bindAt_ = bindUntil_ = kNever;
 }
 

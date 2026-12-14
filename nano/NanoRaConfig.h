@@ -173,12 +173,16 @@ struct CoreOptions {
 // none), as root reaches it: through raw, else raRawPath. mameOptFor and coreOptFor build on it.
 std::string raConfigDirFor(const std::string& cfgText, const std::string& defaultDir,
                            const std::function<std::string(const std::string&)>& raw);
-// The options file RetroArch reads for the core `library` in that folder, as the button map's
-// reader does (NanoButtonMapReaders.cpp): <dir>/<library>/<library>.opt, or
-// <dir>/retroarch-core-options.cfg when the text turns global_core_options on. A game's own .opt and
-// its folder's are the player's and never written. "" for a library name that is no file name.
-std::string coreOptFor(const std::string& cfgText, const std::string& defaultDir, const std::string& library,
-                       const std::function<std::string(const std::string&)>& raw);
+// The options file RetroArch reads for the core `library` when started with the config file cfgPath
+// (as root reaches it) whose text is cfgText: <dir>/<library>/<library>.opt in that folder. When the
+// text turns global_core_options on, RetroArch's one global file instead, which is not in the config
+// folder: the text's core_options_path when set (through raw; "" unless absolute), else
+// retroarch-core-options.cfg beside cfgPath (RetroArch resolves it against its config file). A game's
+// own .opt and its folder's are the player's and never written. "" for a library name that is no
+// file name. (The button map's and the arcade remap's readers still look for the global file in the
+// config folder, as on nano-144.)
+std::string coreOptFor(const std::string& cfgText, const std::string& cfgPath, const std::string& defaultDir,
+                       const std::string& library, const std::function<std::string(const std::string&)>& raw);
 // coreOptFor for each of the configs (as root reaches them; "" skipped), each read for its folders (a
 // config not there yet names defaultDir), each file once.
 std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, const std::string& defaultDir,

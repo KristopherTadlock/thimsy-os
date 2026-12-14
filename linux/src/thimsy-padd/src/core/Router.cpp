@@ -322,6 +322,7 @@ void Router::stopMirror(int id) {
     // a removal, not the player letting go (a function button held when the pad went is no tap).
     chords_.controllerGone(player);
     buttons_.controllerGone(player);
+    releasePadTaps(/*all=*/true, player);  // a button an action tapped on it, still down
     std::vector<OutEvent> out;
     p.core->drop(&out);  // the game sees every held button let go before the mirror goes
     if (!out.empty()) host_->mirrorEvents(player, out);
@@ -489,6 +490,8 @@ void Router::applySettings(int64_t nowNs) {
     // Custom Button Actions: the global rules and the running definition's (CU-W40-D5-2); never the
     // function button.
     buttons_.readRules(get, host_->get(pp::kGameDefinitionKey));
+    // A rule is for the button the pad sends its code for: after ABXY Swap and Button Remap.
+    buttons_.setSeen(swap, xform.remapButtons);
     {
         std::set<uint16_t> exempt;
         if (chords_.config().hotkey > 0) exempt.insert(static_cast<uint16_t>(chords_.config().hotkey));
@@ -556,6 +559,9 @@ int64_t Router::nextDeadlineNs() const {
                        mouse_.nextDeadlineNs()}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
+    for (const PadTap& t : padTaps_) {
+        if (next < 0 || t.upAt < next) next = t.upAt;
+    }
     return next;
 }
 
@@ -618,6 +624,9 @@ void Router::setIntercept(bool on) {
     if (on == intercept_) return;
     intercept_ = on;
     buttons_.setIntercept(on);  // a press under way is forgotten; new ones are the menu's
+    // A button an action tapped is not the merger's or a mirror's to let go: before the menu takes
+    // the pad, so no game keeps it held under the menu.
+    if (on) releasePadTaps(/*all=*/true);
     host_->interceptChanged(on);
     // Every held output let go and every axis centred, in one batch per device (Q4's pass rule: held
     // buttons released within one frame); the inputs held now are suppressed until released.
@@ -831,7 +840,54 @@ void Router::runActions() {
     host_->deadline(nextDeadlineNs());
 }
 
+void Router::emitTo(int controller, const std::vector<OutEvent>& evs) {
+    if (controller == Chords::kBuiltIn) {
+        emitPad(evs);
+    } else {
+        host_->mirrorEvents(controller, evs);
+    }
+}
+
+bool Router::playerHolds(int controller, uint16_t code) const {
+    if (controller == Chords::kBuiltIn) return merger_ && merger_->shown(EV_KEY, code) == 1;
+    const PadRec* p = mirrorRec(controller);
+    return p && p->core && p->core->shown(EV_KEY, code) == 1;
+}
+
+void Router::tapUp(int controller, uint16_t code) {
+    // The device has one state per key: a release here would let go for the game a button the
+    // player is holding, and the merger, which has it down, would never press it again.
+    if (playerHolds(controller, code)) return;
+    emitTo(controller, {OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+}
+
+void Router::padTap(int controller, uint16_t code) {
+    // The same button tapped again before its release: let go first, so the game sees a second press.
+    for (auto it = padTaps_.begin(); it != padTaps_.end();) {
+        if (it->controller != controller || it->code != code) {
+            ++it;
+            continue;
+        }
+        tapUp(controller, code);
+        it = padTaps_.erase(it);
+    }
+    emitTo(controller, {OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+    padTaps_.push_back(PadTap{controller, code, now_ + HotkeyRouter::kTapNs});
+}
+
+void Router::releasePadTaps(bool all, int controller) {
+    for (auto it = padTaps_.begin(); it != padTaps_.end();) {
+        if ((controller >= 0 && it->controller != controller) || (!all && it->upAt > now_)) {
+            ++it;
+            continue;
+        }
+        tapUp(it->controller, it->code);
+        it = padTaps_.erase(it);
+    }
+}
+
 void Router::runButtonActions() {
+    releasePadTaps(/*all=*/false);  // the taps that came due
     buttons_.tick(now_, &fired_);
     std::vector<std::pair<int, ButtonActions::Fired>> fired;
     fired.swap(fired_);
@@ -848,19 +904,9 @@ void Router::runButtonActions() {
                                      " is not on Thimsy Keys (CU-W40-D5-7)");
                     }
                     break;
-                case ActionStep::Kind::PadTap: {
-                    const uint16_t code = buttons_.deviceCode(controller, s.code);
-                    const std::vector<OutEvent> tap{OutEvent{Dev::Pad, EV_KEY, code, 1},
-                                                    OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0},
-                                                    OutEvent{Dev::Pad, EV_KEY, code, 0},
-                                                    OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}};
-                    if (controller == Chords::kBuiltIn) {
-                        emitPad(tap);
-                    } else {
-                        host_->mirrorEvents(controller, tap);
-                    }
+                case ActionStep::Kind::PadTap:
+                    padTap(controller, buttons_.deviceCode(controller, s.code));
                     break;
-                }
                 case ActionStep::Kind::Set:
                     host_->set(s.key, s.value);
                     break;

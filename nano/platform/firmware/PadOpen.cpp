@@ -22,6 +22,7 @@
 namespace nanoseam {
 namespace padopen {
 
+bool pending() { return false; }
 std::optional<std::string> take() { return std::nullopt; }
 
 }  // namespace padopen

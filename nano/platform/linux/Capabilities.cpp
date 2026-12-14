@@ -101,7 +101,7 @@ constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
 constexpr Rule kRules[] = {
     // Android's own apps, services and boot modes: Linux has no counterpart to offer.
     {Cap::OverlayApps, runtimeKey("sys.thimsy.overlay.process"), kNone, "OVERLAY-NANO: the overlay process (main_linux --overlay writes it)"},
-    {Cap::DualStack, never(), kNone, "DUAL-PANEL-c: a game across both panels, when libthimsy-plane splits its frame over the two CRTCs (CU-DUAL-PANEL-4)"},
+    {Cap::DualStack, deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split"), "DUAL-PANEL-c: a listed game gets both panels in one lease and the plane hook stacks them, its frame's top part on one CRTC and the rest on the other (CU-DUAL-PANEL-8, -9)"},
     {Cap::SystemSettingsApp, never(), kNone, "Nano's menus are the only settings"},
     {Cap::FactoryReset, marker("factory-reset"), kNone, "SESSION-SYS: the FactoryReset module and S00base's wipe"},
     // The Reset Options row runs Android's cmd wifi and bluetooth_manager; Linux's radios are

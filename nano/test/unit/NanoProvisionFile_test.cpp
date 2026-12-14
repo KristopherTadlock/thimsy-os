@@ -44,12 +44,13 @@ TEST(ProvisionFile, SetRuleChangesOnlyItsKeysInItsSection) {
     nanotest::TempDir dir("provision");
     const std::string ini = dir / "scummvm.ini";
     spit(ini, "[scummvm]\nrotation_mode=0\ngfx_mode=opengl\n\n[monkey1]\nrotation_mode=180\n");
-    prov::provisionFile(ini, prov::iniSetRule("scummvm", {{"rotation_mode", "270"}}));
+    EXPECT_TRUE(prov::provisionFile(ini, prov::iniSetRule("scummvm", {{"rotation_mode", "270"}})));
     EXPECT_EQ("[scummvm]\nrotation_mode = 270\ngfx_mode=opengl\n\n[monkey1]\nrotation_mode=180\n", slurp(ini));
     // The same value again writes nothing (the file keeps its inode).
     struct stat before, after;
     ASSERT_EQ(0, stat(ini.c_str(), &before));
-    prov::provisionFile(ini, prov::iniSetRule("scummvm", {{"rotation_mode", "270"}}));
+    // Nothing to write is still the rule holding: true.
+    EXPECT_TRUE(prov::provisionFile(ini, prov::iniSetRule("scummvm", {{"rotation_mode", "270"}})));
     ASSERT_EQ(0, stat(ini.c_str(), &after));
     EXPECT_EQ(before.st_ino, after.st_ino);
 }
@@ -61,19 +62,49 @@ TEST(ProvisionFile, SetRuleAddsAMissingSectionAndMakesAMissingFile) {
     prov::provisionFile(ini, prov::iniSetRule("Other", {{"K", "v"}}));
     EXPECT_EQ("[Graphics]\nX = 1\n[Other]\nK = v\n", slurp(ini));
     const std::string fresh = dir / "b.ini";
-    prov::provisionFile(fresh, prov::iniSetRule("scummvm", {{"rotation_mode", "90"}}));
+    EXPECT_TRUE(prov::provisionFile(fresh, prov::iniSetRule("scummvm", {{"rotation_mode", "90"}})));
     EXPECT_EQ("[scummvm]\nrotation_mode = 90\n", slurp(fresh));
-    // A missing folder is the emulator's to make: nothing is written.
-    prov::provisionFile(dir / "none/c.ini", prov::iniSetRule("s", {{"k", "v"}}));
+    // A missing folder is the emulator's to make: nothing is written, and the caller is told so.
+    EXPECT_FALSE(prov::provisionFile(dir / "none/c.ini", prov::iniSetRule("s", {{"k", "v"}})));
     EXPECT_FALSE(exists(dir / "none"));
+    // A missing file with no starting file in the rule is the emulator's to make too.
+    njson::Value bare = prov::iniSetRule("s", {{"k", "v"}});
+    bare.set("template") = njson::Value::makeString("");
+    EXPECT_FALSE(prov::provisionFile(dir / "d.ini", bare));
+    EXPECT_FALSE(exists(dir / "d.ini"));
 }
 
 TEST(ProvisionFile, LeavesALinkAlone) {
     nanotest::TempDir dir("provision");
     spit(dir / "real.ini", "[s]\nk = 0\n");
     ASSERT_EQ(0, symlink((dir / "real.ini").c_str(), (dir / "link.ini").c_str()));
-    prov::provisionFile(dir / "link.ini", prov::iniSetRule("s", {{"k", "1"}}));
+    EXPECT_FALSE(prov::provisionFile(dir / "link.ini", prov::iniSetRule("s", {{"k", "1"}})));
     EXPECT_EQ("[s]\nk = 0\n", slurp(dir / "real.ini"));
+}
+
+// Review fix for #20: a run that wrote nothing is not a success. The lock was taken, so `locked`
+// tells the two failures apart; a rule that fails does not stop the next one.
+TEST(ProvisionFile, LockedSaysWhenARuleWasNotApplied) {
+    nanotest::TempDir dir("provision");
+    const std::string lock = dir / "provision.lock";
+    spit(dir / "real.ini", "[s]\nk = 0\n");
+    ASSERT_EQ(0, symlink((dir / "real.ini").c_str(), (dir / "link.ini").c_str()));
+    bool locked = false;
+    EXPECT_FALSE(prov::provisionFileLocked(lock, dir / "link.ini", {prov::iniSetRule("s", {{"k", "1"}})}, &locked));
+    EXPECT_TRUE(locked);
+    EXPECT_EQ("[s]\nk = 0\n", slurp(dir / "real.ini"));
+    // One rule of two fails (an unknown format): false, and the other is still applied.
+    njson::Value unknown = prov::iniSetRule("a", {{"k", "1"}});
+    unknown.set("format") = njson::Value::makeString("toml");
+    locked = false;
+    EXPECT_FALSE(prov::provisionFileLocked(lock, dir / "x.ini", {unknown, prov::iniSetRule("b", {{"k", "2"}})}, &locked));
+    EXPECT_TRUE(locked);
+    EXPECT_EQ("[a]\n[b]\nk = 2\n", slurp(dir / "x.ini"));
+    // The lock cannot be taken: false, and locked says nothing was tried.
+    locked = true;
+    EXPECT_FALSE(prov::provisionFileLocked(dir / "none/lock", dir / "y.ini", {prov::iniSetRule("a", {{"k", "1"}})},
+                                           &locked));
+    EXPECT_FALSE(locked);
 }
 
 TEST(ProvisionFile, LockedRunsEachRuleUnderTheLock) {

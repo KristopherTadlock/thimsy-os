@@ -74,12 +74,16 @@ constexpr const char* kKeyPreFx = "persist.gammaos.rgb.sample.pre_fx";
 struct GateDefaults {
     bool enable = false;          // persist.gammaos.rgb.enable
     const char* effect = "";      // persist.gammaos.rgb.effect
+    // The device has LEDs for the colour to go to. False keeps the gate closed whatever the keys
+    // say, so no frame is sampled for LEDs that are not there (Linux: one image serves devices with
+    // and without them, and its keys unset read as on).
+    bool leds = true;
 };
 
-// The gate: Follow Screen is on, the LEDs are on and the screen is on. Anything else leaves the
-// colour key alone, so a static colour or an effect owns the LEDs.
+// The gate: the device has LEDs, Follow Screen is on, the LEDs are on and the screen is on. Anything
+// else leaves the colour key alone, so a static colour or an effect owns the LEDs.
 inline bool followOn(const GateDefaults& d, bool screenOn) {
-    return propBool(kKeyEnable, d.enable) && propStr(kKeyControl, "") != "off" &&
+    return d.leds && propBool(kKeyEnable, d.enable) && propStr(kKeyControl, "") != "off" &&
            propStr(kKeyEffect, d.effect) == "follow" && screenOn;
 }
 

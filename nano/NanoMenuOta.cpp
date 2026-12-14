@@ -108,6 +108,7 @@ enum {
 };
 
 constexpr int64_t kBoardStopShowMs = 10000;   // how long "This card is for ..." stays up before the power-off
+constexpr int64_t kBoardStopRetryMs = 15000;  // a power-off the platform did not carry out is asked for again
 
 std::string humanSize(uint64_t bytes) {
     char buf[32];
@@ -297,8 +298,13 @@ void NanoMenu::otaResultNoticeTick() {
         if (++mOtaResultPolls >= kOtaResultPolls) mOtaResultDone = true;
         return;
     }
-    // Wait for the home: not over the boot screen, a dialog, the Quick Menu or a pop-up of its own.
-    if (mBootScreenActive || mOverlayMode || mPromptStandalone || mPs3DlgActive || quickMenuOpen()) return;
+    // Wait for the home: not over the boot screen, the setup wizard, a dialog, the Quick Menu, a
+    // pop-up of its own, or anything else that owns the buttons (ndsInModal, on every theme: an option
+    // chooser, the keyboard, a player, the search, a wizard). The dialog would open under or over it
+    // and its OK would go to the other. The result stays unread (not counted as a poll) until then.
+    if (mBootScreenActive || mSetupWizardActive || mOverlayMode || mPromptStandalone || mPs3DlgActive ||
+        quickMenuOpen() || ndsInModal())
+        return;
     char body[512];
     if (r == nanoseam::UpdateResult::Installed) {
         if (!version.empty())
@@ -325,8 +331,11 @@ void NanoMenu::otaResultNoticeTick() {
 // (threadLoop), and once the boot screen is gone this dialog takes the screen with no buttons, as
 // the update's Restarting dialog does (otaInProgress: B, the power short press, the lid and the idle
 // sleep are refused; a power hold still opens the power menu). It counts down kBoardStopShowMs, then
-// powers off through the menu's own path. The seam says "" on Android and the host, so this never
-// shows there.
+// powers off through the menu's own path. The platform's power-off returns at once (NanoPlatform.h
+// powerAction; Linux asks thimsy-session), so a request that was not carried out is asked for again
+// every kBoardStopRetryMs: the notice has no buttons and must not be the last thing that happens.
+// The session ignores a second request while its shutdown runs. The seam says "" on Android and the
+// host, so this never shows there.
 void NanoMenu::boardStopTick() {
     if (mBoardStopModel.empty() || mOverlayMode) return;
     const int64_t now = android::uptimeMillis();
@@ -338,7 +347,7 @@ void NanoMenu::boardStopTick() {
         mOtaFlowActive = true;
         mOtaStage = OTA_BOARD_STOP;
     } else if (now >= mBoardStopOffAtMs) {
-        mBoardStopModel.clear();   // once: the power-off blocks this thread until the device is off
+        mBoardStopOffAtMs = now + kBoardStopRetryMs;   // still here then: ask again
         prepareShutdown("shutdown");
         return;
     }

@@ -26,7 +26,7 @@
         "hook": "linked",
         "display": "kms",
         "sdl": false,
-        "rotation": {"mode": "hook"},
+        "rotation": {"mode": "none"},
         "first_frame_timeout_s": 20,
         "close": {"step": "retroarch_quit", "grace_ms": 5000},
         "exit_key": "hotkey+start"
@@ -75,6 +75,6 @@
     "saturn follows nano-144's yaba2-2 (Beetle Saturn is the Saturn default) wherever mednafen-saturn.json shows Beetle Saturn: the strong families. Everywhere else the light yabasanshiro core stays the default until the owner settles weak devices (yaba2-4); the families list here is mednafen-saturn.json's devices block, kept equal by test_emulator_defs.py (W39-SYNC035B).",
     "Phase 0 measurements may add a device-specific default here (CU-CORES-3): gpsp for gba on rk3326 if mgba is short of full speed there.",
     "{append} is the per-launch append config LAUNCH-NANO writes in /run/thimsy (LIBRARY-FORMAT.md 4.17); it sets system_directory to the bios target.",
-    "The hook is linked into RetroArch's drm_ctx (docs/linux/overlay.md); the rotation is the hook's final pass."
+    "The hook is linked into RetroArch's drm_ctx (docs/linux/overlay.md). Rotation mode none, here and in every other retroarch-kind definition: RetroArch turns its own picture by video_rotation, which Nano writes into the per-launch append config (CU-W40-D2-4); mode hook would have the plane hook's copy turn it a second time (CU-W40-D4-4), and the Linux launcher reads a retroarch-kind launch as none whatever is written (test_emulator_defs.py)."
   ]
 }

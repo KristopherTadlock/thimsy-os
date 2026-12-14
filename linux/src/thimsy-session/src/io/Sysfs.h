@@ -47,6 +47,10 @@ class Sysfs {
 
     // The first /sys/class/backlight device, or empty.
     std::string backlight() const;
+    // Every /sys/class/backlight device, by name. A device with two panels has one for each
+    // (the RG DS: "backlight" and "backlight1"); they are set, blanked and lit together, as
+    // nano-144's NanoBacklight.h drives every node.
+    std::vector<std::string> backlights() const;
 
  private:
     std::string root_;

@@ -198,7 +198,9 @@ TP_EXPORT int thimsy_plane_osk_poll(char* text, unsigned long cap) {
             result = THIMSY_PLANE_OSK_CANCEL;
             break;
         case TP_OSK_GIVE_UP:
-            /* Abort first: Nano drops a request it takes with the abort already naming it. */
+            /* Never taken in time, or taken by an overlay that then went away (tp_osk_lost): either
+             * way withdrawn, so an overlay that still has it, or comes to it, closes or drops it.
+             * Abort first: Nano drops a request it takes with the abort already naming it. */
             key_set(TP_OSK_KEY_ABORT, id);
             key_get(TP_OSK_KEY_REQ, req);
             if (strcmp(req, id) == 0) key_set(TP_OSK_KEY_REQ, "");
@@ -207,6 +209,12 @@ TP_EXPORT int thimsy_plane_osk_poll(char* text, unsigned long cap) {
     }
     pthread_mutex_unlock(&s_mu);
     return result;
+}
+
+void tp_osk_overlay_lost(void) {
+    pthread_mutex_lock(&s_mu);
+    tp_osk_lost(&s_osk);
+    pthread_mutex_unlock(&s_mu);
 }
 
 TP_EXPORT void thimsy_plane_osk_close(void) {

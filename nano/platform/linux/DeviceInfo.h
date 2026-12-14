@@ -38,6 +38,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <sys/types.h>
 
 #include <string>
 #include <vector>
@@ -111,7 +112,15 @@ std::vector<nanoseam::deviceinfo::BlockMount> writeBufferMounts(const std::strin
 // The board check's stop (CU-W40-D16-2): S04board writes `root`/run/thimsy/board-stop, the card's
 // model on one line, when its family enforces the check and this device does not match. The model
 // without its newline, at most 127 bytes; "" when the file is missing or empty.
-std::string boardStopModel(const std::string& root);
+//
+// Only S04board's own file counts (review round 2, P8): /run/thimsy is root:nano 1775, so a process
+// of Nano's user can make a board-stop there on a boot that has none, and the next Nano would show
+// "Wrong Device" and power off. S04board is root's, so the file is taken only when it is a regular
+// file (no link is followed, and a FIFO is not waited on) that `owner` owns and that neither its
+// group nor others may write: root's keys in /run/thimsy/props are group nano's to write, and that
+// folder lets Nano's user move them here. `owner` is root on the device; a test, which is not root,
+// passes its own user. "" for anything else.
+std::string boardStopModel(const std::string& root, uid_t owner = 0);
 
 }  // namespace deviceinfo
 }  // namespace nanolinux

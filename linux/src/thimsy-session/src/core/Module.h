@@ -20,7 +20,8 @@
 //   - store keys to watch: a key, or a prefix ending in '.' or '*'. persist.* keys are seen through
 //     an inotify watch on the persist file's directory, which the session adds only when a module
 //     watches one; other keys through the run directory the session watches anyway. A module hears
-//     of a value change (not of a write of the same value); a removed key reads "";
+//     of a value change (not of a write of the same value, unless a module asked for the next
+//     write with Context::hearNextWrite); a removed key reads "";
 //   - sleep steps, before the suspend or after the wake, at a rank (core/SleepPlan.h).
 // At run time a module can also set timers (deadlines the session's epoll loop waits for: nothing
 // runs per frame, and a module without a timer adds no wake-up), contribute to Nano's environment
@@ -257,6 +258,11 @@ class Context {
     void setTimerIn(int id, Ms delay) { setTimer(id, now() + delay); }
     void cancelTimer(int id);
     bool timerSet(int id) const;
+
+    // A watched key's next write is told to its modules even if it writes the value the key has
+    // now (once; a key watch otherwise tells of a change of value only). For a request the module
+    // could not carry out, which its writer repeats by writing the same value again.
+    void hearNextWrite(const std::string& key);
 
     // Call when dozeReason() changes, so the session can end a doze nobody holds.
     void dozeReasonChanged();

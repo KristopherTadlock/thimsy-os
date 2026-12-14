@@ -214,18 +214,28 @@ void SockBackend::handle(const std::string& msg, const int* fds, size_t nfds) {
         dropBuffers();
         mAllocSent = true;
         const size_t len = (size_t)b.stride * b.h;
+        // The descriptors and the length are the backend's from here, so dropBuffers closes each
+        // descriptor once and unmaps what was mapped when a later buffer is refused.
+        for (int i = 0; i < kBufferCount; i++) mFd[i] = fds[i];
+        mMapLen = len;
         for (int i = 0; i < kBufferCount; i++) {
+            // A buffer shorter than the message says would map and then fault (SIGBUS) at the
+            // first pixel past its end. Its size by lseek: a dmabuf answers SEEK_END with its
+            // size, as a memfd does (the host tests' buffers).
+            const off_t size = lseek(fds[i], 0, SEEK_END);
+            if (size < 0 || (uint64_t)size < (uint64_t)len) {
+                ALOGW("rescue.sock: buffer %d holds %lld bytes, %zu needed: refused", i, (long long)size, len);
+                dropBuffers();
+                return;
+            }
             void* p = mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_SHARED, fds[i], 0);
             if (p == MAP_FAILED) {
                 ALOGW("rescue.sock: buffer %d cannot be mapped: %s", i, strerror(errno));
-                for (size_t k = 0; k < nfds; k++) close(fds[k]);
                 dropBuffers();
                 return;
             }
             mMap[i] = p;
-            mFd[i] = fds[i];
         }
-        mMapLen = len;
         mBuf = b;
         return;
     } else if (parsePresented(msg, &idx)) {

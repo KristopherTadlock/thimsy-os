@@ -18,6 +18,7 @@
 #include "fake_kms.h"
 #include "gtest/gtest.h"
 #include "modules/DualScreen.h"
+#include "modules/ShaderPreload.h"
 #include "session_sys_fake.h"
 #include "thimsy/uevent.h"
 
@@ -257,6 +258,9 @@ class DualModuleTest : public ::testing::Test {
         svc.write("/sys/class/drm/card0/dev", "226:0\n");
         svc.write("/sys/class/drm/card0-DSI-1/status", "connected\n");
         hdmi(true);
+        // The plane hook's copy for the image's ABI is installed, as in every image (ShaderPreload):
+        // a game that takes the hook by LD_PRELOAD gets leases only when it will be loaded.
+        svc.write(shaderpreload::kHookLib, "");
         holder = new Holder;
         holder->game.definition = "ppsspp";
         holder->game.kind = "standalone";
@@ -270,6 +274,10 @@ class DualModuleTest : public ::testing::Test {
         DualScreenIo io;
         io.open = [this](const std::string& path) {
             opened.push_back(path);
+            if (noCardYet) {
+                errno = ENOENT;
+                return -1;
+            }
             return ::open("/dev/null", O_RDWR | O_CLOEXEC);
         };
         io.ioctl = kms.fn();
@@ -313,6 +321,7 @@ class DualModuleTest : public ::testing::Test {
     Holder* holder = nullptr;   // owned by the host
     std::unique_ptr<ModuleHost> host;
     std::vector<std::string> opened;
+    bool noCardYet = false;   // the card's node is not there: open() fails
 };
 
 TEST_F(DualModuleTest, ProbesAtStartWhileNanoIsAway) {
@@ -444,6 +453,69 @@ TEST_F(DualModuleTest, NoLeasesForAGameWithoutTheHook) {
     EXPECT_TRUE(holder->fds.empty());
 }
 
+// A launch whose plane hook will not run gets no leases (review of #75): with the session master
+// and no hook to draw through a lease, the game would have no picture. It opens the card itself.
+TEST_F(DualModuleTest, NoLeasesInSafeMode) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    svc.store().set(shaderpreload::kKeySafeMode, "1");
+    kms.calls.clear();
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_TRUE(kms.calls.empty());
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(key(kKeyDisplayLeased), "");
+    EXPECT_TRUE(svc.logged("ppsspp runs without the plane hook (safe mode): no leases, one screen"));
+    Env env;
+    host->gameEnvironment(holder->game, env);
+    EXPECT_TRUE(env.entries().empty());   // no THIMSY_OUTPUT either
+    // A program that links the hook leaves it unused in safe mode (THIMSY_HOOK=none): none either.
+    holder->end(*holder->ctx_);
+    holder->game.kind = "retroarch";
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_TRUE(kms.calls.empty());
+    // Out of safe mode the linked hook draws through the leases.
+    holder->end(*holder->ctx_);
+    svc.store().set(shaderpreload::kKeySafeMode, "");
+    launch();
+    EXPECT_EQ(holder->fds.size(), 2u);
+}
+
+TEST_F(DualModuleTest, NoLeasesWhenTheGamesAbiHasNoHookCopy) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    holder->game.abi = "armhf";   // a 32-bit port; /usr/lib32/thimsy/libthimsy-plane.so is not installed
+    kms.calls.clear();
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_TRUE(kms.calls.empty());
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(svc.logged("ppsspp runs without the plane hook ("));
+    // With the armhf copy installed the same launch gets its two leases.
+    holder->end(*holder->ctx_);
+    svc.write(shaderpreload::kHookLib32, "");
+    launch();
+    EXPECT_EQ(holder->fds.size(), 2u);
+}
+
+// A card that cannot be opened when the session starts (its node not made yet) is no verdict
+// (review of #75): "0" would stand for the whole boot. It is tried again at the first launch.
+TEST_F(DualModuleTest, ACardNotThereYetIsTriedAgainAtTheFirstLaunch) {
+    noCardYet = true;
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
+    EXPECT_TRUE(svc.logged("display leases not tried: cannot open"));
+    EXPECT_FALSE(svc.logged("display leases do not work here ("));   // the probe gave no verdict
+    noCardYet = false;
+    launch();
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    EXPECT_EQ(holder->fds.size(), 2u);
+}
+
 TEST_F(DualModuleTest, NoLeasesOnOneScreen) {
     start();
     launch();   // docked mode
@@ -567,6 +639,32 @@ TEST_F(DualMainTest, RevertAndUnplugEndTheTrial) {
     hotplug();
     EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");   // the trial did not survive the unplug
     EXPECT_TRUE(svc.logged("no longer arranged"));
+}
+
+// A launch begun during the trial (review of #79): nothing can answer Keep once Nano has gone, and
+// the trial's timer must not change the main screen under the game's lease. The trial ends there:
+// the game gets the monitor, and nothing changes when the 15 s are over.
+TEST_F(DualMainTest, ALaunchDuringTheTrialEndsItAndTheTimerChangesNothingUnderTheGame) {
+    EXPECT_EQ(ask("try panel"), "ok");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    advance(5000);
+    launch();
+    svc.gamePgidValue = 4242;
+    EXPECT_TRUE(svc.logged("trial was not kept before the launch"));
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    ASSERT_EQ(holder->fds.size(), 2u);
+    EXPECT_EQ(key(kKeyDisplayLeased), "HDMI-A-1 DSI-1");   // the game on the monitor
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");
+    advance(kMainTrialSeconds * 1000);                     // past the trial's time, the game running
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");
+    EXPECT_EQ(key(kKeyDisplayLeased), "HDMI-A-1 DSI-1");
+    EXPECT_FALSE(svc.logged("trial was not kept: the monitor"));   // the timer's own end never ran
+    EXPECT_EQ(ask("keep"), "error:trial");
+    EXPECT_EQ(key(kKeyDisplayMain), "");
+    svc.gamePgidValue = 0;
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
 }
 
 TEST_F(DualMainTest, NotWhileAGameHoldsTheMainScreen) {

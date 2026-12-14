@@ -93,6 +93,7 @@ set(_core_sources
     src/io/Evdev.cpp
     src/io/Cgroup.cpp
     src/io/Privileges.cpp
+    src/io/RunPaths.cpp
     src/modules/ModuleList.cpp
     ${_module_sources}
 )

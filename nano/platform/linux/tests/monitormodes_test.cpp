@@ -19,6 +19,14 @@
 // modes, and a trial as Nano's worker and render thread run it (the worker waits; the render thread
 // splashes again).
 
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -69,6 +77,11 @@ class FakeEnv : public Env {
     std::string prop(const char* key) override {
         std::lock_guard<std::mutex> lk(mu);
         return props[key];
+    }
+    std::vector<std::string> atTerm;   // removeAtTerm's paths
+    void removeAtTerm(const std::string& path) override {
+        std::lock_guard<std::mutex> lk(mu);
+        atTerm.push_back(path);
     }
     bool has(const std::string& path) {
         std::lock_guard<std::mutex> lk(mu);
@@ -355,6 +368,184 @@ TEST(MonitorModes, BeforeAnySplash) {
     EXPECT_FALSE(o.busy());
     o.cleanExit();
     EXPECT_TRUE(env.files.empty());
+}
+
+// thimsy-session ends Nano with SIGTERM (its stop, and every power-off): an orderly end, so the
+// running marker goes as at an exit and the next Nano does not count it as a crash. The first pick
+// asks for it; the device's Env removes the file in the signal's handler and the process still ends
+// by SIGTERM.
+TEST(MonitorModes, TheSessionsSigtermIsAnOrderlyEnd) {
+    FakeEnv env;
+    Output o(&env);
+    EXPECT_TRUE(env.atTerm.empty());
+    o.pick("HDMI-A-1", modes());
+    ASSERT_EQ(1u, env.atTerm.size());
+    EXPECT_EQ(mm::kRunningFile, env.atTerm[0]);
+    o.cleanExit();
+
+    char dir[] = "/tmp/monitormodes-term-XXXXXX";
+    ASSERT_NE(nullptr, mkdtemp(dir));
+    const std::string marker = std::string(dir) + "/nano-running";
+    const std::string other = std::string(dir) + "/monitor-modes";
+    ASSERT_TRUE(Env::real()->writeFile(marker, "1\n"));
+    ASSERT_TRUE(Env::real()->writeFile(other, "mode k 1280x720@60\n"));
+    fflush(nullptr);
+    const pid_t child = fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        signal(SIGTERM, SIG_DFL);
+        Env::real()->removeAtTerm(marker);
+        raise(SIGTERM);
+        _exit(42);   // not reached: the handler ends the process by the signal
+    }
+    int st = 0;
+    ASSERT_EQ(child, waitpid(child, &st, 0));
+    EXPECT_TRUE(WIFSIGNALED(st)) << st;
+    EXPECT_EQ(SIGTERM, WTERMSIG(st));
+    struct stat sb;
+    EXPECT_NE(0, stat(marker.c_str(), &sb));   // removed
+    EXPECT_EQ(0, stat(other.c_str(), &sb));    // nothing else touched
+
+    // A process with its own SIGTERM handler (the overlay) keeps it.
+    ASSERT_TRUE(Env::real()->writeFile(marker, "1\n"));
+    fflush(nullptr);
+    const pid_t own = fork();
+    ASSERT_GE(own, 0);
+    if (own == 0) {
+        signal(SIGTERM, [](int) { _exit(7); });
+        Env::real()->removeAtTerm(marker);
+        raise(SIGTERM);
+        _exit(42);
+    }
+    ASSERT_EQ(own, waitpid(own, &st, 0));
+    EXPECT_TRUE(WIFEXITED(st)) << st;
+    EXPECT_EQ(7, WEXITSTATUS(st));
+    EXPECT_EQ(0, stat(marker.c_str(), &sb));
+    unlink(marker.c_str());
+    unlink(other.c_str());
+    rmdir(dir);
+}
+
+// Review round 2, I7: thimsy-session's orphan stop sends SIGTERM twice, to Nano's group and then to
+// Nano (Session.cpp's killOrphanNano), and Nano has many threads. The handler was installed with
+// SA_RESETHAND, so from the moment one thread entered it the signal was back at its default action:
+// the second SIGTERM, taken by another thread before the first had unlinked, ended Nano with the
+// marker still there, and the next Nano settled as after a crash. The handler now stays installed
+// until it has unlinked, and puts the default action back itself.
+TEST(MonitorModes, ASecondSigtermCannotEndNanoBeforeTheMarkerIsRemoved) {
+    char dir[] = "/tmp/monitormodes-term2-XXXXXX";
+    ASSERT_NE(nullptr, mkdtemp(dir));
+    const std::string marker = std::string(dir) + "/nano-running";
+    struct stat sb;
+    int st = 0;
+
+    // The installed action: a handler, and not one the kernel takes off when it is entered.
+    ASSERT_TRUE(Env::real()->writeFile(marker, "1\n"));
+    fflush(nullptr);
+    const pid_t asked = fork();
+    ASSERT_GE(asked, 0);
+    if (asked == 0) {
+        signal(SIGTERM, SIG_DFL);
+        Env::real()->removeAtTerm(marker);
+        struct sigaction now = {};
+        if (sigaction(SIGTERM, nullptr, &now) != 0) _exit(2);
+        if (now.sa_handler == SIG_DFL || now.sa_handler == SIG_IGN) _exit(3);
+        if ((now.sa_flags & SA_RESETHAND) != 0) _exit(4);
+        _exit(0);
+    }
+    ASSERT_EQ(asked, waitpid(asked, &st, 0));
+    ASSERT_TRUE(WIFEXITED(st)) << st;
+    EXPECT_EQ(0, WEXITSTATUS(st));   // 4: the action is reset at the handler's entry
+
+    // Two SIGTERMs back to back at a process with a second thread, as the orphan stop sends them:
+    // whichever threads take them, the marker is gone and the end is still "killed by SIGTERM".
+    for (int round = 0; round < 20; round++) {
+        ASSERT_TRUE(Env::real()->writeFile(marker, "1\n"));
+        int ready[2];
+        ASSERT_EQ(0, pipe(ready));
+        fflush(nullptr);
+        const pid_t child = fork();
+        ASSERT_GE(child, 0);
+        if (child == 0) {
+            close(ready[0]);
+            signal(SIGTERM, SIG_DFL);
+            pthread_t second;
+            if (pthread_create(&second, nullptr, [](void*) -> void* {
+                    while (pause() != 0) {
+                    }
+                    return nullptr;
+                }, nullptr) != 0)
+                _exit(2);
+            Env::real()->removeAtTerm(marker);
+            if (write(ready[1], "1", 1) != 1) _exit(3);
+            for (;;) pause();
+        }
+        close(ready[1]);
+        char c = 0;
+        ASSERT_EQ(1, read(ready[0], &c, 1));
+        close(ready[0]);
+        kill(child, SIGTERM);
+        kill(child, SIGTERM);
+        ASSERT_EQ(child, waitpid(child, &st, 0));
+        EXPECT_TRUE(WIFSIGNALED(st)) << st;
+        EXPECT_EQ(SIGTERM, WTERMSIG(st));
+        EXPECT_NE(0, stat(marker.c_str(), &sb)) << "round " << round;
+    }
+    unlink(marker.c_str());
+    rmdir(dir);
+}
+
+// A Nano that starts on the panels holds no monitor: the mode the Nano before it published (it was
+// on a monitor since unplugged) is cleared, as nano-144 publishes "" when the monitor goes. Without
+// it the Output Resolution row shows a monitor whose every command answers "no monitor".
+TEST(MonitorModes, AStartOnThePanelsPublishesNoMonitor) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    {
+        Output o(&env);
+        o.pick("HDMI-A-1", modes());
+        o.lit(true);
+        EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+        o.cleanExit();   // a game is launched; the property stays for the overlay over it
+    }
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    Output panel(&env);   // unplugged meanwhile: the session starts Nano on the panels
+    panel.panels();
+    EXPECT_EQ("", env.prop(mm::kMonitorModeProp));
+    bool ok = true;
+    EXPECT_EQ("Error: no monitor\n", cmd(panel, "list", &ok));
+    EXPECT_FALSE(ok);
+}
+
+// Dual Screen (nano-144's gammaosDual(): the mode setting reads "dual"; on Linux also only while the
+// session's leases work, Cap::DualScreen): a mode under 50 Hz is not listed and a try of it is
+// refused, as on nano-144. Docked, and "dual" without the capability (the session stays docked), it is.
+TEST(MonitorModes, DualScreenOffersNoModeUnder50Hz) {
+    std::vector<DrmMode> list = modes();
+    list.push_back(drm(1920, 1080, 30, 74250, 2200, 1125));   // 30 Hz
+    {
+        FakeEnv env;
+        env.props[mm::kDisplayModeProp] = "dual";   // no capability: docked
+        Output o(&env);
+        o.pick("HDMI-A-1", list);
+        o.lit(true);
+        EXPECT_NE(std::string::npos, cmd(o, "list").find("\nmode 1920x1080@30\n"));
+        o.cleanExit();
+    }
+    FakeEnv env;
+    env.props[mm::kDisplayModeProp] = "dual";
+    env.props[mm::kDualCapProp] = "1";
+    Output o(&env);
+    o.pick("HDMI-A-1", list);
+    o.lit(true);
+    const std::string listed = cmd(o, "list");
+    EXPECT_EQ(std::string::npos, listed.find("1920x1080@30")) << listed;
+    EXPECT_NE(std::string::npos, listed.find("\nmode 1920x1080@60\n")) << listed;
+    bool ok = true;
+    const std::string refused = cmd(o, "try 1920 1080 30", &ok);
+    EXPECT_FALSE(ok);
+    EXPECT_NE(std::string::npos, refused.find("below 50 Hz in Dual Screen")) << refused;
+    o.cleanExit();
 }
 
 // Main Screen asks the session (DUAL-2, CU-DUAL-14) and answers as system_server prints.

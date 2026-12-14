@@ -2,6 +2,8 @@
 
 #include "NanoUsbGuard.h"
 
+#include <cerrno>
+
 #include <algorithm>
 #include <utility>
 #include <vector>
@@ -714,6 +716,29 @@ TEST(UsbGuard, TheResponderCountsItsIoThreadOnly) {
     d.update(300, true, {threadIo(310, "AsyncIO work", 0, 0)});
     d.update(300, true, {threadIo(310, "AsyncIO work", 0, 8 * kMiB)});
     EXPECT_EQ(d.moved(), 0);
+}
+
+// Counts the kernel refuses (umtprd under another user than Nano, or not dumpable) are not "idle":
+// the idle sleep waits while that responder is connected, and no longer.
+TEST(UsbGuard, AResponderWhoseCountsAreRefusedIsInUseWhileConnected) {
+    EXPECT_TRUE(usbguard::countsRefused(EACCES));
+    EXPECT_TRUE(usbguard::countsRefused(EPERM));
+    EXPECT_FALSE(usbguard::countsRefused(ENOENT));   // the thread ended meanwhile
+    EXPECT_FALSE(usbguard::countsRefused(ESRCH));
+    EXPECT_FALSE(usbguard::countsRefused(0));
+    // What mtpResponderLook does with a refusal: the counts are not read, so nothing moved...
+    usbguard::MtpCount c(usbguard::isResponderThread);
+    usbguard::Activity a;
+    c.update(300, false, {});
+    const bool active = a.update(true, 300, c.moved(), 0);
+    EXPECT_FALSE(active);
+    // ...and the rule keeps the device awake all the same, until the computer is gone.
+    EXPECT_TRUE(usbguard::responderInUse(true, true, active));
+    EXPECT_FALSE(usbguard::responderInUse(false, true, false));
+    // Counts that can be read decide by themselves.
+    EXPECT_FALSE(usbguard::responderInUse(true, false, false));
+    EXPECT_TRUE(usbguard::responderInUse(true, false, true));
+    EXPECT_TRUE(usbguard::responderInUse(false, false, true));   // Activity's hold after the link went
 }
 
 TEST(UsbGuard, AppsStorageTrafficIsNoTransfer) {

@@ -147,8 +147,10 @@ nrc::CallResult LinuxActions::verb(const char* v) {
     return nrc::CallResult::TimedOut;
 }
 
-nrc::CallResult LinuxActions::suspend(const nfocus::Focus&, int) { return verb("pause"); }
-nrc::CallResult LinuxActions::resume(const nfocus::Focus&, int) { return verb("resume"); }
+// The hold is the rescue's own reason: the overlay's exit or reset (the stage drops menu and clock
+// then) leaves the game held under this menu, and the stage drops it if this process dies.
+nrc::CallResult LinuxActions::suspend(const nfocus::Focus&, int) { return verb("pause rescue"); }
+nrc::CallResult LinuxActions::resume(const nfocus::Focus&, int) { return verb("resume rescue"); }
 nrc::CallResult LinuxActions::terminate(const nfocus::Focus&, int) { return verb("close now"); }
 
 bool LinuxActions::killDirect(const nfocus::Focus&, int) {
@@ -156,7 +158,7 @@ bool LinuxActions::killDirect(const nfocus::Focus&, int) {
     return mOpt.sessionRequest("quit-game");
 }
 
-void LinuxActions::thawDirect(const nfocus::Focus&, int) { mOpt.stageVerb("resume"); }
+void LinuxActions::thawDirect(const nfocus::Focus&, int) { mOpt.stageVerb("resume rescue"); }
 void LinuxActions::power(bool reboot) { mOpt.sessionRequest(reboot ? "reboot" : "poweroff"); }
 void LinuxActions::restartOverlay() { mOpt.stageVerb("overlay-reset"); }
 void LinuxActions::setDropInput(bool on) { mOpt.dropInput(on); }
@@ -165,6 +167,12 @@ void LinuxActions::setRescueActive(bool on) {
     // The stage holds the overlay's restart while it is 1 (D13c); Linux has no property watch to tell
     // it, so it is told on stage.sock too. A stage that cannot be reached has nothing to restart.
     mOpt.stageVerb(on ? "rescue-active 1" : "rescue-active 0");
+}
+void LinuxActions::clearSummon(bool overlayToo) {
+    // padd's summon keys stay set until someone clears them (the store keeps the last value). The
+    // overlay clears them at its own show and hide, which a raise left to this menu never runs.
+    mOpt.setProp(kQsSummonKey, "0");
+    if (overlayToo) mOpt.setProp(kShowOverlayKey, "0");
 }
 void LinuxActions::log(const std::string& line) { mOpt.log(line); }
 

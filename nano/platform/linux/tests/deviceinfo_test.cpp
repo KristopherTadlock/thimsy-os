@@ -305,11 +305,62 @@ TEST_F(DeviceInfoTest, WriteBufferMountsAreTheDataPartitionThenItsFolders) {
 }
 
 // The board check's stop (CU-W40-D16-2): S04board's board-stop file names the card's model; none, or
-// an empty one, lets the card run.
+// an empty one, lets the card run. The file's owner is the test's own user here, as root is
+// S04board's on the device (the next test).
 TEST_F(DeviceInfoTest, BoardStopIsTheModelS04boardWrote) {
-    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root()), "");
-    put(root() + "/run/thimsy/board-stop", "Anbernic RG ARC-D\n");
-    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root()), "Anbernic RG ARC-D");
-    put(root() + "/run/thimsy/board-stop", "");
-    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root()), "");
+    const uid_t me = geteuid();
+    const std::string stop = root() + "/run/thimsy/board-stop";
+    // As S04board writes it: root's umask there leaves 0644, whatever this test's is.
+    const auto write = [&](const std::string& text) {
+        put(stop, text);
+        ASSERT_EQ(chmod(stop.c_str(), 0644), 0);
+    };
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
+    write("Anbernic RG ARC-D\n");
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "Anbernic RG ARC-D");
+    write("Anbernic RG ARC-D  \r\nsecond line\n");
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "Anbernic RG ARC-D");
+    write(std::string(300, 'm'));
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), std::string(127, 'm'));
+    write("");
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
+}
+
+// Review round 2, P8: /run/thimsy is root:nano 1775, so a process of Nano's user can put a
+// board-stop there on a boot whose check passed, and the next Nano showed "Wrong Device" and powered
+// off. Only S04board's own file is taken: a regular file its user (root on the device, the default)
+// owns and no one else may write, with no link followed.
+TEST_F(DeviceInfoTest, BoardStopIsTakenOnlyFromItsOwnersOwnFile) {
+    const uid_t me = geteuid();
+    const std::string stop = root() + "/run/thimsy/board-stop";
+    put(stop, "Anbernic RG ARC-D\n");
+    ASSERT_EQ(chmod(stop.c_str(), 0644), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "Anbernic RG ARC-D");
+    // Another user's file (here: the file is this user's, and the owner asked for is another), which
+    // is what a file made by Nano's user is to the device's check for root.
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me + 1), "");
+    if (me != 0) {
+        EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root()), "");   // the device's default: root
+    }
+    // The owner's file, but one its group or anyone may write: root's keys in /run/thimsy/props are
+    // such files, and Nano's user can write one and move it here.
+    for (mode_t mode : {0664, 0646, 0666}) {
+        ASSERT_EQ(chmod(stop.c_str(), mode), 0);
+        EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "") << mode;
+    }
+    ASSERT_EQ(chmod(stop.c_str(), 0444), 0);   // S04board's file read-only is still its file
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "Anbernic RG ARC-D");
+    // A link to a file that would pass is not followed.
+    const std::string real = root() + "/run/thimsy/elsewhere";
+    ASSERT_EQ(rename(stop.c_str(), real.c_str()), 0);
+    ASSERT_EQ(symlink(real.c_str(), stop.c_str()), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
+    ASSERT_EQ(unlink(stop.c_str()), 0);
+    // Neither a folder nor a FIFO is a stop, and a FIFO with no writer is not waited on.
+    ASSERT_EQ(mkdir(stop.c_str(), 0755), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
+    ASSERT_EQ(rmdir(stop.c_str()), 0);
+    ASSERT_EQ(mkfifo(stop.c_str(), 0644), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
+    ASSERT_EQ(unlink(stop.c_str()), 0);
 }

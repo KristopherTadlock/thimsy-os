@@ -79,6 +79,21 @@ if(THIMSY_SHADERC_BUILD_TOOL)
         "THIMSY_SPIRV_CROSS_VERSION=\"${THIMSY_SPIRV_CROSS_VERSION}\"")
     target_link_libraries(thimsy-shaderc PRIVATE shaderc_core)
     install(TARGETS thimsy-shaderc RUNTIME DESTINATION bin)
+
+    # The compiler line as a file, <prefix>/share/thimsy/shaderc/compiler: what `thimsy-shaderc
+    # --version` prints and a manifest's `compiler` item holds (Compiler.cpp's compilerLine(), from
+    # the same three values). Nano's launch policy cannot run the compiler to ask, and reads this to
+    # tell a cached bundle an earlier shaderc, glslang or SPIRV-Cross made (nano/shade/ShadeCompile.h's
+    # lookup; nano/platform/linux/ShaderCompile.cpp reads the file).
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/Version.h" SHADERC_VERSION_LINE
+        REGEX "^#define THIMSY_SHADERC_VERSION \"[^\"]+\"$")
+    string(REGEX REPLACE "^#define THIMSY_SHADERC_VERSION \"([^\"]+)\"$" "\\1" SHADERC_VERSION "${SHADERC_VERSION_LINE}")
+    if(SHADERC_VERSION STREQUAL "" OR SHADERC_VERSION MATCHES "[ ;]")
+        message(FATAL_ERROR "thimsy-shaderc: Version.h's THIMSY_SHADERC_VERSION line was not found")
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/compiler"
+        "thimsy-shaderc ${SHADERC_VERSION} glslang=${THIMSY_GLSLANG_VERSION} spirv-cross=${THIMSY_SPIRV_CROSS_VERSION}\n")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/compiler" DESTINATION share/thimsy/shaderc)
 endif()
 
 # ---- the tests (slang-global-shaders.md 12.1 to 12.3 and 12.6) -----------------------------------

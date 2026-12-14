@@ -147,7 +147,7 @@
         "core_file": {"type": "string", "pattern": "^[^/{}]*\\{core\\}[^/{}]*\\.so$", "description": "The core's file name with {core}: RetroArch's {core}_libretro.so."},
         "frontend": {"const": "libretro", "description": "This entry takes systems.json's libretro-core launches (image definitions only, one in all)."},
         "extensions": {"type": "array", "items": {"type": "string", "pattern": "^\\.?[A-Za-z0-9_-]{1,16}$"}},
-        "hook": {"enum": ["preload", "linked", "none"], "description": "How the overlay's plane hook reaches the game (docs/linux/overlay.md 4): preloaded (the default), linked in, or none (the emulator's own menu only)."},
+        "hook": {"enum": ["preload", "linked", "none"], "description": "How the overlay's plane hook reaches the game (docs/linux/overlay.md 4): preloaded, linked in, or none (the emulator's own menu only). When absent, thimsy-session's default for the kind applies: linked for a retroarch-kind launch, preload for the rest (W40-D15c)."},
         "display": {"enum": ["kms", "wayland"], "description": "Bare KMS (the default, v1) or a Wayland compositor (O7)."},
         "sdl": {"type": "boolean", "description": "An SDL program: it gets Thimsy's SDL mappings, rotation contract and hook."},
         "rotation": {
@@ -169,7 +169,7 @@
               "description": "With mode config: the settings written before each launch for its rotation (0 docked or on a landscape panel, else the panel's: counter-clockwise degrees, as video_rotation and launch.json's rotation). Set whatever they were (the panel's turn is not the user's); the file and its folder are made when missing. Image definitions only (W40-D2e)."
             }
           },
-          "description": "How a portrait panel is turned for this game: none, sdl (Thimsy's SDL turns the window), hook (the plane hook turns each frame with one copy: a port whose own SDL cannot be replaced; launch.json's rotation_mode hook makes the session set THIMSY_TURN_COPY=1), or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
+          "description": "How a portrait panel is turned for this game: none (Thimsy turns nothing; also every retroarch-kind definition, because RetroArch turns its own picture by the video_rotation Nano writes at each launch, and the Linux launcher reads any other mode there as none), sdl (Thimsy's SDL turns the window), hook (the plane hook turns each frame with one copy: a port whose own SDL cannot be replaced; launch.json's rotation_mode hook makes the session set THIMSY_TURN_COPY=1), or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
         },
         "first_frame_timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "description": "The stage's wait for the game's first frame (default 20)."},
         "close": {

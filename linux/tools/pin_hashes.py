@@ -12,8 +12,10 @@ each such file and writes its line as "sha256  <hex>  <file>":
   download folder layout, or <DL_DIR>/<file>;
 - a licence file (a path inside the source): <BUILD_DIR>/<package>-<version>/<file>,
   Buildroot's output/build after the package's extract step. A package folder's
-  hash file takes the one <package>-* folder there is; a version folder's hash
-  file takes <package>-<that version>.
+  hash file takes the one <package>-* folder there is, not counting the folders
+  of a package whose name starts with "<package>-" (retroarch-assets-<version>
+  is not retroarch's); a version folder's hash file takes <package>-<that
+  version>.
 A file not found stays a placeholder. When a hash file has none left, its
 "TODO(G10)" comment paragraph, which says the hashes wait for a download, gives
 way to a line that says when they were hashed; a file with some left keeps it,
@@ -33,7 +35,7 @@ import hashlib
 import re
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Iterable, List, Optional, Tuple
 
 LINUX = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -51,9 +53,18 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def build_dirs(name: str, build: Path, names: Iterable[str] = ()) -> List[Path]:
+    """BUILD's <name>-<version> folders. A package of NAMES whose own name starts with "<name>-"
+    has folders the same pattern takes (retroarch-assets-1.2 beside retroarch-1.22.2); those are
+    left out, or a package with such a neighbour would never have just one folder."""
+    longer = tuple(n + "-" for n in names if n.startswith(name + "-"))
+    return sorted(p for p in build.glob(name + "-*")
+                  if p.is_dir() and not (longer and p.name.startswith(longer)))
+
+
 def locate(name: str, version: Optional[str], fname: str,
-           dl: Path, build: Optional[Path]) -> Optional[Path]:
-    """Where the first download put fname, or None."""
+           dl: Path, build: Optional[Path], names: Iterable[str] = ()) -> Optional[Path]:
+    """Where the first download put fname, or None. NAMES: every package's name (build_dirs)."""
     if "/" not in fname:
         for p in (dl / name / fname, dl / fname):
             if p.is_file():
@@ -65,7 +76,7 @@ def locate(name: str, version: Optional[str], fname: str,
     if version is not None:
         dirs = [build / ("%s-%s" % (name, version))]
     else:
-        dirs = sorted(p for p in build.glob(name + "-*") if p.is_dir())
+        dirs = build_dirs(name, build, names)
         if len(dirs) != 1:
             return None
     p = dirs[0] / fname
@@ -91,8 +102,9 @@ def drop_todo(lines: List[str], today: str) -> List[str]:
 
 
 def pin_file(path: Path, name: str, version: Optional[str], dl: Path, build: Optional[Path],
-             check: bool, today: str) -> Tuple[List[str], List[str], List[str], str]:
-    """(pinned, left, mismatches, new text) for one hash file."""
+             check: bool, today: str,
+             names: Iterable[str] = ()) -> Tuple[List[str], List[str], List[str], str]:
+    """(pinned, left, mismatches, new text) for one hash file. NAMES: every package's name."""
     text = path.read_text(encoding="utf-8")
     pinned: List[str] = []
     left: List[str] = []
@@ -102,7 +114,7 @@ def pin_file(path: Path, name: str, version: Optional[str], dl: Path, build: Opt
         mo = lp.PLACEHOLDER_RE.match(line)
         if mo:
             fname = mo.group(1)
-            found = locate(name, version, fname, dl, build)
+            found = locate(name, version, fname, dl, build, names)
             if found is None:
                 left.append(fname)
             else:
@@ -111,7 +123,7 @@ def pin_file(path: Path, name: str, version: Optional[str], dl: Path, build: Opt
             continue
         mo = PINNED_RE.match(line.strip())
         if check and mo:
-            found = locate(name, version, mo.group(2), dl, build)
+            found = locate(name, version, mo.group(2), dl, build, names)
             if found is not None and sha256(found) != mo.group(1):
                 bad.append(mo.group(2))
     if pinned and not left:
@@ -133,14 +145,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     status = 0
     today = datetime.date.today().isoformat()
-    for d in lp.package_dirs(args.linux):
+    dirs = lp.package_dirs(args.linux)
+    names = [d.name for d in dirs]
+    for d in dirs:
         name = d.name
         if args.package and name not in args.package:
             continue
         for path in lp.hash_files(d, name):
             version = None if path.parent == d else path.parent.name
             pinned, left, bad, new = pin_file(path, name, version, args.dl, args.build,
-                                               args.check, today)
+                                               args.check, today, names)
             rel = path.relative_to(args.linux).as_posix()
             for f in bad:
                 print("%s: %s does not match its pinned hash" % (rel, f), file=sys.stderr)

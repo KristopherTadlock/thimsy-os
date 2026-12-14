@@ -4,7 +4,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <linux/loop.h>
 #include <sched.h>
 #include <signal.h>
@@ -23,6 +22,7 @@
 
 #include "io/Privileges.h"
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 
 namespace thimsy {
 namespace session {
@@ -58,6 +58,23 @@ std::string exitProblem(int code) {
     return "Syncthing stopped unexpectedly (exit code " + std::to_string(code) + "). Starting it again.";
 }
 
+const char kNoPackProblem[] =
+    "The Syncthing pack is not on this card. Add thimsy/packs/syncthing.erofs with the installer";
+const char kNoStartProblem[] = "Syncthing could not be started. Trying again.";
+
+std::string fitProblem(std::string text) {
+    if (text.size() > kMaxValueLength) {
+        text.resize(kMaxValueLength - 3);
+        text += "...";
+    }
+    return text;
+}
+
+std::string folderProblem(const std::string& err) {
+    const size_t at = err.rfind(": ");
+    return fitProblem("Syncthing's folder could not be made: " + (at == std::string::npos ? err : err.substr(at + 2)));
+}
+
 bool plannedExit(int code) { return code == 0 || code == 3; }
 
 }  // namespace syncthing
@@ -65,9 +82,6 @@ bool plannedExit(int code) { return code == 0 || code == 3; }
 namespace {
 
 using namespace syncthing;
-
-constexpr const char kNoPack[] =
-    "The Syncthing pack is not on this card. Add thimsy/packs/syncthing.erofs with the installer";
 
 // ---- The daemon's child: its namespace and its user (device only) -------------------------------
 
@@ -288,22 +302,9 @@ bool enterSandbox(std::string* err) {
     return true;
 }
 
-int chownToNano(const char* path, const struct stat*, int, struct FTW*) {
-    if (lchown(path, kNanoUid, kNanoGid) != 0) childSay(std::string("chown ") + path + ": " + strerror(errno));
-    return 0;
-}
-
-// Nano's user (kRunAsNano), its home given to it first; else uid 0 without any capability
-// (io/Privileges.h).
-bool dropToNano(std::string* err) {
-    if (kRunAsNano) {
-        struct stat st;
-        if (stat(kHome, &st) == 0 && (st.st_uid != kNanoUid || st.st_gid != kNanoGid)) {
-            nftw(kHome, chownToNano, 16, FTW_PHYS);
-        }
-    }
-    return dropPrivileges(kRunAsNano, kNanoUid, kNanoGid, err);
-}
+// Nano's user (kRunAsNano); else uid 0 without any capability (io/Privileges.h). The home is
+// already the daemon's user's (prepare).
+bool dropToNano(std::string* err) { return dropPrivileges(kRunAsNano, kNanoUid, kNanoGid, err); }
 
 // ---- The system side -------------------------------------------------------------------------
 
@@ -317,9 +318,26 @@ class SystemSyncthingIo : public SyncthingIo {
     }
 
     bool prepare(std::string* err) override {
+        // The home: the daemon's user's, 0700 (config.xml holds the API key and the GUI's sign-in).
+        // It sits in /storage/.config/thimsy, where Nano's user can make a name and can rename or
+        // replace an entry it owns, as it does this one after the first start. So the session gives
+        // the name to no path-based chmod or chown: ownDir opens it without following a link and
+        // sets the owner and the mode on the descriptor, and a link there is refused
+        // (io/RunPaths.h). Nothing below the home is touched: a new home is empty, and a home an
+        // earlier image's root daemon filled is given to nano, whole, by S00base's nano_owner
+        // before anything of nano's runs. The fake hardware's tree is the test's own user's.
         const std::string home = ctx_.path(kHome);
-        if (!makeDirs(home, 0700)) return fail(err, "make " + home);
-        chmod(home.c_str(), 0700);   // config.xml holds the API key and the GUI's sign-in
+        const std::string config = home.substr(0, home.rfind('/'));
+        if (!makeDirs(config, 0755)) return fail(err, "make " + config);
+        const bool asNano = kRunAsNano && !fake_;
+        if (!ownDir(home, asNano ? kNanoUid : geteuid(), asNano ? kNanoGid : getegid(), 0700, err)) return false;
+        // The run folder holds the pid file root writes and the pack's mount point. /run/thimsy lets
+        // nano make a name in it, and this runs long after Nano started (when the switch goes on),
+        // so a folder nano made first, or a link, is refused rather than written into as root
+        // (io/RunPaths.h). The fake hardware's root is the test's own.
+        const std::string runDir = ctx_.path(kRunDir);
+        if (!makeDirs(runDir.substr(0, runDir.rfind('/')), 0755)) return fail(err, "make " + runDir);
+        if (!fake_ && !trustedDir(runDir, true, err)) return false;
         const std::string mountPoint = ctx_.path(kPackMount);
         if (!makeDirs(mountPoint, 0755)) return fail(err, "make " + mountPoint);
         const std::string logDir = ctx_.path("/run/thimsy/log");
@@ -362,6 +380,8 @@ class SystemSyncthingIo : public SyncthingIo {
     bool alive(pid_t pid) override { return pid > 0 && session::alive(pid); }
 
     pid_t leftover() override {
+        // Only root's own pid file names a daemon to signal: not one in a folder nano made.
+        if (!runDirIsOurs()) return 0;
         const pid_t pid = readPidFile(ctx_.path(kPidFile));
         if (pid <= 0 || !session::alive(pid)) return 0;
         // A pid reused by another program is not ours.
@@ -371,7 +391,8 @@ class SystemSyncthingIo : public SyncthingIo {
     void recordPid(pid_t pid) override {
         const std::string path = ctx_.path(kPidFile);
         const std::string text = std::to_string(pid) + "\n";
-        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (!runDirIsOurs()) return;   // prepare() made it; never a write through nano's folder
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (fd < 0) return;
         ssize_t n = write(fd, text.data(), text.size());
         (void)n;
@@ -390,6 +411,8 @@ class SystemSyncthingIo : public SyncthingIo {
     }
 
  private:
+    bool runDirIsOurs() const { return fake_ || trustedDir(ctx_.path(kRunDir), false, nullptr); }
+
     Context& ctx_;
     const bool fake_;
 };
@@ -535,14 +558,14 @@ void SyncthingModule::startDaemon(Context& ctx) {
         // Nothing to retry until the switch moves again (the installer adds the pack with the card
         // out of the device).
         ctx.log(std::string("not started: no ") + kPackFile);
-        publish(ctx, "failed", kNoPack);
+        publish(ctx, "failed", kNoPackProblem);
         return;
     }
     std::string err;
     if (!io_->prepare(&err)) {
         ctx.log("not started: " + err);
         failures_++;
-        publish(ctx, "starting", "Syncthing's folder could not be made: " + err);
+        publish(ctx, "starting", folderProblem(err));
         scheduleStart(ctx, restartDelay(failures_));
         return;
     }
@@ -550,7 +573,7 @@ void SyncthingModule::startDaemon(Context& ctx) {
     if (pid < 0) {
         ctx.log("the daemon could not be started");
         failures_++;
-        publish(ctx, "starting", "Syncthing could not be started. Trying again.");
+        publish(ctx, "starting", kNoStartProblem);
         scheduleStart(ctx, restartDelay(failures_));
         return;
     }
@@ -614,9 +637,11 @@ void SyncthingModule::daemonEnded(Context& ctx, pid_t pid, int waitStatus) {
 
 void SyncthingModule::scheduleStart(Context& ctx, Ms delay) { ctx.setTimerIn(kStartTimer, delay); }
 
-void SyncthingModule::publish(Context& ctx, const std::string& state, const std::string& error) {
+void SyncthingModule::publish(Context& ctx, const std::string& state, const std::string& problem) {
     // The store refuses a value over 91 bytes (thimsy::kMaxValueLength), which would leave Nano with
-    // no problem to show; every message here fits (syncthing_test's MessagesFitTheStore).
+    // no problem to show. Every message is written to fit (syncthing_test's MessagesFitTheStore);
+    // the cut here is for one that is added later without that.
+    const std::string error = fitProblem(problem);
     if (state != state_) {
         ctx.store().set(kStateKey, state);
         state_ = state;

@@ -276,7 +276,9 @@ extern void (*sDrmPlatformStopHook)();
 // reads Android's properties). sDrmPanelMainPortHook: the video port (the CRTC's index on the card)
 // of the panel that takes the menus, in place of persist.gammaos.nano.primary_display (-1: none
 // named, the first). sDrmPanelMountTurnHook: the degrees the panel on video port `port` is mounted
-// turned, in place of persist.gsf.rot.<port> (0: none).
+// turned, in place of persist.gsf.rot.<port> (0: none). Asked for ports 0 to 3; one panel is
+// half-turned, the lowest port with a turn (sDrmSecondaryRotDeg and sDrmVp1DisplayIdx are then that
+// port's, where the firmware's are always port 1's).
 extern int (*sDrmPanelMainPortHook)();
 extern int (*sDrmPanelMountTurnHook)(int port);
 

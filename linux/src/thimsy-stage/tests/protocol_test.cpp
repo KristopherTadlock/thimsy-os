@@ -12,6 +12,9 @@ TEST(Protocol, EveryStageSockVerbParses) {
     EXPECT_EQ(parseVerb("pause clock").reason, static_cast<unsigned>(kReasonClock));
     EXPECT_EQ(parseVerb("resume").kind, VerbKind::Resume);
     EXPECT_EQ(parseVerb("resume clock").reason, static_cast<unsigned>(kReasonClock));
+    EXPECT_EQ(parseVerb("pause rescue").reason, static_cast<unsigned>(kReasonRescue));
+    EXPECT_EQ(parseVerb("resume rescue").reason, static_cast<unsigned>(kReasonRescue));
+    EXPECT_EQ(parseVerb("resume rescue").kind, VerbKind::Resume);
     EXPECT_EQ(parseVerb("close").kind, VerbKind::Close);
     EXPECT_EQ(parseVerb("close now").kind, VerbKind::CloseNow);
     EXPECT_EQ(parseVerb("heartbeat").kind, VerbKind::Heartbeat);
@@ -109,4 +112,5 @@ TEST(Protocol, ReasonsText) {
     EXPECT_EQ(reasonsText(0), "none");
     EXPECT_EQ(reasonsText(kReasonMenu), "menu");
     EXPECT_EQ(reasonsText(kReasonMenu | kReasonClock | kReasonSleep), "menu,clock,sleep");
+    EXPECT_EQ(reasonsText(kReasonMenu | kReasonRescue), "menu,rescue");
 }

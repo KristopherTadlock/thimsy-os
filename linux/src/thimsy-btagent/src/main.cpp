@@ -21,7 +21,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include <fstream>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -61,16 +60,6 @@ class StoreKeys : public Keys {
  private:
     ConfigStore& s_;
 };
-
-// Nano's metadata file, at most 64 KiB ("" when missing).
-std::string readSmallFile(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return "";
-    std::string out(64 * 1024, '\0');
-    f.read(&out[0], (std::streamsize)out.size());
-    out.resize((size_t)f.gcount());
-    return out;
-}
 
 }  // namespace
 
@@ -123,7 +112,9 @@ int main(int argc, char** argv) {
     }
     StoreKeys keysImpl(*store);
     Agent agent(*bus, keysImpl, monotonicMs, logLine);
-    MediaBridge media(keysImpl, *bus, readSmallFile, monotonicMs, logLine);
+    // Root reads a name in user nano's folder: readMetaFile never waits on it and reads only a
+    // regular file (core/MediaBridge.h).
+    MediaBridge media(keysImpl, *bus, readMetaFile, monotonicMs, logLine);
     bus->setAgent(&agent);
     bus->setMedia(&media);
     agent.start();

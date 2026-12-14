@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "core/AudioRoute.h"
@@ -42,6 +43,7 @@
 #include "io/Netlink.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
 #include "thimsy/atomic_file.h"
@@ -59,6 +61,9 @@ constexpr const char* kPropsDir = "/run/thimsy/props";
 constexpr const char* kPersistFile = "/storage/.config/thimsy/persist.props";
 // The ext2/3/4 drives the user chose to keep read-only, one id per line (W8-IDMAP-15).
 constexpr const char* kKeepReadOnlyFile = "/storage/.config/thimsy/keep-read-only";
+constexpr const char* kKeepReadOnlyDir = "/storage/.config/thimsy";   // kKeepReadOnlyFile's two parts,
+constexpr const char* kKeepReadOnlyName = "keep-read-only";           // for the read at start
+constexpr size_t kKeepReadOnlyMax = 64 * 1024;
 constexpr const char* kStateDir = "/run/thimsy/session";
 // <dev>.pid of every running check, so a respawned session can stop what an earlier one left.
 constexpr const char* kFsckDir = "/run/thimsy/session/fsck";
@@ -95,6 +100,11 @@ constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // launcher sets app_launched when it takes a launch, and the session clears both (clearAppState).
 constexpr const char* kKeyAppLaunched = "sys.gammaos.nano.app_launched";
 constexpr const char* kKeyAppDrawn = "sys.gammaos.nano.app_drawn";
+// Nano's now-playing state (nano/NanoMenuMedia.cpp nanoPublishMediaState), which thimsy-btagent's
+// media bridge shows a Bluetooth remote. Nano writes them; the session resets them when Nano is gone
+// (clearMediaState).
+constexpr const char* kKeyMediaState = "sys.gammaos.nano.media.state";
+constexpr const char* kKeyMediaKind = "sys.gammaos.nano.media.kind";
 constexpr const char* kKeyVolumesSerial = "sys.thimsy.volumes.serial";
 constexpr const char* kKeyHudVolume = "sys.thimsy.hud.volume";
 constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
@@ -217,6 +227,7 @@ class Session : public Services {
     void killOrphanFsck();
     void checkNanoJail();
     void ownRunDirs();
+    void ownNanoLogs();
     void applyNodePolicy();
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
     void addFd(int fd, Tag t);
@@ -241,6 +252,7 @@ class Session : public Services {
     int gamePid() const;
     void gameEnded(Ms now);
     void clearAppState(const char* why);
+    void clearMediaState(const char* why);
     std::vector<std::string> nanoEnvironment();
     void addProxyEnvironment(Env& env);
     void startModules();
@@ -322,7 +334,8 @@ class Session : public Services {
     Ms persistBrightnessAt_ = kNever;
     uint64_t volumesSerial_ = 0;
     uint64_t powerLongCount_ = 0;
-    std::string savedBrightness_;
+    // The sleep's saved levels: each backlight that was lit and the level the wake gives back.
+    std::vector<std::pair<std::string, std::string>> savedBrightness_;
     // SESSION-POWER. The long Power hold (core/PowerWatch.h, OA-17).
     PowerWatch powerWatch_;
     pid_t guardPid_ = 0;                // the forked 60 s guard (a device only)
@@ -531,11 +544,16 @@ void Session::launchJail(std::vector<std::string>* mask, std::vector<std::string
     *dirs = jailDirsFor(rootShared_, !mask->empty());
 }
 
-// A module's plug change (PlugWake): a doze ends with the screen on.
+// A module's plug change (PlugWake) or the request "wake" (Doze): a doze ends with the screen on.
+// A Power press under way belongs to this wake, as the press that resumed a suspended device does
+// (KeyMachine::noteResumed): Nano's home wakes its own sleep loop on Power's press and asks for
+// "wake" (sys.gammaos.nano.dowake) before the release comes, and the release's sleep would
+// otherwise doze the device again at once.
 void Session::wakeScreen(const std::string& why) {
     if (!dozing_) return;
     log("doze: " + why + " wakes the screen");
     wakeFromDoze();
+    keys_.noteResumed(monoNow());
 }
 
 // From a wake step before the backlight comes back: this wake stays dark, and the device sleeps
@@ -682,15 +700,32 @@ void Session::ownRunDirs() {
     }
 }
 
-// The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and the backlight's
-// brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano).
+// The log files Nano's programs open themselves, as nano since OA-27's switch (W40-D14c):
+// thimsy-stage appends the game's output to game.log and starts the overlay and thimsy-rescue with
+// overlay.log and rescue.log, and Nano's log ring opens nano.log again to cut it back at 128 KiB.
+// /run/thimsy/log stays root's, 0755: the session opens its own logs there by path with O_CREAT, so
+// nano must not be able to put a link in it, and so nano cannot make a file in it either. The
+// session makes these four and gives them to nano (io/RunPaths.h giveFileIn: no link, no second
+// name). Nano still cannot rename in the folder, so its ring keeps no older half (nano.log.1): the
+// file is cut to nothing instead. Not in a test root, whose user is not root.
+void Session::ownNanoLogs() {
+    if (!kNanoRunsAsNano || !opts_.root.empty()) return;
+    for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) {
+        std::string err;
+        if (!giveFileIn(kLogDir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
+    }
+}
+
+// The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and every backlight's
+// brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano; Nano
+// drives every backlight, NanoBacklight.h, and a two-panel device's Control Center each by name).
 void Session::applyNodePolicy() {
     int set = 0;
     for (const std::string& name : listDevNodes(P("/dev"))) set += applyNodePolicyTo(name, true) ? 1 : 0;
     if (set > 0) log("node policy: " + std::to_string(set) + " nodes set");
-    const std::string bl = sysfs_.backlight();
     gid_t nano = kNanoGid;
-    if (!bl.empty() && opts_.root.empty() && accounts_.gid(kNanoName, &nano)) {
+    if (!opts_.root.empty() || !accounts_.gid(kNanoName, &nano)) return;
+    for (const std::string& bl : sysfs_.backlights()) {
         std::string err;
         if (applyFile(bl + "/brightness", 0, nano, 0664, &err) == NodeResult::Failed) log(err);
     }
@@ -730,13 +765,16 @@ bool Session::applyNodePolicyTo(const std::string& devname, bool quiet) {
 // alone and logged: the overlay then has no heartbeat and only the CPU Quick Menu setting acts.
 void Session::linkHeartbeatDir() {
     const std::string dir = P(kNanoShmDir);
-    if (!makeDirs(dir)) {
+    // The overlay writes the heartbeat as Nano's user, nano since OA-27's switch (W40-D14c). The
+    // folder is nano's from then on, and /run/thimsy lets nano replace a folder it owns, so a session
+    // that starts again gives it through its own descriptor (io/RunPaths.h): a link nano left in
+    // its place is refused, never followed by a chown.
+    if (kNanoRunsAsNano) {
+        std::string err;
+        if (!ownDir(dir, launch::kNanoUid, launch::kNanoGid, 0755, &err)) log(std::string(kNanoShmDir) + ": " + err);
+    } else if (!makeDirs(dir)) {
         log(std::string("cannot make ") + kNanoShmDir + ": " + strerror(errno));
         return;
-    }
-    // The overlay writes the heartbeat as Nano's user, nano since OA-27's switch (W40-D14c).
-    if (kNanoRunsAsNano && chown(dir.c_str(), launch::kNanoUid, launch::kNanoGid) != 0) {
-        log(std::string("chown ") + kNanoShmDir + ": " + strerror(errno));
     }
     const std::string link = P(kNanoShmLink);
     makeDirs(P("/dev"));
@@ -873,6 +911,7 @@ bool Session::init() {
     logFd_ = open(P(std::string(kLogDir) + "/session.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     log("thimsy-session starting" + std::string(opts_.fakeHw ? " (fake hardware)" : "") +
         (opts_.root.empty() ? "" : ", root " + opts_.root));
+    ownNanoLogs();
 
     ConfigStore::Roots roots;
     roots.persistFile = P(kPersistFile);
@@ -970,8 +1009,16 @@ bool Session::init() {
     // The volumes file exists from the start, so Nano can read it at once.
     int64_t serial = 0;
     if (parseInt64(store_->get(kKeyVolumesSerial), &serial) && serial > 0) volumesSerial_ = static_cast<uint64_t>(serial);
-    std::string kept;
-    if (readFile(P(kKeepReadOnlyFile), &kept)) vols_.setKeptReadOnly(parseKeptReadOnly(kept));
+    // The config folder is one Nano's user can make names in: the list counts only as a regular
+    // file there. A FIFO is not waited on (a plain open held the session's start for good) and a
+    // link is not followed (io/RunPaths.h). No file is the usual case and says nothing.
+    std::string kept, why;
+    struct stat keptSt;
+    if (readRegularIn(P(kKeepReadOnlyDir), kKeepReadOnlyName, kKeepReadOnlyMax, &kept, &why)) {
+        vols_.setKeptReadOnly(parseKeptReadOnly(kept));
+    } else if (lstat(P(kKeepReadOnlyFile).c_str(), &keptSt) == 0) {
+        log("keep-read-only not read: " + why);
+    }
     adoptMounts();
     publishVolumes();
 
@@ -1001,6 +1048,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // Nano starts only with no game of its own running (the supervisor holds it until
                 // the game ends), so an app_launched left at 1 (a crash, an earlier session) is stale.
                 if (gamePid() == 0) clearAppState("before Nano starts");
+                clearMediaState("before Nano starts");   // left by a Nano an earlier session had
                 // Each Nano sets it to 1 at its own first frame (once per process): from 0, the
                 // change is seen, and the supervisor knows when this Nano was first on screen.
                 store_->set(kKeyFirstFrame, "0");
@@ -1340,6 +1388,24 @@ void Session::clearAppState(const char* why) {
     }
 }
 
+// Nano's players run in its own process, and its way out (a launch, a crash) publishes nothing: the
+// keys kept saying "playing" with a kind for the whole game, and a Bluetooth remote showed that.
+// With no Nano process nothing it described is playing, so the state is what an idle Nano writes:
+// stopped, kind none. The next Nano publishes its own at its first frame (its change gate starts
+// empty in each process), so nothing it would write is held back by this.
+void Session::clearMediaState(const char* why) {
+    struct Idle {
+        const char* key;
+        const char* value;
+    };
+    for (const Idle& i : {Idle{kKeyMediaState, "stopped"}, Idle{kKeyMediaKind, "none"}}) {
+        const std::string v = store_->get(i.key);
+        if (v.empty() || v == i.value) continue;
+        store_->set(i.key, i.value);
+        log(std::string(i.key) + " reset (" + why + ")");
+    }
+}
+
 int Session::gamePgid() const {
     pid_t pid = gamePid();
     if (pid <= 0) return 0;
@@ -1516,19 +1582,29 @@ void Session::flushPersist(Ms now, bool all) {
     }
 }
 
+// Every backlight gets the level, each scaled to its own max_brightness: a device with two panels
+// has two, and nano-144 drives them together (NanoBacklight.h's nanoBacklightSet). The first that
+// cannot be set is the answer's error; the others are still set.
 std::string Session::setBrightness(int percent) {
-    std::string bl = sysfs_.backlight();
-    if (bl.empty()) return "error:no backlight";
-    std::string maxText;
-    int64_t max = 0;
-    if (!sysfs_.readLine(bl + "/max_brightness", &maxText) || !parseInt64(maxText, &max) || max <= 0) {
-        return "error:no max_brightness";
+    const std::vector<std::string> all = sysfs_.backlights();
+    if (all.empty()) return "error:no backlight";
+    std::string result = "ok", raws;
+    for (const std::string& bl : all) {
+        std::string maxText, err;
+        int64_t max = 0;
+        if (!sysfs_.readLine(bl + "/max_brightness", &maxText) || !parseInt64(maxText, &max) || max <= 0) {
+            if (result == "ok") result = "error:no max_brightness";
+            continue;
+        }
+        const int64_t raw = percent == 0 ? 0 : std::max<int64_t>(1, (max * percent + 50) / 100);
+        if (!sysfs_.write(bl + "/brightness", std::to_string(raw), &err)) {
+            if (result == "ok") result = "error:" + err;
+            continue;
+        }
+        raws += (raws.empty() ? "" : ", ") + std::to_string(raw);
     }
-    int64_t raw = percent == 0 ? 0 : std::max<int64_t>(1, (max * percent + 50) / 100);
-    std::string err;
-    if (!sysfs_.write(bl + "/brightness", std::to_string(raw), &err)) return "error:" + err;
-    log("brightness " + std::to_string(percent) + "% (" + std::to_string(raw) + ")");
-    return "ok";
+    if (!raws.empty()) log("brightness " + std::to_string(percent) + "% (" + raws + ")");
+    return result;
 }
 
 // Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
@@ -1645,12 +1721,15 @@ void Session::execStep(const Step& s) {
             // The last wake was kept dark (keepScreenOff): the backlight is off already and
             // savedBrightness_ still holds the level the next real wake gives back.
             if (screenDark_) break;
-            std::string bl = sysfs_.backlight();
             savedBrightness_.clear();
-            if (!bl.empty() && sysfs_.readLine(bl + "/brightness", &savedBrightness_)) sysfs_.write(bl + "/brightness", "0");
-            // Already off (Nano blanked the panel before it asked for the sleep): nothing to give
-            // back, and writing 0 at the wake could undo Nano's own relight.
-            if (savedBrightness_ == "0") savedBrightness_.clear();
+            for (const std::string& bl : sysfs_.backlights()) {   // both panels of a two-panel device
+                std::string level;
+                if (!sysfs_.readLine(bl + "/brightness", &level)) continue;
+                sysfs_.write(bl + "/brightness", "0");
+                // Already off (Nano blanked the panel before it asked for the sleep): nothing to
+                // give back, and writing 0 at the wake could undo Nano's own relight.
+                if (level != "0") savedBrightness_.emplace_back(bl, level);
+            }
             break;
         }
         case StepKind::BacklightRestore: {
@@ -1658,8 +1737,7 @@ void Session::execStep(const Step& s) {
                 screenDark_ = true;
                 break;
             }
-            std::string bl = sysfs_.backlight();
-            if (!bl.empty() && !savedBrightness_.empty()) sysfs_.write(bl + "/brightness", savedBrightness_);
+            for (const auto& saved : savedBrightness_) sysfs_.write(saved.first + "/brightness", saved.second);
             screenDark_ = false;
             break;
         }
@@ -1865,10 +1943,16 @@ void Session::onPropChanged(const std::string& key) {
         if (store_->get(key) == "1") runSup(sup_.firstFrame(monoNow()));
     } else if (key == kKeyRequest) {
         std::string v = store_->get(key);
-        if (v.empty()) return;
+        // Anything but a numbered request starts Nano's numbers again (core/Requests.h
+        // RequestFilter), a value that is no request included.
+        if (v.empty()) {
+            reqFilter_.forget();
+            return;
+        }
         Request r;
         std::string err;
         if (!parseRequest(v, &r, &err, &modules_.verbs())) {
+            reqFilter_.forget();
             log("bad request '" + v + "': " + err);
             Request bad;
             size_t colon = v.find(':');
@@ -1912,6 +1996,7 @@ void Session::reap() {
                 int game = gamePid();
                 if (game == pid) game = 0;
                 kmsg("nano exited (" + how + ")");
+                clearMediaState("Nano exited");
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));
                 break;

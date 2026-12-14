@@ -10,7 +10,7 @@
 //
 // Where the platform launches compiles (nanoseam::shadercompile::io(): Linux and the host) and offers
 // custom presets (Cap::CustomShaders), start() starts one thread that reads the shader keys every
-// 500 ms (at once after nudge()), acts on each moment (a preset picked, a custom type on or off, an
+// 500 ms (at once after picked()), acts on each moment (a preset picked, a custom type on or off, an
 // Apply To change, the process's start) and collects a compile's end. It is a thread, not a tick
 // of the render loop, because Nano draws only on change and the home exits while a game runs: the
 // overlay, which may not draw for minutes, must still publish the bundle a compile the home started
@@ -29,12 +29,15 @@
 
 namespace nanoshade {
 
-// roots: the preset browser's roots that exist (the shaderc job's --root list; canonicalised here).
-// Once per process; later calls do nothing.
+// roots: the preset browser's roots, as the menu names them (the shaderc job's --root list: each
+// compile passes those that resolve then, canonical). Once per process; later calls do nothing.
 void start(const std::vector<std::string>& roots);
 
-// This process changed a key (a preset picked): read the keys now rather than within 500 ms.
-void nudge();
+// The menu picked a preset or chose a custom type and removed .shader_param_meta, which the launcher
+// writes again when it looks the preset up: look it up now rather than within 500 ms, also when no
+// key changed (the same preset or type again; else the Parameters rows would stay gone). roots: the
+// browser's roots as they are now (the RetroArch Folder may have moved since start()).
+void picked(const std::vector<std::string>& roots);
 
 // Whether the driver runs in this process.
 bool running();

@@ -45,10 +45,11 @@ std::string baseOf(const std::string& path) {
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
-// Reads one key's file; empty when it does not exist.
+// Reads one key's file; empty when it does not exist. The run dir is group nano's and root's
+// programs read keys there: a link or a FIFO under a key's name is not a value (readRegularFile).
 std::string readValueFile(const std::string& path) {
     std::string v;
-    if (!readFile(path, &v)) return {};
+    if (!readRegularFile(path, &v)) return {};
     return v;
 }
 
@@ -254,7 +255,9 @@ struct ConfigStore::Impl {
         const Stamp now = stampOf(roots.persistFile);
         if (now == persistStamp) return;
         std::string text;
-        if (now.exists && !readFile(roots.persistFile, &text)) return;  // try again next time
+        // The persist file is nano's, in a folder nano may write, and root reads it too: only a
+        // regular file under that name is read, so a link or a FIFO put there holds nobody.
+        if (now.exists && !readRegularFile(roots.persistFile, &text)) return;  // try again next time
         persistStamp = now;
         applyPersistLocked(parsePersist(text), changes);
     }
@@ -326,13 +329,34 @@ struct ConfigStore::Impl {
 
     bool sealed() const { return ::access(sealPath.c_str(), F_OK) == 0; }
 
+    // The persist lock, for flock. On a device S00base makes it at every boot, root's with group
+    // nano and 0660, in the config folder, which is root:nano 1770 (nano_owner). It is opened
+    // without O_CREAT whenever it is there. With fs.protected_regular at 2 (S00base run_dirs) the
+    // kernel refuses an O_CREAT open, root's too, of an existing regular file in a sticky
+    // group-writable folder unless the file belongs to the folder's owner or to the caller
+    // (may_create_in_sticky): a lock that is nano's, as this library made it for nano or an older
+    // S00base gave it, would fail every persist write by root. The file is only made when it is
+    // missing, new (O_EXCL), and a link under its name is never followed: nano could otherwise have
+    // root make a file where the link points. -1 with errno.
+    int openLock() const {
+        for (int tries = 0; tries < 4; ++tries) {
+            int fd = ::open(lockPath.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+            if (fd >= 0 || errno != ENOENT) return fd;
+            fd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            if (fd >= 0 || errno != EEXIST) return fd;
+            // Another writer made it between the two opens: open that one.
+        }
+        errno = EEXIST;
+        return -1;
+    }
+
     // One read-modify-write of the persist file, under persistWriteMu and the flock: edit(&map)
     // changes the file's current content and returns false when there is nothing to write (then
     // the file is left as it is).
     template <class Edit>
     SetResult updatePersist(Edit edit, std::vector<Change>* changes) {
         std::lock_guard<std::mutex> plock(persistWriteMu);
-        const int lfd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        const int lfd = openLock();
         if (lfd < 0) return SetResult::IoError;
         while (flock(lfd, LOCK_EX) != 0) {
             if (errno != EINTR) {
@@ -343,9 +367,11 @@ struct ConfigStore::Impl {
         removeStaleTemps(roots.persistFile);
         std::string text;
         Map m;
-        if (readFile(roots.persistFile, &text)) {
+        if (readRegularFile(roots.persistFile, &text)) {
             m = parsePersist(text);
         } else if (errno != ENOENT) {
+            // Not written either while a link or a FIFO has the file's name: what was stored may
+            // only be out of reach. S00base removes such a name at the next boot.
             ::close(lfd);
             return SetResult::IoError;
         }

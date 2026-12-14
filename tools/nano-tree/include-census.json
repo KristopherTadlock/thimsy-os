@@ -1388,9 +1388,7 @@
     "nano:NanoRomSeed.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
-    "nano:NanoSystemsHeal.h",
     "nano:platform/seams/EmulatorPaths.h",
-    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -2335,7 +2333,9 @@
   "platform/firmware/EmulatorPaths.cpp": {
    "includes": [
     "nano:NanoBiosWorker.h",
+    "nano:NanoMenuUtils.h",
     "nano:NanoScummvmList.h",
+    "nano:NanoSystemsHeal.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -3208,6 +3208,7 @@
     "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/Volumes.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -4125,6 +4126,7 @@
     "lib:libdrm:drm_mode.h",
     "missing:compat_test_util.h",
     "missing:display/Display.h",
+    "nano:NanoCanvasTurn.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -4141,10 +4143,14 @@
   "platform/linux/tests/emulators_test.cpp": {
    "includes": [
     "missing:Emulators.h",
+    "missing:Volumes.h",
     "missing:compat_test_util.h",
     "nano:NanoBiosWorker.h",
     "nano:NanoEmuDefs.h",
-    "nano:NanoPlatform.h"
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/EmulatorPaths.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/tests/externalpads_test.cpp": {
@@ -5365,6 +5371,17 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/fake_padopen_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:platform/linux/PadOpenKey.h",
+    "nano:platform/seams/PadOpen.h",
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
   "test/host/headless/tests/fake_pdf_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5432,6 +5449,18 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/Keyboards.h",
     "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
+  "test/host/headless/tests/firmware_menufeed_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/MenuFeed.h"
+   ]
+  },
+  "test/host/headless/tests/firmware_padopen_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/PadOpen.h"
    ]
   },
   "test/host/headless/tests/firmware_sys_test.cpp": {

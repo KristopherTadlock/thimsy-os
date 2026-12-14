@@ -37,6 +37,7 @@
 #include "NanoBiosWorker.h"
 #include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
+#include "Volumes.h"
 
 namespace nanolinux {
 
@@ -202,6 +203,19 @@ bool romSeedInstalled(const std::string& package) {
     return nanolinux::romSeedInstalledFor(defs(), nanolinux::deviceFacts(), std::string(), package);
 }
 std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
+// Ready for seeding on Linux (review fix for #53; the firmware's test reads Android's storage and
+// bridge keys, which nothing on Linux writes, so the seeding never ran): Nano's first frame is out
+// (ControlKeys publishes sys.boot_completed then), the boot's first drive scan has happened and the
+// session's drive list has been read with no drive still on its way (Volumes.h's drivesSettled). No
+// drive at all is ready too, once that scan has found none: internal storage is the data partition,
+// there from the start. The scan comes after the first frame (rcD's D10cards, and D60firstboot's
+// games drive on a first boot), and the session's list is empty until then: seeding on that list
+// (review round 2, S1) ran once as for a device with no games drive.
+bool romSeedReady() {
+    if (!property_get_bool("sys.boot_completed", false)) return false;
+    nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
+    return volumes != nullptr && nanolinux::drivesSettled(*volumes);
+}
 std::string retroarchDefaultSaveDir() { return std::string(); }
 std::string retroarchDefaultStateDir() { return std::string(); }
 

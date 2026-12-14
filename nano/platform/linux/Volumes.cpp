@@ -23,8 +23,10 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -82,6 +84,29 @@ bool writableDir(const std::string& path) {
     return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && access(path.c_str(), W_OK) == 0;
 }
 
+double bootSeconds() {
+    struct timespec t;
+    if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) return 0;
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+// rcD's breadcrumbs in `dir` as they are now (Volumes.h's DeferredMarks).
+DeferredMarks readDeferredMarks(const std::string& dir, double now) {
+    DeferredMarks m;
+    m.now = now;
+    struct stat st;
+    m.folder = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    if (!m.folder) return m;
+    m.done = access((dir + "/deferred-done").c_str(), F_OK) == 0;
+    std::string text, err;
+    if (!m.done && readText(dir + "/deferred-start", &text, &err)) {
+        char* end = nullptr;
+        const double at = strtod(text.c_str(), &end);
+        if (end != text.c_str() && at >= 0) m.startedAt = at;
+    }
+    return m;
+}
+
 std::string lastComponent(const std::string& path) {
     const size_t sl = path.find_last_of('/');
     return sl == std::string::npos ? path : path.substr(sl + 1);
@@ -95,6 +120,7 @@ class LinuxVolumes : public nanoplat::Volumes {
             const std::string dir = opt_.storageDir;
             opt_.isMount = [dir](const std::string& path) { return stDevDiffers(dir, path); };
         }
+        if (!opt_.uptime) opt_.uptime = bootSeconds;
         // The session bumps the key after each write of the file: read it again on the next call.
         std::shared_ptr<std::atomic<bool>> dirty = dirty_;
         observer_ = nanocompat::addPropertyObserver(
@@ -180,6 +206,18 @@ class LinuxVolumes : public nanoplat::Volumes {
         return false;
     }
 
+    // The boot's first scan has happened, the list was read and no drive is on its way
+    // (drivesSettled in Volumes.h).
+    bool settled() {
+        if (!firstScanDone()) return false;
+        const std::vector<VolumeEntry> list = snapshot();
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!readOk_) return false;
+        }
+        return drivesSettledIn(list, [this](const VolumeEntry& v) { return inUse(v); });
+    }
+
     // No FUSE layer to skip: /storage/<id> is the drive's own mount, so links keep naming it.
     bool directMountOk(const std::string& /*id*/) override { return false; }
 
@@ -194,6 +232,23 @@ class LinuxVolumes : public nanoplat::Volumes {
         return v.state == "mounted" && !v.id.empty() && !v.path.empty() && opt_.isMount(v.path);
     }
 
+    // Volumes.h's firstScanDoneIn over the breadcrumbs as they are now; once true, true for good (a
+    // scan does not un-happen, and the breadcrumbs stay for the boot).
+    bool firstScanDone() {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (scanned_) return true;
+        const DeferredMarks m = readDeferredMarks(opt_.bootMarksDir, opt_.uptime());
+        if (!firstScanDoneIn(m)) return false;
+        if (!m.folder) {
+            ALOGI("volumes: no %s: the drive list is not held back for the first scan", opt_.bootMarksDir.c_str());
+        } else if (!m.done) {
+            ALOGW("volumes: the deferred services started %.0f s ago and have not finished; the drive list "
+                  "is taken as it is", m.now - m.startedAt);
+        }
+        scanned_ = true;
+        return true;
+    }
+
     // The list, read again when the key changed since the last read (or that read failed).
     std::vector<VolumeEntry> snapshot() {
         std::lock_guard<std::mutex> lock(mu_);
@@ -202,8 +257,10 @@ class LinuxVolumes : public nanoplat::Volumes {
             std::vector<VolumeEntry> list;
             if (readText(opt_.file, &text, &err) && parseVolumesJson(text, &list, &err)) {
                 lastError_.clear();
+                readOk_ = true;
             } else {
                 list.clear();
+                readOk_ = false;
                 dirty_->store(true);
                 if (err != lastError_) ALOGW("volumes: %s; no drive is in until it can be read", err.c_str());
                 lastError_ = err;
@@ -219,6 +276,8 @@ class LinuxVolumes : public nanoplat::Volumes {
     std::mutex mu_;
     std::vector<VolumeEntry> list_;
     std::string lastError_;
+    bool readOk_ = false;   // list_ is the session's list as last read, not the empty stand-in
+    bool scanned_ = false;  // firstScanDone() was true once
 };
 
 bool memberString(const Value& o, const char* key, const std::string& where, std::string* out, std::string* err) {
@@ -356,6 +415,22 @@ std::string bootGamesDriveIn(const std::vector<VolumeEntry>& list,
         if (best.empty() || v.path < best) best = v.path;
     }
     return best;
+}
+
+bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<bool(const VolumeEntry&)>& inUse) {
+    for (const VolumeEntry& v : list)
+        if (v.state == "checking" || (v.state == "mounted" && !inUse(v))) return false;
+    return true;
+}
+
+bool firstScanDoneIn(const DeferredMarks& m) {
+    if (!m.folder || m.done) return true;
+    return m.startedAt >= 0 && m.now - m.startedAt > kDeferredGiveUpSec;
+}
+
+bool drivesSettled(nanoplat::Volumes& volumes) {
+    LinuxVolumes* lv = dynamic_cast<LinuxVolumes*>(&volumes);
+    return lv != nullptr && lv->settled();
 }
 
 std::string bootGamesDrive(nanoplat::Volumes& volumes) {

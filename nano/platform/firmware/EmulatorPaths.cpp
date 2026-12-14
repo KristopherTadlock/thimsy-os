@@ -28,7 +28,13 @@
 #include <cutils/properties.h>
 
 #include "NanoBiosWorker.h"
+#include "NanoMenuUtils.h"      // isPrimaryStorageReady, readSelfMounts (romSeedReady)
 #include "NanoScummvmList.h"
+#include "NanoSystemsHeal.h"    // nanosys::drivesServed (romSeedReady)
+
+namespace android {
+bool nanoNetBridgeUp();   // NanoMenuSettings.cpp
+}  // namespace android
 
 namespace nanoseam {
 
@@ -89,6 +95,13 @@ std::string biosManifestDir() { return android::nanobios::Layout().manifestDir; 
 bool romSeedInstalled(const std::string& package) {
     struct stat st;
     return stat(("/data/data/" + package).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// NanoMenuRomSeed.cpp's readyForSeeding test, before the seam, unchanged: storage, the drives apps
+// see and the bridge are up (a cold boot: the home starts before them).
+bool romSeedReady() {
+    return property_get_bool("sys.boot_completed", false) && android::isPrimaryStorageReady()
+            && android::nanosys::drivesServed("/mnt/media_rw", android::readSelfMounts()) && android::nanoNetBridgeUp();
 }
 
 std::string romSeedSettingsFile(const std::string& package) {

@@ -16,7 +16,10 @@
 //                  manifest is there and every deps line still matches the file's size, mtime and
 //                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
 //                  unproven (FAT keeps mtime to 2 s, as git's index treats racy entries): compiled
-//                  again, and a rerun whose hash matches only rewrites deps.
+//                  again, and a rerun whose hash matches only rewrites deps. A bundle another
+//                  compiler made (its manifest's compiler line is not the installed one's,
+//                  ShadeConfig::compiler: a system update changed shaderc, glslang or SPIRV-Cross)
+//                  is compiled again too: the key holds the compiler, so the rerun makes a new one.
 //   one at a time  a moment while a compile runs is kept, and acted on when it ends; a result for a
 //                  preset that is no longer the one on is not published.
 //   the result     ok: the bundle's key with the effective target; a failure: no bundle. The
@@ -37,6 +40,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -139,8 +143,14 @@ struct ShadeConfig {
     std::string cacheDir;                 // Linux /storage/.cache/thimsy/shaders; Android /data/misc/thimsy/shaders
     std::string userDir;                  // GammaShader
     std::string statusPath;               // where shaderc writes its status file
-    std::vector<std::string> roots;       // the preset browser's roots that exist on this build
+    // The preset browser's roots on this build, as Nano names them. Each compile passes those that
+    // resolve then (canonical), so a folder that appears after Nano started is searched.
+    std::vector<std::string> roots;
     std::string builtinDir;
+    // The installed compiler's line, as `thimsy-shaderc --version` prints it and as it writes it to
+    // a manifest's compiler line (shaderc's compilerLine()). "": this build cannot tell, and no
+    // cached bundle is refused for its compiler.
+    std::string compiler;
     int panelW = 0, panelH = 0;
     unsigned long long ramBytes = 0;
 };
@@ -196,8 +206,29 @@ inline std::string indexKey(ShadeIo& io, const std::string& cacheDir, const std:
     return sb_is_key_(text.c_str(), text.size()) ? text : "";
 }
 
-// Whether the cached bundle for presetCanonical can be used as it is (4.9).
-inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string& presetCanonical) {
+// A manifest's compiler line (5.2: "compiler <shaderc version> glslang=<ver> spirv-cross=<ver>"),
+// without the word; "" when it has none.
+inline std::string manifestCompiler(const std::string& manifest) {
+    size_t s = 0;
+    while (s < manifest.size()) {
+        size_t e = manifest.find('\n', s);
+        if (e == std::string::npos) e = manifest.size();
+        if (manifest.compare(s, 9, "compiler ") == 0) {
+            std::string text = manifest.substr(s + 9, e - s - 9);
+            while (!text.empty() && (text.back() == '\r' || text.back() == ' ')) text.pop_back();
+            return text;
+        }
+        s = e + 1;
+    }
+    return std::string();
+}
+
+// Whether the cached bundle for presetCanonical can be used as it is (4.9). compiler: the installed
+// compiler's line (ShadeConfig::compiler); "" leaves the bundle's own unchecked. The index names the
+// key the compiler that wrote it worked out, and only a rerun works out another, so without this
+// check a bundle would outlive the compiler that made it for as long as its sources stay the same.
+inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string& presetCanonical,
+                     const std::string& compiler = std::string()) {
     Lookup l;
     if (presetCanonical.empty()) return l;
     l.need = Need::Compile;
@@ -211,6 +242,18 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
     if (!io.statFile(joinPath_(dir, "manifest"), &st)) {
         l.why = "no bundle " + key;
         return l;
+    }
+    if (!compiler.empty()) {
+        std::string manifest;
+        if (!io.readFile(joinPath_(dir, "manifest"), &manifest)) {
+            l.why = "no bundle " + key;
+            return l;
+        }
+        const std::string by = manifestCompiler(manifest);
+        if (by != compiler) {
+            l.why = "compiler changed: " + (by.empty() ? std::string("none named") : by);
+            return l;
+        }
     }
     FileStat depsSt;
     std::string deps;
@@ -394,6 +437,21 @@ inline bool number_(const std::string& t, unsigned long* out) {
     return true;
 }
 
+// A job's id has nine digits at most: what number_ reads on both sides, and what an unsigned long
+// holds on a 32-bit unit. Nano takes it from its monotonic clock's milliseconds, so a Nano that
+// starts again does not reuse an id whose result may still be in the key. The clock itself passes
+// nine digits after 11.6 days of uptime (and the session then refused every job as "bad id"), so
+// the id is the clock modulo 10^9, never 0. nowMs is the clock, last the id of the job before (0:
+// none): the same millisecond as the last job, or a clock a little behind it, gives the id after
+// the last; a last id far above is the clock having passed 10^9, and the new id stands.
+constexpr unsigned long kJobIdMax = 999999999UL;
+inline unsigned long jobId(long long nowMs, unsigned long last) {
+    unsigned long id = (unsigned long)((unsigned long long)(nowMs < 0 ? 0 : nowMs) % (kJobIdMax + 1ULL));
+    if (id == 0) id = 1;
+    if (id <= last && last - id < kJobIdMax / 2) id = last >= kJobIdMax ? 1 : last + 1;
+    return id;
+}
+
 // Reads a job file into *j (preset, roots, builtinDir, panel; the rest untouched) and *id. false with
 // *why for anything else: an unknown or repeated line, a relative path, no id or no preset, more
 // than kMaxRoots roots, a bad panel.
@@ -573,6 +631,8 @@ class ShadeLauncher {
 
     bool running() const { return running_; }
     const CompileJob& job() const { return job_; }
+    // The browser's roots changed (a RetroArch Folder moved): the next compile's list.
+    void setRoots(std::vector<std::string> roots) { cfg_.roots = std::move(roots); }
     // Why the last lookup compiled ("" after a reuse), for the log.
     const std::string& lastWhy() const { return lastWhy_; }
 
@@ -603,7 +663,7 @@ class ShadeLauncher {
             if (!raw.empty()) io_.setProperty(kCompileKey, "parse_fail");
             return;
         }
-        const Lookup l = lookup(io_, cfg_.cacheDir, preset);
+        const Lookup l = lookup(io_, cfg_.cacheDir, preset, cfg_.compiler);
         lastWhy_ = l.why;
         if (l.need == Need::Reuse) {
             reuse(l.key);
@@ -615,7 +675,13 @@ class ShadeLauncher {
         job_.cacheDir = cfg_.cacheDir;
         job_.metaPath = userFile(GS_PARAM_META_FILE);
         job_.statusPath = cfg_.statusPath;
-        job_.roots = cfg_.roots;
+        // The roots as they resolve now, not as they did when Nano started: a games drive mounted
+        // since, or a folder RetroArch made since, is searched by this compile.
+        for (const std::string& r : cfg_.roots) {
+            const std::string c = io_.canonical(r);
+            if (c.empty() || job_.roots.size() >= linuxsession::kMaxRoots) continue;
+            if (std::find(job_.roots.begin(), job_.roots.end(), c) == job_.roots.end()) job_.roots.push_back(c);
+        }
         job_.builtinDir = cfg_.builtinDir;
         job_.panelW = cfg_.panelW;
         job_.panelH = cfg_.panelH;
@@ -796,8 +862,16 @@ class ShadeDriver {
             ends_++;
         }
         const ShadeKeys now = readKeys(io_);
+        const bool on = keysCustomOn(now);
         Moment m;
-        if (momentBetween(have_ ? &last_ : nullptr, now, &m)) launcher_.moment(m, keysCustomOn(now));
+        bool act = momentBetween(have_ ? &last_ : nullptr, now, &m);
+        // A pick that changed no key, or only the target: still a preset picked (picked()).
+        if (picked_ && on && (!act || m == Moment::TargetChanged)) {
+            m = Moment::PresetPicked;
+            act = true;
+        }
+        picked_ = false;
+        if (act) launcher_.moment(m, on);
         last_ = now;
         have_ = true;
         ShadeShown s;
@@ -812,6 +886,13 @@ class ShadeDriver {
         return true;
     }
 
+    // Nano's menu picked a preset or chose a custom type, and removed .shader_param_meta for the
+    // launcher to write again. The keys may read as before (the same preset or type again), which
+    // is no moment by momentBetween, and the Parameters rows would stay gone: the next tick looks
+    // the bundle up as for a preset picked, whatever the keys say.
+    void picked() { picked_ = true; }
+    void setRoots(std::vector<std::string> roots) { launcher_.setRoots(std::move(roots)); }
+
     const ShadeShown& shown() const { return shown_; }
     // Compiles that ended so far: Nano looks for the new preset's parameters again after one.
     unsigned long ends() const { return ends_; }
@@ -823,6 +904,7 @@ class ShadeDriver {
     ShadeLauncher launcher_;
     ShadeKeys last_;
     bool have_ = false;
+    bool picked_ = false;
     ShadeShown shown_;
     unsigned long ends_ = 0;
 };

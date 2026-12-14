@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "thimsy/config.h"
 
+#include <errno.h>
 #include <gtest/gtest.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -205,6 +206,112 @@ TEST_F(StoreTest, WriterKilledBeforeRenameLeavesTheOldFile) {
     EXPECT_TRUE(store->set("persist.crash", "newer"));
     EXPECT_EQ(stray(), 0);
     EXPECT_EQ(store->get("persist.crash"), "newer");
+}
+
+// Review fix (round 2) for #58 (P1). The persist file and the run keys are in folders nano may
+// write, and root reads them: a FIFO under the name holds nobody, and a link is not followed.
+TEST_F(StoreTest, AFifoUnderThePersistFilesNameHoldsNobody) {
+    ASSERT_TRUE(store->set("persist.thimsy.kept", "1"));
+    store.reset();
+    ASSERT_EQ(unlink(roots.persistFile.c_str()), 0);
+    ASSERT_EQ(mkfifo(roots.persistFile.c_str(), 0600), 0);
+    // In a child with an alarm: a blocking open of a FIFO nobody writes would never return.
+    const int status = thimsy_test::runInChild([&] {
+        alarm(20);
+        auto s = ConfigStore::open(roots);
+        if (!s) return 3;
+        if (s->get("persist.thimsy.kept", "dflt") != "dflt") return 4;
+        if (!s->list("persist.").empty()) return 5;
+        // Not written over either: what was stored may only be out of reach.
+        if (s->trySet("persist.thimsy.new", "2") != ConfigStore::SetResult::IoError) return 6;
+        if (s->trySetDefaults({{"persist.thimsy.dflt", "3"}}, nullptr) != ConfigStore::SetResult::IoError) return 7;
+        return 0;
+    });
+    EXPECT_TRUE(thimsy_test::exitedWith(status, 0)) << status;
+    struct stat st;
+    ASSERT_EQ(lstat(roots.persistFile.c_str(), &st), 0);
+    EXPECT_TRUE(S_ISFIFO(st.st_mode));
+}
+
+TEST_F(StoreTest, ALinkUnderThePersistFilesNameIsNotFollowed) {
+    const std::string elsewhere = dir / "elsewhere.props";
+    thimsy_test::spit(elsewhere, "persist.thimsy.theirs=9\n");
+    store.reset();
+    unlink(roots.persistFile.c_str());
+    ASSERT_EQ(symlink(elsewhere.c_str(), roots.persistFile.c_str()), 0);
+    auto s = open();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("persist.thimsy.theirs", "dflt"), "dflt");
+    EXPECT_EQ(s->trySet("persist.thimsy.new", "2"), ConfigStore::SetResult::IoError);
+    EXPECT_EQ(thimsy_test::slurp(elsewhere), "persist.thimsy.theirs=9\n");
+}
+
+TEST_F(StoreTest, AFifoOrALinkUnderARunKeysNameIsNoValue) {
+    ASSERT_TRUE(store->set("sys.thimsy.real", "1"));
+    ASSERT_EQ(mkfifo((roots.runDir + "/sys.thimsy.fifo").c_str(), 0660), 0);
+    ASSERT_EQ(symlink((roots.runDir + "/sys.thimsy.real").c_str(), (roots.runDir + "/sys.thimsy.link").c_str()), 0);
+    const int status = thimsy_test::runInChild([&] {
+        alarm(20);
+        auto s = ConfigStore::open(roots);
+        if (!s) return 3;
+        if (s->get("sys.thimsy.fifo", "dflt") != "dflt") return 4;
+        if (s->get("sys.thimsy.link", "dflt") != "dflt") return 5;
+        if (s->get("sys.thimsy.real") != "1") return 6;
+        const auto all = s->list("sys.thimsy.");
+        return all.size() == 1 && all.count("sys.thimsy.real") == 1 ? 0 : 7;
+    });
+    EXPECT_TRUE(thimsy_test::exitedWith(status, 0)) << status;
+}
+
+// Review fix (round 2) for #58 (M1). The lock is opened as it is when it is there: its owner and
+// mode stay, and a link under its name is not followed, so nothing is made where it points.
+TEST_F(StoreTest, ThePersistLockIsOpenedAsItIsAndNeverThroughALink) {
+    const std::string lock = dir / "config/thimsy/persist.lock";
+    const std::string victim = dir / "victim";
+    ASSERT_EQ(symlink(victim.c_str(), lock.c_str()), 0);
+    EXPECT_EQ(store->trySet("persist.thimsy.a", "1"), ConfigStore::SetResult::IoError);
+    struct stat st;
+    EXPECT_NE(lstat(victim.c_str(), &st), 0);   // not made through the link
+    EXPECT_EQ(store->get("persist.thimsy.a", "dflt"), "dflt");
+    ASSERT_EQ(unlink(lock.c_str()), 0);
+
+    // A missing lock is made, 0600 as before; S00base makes the device's (root:nano 0660).
+    EXPECT_EQ(store->trySet("persist.thimsy.a", "1"), ConfigStore::SetResult::Ok);
+    ASSERT_EQ(lstat(lock.c_str(), &st), 0);
+    EXPECT_TRUE(S_ISREG(st.st_mode));
+    const ino_t made = st.st_ino;
+
+    // One that is there is used as it is: the same file, with the mode it had.
+    ASSERT_EQ(chmod(lock.c_str(), 0660), 0);
+    EXPECT_EQ(store->trySet("persist.thimsy.a", "2"), ConfigStore::SetResult::Ok);
+    ASSERT_EQ(lstat(lock.c_str(), &st), 0);
+    EXPECT_EQ(st.st_ino, made);
+    EXPECT_EQ(st.st_mode & 0777, 0660u);
+    EXPECT_EQ(store->get("persist.thimsy.a"), "2");
+}
+
+// The kernel rule behind M1, where it can be seen: as root, with fs.protected_regular at 2, in a
+// sticky folder root:nano 1770 (the device's config folder), with a lock that is nano's. An
+// O_CREAT open of that lock is refused there, root's too (may_create_in_sticky); the store opens
+// it without O_CREAT. Skipped anywhere else: the sysctl is the machine's, and a test does not
+// change it.
+TEST_F(StoreTest, RootWritesThroughALockThatIsNanosInAStickyFolder) {
+    std::string level;
+    if (geteuid() != 0 || !thimsy::readFile("/proc/sys/fs/protected_regular", &level) || level.rfind("2", 0) != 0) {
+        GTEST_SKIP();
+    }
+    const std::string folder = dir / "config/thimsy";
+    const std::string lock = folder + "/persist.lock";
+    ASSERT_EQ(chown(folder.c_str(), 0, 1000), 0);
+    ASSERT_EQ(chmod(folder.c_str(), 01770), 0);
+    thimsy_test::spit(lock, "");
+    ASSERT_EQ(chown(lock.c_str(), 1000, 1000), 0);
+    ASSERT_EQ(chmod(lock.c_str(), 0600), 0);
+    errno = 0;
+    EXPECT_LT(::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600), 0);   // the kernel's rule
+    EXPECT_EQ(errno, EACCES);
+    EXPECT_EQ(store->trySet("persist.thimsy.a", "1"), ConfigStore::SetResult::Ok);
+    EXPECT_EQ(store->get("persist.thimsy.a"), "1");
 }
 
 TEST_F(StoreTest, TwoProcessesWritingDifferentKeys) {

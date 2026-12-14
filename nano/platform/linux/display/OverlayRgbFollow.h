@@ -60,8 +60,12 @@ constexpr int kSampleNMax = 256;
 // The map's size for n samples a side; 0 when n is out of range.
 size_t sampleBytes(int n);
 
+// How often one read copies again when the hook published a sample during the copy.
+constexpr int kSampleReadTries = 3;
+
 // The newest whole sample copied into out (n * n * 4 bytes): its seq, or 0 when there is none yet,
-// the map is not one, out is too small, or the hook was writing it meanwhile (read again later).
+// the map is not one, out is too small, or the hook published a sample during each of
+// kSampleReadTries copies (read again later). Whole: seq was the same before and after the copy.
 uint32_t readSamples(const void* map, size_t size, uint8_t* out, size_t cap, int* n);
 
 // overlay.sock's `sample` line for a request (with its newline): `sample off` when it is off.

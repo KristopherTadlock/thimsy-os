@@ -24,6 +24,11 @@
 # same unless they are already what is applied. DISCONNECTED keeps the
 # address until the next connection. One run at a time (a lock). Nothing
 # here runs unless a connection or the wizard asks.
+#
+# This runs as root, and Nano's user may write /run/thimsy (OA-27): the lock
+# and the settings applied are written only while /run/thimsy/net is a folder
+# root owns and no link (S00base makes it before Nano runs; D30net's header).
+# A network's settings file is nano's: each value is checked (conf_load).
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=wpa-action
@@ -188,7 +193,11 @@ esac
 
 case $EVENT in
 CONNECTED | APPLY)
-	mkdir -p "$NET_RUN"
+	mkdir -p "$NET_RUN" 2>/dev/null
+	if [ ! -d "$NET_RUN" ] || [ -L "$NET_RUN" ] || [ ! -O "$NET_RUN" ]; then
+		thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: $EVENT $IFACE not applied"
+		exit 1
+	fi
 	exec 9> "$NET_RUN/lock"
 	"$FLOCK" 9 || :
 	conf_load "$ID"

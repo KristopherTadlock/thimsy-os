@@ -263,18 +263,22 @@ bool mtpHostFrozen(int pid) {
     return !path.empty() && readSmallFile(("/sys/fs/cgroup" + path + "/cgroup.freeze").c_str(), v) && v == "1";
 }
 
-// A whole small /proc file (a stat line, meminfo) into buf; false when unreadable.
+// A whole small /proc file (a stat line, meminfo) into buf; false when unreadable, and errno then
+// says why (the open's or the read's; 0 for an empty file).
 bool readProcFile(const char* path, char* buf, size_t size) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     size_t got = 0;
+    int err = 0;
     while (got + 1 < size) {
         const ssize_t n = read(fd, buf + got, size - 1 - got);
+        if (n < 0) err = errno;
         if (n <= 0) break;
         got += (size_t)n;
     }
     close(fd);
     buf[got] = 0;
+    if (got == 0) errno = err;
     return got > 0;
 }
 
@@ -282,11 +286,13 @@ bool readProcFile(const char* path, char* buf, size_t size) {
 // usbguard::isResponderThread; the threads of the other work there are skipped after their name),
 // with their counts from /proc/<pid>/task/<tid>/io, and whether one of them waits on storage
 // (state D: a write the card has not taken yet, a FUSE request). False when the task list is
-// unreadable.
+// unreadable. *refused (when asked for): the kernel refused the counts of one of them
+// (usbguard::countsRefused), which is not a thread that ended meanwhile: what it moved is unknown.
 bool mtpThreads(int pid, std::vector<usbguard::ThreadIo>& out, bool* waiting,
-                bool (*counts)(const char*) = usbguard::isMtpThread) {
+                bool (*counts)(const char*) = usbguard::isMtpThread, bool* refused = nullptr) {
     out.clear();
     *waiting = false;
+    if (refused) *refused = false;
     char p[96];
     snprintf(p, sizeof p, "/proc/%d/task", pid);
     DIR* d = opendir(p);
@@ -302,7 +308,10 @@ bool mtpThreads(int pid, std::vector<usbguard::ThreadIo>& out, bool* waiting,
         t.tid = atoi(e->d_name);
         t.comm = buf;
         snprintf(p, sizeof p, "/proc/%d/task/%s/io", pid, e->d_name);
-        if (!readProcFile(p, buf, sizeof buf)) continue;   // ended meanwhile
+        if (!readProcFile(p, buf, sizeof buf)) {   // ended meanwhile, or refused
+            if (refused && usbguard::countsRefused(errno)) *refused = true;
+            continue;
+        }
         const char* r = strstr(buf, "rchar: ");
         const char* w = strstr(buf, "wchar: ");
         if (!r || !w) continue;
@@ -1327,20 +1336,32 @@ void NanoMenu::mtpActivityTick() {
 // in /proc. No wakelock (Linux's idle sleep is Nano's own timer, which reads mtp_active through
 // nanoplat::Power) and no stuck-transfer reset (Linux's session starts a fresh responder when one
 // ends; a responder that stops moving data without ending is not reset).
+//
+// Counts the kernel refuses (the responder under another user than Nano, or not dumpable) are not
+// "no files moving": the responder then counts as in use while it is connected
+// (usbguard::responderInUse), so the idle sleep waits rather than cut a copy off, and the log says
+// so once per responder. mtp_writing stays what was measured (nothing): holding every card scan
+// for as long as a computer is plugged in would be the larger harm there.
 void NanoMenu::mtpResponderLook(int64_t now) {
     const int pid = nanoseam::usbtransfer::responderPid();
     const bool up = pid > 0;
     std::vector<usbguard::ThreadIo> threads;
-    bool waiting = false;
-    const bool read = up && mtpThreads(pid, threads, &waiting, usbguard::isResponderThread);
+    bool waiting = false, refused = false;
+    const bool read = up && mtpThreads(pid, threads, &waiting, usbguard::isResponderThread, &refused);
     if (pid != mMtpLookPid) {
         if (pid > 0) ALOGI("usb: mtp responder is pid %d (the session's)", pid);
         mMtpLookPid = pid;
     }
-    mResponderCount.update(pid, read, threads);
+    static int sRefusedPid = 0;   // the USB-C thread's alone, as the look is
+    if (refused && pid != sRefusedPid) {
+        ALOGW("usb: mtp responder pid %d: the kernel refuses its counts, so whether files move is "
+              "unknown: staying awake while it is connected", pid);
+        sRefusedPid = pid;
+    }
+    mResponderCount.update(pid, read && !refused, threads);
     const bool active = mMtpActivity.update(up, pid, mResponderCount.moved(), now);
     const bool writing = mMtpWriting.update(up, pid, mResponderCount.written(), false, now);
-    mtpShowUse(usbguard::mtpInUse(active, false), writing);
+    mtpShowUse(usbguard::mtpInUse(usbguard::responderInUse(up, refused, active), false), writing);
 }
 
 // What the transfer watch found, in Android's keys: sys.gammaos.nano.mtp_writing (a computer writing

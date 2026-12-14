@@ -1,0 +1,12 @@
+# USB file transfer (MTP, mtp_plan.md stage M1; docs/linux/DECISIONS.md
+# CU-W40-D8-1), every tier: uMTP-Responder from Buildroot's own package (1.8.1,
+# GPL-3.0+, a separate program; legal-info keeps its source), /usr/sbin/umtprd,
+# which thimsy-session's Usb module starts for a connection (UsbGadget.h
+# kResponderPath). In the tier's root, not a hardware pack: a hardware pack
+# gives a card only its kernel modules and firmware (post-image.d/10-erofs.sh),
+# so a program selected there is built and never reaches a card. Every tier
+# pays its few hundred kilobytes; the session starts it only on a device whose
+# device.json describes a device port (usb.gadget), and the kernel's side is
+# per family: board/<family>/linux.d/mtp.fragment and
+# tools/thimsy-import/kernel-critical.d/mtp.conf.
+BR2_PACKAGE_UMTPRD=y

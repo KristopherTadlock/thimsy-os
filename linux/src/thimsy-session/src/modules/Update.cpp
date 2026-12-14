@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "io/Proc.h"
+#include "io/RunPaths.h"
 
 namespace thimsy {
 namespace session {
@@ -45,6 +46,7 @@ bool trialBoot(const std::string& cmdline) {
 
 namespace {
 
+// /proc/cmdline: the kernel's own file.
 std::string readSmall(const std::string& path) {
     std::string out;
     FILE* f = fopen(path.c_str(), "re");
@@ -54,6 +56,20 @@ std::string readSmall(const std::string& path) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out.size() < 65536) out.append(buf, n);
     fclose(f);
     return out;
+}
+
+// The first line of /run/thimsy/update/source, the file Nano's Linux Updater leaves in its own
+// folder. Nano's user can put anything under that name, and the session reads it as root: a link
+// is not followed and a FIFO not waited on (io/RunPaths.h), so neither another file's text nor a
+// held loop comes of it. "" when it cannot be read; *why says so for the log.
+std::string preparedSource(Context& ctx, std::string* why) {
+    const std::string path = ctx.path(update::kPreparedSource);
+    const size_t slash = path.rfind('/');
+    std::string text;
+    if (!readRegularIn(path.substr(0, slash), path.substr(slash + 1), update::kPreparedSourceMax, &text, why)) {
+        return std::string();
+    }
+    return text.substr(0, text.find('\n'));
 }
 
 class UpdateModule : public Module {
@@ -79,18 +95,23 @@ class UpdateModule : public Module {
         // instead of waiting out its queued timeout (linux/docs/update.md, Reasons).
         std::string path = r.arg;
         if (path.empty()) path = ctx.store().get(update::kPackageKey);
+        // A path from the request or the key is the asker's own text and is named in the answer.
+        // One from the file is not: the answer goes to a key every user can read.
+        bool fromFile = false;
         if (path.empty()) {
-            path = readSmall(ctx.path(update::kPreparedSource));
-            path = path.substr(0, path.find('\n'));
+            fromFile = true;
+            std::string why;
+            path = preparedSource(ctx, &why);
+            if (!why.empty()) ctx.log("update: no prepared source: " + why);
         }
         if (!update::acceptablePath(path)) {
             ctx.store().set(update::kStateKey, "failed:nofile");
-            return "error:not an update file under /storage: " + path;
+            return "error:not an update file under /storage" + (fromFile ? std::string() : ": " + path);
         }
         struct stat st;
         if (stat(ctx.path(path).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
             ctx.store().set(update::kStateKey, "failed:nofile");
-            return "error:no file " + path;
+            return "error:no file" + (fromFile ? std::string() : " " + path);
         }
         if (bootPid_ > 0) {
             ctx.store().set(update::kStateKey, "failed:busy");

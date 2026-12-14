@@ -562,6 +562,23 @@ class BootDrivesKeysAndRequests(SessionCase):
                          ["scrape-proxy http://proxy.lan:3128 http://proxy.lan:3128 localhost,127.0.0.1,::1"])
         wait_for(lambda: self.prop("init.svc.gammaos-nano-scrape") == "stopped", what="scraper stopped")
 
+    def test_09b_a_number_seen_again_after_an_unnumbered_request_is_a_new_request(self):
+        # Nano numbers from the key's value, so after padd's unnumbered request its next one has a
+        # number the session has handled already.
+        self.set_prop("sys.thimsy.session.request", "5:brightness:40")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "5:ok", what="brightness 40 done")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness"), "102")
+        self.set_prop("sys.thimsy.session.request", "quit-game")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("quit-game:"), what="quit-game answered")
+        self.set_prop("sys.thimsy.session.request", "5:brightness:60")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "5:ok", what="brightness 60 done")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness"), "153")
+        # The same text again, as Nano writes it after a second unnumbered request.
+        self.set_prop("sys.thimsy.session.request", "quit-game")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("quit-game:"), what="quit-game answered")
+        self.set_prop("sys.thimsy.session.request", "5:brightness:60")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "5:ok", what="brightness 60 done again")
+
     def test_10_a_card_pulled_while_mounted_is_detached(self):
         self.uevent("remove", "mmcblk1p5", "partition")
         wait_for(lambda: self.volume("9602-C755") is None, what="volume gone")
@@ -734,6 +751,55 @@ class NanoLeavesAGameRunning(SessionCase):
         self.assertEqual(self.r.read("/nano.app_state").split(), ["0/", "0/0", "0/0"])
         self.assertIn("sys.gammaos.nano.app_launched cleared (the game ended)", self.log())
         self.assertIn("sys.gammaos.nano.app_drawn cleared (the game ended)", self.log())
+
+
+# A Nano that leaves for a game with music playing: it notes the media state it found, publishes
+# "playing, music" as nanoPublishMediaState does, starts a game and exits 0 (its way out publishes
+# nothing). Its second run stays.
+NANO_MEDIA = TOOL + r"""R=$THIMSY_ROOT
+""" + NANO_SETS + r"""n=$(cat "$R/nano.runs" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$R/nano.runs"
+echo "$(cat "$R/run/thimsy/props/sys.gammaos.nano.media.state" 2>/dev/null)/$(cat "$R/run/thimsy/props/sys.gammaos.nano.media.kind" 2>/dev/null)" >> "$R/nano.media_state"
+case $n in
+1)
+	set_prop sys.gammaos.nano.media.state playing
+	set_prop sys.gammaos.nano.media.kind music
+	setsid sleep 60 > /dev/null 2>&1 &
+	set_prop sys.thimsy.game.pid "$!"
+	exit 0 ;;
+esac
+exec sleep 1000
+"""
+
+
+class MediaStateDoesNotOutliveNano(SessionCase):
+    """Nano's now-playing keys (sys.gammaos.nano.media.state and .kind, which thimsy-btagent shows a
+    Bluetooth remote) are Nano's own players' state. With no Nano process nothing plays: the session
+    resets them to an idle Nano's values when Nano exits, and before it starts one (a value an
+    earlier session's Nano left)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("thimsy-nano", NANO_MEDIA)
+        r.write("/run/thimsy/props/sys.gammaos.nano.media.state", "paused")
+        r.write("/run/thimsy/props/sys.gammaos.nano.media.kind", "radio")
+
+    def test_the_keys_are_reset_when_nano_is_gone(self):
+        wait_for(lambda: "Nano left game" in self.log(), what="the game watched")
+        wait_for(lambda: self.prop("sys.gammaos.nano.media.kind") == "none", what="the kind reset")
+        self.assertEqual(self.prop("sys.gammaos.nano.media.state"), "stopped")
+        self.assertIn("sys.gammaos.nano.media.state reset (before Nano starts)", self.log())
+        self.assertIn("sys.gammaos.nano.media.kind reset (Nano exited)", self.log())
+        # The first Nano found the idle state, not what the earlier session's Nano left.
+        self.assertEqual(self.r.read("/nano.media_state").split()[0], "stopped/none")
+        # While the game runs there is no Nano, and the keys stay idle.
+        time.sleep(0.3)
+        self.assertEqual(len(self.ran("thimsy-nano")), 1)
+        self.assertEqual(self.prop("sys.gammaos.nano.media.kind"), "none")
+        self.set_prop("sys.thimsy.session.request", "1:quit-game")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="quit-game done")
+        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano started again")
 
 
 # A Nano whose launch fails at its start on every run (an auto-launch of a broken game, say): exit 0
@@ -988,6 +1054,77 @@ class DockedOutput(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class DockedDozeWake(SessionCase):
+    """Dock wake (DECISIONS.md CU-W40-D7-4): docked on outside power a sleep dozes. Power wakes it;
+    Nano's home wakes its own sleep loop on the same press and asks for "wake"
+    (sys.gammaos.nano.dowake, controlkeys.d/dock-wake.inc) before the release. That release must not
+    doze the device again. The test writes the display key DisplayRoute would."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/sys/class/power_supply/ac/type", "Mains\n")
+        r.write("/sys/class/power_supply/ac/online", "1\n")
+
+    def test_a_power_press_nano_already_woke_on_does_not_doze_again(self):
+        self.set_prop("sys.thimsy.display.hdmi", "1")
+        wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")   # as made: no suspend
+        time.sleep(1.2)   # past the time in which the press that began the doze is ignored
+        dozes = self.log().count("the screen is off and the device sleeps")
+
+        self.keys("event0", "KEY_POWER 1\n")
+        self.set_prop("sys.thimsy.session.request", "70:wake")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "70:ok", what="wake done")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.keys("event0", "KEY_POWER 0\n")
+        time.sleep(0.6)
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
+        self.assertEqual(self.prop("sys.thimsy.dock.idle"), "0")
+        self.assertEqual(self.log().count("the screen is off and the device sleeps"), dozes)
+
+        # The next Power press is a sleep again.
+        time.sleep(1.0)
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the next doze")
+
+
+class TwoBacklights(SessionCase):
+    """A device with two panels has two backlights (the RG DS: backlight and backlight1). The session
+    sets, blanks and lights them together, each on its own scale, as nano-144's NanoBacklight.h
+    drives every node (review of #82: only the first was driven)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/sys/class/backlight/backlight1/brightness", "40\n")
+        r.write("/sys/class/backlight/backlight1/max_brightness", "100\n")
+        r.write("/sys/class/power_supply/ac/type", "Mains\n")
+        r.write("/sys/class/power_supply/ac/online", "1\n")
+
+    def levels(self):
+        return [self.r.read("/sys/class/backlight/%s/brightness" % n).strip() for n in ("backlight", "backlight1")]
+
+    def test_01_a_sleep_blanks_both_and_the_wake_lights_both(self):
+        # A docked doze keeps the device up with the screen off, so the blanked levels can be read.
+        self.set_prop("sys.thimsy.display.hdmi", "1")
+        wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
+        self.assertEqual(self.levels(), ["0", "0"])
+        self.set_prop("sys.thimsy.session.request", "80:wake")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "80:ok", what="wake done")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.assertEqual(self.levels(), ["100", "40"])
+
+    def test_02_the_brightness_request_sets_both_on_their_own_scale(self):
+        self.set_prop("sys.thimsy.session.request", "81:brightness:50")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "81:ok", what="brightness done")
+        self.assertEqual(self.levels(), ["128", "50"])
+        self.assertIn("brightness 50% (128, 50)", self.log())
+
+
 class Leds(SessionCase):
     """The RGB stick LEDs (RGB-LED; modules/Leds.h, DECISIONS.md CU-RGB-LED): on a device whose
     device.json has a multicolor leds block, the Leds module marks effects 1-5 offered, shows Solid
@@ -1163,6 +1300,111 @@ class UsbTransfer(SessionCase):
         self.set_prop("sys.thimsy.session.request", "2:usb:transfer:off")
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="a bad usb verb")
         self.assertIsNone(self.proc.poll())
+
+
+class KeepReadOnlyIsAFifo(SessionCase):
+    """/storage/.config/thimsy is a folder Nano's user can make names in. A FIFO where the list of
+    drives kept read-only belongs is not waited on: the session starts (a plain open of it, with no
+    writer, held the start for good) and says the list was not read."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.fifo("/storage/.config/thimsy/keep-read-only")
+
+    def test_the_session_starts(self):
+        wait_for(lambda: "keep-read-only not read: " in self.log(), what="the refusal")
+        self.assertIn("is not a regular file", self.log())
+        self.assertIsNone(self.proc.poll())
+
+
+class KeepReadOnlyIsALink(SessionCase):
+    """A link there is not followed, whatever it names."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/elsewhere/list", "1234-ABCD\n")
+        r.link("/storage/.config/thimsy/keep-read-only", r.p("/elsewhere/list"))
+
+    def test_the_link_is_not_read(self):
+        wait_for(lambda: "keep-read-only not read: " in self.log(), what="the refusal")
+        self.assertIsNone(self.proc.poll())
+
+
+class KeepReadOnlyIsAFile(SessionCase):
+    """The usual case stays quiet: a regular file is read, with no line in the log."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/keep-read-only", "1234-ABCD\n")
+
+    def test_nothing_is_logged(self):
+        self.assertNotIn("keep-read-only not read", self.log())
+
+
+def usb_serial_for(unit_serial: str) -> str:
+    """core/UsbGadget.cpp serialFor: FNV-1a 64 over "thimsy-usb:" and the unit's serial."""
+    h = 1469598103934665603
+    for c in ("thimsy-usb:" + unit_serial).encode():
+        h = ((h ^ c) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return "%016X" % h
+
+
+class UsbSlotRootIsALink(SessionCase):
+    """The slots' root is a name in /run/thimsy, where Nano's user can make one first. A link there
+    is refused before anything is mounted or made through it: no file transfer, and the folder the
+    link names stays empty (the session used to make the slot folders, and mount, through the name)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare(r)
+        os.makedirs(r.p("/victim"))
+        r.link("/run/thimsy/mtp", r.p("/victim"))
+
+    def test_no_transfer_and_nothing_is_made_through_the_link(self):
+        wait_for(lambda: self.prop("sys.thimsy.usb.supported") == "0", what="file transfer refused")
+        self.assertIn("no file transfer: ", self.log())
+        self.assertIn("no link followed", self.log())
+        self.assertEqual(os.listdir(self.r.p("/victim")), [])
+        self.assertTrue(os.path.islink(self.r.p("/run/thimsy/mtp")))
+        self.assertIsNone(self.proc.poll())
+
+
+class UsbSerialIsALink(SessionCase):
+    """/run/thimsy/unit-serial is read only as the session's own regular file: a link there (Nano's
+    user can make one) is not read through, and the device tree's serial is used."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare(r)
+        os.unlink(r.p("/run/thimsy/unit-serial"))
+        r.write("/elsewhere/serial", "someone-elses\n")
+        r.link("/run/thimsy/unit-serial", r.p("/elsewhere/serial"))
+        r.write("/proc/device-tree/serial-number", b"0123456789abcdef\0")
+
+    def test_the_device_trees_serial_is_used(self):
+        wait_for(lambda: self.prop("sys.thimsy.usb.supported") == "1", what="file transfer supported")
+        serial = self.r.read("/sys/kernel/config/usb_gadget/thimsy/strings/0x409/serialnumber").strip()
+        self.assertEqual(serial, usb_serial_for("0123456789abcdef"))
+        self.assertNotEqual(serial, usb_serial_for("someone-elses"))
+        self.assertIn("unit serial not read: ", self.log())
+
+
+class UsbSerialIsAFifo(SessionCase):
+    """A FIFO at /run/thimsy/unit-serial is not waited on: the session starts, and the gadget is made
+    with the device tree's serial (a plain open of the FIFO held the session's start for good)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare(r)
+        os.unlink(r.p("/run/thimsy/unit-serial"))
+        r.fifo("/run/thimsy/unit-serial")
+        r.write("/proc/device-tree/serial-number", b"0123456789abcdef\0")
+
+    def test_the_session_starts_and_uses_the_device_trees_serial(self):
+        wait_for(lambda: self.prop("sys.thimsy.usb.supported") == "1", what="file transfer supported")
+        serial = self.r.read("/sys/kernel/config/usb_gadget/thimsy/strings/0x409/serialnumber").strip()
+        self.assertEqual(serial, usb_serial_for("0123456789abcdef"))
+        self.assertIn("unit serial not read: ", self.log())
 
 
 class UsbAdopt(SessionCase):
@@ -1778,6 +2020,29 @@ class SyncthingWithoutPack(PersistKeys, SessionCase):
     def test_the_reason_is_published(self):
         wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "failed", what="the failed state")
         self.assertIn("Syncthing pack is not on this card", self.prop("sys.thimsy.syncthing.error"))
+        self.assertEqual([c for c in self.commands() if c.startswith("syncthing ")], [])
+
+
+class SyncthingHomeIsALink(PersistKeys, SessionCase):
+    """The daemon's home is a name in /storage/.config/thimsy, which Nano's user can replace once it
+    owns it. A link there is refused: nothing is started, and the folder it names keeps its mode
+    (the session used to chmod the name by path, as root)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/thimsy/packs/syncthing.erofs", b"\xe2\xe1\xf5\xe0 stands in for the pack")
+        r.write("/storage/.config/thimsy/persist.props", "persist.gammaos.syncthing.enabled=1\n", 0o600)
+        r.tool("syncthing", SYNCTHING)
+        os.makedirs(r.p("/victim"))
+        os.chmod(r.p("/victim"), 0o755)
+        r.link("/storage/.config/thimsy/syncthing", r.p("/victim"))
+
+    def test_nothing_starts_and_the_links_target_is_untouched(self):
+        wait_for(lambda: "Syncthing: not started: " in self.log(), what="the refusal")
+        self.assertIn("no link followed", self.log())
+        self.assertNotEqual(self.prop("sys.thimsy.syncthing.error"), "")
+        self.assertEqual(os.stat(self.r.p("/victim")).st_mode & 0o777, 0o755)
+        self.assertTrue(os.path.islink(self.r.p("/storage/.config/thimsy/syncthing")))
         self.assertEqual([c for c in self.commands() if c.startswith("syncthing ")], [])
 
 

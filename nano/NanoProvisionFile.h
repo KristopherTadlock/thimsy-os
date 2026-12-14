@@ -58,7 +58,11 @@ std::string valueText(const njson::Value& v);
 // melonds_mapper; "mode" add (the default), append, ifUnset or set; "values". A missing file is the
 // emulator's to create, unless the rule brings a "template" (made only when its folder exists).
 // Nothing is done when the folder is missing or reached through a link.
-void provisionFile(const std::string& path, const njson::Value& rule);
+// true when the file now holds what the rule asks (written, or it already did); false when nothing
+// could be done: the folder or the file is missing or reached through a link, the file is not a
+// plain single-link file of a sane size, it changed while being written, the write failed, or the
+// format is unknown.
+bool provisionFile(const std::string& path, const njson::Value& rule);
 
 // An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the
 // section's header when it is missing.
@@ -67,9 +71,11 @@ njson::Value iniSetRule(const std::string& section,
 
 // provisionFile with each of `rules` on `path`, holding the flock on `lockPath` (the one lock
 // every provisioning run takes, nanora::kRaConfigLock), so it never writes a file while another
-// run writes it. false when the lock could not be taken (nothing written).
+// run writes it. true only when the lock was taken and every rule ended applied (provisionFile's
+// true); a rule that fails does not stop the ones after it. `locked`, when given, says whether the
+// lock was taken: false means nothing was tried.
 bool provisionFileLocked(const std::string& lockPath, const std::string& path,
-                         const std::vector<njson::Value>& rules);
+                         const std::vector<njson::Value>& rules, bool* locked = nullptr);
 
 }  // namespace nanoprovision
 }  // namespace android

@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "core/Protocol.h"
 
@@ -27,6 +29,12 @@ constexpr const char* kObjectManagerIface = "org.freedesktop.DBus.ObjectManager"
 constexpr const char* kNameOwnerMatch =
         "type='signal',sender='org.freedesktop.DBus',path='/org/freedesktop/DBus',"
         "interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'";
+// A controller that goes or comes while bluetoothd stays (rfkill on a board that drops the device,
+// a dongle pulled or plugged, the driver loaded again, a UART controller attached after the agent
+// started): ObjectManager's InterfacesRemoved (oas) and InterfacesAdded (oa{sa{sv}}), the object and
+// the interfaces that left it or came to it.
+constexpr const char* kObjectsMatch =
+        "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager'";
 constexpr const char* kIntrospection =
         "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n"
         " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n"
@@ -426,6 +434,16 @@ bool DbusBus::start() {
         dbus_error_free(&e);
         return false;
     }
+    // Without this watch everything else still works, so a refusal is logged and no more: the
+    // player's registration then falls back to a try every kRetryMs while no controller is there
+    // (registerPlayer), and a controller that goes is noticed only when bluetoothd itself returns.
+    dbus_bus_add_match(conn_, kObjectsMatch, &e);
+    if (dbus_error_is_set(&e)) {
+        log(std::string("could not watch the controllers: ") + (e.message ? e.message : "?"));
+        dbus_error_free(&e);
+    } else {
+        watching_ = true;
+    }
     const bool there = dbus_bus_name_has_owner(conn_, kBluez, &e);
     if (dbus_error_is_set(&e)) dbus_error_free(&e);
     if (there) {
@@ -513,8 +531,13 @@ void DbusBus::registerAgent() {
 void DbusBus::registerPlayer() {
     playerRetryAt_ = -1;
     if (!media_ || playerRegistered_ || playerUnsupported_) return;
-    if (adapter_.empty() && !findAdapter()) {
-        playerRetryAt_ = now_() + kRetryMs;   // no controller yet
+    bool answered = false;
+    if (adapter_.empty() && !findAdapter(&answered)) {
+        // BlueZ answered and has no controller: its media interface appearing brings the
+        // registration (onSignal's InterfacesAdded). Nothing is asked on a timer, which never
+        // stopped on a device whose controller is gone for good, each try a blocking call. The
+        // timer is for a BlueZ that did not answer in time, and for a bus that refused the watch.
+        if (!answered || !watching_) playerRetryAt_ = now_() + kRetryMs;
         return;
     }
     DBusMessage* m = dbus_message_new_method_call(kBluez, adapter_.c_str(), kMediaIface, "RegisterPlayer");
@@ -523,16 +546,27 @@ void DbusBus::registerPlayer() {
     dbus_message_iter_init_append(m, &it);
     const char* path = kPlayerPath;
     dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &path);
-    putProps(&it, media_->state(), nullptr);
+    // The position as it is now (stateNow), not as last sent: BlueZ counts on from what it gets.
+    putProps(&it, media_->stateNow(), nullptr);
     DBusError e;
     dbus_error_init(&e);
     DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
     dbus_message_unref(m);
     if (r) {
         dbus_message_unref(r);
+    } else if (dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownObject")) {
+        // No object at the controller's path: it went between being found and this call. That says
+        // nothing about the media interface, so it is not "unsupported": the player is registered
+        // when a controller's media interface appears.
+        log("the controller " + adapter_ + " went before the media player was registered; waiting for one");
+        dbus_error_free(&e);
+        adapter_.clear();
+        if (!watching_) playerRetryAt_ = now_() + kRetryMs;
+        return;
     } else if (dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownMethod") ||
-               dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownInterface") ||
-               dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownObject")) {
+               dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownInterface")) {
+        // The controller is there without org.bluez.Media1 (no A2DP). Not asked again until the
+        // interface appears on it (InterfacesAdded) or bluetoothd returns.
         log("bluetoothd has no media interface; headphone buttons are not handled");
         dbus_error_free(&e);
         playerUnsupported_ = true;
@@ -563,7 +597,8 @@ void DbusBus::playerChanged(const PlayerState& state, const PlayerChange& what) 
     dbus_message_unref(sig);
 }
 
-bool DbusBus::findAdapter() {
+bool DbusBus::findAdapter(bool* answered) {
+    if (answered) *answered = false;
     DBusMessage* m = dbus_message_new_method_call(kBluez, "/", kObjectManagerIface, "GetManagedObjects");
     if (!m) return false;
     DBusError e;
@@ -574,6 +609,7 @@ bool DbusBus::findAdapter() {
         dbus_error_free(&e);
         return false;
     }
+    if (answered) *answered = true;
     Objects objs;
     readObjects(r, &objs);
     dbus_message_unref(r);
@@ -722,7 +758,7 @@ int DbusBus::onPlayerMessage(DBusMessage* msg) {
                 DBusMessageIter it;
                 dbus_message_iter_init_append(r, &it);
                 if (strcmp(which, kPlayerIface) == 0) {
-                    putProps(&it, media_->state(), nullptr);
+                    putProps(&it, media_->stateNow(), nullptr);
                 } else {
                     DBusMessageIter empty;
                     dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &empty);
@@ -738,7 +774,7 @@ int DbusBus::onPlayerMessage(DBusMessage* msg) {
             DBusMessage* r = dbus_message_new_method_return(msg);
             DBusMessageIter it;
             if (r) dbus_message_iter_init_append(r, &it);
-            if (r && strcmp(which, kPlayerIface) == 0 && putProp(&it, name, media_->state())) {
+            if (r && strcmp(which, kPlayerIface) == 0 && putProp(&it, name, media_->stateNow())) {
                 sendReply(r);
             } else {
                 if (r) dbus_message_unref(r);
@@ -791,6 +827,54 @@ int DbusBus::onSignal(DBusMessage* msg) {
             }
         }
         if (dbus_error_is_set(&e)) dbus_error_free(&e);
+    } else if (dbus_message_is_signal(msg, kObjectManagerIface, "InterfacesRemoved") ||
+               dbus_message_is_signal(msg, kObjectManagerIface, "InterfacesAdded")) {
+        const bool removed = dbus_message_is_signal(msg, kObjectManagerIface, "InterfacesRemoved");
+        // The object, then the interfaces: their names (as), or each with its properties (a{sa{sv}}),
+        // of which only the names are read.
+        std::string path;
+        std::vector<std::string> ifaces;
+        DBusMessageIter it;
+        if (dbus_message_iter_init(msg, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_OBJECT_PATH) {
+            const char* p = nullptr;
+            dbus_message_iter_get_basic(&it, &p);
+            if (p) path = p;
+            if (dbus_message_iter_next(&it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_ARRAY) {
+                DBusMessageIter arr;
+                dbus_message_iter_recurse(&it, &arr);
+                for (;;) {
+                    const int t = dbus_message_iter_get_arg_type(&arr);
+                    if (t != DBUS_TYPE_STRING && t != DBUS_TYPE_DICT_ENTRY) break;
+                    DBusMessageIter entry;
+                    DBusMessageIter* at = &arr;   // the name itself, or the entry it is the key of
+                    if (t == DBUS_TYPE_DICT_ENTRY) {
+                        dbus_message_iter_recurse(&arr, &entry);
+                        at = &entry;
+                    }
+                    if (dbus_message_iter_get_arg_type(at) == DBUS_TYPE_STRING) {
+                        const char* name = nullptr;
+                        dbus_message_iter_get_basic(at, &name);
+                        if (name) ifaces.push_back(name);
+                    }
+                    dbus_message_iter_next(&arr);
+                }
+            }
+        }
+        if (removed && removalDropsPlayer(adapter_, path, ifaces)) {
+            // BlueZ drops the player registered on a controller that goes, and sends no
+            // NameOwnerChanged. One try now (from afterPoll), for another controller that is still
+            // there; with none, it is registered when a controller's media interface appears (below).
+            log("the controller " + adapter_ + " went away");
+            adapter_.clear();   // found again when it is next needed (findAdapter)
+            playerRegistered_ = false;
+            playerRetryAt_ = now_();
+        } else if (!removed && media_ && !playerRegistered_ && additionOffersPlayer(adapter_, path, ifaces)) {
+            // A controller with the media interface is there (a new one, the one that went, or the
+            // interface on a controller that had none): the registration, from afterPoll (due now),
+            // not from inside this dispatch.
+            playerUnsupported_ = false;
+            playerRetryAt_ = now_();
+        }
     } else if (dbus_message_is_signal(msg, "org.freedesktop.DBus.Local", "Disconnected")) {
         log("the system bus closed the connection");
     }
@@ -870,12 +954,9 @@ DeviceInfo DbusBus::device(const std::string& path) {
 std::string DbusBus::devicePath(const std::string& mac) {
     if (!validMac(mac)) return "";
     if (adapter_.empty() && !findAdapter()) return "";
-    std::string path = adapter_ + "/dev_" + mac;
-    for (size_t i = adapter_.size(); i < path.size(); i++) {
-        if (path[i] == ':') path[i] = '_';
-        else path[i] = (char)toupper((unsigned char)path[i]);
-    }
-    return device(path).known ? path : std::string();
+    // (The loop that was here upper-cased "/dev_" with the address: no path of BlueZ's.)
+    const std::string path = devicePathOf(adapter_, mac);
+    return !path.empty() && device(path).known ? path : std::string();
 }
 
 std::vector<std::string> DbusBus::pairedDevices() {

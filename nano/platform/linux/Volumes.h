@@ -130,6 +130,42 @@ std::string bootGamesDrive(nanoplat::Volumes& volumes);
 // ever under a drive that is in use, so never on the data partition (G12).
 std::string defaultStoreFolder(nanoplat::Volumes& volumes);
 
+// --- Drives settled (ROM seeding's readiness on Linux; the EmulatorPaths seam's romSeedReady) -----
+
+// No drive of `list` is still on its way: none is being checked ("checking"), and none is listed
+// "mounted" before its folder is a mount (`inUse` false). A drive that failed, was ejected, is a
+// clone or is unsupported will not mount by itself, so it holds nothing up; an empty list is settled.
+bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<bool(const VolumeEntry&)>& inUse);
+
+// The boot's first drive scan (review round 2, S1). The session's list says nothing about the drives
+// until the deferred services have run: thimsy-session writes an empty list at its start, the drives
+// that were in at boot are announced to it only by D10cards, after Nano's first frame, and on a first
+// boot D60firstboot makes the games drive later still. rcD leaves two breadcrumbs in /run/thimsy/boot
+// (lib.sh's thimsy_mark, the seconds since boot as /proc/uptime gives them): deferred-start before the
+// first deferred script and deferred-done after the last. They stay for the boot, so a later Nano, and
+// a session started again (which scans by itself), find them there.
+struct DeferredMarks {
+    bool folder = false;     // the breadcrumbs' folder is there (S00base makes it at every boot)
+    bool done = false;       // deferred-done is there
+    double startedAt = -1;   // deferred-start's stamp; below 0 when it is not there or holds no number
+    double now = 0;          // the seconds since boot now
+};
+
+// How long after deferred-start a missing deferred-done is waited for: an rcD that was killed, or
+// hangs in a script, must not hold the seeding up for the whole boot.
+constexpr double kDeferredGiveUpSec = 300;
+
+// The first scan has happened: deferred-done is there. Also, so that nothing waits for a breadcrumb
+// that cannot come: when the folder is missing (no init of Thimsy's writes breadcrumbs here), and
+// when rcD started more than kDeferredGiveUpSec ago.
+bool firstScanDoneIn(const DeferredMarks& m);
+
+// The first scan has happened (firstScanDoneIn, from VolumesOptions' bootMarksDir), the session's
+// list could be read (the newest, as every answer here) and drivesSettledIn says so. false while
+// volumes.json is missing or unreadable (the session writes its first list before Nano starts), and
+// for another platform's `volumes`.
+bool drivesSettled(nanoplat::Volumes& volumes);
+
 struct VolumesOptions {
     std::string file = "/run/thimsy/volumes.json";
     std::string serialKey = "sys.thimsy.volumes.serial";   // watched through the property store
@@ -137,6 +173,10 @@ struct VolumesOptions {
     // Whether `path`, a mounted drive's folder, really is a mount: by default its st_dev differs
     // from storageDir's. Tests replace it.
     std::function<bool(const std::string& path)> isMount;
+    // rcD's breadcrumbs (DeferredMarks above), and the seconds since boot they are stamped with: by
+    // default CLOCK_BOOTTIME, the clock /proc/uptime shows. Tests replace both.
+    std::string bootMarksDir = "/run/thimsy/boot";
+    std::function<double()> uptime;
 };
 
 std::unique_ptr<nanoplat::Volumes> makeVolumes(VolumesOptions options = VolumesOptions());

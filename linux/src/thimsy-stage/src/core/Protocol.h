@@ -7,8 +7,10 @@
 // ASCII, no newline needed (a trailing "\n" is ignored). Every verb is answered with one packet,
 // "ok", "error <why>" or, for status, "status ...", sent without waiting: a client that closed at
 // once (nanoplat::GamePause sends one packet on a fresh connection and closes) loses nothing.
-//   pause [menu|clock]        add a run-state reason (default menu): the game is held
-//   resume [menu|clock]       remove it
+//   pause [menu|clock|rescue] add a run-state reason (default menu): the game is held. menu and
+//                             clock are the overlay's; rescue is thimsy-rescue's own, so neither
+//                             child's exit or resume lets the game run under the other's menu
+//   resume [menu|clock|rescue] remove it
 //   close                     the close ladder (section 8): QUIT or SIGTERM, then SIGTERM, then cgroup.kill
 //   close now                 Close Game / Close App (OA-80): cgroup.kill at once, no QUIT, key or SIGTERM
 //   ra <COMMAND>              one RetroArch command on its stdin (RetroArch games only)
@@ -48,10 +50,14 @@ enum Reason : unsigned {
     kReasonMenu = 1u << 0,   // a raise the user summoned over the game (Quick Menu, map, ...)
     kReasonClock = 1u << 1,  // the PSP clock's Freeze App Under Clock
     kReasonSleep = 1u << 2,  // the session's sleep: the cgroup freezer
+    kReasonRescue = 1u << 3, // thimsy-rescue's CPU Quick Menu over the game (overlay.md 8.1)
 };
-constexpr unsigned kHoldReasons = kReasonMenu | kReasonClock;
+// The overlay's reasons: they go with it (its exit, its reset).
+constexpr unsigned kOverlayReasons = kReasonMenu | kReasonClock;
+// Every reason that holds the game without the freezer.
+constexpr unsigned kHoldReasons = kOverlayReasons | kReasonRescue;
 
-// "menu,clock", or "none".
+// "menu,clock", "menu,rescue", or "none".
 std::string reasonsText(unsigned reasons);
 
 enum class VerbKind {

@@ -192,6 +192,109 @@ TEST(ButtonActionsTest, RulesNameGammapadsCodesOnEveryPad) {
     EXPECT_EQ(b.deviceCode(kPad, KEY_VOLUMEUP), KEY_VOLUMEUP);
 }
 
+// Nano's editor stores the code it reads from the pad, and a padd device sends a button after ABXY
+// Swap and Button Remap (core/Merger.h); the edges here come before both. A rule is for the button
+// the pad sends its code for.
+TEST(ButtonActionsTest, WithAbxySwapARuleIsForTheButtonThePadSendsItsCodeFor) {
+    ButtonActions b;
+    // Captured with Swap on by pressing the bottom button: the pad sent BTN_EAST (305).
+    b.setRules({{BTN_EAST, rule(BTN_EAST, "key=115")}});
+    // Swap off: the right button sends 305 and has the rule; the bottom one has none.
+    Run r = keys(b, kPad, {down(BTN_SOUTH)}, 0);
+    EXPECT_TRUE(r.kept.empty());
+    EXPECT_TRUE(r.fired.empty());
+    ASSERT_EQ(r.rest.size(), 1u);
+    keys(b, kPad, {up(BTN_SOUTH)}, 1);
+    r = keys(b, kPad, {down(BTN_EAST)}, 2);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_EAST});
+    EXPECT_EQ(r.fired.size(), 1u);
+    keys(b, kPad, {up(BTN_EAST)}, 3);
+
+    // Swap on: the bottom button sends 305, so the rule is its; the right one sends 304 and goes on.
+    b.setSeen(/*swap=*/true, {});
+    EXPECT_EQ(b.seenCode(kPad, BTN_SOUTH), BTN_EAST);
+    EXPECT_EQ(b.seenCode(kPad, BTN_EAST), BTN_SOUTH);
+    r = keys(b, kPad, {down(BTN_SOUTH)}, 10);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_SOUTH});  // withheld by the edge's own code
+    ASSERT_EQ(r.fired.size(), 1u);
+    EXPECT_EQ(r.fired[0].second.code, BTN_EAST);
+    EXPECT_TRUE(r.rest.empty());
+    r = keys(b, kPad, {up(BTN_SOUTH)}, 11);
+    EXPECT_TRUE(r.rest.empty());  // its release is the action's too
+    r = keys(b, kPad, {down(BTN_EAST)}, 12);
+    EXPECT_TRUE(r.kept.empty());
+    EXPECT_TRUE(r.fired.empty());
+    EXPECT_EQ(r.rest.size(), 1u);
+
+    // Top and left: the top button (BTN_NORTH) is sent as the left one with Swap on, which gammapad's
+    // space names 0x133; off, it is 0x134 there (NanoPadTransform.h's ruleFromStandard).
+    EXPECT_EQ(b.seenCode(kPad, BTN_NORTH), 0x133);
+    EXPECT_EQ(b.seenCode(kPad, BTN_WEST), 0x134);
+    b.setSeen(false, {});
+    EXPECT_EQ(b.seenCode(kPad, BTN_NORTH), 0x134);
+    // An xpad pad's left button is BTN_X (0x133) in its own codes: with Swap on its mirror sends the
+    // top button's code for it, 0x134 in gammapad's space. Shoulders and keyboard keys never swap.
+    b.setControllerCodes(kP2, bm::PadCodes::XInput);
+    EXPECT_EQ(b.seenCode(kP2, BTN_X), 0x133);
+    b.setSeen(true, {});
+    EXPECT_EQ(b.seenCode(kP2, BTN_X), 0x134);
+    EXPECT_EQ(b.seenCode(kPad, BTN_TL), BTN_TL);
+    EXPECT_EQ(b.seenCode(kPad, KEY_VOLUMEUP), KEY_VOLUMEUP);
+}
+
+TEST(ButtonActionsTest, ARemappedButtonHasTheRuleOfTheCodeItIsSentAs) {
+    // Button Remap sends R1 as L1 (remap_btn "311:310"): pressing R1 in the editor stores 310.
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115")}, {BTN_TR, rule(BTN_TR, "key=114")}});
+    b.setSeen(false, {{BTN_TR, BTN_TL}});
+    Run r = keys(b, kPad, {down(BTN_TR)}, 0);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_TR});
+    ASSERT_EQ(r.fired.size(), 1u);
+    EXPECT_EQ(r.fired[0].second.spec, "key=115");  // L1's rule; no button sends 311 now
+    // L1 itself still sends 310. Held with R1 it adds no second press, and the rule's press ends
+    // with the last of the two.
+    r = keys(b, kPad, {down(BTN_TL)}, 1);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_TL});
+    EXPECT_TRUE(r.fired.empty());
+    r = keys(b, kPad, {up(BTN_TR)}, 2);
+    EXPECT_TRUE(r.rest.empty());
+    r = keys(b, kPad, {up(BTN_TL)}, 3);
+    EXPECT_TRUE(r.rest.empty());
+    r = keys(b, kPad, {down(BTN_TL)}, 4);
+    EXPECT_EQ(r.fired.size(), 1u);  // a new press
+    keys(b, kPad, {up(BTN_TL)}, 5);
+    // The swap first, then the remap, as the pad's output stage has them: with Swap on and A sent as
+    // L1 ("304:310"), it is the right button (sent as 304 by the swap) that comes out as L1.
+    b.setSeen(true, {{BTN_SOUTH, BTN_TL}});
+    EXPECT_EQ(b.seenCode(kPad, BTN_EAST), BTN_TL);
+    EXPECT_EQ(b.seenCode(kPad, BTN_SOUTH), BTN_EAST);
+}
+
+TEST(ButtonActionsTest, APressKeepsItsCodeWhenTheSettingsChangeUnderIt) {
+    // A rule that turns ABXY Swap over at its press: the release is still that press's, and the
+    // long action does not fire on a button no longer held.
+    ButtonActions b;
+    b.setRules({{BTN_SOUTH, rule(BTN_SOUTH, "key=115", "key=114", 300)}});
+    Run r = keys(b, kPad, {down(BTN_SOUTH)}, 0);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_SOUTH});
+    b.setSeen(true, {});
+    r = keys(b, kPad, {up(BTN_SOUTH)}, 100);
+    EXPECT_TRUE(r.rest.empty());
+    ASSERT_EQ(r.fired.size(), 1u);
+    EXPECT_EQ(r.fired[0].second.spec, "key=115");  // the short press
+    std::vector<std::pair<int, pa::Presses::Fired>> due;
+    b.tick(1000 * kMs, &due);
+    EXPECT_TRUE(due.empty());
+    EXPECT_EQ(b.nextDeadlineNs(), -1);
+    // A key gone without a release (keysGone) is forgotten by the code its press had, too.
+    b.setSeen(false, {});
+    keys(b, kPad, {down(BTN_SOUTH)}, 2000);
+    b.setSeen(true, {});
+    b.keysGone(kPad, {BTN_SOUTH});
+    b.tick(5000 * kMs, &due);
+    EXPECT_TRUE(due.empty());
+}
+
 TEST(ButtonActionsTest, AKeyActionMayTapEveryKeyTheEditorOffers) {
     // The editor's Keys & Media list (NanoPadActions.h's kActionKeys) and the router's keys; the
     // overlay's key requests keep to the router's (CU-W40-D5-7).

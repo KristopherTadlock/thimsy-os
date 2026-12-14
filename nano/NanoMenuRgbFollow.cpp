@@ -76,8 +76,11 @@ bool sampleTarget(int& R, int& G, int& B) {
 void nanoRgbFollowSample() {
     if (!sDrmActive) return;
 
-    // Gating: only drive the colour in genuine Follow-Screen mode.
-    if (!nanorgbfollow::followOn(nanoseam::rgbfollow::gateDefaults(), nanoseam::rgbfollow::screenOn())) {
+    // Gating: only drive the colour in genuine Follow-Screen mode. The keys first and the screen's
+    // state only when they say Follow Screen, as nano-144's gate read them: with the LEDs off or on
+    // another effect, a frame reads no screen state.
+    if (!nanorgbfollow::followOn(nanoseam::rgbfollow::gateDefaults(), true) ||
+        !nanoseam::rgbfollow::screenOn()) {
         sFollower.reset();   // republish immediately when follow resumes
         return;
     }

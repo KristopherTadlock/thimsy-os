@@ -273,7 +273,9 @@ class Chords {
     // padd acts: a game runs or the menu is shown.
     bool acting() const { return game_ || shown_; }
     bool heldOn(int controller, int code) const;
-    // Starts Back's 3 s guarantee (backhold::guaranteeDelayMs) from NOW.
+    // Starts Back's 3 s guarantee (backhold::guaranteeDelayMs) from NOW. sharedBack is the device's
+    // (cfg_.backFallback: 4.5 s wherever Back doubles as the function button, whatever the menu's
+    // state or Toolbox's switch), as Android's NanoKeys.sharedBack is.
     void armGoHome(int64_t now, bool sharedBack);
     // Any key held on any pad, other than code on controller (a key pressed during the function
     // button's hold cancels it).

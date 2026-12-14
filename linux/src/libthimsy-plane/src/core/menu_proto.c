@@ -312,6 +312,7 @@ uint32_t tp_sample_read(const void* map, size_t size, uint8_t* out, size_t cap, 
     const sample_header* h = (const sample_header*)map;
     uint32_t seq, again, hn;
     size_t one;
+    int tries;
     if (n) *n = 0;
     if (map == NULL || size < TP_SAMPLE_HEADER || h->magic != TP_SAMPLE_MAGIC) return 0;
     hn = h->n;
@@ -319,12 +320,18 @@ uint32_t tp_sample_read(const void* map, size_t size, uint8_t* out, size_t cap, 
     if (n) *n = (int)hn;
     one = (size_t)hn * hn * 4u;
     if (out == NULL || cap < one) return 0;
-    seq = __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE);
-    if (seq == 0) return 0;
-    memcpy(out, slot_of((void*)(uintptr_t)map, hn, seq), one);
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    again = __atomic_load_n(&h->seq, __ATOMIC_RELAXED);
-    return again - seq <= 1u ? seq : 0;
+    /* Whole only when seq is the same after the copy: the writer was then at most on the other slot.
+     * Once it has stored seq + 1 it may already be filling this slot again with seq + 2, so "one
+     * higher" proves nothing. An overtaken copy is made again from the newer sample. */
+    for (tries = 0; tries < TP_SAMPLE_READ_TRIES; tries++) {
+        seq = __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE);
+        if (seq == 0) return 0;
+        memcpy(out, slot_of((void*)(uintptr_t)map, hn, seq), one);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        again = __atomic_load_n(&h->seq, __ATOMIC_RELAXED);
+        if (again == seq) return seq;
+    }
+    return 0;
 }
 
 void tp_proto_verb(const char* line, char* out, size_t cap) {

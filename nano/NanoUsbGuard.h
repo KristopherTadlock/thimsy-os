@@ -269,6 +269,18 @@ inline bool mtpInUse(bool active, bool stallWatching) {
     return active || stallWatching;
 }
 
+// A read of a thread's counts (/proc/<pid>/task/<tid>/io) that failed with this errno was refused,
+// not a thread that ended meanwhile (ENOENT, ESRCH): the kernel gives the counts only to a reader
+// that may trace the process (the same user and a dumpable process, or CAP_SYS_PTRACE).
+bool countsRefused(int err);
+
+// The platform's responder (mtpResponderLook) in use. Counts the kernel refuses say nothing: not
+// that files move and not that none do, and "idle" would let the idle sleep cut a copy off. So a
+// connected responder whose counts are refused is taken as in use, until the computer is gone.
+inline bool responderInUse(bool up, bool refused, bool active) {
+    return active || (up && refused);
+}
+
 constexpr int64_t kLinkGraceMs = 10000;   // MTP's threads are still read this long after the link went
 
 // Whether mtpActivityTick reads the MTP host's threads (/proc/<pid>/task/*) this look: while File

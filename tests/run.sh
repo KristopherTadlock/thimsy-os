@@ -11,14 +11,22 @@
 #           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
-#           thimsy-btagent, thimsy-pdf-render, thimsy-charge, thimsy-sharefs. The stubs, headless and
+#           thimsy-btagent (and its program, where pkg-config finds dbus-1; skipped and said so
+#           elsewhere), thimsy-pdf-render, thimsy-charge, thimsy-sharefs, thimsy-stage,
+#           libthimsy-shade (check: the grid, the core and the crop; not check-gl), libthimsy-plane
+#           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
+#           Makefile skips where pkg-config finds none of their headers). The stubs, headless and
 #           shaderc suites run under check-unit-0's guard class, the platform one under
-#           check-compat's, thimsy-btagent's, thimsy-pdf-render's and thimsy-charge's under
-#           thimsy-padd's, thimsy-update and thimsy-sharefs under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
+#           check-compat's, thimsy-btagent's, thimsy-pdf-render's, thimsy-charge's, libthimsy-shade's
+#           and libthimsy-plane's under thimsy-padd's, thimsy-update, thimsy-sharefs and
+#           thimsy-stage under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
 #           ~/.cache/thimsy/cxx-<key> (<key>: cksum of the checkout's path).
-#           A suite the guard refuses is reported as refused, and the mode fails.
+#           A suite the guard refuses is reported as refused, and the mode fails. check-unit held
+#           back is the one exception (CU-W40-A3-3): check-unit-0 runs in its place and the last
+#           line says that the reduced unit set ran; under GitHub Actions (GITHUB_ACTIONS=true),
+#           where no Android build shares the machine, that too is a refusal and fails the mode.
 #
 # Usage: tests/run.sh [quick|slow|all|nano|linux|cxx] [unittest options, such as -v or -k NAME]
 #
@@ -75,7 +83,10 @@ case "$mode" in
         copy="$HOME/.cache/thimsy/cxx-src-$key"
         echo "=== copying the sources to $copy"
         rm -rf "$copy" && mkdir -p "$copy"
-        tar -C "$ROOT" -cf - nano libthimsy linux | tar -C "$copy" -xf -
+        # libthimsy-shade's check also reads Android's files out of the patch and the GoogleTest
+        # stand-in under tests/fixtures.
+        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy/0001-thimsy.patch tests/fixtures/nano_gtest |
+          tar -C "$copy" -xf -
         cd "$copy"
         ROOT="$copy" ;;
     esac
@@ -101,11 +112,16 @@ case "$mode" in
     suite nano-stubs check-unit-0 -C nano/test/host check-stubs "$host"
     # The whole unit set (check-unit: the programs that need curl, EGL, FFmpeg, libarchive and the
     # image libraries too, each skipped where its headers are missing) when the guard allows the
-    # heavy target; check-unit-0 while it doesn't, as while an Android build runs (CU-W40-A3-3).
-    if sh "$guard" --light --target check-unit >/dev/null 2>&1; then
+    # heavy target; check-unit-0 while it doesn't, as while an Android build runs (CU-W40-A3-3),
+    # and the last line then says that the reduced set ran. A CI runner shares its kernel with no
+    # Android build and its job is there for the whole set, so there the suite asks for check-unit
+    # whatever the guard says, and a refusal is reported and fails the mode like any other suite's.
+    reduced=""
+    if [ "${GITHUB_ACTIONS:-}" = true ] || sh "$guard" --light --target check-unit >/dev/null 2>&1; then
       suite nano-unit check-unit -C nano/test/host check-unit "$host" ${nano_data:+NANO_DATA="$nano_data"}
     else
       echo "=== nano-unit: the guard holds check-unit back now; running check-unit-0"
+      reduced=1
       suite nano-unit-0 check-unit-0 -C nano/test/host check-unit-0 "$host" ${nano_data:+NANO_DATA="$nano_data"}
     fi
     suite nano-headless-0 check-unit-0 -C nano/test/host check-headless-0 "$host"
@@ -119,6 +135,13 @@ case "$mode" in
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     suite thimsy-btagent thimsy-padd -C linux/src/thimsy-btagent check O="$out/thimsy-btagent"
+    # Its check builds the cores' tests only, which need no libdbus. The program itself, with
+    # io/DbusBus.cpp, builds where pkg-config finds libdbus-1's development files (as on CI).
+    if pkg-config --exists dbus-1 2>/dev/null; then
+      suite thimsy-btagent-program thimsy-padd -C linux/src/thimsy-btagent all O="$out/thimsy-btagent"
+    else
+      echo "=== thimsy-btagent-program: skipped: no libdbus-1 development files (pkg-config dbus-1)"
+    fi
     # thimsy-pdf-render (CU-PDF): render_test only where poppler-cpp's development files are.
     suite thimsy-pdf-render thimsy-padd -C linux/src/thimsy-pdf-render check O="$out/thimsy-pdf-render"
     # thimsy-charge (CU-CHARGE-SCREEN): the charge screen's core, about thimsy-btagent's size.
@@ -128,11 +151,23 @@ case "$mode" in
     # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and the program where libcurl's and
     # libfuse3's headers are installed.
     suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
+    # thimsy-stage: thimsy-session's pattern and size (its unit tests and the Python E2E).
+    suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"
+    # libthimsy-shade and libthimsy-plane are C, about thimsy-padd's size. check-gl (llvmpipe) is
+    # not run here. The plane's check-shell builds the hook against the fakes of tests/fake and
+    # needs the libdrm, GBM, EGL and GLES headers; without them the Makefile says so and skips it.
+    suite libthimsy-shade thimsy-padd -C linux/src/libthimsy-shade check O="$out/libthimsy-shade"
+    suite libthimsy-plane thimsy-padd -C linux/src/libthimsy-plane check O="$out/libthimsy-plane"
+    suite libthimsy-plane-shell thimsy-padd -C linux/src/libthimsy-plane check-shell O="$out/libthimsy-plane"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1
     fi
-    echo "tests/run.sh cxx: every suite passed"
+    if [ -n "$reduced" ]; then
+      echo "tests/run.sh cxx: every suite passed, with the reduced unit set: the guard held check-unit back, so check-unit-0 ran in its place"
+    else
+      echo "tests/run.sh cxx: every suite passed"
+    fi
     exit 0 ;;
 esac
 # The scripts under test leave files to the garbage collector when they exit early.

@@ -109,6 +109,11 @@ class Kms {
     virtual void rememberInstallMatrix() = 0;    // drmRememberInstallMatrix
     virtual void stop() = 0;                     // drmStop
     virtual bool takeBack(int timeoutMs) = 0;    // drmReacquireForHome(the current EGL display, ...)
+    // The connector the menu is on when two or more panels are lit and no output, else ""
+    // (panelMainConnector). LinuxDisplay publishes it for the session after each earlySplash and each
+    // takeBack: both light the displays anew, so a dock or an undock during a game changes it. A Kms
+    // that lights no panels answers "".
+    virtual std::string panelMain() const { return std::string(); }
     // The output for the next earlySplash and every takeBack after it: a connector name
     // ("HDMI-A-1"), or "" for the panels (sDrmPlatformOutput, sDrmOutputConnector; DISP-OUT).
     virtual void useOutput(const std::string& connector) = 0;
@@ -202,6 +207,12 @@ std::string readPanelOrientation(int drmFd, uint32_t connectorId, IoctlFn ioctlF
 // The keys (linux/docs/session.md, "Docked output").
 constexpr const char kOutputKey[] = "sys.thimsy.display.output";             // the session: what to show on
 constexpr const char kDockedKey[] = "sys.thimsy.display.docked";             // the session: "1" while docked
+// The session's DualScreen module (nano-144's key): the main screen while the screens are arranged as
+// Dual Screen, kMainMonitor or kMainPanel; "" otherwise. Never docked then: with the monitor as the
+// main screen kOutputKey names its connector while kDockedKey stays "0" (session core/DisplayRoute.h).
+constexpr const char kMainNowKey[] = "sys.gammaos.display.main_now";
+constexpr const char kMainMonitor[] = "monitor";
+constexpr const char kMainPanel[] = "panel";
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // Nano: what it shows on
 // Nano: the turn in degrees its picture takes on what it shows on, the panel's rotation (0 on an
 // output). The overlay process draws the Quick Menu turned by it into the hook's buffers, which are

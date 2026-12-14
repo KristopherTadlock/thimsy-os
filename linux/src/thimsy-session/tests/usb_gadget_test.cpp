@@ -25,9 +25,10 @@ json::Value parsed(const std::string& text) {
 }
 
 std::string volume(const std::string& id, const std::string& kind, bool boot, const std::string& state = "mounted",
-                   bool ro = false) {
+                   bool ro = false, const std::string& ownership = "") {
     return "{\"id\":\"" + id + "\",\"state\":\"" + state + "\",\"path\":\"/storage/" + id + "\",\"kind\":\"" + kind +
-           "\",\"boot_disk\":" + (boot ? "true" : "false") + ",\"read_only\":" + (ro ? "true" : "false") + "}";
+           "\",\"boot_disk\":" + (boot ? "true" : "false") + ",\"read_only\":" + (ro ? "true" : "false") +
+           (ownership.empty() ? "" : ",\"ownership\":\"" + ownership + "\"") + "}";
 }
 
 std::vector<Drive> drives(const std::vector<std::string>& vols) {
@@ -186,6 +187,35 @@ TEST(UsbSlots, ARemountedDriveIsANewFilling) {
     EXPECT_TRUE(t.at(5).readOnly);
 }
 
+// OA-29: an ext4 drive the session mounted read-only for nano (no decision yet, declined, or a
+// filesystem that went read-only) has "read_only" false in volumes.json, since the device is
+// writable. Its slot was writable all the same: the bind's remount set no read-only flag.
+TEST(UsbSlots, ADriveReadOnlyForNanoIsReadOnlyForTheComputer) {
+    const std::vector<Drive> d =
+        drives({volume("A", "usb", false, "mounted", false, "needs_decision"), volume("B", "usb", false, "mounted", false, "declined"),
+                volume("C", "usb", false, "mounted", false, "fs_error"), volume("D", "usb", false, "mounted", false, "nano"),
+                volume("E", "usb", false, "mounted", false, "idmapped"), volume("F", "usb", false),
+                volume("G", "usb", false, "mounted", true)});
+    ASSERT_EQ(d.size(), 7u);
+    EXPECT_TRUE(d[0].readOnly);
+    EXPECT_TRUE(d[1].readOnly);
+    EXPECT_TRUE(d[2].readOnly);
+    EXPECT_FALSE(d[3].readOnly);
+    EXPECT_FALSE(d[4].readOnly);
+    EXPECT_FALSE(d[5].readOnly);
+    EXPECT_TRUE(d[6].readOnly);
+
+    // take-ownership makes it writable for Nano: a new filling, so the slot is bound again writable.
+    SlotTable t;
+    t.update(drives({volume("A", "usb", false, "mounted", false, "needs_decision")}));
+    EXPECT_TRUE(t.at(5).readOnly);
+    const uint64_t first = t.at(5).gen;
+    auto ch = t.update(drives({volume("A", "usb", false, "mounted", false, "nano")}));
+    ASSERT_EQ(ch.size(), 1u);
+    EXPECT_NE(ch[0].after.gen, first);
+    EXPECT_FALSE(t.at(5).readOnly);
+}
+
 TEST(UsbSlots, TheMessagesASlotChangeNeeds) {
     SlotTable t;
     t.update(drives({volume("G", "sd", true)}));
@@ -251,9 +281,28 @@ TEST(UsbConf, TheResponderConfig) {
     // nano-144 mtpjam-4: no fsync per file.
     EXPECT_EQ(c.find("sync_when_close"), std::string::npos);
 
+    // A filled slot whose drive is read-only is offered read-only; the flag of an empty slot is not
+    // used (its line stays as it was: the drive that fills it later is not known yet).
+    std::array<bool, kSlotCount> readOnly{};
+    readOnly[5] = true;
+    readOnly[6] = true;
+    const std::string r = renderConf(info, filled, readOnly);
+    EXPECT_NE(r.find("storage \"/run/thimsy/mtp/game\" \"Game card\" \"rw,removable\"\n"), std::string::npos);
+    EXPECT_NE(r.find("storage \"/run/thimsy/mtp/usb1\" \"USB drive 1\" \"ro,removable\"\n"), std::string::npos);
+    EXPECT_NE(r.find("storage \"/run/thimsy/mtp/usb2\" \"USB drive 2\" \"rw,removable,notmounted\"\n"), std::string::npos);
+
     const std::string bare = renderConf(ConfInfo(), {});
     EXPECT_NE(bare.find("product \"Thimsy\"\n"), std::string::npos);
     EXPECT_EQ(bare.find("serial \""), std::string::npos);
+}
+
+// The responder runs as Nano's user, so Nano's transfer watch can read its threads' io counts
+// (/proc shows them to the same user only) and FunctionFS's files must be that user's.
+TEST(UsbDevice, FunctionFsIsMountedForTheRespondersUser) {
+    EXPECT_TRUE(kRunAsNano);
+    EXPECT_EQ(ffsMountData(true, 1000, 1000), "uid=1000,gid=1000");
+    EXPECT_EQ(ffsMountData(kRunAsNano, kNanoUid, kNanoGid), "uid=1000,gid=1000");
+    EXPECT_EQ(ffsMountData(false, 1000, 1000), "");   // root's: the kernel's defaults
 }
 
 TEST(UsbConf, StringsFitUmtpsParser) {
@@ -532,4 +581,103 @@ TEST(UsbConnection, AnAdoptedConnectionIsUp) {
     Connection unsupported(false);
     unsupported.adopt(4242, 1000);
     EXPECT_EQ(unsupported.responder(), 0);
+}
+
+TEST(UsbCable, TheExtconThatShowsACableIsTheOneRead) {
+    const std::string hostPort = "USB=0\nUSB-HOST=1\n";
+    const std::string devicePort = "USB=1\nUSB-HOST=0\nSDP=1\n";
+    // The host port's is listed first and has a USB line: the first one alone would hide the cable.
+    EXPECT_EQ(pickExtcon({"HEADPHONE=1\n", hostPort, devicePort}), devicePort);
+    EXPECT_EQ(pickExtcon({devicePort, hostPort}), devicePort);
+    // No cable anywhere: the first with a USB device-side line.
+    EXPECT_EQ(pickExtcon({"HEADPHONE=1\n", hostPort, "USB=0\nSDP=0\n"}), hostPort);
+    EXPECT_EQ(pickExtcon({"HEADPHONE=1\n", "USB-HOST=1\n"}), "");
+    EXPECT_EQ(pickExtcon({}), "");
+}
+
+// usb.gadget.cable "udc": the UDC reads "not attached" until a gadget is bound, so the gadget is
+// bound first and the cable is read after.
+TEST(UsbConnection, AUdcCableSourceBindsBeforeAnyCable) {
+    Connection c(true, true);
+    c.setCable(udcCable("not attached"), 0);
+    EXPECT_TRUE(c.take().empty());   // not before Nano's first frame
+    EXPECT_EQ(c.state(), "unplugged");
+    c.setReady(10);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    EXPECT_EQ(c.state(), "unplugged");
+    c.started(500, 10);
+    c.setCable(udcCable("not attached"), 50);   // the poll, still nothing bound
+    EXPECT_TRUE(c.take().empty());
+    c.tick(10 + kBindFirstMs);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Bind}));
+    c.bindDone(BindResult::Ok, 110);
+    // Bound and waiting: nothing ends it, however long.
+    c.setCable(udcCable("not attached"), 5000);
+    c.setUdcState("not attached", 5000);
+    c.tick(5000);
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.state(), "unplugged");
+    EXPECT_EQ(c.responder(), 500);
+    // A computer.
+    c.setCable(udcCable("powered"), 6000);
+    c.setUdcState("powered", 6000);
+    EXPECT_EQ(c.state(), "connecting");
+    c.setCable(udcCable("configured"), 7000);
+    c.setUdcState("configured", 7000);
+    EXPECT_EQ(c.state(), "connected");
+    EXPECT_TRUE(c.take().empty());
+}
+
+TEST(UsbConnection, AUdcCableSourceStartsAFreshConnectionAfterAHostLeft) {
+    Connection c(true, true);
+    c.setReady(0);
+    c.take();
+    c.started(500, 0);
+    c.tick(kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, kBindFirstMs);
+    c.setCable(Cable::Sdp, 1000);
+    c.setUdcState("configured", 1000);
+    ASSERT_EQ(c.state(), "connected");
+    // The host goes: the connection ends as at any unplug, and the next responder waits until
+    // the old one has had its second to close ep0.
+    c.setCable(udcCable("not attached"), 2000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder, Act::BumpSerial}));
+    EXPECT_EQ(c.state(), "unplugged");
+    EXPECT_EQ(c.nextDeadline(), 2000 + kUdcRestartMs);
+    c.setCable(udcCable("not attached"), 2500);
+    EXPECT_TRUE(c.take().empty());
+    c.setCable(udcCable("not attached"), 2000 + kUdcRestartMs);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    // That one, never seen by a host, ends at sleep with no news for Nano's serial.
+    c.started(501, 3000);
+    c.tick(3000 + kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, 3100);
+    c.sleep(4000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder}));
+    c.setCable(udcCable("not attached"), 5000);
+    EXPECT_TRUE(c.take().empty());   // asleep
+    c.wake(5000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+}
+
+TEST(UsbConnection, AUdcCableSourcesResponderThatEndsIsStartedAgainAfterTheBackOff) {
+    Connection c(true, true);
+    c.setReady(0);
+    c.take();
+    c.started(500, 0);
+    c.tick(kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, kBindFirstMs);
+    c.exited(500, 200);   // no cable, and it must still come back: nothing else would ever bind
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Unbind}));
+    EXPECT_EQ(c.state(), "failed:responder");
+    c.setCable(udcCable("not attached"), 300);   // the poll does not cut the back-off short
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.nextDeadline(), 200 + retryDelay(1));
+    c.tick(200 + retryDelay(1));
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    c.started(0, 1300);
+    EXPECT_EQ(c.nextDeadline(), 1300 + retryDelay(2));
 }

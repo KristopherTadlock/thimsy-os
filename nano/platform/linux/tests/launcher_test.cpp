@@ -95,7 +95,7 @@ std::string retroarchDef(const std::string& dir) {
   "launch": {"linux": [{"id": "retroarch",
     "argv": [")" + bin + R"(", "-L", "{core.path}", "--config", "{config}", "--appendconfig", "{append}", "{file.path}"],
     "core_file": "{core}_libretro.so", "frontend": "libretro", "hook": "linked", "display": "kms", "sdl": false,
-    "rotation": {"mode": "hook"}, "first_frame_timeout_s": 20,
+    "rotation": {"mode": "none"}, "first_frame_timeout_s": 20,
     "close": {"step": "retroarch_quit", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
 }
 
@@ -989,7 +989,7 @@ TEST(LauncherPlan, RetroArchFromItsDefinition) {
     EXPECT_EQ(plan.close, "retroarch");
     EXPECT_EQ(plan.closeGraceMs, 5000);
     EXPECT_EQ(plan.exitKey, "hotkey+start");
-    EXPECT_EQ(plan.rotationMode, "hook");
+    EXPECT_EQ(plan.rotationMode, "none");   // RetroArch turns itself (video_rotation, CU-W40-D2-4)
     EXPECT_TRUE(plan.retroarch);
     EXPECT_EQ(plan.core, "snes9x");
     EXPECT_EQ(plan.corePath, "/usr/lib/libretro/snes9x_libretro.so");
@@ -1069,6 +1069,36 @@ TEST(LauncherPlan, ScummvmTakesTheGamesId) {
     EXPECT_NE(err.find("no game ID"), std::string::npos) << err;
 }
 
+// Review fix for #17 and #28: RetroArch is turned once. The launcher writes its video_rotation at every
+// launch (CU-W40-D2-4), so a retroarch-kind definition that asks for another turn (the shipped ones said
+// "hook" until this fix, and thimsy-session then set THIMSY_TURN_COPY=1 as well) is planned as "none":
+// launch.json carries no rotation_mode the session would turn by, and nothing is told to Thimsy's SDL.
+TEST(LauncherPlan, ARetroArchLaunchIsNeverTurnedByAnythingElse) {
+    for (const char* mode : {"hook", "sdl", "none"}) {
+        std::string def = retroarchDef("");
+        const std::string was = "\"rotation\": {\"mode\": \"none\"}";
+        ASSERT_NE(def.find(was), std::string::npos);
+        def.replace(def.find(was), was.size(), std::string("\"rotation\": {\"mode\": \"") + mode + "\"}");
+        LaunchPlan plan;
+        std::string err;
+        ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("snes9x", "/storage/9602-C755/snes/a.sfc"),
+                                                 {parseDef(def)}, context(), &plan, &err))
+                << mode << ": " << err;
+        EXPECT_TRUE(plan.retroarch);
+        EXPECT_EQ(plan.rotationMode, "none") << mode;
+        EXPECT_TRUE(plan.env.empty()) << mode;
+        GameFacts facts;
+        facts.panelRotation = 90;
+        const std::string json = nanolinux::launcher::launchJson(plan, facts, {});
+        EXPECT_NE(json.find("\"rotation_mode\": \"none\""), std::string::npos) << json;
+        EXPECT_EQ(json.find("\"rotation_mode\": \"hook\""), std::string::npos) << json;
+        // The one turn: RetroArch's own.
+        EXPECT_NE(nanolinux::launcher::retroarchAppend(plan, facts, "/run/thimsy/autoconfig")
+                          .find("video_rotation = \"1\""),
+                  std::string::npos);
+    }
+}
+
 // ORIENT D4d (CU-W40-D4-4): a hook rotation. The plane hook turns the game's frames (the session sets
 // THIMSY_TURN_COPY from launch.json's rotation_mode), so an SDL program is told not to turn them too.
 TEST(LauncherPlan, AHookRotationTellsThimsysSdlNotToTurn) {
@@ -1144,6 +1174,21 @@ TEST(LauncherPlan, AConfigRotationWritesTheEmulatorsOwnSetting) {
     ASSERT_TRUE(nanolinux::launcher::applyRotationSettings(plan, 0, lock, &err)) << err;
     EXPECT_EQ(compat_test::readFile(home + "/scummvm.ini"),
               "[scummvm]\ngfx_mode=opengl\nrotation_mode = 0\n\n[sky]\nrotation_mode=180\n");
+    // Review fix for #20: a settings file that could not be written is a failure, not "written".
+    // Here the file is a link (never followed: the emulator's folder is the emulator's), so it keeps
+    // the old turn and the launcher says so.
+    ASSERT_EQ(0, rename((home + "/scummvm.ini").c_str(), (home + "/real.ini").c_str()));
+    ASSERT_EQ(0, symlink((home + "/real.ini").c_str(), (home + "/scummvm.ini").c_str()));
+    err.clear();
+    EXPECT_FALSE(nanolinux::launcher::applyRotationSettings(plan, 270, lock, &err));
+    EXPECT_NE(err.find("scummvm.ini could not be written"), std::string::npos) << err;
+    EXPECT_EQ(compat_test::readFile(home + "/real.ini"),
+              "[scummvm]\ngfx_mode=opengl\nrotation_mode = 0\n\n[sky]\nrotation_mode=180\n");
+    ASSERT_EQ(0, unlink((home + "/scummvm.ini").c_str()));
+    // And the lock that cannot be taken keeps its own message.
+    err.clear();
+    EXPECT_FALSE(nanolinux::launcher::applyRotationSettings(plan, 270, d / "none/provision.lock", &err));
+    EXPECT_NE(err.find("lock"), std::string::npos) << err;
     // Any other mode writes nothing and keeps the SDL contract.
     LaunchPlan sdl;
     const std::vector<emudefs::Definition> ppsspp = {parseDef(ppssppDef())};
@@ -1353,6 +1398,45 @@ TEST_F(LauncherTest, TheFactsFromTheStore) {
     EXPECT_FALSE(nanolinux::launcher::gameFactsNow().docked);
 }
 
+// Dual Screen (review round 2, M5 and M6): the session never calls it docked, but with the monitor as
+// the main screen it leases the game that monitor, so the launch is the monitor's: its connector, no
+// turn. With the built-in screen as the main one the launch is the panel's, as on one screen.
+TEST_F(LauncherTest, DualScreenFactsFollowTheMainScreen) {
+    property_set("ro.thimsy.device.panel.rotation", "90");
+    property_set("sys.thimsy.display.docked", "0");
+    // The monitor is the main screen (session core/DisplayRoute.h: the output is its connector).
+    property_set("sys.gammaos.display.main_now", "monitor");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    GameFacts f = nanolinux::launcher::gameFactsNow();
+    EXPECT_FALSE(f.docked);
+    EXPECT_TRUE(f.dualMonitor);
+    EXPECT_EQ(f.output, "HDMI-A-1");
+    EXPECT_TRUE(nanolinux::launcher::onMonitor(f));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
+    // The built-in screen is the main one: the output is the panel, and so is the launch.
+    property_set("sys.gammaos.display.main_now", "panel");
+    property_set("sys.thimsy.display.output", "panel");
+    f = nanolinux::launcher::gameFactsNow();
+    EXPECT_FALSE(f.docked);
+    EXPECT_FALSE(f.dualMonitor);
+    EXPECT_EQ(f.output, "");
+    EXPECT_FALSE(nanolinux::launcher::onMonitor(f));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    // The two keys are two modules' and can disagree for a moment: a connector with no Dual Screen
+    // arranged, or with the panel as the main screen, is not the game's monitor.
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_FALSE(nanolinux::launcher::onMonitor(nanolinux::launcher::gameFactsNow()));
+    property_set("sys.gammaos.display.main_now", "");
+    EXPECT_FALSE(nanolinux::launcher::onMonitor(nanolinux::launcher::gameFactsNow()));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(nanolinux::launcher::gameFactsNow()), 90);
+    // Docked stays docked, whatever the Dual Screen key holds.
+    property_set("sys.thimsy.display.docked", "1");
+    f = nanolinux::launcher::gameFactsNow();
+    EXPECT_TRUE(f.docked);
+    EXPECT_FALSE(f.dualMonitor);
+    EXPECT_EQ(f.output, "HDMI-A-1");
+}
+
 // RA-PADS: RetroArch's ports from padd's players, by their event nodes' order (check C-7), and
 // each player's device reserved as preferred.
 TEST(LauncherPads, PortsFromPaddsPlayers) {
@@ -1429,6 +1513,18 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.output.clear();   // docked with no connector named: the panel
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 90);
+    // Dual Screen with the monitor as the main screen (review round 2, M5): the monitor's, not the
+    // panel's 90 degrees. With the built-in screen as the main one (no fact set): the panel's.
+    facts.docked = false;
+    facts.dualMonitor = true;
+    facts.output = "HDMI-A-1";
+    EXPECT_TRUE(has("video_rotation = \"0\""));
+    EXPECT_FALSE(has("video_font_enable = \"false\""));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
+    facts.dualMonitor = false;
+    facts.output.clear();
+    EXPECT_TRUE(has("video_rotation = \"1\""));
+    EXPECT_TRUE(has("video_font_enable = \"false\""));
 }
 
 // P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.
@@ -1519,6 +1615,26 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(v.getInt("rotation", -1), 0);
     EXPECT_EQ(v.find("env")->getString("THIMSY_OUTPUT"), "HDMI-A-1");
     EXPECT_EQ(v.find("dual_stack"), nullptr);   // docked: the TV, not the two panels
+    // Dual Screen with the monitor as the main screen (review round 2, M5 and M6): as docked, the
+    // connector (thimsy-stage watches it for an unplug), rotation 0 and THIMSY_OUTPUT.
+    facts.docked = false;
+    facts.dualStack.clear();
+    facts.dualMonitor = true;
+    ASSERT_TRUE(android::njson::parse(
+            nanolinux::launcher::launchJson(plan, facts, nanolinux::launcher::gameVariables(facts)), &v));
+    EXPECT_EQ(v.getString("output"), "HDMI-A-1");
+    EXPECT_EQ(v.getInt("rotation", -1), 0);
+    EXPECT_EQ(v.find("env")->getString("THIMSY_OUTPUT"), "HDMI-A-1");
+    // Dual Screen with the built-in screen as the main one: the panel's launch, no output named.
+    facts.dualMonitor = false;
+    facts.output.clear();
+    ASSERT_TRUE(android::njson::parse(
+            nanolinux::launcher::launchJson(plan, facts, nanolinux::launcher::gameVariables(facts)), &v));
+    EXPECT_EQ(v.find("output"), nullptr);
+    EXPECT_EQ(v.getInt("rotation", -1), 270);
+    EXPECT_EQ(v.find("env")->find("THIMSY_OUTPUT"), nullptr);
+    facts.docked = true;   // the RetroArch launch below is the docked one, as before
+    facts.output = "HDMI-A-1";
     // RetroArch's: linked, closed by its QUIT command.
     ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("snes9x", "/r/a.sfc"), defs, context(), &plan, &err));
     ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, {}), &v));

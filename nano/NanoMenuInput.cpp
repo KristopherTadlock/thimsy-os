@@ -1637,10 +1637,18 @@ bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     return true;
 }
 
-void NanoMenu::menuFeedPoll() {
+void NanoMenu::menuFeedPoll(bool parked) {
+    // No feed on this platform (the firmware: its overlay reads the device nodes, and its
+    // silenceGamePad does nothing): there is no silence to keep in step and nothing to read, so
+    // every input poll is spared the drop_input read and the feed's calls. mMenuFeedFd stays -1.
+    if (!nanoseam::menuFeedPresent()) return;
     // Silenced exactly while Nano holds the app's input (drop_input), whichever site set it: the
     // overlay's show and hide, a pop-up's raise, the Control Center, a launch's commit.
-    const bool drop = android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false);
+    // Parked, the overlay reads no pad (the main loop never reaches pollInput), so it holds none:
+    // the silence a hide left is ended here, and the feed's read below, as for any read while not
+    // silenced, drops what waits and gives back a summon's lease the menu did not take (a raise
+    // left to the CPU Quick Menu, one the relaunch guard held back).
+    const bool drop = !parked && android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false);
     if (drop != mGamePadSilenced) {
         nanoplat::get().input->silenceGamePad(drop);
         mGamePadSilenced = drop;
@@ -3205,8 +3213,14 @@ void NanoMenu::pollInput() {
     }
 
     struct input_event ev;
-    std::vector<int> inputFds = mInputFds;
-    if (mMenuFeedFd >= 0) inputFds.push_back(mMenuFeedFd);   // the menu feed: one more device, read last
+    // The menu feed is one more device, read last. Only while it is open is the list copied to add
+    // it; otherwise (always on the firmware) the devices are walked in place, as before the feed.
+    std::vector<int> fdsWithFeed;
+    if (mMenuFeedFd >= 0) {
+        fdsWithFeed = mInputFds;
+        fdsWithFeed.push_back(mMenuFeedFd);
+    }
+    const std::vector<int>& inputFds = mMenuFeedFd >= 0 ? fdsWithFeed : mInputFds;
     for (int fd : inputFds) {
         while (nextInputEvent(fd, ev)) {
             launchStartNote();   // before this event can change mLastInputTouch
@@ -3373,7 +3387,12 @@ void NanoMenu::pollInput() {
                 (ev.type == EV_KEY || ev.type == EV_ABS)) {
                 ssReleaseTaken(ev);
                 gpCaptureEvent(fd, ev.type, ev.code, ev.value);
-                if (ev.type == EV_KEY) gpCaptureHandleKey(ev.code, ev.value);
+                // Stored in gammapad's code space (nanoabxy::ruleCode: the virtual pad's own code on
+                // Android, unchanged; a thimsy-padd device's turned into it). The menu feed's keys are
+                // gamepad.rst codes already (readTap).
+                if (ev.type == EV_KEY)
+                    gpCaptureHandleKey(fd == mMenuFeedFd ? nanoabxy::ruleFromStandard(ev.code)
+                                                         : nanoabxy::ruleCode(fd, ev.code), ev.value);
                 continue;
             }
             // The feed's buttons were read by each pad's print already (LinuxInputPolicy::readTap).

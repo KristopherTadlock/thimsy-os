@@ -1,33 +1,48 @@
 # SPDX-License-Identifier: MIT
 """USB file transfer (MTP), stages M1 and M2 of mtp_plan.md (DECISIONS.md CU-W40-D8-1): the
 kernel options the gadget and uMTP-Responder need, pinned for RK3566 and stated by its linux.d;
-Buildroot's umtprd in the RK3566 hardware pack; device.json's usb block and the ARCs' entries.
+Buildroot's umtprd in every tier's root (features/mtp.fragment), never in a hardware pack, which
+gives a card only modules and firmware; device.json's usb block and the ARCs' entries.
 
 Standard library only; nothing is built."""
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
 
 LINUX = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
+sys.path.insert(0, str(LINUX / "tools"))
 
+import defconfig  # noqa: E402
 from thimsy_import import devicejson, kconfig  # noqa: E402
 
 CRITICAL = LINUX / "tools" / "thimsy-import" / "kernel-critical.conf"
 MTP_CONF = LINUX / "tools" / "thimsy-import" / "kernel-critical.d" / "mtp.conf"
 RK3566_D = LINUX / "board" / "rk3566" / "linux.d"
-HW_RK3566 = LINUX / "configs" / "fragments" / "hw-rk3566.fragment"
+MTP_FEATURE = "configs/fragments/features/mtp.fragment"
+EROFS_PART = LINUX / "board" / "common" / "post-image.d" / "10-erofs.sh"
+# What a fragment only hardware packs take may select besides the kernel and U-Boot (BR2_LINUX_*,
+# BR2_TARGET_*): tools of the build machine, boot firmware U-Boot's build takes, and firmware
+# files, which land in usr/lib/firmware. A package of kernel modules or firmware files joins this
+# list; a program does not (it belongs in a features fragment, in the tier's root).
+HW_PACKAGES = ("BR2_PACKAGE_HOST_", "BR2_PACKAGE_ROCKCHIP_RKBIN", "BR2_PACKAGE_LINUX_FIRMWARE")
 
 # mtp_plan.md section 3.2's ten options, all built in.
-OPTIONS = ("CONFIG_POSIX_MQUEUE", "CONFIG_USB_GADGET", "CONFIG_USB_DWC3", "CONFIG_USB_DWC3_DUAL_ROLE",
-           "CONFIG_PHY_ROCKCHIP_INNO_USB2", "CONFIG_EXTCON", "CONFIG_CONFIGFS_FS", "CONFIG_USB_CONFIGFS",
-           "CONFIG_USB_CONFIGFS_F_FS", "CONFIG_USB_F_FS")
+GADGET = ("CONFIG_POSIX_MQUEUE", "CONFIG_USB_GADGET", "CONFIG_USB_DWC3", "CONFIG_USB_DWC3_DUAL_ROLE",
+          "CONFIG_PHY_ROCKCHIP_INNO_USB2", "CONFIG_EXTCON", "CONFIG_CONFIGFS_FS", "CONFIG_USB_CONFIGFS",
+          "CONFIG_USB_CONFIGFS_F_FS", "CONFIG_USB_F_FS")
+# Nano's transfer watch (W40-D8e, CU-W40-D8-5; review fix for #50): /proc/<pid>/task/<tid>/io is
+# there only with TASK_IO_ACCOUNTING, which depends on TASK_XACCT (it counts rchar and wchar),
+# which depends on TASKSTATS (the kernel's init/Kconfig).
+IO_COUNTS = ("CONFIG_TASKSTATS", "CONFIG_TASK_XACCT", "CONFIG_TASK_IO_ACCOUNTING")
+OPTIONS = GADGET + IO_COUNTS
 
 
 class TestKernel(unittest.TestCase):
-    def test_the_ten_options_are_pinned_for_rk3566(self) -> None:
+    def test_the_options_are_pinned_for_rk3566(self) -> None:
         pinned = kconfig.read_critical(MTP_CONF, "RK3566")
         self.assertEqual(sorted(pinned), sorted(OPTIONS))
         for opt, (want, reason) in pinned.items():
@@ -54,17 +69,78 @@ class TestKernel(unittest.TestCase):
             with self.subTest(opt=opt):
                 self.assertEqual(merged.get(opt), "y")
 
+    def test_the_transfer_watch_reads_the_io_file_the_options_give(self) -> None:
+        # The reader the three options are for: Nano's mtpThreads, on the session's umtprd.
+        src = (LINUX.parent / "nano" / "NanoMenuMtp.cpp").read_text(encoding="utf-8")
+        self.assertIn('"/proc/%d/task/%s/io"', src)
+        for field in ('"rchar: "', '"wchar: "'):
+            self.assertIn(field, src)
+        pinned = kconfig.read_critical(MTP_CONF, "RK3566")
+        for opt in IO_COUNTS:
+            self.assertEqual(pinned[opt][0], "y", opt)
+
 
 class TestPackage(unittest.TestCase):
-    def test_umtprd_in_the_rk3566_pack(self) -> None:
-        lines = HW_RK3566.read_text(encoding="utf-8").splitlines()
-        self.assertIn("BR2_PACKAGE_UMTPRD=y", lines)
-        self.assertIn("BR2_PACKAGE_UMTPRD=y",
-                      (LINUX / "configs" / "thimsy_rk3566_hw_defconfig").read_text(encoding="utf-8").splitlines())
+    """Review B2: umtprd was selected in hw-rk3566.fragment, so the hardware pack's tree built
+    /usr/sbin/umtprd and no card got it: 10-erofs.sh takes a card's programs from the tier's root
+    and only modules and firmware from the pack."""
 
-    def test_not_in_the_qemu_pack(self) -> None:
-        # The QEMU disk has no device port; no usb block, no responder.
-        self.assertNotIn("UMTPRD", (LINUX / "configs" / "thimsy_qemu_aarch64_hw_defconfig").read_text(encoding="utf-8"))
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tree = defconfig.Tree(LINUX)
+        cls.tiers = [t for t in cls.tree.targets.values() if t.kind == "tier"]
+        cls.packs = [t for t in cls.tree.targets.values() if t.kind == "hw"]
+
+    def selected(self, name: str) -> bool:
+        m = self.tree.build_merge(name)
+        self.assertEqual(m.errors, [])
+        s = m.settings.get("BR2_PACKAGE_UMTPRD")
+        return s is not None and s.value == "y"
+
+    def test_umtprd_is_in_every_tiers_root(self) -> None:
+        self.assertTrue(self.tiers)
+        for t in self.tiers:
+            with self.subTest(tier=t.name):
+                self.assertIn(MTP_FEATURE, self.tree.features_for(t.name))
+                self.assertTrue(self.selected(t.name))
+
+    def test_the_rk3566_cards_tier_has_it(self) -> None:
+        # The ARCs describe a device port; their cards' root is the tier the pack is built against.
+        tier = self.tree.targets["thimsy_rk3566_hw"].sdk_from
+        self.assertEqual(self.tree.targets[tier].kind, "tier")
+        self.assertTrue(self.selected(tier))
+
+    def test_no_hardware_pack_selects_it(self) -> None:
+        self.assertTrue(self.packs)
+        for t in self.packs:
+            with self.subTest(pack=t.name):
+                self.assertFalse(self.selected(t.name))
+                self.assertNotIn("UMTPRD", (LINUX / "configs" / (t.name + "_defconfig")).read_text(encoding="utf-8"))
+
+    def test_a_hardware_pack_gives_a_card_only_modules_and_firmware(self) -> None:
+        # The loop that copies the pack's tree into a card's root. If it grows, the rule below
+        # (and features/mtp.fragment's comment) may be loosened with it.
+        mo = re.search(r"^\tfor d in ([^;]+); do\n(?:.*\n){0,8}?\t\tcard_say \"hardware pack: ",
+                       EROFS_PART.read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(mo)
+        self.assertEqual(sorted(mo.group(1).split()),
+                         ["lib/firmware", "lib/modules", "usr/lib/firmware", "usr/lib/modules"])
+
+    def test_hardware_only_fragments_select_no_program(self) -> None:
+        tier_refs = {r for t in self.tiers for r in t.fragments}
+        seen = 0
+        for t in self.packs:
+            for ref in t.fragments:
+                if ref in tier_refs or not self.tree.fragment_path(ref).is_file():
+                    continue   # shared with the tiers (common), or a pending path
+                for s in self.tree.parse(ref):
+                    if not s.symbol.startswith("BR2_PACKAGE_") or s.value is None:
+                        continue
+                    seen += 1
+                    with self.subTest(fragment=ref, symbol=s.symbol):
+                        self.assertTrue(s.symbol.startswith(HW_PACKAGES),
+                                        "%s: a hardware pack's programs reach no card" % s.where())
+        self.assertTrue(seen)
 
 
 class TestUsbBlock(unittest.TestCase):

@@ -16,6 +16,7 @@
 #include "core/Module.h"
 #include "io/Sysfs.h"
 #include "modules/DisplayRoute.h"
+#include "modules/ShaderPreload.h"
 #include "thimsy/json.h"
 #include "thimsy/kms.h"
 #include "thimsy/uevent.h"
@@ -124,6 +125,15 @@ class DualScreenModule : public Module {
         release(ctx);   // nothing should be out; a launch that ended unseen leaves nothing behind
         const std::string known = ctx.store().get(kKeyDisplayLeases);
         if (known != "1" && known != "0") probe(ctx);   // Nano has let go of the card now
+        // A Main Screen trial still open is not kept (CU-DUAL-14): Nano, which asks Keep This Main
+        // Screen?, has gone for the launch, so nothing can answer it; and the game holds the main
+        // screen's lease until the launch ends, so the trial's timer must not change the main screen
+        // under it. The monitor is the main screen again before the leases are planned.
+        if (trialOpen_) {
+            trialOpen_ = false;
+            ctx.cancelTimer(kTimerMainTrial);
+            ctx.log("dual: Main Screen's trial was not kept before the launch: the monitor is the main screen again");
+        }
         const DualArrangement a = evaluate(ctx, false);
         // Dual Screen's two screens, else a two-panel device's (CU-DUAL-PANEL-5).
         const bool panels = !a.active && panelsPublished_.active;
@@ -137,6 +147,18 @@ class DualScreenModule : public Module {
         if (game.hook != "on") {
             // Its own open() of the card would find the session master: it runs as on one screen.
             ctx.log("dual: " + game.definition + " takes no plane hook: no leases, one screen");
+            return;
+        }
+        // The same for a launch whose hook will not run: safe mode (no preload, THIMSY_HOOK=none for
+        // a linked copy), or no hook copy installed for the game's ABI. ShaderPreload decides that
+        // for the game's environment; its rule is asked here, so the two cannot disagree.
+        const Sysfs& fs = ctx.sysfs();
+        const shaderpreload::Plan hook =
+            shaderpreload::plan(game, ctx.store().get(shaderpreload::kKeySafeMode) == "1",
+                                [&fs](const std::string& path) { return fs.exists(path); });
+        if (!hook.rotation || hook.hookOff) {
+            ctx.log("dual: " + game.definition + " runs without the plane hook (" + hook.why +
+                    "): no leases, one screen");
             return;
         }
         // Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): Nano's launch.json marks a game on its
@@ -222,9 +244,11 @@ class DualScreenModule : public Module {
         return it == game.extra.end() ? std::string() : it->second;
     }
 
-    // Opens the card and takes its master. False with *err (and the card closed) when either fails.
-    bool takeCard(Context& ctx, std::string* err) {
+    // Opens the card and takes its master. False with *err (and the card closed) when either fails;
+    // *opened, when given, says whether the card itself could be opened.
+    bool takeCard(Context& ctx, std::string* err, bool* opened = nullptr) {
         card_ = io_.open ? io_.open(cardPath(ctx)) : -1;
+        if (opened) *opened = card_ >= 0;
         if (card_ < 0) {
             *err = std::string("cannot open ") + kDualCardPath + ": " + strerror(errno);
             return false;
@@ -261,10 +285,17 @@ class DualScreenModule : public Module {
     }
 
     // Whether leases work here: one output leased and revoked. A card another holds (Nano, a boot
-    // splash) is not an answer: tried again later.
+    // splash) is not an answer, and neither is a card that cannot be opened (its node not made yet
+    // when the session starts early in the boot): tried again at the first launch. A "0" would
+    // otherwise stand for the whole boot, since only an unset key is probed again.
     void probe(Context& ctx) {
         std::string err;
-        if (!takeCard(ctx, &err)) {
+        bool opened = false;
+        if (!takeCard(ctx, &err, &opened)) {
+            if (!opened) {
+                ctx.log("display leases not tried: " + err + "; tried again at the first launch");
+                return;
+            }
             if (err.find("SET_MASTER") != std::string::npos && errno == EBUSY) {
                 ctx.log("display leases not tried: another holds the card");
                 return;

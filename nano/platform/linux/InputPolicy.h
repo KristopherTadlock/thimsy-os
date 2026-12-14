@@ -27,7 +27,10 @@
 //        its pad and on every external pad's mirror, forwards nothing to them, grabs the keyboards,
 //        and sends all their events to the tap instead: one packet per batch of 8-byte
 //        {type, code, value} records ending in SYN_REPORT. When the tap can't be reached, nothing is
-//        silenced: a game that keeps the pad is better than a menu that gets no input.
+//        silenced: a game that keeps the pad is better than a menu that gets no input. The lease is
+//        then asked again at each read of the menu feed while the silence is still wanted
+//        (readStandby), so a padd that was restarting at that moment gives the menu its pad once
+//        it is back (stack review round 2, I3).
 //   off: sends "intercept off" (kTapLeaseOff), then closes the connection, or keeps it as the
 //        standby connection (standby()). A closed connection gives its lease back at once too, so a
 //        Nano that dies while silenced gives the pad back.
@@ -97,7 +100,8 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     // device.json's touch block through thimsy-prop's device keys (nanotouch::mountFromDevice).
     nanotouch::DigitizerMount digitizerMount() override;
 
-    // Whether silenceGamePad(true) took effect and silenceGamePad(false) has not been called since.
+    // Whether silenceGamePad(true) took effect (then, or at a later read's try) and
+    // silenceGamePad(false) has not been called since.
     bool silenced() const;
     // The tap's socket while silenced, or the standby connection; -1 when neither, and after padd
     // closed it.
@@ -117,7 +121,8 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     void standby(bool on);
     // While not silenced: reads and drops what waits on the standby connection; a summon's record
     // among it is a lease padd gave that this Nano did not take, which is given back at once.
-    // Returns 0 (no events). Never blocks.
+    // While a silence is wanted that silenceGamePad(true) could not get, it asks for the lease again
+    // instead (and gives nothing back). Returns 0 (no events). Never blocks.
     size_t readStandby();
 
  private:
@@ -125,11 +130,15 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     bool drainLocked();  // reads and drops every waiting packet; true when a summon record was among them
     int connectTap() const;  // a connected, non-blocking socket, or -1 (errno set)
     int leaseTap() const;    // connectTap, then "intercept on" sent on it; -1 (errno set) if either fails
+    // The lease taken on the standby connection (drained first) or a new one; false (errno set) when
+    // padd's tap can't be reached. Sets silenced_ and tap_.
+    bool takeLeaseLocked();
     void closeTapLocked();
 
     const Options options_;
     mutable std::mutex mu_;
     bool silenced_ = false;  // guarded by mu_
+    bool wanted_ = false;    // guarded by mu_; silenceGamePad's last word, taken or not
     bool standby_ = false;   // guarded by mu_
     int64_t lastStandbyTryMs_ = 0;  // guarded by mu_
     int tap_ = -1;           // guarded by mu_

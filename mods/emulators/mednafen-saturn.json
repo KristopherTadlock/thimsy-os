@@ -44,7 +44,7 @@
         "display": "kms",
         "sdl": false,
         "rotation": {
-          "mode": "hook"
+          "mode": "none"
         },
         "first_frame_timeout_s": 20,
         "close": {

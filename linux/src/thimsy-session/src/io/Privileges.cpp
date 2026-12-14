@@ -23,14 +23,16 @@ bool fail(std::string* err, const std::string& what) {
 
 }  // namespace
 
+rlim_t rlimitFor(long long value) { return value == kNoLimit ? RLIM_INFINITY : static_cast<rlim_t>(value); }
+
 bool applyLimits(const UserLimits& limits, std::string* err) {
     // Each is tried; *err names every one that failed.
     std::string failed;
     auto set = [&](int resource, long long value, const char* name) {
         if (value < 0) return;
         struct rlimit rl;
-        rl.rlim_cur = static_cast<rlim_t>(value);
-        rl.rlim_max = static_cast<rlim_t>(value);
+        rl.rlim_cur = rlimitFor(value);
+        rl.rlim_max = rl.rlim_cur;
         if (setrlimit(resource, &rl) != 0) {
             failed += std::string(failed.empty() ? "" : ", ") + name + ": " + strerror(errno);
         }

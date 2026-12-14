@@ -15,6 +15,7 @@ void tp_osk_begin(tp_osk* o, long long now_ms) {
     snprintf(o->id, sizeof(o->id), "ime-%lld", t);
     o->asked_ms = now_ms;
     o->phase = TP_OSK_ASKED;
+    o->lost = 0;
 }
 
 int tp_osk_done_is(const char* done, const char* verdict, const char* id) {
@@ -27,6 +28,11 @@ int tp_osk_done_is(const char* done, const char* verdict, const char* id) {
 static void end(tp_osk* o) {
     o->phase = TP_OSK_IDLE;
     o->id[0] = '\0';
+    o->lost = 0;
+}
+
+void tp_osk_lost(tp_osk* o) {
+    if (o->phase != TP_OSK_IDLE) o->lost = 1;
 }
 
 tp_osk_step tp_osk_advance(tp_osk* o, const char* req, const char* done, long long now_ms) {
@@ -43,6 +49,9 @@ tp_osk_step tp_osk_advance(tp_osk* o, const char* req, const char* done, long lo
     }
     if (o->phase == TP_OSK_ASKED) {
         if (req != NULL && strcmp(req, o->id) == 0) {
+            /* Not taken: the overlay that went away never had it, and the one started in its
+             * place may still take it in time. */
+            o->lost = 0;
             if (now_ms - o->asked_ms >= TP_OSK_TAKE_MS) {
                 end(o);
                 return TP_OSK_GIVE_UP;
@@ -52,6 +61,11 @@ tp_osk_step tp_osk_advance(tp_osk* o, const char* req, const char* done, long lo
         /* Nano cleared osk_req: its keyboard is up for this request. (A game is the only client
          * on Linux, and this one asks once at a time, so nothing else replaces the value.) */
         o->phase = TP_OSK_OPEN;
+    }
+    /* Up, and the overlay whose keyboard it was is gone: nobody is left to answer. */
+    if (o->lost) {
+        end(o);
+        return TP_OSK_GIVE_UP;
     }
     return TP_OSK_WAIT;
 }

@@ -40,7 +40,6 @@
 #include <thread>
 #include <vector>
 
-#include <cutils/properties.h>
 #include <utils/Log.h>
 
 #include "NanoAppFiles.h"
@@ -51,13 +50,10 @@
 #include "NanoRomSeed.h"
 #include "NanoSdAdopt.h"
 #include "NanoSdMove.h"
-#include "NanoSystemsHeal.h"
 #include "NanoPlatform.h"                     // Volumes::rawRoot, Launcher::retroarchFiles
-#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1)
+#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1), romSeedReady
 
 namespace android {
-
-bool nanoNetBridgeUp();   // NanoMenuSettings.cpp
 
 namespace {
 
@@ -86,12 +82,12 @@ std::string playerOf(const NanoMenu::XmbSystem& s) {
     return s.isStandalone() ? s.launchPkg : std::string(nanoromseed::kRetroarchPkg);
 }
 
-// Storage, the drives apps see and the bridge are up (a cold boot: the home starts before them).
+// What the seeding reads and writes is up (a cold boot: the home starts before it). What that is,
+// is the platform's (the EmulatorPaths seam's romSeedReady): the firmware's storage, the drives apps
+// see and the bridge, as tested here before the seam; Linux's first frame and settled drive list.
 bool readyForSeeding() {
     for (int i = 0; i < 120; i++) {
-        if (property_get_bool("sys.boot_completed", false) && isPrimaryStorageReady()
-            && nanosys::drivesServed("/mnt/media_rw", readSelfMounts()) && nanoNetBridgeUp())
-            return true;
+        if (nanoseam::romSeedReady()) return true;
         sleep(1);
     }
     return false;

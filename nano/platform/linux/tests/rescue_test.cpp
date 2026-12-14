@@ -18,6 +18,8 @@
 // LinuxActions with fakes, the shared Core run over them with a real heartbeat file, and SockBackend
 // against a fake hook on a real rescue.sock with memfd buffers.
 
+#include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -239,7 +241,9 @@ TEST(RescueActions, TheGameIsPausedResumedAndClosedThroughTheStage) {
     EXPECT_EQ(a.terminate(game, 7), nrc::CallResult::Ok);
     a.thawDirect(game, 7);
     a.restartOverlay();
-    EXPECT_EQ(f.stage, (std::vector<std::string>{"pause", "resume", "close now", "resume", "overlay-reset"}));
+    // The hold is the rescue's own reason, so the stage keeps it apart from the overlay's.
+    EXPECT_EQ(f.stage, (std::vector<std::string>{"pause rescue", "resume rescue", "close now", "resume rescue",
+                                                 "overlay-reset"}));
     EXPECT_TRUE(f.session.empty());
 }
 
@@ -282,6 +286,22 @@ TEST(RescueActions, TheMenuTakesThePadAndMarksItselfActive) {
     f.stageUp = false;
     a.setRescueActive(true);
     EXPECT_EQ(f.props[kRescueActiveKey], "1");
+}
+
+// padd's summon keys stay set in the store: the menu's close clears them, as nano-144's does.
+TEST(RescueActions, ClosingClearsTheSummonKeys) {
+    Fakes f;
+    const Options o = f.options("/nonexistent");
+    LinuxActions a(o);
+    f.props[kQsSummonKey] = "1";
+    f.props[kShowOverlayKey] = "1";
+    a.clearSummon(false);   // over Nano's home the overlay stays up
+    EXPECT_EQ(f.props[kQsSummonKey], "0");
+    EXPECT_EQ(f.props[kShowOverlayKey], "1");
+    f.props[kQsSummonKey] = "2";
+    a.clearSummon(true);
+    EXPECT_EQ(f.props[kQsSummonKey], "0");
+    EXPECT_EQ(f.props[kShowOverlayKey], "0");
 }
 
 // ---- The shared core over the Linux side --------------------------------------------------------
@@ -348,7 +368,7 @@ TEST(RescueCore, AGpuStuckUnderTheOverlayOpensTheCpuMenuOverThePausedGame) {
     // The stage holds the overlay's restart before the game is paused.
     ASSERT_GE(f.stage.size(), 2u);
     EXPECT_EQ(f.stage[0], "rescue-active 1");
-    EXPECT_EQ(f.stage[1], "pause");
+    EXPECT_EQ(f.stage[1], "pause rescue");
     nshm::unmap(hb);
 }
 
@@ -375,6 +395,47 @@ TEST(RescueCore, TheSettingOpensTheCpuMenuAtTheSummon) {
     EXPECT_TRUE(core.shown());
     // No game: nothing to pause.
     EXPECT_EQ(f.stage, (std::vector<std::string>{"rescue-active 1"}));
+    nshm::unmap(hb);
+}
+
+// Resume closes the menu for good: show_overlay, which padd left at 1 and the overlay (which left the
+// raise to this menu) never cleared, is no new summon at the next tick.
+TEST(RescueCore, ResumeDoesNotOpenTheMenuAgain) {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    ASSERT_NE(hb, nullptr);
+    f.alivePids = {4000, 777};
+    f.props[kGamePidKey] = "777";
+    f.props[kForcedKey] = "1";
+    FakeClock clock;
+    FakeSurface surface;
+    LinuxEnv env(o);
+    LinuxActions actions(o);
+    android::nanoraster::BitmapText text;
+    nrc::Core core(clock, surface, env, actions, text, nullptr);
+    core.tick();
+    f.props[kQsSummonKey] = "1";
+    f.props[kShowOverlayKey] = "1";
+    core.tick();
+    ASSERT_TRUE(core.shown());
+    clock.now += 500;
+    core.key(android::nanoconfirm::Key::B);   // Resume
+    ASSERT_FALSE(core.shown());
+    EXPECT_EQ(f.props[kShowOverlayKey], "0");
+    EXPECT_EQ(f.props[kQsSummonKey], "0");
+    EXPECT_EQ(f.props[kRescueActiveKey], "0");
+    for (int i = 0; i < 5; i++) {
+        clock.now += 100;
+        core.tick();
+        EXPECT_FALSE(core.shown()) << "tick " << i;
+    }
+    // The next summon opens it again.
+    f.props[kQsSummonKey] = "1";
+    f.props[kShowOverlayKey] = "1";
+    core.tick();
+    EXPECT_TRUE(core.shown());
     nshm::unmap(hb);
 }
 
@@ -431,6 +492,11 @@ struct FakeHook {
             buf[i] = memfd_create("rescue-buf", MFD_CLOEXEC);
             if (ftruncate(buf[i], (off_t)stride * h) != 0) return;
         }
+        sendBufferFds(w, h);
+    }
+    // The buffers message for w x h with buf[] as the test made them.
+    void sendBufferFds(int w, int h) {
+        const int stride = w * 4;
         const std::string m = "buffers " + std::to_string(w) + " " + std::to_string(h) + " " + std::to_string(stride);
         struct iovec iov = {(void*)m.data(), m.size()};
         union {
@@ -553,4 +619,79 @@ TEST(RescueSock, AHookThatGoesAwayLeavesNothingToPaint) {
     EXPECT_FALSE(backend.connected());
     android::nanoraster::Canvas c;
     EXPECT_FALSE(backend.lock(&c));
+}
+
+namespace {
+
+// How many of this process's mappings are of a file whose name holds `name` (/proc/self/maps).
+int mappingsOf(const std::string& name) {
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return -1;
+    int n = 0;
+    char line[512];
+    while (fgets(line, sizeof line, f))
+        if (strstr(line, name.c_str())) n++;
+    fclose(f);
+    return n;
+}
+
+}  // namespace
+
+// A buffer shorter than the hook's message says is refused: mapped, the first pixel painted past
+// its end would be a SIGBUS in thimsy-rescue.
+TEST(RescueSock, ABufferShorterThanItsMessageIsRefused) {
+    const std::string path = tempDir() + "/rescue.sock";
+    SockBackend backend(path);
+    ASSERT_TRUE(backend.ok());
+    FakeHook hook;
+    ASSERT_TRUE(hook.connect(path));
+    hook.say("hello 320 240 0");
+    backend.pump(500);
+    backend.pump(100);
+    for (int i = 0; i < 2; i++) {
+        hook.buf[i] = memfd_create("rescue-short", MFD_CLOEXEC);
+        ASSERT_GE(hook.buf[i], 0);
+        ASSERT_EQ(ftruncate(hook.buf[i], 4096), 0);   // 320 x 240 needs 307200 bytes
+    }
+    std::thread answer([&hook] {
+        if (hook.hear() == "alloc") hook.sendBufferFds(320, 240);
+    });
+    android::nanoraster::Canvas c;
+    EXPECT_FALSE(backend.lock(&c));
+    answer.join();
+    EXPECT_EQ(mappingsOf("rescue-short"), 0);
+    EXPECT_TRUE(backend.connected());   // the hook stays: the next lock asks again
+}
+
+// The second buffer refused after the first was mapped: the first is unmapped again (its length is
+// known by then), and the backend holds no buffer.
+TEST(RescueSock, ARefusedSecondBufferLeavesTheFirstUnmapped) {
+    const std::string path = tempDir() + "/rescue.sock";
+    SockBackend backend(path);
+    ASSERT_TRUE(backend.ok());
+    FakeHook hook;
+    ASSERT_TRUE(hook.connect(path));
+    hook.say("hello 320 240 0");
+    backend.pump(500);
+    backend.pump(100);
+    hook.buf[0] = memfd_create("rescue-first", MFD_CLOEXEC);
+    ASSERT_GE(hook.buf[0], 0);
+    ASSERT_EQ(ftruncate(hook.buf[0], 320 * 240 * 4), 0);
+    hook.buf[1] = open("/dev/null", O_RDWR | O_CLOEXEC);   // no buffer: it has no size and cannot be mapped
+    ASSERT_GE(hook.buf[1], 0);
+    std::thread answer([&hook] {
+        if (hook.hear() == "alloc") hook.sendBufferFds(320, 240);
+    });
+    android::nanoraster::Canvas c;
+    EXPECT_FALSE(backend.lock(&c));
+    answer.join();
+    EXPECT_EQ(mappingsOf("rescue-first"), 0);
+    // Good buffers afterwards are taken as usual.
+    close(hook.buf[0]);
+    close(hook.buf[1]);
+    std::thread again([&hook] {
+        if (hook.hear() == "alloc") hook.sendBuffers(320, 240);
+    });
+    EXPECT_TRUE(backend.lock(&c));
+    again.join();
 }

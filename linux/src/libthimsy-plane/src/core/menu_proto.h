@@ -191,13 +191,15 @@ const char* tp_alpha_name(tp_alpha_form a);
  * 4 bytes each, R, G, B, A in memory (GL_RGBA, GL_UNSIGNED_BYTE: the byte order Nano's sampler
  * reads), rows packed. seq counts the samples written; sample seq is in slot seq & 1. The writer
  * fills slot (seq + 1) & 1 and then stores seq + 1 (release), so a reader that loads seq (acquire),
- * copies its slot and finds seq at most one higher has a whole sample: the writer was on the other
- * slot. seq 0: nothing written yet. */
+ * copies its slot and finds seq unchanged has a whole sample: the writer was at most on the other
+ * slot. A seq one higher does not show that: the writer may by then be filling the copied slot with
+ * seq + 2. seq 0: nothing written yet. */
 #define TP_SAMPLE_MAGIC 0x504d5354u /* 'TSMP' */
 #define TP_SAMPLE_HEADER 64u
 #define TP_SAMPLE_N_MIN 8
 #define TP_SAMPLE_N_MAX 256
 #define TP_SAMPLE_FPS_MAX 60
+#define TP_SAMPLE_READ_TRIES 3 /* copies one read makes when the writer overtakes it */
 
 /* The memfd's size for n, 0 for an n out of range. */
 size_t tp_sample_bytes(int n);
@@ -208,7 +210,7 @@ uint8_t* tp_sample_next_slot(void* map);
 void tp_sample_commit(void* map);
 /* The reader: copies the newest whole sample (n * n * 4 bytes) into out. Returns its seq, or 0 when
  * there is none yet, the map is not a samples map of size bytes, out is too small, or the writer
- * overtook the copy (try again at the next tick). *n is the map's n. */
+ * overtook each of TP_SAMPLE_READ_TRIES copies (try again at the next tick). *n is the map's n. */
 uint32_t tp_sample_read(const void* map, size_t size, uint8_t* out, size_t cap, int* n);
 
 /* ---- rescue.sock -------------------------------------------------------------------------------- */

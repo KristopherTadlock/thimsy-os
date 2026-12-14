@@ -151,6 +151,13 @@ TEST(Sysfs, FilesAndBacklight) {
     t.file("/sys/class/backlight/backlight/max_brightness", "255\n");
     Sysfs s(t.root());
     EXPECT_EQ(s.backlight(), "/sys/class/backlight/backlight");
+    EXPECT_EQ(s.backlights(), std::vector<std::string>({"/sys/class/backlight/backlight"}));
+    // A second panel's (the RG DS's "backlight1"): every one, by name.
+    t.file("/sys/class/backlight/backlight1/brightness", "40\n");
+    EXPECT_EQ(s.backlights(),
+              std::vector<std::string>({"/sys/class/backlight/backlight", "/sys/class/backlight/backlight1"}));
+    EXPECT_EQ(s.backlight(), "/sys/class/backlight/backlight");
+    EXPECT_TRUE(Sysfs(t.root() + "/none").backlights().empty());
     ASSERT_TRUE(s.write("/sys/class/backlight/backlight/brightness", "7"));
     std::string v;
     ASSERT_TRUE(s.readLine("/sys/class/backlight/backlight/brightness", &v));

@@ -397,12 +397,17 @@ class StageE2E(unittest.TestCase):
         (pid, sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
         self.assertEqual(sock, s.sock)   # it reaches the stage's verbs
         self.assertEqual(s.key("sys.gammaos.nano.rescue_active"), "0")
+        # The service state the overlay reads before it leaves a raise to the CPU Quick Menu.
+        wait_for(lambda: s.key("init.svc.nano-rescue") == "running", what="the rescue's service state")
         self.assertIn("rescue=%d" % pid, s.verb("status"))
+        self.assertEqual(s.verb("pause rescue"), "ok")   # thimsy-rescue's own reason
+        self.assertIn("reasons=rescue", s.verb("status"))
         self.assertEqual(s.verb("close now"), "ok")
         wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
         s.kill_game_as_the_kernel()
         self.assertEqual(s.wait_exit(), 0)
         self.assertFalse(os.path.exists("/proc/%d" % pid))   # stopped and reaped before the stage exited
+        self.assertEqual(s.key("init.svc.nano-rescue"), "stopped")
 
     def test_the_overlay_waits_while_the_cpu_menu_is_up(self):
         s = self.start()
@@ -423,10 +428,14 @@ class StageE2E(unittest.TestCase):
         (first, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
         self.assertEqual(s.verb("rescue-active 1"), "ok")
         write_in_place(os.path.join(s.run_dir, "sys.gammaos.nano.rescue_active"), "1")   # as the rescue does
+        self.assertEqual(s.verb("pause rescue"), "ok")
         os.kill(first, signal.SIGKILL)
         wait_for(lambda: s.key("sys.gammaos.nano.rescue_active") == "0", what="rescue_active cleared")
-        self.assertNotIn("rescue-active=1", s.verb("status"))
+        status = s.verb("status")
+        self.assertNotIn("rescue-active=1", status)
+        self.assertIn("reasons=none", status)   # the hold it left is dropped: no menu could resume the game
         wait_for(lambda: len(s.rescue_list()) >= 2, timeout=3, what="the rescue's restart")
+        wait_for(lambda: s.key("init.svc.nano-rescue") == "running", what="the restart's service state")
 
     def test_no_rescue_without_the_overlay(self):
         s = self.start(overlay=False)

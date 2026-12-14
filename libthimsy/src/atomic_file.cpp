@@ -114,9 +114,9 @@ bool writeFileAtomic(const std::string& path, std::string_view data, const Atomi
     return true;
 }
 
-bool readFile(const std::string& path, std::string* out) {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return false;
+namespace {
+
+bool readAll(int fd, std::string* out) {
     std::string data;
     char buf[8192];
     for (;;) {
@@ -134,6 +134,34 @@ bool readFile(const std::string& path, std::string* out) {
     ::close(fd);
     *out = std::move(data);
     return true;
+}
+
+}  // namespace
+
+bool readFile(const std::string& path, std::string* out) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    return readAll(fd, out);
+}
+
+bool readRegularFile(const std::string& path, std::string* out) {
+    // O_NONBLOCK: a FIFO without a writer opens at once instead of holding the caller; it changes
+    // nothing for a regular file.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        const int e = errno;
+        ::close(fd);
+        errno = e;
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        ::close(fd);
+        errno = EINVAL;
+        return false;
+    }
+    return readAll(fd, out);
 }
 
 void removeStaleTemps(const std::string& path) {

@@ -179,7 +179,13 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
 
 - The agent exports an MPRIS player (`org.mpris.MediaPlayer2.Player`) at
   `/org/thimsy/btagent/player` and registers it with `org.bluez.Media1.RegisterPlayer` on the
-  controller, after the agent registers and again when bluetoothd comes back.
+  controller, after the agent registers, again when bluetoothd comes back, and when a controller's
+  media interface appears while bluetoothd stays (ObjectManager's `InterfacesAdded`): a controller
+  attached after the agent started, or the controller's own object gone and back (CU-REVIEW-20).
+  While BlueZ says no controller is there, nothing is asked on a timer (review round 2, B3: the
+  2 s retry never stopped on a device whose controller is gone for good). A controller that goes
+  between being found and the registration ("unknown object") is waited for the same way; only a
+  controller without `org.bluez.Media1` is logged as having no media interface.
 - BlueZ's AVRCP target calls the player's `Play`, `Pause`, `Stop`, `Next` and `Previous` for the
   remote's buttons (`PlayPause` too); each becomes one command in `sys.gammaos.nano.media`, which
   Nano runs and clears. `Seek`, `SetPosition` and `OpenUri` are not supported. While Nano has
@@ -187,13 +193,23 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
 - Nano's `sys.gammaos.nano.media.*` keys and `/data/system/nano_media_meta.json` become the
   player's `PlaybackStatus`, `Metadata` (title, artist, album, length) and `Position`, sent to BlueZ
   as `PropertiesChanged`: the status and track on every change, the position with them and on a
-  seek only (BlueZ counts it on by itself while playing).
+  seek only (BlueZ counts it on by itself while playing). What BlueZ asks for itself (the
+  registration's properties, `Get`, `GetAll`) gets the position as it is at that moment, counted on
+  the same way from the last one sent (`MediaBridge::stateNow`), so a player registered late does
+  not leave the remote behind.
+- The generation in `.meta` counts from 1 again in every Nano process, and Nano exits at each game
+  launch. The agent forgets the number it read whenever nothing is loaded (`kind` `none`), so the
+  first track after a game is read even under a number seen before.
+- The agent is root and `/data/system` is user `nano`'s, so it does not trust the name: the file
+  is opened without waiting and not through a link at the name, only a regular file is read, and at
+  most 64 KiB of it (`readMetaFile`). A FIFO left there once stopped the agent's only thread, and
+  pairing with it.
 
 | Key | Written by | Read by | Value |
 |---|---|---|---|
 | `sys.gammaos.nano.media` | `thimsy-btagent` | Nano (cleared after) | `play`, `pause`, `playpause`, `stop`, `next`, `prev` |
-| `sys.gammaos.nano.media.state` | Nano | `thimsy-btagent` | `playing`, `paused`, `stopped` |
-| `sys.gammaos.nano.media.kind` | Nano | `thimsy-btagent` | `music`, `radio`, `video`, `stream`, `none` |
+| `sys.gammaos.nano.media.state` | Nano; thimsy-session sets `stopped` when Nano is gone | `thimsy-btagent` | `playing`, `paused`, `stopped` |
+| `sys.gammaos.nano.media.kind` | Nano; thimsy-session sets `none` when Nano is gone | `thimsy-btagent` | `music`, `radio`, `video`, `stream`, `none` |
 | `sys.gammaos.nano.media.pos`, `.dur` | Nano | `thimsy-btagent` | whole seconds |
 | `sys.gammaos.nano.media.meta` | Nano | `thimsy-btagent` | the generation of `nano_media_meta.json` (`title`, `artist`, `album`, `kind`, `dur`), written before it |
 

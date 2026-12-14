@@ -69,12 +69,22 @@ inline void calibrate(bool swap, bool flipX, bool flipY, float& nx, float& ny) {
     if (flipY) ny = 1.0f - ny;
 }
 
-// A mounting applied to a 0..1 point: turned back by the panel rotation when it turns with the
-// panel, then calibrated. Does nothing for a mounting that is not known.
-inline void apply(const DigitizerMount& m, int panelRotationDeg, float& nx, float& ny) {
+// A mounting applied to a 0..1 point. contentTurnDeg is the turn Nano draws the picture with (the
+// panel's rotation plus homeTurnDeg, the Screen Orientation row's turn of the home: 0 on the firmware
+// and for the overlay's canvas). Does nothing for a mounting that is not known.
+//   - A mounting that turns with the panel is turned back by the whole content turn.
+//   - A calibrated mounting (the device's own flags) states the digitizer against the picture as the
+//     panel shows it with no home turn, so the flags stand in for the panel's rotation only: the
+//     home's turn is still turned back, after them. (Quarter turns compose, so this is the same
+//     point the turning mounting gives on a panel whose rotation the flags describe.)
+inline void apply(const DigitizerMount& m, int contentTurnDeg, int homeTurnDeg, float& nx, float& ny) {
     if (!m.known) return;
-    if (m.turnWithPanel) turnBack(quarterTurnsOf(panelRotationDeg), nx, ny);
+    if (m.turnWithPanel) {
+        turnBack(quarterTurnsOf(contentTurnDeg), nx, ny);
+        return;
+    }
     calibrate(m.swap, m.flipX, m.flipY, nx, ny);
+    turnBack(quarterTurnsOf(homeTurnDeg), nx, ny);
 }
 
 // A device key's text as a flag: true, 1, yes or on, in any case. Empty or anything else is false.
@@ -88,7 +98,8 @@ inline bool flagText(const std::string& v) {
 // (ro.thimsy.device.touch, .touch.swap_xy, .touch.invert_x, .touch.invert_y; "" when unset):
 //   - no touchscreen: not known;
 //   - any of swap_xy, invert_x, invert_y written (even false): the block states the whole
-//     calibration from the digitizer's axes to the picture's, so exactly those, with no turn;
+//     calibration from the digitizer's axes to the picture's, so exactly those, with no turn for
+//     the panel's rotation (apply still turns back the Screen Orientation row's turn of the home);
 //   - none written: the digitizer reports in the panel's own frame, so it turns back with the
 //     panel's rotation (as the firmware's force-SF home turns back by its touch orientation).
 inline DigitizerMount mountFromDevice(const std::string& touch, const std::string& swapXy,

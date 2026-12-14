@@ -133,14 +133,16 @@ TEST_F(CapabilityRulesTest, DeviceKeys) {
     ASSERT_EQ(property_set("ro.thimsy.device.leds", "1"), 0);
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_TRUE(caps->has(Cap::Fan));
-    // Two panels alone: no game across both yet (DUAL-PANEL-c), and no Control Center until the
-    // session splits them (CU-DUAL-PANEL-7).
+    // Two panels alone: no Control Center and no Dual-Stack Display until the session splits them
+    // (CU-DUAL-PANEL-7, -9).
     EXPECT_FALSE(caps->has(Cap::DualStack));
     EXPECT_FALSE(caps->has(Cap::ControlCenter));
     ASSERT_EQ(property_set("sys.thimsy.display.panels_split", "1"), 0);
     EXPECT_TRUE(caps->has(Cap::ControlCenter));   // the same object: the observer saw the write
+    EXPECT_TRUE(caps->has(Cap::DualStack));
     ASSERT_EQ(property_set("sys.thimsy.display.panels_split", "0"), 0);
     EXPECT_FALSE(caps->has(Cap::ControlCenter));
+    EXPECT_FALSE(caps->has(Cap::DualStack));
     EXPECT_TRUE(caps->has(Cap::Leds));
     // Two conditions: RGB Follow Screen also needs its marker.
     EXPECT_FALSE(caps->has(Cap::LedFollow));
@@ -167,9 +169,11 @@ TEST_F(CapabilityRulesTest, RuntimeKeysAreFollowed) {
     EXPECT_FALSE(caps->has(Cap::DualScreen));
     // A runtime key already set when the object is made.
     EXPECT_TRUE(nanolinux::caps::create()->has(Cap::Mtp));
-    // The session's split alone, on a one-panel device: no Control Center (CU-DUAL-PANEL-7).
+    // The session's split alone, on a one-panel device: no Control Center and no Dual-Stack Display
+    // (CU-DUAL-PANEL-7, -9).
     ASSERT_EQ(property_set("sys.thimsy.display.panels_split", "1"), 0);
     EXPECT_FALSE(nanolinux::caps::create()->has(Cap::ControlCenter));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::DualStack));
     ASSERT_EQ(property_set("sys.thimsy.display.panels_split", "0"), 0);
 }
 

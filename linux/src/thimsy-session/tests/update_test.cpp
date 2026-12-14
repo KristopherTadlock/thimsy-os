@@ -225,6 +225,48 @@ TEST_F(UpdateModuleTest, WithNoKeyTheBareVerbReadsNanosPreparedSource) {
     EXPECT_EQ(services.root() + file, services.spawned[0].argv[2]);
 }
 
+// Nano's user owns /run/thimsy/update and the session reads the name as root: a link there is not
+// followed (its target's first line never reaches the answer, which every user can read), and a
+// FIFO is not waited on.
+TEST_F(UpdateModuleTest, ThePreparedSourceIsReadOnlyAsARegularFileAndNeverEchoed) {
+    startHost();
+    const std::string source = services.root() + update::kPreparedSource;
+    writeFile(services.root() + "/root-only", "the-secret-first-line-of-a-file-only-root-reads\n");
+    writeFile(source, "x");   // makes the folder
+    ASSERT_EQ(0, unlink(source.c_str()));
+    ASSERT_EQ(0, symlink((services.root() + "/root-only").c_str(), source.c_str()));
+    services.store().set(update::kStateKey, "queued");
+    std::string answer = request("20:update");
+    EXPECT_EQ("error:not an update file under /storage", answer);
+    EXPECT_EQ("failed:nofile", services.store().get(update::kStateKey));
+
+    // A link to a real update file is refused too: the name itself must be the file.
+    ASSERT_EQ(0, unlink(source.c_str()));
+    writeFile(services.root() + "/elsewhere", file + "\n");
+    ASSERT_EQ(0, symlink((services.root() + "/elsewhere").c_str(), source.c_str()));
+    EXPECT_EQ("error:not an update file under /storage", request("21:update"));
+
+    // A FIFO nobody writes: a plain open would never return; the alarm ends the test if it waits.
+    ASSERT_EQ(0, unlink(source.c_str()));
+    ASSERT_EQ(0, mkfifo(source.c_str(), 0644));
+    alarm(20);
+    EXPECT_EQ("error:not an update file under /storage", request("22:update"));
+    alarm(0);
+
+    // What the file says is not in the answer, whatever it is; the asker's own path still is.
+    ASSERT_EQ(0, unlink(source.c_str()));
+    writeFile(source, "/etc/shadow-or-anything\n");
+    answer = request("23:update");
+    EXPECT_EQ("error:not an update file under /storage", answer);
+    writeFile(source, "/storage/THIMSY/missing.update.tar\n");
+    EXPECT_EQ("error:no file", request("24:update"));
+    EXPECT_EQ("error:not an update file under /storage: /etc/passwd", request("25:update:/etc/passwd"));
+    EXPECT_TRUE(services.spawned.empty());
+    bool logged = false;
+    for (const std::string& l : services.logs) logged = logged || l.find("no prepared source") != std::string::npos;
+    EXPECT_TRUE(logged);
+}
+
 TEST_F(UpdateModuleTest, RefusedPathsStartNothingAndSayNofile) {
     startHost();
     // Each refusal writes failed:nofile, so Nano shows it at once instead of its queued timeout.

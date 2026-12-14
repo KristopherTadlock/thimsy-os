@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "shell/hook.h"
+#include "shell/osk.h"
 
 #define RETRY_NS (1000LL * 1000 * 1000)
 
@@ -145,6 +146,7 @@ static void close_link(int64_t now) {
     s_next_try_ns = now + RETRY_NS; /* a respawned overlay comes back after 1 s at the earliest */
     pthread_mutex_unlock(&s_link_lock);
     tp_log("overlay.sock closed");
+    tp_osk_overlay_lost(); /* Nano's keyboard, if it was up for this game, went with the overlay */
     pthread_mutex_lock(&tp_g.lock);
     tp_sample_on_lost_locked();
     tp_menu_on_lost_locked();

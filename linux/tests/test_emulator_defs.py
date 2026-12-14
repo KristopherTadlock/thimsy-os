@@ -120,6 +120,28 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.defs["retroarch"]["kind"], "retroarch")
         self.assertIn("{core}", self.defs["retroarch"]["launch"]["linux"][0]["core_file"])
 
+    def test_retroarch_turns_itself_so_its_definitions_ask_for_no_other_turn(self):
+        """One turn a game (review fix for #17 and #28). The Linux launcher writes RetroArch's own
+        video_rotation into every retroarch-kind launch's append config (CU-W40-D2-4), so such a
+        definition's rotation mode is none: mode hook would also switch on the plane hook's turned
+        copy (THIMSY_TURN_COPY, CU-W40-D4-4) and the picture would be turned twice on a portrait
+        panel. If the launcher ever stops writing video_rotation, this fails and both change together."""
+        launcher = (REPO / "nano" / "platform" / "linux" / "Launcher.cpp").read_text(encoding="utf-8")
+        self.assertIn('cfgLine(&out, "video_rotation"', launcher)
+        self.assertIn('isRetroarch ? std::string("none") : entry->rotation.mode', launcher)
+        entries = [(n, e) for n, d in self.defs.items() if d["kind"] == "retroarch"
+                   for e in d.get("launch", {}).get("linux", [])]
+        self.assertIn("retroarch", [n for n, _ in entries])
+        for name, e in entries:
+            with self.subTest(definition=name, entry=e["id"]):
+                self.assertEqual(e.get("rotation", {}).get("mode", "none"), "none")
+        # The turned copy is the hook's, so a definition that asks for it has the hook in its game.
+        for name, d in self.defs.items():
+            for e in d.get("launch", {}).get("linux", []):
+                if e.get("rotation", {}).get("mode") == "hook":
+                    with self.subTest(definition=name, entry=e["id"]):
+                        self.assertNotEqual(e.get("hook"), "none")
+
     def test_no_package_twice(self):
         seen = {}
         for name, d in self.defs.items():

@@ -184,9 +184,18 @@ thimsy_partname() {
 
 # thimsy_persist KEY DEFAULT: PERSIST_OUT is KEY from persist.props.
 # The file is libthimsy's (key=value lines, B.3); values with escapes are
-# not needed by the init scripts.
+# not needed by the init scripts. It is nano's, in a folder nano may write
+# (S00base nano_owner), and this runs as root: only a regular file that is
+# not a link is opened. A FIFO under the name would hold the open, and with
+# it the boot, until something wrote to it, and a link would have root read
+# another file; either reads as no file, so the default. rcS's scripts run
+# before anything runs as nano, and S00base has removed such a name by then
+# (persist_files). A deferred script runs beside Nano: there the two tests
+# leave a moment in which the name can still be changed, which the shell
+# cannot close.
 thimsy_persist() {
 	PERSIST_OUT=$2
+	[ -f "$THIMSY_CONFIG/persist.props" ] && [ ! -L "$THIMSY_CONFIG/persist.props" ] || return 0
 	[ -r "$THIMSY_CONFIG/persist.props" ] || return 0
 	while IFS='=' read -r _k _v; do
 		if [ "$_k" = "$1" ]; then

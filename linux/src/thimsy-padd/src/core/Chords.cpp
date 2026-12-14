@@ -313,7 +313,9 @@ bool Chords::backPress(int64_t now) {
         if (armed_ && functionHeld()) {
             chordUsed_ = true;  // a key with the function button
         } else {
-            armGoHome(now, false);
+            // By the device, not by the path this press took: Android's nanoBackHoldKey is given
+            // NanoKeys.sharedBack at every Back press, the menu shown or not.
+            armGoHome(now, cfg_.backFallback);
         }
         return false;
     }
@@ -331,7 +333,7 @@ bool Chords::backPress(int64_t now) {
     backUsed_ = chord;
     if (!chord) {
         longBackAt_ = now + kLongBackMs * kMs;
-        armGoHome(now, false);
+        armGoHome(now, cfg_.backFallback);  // Toolbox's switch off: still the device's shared Back
     }
     return true;
 }

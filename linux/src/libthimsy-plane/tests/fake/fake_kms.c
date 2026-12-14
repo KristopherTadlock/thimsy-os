@@ -70,6 +70,7 @@ typedef struct {
     uint64_t ctm[9];
     int gamma_n;
     uint16_t gamma[MAX_GAMMA * 3];
+    int flip_busy; /* fk_flip_busy: page flips still to refuse */
 } crtc_t;
 
 /* Connectors (PLANE-DISPLAY's output filter and Refresh Rate Lock). */
@@ -79,6 +80,7 @@ typedef struct {
 typedef struct {
     uint32_t id, type, type_id;
     int connected;
+    int no_modes; /* fk_connector_no_modes */
     int nmodes;
     drmModeModeInfo modes[MAX_CONN_MODES];
 } conn_t;
@@ -106,6 +108,7 @@ static int s_nplanes;
 static crtc_t s_crtcs[MAX_CRTCS];
 static int s_ncrtcs;
 static fb_t s_fbs[MAX_FBS];
+static int s_check_viewport; /* fk_check_viewport */
 static unsigned char s_handles[MAX_HANDLES]; /* 1: open; handle n is index n (0 unused) */
 static int s_cap_atomic, s_cap_universal;
 static conn_t s_conns[MAX_CONNS];
@@ -229,6 +232,7 @@ int fk_log_count(const char* op) {
 
 void fk_reset(const char* driver) {
     pthread_mutex_lock(&s_lock);
+    s_check_viewport = 0;
     snprintf(s_driver, sizeof(s_driver), "%s", driver ? driver : "fake");
     memset(s_planes, 0, sizeof(s_planes));
     memset(s_crtcs, 0, sizeof(s_crtcs));
@@ -331,6 +335,20 @@ void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = crtc_id;
     }
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_flip_busy(uint32_t crtc_id, int count) {
+    crtc_t* c;
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL) c->flip_busy = count;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_check_viewport(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_check_viewport = on;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -448,6 +466,14 @@ void fk_set_connector_connected(uint32_t id, int connected) {
     pthread_mutex_lock(&s_lock);
     c = conn_by_id(id);
     if (c != NULL) c->connected = connected;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_connector_no_modes(uint32_t id, int on) {
+    conn_t* c;
+    pthread_mutex_lock(&s_lock);
+    c = conn_by_id(id);
+    if (c != NULL) c->no_modes = on;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -735,8 +761,13 @@ static drmModeConnectorPtr get_connector(uint32_t id, int probe) {
         c->connector_type_id = k->type_id;
         c->connection = k->connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
         c->count_modes = k->connected ? k->nmodes : 0;
-        c->modes = (drmModeModeInfoPtr)calloc((size_t)(k->nmodes ? k->nmodes : 1), sizeof(drmModeModeInfo));
-        if (c->modes != NULL && k->nmodes) memcpy(c->modes, k->modes, sizeof(drmModeModeInfo) * (size_t)k->nmodes);
+        if (k->no_modes) { /* libdrm copies no array for a count of 0 */
+            c->count_modes = 0;
+            c->modes = NULL;
+        } else {
+            c->modes = (drmModeModeInfoPtr)calloc((size_t)(k->nmodes ? k->nmodes : 1), sizeof(drmModeModeInfo));
+            if (c->modes != NULL && k->nmodes) memcpy(c->modes, k->modes, sizeof(drmModeModeInfo) * (size_t)k->nmodes);
+        }
         c->encoders = (uint32_t*)calloc(1, sizeof(uint32_t));
         c->count_encoders = 0;
     }
@@ -1394,14 +1425,22 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
 
 int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
     plane_t* p;
-    int ok;
+    crtc_t* c;
+    int ok, busy = 0;
     (void)fd;
     fk_logf("flip crtc=%u fb=%u flags=0x%x ud=%p", crtc_id, fb_id, flags, user_data);
     pthread_mutex_lock(&s_lock);
     p = primary_of(crtc_id);
+    c = crtc_by_id(crtc_id);
     ok = p != NULL && fb_live(fb_id);
-    if (ok) p->val[P_FB_ID] = fb_id;
+    if (ok && c != NULL && c->flip_busy > 0) { /* the CRTC's last flip has not completed */
+        c->flip_busy--;
+        busy = 1;
+    } else if (ok) {
+        p->val[P_FB_ID] = fb_id;
+    }
     pthread_mutex_unlock(&s_lock);
+    if (busy) return -EBUSY;
     return ok ? 0 : -EINVAL;
 }
 
@@ -1411,16 +1450,23 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
     crtc_t* c;
     int ok;
     (void)fd;
-    (void)x;
-    (void)y;
     (void)connectors;
     (void)count;
-    fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0, mode ? mode->vdisplay : 0,
-            mode ? mode->vrefresh : 0);
+    if (y)
+        fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u y=%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
+                mode ? mode->vdisplay : 0, mode ? mode->vrefresh : 0, y);
+    else
+        fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
+                mode ? mode->vdisplay : 0, mode ? mode->vrefresh : 0);
     pthread_mutex_lock(&s_lock);
     c = crtc_by_id(crtc_id);
     p = primary_of(crtc_id);
     ok = c != NULL && p != NULL && (buffer_id == 0 || fb_live(buffer_id));
+    /* The kernel refuses a viewport that runs off the buffer (drm_crtc_check_viewport). */
+    if (ok && s_check_viewport && buffer_id && mode) {
+        const fb_t* f = &s_fbs[buffer_id - FB_BASE];
+        if ((uint64_t)x + mode->hdisplay > f->w || (uint64_t)y + mode->vdisplay > f->h) ok = 0;
+    }
     if (ok) {
         if (mode) {
             c->w = mode->hdisplay;

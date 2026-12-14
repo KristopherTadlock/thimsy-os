@@ -79,20 +79,41 @@ TEST(MameProfiles, OptFileFromTheConfigFolder) {
               nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d", home));
 }
 
-// W40-D2d: the options file a core reads, as the button map's reader picks it, with the same folder
-// rule as MAME's.
+// W40-D2d: the options file a core reads: its own .opt under the config folder (the same folder rule
+// as MAME's), or with global_core_options RetroArch's one global file, which sits beside the config
+// file RetroArch was started with (or where core_options_path says), not in the config folder
+// (review fix for #19).
 TEST(CoreOptionsFile, FromTheConfigFolderAndItsGlobalSetting) {
     const auto home = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
+    const std::string cfg = "/storage/.config/retroarch/retroarch.cfg";
     EXPECT_EQ("/storage/.config/retroarch/config/Beetle PSX HW/Beetle PSX HW.opt",
-              nanora::coreOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", "Beetle PSX HW", home));
-    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt", nanora::coreOptFor("", "/d", "Beetle PSX HW", home));
-    EXPECT_EQ("/d/retroarch-core-options.cfg",
-              nanora::coreOptFor("global_core_options = \"true\"\n", "/d", "Beetle PSX HW", home));
+              nanora::coreOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", cfg, "/d", "Beetle PSX HW",
+                                 home));
+    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt", nanora::coreOptFor("", cfg, "/d", "Beetle PSX HW", home));
     EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt",
-              nanora::coreOptFor("global_core_options = \"false\"\n", "/d", "Beetle PSX HW", home));
+              nanora::coreOptFor("global_core_options = \"false\"\n", cfg, "/d", "Beetle PSX HW", home));
+    // Global: beside the config file, whatever the config folder is.
+    EXPECT_EQ("/storage/.config/retroarch/retroarch-core-options.cfg",
+              nanora::coreOptFor("global_core_options = \"true\"\n", cfg, "/d", "Beetle PSX HW", home));
+    EXPECT_EQ("/storage/.config/retroarch/retroarch-core-options.cfg",
+              nanora::coreOptFor("global_core_options = \"true\"\nrgui_config_directory = \"/elsewhere\"\n"
+                                 "core_options_path = \"\"\n",
+                                 cfg, "/d", "Beetle PSX HW", home));
+    EXPECT_EQ("/run/thimsy/retroarch-core-options.cfg",
+              nanora::coreOptFor("global_core_options = \"true\"\n", "/run/thimsy/launch.cfg", "/d", "Core", home));
+    // core_options_path names the global file when set; a path that is not absolute is never written.
+    EXPECT_EQ("/storage/opts/all.cfg",
+              nanora::coreOptFor("global_core_options = \"true\"\ncore_options_path = \"~/opts/all.cfg\"\n", cfg, "/d",
+                                 "Core", home));
+    EXPECT_EQ("", nanora::coreOptFor("global_core_options = \"true\"\ncore_options_path = \"opts/all.cfg\"\n", cfg,
+                                     "/d", "Core", home));
+    EXPECT_EQ("", nanora::coreOptFor("global_core_options = \"true\"\n", "retroarch.cfg", "/d", "Core", home));
+    // core_options_path is only read with global_core_options on.
+    EXPECT_EQ("/d/Core/Core.opt",
+              nanora::coreOptFor("core_options_path = \"/storage/opts/all.cfg\"\n", cfg, "/d", "Core", home));
     // A library name that is no file name is never written.
     for (const char* bad : {"", ".", "..", "a/b", "../x", "a\nb"})
-        EXPECT_EQ("", nanora::coreOptFor("", "/d", bad, home)) << bad;
+        EXPECT_EQ("", nanora::coreOptFor("", cfg, "/d", bad, home)) << bad;
     // mameOptFor keeps its folder rule (it never followed global_core_options).
     EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("global_core_options = \"true\"\n", "/d", home));
 }
@@ -110,6 +131,16 @@ TEST(CoreOptionsFile, OncePerFolderFromEachConfig) {
     // A config not there yet names the default folder (RetroArch's own default).
     EXPECT_EQ((std::vector<std::string>{t / "d/Core/Core.opt"}),
               nanora::coreOptFiles({t / "none/retroarch.cfg"}, t / "d", "Core", same));
+}
+
+// Review fix for #19: with global_core_options each config's global file is beside that config.
+TEST(CoreOptionsFile, TheGlobalFileIsBesideEachConfig) {
+    nanotest::TempDir t("coreoptsglobal");
+    put(t / "a/retroarch.cfg", "global_core_options = \"true\"\nrgui_config_directory = \"" + (t / "cfgA") + "\"\n");
+    put(t / "b/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
+    const auto same = [](const std::string& p) { return p; };
+    EXPECT_EQ((std::vector<std::string>{t / "a/retroarch-core-options.cfg", t / "cfgA/Core/Core.opt"}),
+              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg"}, t / "d", "Core", same));
 }
 
 TEST(MameProfiles, NoFileWritesNothing) {

@@ -118,12 +118,49 @@ static void test_write_key(void) {
     rmdir(made);
 }
 
+/* Review fix (round 2) for #58. thimsy-btaudio is root's and the run dir is group nano's: a link
+ * nano put under the temporary name (which says the writer's id) is removed, never written through. */
+static void test_write_key_does_not_follow_a_planted_link(void) {
+    char dir[] = "/tmp/thimsy-btaudio-test-XXXXXX";
+    char path[256], tmp[256], victim[256], absent[256], text[16];
+    struct stat st;
+    char* made = mkdtemp(dir);
+    FILE* f;
+    CHECK(made != NULL, "mkdtemp");
+    if (!made) return;
+    CHECK(tb_key_paths(path, sizeof(path), tmp, sizeof(tmp), made, TB_DEFAULT_KEY, (long)getpid()) == 0, "paths");
+    snprintf(victim, sizeof(victim), "%s/victim", made);
+    snprintf(absent, sizeof(absent), "%s/absent", made);
+    f = fopen(victim, "wb");
+    CHECK(f != NULL, "the other file");
+    if (f) {
+        fputs("keep", f);
+        fclose(f);
+    }
+    /* A link to a file that is there: it kept its text, and the key is a file of its own. */
+    CHECK(symlink(victim, tmp) == 0, "plant a link");
+    CHECK(tb_write_key(made, TB_DEFAULT_KEY, "1") == 0, "write over a planted link");
+    CHECK(read_text(victim, text, sizeof(text)) == 4 && strcmp(text, "keep") == 0, "the link's file is as it was: '%s'", text);
+    CHECK(lstat(path, &st) == 0 && S_ISREG(st.st_mode), "the key is a regular file, not the link");
+    CHECK(read_text(path, text, sizeof(text)) == 1 && strcmp(text, "1") == 0, "the key's value");
+    CHECK(lstat(tmp, &st) != 0 && errno == ENOENT, "no temporary name left");
+    /* A link to a file that is not there: it is not made. */
+    CHECK(symlink(absent, tmp) == 0, "plant a dangling link");
+    CHECK(tb_write_key(made, TB_DEFAULT_KEY, "0") == 0, "write over a dangling link");
+    CHECK(lstat(absent, &st) != 0 && errno == ENOENT, "the link's file was not made");
+    CHECK(read_text(path, text, sizeof(text)) == 1 && strcmp(text, "0") == 0, "the key's new value");
+    unlink(path);
+    unlink(victim);
+    rmdir(made);
+}
+
 int main(void) {
     test_a2dp_elements();
     test_silence();
     test_drift();
     test_keys();
     test_write_key();
+    test_write_key_does_not_follow_a_planted_link();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

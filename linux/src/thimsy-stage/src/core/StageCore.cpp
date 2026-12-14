@@ -61,7 +61,12 @@ Acts StageCore::start(Ms now) {
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     // overlay.md 4.4 step 4: the overlay first, parked, then the game.
-    if (setup_.overlay) append(&out, startOverlay(now));
+    if (setup_.overlay) {
+        // The overlay leaves a raise to the CPU Quick Menu only while this reads "running": a value
+        // left by a stage that was killed would leave no menu at all.
+        out.push_back(Act::setKey(kKeyRescueSvc, "stopped"));
+        append(&out, startOverlay(now));
+    }
     if (rescueOn()) {
         // A key left at 1 (a stage that was killed with the CPU menu up) would keep the overlay down.
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
@@ -135,8 +140,9 @@ Acts StageCore::overlayExited(Ms now) {
     Acts out;
     watchdog_.disarm();
     // A dead overlay holds nothing: its hook lifts the gate when the socket closes, and padd drops
-    // its intercept lease with its tap connection (guard 3). The stage drops its reasons.
-    append(&out, runState_.remove(now, kHoldReasons));
+    // its intercept lease with its tap connection (guard 3). The stage drops its reasons, and
+    // leaves thimsy-rescue's: its menu may be up over the game.
+    append(&out, runState_.remove(now, kOverlayReasons));
     const bool again = overlay_.exited(now, deliberate);
     if (again) {
         out.push_back(Act::log(std::string(deliberate ? "overlay killed for a restart" : "overlay exited") +
@@ -153,7 +159,7 @@ Acts StageCore::overlayExited(Ms now) {
 Acts StageCore::resetOverlay(Ms now, const std::string& why) {
     Acts out{Act::log(why + ": the overlay's reasons are dropped and it is started again")};
     watchdog_.disarm();
-    append(&out, runState_.remove(now, kHoldReasons));
+    append(&out, runState_.remove(now, kOverlayReasons));
     if (overlay_.running()) {
         killPending_ = true;
         out.push_back(Act::signalOverlay(SIGKILL));
@@ -165,11 +171,15 @@ Acts StageCore::rescueStarted(Ms now, int pid) {
     if (done_) return {};
     rescue_.started(now, pid);
     if (pid > 0 && stopping_) {   // started while the launch ended (finish waited for the fork)
-        Acts out;
+        Acts out = setRescueSvc(true);
         stopChildren(now, &out);
         return out;
     }
-    if (pid > 0) return {Act::log("thimsy-rescue started, pid " + std::to_string(pid))};
+    if (pid > 0) {
+        Acts out = setRescueSvc(true);
+        out.push_back(Act::log("thimsy-rescue started, pid " + std::to_string(pid)));
+        return out;
+    }
     Acts out{Act::log("thimsy-rescue could not be started")};
     if (rescue_.gaveUp()) {
         out.push_back(Act::log("thimsy-rescue failed 5 times in a minute: not started again; only the overlay's "
@@ -183,11 +193,17 @@ Acts StageCore::rescueExited(Ms now) {
     if (done_) return {};
     // A rescue that died with its menu up left rescue_active at 1: nothing else clears it, and the
     // overlay never raises while it is set.
-    Acts out;
+    Acts out = setRescueSvc(false);
     if (rescueActive_) {
         out.push_back(Act::log("thimsy-rescue exited with its menu up: rescue_active is cleared"));
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
         append(&out, setRescueActive(false));
+    }
+    // A dead rescue holds nothing either: the game it paused under its menu would stay held with
+    // no menu to resume it from.
+    if (runState_.has(kReasonRescue)) {
+        out.push_back(Act::log("thimsy-rescue exited holding the game: its hold is dropped"));
+        append(&out, runState_.remove(now, kReasonRescue));
     }
     if (stopping_) {
         rescue_.exited(now, false);
@@ -202,6 +218,12 @@ Acts StageCore::rescueExited(Ms now) {
                                "Quick Menu is left"));
     }
     return out;
+}
+
+Acts StageCore::setRescueSvc(bool running) {
+    if (running == rescueSvcRunning_) return {};
+    rescueSvcRunning_ = running;
+    return {Act::setKey(kKeyRescueSvc, running ? "running" : "stopped")};
 }
 
 Acts StageCore::setRescueActive(bool on) {
@@ -314,6 +336,7 @@ Acts StageCore::exitNow() {
         rescueActive_ = false;
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
     }
+    append(&out, setRescueSvc(false));
     out.push_back(Act::log("stage exits, status " + std::to_string(exitStatus_)));
     out.push_back(Act::exit(exitStatus_));
     return out;

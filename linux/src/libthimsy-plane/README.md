@@ -20,12 +20,32 @@ launch) sets a game's mode at the locked rate where the connector offers it; a p
 shows is never the menu's (the docked ARC's Cluster0 on VP0); and the hook sends the `grid` and
 `target` lines.
 
+**Dual-Stack Display's stacked view** (DUAL-PANEL-c2, `DECISIONS.md` CU-DUAL-PANEL-9): with
+`THIMSY_OUTPUT_BELOW` naming the panel under `THIMSY_OUTPUT`'s (the session's one lease of both,
+CU-DUAL-PANEL-8), the game sees the top connector alone with one mode, the two panels stacked
+(`src/core/stack.*`: the width of both, the heights added, the clock scaled so the refresh rate is
+the panels'). Its mode set of that mode becomes the top panel's own mode on its CRTC and a mode set
+of the lease's other CRTC at the frame's lower half (`y` = the top panel's height); each flip also
+flips the other CRTC, with no event. A lower-CRTC flip the kernel refuses as busy (its last flip
+still pending) is a frame that panel skips while the game goes on flipping; once the game has not
+flipped for 2 frame periods (held at the gate, or stalled) the hook's thread sends that frame
+again, so the two halves do not stay a frame apart, unless the game has removed the framebuffer or
+set a mode since. A stacked game is refused the atomic cap, so it stays on the
+legacy calls the view is made of, and gets no shader buffer. The cap is refused only once the
+panels are known to stack: a game that asks for it before it has read the device has the hook
+make those reads first, and keeps the cap when the panels do not stack. The colour file's colour goes on both
+CRTCs, each by its own properties: the lower one's when it is first lit and when the file changes.
+Panels of two widths, a lease of other than two CRTCs or the turned copy (at a quarter turn or at
+180 degrees) leave the game the top panel alone. The game's touch is not remapped: each panel's
+digitizer reaches it as its own evdev device with its own range.
+
 | Part | Files | What |
 |---|---|---|
+| Core: the stacked view | `src/core/stack.*` | `THIMSY_OUTPUT_BELOW` read, the stacked mode from the two panels' modes, its name, the lower half's line (CU-DUAL-PANEL-9) |
 | Core (pure, host-tested) | `src/core/fbtable.*`, `src/core/shadestate.*` | the game's framebuffers by id (ids are reused, so a stale import is never served); the shader path per launch (S1, S2, none), when a flip is shaded, the re-shade while the game is paused, the 10 s free, the `shader` line for overlay.sock |
 | Core: the menu | `src/core/menu.*`, `src/core/menu_plane.*`, `src/core/menu_proto.*` | the path picker (a: a plane over the game; b: RK3326's cursor plane; c: a quad in the game's last pass; d: Nano's frame on the primary, then the game's put back) with its demotion counter (3 refusals of the menu plane); the menu plane picked from the planes' own data; the release bookkeeping, `shown` and `hidden`, the gate, the solo-commit timer, (d)'s put-back time limit and the heartbeat watchdog on an injected clock; the CPU Quick Menu's two buffers as two more slots, its hand-over with the overlay's menu; every overlay.sock and rescue.sock line |
 | Real functions | `src/shell/real.c` | `RTLD_NEXT` lookups, and `dlsym` itself so libraries loaded with `dlopen` reach the hook |
-| Interposers | `src/shell/interpose.c` | the display extras: `drmModeGetResources`, `drmModeGetConnector` and `drmModeGetConnectorCurrent` (the output filter), the colour and Refresh Rate Lock at `drmModeSetCrtc` and at an atomic modeset commit (its `MODE_ID` too); `drmModePageFlip`, `drmModeSetCrtc`, `drmModeAtomicCommit` (with `drmModeAtomicAddProperty` and `drmModeAtomicFree` to find the primary plane's `FB_ID`), `eglSwapBuffers`; record-only `gbm_create_device`, `gbm_device_destroy`, `eglTerminate`, `drmModeAddFB`, `drmModeAddFB2`, `drmModeAddFB2WithModifiers`, `drmModeRmFB`, `drmModeCloseFB`. The gate waits at the top of the swap and the flips |
+| Interposers | `src/shell/interpose.c` | the display extras: `drmModeGetResources`, `drmModeGetConnector` and `drmModeGetConnectorCurrent` (the output filter, and the stacked mode on the top connector), `drmSetClientCap` (the atomic cap refused to a stacked game), the colour and Refresh Rate Lock at `drmModeSetCrtc` and at an atomic modeset commit (its `MODE_ID` too); `drmModePageFlip`, `drmModeSetCrtc`, `drmModeAtomicCommit` (with `drmModeAtomicAddProperty` and `drmModeAtomicFree` to find the primary plane's `FB_ID`), `eglSwapBuffers`; record-only `gbm_create_device`, `gbm_device_destroy`, `eglTerminate`, `drmModeAddFB`, `drmModeAddFB2`, `drmModeAddFB2WithModifiers`, `drmModeRmFB`, `drmModeCloseFB`. The gate waits at the top of the swap and the flips |
 | The shader pass | `src/shell/shade_pass.c` | the hook's surfaceless GLES context on the game's display, framebuffer import by dma-buf, three scanout buffers on the game's GBM device (or dumb buffers), path S1 at the flip, path S2 at the swap with the game's GL state saved and restored |
 | The menu's KMS side | `src/shell/menu_kms.c` | dumb buffers and `ADDFB2`, VOP2's linear set, Nano's AFBC buffers imported, the universal-planes and atomic caps set at the first summon, the legacy flip turned into an atomic commit while the menu changes, the menu added to an atomic game's commit, blocking event-free solo commits, `drmModeSetPlane` and a vblank for (b), the primary taken over and put back for (d), the frozen frame, the mode set, the core's events as lines |
 | Path (c) | `src/shell/menu_quad.c` | one blended quad of the menu buffer in the game's context at its swap (after S2), or in S1's scanout buffer after the shader, with every GL state it touches put back |
@@ -85,7 +105,8 @@ The CPU Quick Menu's link (W40-D13). The same transport; the hook is the client 
 
 `THIMSY_MENU_PATH=a|b|c|d` forces a path (device checks Z2 and Z10). `THIMSY_PLANE_DEBUG=1` logs
 to the game's stderr. `THIMSY_OUTPUT=<connector>` (docked, from the launcher) is the only
-connector the game sees; `THIMSY_COLOUR_FILE` moves the colour file (the tests).
+connector the game sees; `THIMSY_OUTPUT_BELOW=<connector>` (a Dual-Stack Display game on two
+panels, from the session) stacks that panel under it; `THIMSY_COLOUR_FILE` moves the colour file (the tests).
 
 ## The colour file
 
@@ -118,8 +139,11 @@ bridge folder (`THIMSY_OSK_DIR`, default `/run/thimsy/osk`, 0700), then `sys.gam
 (`THIMSY_RUN_DIR`, default `/run/thimsy/props`), each written as the store writes a key. Poll
 answers shown, commit (with the text, cut at a whole UTF-8 character), cancel, or none. Ids are
 `ime-<CLOCK_MONOTONIC ms>`, so Nano drops one a game left behind; the client gives up when Nano has
-not taken it in 3 s. Thimsy's SDL2 and SDL3 are the clients (`SDL_kmsdrm_thimsy_osk.c`). `core/osk.c`
-is pure; `shell/osk.c` uses libc only.
+not taken it in 3 s. A keyboard Nano has up has no time limit; if the overlay goes away meanwhile
+(the hook's `overlay.sock` closes: it exited, or the stage killed it to start it again) the next
+poll answers cancel, since the overlay started in its place knows nothing of the request. Thimsy's
+SDL2 and SDL3 are the clients (`SDL_kmsdrm_thimsy_osk.c`). `core/osk.c` is pure; `shell/osk.c` uses
+libc only.
 
 ## Tests
 

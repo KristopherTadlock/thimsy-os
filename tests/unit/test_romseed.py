@@ -98,6 +98,34 @@ class RomSeedGlue(util.TestCase):
         # No settings file is ever created here.
         self.assertNotIn("O_TRUNC", glue)
 
+    def test_readiness_is_the_platforms(self):
+        """Review fix for #53: what the seeding waits for after a cold boot is the EmulatorPaths seam's
+        romSeedReady. The shared glue names none of Android's storage or bridge keys (nothing on Linux
+        writes them, so the seeding never ran there); the firmware's file holds the test the glue made
+        before, unchanged; Linux's asks for its own first frame and settled drive list."""
+        glue, firmware, linux, host, seam = shipped(
+            self, "NanoMenuRomSeed.cpp", "platform/firmware/EmulatorPaths.cpp", "platform/linux/EmulatorPaths.cpp",
+            "platform/host/EmulatorPaths.cpp", "platform/seams/EmulatorPaths.h")
+        ready = function_body(glue, "bool readyForSeeding() {")
+        self.assertIn("if (nanoseam::romSeedReady()) return true;", ready)
+        self.assertIn("for (int i = 0; i < 120; i++) {", ready)   # the wait itself is shared, as before
+        self.assertIn("sleep(1);", ready)
+        for android_only in ("isPrimaryStorageReady", "nanoNetBridgeUp", "/mnt/media_rw\", readSelfMounts",
+                             "sys.boot_completed", "ext_storage_ready"):
+            self.assertNotIn(android_only, glue)
+        self.assertIn("bool romSeedReady();", seam)
+        self.assertIn(
+            'bool romSeedReady() {\n'
+            '    return property_get_bool("sys.boot_completed", false) && android::isPrimaryStorageReady()\n'
+            '            && android::nanosys::drivesServed("/mnt/media_rw", android::readSelfMounts())'
+            ' && android::nanoNetBridgeUp();\n}', firmware)
+        body = function_body(linux, "bool romSeedReady() {")
+        self.assertIn('property_get_bool("sys.boot_completed", false)', body)
+        self.assertIn("nanolinux::drivesSettled(*volumes)", body)
+        for android_only in ("isPrimaryStorageReady", "nanoNetBridgeUp", "media_rw", "ext_storage_ready"):
+            self.assertNotIn(android_only, body)
+        self.assertIn("bool romSeedReady() { return false; }", host)
+
     def test_files_named_are_the_ones_nano_knows(self):
         # The files are the firmware's (EmulatorPaths' romSeedSettingsFile, CU-W40-C1); the engine names none.
         engine, files, app_files = shipped(self, "NanoRomSeed.cpp", "platform/firmware/EmulatorPaths.cpp", "NanoAppFiles.h")

@@ -123,3 +123,23 @@ TEST(WriteBufferModule, AFailedWriteIsAnsweredAndLoggedOnce) {
     rig.setKey(wb::kCapRequestKey, "8388608");
     EXPECT_EQ(applied(rig), "8388608");
 }
+
+TEST(WriteBufferModule, TheSameSizeAskedAgainAfterAFailureIsTriedAgain) {
+    // Nano's retry (nano/platform/linux/WriteBuffer.cpp) writes the size it still wants, the same
+    // value: it must reach the module, or one failed write is final until the size changes.
+    Rig rig;   // no /proc/sys/vm files: the writes fail
+    rig.start(thimsy::session::makeWriteBufferModule());
+    rig.setKey(wb::kCapRequestKey, "8388608");
+    ASSERT_EQ(applied(rig), "error:8388608");
+    rig.setKey(wb::kCapRequestKey, "8388608");   // still failing: asked for again each time
+    EXPECT_EQ(applied(rig), "error:8388608");
+    bootValues(rig);
+    rig.setKey(wb::kCapRequestKey, "8388608");
+    EXPECT_EQ(rig.svc.read(wb::kDirtyBytes), "8388608");
+    EXPECT_EQ(rig.svc.read(wb::kDirtyBackgroundBytes), "4194304");
+    EXPECT_EQ(applied(rig), "8388608");
+    // Applied: a write of the same value is no news again.
+    rig.svc.write(wb::kDirtyBytes, "33554432\n");
+    rig.setKey(wb::kCapRequestKey, "8388608");
+    EXPECT_EQ(rig.svc.read(wb::kDirtyBytes), "33554432\n");
+}

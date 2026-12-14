@@ -90,6 +90,11 @@ class RgbFollowLinux : public ::testing::Test {
         android::sDrmActive = true;
         android::sRingPrimedCount = 2;
         android::sRingPresentIdx = 3;   // slot 2 is on the screen
+        // A device with RGB LEDs, as thimsy-prop boot writes for device.json's leds block (written
+        // once: a ro. key).
+        if (*leds()) {
+            ASSERT_EQ(property_set("ro.thimsy.device.leds", leds()), 0);
+        }
         // The sampler's clock is the real one: 60 samples a second, and sample() waits one period,
         // so each call samples whatever the test before did.
         ASSERT_EQ(property_set("persist.gammaos.rgb.fps", "60"), 0);
@@ -99,6 +104,7 @@ class RgbFollowLinux : public ::testing::Test {
         nanoRgbFollowSample();
     }
     void TearDown() override { android::sDrmActive = false; }
+    virtual const char* leds() const { return "1"; }
 
     // Fills slot i with one colour (a 16 x 8 frame with padded rows).
     void fill(int i, uint8_t r, uint8_t g, uint8_t b) {
@@ -121,9 +127,35 @@ class RgbFollowLinux : public ::testing::Test {
     static std::string follow() { return key(nanoseam::rgbfollow::kFollowKey); }
 };
 
+// Devices with no LEDs: the flag unset (no leds block in device.json), and written as off.
+class RgbFollowNoLeds : public RgbFollowLinux {
+  protected:
+    const char* leds() const override { return ""; }
+    // Nothing is sampled: not with the keys unset, and not with them set as the rows write them (a
+    // settings file carried over from a device that has LEDs).
+    void expectNothingSampled() {
+        fill(2, 255, 0, 0);
+        EXPECT_FALSE(nanoseam::rgbfollow::gateDefaults().leds);
+        sample();
+        property_set("persist.gammaos.rgb.enable", "1");
+        property_set("persist.gammaos.rgb.effect", "follow");
+        property_set("sys.thimsy.power.state", "awake");
+        sample();
+        EXPECT_EQ(follow(), "");
+        EXPECT_EQ(frames[2].locks, 0) << "no frame was read";
+        // Over a game the overlay asks the hook for nothing (the same gate).
+        EXPECT_FALSE(nanorgbfollow::readGameRequest(nanoseam::rgbfollow::gateDefaults(), true).on);
+    }
+};
+class RgbFollowLedsOff : public RgbFollowNoLeds {
+  protected:
+    const char* leds() const override { return "0"; }
+};
+
 }  // namespace
 
-// Nothing set: the LEDs on and Follow Screen (OQ-RGBFOLLOW), so the home's colour goes to the session.
+// Nothing set on a device with LEDs: the LEDs on and Follow Screen (OQ-RGBFOLLOW), so the home's
+// colour goes to the session.
 TEST_F(RgbFollowLinux, OnByDefaultAndSendsTheScreensColour) {
     fill(2, 255, 0, 0);
     sample();
@@ -159,6 +191,16 @@ TEST_F(RgbFollowLinux, TheGateLeavesTheKeyAlone) {
     EXPECT_EQ(follow(), "#0000FF");
 }
 
+// A device with no LEDs samples nothing (it did: the keys unset read as on and Follow Screen on
+// every device, and the home's frames and the game's were read for a colour nothing shows).
+TEST_F(RgbFollowNoLeds, SamplesNothing) { expectNothingSampled(); }
+TEST_F(RgbFollowLedsOff, SamplesNothing) { expectNothingSampled(); }
+
+// With LEDs the overlay's request over a game is on with nothing set, as at the home.
+TEST_F(RgbFollowLinux, TheGameRequestIsOnByDefaultWithLeds) {
+    EXPECT_TRUE(nanorgbfollow::readGameRequest(nanoseam::rgbfollow::gateDefaults(), true).on);
+}
+
 TEST_F(RgbFollowLinux, NoFrameNoColour) {
     android::sRingPrimedCount = 1;
     sample();
@@ -188,6 +230,7 @@ TEST_F(RgbFollowLinux, TheSeam) {
     EXPECT_FALSE(nanoseam::rgbfollow::rampHere()) << "the session's Leds module ramps";
     EXPECT_TRUE(nanoseam::rgbfollow::gateDefaults().enable);
     EXPECT_STREQ(nanoseam::rgbfollow::gateDefaults().effect, "follow");
+    EXPECT_TRUE(nanoseam::rgbfollow::gateDefaults().leds);
     EXPECT_TRUE(nanoseam::rgbfollow::screenOn());
 }
 

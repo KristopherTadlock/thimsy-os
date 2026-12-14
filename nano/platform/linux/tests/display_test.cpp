@@ -40,6 +40,7 @@
 
 #include <cutils/properties.h>
 
+#include "NanoCanvasTurn.h"
 #include "compat_test_util.h"
 
 using namespace nanolinux::display;
@@ -58,6 +59,7 @@ struct Recorder {
     int homeTurn = -1;  // the last setHomeTurnDeg; -1: none
     int overlayPlanes = 0;
     std::string output;       // the last useOutput
+    std::string panelMain;    // what the splash or the take-back lit: the main panel of two, else ""
     bool outputLights = true;  // a named output lights at the splash and the take-back
     // DISPLAY-2: the card's fd (-1: no colour calls at all), the lit CRTCs, the frame hook set.
     int fd = -1;
@@ -114,6 +116,7 @@ class FakeKms : public Kms {
         if (r_->takeBackOk) r_->active = true;
         return r_->takeBackOk;
     }
+    std::string panelMain() const override { return r_->panelMain; }  // not a word: a read
     int fd() const override { return r_->fd; }
     std::vector<LitCrtc> litCrtcs() const override { return r_->active ? r_->crtcs : std::vector<LitCrtc>(); }
     void lockRefresh(uint32_t hz) override {
@@ -387,6 +390,39 @@ std::string propOr(const char* key, const char* def = "<unset>") {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get(key, v, def);
     return v;
+}
+
+// DUAL-PANEL (CU-DUAL-PANEL-5): the main panel's name for the session is what is lit now. The
+// take-back lights the displays anew, so a dock or an undock during a game changes it (review of
+// #81: it was written at the splash alone, and stayed as the boot found it).
+TEST_F(DisplayTest, PanelMainFollowsTheTakeBack) {
+    property_set(kPanelMainConnectorKey, "DSI-9");  // an earlier Nano's
+    rec.panelMain = "DSI-2";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
+    ASSERT_TRUE(d->releaseForChild());
+    rec.panelMain = "";  // docked during the game: Nano comes back on the monitor
+    rec.takeBackOk = false;
+    EXPECT_FALSE(d->reacquire());
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");  // nothing lit yet: left as it was
+    rec.takeBackOk = true;
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "");
+    ASSERT_TRUE(d->releaseForChild());
+    rec.panelMain = "DSI-2";  // undocked during the next one: both panels again
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
+}
+
+// The overlay process holds no card: the key is the home's.
+TEST_F(DisplayTest, PanelMainIsNotTheOverlaysToWrite) {
+    property_set(kPanelMainConnectorKey, "DSI-2");
+    rec.panelMain = "";
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_EQ(d->startScanout(-1, true, nullptr), -1);
+    (void)d->reacquire();  // not released: lights nothing, writes nothing
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
 }
 
 // The dock notice's ask (W37-screen, DISP-OUT): kept, read back, and handed to the session through
@@ -1347,4 +1383,37 @@ TEST_F(LinuxDisplayPanels, MainPortAndMountTurn) {
     EXPECT_EQ(panelMountTurnHook(1), 180);
     EXPECT_EQ(panelMountTurnHook(0), 0);
     EXPECT_EQ(panelMountTurnHook(9), 0);
+}
+
+// The port the splash half-turns (drmSetupZeroCopy's choice, canvasturn::mountTurnedPort): the lowest
+// port device.json names a mount turn for; port 1, the firmware's, with no hook or no port named.
+TEST_F(LinuxDisplayPanels, TheTurnedPortIsTheLowestNamed) {
+    using android::canvasturn::mountTurnedPort;
+    using nanolinux::display::panelMountTurnHook;
+    int named = -1;
+    EXPECT_EQ(mountTurnedPort(nullptr, &named), 1);   // the firmware: no hook, persist.gsf.rot.1's port
+    EXPECT_EQ(named, 0);
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 1);   // device.json names none
+    EXPECT_EQ(named, 0);
+    // Rules alone: one port, the bottom panel's port, and a hook that gives no turn for a quarter.
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 1 ? 180 : 0; }, &named), 1);
+    EXPECT_EQ(named, 1);
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 0 ? 180 : 0; }, &named), 0);
+    EXPECT_EQ(named, 1);
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 2 ? 180 : 0; }), 2);   // the count is optional
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 0 || port == 3 ? 180 : 0; }, &named), 0);
+    EXPECT_EQ(named, 2);   // several: the lowest is drawn, and all are counted for the log
+    // Through device.json's keys, as the splash asks (ports 0 to 3 only).
+    property_set("ro.thimsy.device.panels.mount_rotation.3", "180");
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 3);
+    EXPECT_EQ(named, 1);
+    property_set("ro.thimsy.device.panels.mount_rotation.2", "90");   // no half turn: not named
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 3);
+    EXPECT_EQ(named, 1);
+    property_set("ro.thimsy.device.panels.mount_rotation.1", "180");
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 1);
+    EXPECT_EQ(named, 2);
+    property_set("ro.thimsy.device.panels.mount_rotation.0", "180");
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 0);
+    EXPECT_EQ(named, 3);
 }

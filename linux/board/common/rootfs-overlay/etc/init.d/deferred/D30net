@@ -28,12 +28,25 @@
 # Stop waits for udhcpc to end before its pidfile goes (CU-NET-WIFI-3):
 # udhcpc removes its -p file as it exits, so an old one that outlived the
 # stop would remove the pidfile of the one the next start runs.
+#
+# Nano's user may write the config folder and /run/thimsy (OA-27), and this
+# script and wpa_supplicant are root: a name nano put there first (a link, or
+# a file of its own) would be written through, or read as wpa_supplicant's
+# configuration. So the network list is in a folder of root's own, wifi/
+# (0700): wpa_supplicant writes it by a temporary file beside it, which
+# nobody else can then name. A list in the config folder itself (where it was
+# before) is moved there once, only when it is root's own file. /run/thimsy/net
+# is S00base's, made before Nano runs. Each is used only while it is a folder
+# root owns and no link (own_dir): the config folder and /run/thimsy are
+# sticky, so nano cannot replace what root made there.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 thimsy_tool WPA_CLI wpa_cli
 
 TAG=D30net
-CONF=$THIMSY_CONFIG/wpa_supplicant.conf
+CONF_DIR=$THIMSY_CONFIG/wifi
+CONF=$CONF_DIR/wpa_supplicant.conf
+OLD_CONF=$THIMSY_CONFIG/wpa_supplicant.conf
 WPA_PID=$R/run/wpa_supplicant.pid
 WPACLI_PID=$R/run/wpa_cli.pid
 DHCP_PID=$R/run/udhcpc.pid
@@ -55,6 +68,24 @@ wifi_iface() {
 		i=$((i + 1))
 	done
 	return 1
+}
+
+# own_dir DIR: true when DIR is a folder this user (root) owns, and no link.
+own_dir() {
+	[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]
+}
+
+# conf_dir: the list's folder, root's alone, with the list from the config
+# folder moved into it (see the header). False when the name is not root's.
+conf_dir() {
+	mkdir -p "$CONF_DIR" 2>/dev/null
+	own_dir "$CONF_DIR" && chmod 0700 "$CONF_DIR" || return 1
+	[ -e "$CONF" ] && return 0
+	if [ -f "$OLD_CONF" ] && [ ! -L "$OLD_CONF" ] && [ -O "$OLD_CONF" ]; then
+		mv -f "$OLD_CONF" "$CONF" ||
+			thimsy_warn $TAG "the saved networks were not moved to wifi/"
+	fi
+	return 0
 }
 
 # The control socket's group is nano (OA-27; nonroot_nano_plan.md 4.2), so
@@ -195,8 +226,16 @@ start)
 		thimsy_log $TAG "Wi-Fi is on but there is no wlan interface"
 		exit 0
 	fi
+	if ! conf_dir; then
+		thimsy_warn $TAG "${CONF_DIR#"$R"} is not root's own folder: Wi-Fi not started"
+		exit 1
+	fi
 	seed_conf
-	mkdir -p "$NET_RUN"
+	mkdir -p "$NET_RUN" 2>/dev/null
+	if ! own_dir "$NET_RUN"; then
+		thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: Wi-Fi not started"
+		exit 1
+	fi
 	save_default_mtu
 	"$WPA" -B -i "$IFACE" -c "$CONF" -P "$WPA_PID" > /dev/null 2>&1 || {
 		thimsy_warn $TAG "wpa_supplicant failed on $IFACE"
@@ -215,7 +254,9 @@ stop)
 	stop_pidfile "$WPACLI_PID"
 	stop_udhcpc
 	stop_pidfile "$WPA_PID"
-	rm -f "$NET_RUN/active"
+	if own_dir "$NET_RUN"; then
+		rm -f "$NET_RUN/active"
+	fi
 	;;
 *)
 	echo "usage: $0 start|stop" >&2

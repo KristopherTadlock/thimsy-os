@@ -656,7 +656,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
-              facts.docked ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
+              onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
         return true;
     }
 
@@ -745,9 +745,17 @@ GameFacts gameFactsNow() {
     GameFacts f;
     f.locale = getProp(kLocaleKey);
     const std::string output = trimmed(getProp(display::kOutputKey));
-    if (getProp(display::kDockedKey) == "1" && !output.empty() && output != display::kPanelOutput) {
-        f.docked = true;
-        f.output = output;
+    if (!output.empty() && output != display::kPanelOutput) {
+        if (getProp(display::kDockedKey) == "1") {
+            f.docked = true;
+            f.output = output;
+        } else if (trimmed(getProp(display::kMainNowKey)) == display::kMainMonitor) {
+            // Dual Screen, the monitor the main screen: the session never calls that docked, but it
+            // leases the game this connector, so the launch is the monitor's (no turn, its unplug
+            // watched), not the built-in panel's.
+            f.dualMonitor = true;
+            f.output = output;
+        }
     }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
@@ -756,6 +764,8 @@ GameFacts gameFactsNow() {
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
     return f;
 }
+
+bool onMonitor(const GameFacts& facts) { return (facts.docked || facts.dualMonitor) && !facts.output.empty(); }
 
 const std::vector<std::string>& imageLocales() {
     static const std::vector<std::string> kList = [] {
@@ -815,7 +825,7 @@ std::vector<EnvVar> gameVariables(const GameFacts& facts, const std::string& sdl
         v.emplace_back("LANGUAGE", ll_rr + ":" + ll_rr.substr(0, ll_rr.find('_')));
         v.emplace_back("LC_MESSAGES", loc);
     }
-    if (facts.docked && !facts.output.empty()) v.emplace_back("THIMSY_OUTPUT", facts.output);
+    if (onMonitor(facts)) v.emplace_back("THIMSY_OUTPUT", facts.output);
     return v;
 }
 
@@ -954,7 +964,16 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         if (!emudefs::expand(e.second, vars, &v, &why)) return fail(error, def->id + ": " + e.first + ": " + why);
         plan->env.emplace_back(e.first, v);
     }
-    if (entry->rotation.mode == "config") {
+    // RetroArch turns its own picture: retroarchAppend writes video_rotation at every launch
+    // (CU-W40-D2-4). So a retroarch-kind launch never asks anything else for a turn, whatever its
+    // definition says: a rotation mode "hook" there would have the plane hook's copy turn the
+    // picture a second time (CU-W40-D4-4 is for a port whose own SDL cannot be replaced).
+    const bool isRetroarch = def->kind == emudefs::Kind::RetroArch;
+    if (isRetroarch && entry->rotation.mode != "none")
+        ALOGW("%s: rotation mode %s ignored: RetroArch turns its own picture (video_rotation)", def->id.c_str(),
+              entry->rotation.mode.c_str());
+    const std::string rotationMode = isRetroarch ? std::string("none") : entry->rotation.mode;
+    if (rotationMode == "config") {
         // W40-D2e: the emulator turns its own picture from its settings, so Thimsy's SDL must not
         // turn it again (the hook still reads the panel's rotation for its shader pass).
         std::string why;
@@ -963,7 +982,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         plan->rotationValues = entry->rotation.values;
         if (entry->sdl) plan->env.emplace_back(kSdlRotateVar, "0");
     }
-    if (entry->rotation.mode == "hook" && entry->sdl) {
+    if (rotationMode == "hook" && entry->sdl) {
         // ORIENT D4d (CU-W40-D4-4): the plane hook turns this game's frames (the session's
         // THIMSY_TURN_COPY from launch.json's rotation_mode), so a Thimsy SDL that does get loaded
         // must not turn them as well.
@@ -1000,9 +1019,9 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->closeGraceMs = entry->close.graceMs;
     plan->firstFrameTimeoutS = entry->firstFrameTimeoutS;
     plan->exitKey = entry->exitKey;
-    plan->rotationMode = entry->rotation.mode;
+    plan->rotationMode = rotationMode;
     plan->sdl = entry->sdl;
-    plan->retroarch = def->kind == emudefs::Kind::RetroArch;
+    plan->retroarch = isRetroarch;
     plan->rom = rom;
     plan->system = request.system;
     plan->core = core;
@@ -1098,7 +1117,7 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 }
 
 int launchRotation(const GameFacts& facts) {
-    if (facts.docked && !facts.output.empty()) return 0;   // a monitor is never turned
+    if (onMonitor(facts)) return 0;   // a monitor is never turned
     const int r = facts.panelRotation;
     return r == 90 || r == 180 || r == 270 ? r : 0;
 }
@@ -1125,8 +1144,13 @@ bool applyRotationSettings(const LaunchPlan& plan, int rotation, const std::stri
     if (rules.empty()) return fail(error, "no settings for rotation " + std::to_string(rotation));
     if (plan.rotationFile.empty() || plan.rotationFile[0] != '/') return fail(error, "no settings file");
     if (!makeDirs(dirName(plan.rotationFile), error)) return false;
-    if (!android::nanoprovision::provisionFileLocked(lockPath, plan.rotationFile, rules))
-        return fail(error, "the provisioning lock " + lockPath + " could not be taken");
+    bool locked = false;
+    if (!android::nanoprovision::provisionFileLocked(lockPath, plan.rotationFile, rules, &locked)) {
+        if (!locked) return fail(error, "the provisioning lock " + lockPath + " could not be taken");
+        // The lock was held but a rule left the file as it was: reached through a link, not a plain
+        // single-link file, changed under the write, or the write failed (NanoProvisionFile.h).
+        return fail(error, plan.rotationFile + " could not be written");
+    }
     ALOGI("rotation %d: %s's settings in %s", rotation, plan.definition.c_str(), plan.rotationFile.c_str());
     return true;
 }
@@ -1170,7 +1194,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     njson::Value env = njson::Value::makeObject();
     for (const EnvVar& e : mergeVariables(plan.env, variables)) env.set(e.first) = njson::Value::makeString(e.second);
     v.set("env") = env;
-    if (facts.docked && !facts.output.empty()) v.set("output") = njson::Value::makeString(facts.output);
+    if (onMonitor(facts)) v.set("output") = njson::Value::makeString(facts.output);
     v.set("rotation") = njson::Value::makeNumber(launchRotation(facts));
     if (!plan.hook.empty()) v.set("hook") = njson::Value::makeString(plan.hook);
     v.set("display") = njson::Value::makeString(plan.display);

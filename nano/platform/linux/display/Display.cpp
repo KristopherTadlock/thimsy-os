@@ -237,6 +237,7 @@ class LinuxDisplay : public nanoplat::Display {
         if (!output_.empty()) ALOGI("output: the session names %s", output_.c_str());
         kms_->useOutput(output_);
         kms_->earlySplash(earlyDrmFd);  // owns earlyDrmFd from here (main_linux.cpp's is -1)
+        publishPanelMain();
         if (!kms_->active()) {
             ALOGE("startScanout: drmEarlySplash found no display");
             return -1;
@@ -297,6 +298,7 @@ class LinuxDisplay : public nanoplat::Display {
             return false;  // still released: the caller may try again
         }
         released_ = false;
+        publishPanelMain();  // the take-back lit the displays anew: docked or undocked during the child
         followOutput();  // the output named, or the panels when it could not be lit
         // Moved between a (turned) panel and a monitor: the matrix the take-back put back is the
         // other screen's.
@@ -305,6 +307,11 @@ class LinuxDisplay : public nanoplat::Display {
         ALOGI("took the screen back");
         return true;
     }
+
+    // The main panel of two, for the session's split at a game's launch (CU-DUAL-PANEL-5): "" on one
+    // panel or on an output. Written after the splash and after every take-back; the first write
+    // also clears what an earlier Nano left.
+    void publishPanelMain() { setProp(kPanelMainConnectorKey, kms_->panelMain()); }
 
     // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
     // DisplayRoute reads (it names the panel while the ask stands, and Nano follows, followRoute).

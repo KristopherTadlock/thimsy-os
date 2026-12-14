@@ -2391,8 +2391,10 @@ private:
     // from while the game's pad is silenced (Linux: padd's tap). menuFeedPoll keeps the silence in
     // step with sys.gammaos.nano.drop_input, every site that writes it included, and reads the feed's
     // events into mMenuFeed; pollInput reads them as one more device, mMenuFeedFd, after the device
-    // nodes. -1 where the platform has none (Android reads the nodes under drop_input).
-    void menuFeedPoll();
+    // nodes. -1 where the platform has none (Android reads the nodes under drop_input). The parked
+    // overlay's loop, which never reaches pollInput, calls it with parked set: the pad is let go
+    // whatever drop_input says, and nothing is read for the menu.
+    void menuFeedPoll(bool parked = false);
     // A summon on the feed (nanoseam::kMenuSummonEvent, NanoOverlayRaise.h's kSummon*): padd's
     // hotkey layer keeps the function button from the menu and sends its chords instead; each is
     // handled as nano-144's evdev path handles the button (CU-W40-D3-2).

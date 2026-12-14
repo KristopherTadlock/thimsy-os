@@ -21,6 +21,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "core/stack.h"
 #include "shell/hook.h"
 
 /* ---- Recording the game's framebuffers -------------------------------------------------------- */
@@ -33,6 +34,8 @@ static void record_fb(const tp_fb* fb) {
     pthread_mutex_unlock(&tp_g.lock);
 }
 
+static void stack_fb_removed_locked(uint32_t fb_id);
+
 static void forget_fb(uint32_t fb_id) {
     tp_fb removed;
     pthread_mutex_lock(&tp_g.lock);
@@ -40,6 +43,7 @@ static void forget_fb(uint32_t fb_id) {
     if (tp_g.last_game_fb == fb_id) tp_g.last_game_fb = 0;
     /* Path (d) puts back, and `frozen` hands Nano, last_shown_fb first: never a removed one. */
     if (tp_g.last_shown_fb == fb_id) tp_g.last_shown_fb = 0;
+    stack_fb_removed_locked(fb_id); /* nor is a removed one sent to the lower panel again */
     pthread_mutex_unlock(&tp_g.lock);
 }
 
@@ -325,6 +329,8 @@ static const char* game_output_locked(void) {
     return named[0] != '\0' && !s_out.absent ? named : "panel";
 }
 
+static void stack_found_locked(int fd, drmModeResPtr res);
+
 /* With tp_g.lock held: keeps only THIMSY_OUTPUT's connector in res. The connectors are read without
  * a probe (drmModeGetConnectorCurrent): the game probes the one it keeps itself. A named connector
  * that is not there, or reads disconnected (the TV unplugged since the launch), hides nothing. */
@@ -351,6 +357,7 @@ static void filter_resources_locked(int fd, drmModeResPtr res) {
     s_out.active = 1;
     s_out.absent = 0;
     s_out.id = res->connectors[keep];
+    stack_found_locked(fd, res);
     res->connectors[0] = s_out.id; /* the array stays libdrm's, so drmModeFreeResources frees it */
     res->count_connectors = 1;
 }
@@ -368,6 +375,304 @@ static drmModeConnectorPtr hide_connector(drmModeConnectorPtr c) {
     }
     pthread_mutex_unlock(&tp_g.lock);
     return c;
+}
+
+/* ---- Dual-Stack Display's stacked view (DUAL-PANEL-c2, core/stack.h; CU-DUAL-PANEL-9) ---- */
+
+/* tp_g.lock guards it. With THIMSY_OUTPUT_BELOW naming the panel under THIMSY_OUTPUT's (the session's
+ * one lease of both, CU-DUAL-PANEL-8), the game sees the top connector alone with one mode, both
+ * panels stacked; its mode set and flips show the frame's top part on the top CRTC and the rest on
+ * the lease's other CRTC, out of the same framebuffer at a y offset. */
+static struct {
+    int read;              /* THIMSY_OUTPUT_BELOW read (once) */
+    int want;              /* it names a panel, and the hook does not turn the game's frames */
+    char below[32];
+    uint32_t below_id;     /* the lower panel's connector, found by the filter */
+    uint32_t crtcs[2];     /* the lease's two CRTCs (its resources list no others) */
+    int ready;             /* the stacked mode is made: the game is shown it */
+    drmModeModeInfo top_mode, below_mode, tall;
+    int active;            /* the game set the stacked mode: its frames go to both CRTCs */
+    uint32_t top_crtc, below_crtc;
+    uint32_t below_y;      /* the lower part's first line in the game's framebuffer */
+    int below_lit;         /* the lower CRTC shows the game's framebuffer */
+    unsigned busy;         /* the lower CRTC's flips refused (a frame it skips, or gets late) */
+    uint64_t colour_hash;  /* the colour file's text whose colour is on the lower CRTC; 0 for none */
+    /* A lower-CRTC flip refused with EBUSY, for the hook's thread to send again if the game flips
+     * no more (core/stack.h): */
+    uint32_t retry_fb;     /* its framebuffer, the game's own; 0 for none */
+    uint32_t retry_flags;  /* its flags */
+    int retry_fd;          /* the fd it was made on */
+    int64_t retry_at;      /* when it is next tried */
+    int retry_left;        /* tries left */
+} s_stack;
+
+/* The turned copy at any angle keeps the game on the top panel: at 180 degrees too the frame shown
+ * is the hook's copy at one panel's size, so stacking would leave the game unturned (shade_for
+ * makes no hook buffer for a stacked game). */
+static int stack_wanted_locked(void) {
+    if (!s_stack.read) {
+        s_stack.read = 1;
+        if (tp_stack_below(getenv("THIMSY_OUTPUT_BELOW"), s_stack.below, sizeof(s_stack.below))) {
+            tp_turn_init();
+            if (!tp_stack_with_turn(tp_g.turn_deg))
+                tp_log("THIMSY_OUTPUT_BELOW=%s: not stacked under the turned copy", s_stack.below);
+            else
+                s_stack.want = 1;
+        }
+    }
+    return s_stack.want;
+}
+
+/* With tp_g.lock held, from the filter: the lower panel's connector and the lease's two CRTCs. */
+static void stack_found_locked(int fd, drmModeResPtr res) {
+    int i;
+    if (!stack_wanted_locked() || s_stack.below_id != 0) return;
+    for (i = 0; i < res->count_connectors; i++) {
+        drmModeConnectorPtr c = tp_real.drmModeGetConnectorCurrent(fd, res->connectors[i]);
+        char name[48];
+        if (c == NULL) continue;
+        connector_name(c, name, sizeof(name));
+        if (strcmp(name, s_stack.below) == 0 && c->connection != DRM_MODE_DISCONNECTED) s_stack.below_id = c->connector_id;
+        drmModeFreeConnector(c);
+    }
+    if (s_stack.below_id == 0) {
+        tp_log("THIMSY_OUTPUT_BELOW=%s is not connected: one panel", s_stack.below);
+        s_stack.want = 0;
+        return;
+    }
+    if (res->count_crtcs != 2 || res->crtcs == NULL) {
+        tp_log("THIMSY_OUTPUT_BELOW=%s: %d CRTCs, not a lease of two: one panel", s_stack.below, res->count_crtcs);
+        s_stack.want = 0;
+        return;
+    }
+    s_stack.crtcs[0] = res->crtcs[0];
+    s_stack.crtcs[1] = res->crtcs[1];
+}
+
+/* A connector's preferred mode, else its first; 0 when it lists none. */
+static int preferred_mode(const drmModeConnector* c, drmModeModeInfo* out) {
+    int i;
+    if (c == NULL || c->count_modes <= 0 || c->modes == NULL) return 0;
+    for (i = 0; i < c->count_modes; i++)
+        if (c->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
+            *out = c->modes[i];
+            return 1;
+        }
+    *out = c->modes[0];
+    return 1;
+}
+
+static void timing_of(const drmModeModeInfo* m, tp_stack_timing* t) {
+    t->clock = m->clock;
+    t->hdisplay = m->hdisplay;
+    t->hsync_start = m->hsync_start;
+    t->hsync_end = m->hsync_end;
+    t->htotal = m->htotal;
+    t->hskew = m->hskew;
+    t->vdisplay = m->vdisplay;
+    t->vsync_start = m->vsync_start;
+    t->vsync_end = m->vsync_end;
+    t->vtotal = m->vtotal;
+    t->vscan = m->vscan;
+    t->vrefresh = m->vrefresh;
+}
+
+/* With tp_g.lock held: the stacked mode from the top connector c (as the kernel lists it) and the
+ * lower panel's, made once. 0 when they do not stack (logged once): the game then sees the top
+ * panel alone, as without the variable. */
+static int stack_ready_locked(int fd, const drmModeConnector* c) {
+    drmModeConnectorPtr b;
+    tp_stack_timing top, below, tall;
+    int ok;
+    if (s_stack.ready) return 1;
+    if (!s_stack.want || s_stack.below_id == 0) return 0;
+    b = tp_real.drmModeGetConnectorCurrent(fd, s_stack.below_id);
+    ok = preferred_mode(c, &s_stack.top_mode) && preferred_mode(b, &s_stack.below_mode);
+    if (b != NULL) drmModeFreeConnector(b);
+    if (ok) {
+        timing_of(&s_stack.top_mode, &top);
+        timing_of(&s_stack.below_mode, &below);
+        ok = tp_stack_mode(&top, &below, &tall);
+    }
+    if (!ok) {
+        tp_log("THIMSY_OUTPUT_BELOW=%s: the panels' modes do not stack (%ux%u over %ux%u): one panel", s_stack.below,
+               s_stack.top_mode.hdisplay, s_stack.top_mode.vdisplay, s_stack.below_mode.hdisplay,
+               s_stack.below_mode.vdisplay);
+        s_stack.want = 0;
+        return 0;
+    }
+    s_stack.tall = s_stack.top_mode;
+    s_stack.tall.clock = tall.clock;
+    s_stack.tall.vdisplay = tall.vdisplay;
+    s_stack.tall.vsync_start = tall.vsync_start;
+    s_stack.tall.vsync_end = tall.vsync_end;
+    s_stack.tall.vtotal = tall.vtotal;
+    s_stack.tall.type = DRM_MODE_TYPE_PREFERRED | DRM_MODE_TYPE_DRIVER;
+    tp_stack_mode_name(tall.hdisplay, tall.vdisplay, s_stack.tall.name, sizeof(s_stack.tall.name));
+    s_stack.ready = 1;
+    tp_log("Dual-Stack Display: the game sees %s, its top %u lines on %s and the rest on %s", s_stack.tall.name,
+           (unsigned)s_stack.top_mode.vdisplay, output_name_locked(), s_stack.below);
+    return 1;
+}
+
+/* The top connector as the game reads it: one mode, the stacked one. The array stays libdrm's, so
+ * drmModeFreeConnector frees it. A read that lists no modes has no entry to hold the stacked one
+ * (libdrm gives a NULL array with a count of 0): it is left as the kernel gave it, and decides
+ * nothing about the stack, also once the stacked mode is made. */
+static drmModeConnectorPtr stack_connector(int fd, drmModeConnectorPtr c) {
+    if (c == NULL || tp_g.forked) return c;
+    pthread_mutex_lock(&tp_g.lock);
+    if (s_stack.want && s_out.active && c->connector_id == s_out.id && c->connection != DRM_MODE_DISCONNECTED &&
+        c->count_modes > 0 && c->modes != NULL && stack_ready_locked(fd, c)) {
+        c->modes[0] = s_stack.tall;
+        c->count_modes = 1;
+    }
+    pthread_mutex_unlock(&tp_g.lock);
+    return c;
+}
+
+/* Whether a mode the game sets is the stacked one. */
+static int is_stacked_mode(const drmModeModeInfo* m) {
+    return m != NULL && s_stack.ready && m->hdisplay == s_stack.tall.hdisplay && m->vdisplay == s_stack.tall.vdisplay;
+}
+
+/* With tp_g.lock held, after the top CRTC's mode set showed fb (0: turned off): the lower CRTC the
+ * same, at the lower part's line. A refusal is logged; the top panel keeps the game. */
+static void stack_set_below_locked(int fd, uint32_t fb, uint32_t x, uint32_t y) {
+    int r;
+    s_stack.retry_fb = 0; /* this mode set says what the lower panel shows now */
+    if (fb == 0) {
+        if (s_stack.below_lit) tp_real.drmModeSetCrtc(fd, s_stack.below_crtc, 0, 0, 0, NULL, 0, NULL);
+        s_stack.below_lit = 0;
+        return;
+    }
+    s_stack.below_y = y + s_stack.top_mode.vdisplay;
+    r = tp_real.drmModeSetCrtc(fd, s_stack.below_crtc, fb, x, s_stack.below_y, &s_stack.below_id, 1,
+                               &s_stack.below_mode);
+    if (r != 0 && s_stack.below_lit) tp_log("Dual-Stack Display: the lower panel's mode set was refused (%d)", r);
+    if (r != 0 && !s_stack.below_lit) tp_log("Dual-Stack Display: the lower panel's first mode set was refused (%d): the top panel only", r);
+    s_stack.below_lit = r == 0;
+}
+
+static void stack_wake_thread(void) {
+    uint64_t one = 1;
+    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
+    }
+}
+
+/* With tp_g.lock held, after the top CRTC's flip to fb went through: the lower CRTC to the same
+ * framebuffer, keeping its offset, with no event (the game waits for the top's alone). Refused, the
+ * lower panel skips that frame while the game goes on flipping. A frame refused because the lower
+ * CRTC's last flip was still pending (EBUSY) is kept for the hook's thread, which sends it again if
+ * the game flips no more (tp_stack_thread_locked): the two halves would else stay a frame apart for
+ * as long as the game is paused. The kept frame is fb, the one on the top CRTC now, so the game does
+ * not draw into it; it is dropped at the game's next flip or mode set (which show a newer one on
+ * both panels), when the game removes the framebuffer, and when it tears its device down. */
+static void stack_flip_below_locked(int fd, uint32_t crtc_id, uint32_t fb, uint32_t flags) {
+    const uint32_t below_flags = flags & ~(uint32_t)(DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC);
+    const int kept = s_stack.retry_fb != 0; /* the hook's thread already has a time to look at */
+    int r;
+    if (!s_stack.active || !s_stack.below_lit || crtc_id != s_stack.top_crtc) return;
+    s_stack.retry_fb = 0; /* an older refused frame is not wanted any more */
+    r = tp_real.drmModePageFlip(fd, s_stack.below_crtc, fb, below_flags, NULL);
+    if (r == 0) return;
+    if (s_stack.busy++ == 0)
+        tp_log("Dual-Stack Display: a lower-panel flip was refused (%d); a game that goes on flipping skips such frames", r);
+    if (r != -EBUSY) return; /* not a pending flip: sending it again would be refused again */
+    s_stack.retry_fb = fb;
+    s_stack.retry_flags = below_flags;
+    s_stack.retry_fd = fd;
+    s_stack.retry_left = TP_STACK_RETRY_TRIES;
+    s_stack.retry_at = tp_stack_retry_at(tp_now_ns(), tp_g.shade.frame_period_ns);
+    /* The thread's sleep may be endless: it learns of the try here. With a frame kept already it
+     * wakes at that one's time and finds this one's, so a game whose every flip is refused (flips
+     * faster than the lower panel's refresh) does not wake it per frame. */
+    if (!kept) stack_wake_thread();
+}
+
+/* With tp_g.lock held: the game removes fb_id (the kernel may hand the id out again at once). */
+static void stack_fb_removed_locked(uint32_t fb_id) {
+    if (s_stack.retry_fb == fb_id) s_stack.retry_fb = 0;
+}
+
+/* The hook's thread, tp_g.lock held: sends a refused lower-panel frame again once it is due, which
+ * is once the game has not flipped since (a flip drops or replaces the kept frame). No event, as at
+ * the game's own flip. Returns when the thread must look again, 0 for never. */
+int64_t tp_stack_thread_locked(int64_t now) {
+    int r;
+    if (s_stack.retry_fb == 0) return 0;
+    if (now < s_stack.retry_at) return s_stack.retry_at;
+    r = tp_real.drmModePageFlip(s_stack.retry_fd, s_stack.below_crtc, s_stack.retry_fb, s_stack.retry_flags, NULL);
+    if (r == -EBUSY && --s_stack.retry_left > 0) {
+        s_stack.retry_at = tp_stack_retry_at(now, tp_g.shade.frame_period_ns);
+        return s_stack.retry_at;
+    }
+    if (r != 0) tp_log("Dual-Stack Display: the lower panel's frame could not be sent again (%d)", r);
+    s_stack.retry_fb = 0;
+    return 0;
+}
+
+/* With tp_g.lock held, for a game that asks for the atomic cap: whether it is, or will be, shown the
+ * stacked mode. A game may set its caps straight after opening the card, before the reads that
+ * decide the stack (its resources: both panels and the lease's two CRTCs; the top connector: modes
+ * that stack), so the hook makes those reads itself here, through the same steps. 1: stacked. 0: not
+ * (why is logged where it was found). -1: this fd would not say. */
+static int stack_resolve_locked(int fd) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    int ok;
+    if (s_stack.ready) return 1;
+    if (!stack_wanted_locked()) return 0;
+    if (tp_real.drmModeGetResources == NULL || tp_real.drmModeGetConnector == NULL ||
+        tp_real.drmModeGetConnectorCurrent == NULL)
+        return -1;
+    res = tp_real.drmModeGetResources(fd);
+    if (res == NULL) return -1;
+    filter_resources_locked(fd, res); /* the top panel's connector, and through it stack_found_locked */
+    drmModeFreeResources(res);
+    if (!s_stack.want || !s_out.active || s_stack.below_id == 0) return 0;
+    /* The top connector's modes as the kernel holds them; a list never filled is probed, as the
+     * game's own drmModeGetConnector would. */
+    c = tp_real.drmModeGetConnectorCurrent(fd, s_out.id);
+    if (c != NULL && c->count_modes <= 0) {
+        drmModeFreeConnector(c);
+        c = tp_real.drmModeGetConnector(fd, s_out.id);
+    }
+    if (c == NULL) return -1;
+    ok = c->connection != DRM_MODE_DISCONNECTED && c->count_modes > 0 && c->modes != NULL && stack_ready_locked(fd, c);
+    drmModeFreeConnector(c);
+    return ok;
+}
+
+/* drmSetClientCap: the stacked view is the legacy mode set and flip's (SDL's KMSDRM and RetroArch's
+ * drm_ctx use them), so a stacked game asking for the atomic cap is refused it and stays legacy. Only
+ * a stacked one: THIMSY_OUTPUT_BELOW alone does not make the panels stack, so the stack is decided
+ * first (stack_resolve_locked), and a game whose panels do not stack gets the cap it asked for. Where
+ * the fd would not say, the cap is refused, as it was before the stack was decided here. The hook's
+ * own menu asks the real function. */
+TP_EXPORT int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
+    int stacked;
+    tp_real_resolve();
+    if (tp_real.drmSetClientCap == NULL) {
+        errno = ENOSYS;
+        return -1;
+    }
+    if (capability == DRM_CLIENT_CAP_ATOMIC && value != 0 && !tp_g.forked) {
+        pthread_mutex_lock(&tp_g.lock);
+        stacked = stack_resolve_locked(fd);
+        if (stacked == 0 && s_stack.want) {
+            /* The game is atomic from here on: the stacked mode is not shown to it later either. */
+            tp_log("THIMSY_OUTPUT_BELOW=%s: the panels do not stack at the game's atomic cap: one panel", s_stack.below);
+            s_stack.want = 0;
+        }
+        pthread_mutex_unlock(&tp_g.lock);
+        if (stacked != 0) {
+            tp_log("Dual-Stack Display: the game's atomic cap is refused (the stacked view is legacy)");
+            errno = EOPNOTSUPP;
+            return -1;
+        }
+    }
+    return tp_real.drmSetClientCap(fd, capability, value);
 }
 
 /* ---- The turned copy's landscape view (ORIENT D4c, core/turn.h) ---- */
@@ -469,7 +774,7 @@ TP_EXPORT drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t connector_id)
         errno = ENOSYS;
         return NULL;
     }
-    return turn_connector(hide_connector(tp_real.drmModeGetConnector(fd, connector_id)));
+    return turn_connector(stack_connector(fd, hide_connector(tp_real.drmModeGetConnector(fd, connector_id))));
 }
 
 TP_EXPORT drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t connector_id) {
@@ -478,7 +783,7 @@ TP_EXPORT drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t connec
         errno = ENOSYS;
         return NULL;
     }
-    return turn_connector(hide_connector(tp_real.drmModeGetConnectorCurrent(fd, connector_id)));
+    return turn_connector(stack_connector(fd, hide_connector(tp_real.drmModeGetConnectorCurrent(fd, connector_id))));
 }
 
 /* ---- The colour (D-3, S-1/kms-colour) ---- */
@@ -761,6 +1066,19 @@ static void colour_after_setcrtc_locked(int fd, uint32_t crtc) {
     colour_plan_release(fd, &p);
 }
 
+/* With tp_g.lock held: a stacked game's lower CRTC gets the colour too (Dual-Stack Display shows one
+ * picture across both panels, CU-DUAL-PANEL-9). Asked when the lower CRTC is first lit and after
+ * the colour file changed; the file's text is compared, so the same colour is not set twice. The
+ * plan is made for the lower CRTC's own properties, which may differ from the top one's. */
+static void colour_stack_below_locked(int fd) {
+    colour_plan p;
+    if (!s_stack.active || !s_stack.below_lit || s_stack.below_crtc == 0) return;
+    if (colour_plan_make_locked(fd, s_stack.below_crtc, &p) && p.hash != s_stack.colour_hash &&
+        colour_plan_set(fd, s_stack.below_crtc, &p))
+        s_stack.colour_hash = p.hash;
+    colour_plan_release(fd, &p);
+}
+
 void tp_colour_changed_locked(void) {
     colour_plan p;
     if (tp_g.forked || s_colour.crtc == 0 || s_colour.fd < 0 || s_colour.fd != tp_g.drm_fd) return;
@@ -775,6 +1093,7 @@ void tp_colour_changed_locked(void) {
         tp_log("the colour file changed: applied again on CRTC %u", (unsigned)s_colour.crtc);
     }
     colour_plan_release(s_colour.fd, &p);
+    colour_stack_below_locked(s_colour.fd);
 }
 
 /* ---- Refresh Rate Lock (S-25b) ---- */
@@ -1032,6 +1351,8 @@ static void display_forget_locked(void) {
     s_colour.fd = -1;
     s_colour.crtc = 0;
     s_colour.hash = 0;
+    s_stack.colour_hash = 0;
+    s_stack.retry_fb = 0; /* its fd may close next */
     s_lockmode.valid = 0;
 }
 
@@ -1047,6 +1368,8 @@ static int s_frame_shaded, s_frame_turned;
 static uint32_t shade_for(int fd, uint32_t fb_id) {
     uint32_t out = 0, turned;
     s_frame_shaded = s_frame_turned = 0;
+    /* A stacked game's frame shows on two CRTCs at two offsets: no shader buffer (CU-DUAL-PANEL-9). */
+    if (s_stack.active) return 0;
     if ((tp_shade_on_fast() || tp_g.shade.resources_live) && tp_shade_refresh_locked() &&
         tp_shade_flip_action(&tp_g.shade, &tp_g.settings, tp_g.dpy != EGL_NO_DISPLAY, 1) == TP_DO_SHADE)
         out = tp_shade_s1_locked(fd, fb_id, 1);
@@ -1084,6 +1407,7 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
         tp_menu_page_flip_locked(fd, crtc_id, out_fb ? out_fb : fb_id, flags, user_data, &handled);
         if (handled) { /* turned into an atomic commit carrying the menu (2A.4 a) */
             tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
+            stack_flip_below_locked(fd, crtc_id, tp_g.last_shown_fb, flags);
             tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             pthread_mutex_unlock(&tp_g.lock);
             return 0;
@@ -1104,6 +1428,7 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
     if (r == 0) {
         tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
         tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
+        stack_flip_below_locked(fd, crtc_id, tp_g.last_shown_fb, flags);
     }
     if (tp_menu_live()) tp_menu_game_commit_locked(r == 0);
     pthread_mutex_unlock(&tp_g.lock);
@@ -1154,6 +1479,17 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
     pthread_mutex_lock(&tp_g.lock);
     tp_g.drm_fd = fd;
     tp_g.crtc_id = crtc_id;
+    /* Dual-Stack Display (CU-DUAL-PANEL-9): the stacked mode is the top panel's own on this CRTC;
+     * the lower panel gets the rest of the frame after the call. Everything below (the menu, the
+     * rescue, Refresh Rate Lock) sees the top panel's mode. */
+    if (is_stacked_mode(mode) && s_stack.want) {
+        real_mode = s_stack.top_mode;
+        mode = game_mode = &real_mode;
+        if (!s_stack.active) tp_log("Dual-Stack Display: on, CRTC %u on top", (unsigned)crtc_id);
+        s_stack.active = 1;
+        s_stack.top_crtc = crtc_id;
+        s_stack.below_crtc = s_stack.crtcs[0] == crtc_id ? s_stack.crtcs[1] : s_stack.crtcs[0];
+    }
     /* Refresh Rate Lock (S-25b): the connector's mode of the same size at the locked rate. From here
      * on the hook sees that mode as the game's, so the menu's mode comparison and the re-shade's
      * repeated mode set use what is on screen. With the lock off this is one test of a value read
@@ -1199,6 +1535,12 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
         }
     } else {
         r = setcrtc_real(fd, crtc_id, buffer_id, x, y, connectors, count, mode, game_mode);
+    }
+    if (r == 0 && s_stack.active && crtc_id == s_stack.top_crtc) {
+        const int was_lit = s_stack.below_lit;
+        stack_set_below_locked(fd, buffer_id != 0 ? (out_fb ? out_fb : buffer_id) : 0, x, y);
+        /* The lower panel's colour, when it lights: the top's is set below, once per CRTC. */
+        if (!was_lit && s_stack.below_lit) colour_stack_below_locked(fd);
     }
     if (r == 0 && buffer_id != 0) {
         tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);

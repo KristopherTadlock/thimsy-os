@@ -157,7 +157,7 @@ Columns: what Nano does, with evidence; how Linux does it today; how Android doe
 |---|---|---|---|---|
 | `SCHED_FIFO` 80 and nice -20 on the render thread | `NanoMenu.cpp:1339-1341`; also `NanoMenuDrm.cpp:1882`, `NanoMenuOverlay.cpp:553`, `DrasticRunner.cpp:86,5178` | root | root plus `rlimit rtprio 99` | RLIMIT_RTPRIO lets an unprivileged thread take real-time priority up to the limit, and RLIMIT_NICE does the same for negative nice (`sched(7)`). Linux: the session sets both before it drops Nano's uid. Android: keep `SYS_NICE`, as SurfaceFlinger does |
 | `setpriority(ANDROID_PRIORITY_DISPLAY)`, nice -4 | `main.cpp:1034`; `NanoBootSequence.cpp:37`; `NanoThemeEngine.cpp:423` | root | root | RLIMIT_NICE on Linux; `SYS_NICE` on Android |
-| `mlockall(MCL_CURRENT|MCL_FUTURE)` | `NanoMenu.cpp:1421`; off when `persist.gammaos.nano.mlockall=0` | root | `IPC_LOCK` and `rlimit memlock 512 MiB` | RLIMIT_MEMLOCK covers it with no capability (`mlock(2)`). Linux: the session sets 512 MiB. Android: the rc limit already exists, so `IPC_LOCK` can go |
+| `mlockall(MCL_CURRENT|MCL_FUTURE)` | `NanoMenu.cpp:1421`; off when `persist.gammaos.nano.mlockall=0` | root | `IPC_LOCK` and `rlimit memlock 512 MiB` | RLIMIT_MEMLOCK covers it with no capability (`mlock(2)`). Linux: the session sets 512 MiB (*built as no limit, DECISIONS.md CU-REVIEW-30*). Android: the rc limit already exists, so `IPC_LOCK` can go |
 | `/proc/sys/vm/drop_caches` | `NanoMenuOverlay.cpp:851` | compiled (`[core]`); fails with EPERM, harmless [I] | root | moves to the helper (Android), or is dropped |
 | `/proc/sys/vm/dirty_bytes`, `dirty_background_bytes` (the write buffer, wbuf-1 to wbuf-6) | `NanoMenuMtp.cpp` `writeBufferLoop`, through `platform/seams/WriteBuffer.h` | asked of the session (`sys.thimsy.wbuf.cap`; W40-D8f, CU-W40-D8-6) | root | Linux: done (the session's `WriteBuffer` module writes them); Android: Nano writes them itself, so a non-root Android Nano needs the helper |
 | `/proc/<pid>/oom_score_adj` on MediaProvider | `NanoMenuMtp.cpp:127-134,204` | not reached [I] | root | Android: helper |
@@ -315,6 +315,7 @@ Kernel and libc facts the design relies on:
 
 **How the session starts Nano.** In `spawnChild`'s `preExec`, after the jail and before `execvp`, the session:
 1. sets RLIMIT_RTPRIO to 80, RLIMIT_NICE to 40 (nice down to -20) and RLIMIT_MEMLOCK to 512 MiB (the Android figure);
+   *Built differently (the stack review's round 2, DECISIONS.md CU-REVIEW-30): RLIMIT_MEMLOCK is set to no limit. With no `CAP_IPC_LOCK` the figure itself binds, and `mlockall(MCL_CURRENT | MCL_FUTURE)` is refused once the whole address space is over it.*
 2. calls `setgroups(video, render, input, audio, nano)`, `setresgid(nano)` and `setresuid(nano)`, which clears every capability because no ambient set is raised;
 3. calls `prctl(PR_SET_NO_NEW_PRIVS, 1)`, so no setuid binary or file capability gives anything back;
 4. keeps `PR_SET_DUMPABLE` at its default, so `/proc/<pid>` stays owned by Nano.
@@ -339,6 +340,7 @@ Further points:
 - `/run/thimsy/props` becomes `root:nano` with mode 2770 (setgid, so new files take the group). libthimsy writes runtime keys 0660, and 0640 for secret keys the session owns.
 - `persist.props`, its lock and `/storage/.config/thimsy` become `nano`-owned, 0600 and 0700. Nano is the store's writer.
   *Built differently (W40-D14a, DECISIONS.md CU-W40-D14-2 and -3): the file and its lock are `nano`'s, but the folder is root:nano 1770, because it also holds root's `ssh/` and `home/root`, which a Nano-owned folder could swap; root's writers keep the file's owner.*
+  *Changed again (the stack review's round 2, DECISIONS.md CU-REVIEW-26): the lock is root:nano 0660, made new by S00base at every boot, because `fs.protected_regular=2` refuses root's `O_CREAT` open of nano's file in the sticky folder; the file alone is `nano`'s.*
 - The session only reads persist keys. Any key it must write goes through a runtime key, or through an `fchown` after the write.
 - `/run/thimsy/volumes.json` stays 0644.
 
@@ -397,6 +399,7 @@ Further points:
 **Target:** `user system` with `group system graphics input audio media_rw sdcard_rw ext_data_rw everybody external_storage package_info readproc inet`.
 - Capabilities `SYS_NICE BLOCK_SUSPEND`, plus `KILL` on the overlay.
 - `IPC_LOCK` goes, because the rc's `rlimit memlock` covers `mlockall` without it.
+  *To check first (DECISIONS.md CU-REVIEW-30): without the capability the 512 MiB limit itself binds, which is why Linux sets none.*
 - `DAC_OVERRIDE`, `DAC_READ_SEARCH`, `CHOWN`, `FOWNER`, `SYS_ADMIN`, `SYS_PTRACE`, `SYS_CHROOT` and `SYS_RESOURCE` go once their users have moved.
 - This is how SurfaceFlinger runs (`user system`, `capabilities SYS_NICE`).
 - uid `system` passes most framework permission checks: activity start and force-stop, settings, dumpsys, appops [I, verify].
