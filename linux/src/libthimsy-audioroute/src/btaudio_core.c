@@ -68,7 +68,12 @@ int tb_write_key(const char* dir, const char* key, const char* value) {
         return 0;
     }
     len = strlen(value);
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
+    /* The run dir is root:nano 2770 and this runs as root: nano can put a link under the temporary
+     * name, which says this process's id. So a name left there is removed, and the file is made new
+     * and never opened through a link (as libthimsy's writeFileAtomic makes its own): O_EXCL fails
+     * with EEXIST when the name was put back meanwhile, and the key is then not written. */
+    if (unlink(tmp) < 0 && errno != ENOENT) return -errno;
+    fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0660);
     if (fd < 0) return -errno;
     while (done < len) {
         ssize_t w = write(fd, value + done, len - done);
