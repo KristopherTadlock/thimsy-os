@@ -112,7 +112,14 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     // (0 for a keyboard's packet, or one without a pad record: its keys are passed as read). When
     // padd closes the tap (it exited), the socket is closed and the next call tries to reconnect and
     // asks for the lease again, so a restarted padd's tap is picked up while still silenced.
-    size_t readTap(std::vector<struct input_event>* out, std::vector<int>* players = nullptr);
+    // ruleCodes, when given, gets each appended event's code as Nano's editors store a captured button
+    // (nanoabxy::ruleCode's code space, round 2's I1, DECISIONS.md CU-REVIEW-45): a pad's key as padd
+    // sent it, after ABXY Swap and Button Remap and before it is read by its print, at its position by
+    // the pad's family and in gammapad's numbering, which is what padd looks a rule up by
+    // (ButtonActions::seenCode) and what a capture at the home stores from Thimsy Gamepad itself; a
+    // keyboard's key, and any event that is not a key, as read.
+    size_t readTap(std::vector<struct input_event>* out, std::vector<int>* players = nullptr,
+                   std::vector<int>* ruleCodes = nullptr);
 
     // The standby connection (nanoseam::menuFeedStandby, CU-W40-D3-1): on, the tap is kept connected
     // with no lease while the pad is the game's (tried again at most once a second while padd is not

@@ -36,6 +36,7 @@
 
 #include "FakeInput.h"
 #include "HostControl.h"
+#include "NanoPadTransform.h"
 #include "platform/seams/MenuFeed.h"
 
 namespace nanohost {
@@ -133,7 +134,7 @@ int menuFeedFd() {
     return nanohost::gRead;
 }
 
-size_t readMenuFeed(std::vector<struct input_event>* out) {
+size_t readMenuFeed(std::vector<struct input_event>* out, std::vector<int>* ruleCodes) {
     const bool silenced = nanohost::inputRecord().silenced;
     std::vector<struct input_event> got;
     std::lock_guard<std::mutex> lock(nanohost::gMu);
@@ -145,6 +146,12 @@ size_t readMenuFeed(std::vector<struct input_event>* out) {
     }
     nanohost::gRecord.delivered += got.size();
     out->insert(out->end(), got.begin(), got.end());
+    // The runner writes gamepad.rst codes and nothing reads them by a print on the host, so a key's
+    // stored code is its position in gammapad's numbering, as the menu's capture took it before I1.
+    if (ruleCodes) {
+        for (const struct input_event& ev : got)
+            ruleCodes->push_back(ev.type == EV_KEY ? android::padxform::ruleFromStandard(ev.code) : ev.code);
+    }
     return got.size();
 }
 

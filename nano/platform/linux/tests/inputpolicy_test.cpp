@@ -609,3 +609,50 @@ TEST_F(InputPolicyTest, TheSeamsReachTheNewestPolicy) {
     EXPECT_EQ(nanoseam::menuFeedFd(), -1);
     nanoseam::menuFeedStandby(true);  // a no-op
 }
+
+// Round 2's I1 (DECISIONS.md CU-REVIEW-45): beside each event, readTap gives the code a Custom
+// Button Actions capture stores for it, from the key as padd sent it (after ABXY Swap and the pad's
+// remap, as Thimsy Gamepad has it) and the pad's code family, not from the print the menu reads. With
+// ABXY Swap on, the print and the sent key differ, and the capture stored the wrong button.
+TEST_F(InputPolicyTest, TapEventsCarryTheCodeACaptureStores) {
+    property_set("persist.gammaos.gamepad.abxy_swap", "1");
+    nanoabxy::forget(nanoabxy::tapKey(1));
+    nanoabxy::forget(nanoabxy::tapKey(2));
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+
+    // Player 1 (Standard family) sends the left and right buttons; player 2 (an xpad pad, XInput
+    // family 1) sends 307, its left button; a keyboard (player 0) and a summon pass as read.
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_MSC, MSC_SERIAL, 1}, {EV_KEY, BTN_WEST, 1},
+                          {EV_KEY, BTN_EAST, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 2, 1}, {EV_MSC, MSC_SERIAL, 2}, {EV_KEY, 307, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 0, 0}, {EV_KEY, KEY_ENTER, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 2, 7}, {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<struct input_event> evs;
+    std::vector<int> rules;
+    ASSERT_EQ(p->readTap(&evs, nullptr, &rules), 11u);
+    ASSERT_EQ(rules.size(), evs.size());
+    // gammapad's codes: the left button is 307, the top 308, the others as gamepad.rst names them.
+    EXPECT_EQ(rules[1], 307);      // player 1's BTN_WEST
+    EXPECT_EQ(rules[2], BTN_EAST);
+    EXPECT_EQ(rules[5], 307);      // player 2's left button, as XInput sends it
+    EXPECT_EQ(rules[7], KEY_ENTER);
+    EXPECT_EQ(rules[9], 2);        // the summon record's own code
+    EXPECT_EQ(rules[0], evs[0].code);  // a pad record's MSC_SERIAL: as read
+    // ABXY Swap moves the print of the left button to the top, so the old reading of the print
+    // (ruleFromStandard of it) stored the top button's code: I1.
+    EXPECT_EQ(evs[1].code, BTN_NORTH);
+    EXPECT_NE(nanoabxy::ruleFromStandard(evs[1].code), rules[1]);
+
+    // The seam passes the same codes through.
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_MSC, MSC_SERIAL, 1}, {EV_KEY, BTN_WEST, 0}, {EV_SYN, SYN_REPORT, 0}}));
+    evs.clear();
+    rules.clear();
+    ASSERT_EQ(nanoseam::readMenuFeed(&evs, &rules), 3u);
+    ASSERT_EQ(rules.size(), 3u);
+    EXPECT_EQ(rules[1], 307);
+    property_set("persist.gammaos.gamepad.abxy_swap", "0");
+}

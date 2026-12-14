@@ -2402,6 +2402,11 @@ private:
     bool mGamePadSilenced = false;
     int mMenuFeedFd = -1;
     std::deque<::input_event> mMenuFeed;
+    // Beside each event of mMenuFeed, the code a Custom Button Actions capture stores for it
+    // (readMenuFeed's ruleCodes, round 2's I1); nextInputEvent puts the current event's in
+    // mMenuFeedRuleCode, -1 for an event that did not come from the feed.
+    std::deque<int> mMenuFeedRuleCodes;
+    int mMenuFeedRuleCode = -1;
     void quickMenuButtonReleased();
     // Anbernic + Start: the Applications view (buildAppSubmenu) as the only level, and closing it
     // returns to where it was opened from (mAppsReturn).

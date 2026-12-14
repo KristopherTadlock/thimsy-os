@@ -62,7 +62,10 @@ int menuFeedFd();
 
 // Appends the events waiting on the feed and returns how many. While the pad is not silenced it
 // appends nothing (Linux: drops what waits on the standby connection and gives back a summon's
-// lease that was not taken).
-size_t readMenuFeed(std::vector<struct input_event>* out);
+// lease that was not taken). ruleCodes, when given, gets one entry for each appended event: for a
+// key, the code Custom Button Actions' capture stores for it (nanoabxy::ruleCode's code space: the
+// pad's key as its source sent it, before the feed read it by its print; round 2's I1, DECISIONS.md
+// CU-REVIEW-45), and the event's own code for anything else.
+size_t readMenuFeed(std::vector<struct input_event>* out, std::vector<int>* ruleCodes = nullptr);
 
 }  // namespace nanoseam
