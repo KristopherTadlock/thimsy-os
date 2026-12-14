@@ -44,6 +44,8 @@
 
 #include "NanoUsbGuard.h"
 
+#include <errno.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -146,6 +148,8 @@ bool isMtpThread(const char* comm) {
 bool isResponderThread(const char* comm) {
     return comm && strcmp(comm, "io_thread") == 0;
 }
+
+bool countsRefused(int err) { return err == EACCES || err == EPERM; }
 
 void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) {
     std::vector<ThreadIo> mtp;
