@@ -415,6 +415,7 @@ bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, 
     }
     std::string s;
     if (!readString(e, "hook", &s, why)) return false;
+    out->hookStated = !s.empty();
     if (s.empty() || s == "preload") out->hook = Hook::Preload;
     else if (s == "linked") out->hook = Hook::Linked;
     else if (s == "none") out->hook = Hook::None;

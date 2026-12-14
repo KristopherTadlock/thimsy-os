@@ -119,6 +119,7 @@ TEST(NanoEmuDefs, ReadsAStandalone) {
     EXPECT_EQ("/usr/bin/ppsspp", e.argv[0]);
     ASSERT_EQ(2u, e.env.size());
     EXPECT_EQ("HOME", e.env[0].first);   // in the file's order
+    EXPECT_FALSE(e.hookStated);   // W40-D15c: launch.json leaves it out
     EXPECT_EQ(defs::Hook::Preload, e.hook);   // the default
     EXPECT_EQ(defs::Display::Kms, e.display);
     EXPECT_TRUE(e.sdl);
