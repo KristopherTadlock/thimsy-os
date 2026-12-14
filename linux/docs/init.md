@@ -526,10 +526,14 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    CU-W40-D9b-1), mounts the new exFAT at `/run/thimsy/firstboot.seed`,
    copies `ROMs/` and `ES-DE/` onto it, `sync`, unmounts it, and, when
    Nano has no box art index or an empty one, writes
-   `/data/system/nano_scrape/index.json` (0600, its folder 0700) from
+   `/data/system/nano_scrape/index.json` (0600, its folder 0700, both
+   given to `nano`, which reads and rewrites the index; a `nano_scrape` that
+   is a link is refused) from
    `nano-index.json` with `@GAMES@` replaced by `/storage/<the exFAT's
    serial>` (byte 100 of its boot sector as `XXXX-XXXX`, the folder
-   thimsy-session mounts it at) and sets `sys.gammaos.nano.scrape_reload`.
+   thimsy-session mounts it at; read through the partition's own node, which
+   `mkfs.exfat` wrote through, since the disk's node has a cache of its own)
+   and sets `sys.gammaos.nano.scrape_reload`.
    The entry is still Linux reserved, so nothing else mounts or scans it
    meanwhile. A failed mount or copy is logged and the steps go on;
 3. `sfdisk --part-type <disk> 6 EBD0A0A2-B9E5-4433-87C0-68B6B72699C7` (basic
