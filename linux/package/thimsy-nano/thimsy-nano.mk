@@ -94,4 +94,14 @@ define THIMSY_NANO_SS_CREDS
 endef
 THIMSY_NANO_PRE_CONFIGURE_HOOKS += THIMSY_NANO_SS_CREDS
 
+# Follow Screen's sampler at the home is Nano's own since W40-D12 (NanoMenuRgbFollow.cpp with the
+# shared NanoRgbFollow.h; DECISIONS.md CU-W40-D12): its led-follow marker
+# (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>) shows the sampler's rows.
+# Cap::LedFollow also needs the device's RGB LEDs (ro.thimsy.device.leds), so elsewhere they stay hidden.
+define THIMSY_NANO_LED_FOLLOW_MARKER
+	mkdir -p $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/led-follow
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_LED_FOLLOW_MARKER
+
 $(eval $(cmake-package))

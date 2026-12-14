@@ -1,0 +1,12 @@
+{
+  "comment": [
+    "RGB-FOLLOW's hand decision (W40-D12, CU-W40-D12): Follow Screen's sampler at the home is shared code.",
+    "Its rules moved into NanoRgbFollow.h, where the colour goes is behind platform/seams/RgbFollow.h, and",
+    "the selection pipeline it shares with SurfaceFlinger's sampler is nano/GammaRgbProcess.h (a copy kept",
+    "equal to the sibling by tools/nano-tree/tests/test_gammargb_copy.py), so it no longer reaches a sibling.",
+    "It reads NanoMenuDrm.cpp's presented ring, so it is [drm]. This overrides I32 for RGB follow."
+  ],
+  "decisions": {
+    "NanoMenuRgbFollow.cpp": {"section": "drm", "reason": "Follow Screen's sampler at the home, shared (RGB-FOLLOW, CU-W40-D12): Linux locks the GBM back end's linear target for reading"}
+  }
+}

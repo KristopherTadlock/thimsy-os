@@ -133,7 +133,7 @@ constexpr Rule kRules[] = {
     {Cap::Applications, runtimeKey("sys.thimsy.apps.listed"), kNone, "APPS: the list is not empty"},
     {Cap::Fan, deviceFlag("fan"), kNone, "SESSION-SYS: device.json's fan block (not the importer's fans)"},
     {Cap::Leds, deviceFlag("leds"), kNone, "RGB-LED: device.json's RGB leds block (not pending)"},
-    {Cap::LedFollow, deviceFlag("leds"), marker("led-follow"), "RGB-FOLLOW: the plane hook's sampling"},
+    {Cap::LedFollow, deviceFlag("leds"), marker("led-follow"), "RGB-FOLLOW: Follow Screen's sampler (thimsy-nano installs the marker)"},
     {Cap::Accelerometer, deviceFlag("accelerometer"), kNone, "IIO-ACCEL: device.json's sensors.accel"},
     {Cap::SlideSwitch, deviceFlag("slide"), marker("pad-actions"), "PADD-ACTIONS: device.json's slide block, padd acts on it"},
     {Cap::DisplayColour, runtimeKey("sys.thimsy.display.colour"), kNone, "DISPLAY-2: the CRTC has the colour properties"},

@@ -31,8 +31,10 @@
 //   AHardwareBuffer_release destroys the gbm_bo, which closes it.
 // - NanoMenuDrm.cpp frees a target inline (drmStop(), drmSetupZeroCopy()'s unwind loops) and reads
 //   a buffer back through AHardwareBuffer_describe/_lock/_unlock: those four NDK functions are
-//   defined here for this file's handles (link-time substitution). _lock fails: it is reached only
-//   for a target with drmFbId == 0, which this file never makes.
+//   defined here for this file's handles (link-time substitution). _lock maps a buffer for reading
+//   only (gbm_bo_map, GBM_BO_TRANSFER_READ): Follow Screen's sampler (NanoMenuRgbFollow.cpp, W40-D12)
+//   reads the presented target, as Android's locks its CPU_READ_OFTEN buffer. A write lock fails:
+//   NanoMenuDrm.cpp's CPU blit is for a target with drmFbId == 0, which this file never makes.
 // - drmReacquireForHome reopens /dev/dri/card0, so sDrmFd changes between allocations: the
 //   gbm_device follows the current sDrmFd, and a device is destroyed with its last buffer.
 //
@@ -44,9 +46,8 @@
 // bits this file reports that the stub does not declare are kUsage* below (the NDK's values; the
 // stub budget only shrinks, G4-2).
 //
-// It also defines nanoRgbFollowSample() as a no-op: NanoMenuDrm.h declares it and NanoMenu.cpp calls
-// it every home frame, but its Android definition (NanoMenuRgbFollow.cpp, GammaRGB's follow-screen
-// sampler) is [firmware]; v1 has no RGB follow on Linux (G5-7, the host's DrmHost.cpp does the same).
+// nanoRgbFollowSample() is NanoMenuRgbFollow.cpp's, which the Linux build compiles since W40-D12 (it
+// was a no-op here until then; the host's DrmHost.cpp keeps its no-op).
 
 #define LOG_TAG "ThimsyDrmGbm"
 
@@ -88,6 +89,8 @@ namespace {
 constexpr uint64_t kUsageGpuSampledImage = 1ULL << 8;    // AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE
 constexpr uint64_t kUsageGpuFramebuffer = 1ULL << 9;     // AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER
 constexpr uint64_t kUsageComposerOverlay = 1ULL << 11;   // AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY
+constexpr uint64_t kUsageCpuReadMask = 0xFULL;            // AHARDWAREBUFFER_USAGE_CPU_READ_MASK
+constexpr uint64_t kUsageCpuWriteMask = 0xF0ULL;          // AHARDWAREBUFFER_USAGE_CPU_WRITE_MASK
 
 // One gbm_device per DRM fd it was made on; destroyed with its last buffer.
 struct GbmDevice {
@@ -150,12 +153,14 @@ struct AHardwareBuffer {
     uint32_t offset = 0;
     uint64_t modifier = DRM_FORMAT_MOD_INVALID;
     uint64_t usage = 0;
+    void* mapData = nullptr;  // gbm_bo_map's handle while locked for reading
 };
 
 namespace {
 
 void destroyBuffer(AHardwareBuffer* b) {
     if (!b) return;
+    if (b->mapData && b->bo) gbm_bo_unmap(b->bo, b->mapData);
     if (b->dmabufFd >= 0) close(b->dmabufFd);
     std::lock_guard<std::mutex> l(gMu);
     if (b->bo) gbm_bo_destroy(b->bo);
@@ -313,9 +318,6 @@ bool drmAllocAhbTarget(EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarge
     return true;
 }
 
-// GammaRGB's follow-screen sampler (NanoMenuRgbFollow.cpp on Android): not on Linux v1.
-void nanoRgbFollowSample() {}
-
 }  // namespace android
 
 // ------------------------------------------------- the NDK functions NanoMenuDrm.cpp calls on targets
@@ -336,19 +338,42 @@ extern "C" void AHardwareBuffer_describe(const AHardwareBuffer* buffer, AHardwar
     outDesc->stride = buffer->stride / 4;   // in pixels, as Android reports it
 }
 
+// Reading only (W40-D12): the whole buffer is mapped with GBM_BO_TRANSFER_READ, and the lock fails
+// unless the mapping's rows are the buffer's own (the stride _describe reports), so a driver that maps
+// through a copy with other rows makes the sampler hold its colour instead of reading the wrong
+// bytes. The targets are linear, so Mesa maps them in place; the memory is write-combined, which is
+// why the sampler reads about 64 x 64 pixels a sample, a few times a second.
 extern "C" int AHardwareBuffer_lock(AHardwareBuffer* buffer, uint64_t usage, int32_t fence, const ARect* rect,
                                     void** outVirtualAddress) {
-    (void)buffer;
-    (void)usage;
-    (void)rect;
+    (void)rect;   // the whole buffer
     if (fence >= 0) close(fence);   // Android takes ownership of the fence
     if (outVirtualAddress) *outVirtualAddress = nullptr;
-    // Only the CPU-read path for a target with drmFbId == 0 locks, and this back end makes none.
-    return -EINVAL;
+    if (!buffer || !buffer->bo || !outVirtualAddress) return -EINVAL;
+    if ((usage & kUsageCpuReadMask) == 0 || (usage & kUsageCpuWriteMask) != 0) return -EINVAL;
+    if (buffer->mapData) return -EBUSY;
+    uint32_t stride = 0;
+    void* data = nullptr;
+    void* addr = gbm_bo_map(buffer->bo, 0, 0, buffer->width, buffer->height, GBM_BO_TRANSFER_READ, &stride, &data);
+    if (!addr) return -EIO;
+    if (stride != buffer->stride) {
+        gbm_bo_unmap(buffer->bo, data);
+        static bool sLogged = false;
+        if (!sLogged) {
+            sLogged = true;
+            ALOGW("gbm_bo_map: rows of %u bytes, the buffer's are %u: the colour sampler holds its colour",
+                  stride, buffer->stride);
+        }
+        return -EINVAL;
+    }
+    buffer->mapData = data;
+    *outVirtualAddress = addr;
+    return 0;
 }
 
 extern "C" int AHardwareBuffer_unlock(AHardwareBuffer* buffer, int32_t* fence) {
-    (void)buffer;
     if (fence) *fence = -1;
-    return -EINVAL;
+    if (!buffer || !buffer->bo || !buffer->mapData) return -EINVAL;
+    gbm_bo_unmap(buffer->bo, buffer->mapData);
+    buffer->mapData = nullptr;
+    return 0;
 }

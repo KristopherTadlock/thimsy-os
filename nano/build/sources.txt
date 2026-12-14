@@ -159,6 +159,7 @@ NanoUtf8Case.cpp
 # (platform/host's DrmHost.cpp replaces it).
 [drm]
 NanoMenuDrm.cpp
+NanoMenuRgbFollow.cpp
 
 # Android firmware only: the entry point and the firmware platform (platform/firmware, B.6);
 # drastic-nano's runner, GPU and settings and the JNI shim;
@@ -233,6 +234,8 @@ platform/firmware/Platform.cpp
 platform/firmware/Power.cpp
 # platform/firmware/Radios.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Radios.cpp
+# platform/firmware/RgbFollow.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/RgbFollow.cpp
 # platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Settings.cpp
 # platform/firmware/ShaderCompile.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -257,8 +260,6 @@ platform/firmware/WifiConfig.cpp
 platform/firmware/WriteBuffer.cpp
 # NanoMenuDrmBuffers.cpp: the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead
 NanoMenuDrmBuffers.cpp
-# NanoMenuRgbFollow.cpp: reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)
-NanoMenuRgbFollow.cpp
 # NanoBootChime.cpp: the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's
 NanoBootChime.cpp
 # NanoMenuDrasticPark.cpp: parks drastic-nano, the DS player (not on Linux v1)
@@ -287,8 +288,6 @@ DrasticSettings.cpp
 main.cpp
 # NanoMenuDrmBuffers.cpp: [core]/[drm] name what it defines: android::drmAllocAhbTarget
 NanoMenuDrmBuffers.cpp
-# NanoMenuRgbFollow.cpp: [core]/[drm] name what it defines: android::nanoRgbFollowSample
-NanoMenuRgbFollow.cpp
 # NanoBootChime.cpp: [core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more
 NanoBootChime.cpp
 # NanoMenuDrasticPark.cpp: [core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession

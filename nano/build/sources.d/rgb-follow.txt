@@ -1,0 +1,7 @@
+# RGB-FOLLOW (W40-D12, CU-W40-D12): Follow Screen's sampler. The RgbFollow seam's Linux side (the
+# colour to thimsy-session's Leds module) and the host's; the firmware's, platform/firmware/RgbFollow.cpp,
+# is compiled by Android.bp's glob. NanoMenuRgbFollow.cpp is [drm] (split_decisions.d/rgb-follow.json).
+[linux]
+platform/linux/RgbFollow.cpp
+[host]
+platform/host/RgbFollow.cpp
