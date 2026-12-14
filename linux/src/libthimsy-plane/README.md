@@ -27,8 +27,11 @@ CU-DUAL-PANEL-8), the game sees the top connector alone with one mode, the two p
 the panels'). Its mode set of that mode becomes the top panel's own mode on its CRTC and a mode set
 of the lease's other CRTC at the frame's lower half (`y` = the top panel's height); each flip also
 flips the other CRTC, with no event. A stacked game is refused the atomic cap, so it stays on the
-legacy calls the view is made of, and gets no shader buffer. Panels of two widths, a lease of other
-than two CRTCs or the turned copy leave the game the top panel alone.
+legacy calls the view is made of, and gets no shader buffer. The colour file's colour goes on both
+CRTCs, each by its own properties: the lower one's when it is first lit and when the file changes.
+Panels of two widths, a lease of other than two CRTCs or the turned copy (at a quarter turn or at
+180 degrees) leave the game the top panel alone. The game's touch is not remapped: each panel's
+digitizer reaches it as its own evdev device with its own range.
 
 | Part | Files | What |
 |---|---|---|

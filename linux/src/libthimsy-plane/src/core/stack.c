@@ -18,6 +18,8 @@ int tp_stack_below(const char* env, char* out, unsigned cap) {
     return 1;
 }
 
+int tp_stack_with_turn(int turn_degrees) { return turn_degrees == 0; }
+
 int tp_stack_mode(const tp_stack_timing* top, const tp_stack_timing* below, tp_stack_timing* out) {
     uint32_t add, v, vss, vse, vt;
     uint64_t clock;

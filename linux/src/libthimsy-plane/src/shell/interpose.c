@@ -382,7 +382,7 @@ static drmModeConnectorPtr hide_connector(drmModeConnectorPtr c) {
  * the lease's other CRTC, out of the same framebuffer at a y offset. */
 static struct {
     int read;              /* THIMSY_OUTPUT_BELOW read (once) */
-    int want;              /* it names a panel, and the view is not turned */
+    int want;              /* it names a panel, and the hook does not turn the game's frames */
     char below[32];
     uint32_t below_id;     /* the lower panel's connector, found by the filter */
     uint32_t crtcs[2];     /* the lease's two CRTCs (its resources list no others) */
@@ -393,15 +393,18 @@ static struct {
     uint32_t below_y;      /* the lower part's first line in the game's framebuffer */
     int below_lit;         /* the lower CRTC shows the game's framebuffer */
     unsigned busy;         /* the lower CRTC's flips refused (a frame it then skips) */
+    uint64_t colour_hash;  /* the colour file's text whose colour is on the lower CRTC; 0 for none */
 } s_stack;
 
-static int view_turned(void);
-
+/* The turned copy at any angle keeps the game on the top panel: at 180 degrees too the frame shown
+ * is the hook's copy at one panel's size, so stacking would leave the game unturned (shade_for
+ * makes no hook buffer for a stacked game). */
 static int stack_wanted_locked(void) {
     if (!s_stack.read) {
         s_stack.read = 1;
         if (tp_stack_below(getenv("THIMSY_OUTPUT_BELOW"), s_stack.below, sizeof(s_stack.below))) {
-            if (view_turned())
+            tp_turn_init();
+            if (!tp_stack_with_turn(tp_g.turn_deg))
                 tp_log("THIMSY_OUTPUT_BELOW=%s: not stacked under the turned copy", s_stack.below);
             else
                 s_stack.want = 1;
@@ -963,6 +966,19 @@ static void colour_after_setcrtc_locked(int fd, uint32_t crtc) {
     colour_plan_release(fd, &p);
 }
 
+/* With tp_g.lock held: a stacked game's lower CRTC gets the colour too (Dual-Stack Display shows one
+ * picture across both panels, CU-DUAL-PANEL-9). Asked when the lower CRTC is first lit and after
+ * the colour file changed; the file's text is compared, so the same colour is not set twice. The
+ * plan is made for the lower CRTC's own properties, which may differ from the top one's. */
+static void colour_stack_below_locked(int fd) {
+    colour_plan p;
+    if (!s_stack.active || !s_stack.below_lit || s_stack.below_crtc == 0) return;
+    if (colour_plan_make_locked(fd, s_stack.below_crtc, &p) && p.hash != s_stack.colour_hash &&
+        colour_plan_set(fd, s_stack.below_crtc, &p))
+        s_stack.colour_hash = p.hash;
+    colour_plan_release(fd, &p);
+}
+
 void tp_colour_changed_locked(void) {
     colour_plan p;
     if (tp_g.forked || s_colour.crtc == 0 || s_colour.fd < 0 || s_colour.fd != tp_g.drm_fd) return;
@@ -977,6 +993,7 @@ void tp_colour_changed_locked(void) {
         tp_log("the colour file changed: applied again on CRTC %u", (unsigned)s_colour.crtc);
     }
     colour_plan_release(s_colour.fd, &p);
+    colour_stack_below_locked(s_colour.fd);
 }
 
 /* ---- Refresh Rate Lock (S-25b) ---- */
@@ -1234,6 +1251,7 @@ static void display_forget_locked(void) {
     s_colour.fd = -1;
     s_colour.crtc = 0;
     s_colour.hash = 0;
+    s_stack.colour_hash = 0;
     s_lockmode.valid = 0;
 }
 
@@ -1417,8 +1435,12 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
     } else {
         r = setcrtc_real(fd, crtc_id, buffer_id, x, y, connectors, count, mode, game_mode);
     }
-    if (r == 0 && s_stack.active && crtc_id == s_stack.top_crtc)
+    if (r == 0 && s_stack.active && crtc_id == s_stack.top_crtc) {
+        const int was_lit = s_stack.below_lit;
         stack_set_below_locked(fd, buffer_id != 0 ? (out_fb ? out_fb : buffer_id) : 0, x, y);
+        /* The lower panel's colour, when it lights: the top's is set below, once per CRTC. */
+        if (!was_lit && s_stack.below_lit) colour_stack_below_locked(fd);
+    }
     if (r == 0 && buffer_id != 0) {
         tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
         tp_g.last_shown_fb = out_fb ? out_fb : buffer_id;

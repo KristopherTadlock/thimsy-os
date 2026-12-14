@@ -50,6 +50,8 @@
  *                   connector lists one 640x960 mode; its mode set lights both CRTCs, the lower at
  *                   y=480; each flip goes to both, the lower with no event; the atomic cap is refused
  *   stack_mismatch  panels of two widths: the top panel's own mode, and the atomic cap passes
+ *   stack_turned    the turned copy at 180 degrees: not stacked, the top panel's own mode
+ *   stack_colour    a stacked game's colour file goes on both CRTCs, and again on both when it changes
  *   colour          the colour file as DISPLAY-2 writes it (matrix, gains, dim): with a CTM and a
  *                   GAMMA_LUT, CTM = matrix and the gains as a ramp of GAMMA_LUT_SIZE, on the CRTC
  *                   after the game's first SetCrtc, once; a change during the game applied again;
@@ -1766,6 +1768,79 @@ static void scenario_turn_landscape(void) {
     no_violations();
 }
 
+/* The turned copy keeps a Dual-Stack Display game on the top panel at a half turn too: the frame
+ * shown is then the hook's copy at one panel's size, which the lower CRTC cannot show the rest of
+ * (CU-DUAL-PANEL-9; review of #85, where only a quarter turn was held back and a stacked game on a
+ * panel mounted upside down showed unturned). */
+static void scenario_stack_turned(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    setenv("THIMSY_OUTPUT", "DSI-1", 1);
+    setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
+    turn_env("180");
+    dev_two_panels();
+    res = drmModeGetResources(10);
+    drmModeFreeResources(res);
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 480,
+          "the top panel's own mode under a half turn (%ux%u)", c ? c->modes[0].hdisplay : 0, c ? c->modes[0].vdisplay : 0);
+    drmModeFreeConnector(c);
+    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0, "the atomic cap is the game's: not stacked");
+    no_violations();
+}
+
+/* A stacked game's colour goes on both CRTCs, at its mode set and when the file changes during the
+ * game (review of #85: the lower panel kept whatever the last client left on it). Both CRTCs have
+ * a CTM alone, so the DC dim reads in the CTM's first entry. */
+static void scenario_stack_colour(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    drmModeModeInfo mode;
+    game g;
+    uint32_t conn = 70;
+    uint64_t m[9];
+    int i, applied, sets;
+    setenv("THIMSY_OUTPUT", "DSI-1", 1);
+    setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 1 1\ndim 0.5\n");
+    dev_two_panels();
+    fk_crtc_colour(CRTC, 0);
+    fk_crtc_colour(VP1, 0);
+    res = drmModeGetResources(10);
+    drmModeFreeResources(res);
+    memset(&mode, 0, sizeof(mode));
+    memset(m, 0, sizeof(m));
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 960, "the stacked mode");
+    if (c != NULL && c->count_modes == 1) mode = c->modes[0];
+    drmModeFreeConnector(c);
+    game_buffers(&g, 640, 960);
+    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
+    CHECK(fk_crtc_ctm(CRTC, m) && m[0] == 0x80000000ull, "the top CRTC has the colour (%llx):\n%s",
+          (unsigned long long)m[0], fk_log());
+    memset(m, 0, sizeof(m));
+    CHECK(fk_crtc_ctm(VP1, m) && m[0] == 0x80000000ull && m[4] == 0x80000000ull && m[8] == 0x80000000ull,
+          "and the lower CRTC the same (%llx):\n%s", (unsigned long long)m[0], fk_log());
+    sets = fk_log_count("setprop");
+    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[1], 0, 0, &conn, 1, &mode) == 0, "a later mode set");
+    CHECK(fk_log_count("setprop") == sets, "sets no colour again");
+
+    /* The DC dim moves during the game: both panels follow. The hook's thread started at the mode
+     * set; it has its watch on the file's folder a moment later. */
+    sleep_ms(300);
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 1 1\ndim 0.25\n");
+    for (i = 0, applied = 0; i < 40 && !applied; i++) {
+        sleep_ms(25);
+        memset(m, 0, sizeof(m));
+        applied = fk_crtc_ctm(VP1, m) && m[0] == 0x40000000ull;
+    }
+    CHECK(applied, "the lower CRTC follows the file within a second (%llx):\n%s", (unsigned long long)m[0], fk_log());
+    memset(m, 0, sizeof(m));
+    CHECK(fk_crtc_ctm(CRTC, m) && m[0] == 0x40000000ull, "with the top one (%llx)", (unsigned long long)m[0]);
+    CHECK(fk_blobs_live() == 0, "no blob left behind");
+    no_violations();
+}
+
 /* ---- The CPU Quick Menu (rescue.sock, W40-D13b) ----------------------------------------------- */
 
 /* thimsy-rescue's side of a link: the hook's hello at the mode's size, then its two buffers for the
@@ -2069,6 +2144,7 @@ static const scenario kScenarios[] = {
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},
     {"stack", scenario_stack},                 {"stack_mismatch", scenario_stack_mismatch},
+    {"stack_turned", scenario_stack_turned},   {"stack_colour", scenario_stack_colour},
     {"colour_dim", scenario_colour_dim},       {"colour_atomic", scenario_colour_atomic},
     {"refresh_lock", scenario_refresh_lock},
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},

@@ -369,6 +369,13 @@ static void test_stack(void) {
     CHECK(!tp_stack_below("", buf, sizeof(buf)) && buf[0] == '\0', "empty names none");
     CHECK(!tp_stack_below(NULL, buf, sizeof(buf)), "unset names none");
     CHECK(!tp_stack_below("HDMI-A-1x", buf, sizeof(buf)), "too long names none");
+    /* The turned copy (THIMSY_TURN_COPY on a rotated panel) and the stacked view do not go together:
+     * a half turn is a copy as much as a quarter turn is (review of #85). */
+    CHECK(tp_stack_with_turn(tp_turn_degrees(NULL, 180)) && tp_stack_with_turn(tp_turn_degrees("1", 0)),
+          "no turn: the panels stack");
+    CHECK(!tp_stack_with_turn(tp_turn_degrees("1", 90)) && !tp_stack_with_turn(tp_turn_degrees("1", 270)),
+          "a quarter turn does not stack");
+    CHECK(!tp_stack_with_turn(tp_turn_degrees("1", 180)), "a half turn does not stack either");
 }
 
 int main(void) {

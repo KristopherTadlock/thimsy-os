@@ -32,6 +32,12 @@ typedef struct {
  * names one ("" and anything as long as cap are none). Returns 1 when it does. */
 int tp_stack_below(const char* env, char* out, unsigned cap);
 
+/* Whether the stacked view goes with the hook's turn for this launch (tp_turn_degrees): only with
+ * none. A turned game's frame is the hook's own copy at one panel's size (core/turn.h), which no
+ * second CRTC can scan the rest of, at a quarter turn or at 180 degrees alike; such a game keeps the
+ * top panel and its turn (CU-DUAL-PANEL-9). */
+int tp_stack_with_turn(int turn_degrees);
+
 /* The stacked mode from the top panel's and the lower panel's: the top's horizontal timing, its
  * vertical timing with the lower panel's lines added to the active part, and the pixel clock grown
  * with the total so the refresh rate the game works out stays the top's. 0 (out untouched) when the
