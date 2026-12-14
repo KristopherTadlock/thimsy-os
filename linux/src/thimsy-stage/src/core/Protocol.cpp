@@ -66,6 +66,10 @@ bool reasonWord(std::string_view w, unsigned* out) {
         *out = kReasonClock;
         return true;
     }
+    if (w == "rescue") {
+        *out = kReasonRescue;
+        return true;
+    }
     return false;
 }
 
@@ -153,6 +157,7 @@ std::string reasonsText(unsigned reasons) {
     add(kReasonMenu, "menu");
     add(kReasonClock, "clock");
     add(kReasonSleep, "sleep");
+    add(kReasonRescue, "rescue");
     return out.empty() ? std::string("none") : out;
 }
 

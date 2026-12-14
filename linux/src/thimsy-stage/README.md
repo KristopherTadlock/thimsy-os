@@ -51,7 +51,13 @@ What it does:
   `sys.gammaos.nano.rescue_active=0` first, since a key left at 1 keeps the overlay from raising.
   While the rescue says its menu is up (`rescue-active 1`, sent with the key), the overlay's restart
   waits, so a crash under a wedged GPU does not use up the overlay's five; at `rescue-active 0` it
-  goes on. A rescue that exits with its menu up has the stage write the key back to 0. The launch's
+  goes on. A rescue that exits with its menu up has the stage write the key back to 0. The stage
+  is the rescue's init, so it keeps the service state the overlay reads before it leaves a raise to
+  the CPU menu, Android init's `init.svc.nano-rescue`: `stopped` at its own start and at the
+  rescue's exit, `running` from the fork (as thimsy-session keeps the scraper's, W37-docs-1). The
+  rescue holds the game with a reason of its own (`pause rescue`): an exit or reset of the overlay
+  drops only `menu` and `clock`, so the game stays held under the CPU menu, and an exit of the
+  rescue drops `rescue`, so no game stays held with no menu to resume it from. The launch's
   end stops both children (SIGTERM, SIGKILL after 1 s) and the stage exits once both have gone.
 - **Watches the heartbeat.** While the menu is shown the overlay sends `heartbeat` every 500 ms
   and `heartbeat off` when it hides. 2 s without one (on `CLOCK_MONOTONIC`; never while the
@@ -80,8 +86,8 @@ root or the stage's own uid. When the session passes an already bound listening 
 
 | Verb | From | What it does |
 |---|---|---|
-| `pause [menu\|clock]` | the overlay (`GamePause`) | adds the reason (default `menu`) |
-| `resume [menu\|clock]` | the overlay | removes it |
+| `pause [menu\|clock\|rescue]` | the overlay (`GamePause`); `thimsy-rescue` (`rescue`) | adds the reason (default `menu`) |
+| `resume [menu\|clock\|rescue]` | the overlay; `thimsy-rescue` (`rescue`) | removes it |
 | `close` | the overlay, padd (hold-quit, the `exit` driver) | the ladder |
 | `close now` | the overlay (`GamePause::closeGame`), padd | `cgroup.kill` at once |
 | `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |

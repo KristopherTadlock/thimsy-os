@@ -23,8 +23,10 @@
 //            pid through the stage); /run/thimsy/launch.json's ROM and definition for the Close
 //            dialog's name; the screen from sys.thimsy.power.state; the CPU Quick Menu setting
 //            (persist.gammaos.nano.rescue.always); the overlay alive from the heartbeat's pid.
-//   Actions  suspend and resume: the stage's `pause` and `resume`; terminate: `close now` (OA-80);
-//            killDirect: the session's `quit-game` request; thawDirect: `resume` again; power: the
+//   Actions  suspend and resume: the stage's `pause rescue` and `resume rescue` (a reason of its
+//            own: the overlay's exit drops only the overlay's, and the stage drops this one when
+//            thimsy-rescue exits); terminate: `close now` (OA-80);
+//            killDirect: the session's `quit-game` request; thawDirect: `resume rescue` again; power: the
 //            session's `poweroff` and `reboot`; restartOverlay: `overlay-reset`; setDropInput: the
 //            intercept lease on thimsy-rescue's own tap connection (a callback, the main's input);
 //            setRescueActive: sys.gammaos.nano.rescue_active (the overlay leaves the raise to the

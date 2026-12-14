@@ -9,8 +9,10 @@
 //          also gets PAUSE_TOGGLE. Never the cgroup freezer, which would freeze the hook's thread.
 //   clock  the PSP clock's Freeze App Under Clock: held the same way as menu.
 //   sleep  the session's sleep: the cgroup freezer (cgroup.freeze 1), thawed when it is removed.
+//   rescue thimsy-rescue's CPU Quick Menu: held the same way as menu, in a reason of its own, so
+//          the overlay's exit (which drops menu and clock) leaves it, and the rescue's exit drops it.
 //
-// RetroArch (the rule both builds share, nano/NanoRetroArchCmd.h, OA-73): when menu or clock is
+// RetroArch (the rule both builds share, nano/NanoRetroArchCmd.h, OA-73): when menu, clock or rescue is
 // first held, GET_STATUS on stdin; PAUSE_TOGGLE only when it answers PLAYING (a game the player
 // paused stays paused). When the last of them goes, GET_STATUS again; PAUSE_TOGGLE back only when
 // the stage toggled it and it is still PAUSED. A question waits statusMs (500 ms) for its answer;
@@ -20,7 +22,7 @@
 // While frozen nothing is asked (RetroArch cannot answer); the thaw asks what is still open.
 //
 // A wake from sleep with either overlay open leaves menu in place: the thaw touches only sleep.
-// A close drops menu and clock with no PAUSE_TOGGLE back (RetroArch quits paused) and thaws.
+// A close drops menu, clock and rescue with no PAUSE_TOGGLE back (RetroArch quits paused) and thaws.
 #pragma once
 
 #include <cstdint>
@@ -43,7 +45,7 @@ class RunState {
 
     Acts add(Ms now, unsigned reason);
     Acts remove(Ms now, unsigned reason);
-    // A close: menu and clock dropped with no PAUSE_TOGGLE back; thaw: also leave the freezer.
+    // A close: menu, clock and rescue dropped with no PAUSE_TOGGLE back; thaw: also leave the freezer.
     Acts dropHolds(bool thaw);
     // A GET_STATUS answer from RetroArch's stdout.
     Acts raStatus(Ms now, thimsyra::RaStatus status);

@@ -24,6 +24,9 @@
 //                 menu is up (`rescue-active 1`, as it sets sys.gammaos.nano.rescue_active) the
 //                 overlay's restart waits; a rescue that exits with its menu up has the stage clear
 //                 the key, which nothing else would. The launch's end stops it with the overlay.
+//                 Its hold on the game is its own reason (`pause rescue`): the overlay's exit or
+//                 reset leaves it, and the rescue's exit drops it. The stage is the rescue's init,
+//                 so it keeps the service state the overlay reads (kKeyRescueSvc).
 //   heartbeat     Watchdog.h; when it fires, or at padd's `overlay-reset`, the overlay's reasons go,
 //                 the overlay is killed and started again at once. The game keeps running.
 //   path          the hook's path, kept for `status`; `path none` emits the miss record (Act Miss).
@@ -51,6 +54,11 @@ constexpr const char* kKeyOverlayPath = "sys.thimsy.overlay.path";
 // Written by thimsy-rescue (NanoRescueCore's setRescueActive) and read by the overlay; the stage only
 // clears it when no rescue can (at start, and when the rescue exits with its menu up).
 constexpr const char* kKeyRescueActive = "sys.gammaos.nano.rescue_active";
+// Android init's state of the nano-rescue service, which the overlay reads before it leaves a raise
+// to the CPU Quick Menu (NanoMenuOverlay.cpp, overlayRescueRunning). The stage is thimsy-rescue's
+// init on Linux, so it keeps the key, as thimsy-session keeps the scraper's (W37-docs-1): "stopped"
+// at its own start and at the rescue's exit, "running" from the fork.
+constexpr const char* kKeyRescueSvc = "init.svc.nano-rescue";
 // The launch guard's Linux signal (nano-144 launchhang-7, C3; DECISIONS.md CU-W40-C3): the
 // stage's start on CLOCK_BOOTTIME (the clock Nano's elapsedRealtime reads), and the launch's
 // definition once the game's first frame reached the plane hook ("" until then). Nano's Linux
@@ -142,6 +150,8 @@ class StageCore {
     bool rescueOn() const { return setup_.overlay && setup_.rescue; }
     // The CPU Quick Menu is up (rescue-active) or down: the overlay's restart waits while it is up.
     Acts setRescueActive(bool on);
+    // kKeyRescueSvc follows the rescue's process; written only when it changes.
+    Acts setRescueSvc(bool running);
     // Neither child runs or is being forked (finish() waits for that).
     bool childrenGone() const;
     // finish(): SIGTERM to every child that runs; true when one does.
@@ -166,6 +176,7 @@ class StageCore {
     bool mainExited_ = false;
     bool killPending_ = false;      // the stage killed the overlay to restart it
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
+    bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"
     bool drawn_ = false;            // the game's first frame was reported (kKeyGameDrawn)
     bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
     Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM

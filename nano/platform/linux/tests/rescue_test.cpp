@@ -241,7 +241,9 @@ TEST(RescueActions, TheGameIsPausedResumedAndClosedThroughTheStage) {
     EXPECT_EQ(a.terminate(game, 7), nrc::CallResult::Ok);
     a.thawDirect(game, 7);
     a.restartOverlay();
-    EXPECT_EQ(f.stage, (std::vector<std::string>{"pause", "resume", "close now", "resume", "overlay-reset"}));
+    // The hold is the rescue's own reason, so the stage keeps it apart from the overlay's.
+    EXPECT_EQ(f.stage, (std::vector<std::string>{"pause rescue", "resume rescue", "close now", "resume rescue",
+                                                 "overlay-reset"}));
     EXPECT_TRUE(f.session.empty());
 }
 
@@ -366,7 +368,7 @@ TEST(RescueCore, AGpuStuckUnderTheOverlayOpensTheCpuMenuOverThePausedGame) {
     // The stage holds the overlay's restart before the game is paused.
     ASSERT_GE(f.stage.size(), 2u);
     EXPECT_EQ(f.stage[0], "rescue-active 1");
-    EXPECT_EQ(f.stage[1], "pause");
+    EXPECT_EQ(f.stage[1], "pause rescue");
     nshm::unmap(hb);
 }
 

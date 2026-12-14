@@ -147,8 +147,10 @@ nrc::CallResult LinuxActions::verb(const char* v) {
     return nrc::CallResult::TimedOut;
 }
 
-nrc::CallResult LinuxActions::suspend(const nfocus::Focus&, int) { return verb("pause"); }
-nrc::CallResult LinuxActions::resume(const nfocus::Focus&, int) { return verb("resume"); }
+// The hold is the rescue's own reason: the overlay's exit or reset (the stage drops menu and clock
+// then) leaves the game held under this menu, and the stage drops it if this process dies.
+nrc::CallResult LinuxActions::suspend(const nfocus::Focus&, int) { return verb("pause rescue"); }
+nrc::CallResult LinuxActions::resume(const nfocus::Focus&, int) { return verb("resume rescue"); }
 nrc::CallResult LinuxActions::terminate(const nfocus::Focus&, int) { return verb("close now"); }
 
 bool LinuxActions::killDirect(const nfocus::Focus&, int) {
@@ -156,7 +158,7 @@ bool LinuxActions::killDirect(const nfocus::Focus&, int) {
     return mOpt.sessionRequest("quit-game");
 }
 
-void LinuxActions::thawDirect(const nfocus::Focus&, int) { mOpt.stageVerb("resume"); }
+void LinuxActions::thawDirect(const nfocus::Focus&, int) { mOpt.stageVerb("resume rescue"); }
 void LinuxActions::power(bool reboot) { mOpt.sessionRequest(reboot ? "reboot" : "poweroff"); }
 void LinuxActions::restartOverlay() { mOpt.stageVerb("overlay-reset"); }
 void LinuxActions::setDropInput(bool on) { mOpt.dropInput(on); }

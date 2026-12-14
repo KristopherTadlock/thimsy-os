@@ -416,8 +416,130 @@ TEST(StageCore, ARescueThatDiesWithItsMenuUpClearsTheKeyAndTheHold) {
 TEST(StageCore, ARescueThatExitsWithItsMenuDownLeavesTheKey) {
     Rescued x;
     Acts a = x.r.core.rescueExited(500);
-    EXPECT_EQ(count(a, ActKind::SetKey), 0);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 0);
+    EXPECT_EQ(count(a, ActKind::SetKey), 1);            // only its service state (below)
     EXPECT_EQ(count(x.r.core.onTick(1500), ActKind::StartRescue), 1);
+}
+
+// The stage is thimsy-rescue's init: it keeps the service state the overlay reads before it leaves
+// a raise to the CPU Quick Menu (init.svc.nano-rescue, Android init's key).
+TEST(StageCore, TheRescuesServiceStateFollowsItsProcess) {
+    StageCore c(StageConfig(), withRescue());
+    Acts a = c.start(0);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueSvc), 1);      // a stale "running" is cleared
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueSvc)].value, "stopped");
+    EXPECT_LT(indexOf(a, ActKind::SetKey, kKeyRescueSvc), indexOf(a, ActKind::StartOverlay));
+    c.overlayStarted(0, 50);
+    a = c.rescueStarted(5, 70);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueSvc), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueSvc)].value, "running");
+    c.gameSpawned(10, 100);
+    a = c.rescueExited(500);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueSvc), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueSvc)].value, "stopped");
+    a = c.onTick(1500);                                          // the restart
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyRescueSvc), 0);      // not running until it is forked
+    a = c.rescueStarted(1510, 71);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueSvc)].value, "running");
+}
+
+TEST(StageCore, ARescueThatCouldNotStartIsNotCalledRunning) {
+    StageCore c(StageConfig(), withRescue());
+    c.start(0);
+    c.overlayStarted(0, 50);
+    EXPECT_EQ(count(c.rescueStarted(5, -1), ActKind::SetKey, kKeyRescueSvc), 0);
+}
+
+TEST(StageCore, TheServiceStateIsStoppedWithoutARescueAndUnwrittenWithoutAnOverlay) {
+    StageCore none(StageConfig(), setupFor(false));              // the overlay, no rescue
+    Acts a = none.start(0);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueSvc), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueSvc)].value, "stopped");
+    StageCore noOverlay(StageConfig(), withRescue(false));       // nothing reads it
+    EXPECT_EQ(count(noOverlay.start(0), ActKind::SetKey, kKeyRescueSvc), 0);
+}
+
+TEST(StageCore, AStageThatStopsWaitingForTheRescueWritesItStopped) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "close now");
+    r.core.gameExited(10);
+    r.core.overlayExited(20);
+    Acts a;
+    for (Ms t = 100; t <= 20000 && !r.core.done(); t += 100) append(&a, r.core.onTick(t));   // the rescue never exits
+    ASSERT_TRUE(r.core.done());
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueSvc), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueSvc)].value, "stopped");
+}
+
+// The rescue's hold is a reason of its own (`pause rescue`): the overlay's reasons go with the
+// overlay, the rescue's with the rescue.
+TEST(StageCore, TheOverlaysExitLeavesTheRescuesHold) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "rescue-active 1");
+    EXPECT_EQ(r.reply(0, "pause rescue"), "ok");
+    r.verb(0, "pause");                                 // the hung overlay's own menu
+    r.core.overlayExited(10);
+    EXPECT_FALSE(r.core.runState().has(kReasonMenu));
+    EXPECT_TRUE(r.core.runState().has(kReasonRescue));
+    EXPECT_TRUE(r.core.runState().held());              // the game stays held under the CPU menu
+    EXPECT_EQ(r.reply(600, "resume rescue"), "ok");
+    EXPECT_FALSE(r.core.runState().held());
+}
+
+TEST(StageCore, AnOverlayResetLeavesTheRescuesHold) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "rescue-active 1");
+    r.verb(0, "pause rescue");
+    r.verb(0, "pause clock");
+    Acts a = r.verb(10, "overlay-reset");
+    EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGKILL), 1);
+    EXPECT_FALSE(r.core.runState().has(kReasonClock));
+    EXPECT_TRUE(r.core.runState().has(kReasonRescue));
+}
+
+TEST(StageCore, TheRescuesResumeLeavesTheOverlaysHold) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "pause");
+    r.verb(0, "pause rescue");
+    r.verb(100, "resume rescue");
+    EXPECT_TRUE(r.core.runState().has(kReasonMenu));
+    r.verb(200, "resume");
+    EXPECT_FALSE(r.core.runState().held());
+}
+
+TEST(StageCore, ARescueThatDiesHoldingTheGameDropsItsHoldOnly) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "rescue-active 1");
+    r.verb(0, "pause rescue");
+    r.verb(0, "pause clock");
+    r.core.rescueExited(500);
+    EXPECT_FALSE(r.core.runState().has(kReasonRescue));
+    EXPECT_TRUE(r.core.runState().has(kReasonClock));   // the overlay's stays
+    r.verb(600, "resume clock");
+    EXPECT_FALSE(r.core.runState().held());
+}
+
+TEST(StageCore, RetroArchGetsItsToggleBackWhenTheRescueDiesHoldingIt) {
+    Running r(true, [] {
+        StageSetup s = withRescue();
+        s.launch.definition = "retroarch";
+        s.launch.kind = "retroarch";
+        return s;
+    }(), true);
+    r.core.rescueStarted(0, 70);
+    Acts a = r.verb(0, "pause rescue");
+    EXPECT_EQ(count(a, ActKind::WriteRa, "GET_STATUS"), 1);
+    a = r.core.raStatus(30, RaStatus::kPlaying);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 1);
+    a = r.core.rescueExited(5000);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "GET_STATUS"), 1);
+    a = r.core.raStatus(5030, RaStatus::kPaused);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 1);
 }
 
 TEST(StageCore, ARescueThatKeepsCrashingIsGivenUpAndTheOverlayStays) {
