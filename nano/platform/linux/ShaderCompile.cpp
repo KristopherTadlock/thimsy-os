@@ -27,6 +27,8 @@
 #include <sys/sysinfo.h>
 #include <time.h>
 
+#include <algorithm>
+
 #include <log/log.h>
 
 #include "ControlKeys.h"
@@ -117,13 +119,24 @@ bool SessionShadeIo::claim() {
     return true;
 }
 
-ts::ShadeConfig linuxConfig(const std::string& builtinDir) {
+ts::ShadeConfig linuxConfig(const std::string& builtinDir, const std::string& compilerFile) {
     ts::ShadeConfig c;
     c.binary = ls::kBinary;
     c.cacheDir = ls::kCacheDir;
     c.userDir = ls::kUserDir;
     c.statusPath = ls::kStatusFile;
     if (isDir(builtinDir)) c.builtinDir = builtinDir;
+    // The first line of the file thimsy-shaderc's build installs. A cached bundle whose manifest
+    // names another compiler is compiled again (ShadeCompile.h's lookup).
+    std::string line;
+    if (FileShadeIo().readFile(compilerFile, &line)) {
+        line.erase(std::min(line.find('\n'), line.size()));
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.size() < SB_TEXT_MAX) c.compiler = line;
+    }
+    if (c.compiler.empty())
+        ALOGW("shader compile: no compiler line in %s: a bundle an earlier thimsy-shaderc cached is not told apart",
+              compilerFile.c_str());
     struct sysinfo si;
     if (sysinfo(&si) == 0) c.ramBytes = static_cast<unsigned long long>(si.totalram) * si.mem_unit;
     return c;

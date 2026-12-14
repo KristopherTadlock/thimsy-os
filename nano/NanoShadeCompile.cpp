@@ -32,6 +32,9 @@ struct State {
     std::mutex lock;
     std::condition_variable wake;
     bool nudged = false;
+    bool picked = false;                  // picked(): the driver looks the preset up at its next tick
+    bool rootsNew = false;                // picked() brought the roots as they are now
+    std::vector<std::string> roots;
     bool started = false;
     std::atomic<bool> running{false};
     std::atomic<unsigned long> ends{0};
@@ -52,6 +55,9 @@ void loop(thimsy::shade::ShadeIo* io, thimsy::shade::ShadeConfig cfg) {
             std::unique_lock<std::mutex> lk(s.lock);
             s.wake.wait_for(lk, kPeriod, [&s] { return s.nudged; });
             s.nudged = false;
+            if (s.rootsNew) driver.setRoots(s.roots);
+            if (s.picked) driver.picked();
+            s.rootsNew = s.picked = false;
         }
         if (!claimed) {
             claimed = nanoseam::shadercompile::claim();
@@ -82,19 +88,19 @@ void start(const std::vector<std::string>& roots) {
     thimsy::shade::ShadeIo* io = nanoseam::shadercompile::io();
     if (io == nullptr) return;
     thimsy::shade::ShadeConfig cfg = nanoseam::shadercompile::config();
-    for (const std::string& r : roots) {
-        const std::string c = io->canonical(r);
-        if (!c.empty() && cfg.roots.size() < thimsy::shade::linuxsession::kMaxRoots) cfg.roots.push_back(c);
-    }
+    cfg.roots = roots;   // each compile resolves them then (ShadeLauncher::start)
     s.running.store(true);
     std::thread(loop, io, std::move(cfg)).detach();
 }
 
-void nudge() {
+void picked(const std::vector<std::string>& roots) {
     State& s = st();
     if (!s.running.load()) return;
     {
         std::lock_guard<std::mutex> lk(s.lock);
+        s.roots = roots;
+        s.rootsNew = true;
+        s.picked = true;
         s.nudged = true;
     }
     s.wake.notify_one();

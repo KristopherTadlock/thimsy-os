@@ -214,6 +214,20 @@ TEST_F(ShaderCompileTest, TheFilesAndKeys) {
     EXPECT_FALSE(io.spawn(job("/p.slangp")));   // the host's: no compiler
 }
 
+// The installed compiler's line comes from the file thimsy-shaderc's build installs: its first line.
+// With no file the policy is told nothing ("": it then refuses no cached bundle for its compiler).
+TEST_F(ShaderCompileTest, TheConfigNamesTheInstalledCompiler) {
+    const std::string file = dir_ / "compiler";
+    EXPECT_EQ(sc::linuxConfig(dir_ / "no-builtins", file).compiler, "");
+    writeText(file, "thimsy-shaderc 1.0.0 glslang=15.1.0 spirv-cross=1.4.309.0\n");
+    EXPECT_EQ(sc::linuxConfig(dir_ / "no-builtins", file).compiler,
+              "thimsy-shaderc 1.0.0 glslang=15.1.0 spirv-cross=1.4.309.0");
+    writeText(file, "thimsy-shaderc 1.0.1 glslang=15 spirv-cross=1 \r\nmore\n");
+    EXPECT_EQ(sc::linuxConfig(dir_ / "no-builtins", file).compiler, "thimsy-shaderc 1.0.1 glslang=15 spirv-cross=1");
+    writeText(file, "\n");
+    EXPECT_EQ(sc::linuxConfig(dir_ / "no-builtins", file).compiler, "");
+}
+
 // The whole driver: Boot compiles a preset with no bundle, the session's answer through the store
 // ends it, and the result is published.
 TEST_F(ShaderCompileTest, TheDriverOverTheSessionsSpawner) {

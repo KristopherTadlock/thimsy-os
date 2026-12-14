@@ -246,6 +246,39 @@ TEST(ShadeCompile, AFileWrittenWithinTwoSecondsOfTheDepsIsUnproven) {
     EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("unproven: ") + kPreset);
 }
 
+TEST(ShadeCompile, ABundleAnotherCompilerMadeIsCompiledAgain) {
+    const std::string now = "thimsy-shaderc 1.0.0 glslang=15.1.0 spirv-cross=1.4.309.0";
+    const std::string before = "thimsy-shaderc 1.0.0 glslang=14.3.0 spirv-cross=1.3.290.0";
+    EXPECT_EQ(manifestCompiler(manifest() + "compiler " + before + "\n"), before);
+    EXPECT_EQ(manifestCompiler(manifest() + "compiler " + before + "\r\npass 0 pass0\n"), before);
+    EXPECT_EQ(manifestCompiler(manifest()), "");
+    {   // a system update changed glslang: every source still matches, and the bundle is stale
+        FakeIo io;
+        cached(io, kKeyA, manifest() + "compiler " + before + "\n");
+        const Lookup l = lookup(io, kCache, kPreset, now);
+        EXPECT_EQ(l.need, Need::Compile);
+        EXPECT_EQ(l.why, "compiler changed: " + before);
+    }
+    {   // the installed compiler's own bundle
+        FakeIo io;
+        cached(io, kKeyA, manifest() + "compiler " + now + "\n");
+        const Lookup l = lookup(io, kCache, kPreset, now);
+        EXPECT_EQ(l.need, Need::Reuse);
+        EXPECT_EQ(l.key, kKeyA);
+    }
+    {   // a bundle that names no compiler was not made by this one
+        FakeIo io;
+        cached(io, kKeyA);
+        EXPECT_EQ(lookup(io, kCache, kPreset, now).why, "compiler changed: none named");
+    }
+    {   // a build that cannot tell its compiler refuses no bundle for it
+        FakeIo io;
+        cached(io, kKeyA, manifest() + "compiler " + before + "\n");
+        EXPECT_EQ(lookup(io, kCache, kPreset, "").need, Need::Reuse);
+        EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Reuse);
+    }
+}
+
 TEST(ShadeCompile, ManifestTargetNeedsBothLines) {
     gs_target_resolved r;
     ASSERT_TRUE(manifestTarget(manifest("composition", "pragma"), &r));
@@ -355,6 +388,61 @@ TEST(ShadeCompile, AnUncachedPresetCompilesThenPublishes) {
     EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
     EXPECT_EQ(io.props[kCompileKey], "ok");
     EXPECT_EQ(io.props[kTargetNowKey], "surface");
+}
+
+TEST(ShadeCompile, ANewCompilerCompilesTheCachedPresetAtBootOnce) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA, manifest() + "compiler thimsy-shaderc 1.0.0 glslang=14\n");
+    ShadeConfig c = config();
+    c.compiler = "thimsy-shaderc 1.0.0 glslang=15";
+    ShadeLauncher l(io, c);
+    l.moment(Moment::Boot, true);
+    ASSERT_EQ(io.spawned.size(), 1u);  // not reused: the index names the old compiler's key
+    EXPECT_EQ(l.lastWhy(), "compiler changed: thimsy-shaderc 1.0.0 glslang=14");
+    // shaderc's key holds its compiler line, so the rerun publishes another bundle and index.
+    cached(io, kKeyB, manifest() + "compiler thimsy-shaderc 1.0.0 glslang=15\n");
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
+    // The next start reuses it.
+    ShadeLauncher next(io, c);
+    next.moment(Moment::Boot, true);
+    EXPECT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(next.lastWhy(), "");
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
+}
+
+TEST(ShadeCompile, EachCompilePassesTheRootsThatResolveThen) {
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    ShadeConfig c = config();
+    c.roots = {"/data/media/0/GammaShader", "/usr/share/retroarch/shaders", "/storage/.config/retroarch/config",
+               "/user/GammaShader/"};
+    io.links["/data/media/0/GammaShader"] = "/user/GammaShader";
+    io.links["/user/GammaShader/"] = "/user/GammaShader";  // a second name of the first
+    io.links["/usr/share/retroarch/shaders"] = "/usr/share/retroarch/shaders";
+    ShadeLauncher l(io, c);
+    l.moment(Moment::PresetPicked, true);
+    ASSERT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(io.spawned[0].roots, (std::vector<std::string>{"/user/GammaShader", "/usr/share/retroarch/shaders"}));
+    io.put(kStatus, "parse_fail\ncrt.slangp: ../config/x.slang: outside the shader folders\n");
+    l.ended(exited(1));
+    // RetroArch made its config folder since (or a games drive was mounted): the next compile has it.
+    io.links["/storage/.config/retroarch/config"] = "/storage/.config/retroarch/config";
+    l.moment(Moment::PresetPicked, true);
+    ASSERT_EQ(io.spawned.size(), 2u);
+    EXPECT_EQ(io.spawned[1].roots, (std::vector<std::string>{"/user/GammaShader", "/usr/share/retroarch/shaders",
+                                                             "/storage/.config/retroarch/config"}));
+    io.put(kStatus, "parse_fail\nx\n");
+    l.ended(exited(1));
+    // The RetroArch Folder was moved: the menu's new list.
+    io.links["/sd/RetroArch/config"] = "/sd/RetroArch/config";
+    l.setRoots({"/data/media/0/GammaShader", "/sd/RetroArch/config"});
+    l.moment(Moment::PresetPicked, true);
+    ASSERT_EQ(io.spawned.size(), 3u);
+    EXPECT_EQ(io.spawned[2].roots, (std::vector<std::string>{"/user/GammaShader", "/sd/RetroArch/config"}));
 }
 
 TEST(ShadeCompile, AFailureClearsTheBundleAndKeepsTheMessages) {
@@ -722,6 +810,48 @@ TEST(ShadeCompileDriver, BootReusesThenANewPresetCompilesAndItsEndIsCollected) {
     EXPECT_TRUE(d.tick());
     EXPECT_EQ(io.props[kBundleKey], "");
     EXPECT_EQ(d.shown().compile, "");
+}
+
+TEST(ShadeCompileDriver, APickThatChangesNoKeyStillWritesTheParametersAgain) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    ShadeDriver d(io, config());
+    d.tick();  // Boot
+    const std::string meta = std::string(kUser) + "/.shader_param_meta";
+    ASSERT_TRUE(io.has(meta));
+    // The menu picks the preset that is on: the same key again, and the metadata removed for the
+    // launcher to write. Two equal readings are no moment.
+    io.removeFile(meta);
+    d.tick();
+    EXPECT_FALSE(io.has(meta));
+    d.picked();
+    d.tick();
+    EXPECT_EQ(io.text(meta), "CURV|Curvature|0.5|0|1|0.05\n");
+    EXPECT_TRUE(io.spawned.empty());  // the cached bundle: nothing compiled
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    // Once: the tick after it is an ordinary one.
+    io.removeFile(meta);
+    d.tick();
+    EXPECT_FALSE(io.has(meta));
+    // A pick also clears Apply To. With a choice saved the readings differ by the target alone,
+    // which republishes and looks nothing up: the pick still does.
+    io.props[kMenuTargetKey] = "composition";
+    d.tick();
+    EXPECT_EQ(io.props[kBundleKey], std::string("composition:") + kKeyA);
+    io.props[kMenuTargetKey] = "";
+    d.picked();
+    d.tick();
+    EXPECT_TRUE(io.has(meta));
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    // With no custom type on, a pick publishes nothing.
+    io.props["persist.gammaos.shader.enable"] = "0";
+    d.tick();
+    io.removeFile(meta);
+    d.picked();
+    d.tick();
+    EXPECT_FALSE(io.has(meta));
+    EXPECT_EQ(io.props[kBundleKey], "");
 }
 
 TEST(ShadeCompileDriver, AFailureShowsTheFirstLineOfTheError) {

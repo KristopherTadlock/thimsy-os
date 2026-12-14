@@ -44,6 +44,9 @@ struct SessionPaths {
 
 constexpr long long kNoAnswerGraceMs = 30000;   // past the session's own limit (kTimeoutMs)
 constexpr const char kBuiltinDir[] = "/usr/share/thimsy/shaders/builtin";
+// The installed compiler's line, which thimsy-shaderc's build installs beside the binary
+// (nano/shaderc/CMakeLists.txt: what `thimsy-shaderc --version` prints).
+constexpr const char kCompilerFile[] = "/usr/share/thimsy/shaderc/compiler";
 
 class SessionShadeIo : public FileShadeIo {
  public:
@@ -70,8 +73,11 @@ class SessionShadeIo : public FileShadeIo {
     int lockFd_ = -1;
 };
 
-// Linux's places (linuxsession's), the built-in bundles' folder when it is there, the RAM.
-thimsy::shade::ShadeConfig linuxConfig(const std::string& builtinDir = kBuiltinDir);
+// Linux's places (linuxsession's), the built-in bundles' folder when it is there, the RAM, and the
+// installed compiler's line from compilerFile ("" when the file is not there: the launch policy
+// then cannot tell a bundle an earlier compiler made, which is logged).
+thimsy::shade::ShadeConfig linuxConfig(const std::string& builtinDir = kBuiltinDir,
+                                       const std::string& compilerFile = kCompilerFile);
 
 }  // namespace shadercompile
 }  // namespace nanolinux
