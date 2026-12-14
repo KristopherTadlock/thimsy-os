@@ -109,17 +109,19 @@ std::vector<nanoseam::deviceinfo::StoragePlace> storagePlaces(const std::string&
 // and the caller keeps one mount per device, so only the drives mounted there count.
 std::vector<nanoseam::deviceinfo::BlockMount> writeBufferMounts(const std::string& storageDir);
 
-// The board check's stop (CU-W40-D16-2): S04board writes `root`/run/thimsy/board-stop, the card's
-// model on one line, when its family enforces the check and this device does not match. The model
-// without its newline, at most 127 bytes; "" when the file is missing or empty.
+// The board check's stop (CU-W40-D16-2): S04board writes `root`/run/thimsy/boot/board-stop, the
+// card's model on one line, when its family enforces the check and this device does not match. The
+// model without its newline, at most 127 bytes; "" when the file is missing or empty.
 //
-// Only S04board's own file counts (review round 2, P8): /run/thimsy is root:nano 1775, so a process
-// of Nano's user can make a board-stop there on a boot that has none, and the next Nano would show
-// "Wrong Device" and power off. S04board is root's, so the file is taken only when it is a regular
-// file (no link is followed, and a FIFO is not waited on) that `owner` owns and that neither its
-// group nor others may write: root's keys in /run/thimsy/props are group nano's to write, and that
-// folder lets Nano's user move them here. `owner` is root on the device; a test, which is not root,
-// passes its own user. "" for anything else.
+// Only S04board's own file counts (review round 2, P8; CU-REVIEW-47): a process of Nano's user must
+// not be able to put a board-stop there on a boot that has none, or the next Nano would show "Wrong
+// Device" and power off. The folder is S00base's /run/thimsy/boot, taken only when it is a folder
+// (not a link) that `owner` owns and that neither its group nor others may write, so Nano's user can
+// neither make the name nor move a file of root's in (root's keys in /run/thimsy/props, which
+// nano's group may rename, once could be moved to /run/thimsy/board-stop). The file is taken only
+// when it is a regular file (no link is followed, and a FIFO is not waited on) that `owner` owns
+// and that neither its group nor others may write. `owner` is root on the device; a test, which is
+// not root, passes its own user. "" for anything else.
 std::string boardStopModel(const std::string& root, uid_t owner = 0);
 
 }  // namespace deviceinfo

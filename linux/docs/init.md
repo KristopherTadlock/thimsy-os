@@ -243,9 +243,11 @@ The perfect-match rule (owner, 2026-11-29: a Linux card boots only on a
 perfect device match): where the card's family enforces the board check
 (`BOARD_ID_ENFORCED=1` in `board-id`, from `board_check_enforced`), `wrong`,
 or `unchecked` on a device whose identity is known (`BOARD_ID_KNOWN=1`),
-writes `/run/thimsy/board-stop` with the card's model. Nano reads it at start
-(`DeviceInfo` seam, `boardStopModel`; only a regular file that root owns and
-no one else may write, since Nano's user can make files in `/run/thimsy`),
+writes `/run/thimsy/boot/board-stop` with the card's model. Nano reads it at
+start (`DeviceInfo` seam, `boardStopModel`; only a regular file that root owns
+and no one else may write, in S00base's `/run/thimsy/boot`, root's 0755
+folder, since Nano's user can make files in `/run/thimsy` and move root's
+keys there from `/run/thimsy/props`; CU-REVIEW-38, CU-REVIEW-47),
 skips Quick Resume, shows "This card
 is for <model> and can't start on this device" with a 10 s countdown and no
 buttons, and powers off through its own power-off path (W40-D16b,

@@ -17,10 +17,13 @@
 #
 # Enforced (BOARD_ID_ENFORCED=1, the family's board_check_enforced in
 # catalog/families.json): on "wrong", or on "unchecked" when the device's
-# identity is known (BOARD_ID_KNOWN=1), /run/thimsy/board-stop holds the
+# identity is known (BOARD_ID_KNOWN=1), /run/thimsy/boot/board-stop holds the
 # card's model, and Nano shows "This card is for <model>" and powers off
-# without starting a game (CU-W40-D16-2). Not enforced: both are warnings
-# only, and no device of the family is installable (tools/catalog.py).
+# without starting a game (CU-W40-D16-2). The file is in S00base's
+# /run/thimsy/boot, root's and 0755, which Nano's user can neither write
+# nor move a file into (CU-REVIEW-47); Nano takes it only from there. Not
+# enforced: both are warnings only, and no device of the family is
+# installable (tools/catalog.py).
 #
 # The eMMC host probes asynchronously (RK3566), so a device that has one may
 # not show it yet when rcS runs. When the card's device has an eMMC and none
@@ -147,14 +150,14 @@ result() {
 # board_stop REASON: an enforced check refuses this device. Nano reads board-stop
 # (the model, one line) at start and powers off.
 board_stop() {
-	printf '%s\n' "${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}" > "$R/run/thimsy/board-stop"
+	printf '%s\n' "${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}" > "$R/run/thimsy/boot/board-stop"
 	thimsy_warn $TAG "board check enforced: stopping, this card is for ${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}: $1"
 }
 
 check_board() {
 	# /run is a fresh tmpfs at boot: rm runs only on a second start
-	if [ -e "$R/run/thimsy/wrong-board" ] || [ -e "$R/run/thimsy/board-stop" ]; then
-		rm -f "$R/run/thimsy/wrong-board" "$R/run/thimsy/board-stop"
+	if [ -e "$R/run/thimsy/wrong-board" ] || [ -e "$R/run/thimsy/boot/board-stop" ]; then
+		rm -f "$R/run/thimsy/wrong-board" "$R/run/thimsy/boot/board-stop"
 	fi
 	if ! load_board_id; then
 		result "unchecked: no board identity on this card"

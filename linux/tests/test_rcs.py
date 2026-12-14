@@ -1790,7 +1790,10 @@ class TestS04Board(WorldCase):
         self.assertIsNone(self.wrong())
 
     def stopped(self) -> Optional[str]:
-        p = self.w.root / "run/thimsy/board-stop"
+        # In root's /run/thimsy/boot, the only place Nano takes it from (CU-REVIEW-47); never
+        # in /run/thimsy, whose sticky group-writable folder lets nano move a root file in.
+        self.assertFalse((self.w.root / "run/thimsy/board-stop").exists())
+        p = self.w.root / "run/thimsy/boot/board-stop"
         return p.read_text(encoding="utf-8").strip() if p.exists() else None
 
     def enforced(self, emmc: int = 1) -> None:
