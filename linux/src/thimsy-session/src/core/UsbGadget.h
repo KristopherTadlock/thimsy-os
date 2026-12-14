@@ -99,7 +99,13 @@ using session::kNanoUid;
 // f_fs.c's options).
 std::string ffsMountData(bool asNano, uid_t uid, gid_t gid);
 
-constexpr const char kUnitSerialFiles[][40] = {"/run/thimsy/unit-serial", "/proc/device-tree/serial-number"};
+// The unit's serial: the published file first, then the device tree's. /run/thimsy is a folder
+// Nano's user can make a name in, so the published file counts only as a regular file of the
+// session's own user (io/UsbIo.cpp): never a link, a FIFO, or a file nano put there.
+constexpr const char kUnitSerialDir[] = "/run/thimsy";
+constexpr const char kUnitSerialName[] = "unit-serial";
+constexpr size_t kUnitSerialMax = 256;
+constexpr const char kDeviceTreeSerial[] = "/proc/device-tree/serial-number";
 
 // The names a computer sees (nano-144 brand-8: the manufacturer is "Thimsy").
 constexpr const char kManufacturer[] = "Thimsy";

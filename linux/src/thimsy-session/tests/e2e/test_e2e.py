@@ -1253,6 +1253,72 @@ class UsbTransfer(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+def usb_serial_for(unit_serial: str) -> str:
+    """core/UsbGadget.cpp serialFor: FNV-1a 64 over "thimsy-usb:" and the unit's serial."""
+    h = 1469598103934665603
+    for c in ("thimsy-usb:" + unit_serial).encode():
+        h = ((h ^ c) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return "%016X" % h
+
+
+class UsbSlotRootIsALink(SessionCase):
+    """The slots' root is a name in /run/thimsy, where Nano's user can make one first. A link there
+    is refused before anything is mounted or made through it: no file transfer, and the folder the
+    link names stays empty (the session used to make the slot folders, and mount, through the name)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare(r)
+        os.makedirs(r.p("/victim"))
+        r.link("/run/thimsy/mtp", r.p("/victim"))
+
+    def test_no_transfer_and_nothing_is_made_through_the_link(self):
+        wait_for(lambda: self.prop("sys.thimsy.usb.supported") == "0", what="file transfer refused")
+        self.assertIn("no file transfer: ", self.log())
+        self.assertIn("no link followed", self.log())
+        self.assertEqual(os.listdir(self.r.p("/victim")), [])
+        self.assertTrue(os.path.islink(self.r.p("/run/thimsy/mtp")))
+        self.assertIsNone(self.proc.poll())
+
+
+class UsbSerialIsALink(SessionCase):
+    """/run/thimsy/unit-serial is read only as the session's own regular file: a link there (Nano's
+    user can make one) is not read through, and the device tree's serial is used."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare(r)
+        os.unlink(r.p("/run/thimsy/unit-serial"))
+        r.write("/elsewhere/serial", "someone-elses\n")
+        r.link("/run/thimsy/unit-serial", r.p("/elsewhere/serial"))
+        r.write("/proc/device-tree/serial-number", b"0123456789abcdef\0")
+
+    def test_the_device_trees_serial_is_used(self):
+        wait_for(lambda: self.prop("sys.thimsy.usb.supported") == "1", what="file transfer supported")
+        serial = self.r.read("/sys/kernel/config/usb_gadget/thimsy/strings/0x409/serialnumber").strip()
+        self.assertEqual(serial, usb_serial_for("0123456789abcdef"))
+        self.assertNotEqual(serial, usb_serial_for("someone-elses"))
+        self.assertIn("unit serial not read: ", self.log())
+
+
+class UsbSerialIsAFifo(SessionCase):
+    """A FIFO at /run/thimsy/unit-serial is not waited on: the session starts, and the gadget is made
+    with the device tree's serial (a plain open of the FIFO held the session's start for good)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare(r)
+        os.unlink(r.p("/run/thimsy/unit-serial"))
+        r.fifo("/run/thimsy/unit-serial")
+        r.write("/proc/device-tree/serial-number", b"0123456789abcdef\0")
+
+    def test_the_session_starts_and_uses_the_device_trees_serial(self):
+        wait_for(lambda: self.prop("sys.thimsy.usb.supported") == "1", what="file transfer supported")
+        serial = self.r.read("/sys/kernel/config/usb_gadget/thimsy/strings/0x409/serialnumber").strip()
+        self.assertEqual(serial, usb_serial_for("0123456789abcdef"))
+        self.assertIn("unit serial not read: ", self.log())
+
+
 class UsbAdopt(SessionCase):
     """A session that restarts with a computer connected (W40-D8d; mtp_plan.md 4.2): the gadget's
     UDC file names the UDC and the pid file a live umtprd, so the Usb module takes the connection

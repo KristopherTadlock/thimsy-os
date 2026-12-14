@@ -1355,7 +1355,11 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   a serial number hashed from the unit's serial (`/run/thimsy/unit-serial`, else the device tree's),
   `max_speed` from the block, one config with `ffs.mtp`. FunctionFS `mtp` is mounted at
   `/run/thimsy/usb/ffs`, and `/run/thimsy/mtp` is a small read-only shared tmpfs with the 16 slot
-  folders. A failure there is a kmsg line and `supported=0`.
+  folders. A failure there is a kmsg line and `supported=0`. Both names are in `/run/thimsy`,
+  where Nano's user can make a name first: `unit-serial` is read only when it is a regular file of
+  the session's own user (a link, a FIFO or a file nano made is skipped with a log line, and the
+  device tree's serial is used), and the tmpfs is mounted only on a folder that is the session's
+  alone, never on a link (`trustedDir`, as `/run/thimsy/usb`).
 - **After a restart** (W40-D8d; CU-W40-D8-4). When the gadget's `UDC` file names the UDC and the pid
   file names a live process whose command line has `umtprd`, the module takes that connection over
   instead of clearing it: nothing is made again, the slots come from `/run/thimsy/usb/slots` (the

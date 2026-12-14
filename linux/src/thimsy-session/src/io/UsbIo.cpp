@@ -126,10 +126,9 @@ class SystemUsbIo : public UsbIo {
     }
 
     std::string unitSerial() override {
-        for (const char* f : kUnitSerialFiles) {
-            std::string s;
-            if (ctx_.sysfs().readAll(f, &s) && !s.empty()) return s;
-        }
+        std::string s;
+        if (publishedSerial(&s) && !s.empty()) return s;
+        if (ctx_.sysfs().readAll(kDeviceTreeSerial, &s) && !s.empty()) return s;
         return "";
     }
 
@@ -324,6 +323,25 @@ class SystemUsbIo : public UsbIo {
         return trustedDir(dir, make, err);
     }
 
+    // The published serial (kUnitSerialDir is /run/thimsy, where Nano's user can make a name): read
+    // only when it is a regular file of the session's own user. A link or a FIFO is never opened
+    // through or waited on (readRegularIn), and a file nano planted is not this unit's serial.
+    // /run/thimsy's sticky bit keeps a file that passed the owner test in place for the read.
+    bool publishedSerial(std::string* out) {
+        const std::string dir = ctx_.path(kUnitSerialDir);
+        const std::string path = dir + "/" + kUnitSerialName;
+        struct stat st;
+        if (lstat(path.c_str(), &st) != 0) return false;
+        std::string why;
+        if (!S_ISREG(st.st_mode) || st.st_uid != geteuid()) {
+            why = path + " is not the session's own regular file";
+        } else if (readRegularIn(dir, kUnitSerialName, kUnitSerialMax, out, &why)) {
+            return true;
+        }
+        ctx_.log("unit serial not read: " + why);
+        return false;
+    }
+
     bool mountConfigfs(std::string* err) {
         const std::string root = ctx_.path(std::string(kConfigfs) + "/usb_gadget");
         struct stat st;
@@ -359,10 +377,14 @@ class SystemUsbIo : public UsbIo {
 
     bool makeSlotRoot(std::string* err) {
         const std::string root = ctx_.path(kSlotRoot);
-        if (!makeDirs(root)) {
+        // Under /run/thimsy, as the run folder: the tmpfs is mounted, and the slots are made, only on
+        // a folder that is the session's alone, never on a link or on one nano made first
+        // (io/RunPaths.h). The session's own tmpfs from a run before this one passes the same test.
+        if (!makeDirs(root.substr(0, root.rfind('/')))) {
             *err = root + ": " + strerror(errno);
             return false;
         }
+        if (!trustedDir(root, true, err)) return false;
         if (fake_) {
             for (size_t s = 0; s < kSlotCount; ++s) makeDirs(ctx_.path(slotPath(s)));
             return true;

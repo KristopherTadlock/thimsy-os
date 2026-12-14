@@ -72,7 +72,7 @@ class UsbIo {
     virtual std::string udcState(const std::string& udc) = 0;
     // The text of the extcon state file that has a USB device-side line (extconCable), "" if none.
     virtual std::string extconState() = 0;
-    // The unit's serial (kUnitSerialFiles, the first that reads), "" if none.
+    // The unit's serial (kUnitSerialName in kUnitSerialDir, else kDeviceTreeSerial), "" if none.
     virtual std::string unitSerial() = 0;
 
     virtual BindResult bind(const std::string& udc) = 0;
