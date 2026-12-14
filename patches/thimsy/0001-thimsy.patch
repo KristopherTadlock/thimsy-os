@@ -4539,7 +4539,7 @@ index 2ff1dad7970..89bb33a9256 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..118c03f7f18 100644
+index 0f747c9a45c..1e7e4c6e8cd 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,17 @@ cc_binary {
@@ -4595,7 +4595,7 @@ index 0f747c9a45c..118c03f7f18 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +130,55 @@ cc_binary {
+@@ -111,13 +130,56 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -4634,6 +4634,7 @@ index 0f747c9a45c..118c03f7f18 100644
 +        "NanoDiscs.cpp",    // multi-disc games: an .m3u's discs, RetroArch's .ldci, the last disc (host-tested)
 +        "NanoEmuDefs.cpp",  // emulator definitions (CU-EMU-DEFS): Linux reads them, Android does not yet (host-tested)
 +        "NanoSystemsHeal.cpp",   // fallback game systems, repair of a config saved with them (host-tested)
++        "NanoProvisionFile.cpp",   // an emulator's settings file: the provision rules' formats (host-tested)
 +        "NanoHotkeys.cpp",
 +        "NanoHotkeysRun.cpp",   // NanoHotkeys' provision, arcade remap and combo sync with the platform's emulators and RetroArch files
 +        "NanoDeviceKeys.cpp",   // the device's function and Back buttons (host-tested)
@@ -4651,7 +4652,7 @@ index 0f747c9a45c..118c03f7f18 100644
          "LibretroRunner.cpp",
          "FakeJNI.cpp",
          "DrasticRunner.cpp",
-@@ -133,8 +194,10 @@ cc_binary {
+@@ -133,8 +195,10 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -4664,7 +4665,7 @@ index 0f747c9a45c..118c03f7f18 100644
          "libgammaos_sharecfg",
      ],
  
-@@ -143,14 +206,13 @@ cc_binary {
+@@ -143,14 +207,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -4680,7 +4681,7 @@ index 0f747c9a45c..118c03f7f18 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +234,29 @@ cc_binary {
+@@ -172,21 +235,29 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -4714,7 +4715,7 @@ index 0f747c9a45c..118c03f7f18 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,13 +274,64 @@ cc_binary {
+@@ -204,13 +275,64 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -4780,7 +4781,7 @@ index 0f747c9a45c..118c03f7f18 100644
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
  // Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-@@ -249,6 +370,7 @@ cc_library_static {
+@@ -249,6 +371,7 @@ cc_library_static {
  // source is not clean under Soong's warning set (same treatment as liba52_nano).
  cc_library_static {
      name: "libnanosvg_nano",
@@ -4788,7 +4789,7 @@ index 0f747c9a45c..118c03f7f18 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +445,75 @@ sh_binary {
+@@ -323,14 +446,75 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -4865,7 +4866,7 @@ index 0f747c9a45c..118c03f7f18 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +523,6 @@ prebuilt_etc {
+@@ -340,18 +524,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -4884,7 +4885,7 @@ index 0f747c9a45c..118c03f7f18 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +559,6 @@ prebuilt_etc {
+@@ -388,12 +560,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -4897,7 +4898,7 @@ index 0f747c9a45c..118c03f7f18 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +588,27 @@ prebuilt_etc {
+@@ -423,7 +589,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -4926,7 +4927,7 @@ index 0f747c9a45c..118c03f7f18 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +695,13 @@ prebuilt_etc {
+@@ -510,6 +696,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -4940,7 +4941,7 @@ index 0f747c9a45c..118c03f7f18 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +735,12 @@ prebuilt_etc {
+@@ -543,7 +736,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -4954,7 +4955,7 @@ index 0f747c9a45c..118c03f7f18 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +755,32 @@ prebuilt_etc {
+@@ -558,6 +756,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -4987,7 +4988,7 @@ index 0f747c9a45c..118c03f7f18 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -567,11 +790,418 @@ filegroup {
+@@ -567,11 +791,419 @@ filegroup {
      name: "drastic_nano_shared_srcs",
      srcs: [
          "NanoMenuDrm.cpp",
@@ -5063,6 +5064,7 @@ index 0f747c9a45c..118c03f7f18 100644
 +        "NanoRaConfig.cpp",
 +        "NanoOwnedFiles.cpp",
 +        "NanoArcadeRemap.cpp",
++        "NanoProvisionFile.cpp",
 +        "NanoHotkeys.cpp",
 +        "NanoSystemsHeal.cpp",
 +        "NanoHakuxSetup.cpp",
@@ -30774,10 +30776,10 @@ index 00000000000..64c45a796d2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..236668bca5d
+index 00000000000..9a26dc4943c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,825 @@
+@@ -0,0 +1,898 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -30798,6 +30800,7 @@ index 00000000000..236668bca5d
 +
 +#include "NanoEmuDefs.h"
 +
++#include <ctype.h>
 +#include <dirent.h>
 +#include <errno.h>
 +#include <fcntl.h>
@@ -30997,6 +31000,79 @@ index 00000000000..236668bca5d
 +    return true;
 +}
 +
++// A rotation's config part (W40-D2e): with mode config, the ini file (a path template, "{config}"
++// when not given) and the settings for each of the four launch rotations, every one given:
++// {"0": {"<section>": {"<key>": "<value>"}}, "90": ..., "180": ..., "270": ...}. Sections and keys
++// are plain names, values strings with no control character; at most kMaxRotationSettings settings
++// a rotation. Only an image definition writes into a settings file (a user definition would steer
++// Nano's writes); any other mode takes neither key.
++constexpr size_t kMaxRotationSettings = 16;
++
++bool iniName(const std::string& s) {
++    if (s.empty() || s.size() > 64) return false;
++    for (char c : s)
++        if (!(isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.' || c == ' ')) return false;
++    return s.front() != ' ' && s.back() != ' ';
++}
++
++bool parseRotationConfig(const njson::Value& r, Origin origin, Rotation* out, std::string* why) {
++    const bool config = out->mode == "config";
++    if (!config) {
++        if (r.find("file") || r.find("values")) {
++            *why = "rotation's file and values go with mode config only";
++            return false;
++        }
++        return true;
++    }
++    if (origin == Origin::User) {
++        *why = "rotation mode config is for the image's definitions only";
++        return false;
++    }
++    if (!readString(r, "file", &out->file, why)) return false;
++    if (out->file.empty()) out->file = "{config}";
++    if (!validPath(out->file, true) || !checkPlaceholders(out->file, why)) {
++        if (why->empty()) *why = "rotation file \"" + out->file + "\" is not an absolute path";
++        return false;
++    }
++    const njson::Value* values = r.find("values");
++    if (!values || !values->isObject()) {
++        *why = "rotation mode config needs its values";
++        return false;
++    }
++    for (const auto& rot : values->obj) {
++        const int deg = rot.first == "0" ? 0 : rot.first == "90" ? 90 : rot.first == "180" ? 180
++                      : rot.first == "270" ? 270 : -1;
++        if (deg < 0 || !rot.second.isObject()) {
++            *why = "rotation values: \"" + rot.first + "\" is not 0, 90, 180 or 270 with its sections";
++            return false;
++        }
++        std::vector<RotationSetting>& list = out->values[deg];
++        for (const auto& sec : rot.second.obj) {
++            if (!iniName(sec.first) || !sec.second.isObject() || sec.second.obj.empty()) {
++                *why = "rotation values: [" + sec.first + "] is not a section name with its settings";
++                return false;
++            }
++            for (const auto& kv : sec.second.obj) {
++                if (!iniName(kv.first) || kv.first.find(' ') != std::string::npos || !kv.second.isString()
++                    || hasControl(kv.second.str) || list.size() >= kMaxRotationSettings) {
++                    *why = "rotation values: " + kv.first + " is not a setting name with a string value";
++                    return false;
++                }
++                list.push_back(RotationSetting{sec.first, kv.first, kv.second.str});
++            }
++        }
++        if (list.empty()) {
++            *why = "rotation values: \"" + rot.first + "\" sets nothing";
++            return false;
++        }
++    }
++    if (out->values.size() != 4) {
++        *why = "rotation mode config needs the values for 0, 90, 180 and 270";
++        return false;
++    }
++    return true;
++}
++
 +bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, const std::string& userDir,
 +                LinuxLaunch* out, std::string* why) {
 +    if (!e.isObject()) {
@@ -31144,7 +31220,7 @@ index 00000000000..236668bca5d
 +        out->sdl = v->b;
 +    }
 +    if (const njson::Value* r = e.find("rotation")) {
-+        if (!r->isObject() || !onlyKeys(*r, {"mode", "keys"}, "rotation", why)) {
++        if (!r->isObject() || !onlyKeys(*r, {"mode", "file", "values"}, "rotation", why)) {
 +            if (why->empty()) *why = "rotation is not an object";
 +            *why = where + *why;
 +            return false;
@@ -31156,9 +31232,8 @@ index 00000000000..236668bca5d
 +            *why = where + "rotation mode \"" + out->rotation.mode + "\" is not none, sdl, hook or config";
 +            return false;
 +        }
-+        if (!readStrings(*r, "keys", &out->rotation.keys, why, 32)) return false;
-+        if (out->rotation.mode == "config" && out->rotation.keys.empty()) {
-+            *why = where + "rotation mode config needs the keys it writes";
++        if (!parseRotationConfig(*r, origin, &out->rotation, why)) {
++            *why = where + *why;
 +            return false;
 +        }
 +    }
@@ -31605,10 +31680,10 @@ index 00000000000..236668bca5d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..edc7ae15ba1
+index 00000000000..6336edee8b6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,220 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31672,12 +31747,23 @@ index 00000000000..edc7ae15ba1
 +// the emulator quits on. The session's SIGKILL after the grace is always the last step.
 +enum class CloseStep { Sigterm, RetroarchQuit, Key };
 +
++// One setting a config rotation writes: `key` = `value` in the ini file's [`section`].
++struct RotationSetting {
++    std::string section;
++    std::string key;
++    std::string value;
++};
++
 +struct Rotation {
 +    // How a portrait panel is turned for this game: "none" (the emulator turns it itself or needs
 +    // nothing), "sdl" (Thimsy's SDL rotation contract), "hook" (the plane hook's final pass),
-+    // "config" (keys written into the emulator's settings: `keys`).
++    // "config" (the emulator's own rotation setting, written before each launch: `file`, `values`;
++    // W40-D2e, image definitions only).
 +    std::string mode = "none";
-+    std::vector<std::string> keys;
++    std::string file;   // config: the ini file the values go in, a template ("{config}" when not given)
++    // config: the settings for each launch rotation (0, 90, 180, 270: counter-clockwise degrees, as
++    // RetroArch's video_rotation and launch.json's rotation), every one given.
++    std::map<int, std::vector<RotationSetting>> values;
 +};
 +
 +struct Close {
@@ -40265,10 +40351,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..bad232fcc71
+index 00000000000..7bd3dd32969
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,837 @@
+@@ -0,0 +1,436 @@
 +#include "NanoHotkeys.h"
 +#include "NanoArcadeRemap.h"
 +#include "NanoButtonMapArcade.h"
@@ -40276,6 +40362,7 @@ index 00000000000..bad232fcc71
 +#include "NanoDeviceKeys.h"
 +#include "NanoHotkeyCombo.h"
 +#include "NanoOwnedFiles.h"
++#include "NanoProvisionFile.h"
 +#include "NanoRaConfig.h"
 +
 +#include <dirent.h>
@@ -40303,7 +40390,6 @@ index 00000000000..bad232fcc71
 +namespace {
 +
 +const char* const kDirs[] = {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
-+const char* const kBom = "\xEF\xBB\xBF";
 +
 +// Nano's own files (the profiles).
 +bool readFile(const std::string& path, std::string* out) {
@@ -40317,187 +40403,19 @@ index 00000000000..bad232fcc71
 +    return true;
 +}
 +
-+// An emulator's settings file, which may sit in an app's own folder: nano runs as root, so the
-+// app must not be able to steer it elsewhere. The folder is opened once, a step at a time with no
-+// links followed, and everything after is done relative to that open folder; the file must be a
-+// plain file with one link and a sane size.
-+struct Target {
-+    std::string path;            // for the log
-+    std::string name;            // the file's name in the folder
-+    int dfd = -1;                // the folder
-+    struct stat dirSt = {};
-+    struct stat readSt = {};     // the file as read, to see whether the emulator wrote it meanwhile
-+    bool haveRead = false;
-+    ~Target() { if (dfd >= 0) close(dfd); }
-+};
-+
-+constexpr off_t kMaxSettingsFile = 1 << 20;
-+
-+// Opens the folder of `path` without following any link on the way. false when it does not exist
-+// (the emulator has not been set up) or is reached through a link.
-+bool openTarget(const std::string& path, Target* t) {
-+    const size_t slash = path.rfind('/');
-+    if (path.empty() || path[0] != '/' || slash == std::string::npos || slash + 1 >= path.size()) return false;
-+    t->path = path;
-+    t->name = path.substr(slash + 1);
-+    int fd = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
-+    size_t from = 1;
-+    while (fd >= 0 && from < slash) {
-+        size_t to = path.find('/', from);
-+        if (to == std::string::npos || to > slash) to = slash;
-+        const std::string part = path.substr(from, to - from);
-+        from = to + 1;
-+        if (part.empty() || part == ".") continue;
-+        const int next = part == ".." ? -1 : openat(fd, part.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-+        close(fd);
-+        fd = next;
-+    }
-+    if (fd < 0) return false;
-+    if (fstat(fd, &t->dirSt) != 0 || !S_ISDIR(t->dirSt.st_mode)) { close(fd); return false; }
-+    t->dfd = fd;
-+    return true;
-+}
-+
-+bool readTarget(Target& t, std::string* out) {
-+    t.haveRead = false;
-+    const int fd = openat(t.dfd, t.name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-+    if (fd < 0) return false;
-+    struct stat st;
-+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size > kMaxSettingsFile) {
-+        ALOGW("hotkeys: %s is not a plain settings file; left alone", t.path.c_str());
-+        close(fd);
-+        return false;
-+    }
-+    out->clear();
-+    char buf[4096];
-+    ssize_t n;
-+    while ((n = read(fd, buf, sizeof(buf))) > 0) {
-+        out->append(buf, (size_t)n);
-+        if ((off_t)out->size() > kMaxSettingsFile) { close(fd); return false; }
-+    }
-+    close(fd);
-+    if (n < 0) return false;
-+    t.readSt = st;
-+    t.haveRead = true;
-+    return true;
-+}
-+
-+// A profile value as text: a string, or a number or true/false written without quotes.
-+std::string valueText(const njson::Value& v) {
-+    if (v.isNumber()) {
-+        char buf[32];
-+        if (v.num == std::floor(v.num) && std::fabs(v.num) < 1e15) snprintf(buf, sizeof(buf), "%lld", (long long)v.num);
-+        else snprintf(buf, sizeof(buf), "%.17g", v.num);
-+        return buf;
-+    }
-+    if (v.isBool()) return v.b ? "true" : "false";
-+    return v.asString();
-+}
-+
-+std::string xmlEscape(const std::string& s) {
-+    std::string out;
-+    for (char c : s) {
-+        switch (c) {
-+            case '&': out += "&amp;"; break;
-+            case '<': out += "&lt;"; break;
-+            case '>': out += "&gt;"; break;
-+            case '"': out += "&quot;"; break;
-+            default: out += c;
-+        }
-+    }
-+    return out;
-+}
-+
-+std::string trim(const std::string& s) {
-+    size_t a = s.find_first_not_of(" \t\r");
-+    if (a == std::string::npos) return "";
-+    size_t b = s.find_last_not_of(" \t\r");
-+    return s.substr(a, b - a + 1);
-+}
++// The settings-file layer is shared with Linux's per-launch settings (NanoProvisionFile.h).
++using nanoprovision::Target;
++using nanoprovision::openTarget;
++using nanoprovision::readTarget;
++using nanoprovision::writeLines;
++using nanoprovision::toLines;
++using nanoprovision::trim;
 +
 +std::string expandPath(std::string p) {
 +    const std::string var = "${sdcard}";
 +    size_t at = p.find(var);
 +    if (at != std::string::npos) p.replace(at, var.size(), "/storage/emulated/0");
 +    return p;
-+}
-+
-+std::vector<std::string> split(const std::string& s, const std::string& sep) {
-+    std::vector<std::string> out;
-+    if (sep.empty()) { out.push_back(s); return out; }
-+    size_t from = 0;
-+    for (;;) {
-+        size_t at = s.find(sep, from);
-+        out.push_back(trim(s.substr(from, at == std::string::npos ? std::string::npos : at - from)));
-+        if (at == std::string::npos) break;
-+        from = at + sep.size();
-+    }
-+    return out;
-+}
-+
-+// The value a rule wants for a key that has `cur` (present: the key exists). Returns false to
-+// leave it. Modes: "add" (default) sets a missing or empty key; "append" also adds the value to a
-+// key bound to something else, joined with `sep`; "ifUnset" only sets a missing key; "set"
-+// always sets it.
-+bool wantValue(const std::string& mode, const std::string& sep, bool present, const std::string& cur,
-+               const std::string& want, std::string* out) {
-+    if (present && cur == want) return false;
-+    if (mode == "set") { *out = want; return true; }
-+    if (mode == "ifUnset") { if (present) return false; *out = want; return true; }
-+    if (!present || cur.empty()) { *out = want; return true; }
-+    if (mode == "append") {
-+        auto parts = split(cur, sep);
-+        std::string v = cur;
-+        for (const auto& w : split(want, sep))
-+            if (std::find(parts.begin(), parts.end(), w) == parts.end()) v += sep + w;
-+        if (v == cur) return false;
-+        *out = v;
-+        return true;
-+    }
-+    return false;
-+}
-+
-+// Replaces the file through a temporary one in the same open folder. The new file belongs to the
-+// folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
-+// new file; otherwise nothing is written if the emulator changed the file since it was read.
-+bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = false) {
-+    const bool haveBefore = !fresh && t.haveRead;
-+    if (!fresh && !haveBefore) return false;
-+    // One provisioning run at a time (provision's lock), so one fixed name, cleared first so a run
-+    // cut short leaves nothing behind, and created exclusively, never through a link. Not the name
-+    // RetroArch's folder move (NanoRaConfig.cpp) uses for the same config.
-+    const std::string tmp = t.name + ".nanohotkeys";
-+    unlinkat(t.dfd, tmp.c_str(), 0);
-+    const int fd = openat(t.dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-+    if (fd < 0) return false;
-+    FILE* o = fdopen(fd, "w");
-+    if (!o) { close(fd); unlinkat(t.dfd, tmp.c_str(), 0); return false; }
-+    for (const auto& l : lines) fprintf(o, "%s\n", l.c_str());
-+    bool ok = fflush(o) == 0 && !ferror(o) && fsync(fileno(o)) == 0;
-+    struct stat mine;
-+    if (fstat(fileno(o), &mine) == 0) {
-+        if ((mine.st_uid != t.dirSt.st_uid || mine.st_gid != t.dirSt.st_gid)
-+            && fchown(fileno(o), t.dirSt.st_uid, t.dirSt.st_gid) != 0)
-+            ALOGW("hotkeys: chown %s failed", t.path.c_str());
-+        const mode_t mode = haveBefore ? (t.readSt.st_mode & 0666) : 0660;
-+        if ((mine.st_mode & 07777) != mode) fchmod(fileno(o), mode);
-+    }
-+    ok = fclose(o) == 0 && ok;
-+    struct stat now;
-+    if (ok && haveBefore && (fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0
-+                             || now.st_ino != t.readSt.st_ino || now.st_size != t.readSt.st_size
-+                             || now.st_mtim.tv_sec != t.readSt.st_mtim.tv_sec
-+                             || now.st_mtim.tv_nsec != t.readSt.st_mtim.tv_nsec)) {
-+        ALOGW("hotkeys: %s changed while binding keys; left for next time", t.path.c_str());
-+        ok = false;
-+    }
-+    if (ok && fresh && fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) == 0) ok = false;   // appeared meanwhile
-+    if (!ok || renameat(t.dfd, tmp.c_str(), t.dfd, t.name.c_str()) != 0) {
-+        unlinkat(t.dfd, tmp.c_str(), 0);
-+        return false;
-+    }
-+    ALOGI("hotkeys: bound keys in %s", t.path.c_str());
-+    return true;
 +}
 +
 +// The emulators that run (Host::running; the platform's runningEmulators, which on the firmware is
@@ -40513,223 +40431,6 @@ index 00000000000..bad232fcc71
 +    else f.ready = false;
 +    if (!f.raw) f.raw = [](const std::string& p) { return p; };
 +    return f;
-+}
-+
-+std::vector<std::string> toLines(const std::string& text) {
-+    std::vector<std::string> lines;
-+    size_t from = 0;
-+    while (from < text.size()) {
-+        size_t nl = text.find('\n', from);
-+        std::string l = text.substr(from, nl == std::string::npos ? std::string::npos : nl - from);
-+        if (!l.empty() && l.back() == '\r') l.pop_back();
-+        lines.push_back(l);
-+        if (nl == std::string::npos) break;
-+        from = nl + 1;
-+    }
-+    return lines;
-+}
-+
-+// Line-based settings files: "ini" ([section] then key = value) and "retroarch_cfg"
-+// (key = "value", no sections).
-+bool applyLines(Target& t, const njson::Value& rule) {
-+    std::string text;
-+    if (!readTarget(t, &text)) return false;
-+    const std::string format = rule.getString("format", "ini");
-+    const bool quoted = format == "retroarch_cfg";
-+    const std::string section = quoted ? "" : rule.getString("section");
-+    const std::string mode = rule.getString("mode", "add");
-+    const std::string sep = rule.getString("separator", ",");
-+    const std::string assign = rule.getString("assign", " = ");
-+    const njson::Value* values = rule.find("values");
-+    if (!values || !values->isObject()) return false;
-+
-+    // A byte order mark (PPSSPP writes one) is kept, but not matched as part of the first line.
-+    const bool bom = text.compare(0, 3, kBom) == 0;
-+    std::vector<std::string> lines = toLines(bom ? text.substr(3) : text);
-+    // The section's lines: [begin, end). With no section, the lines before the first one.
-+    size_t begin = 0, end = lines.size();
-+    bool found = section.empty();
-+    for (size_t i = 0; i < lines.size(); i++) {
-+        const std::string t = trim(lines[i]);
-+        if (t.size() < 2 || t.front() != '[' || t.back() != ']') continue;
-+        if (found) { end = i; break; }
-+        if (t.substr(1, t.size() - 2) == section) { found = true; begin = i + 1; }
-+    }
-+    if (!found) {
-+        lines.push_back("[" + section + "]");
-+        begin = end = lines.size();
-+    }
-+    bool changed = !found;
-+    for (const auto& kv : values->obj) {
-+        const std::string want = valueText(kv.second);
-+        bool present = false;
-+        size_t at = 0;
-+        std::string cur;
-+        for (size_t i = begin; i < end; i++) {
-+            size_t eq = lines[i].find('=');
-+            if (eq == std::string::npos || trim(lines[i].substr(0, eq)) != kv.first) continue;
-+            present = true; at = i;
-+            cur = trim(lines[i].substr(eq + 1));
-+            if (quoted && cur.size() >= 2 && cur.front() == '"' && cur.back() == '"') cur = cur.substr(1, cur.size() - 2);
-+            if (quoted && cur == "nul") cur.clear();   // RetroArch writes an unbound key as "nul"
-+            break;
-+        }
-+        std::string v;
-+        if (!wantValue(mode, sep, present, cur, want, &v)) continue;
-+        const std::string line = kv.first + assign + (quoted ? "\"" + v + "\"" : v);
-+        if (present) {
-+            lines[at] = line;
-+        } else {
-+            // After the section's last setting, so a blank line before the next section stays.
-+            size_t ins = end;
-+            while (ins > begin && trim(lines[ins - 1]).empty()) ins--;
-+            lines.insert(lines.begin() + ins, line);
-+            end++;
-+        }
-+        changed = true;
-+    }
-+    if (!changed) return true;
-+    if (bom) { if (lines.empty()) lines.push_back(""); lines[0] = kBom + lines[0]; }
-+    return writeLines(t, lines);
-+}
-+
-+// Flycast controller mappings: "bindN = <keycode>:<action>" lines under [digital], numbered from 0
-+// without gaps. Each wanted binding not there yet goes on the next number.
-+bool applyFlycast(Target& t, const njson::Value& rule) {
-+    std::string text;
-+    if (!readTarget(t, &text)) return false;
-+    std::vector<std::string> lines = toLines(text);
-+    const njson::Value* binds = rule.find("binds");
-+    if (!binds || !binds->isArray()) return false;
-+    size_t sec = lines.size(), end = lines.size();
-+    for (size_t i = 0; i < lines.size(); i++) {
-+        const std::string t = trim(lines[i]);
-+        if (t == "[digital]") sec = i;
-+        else if (sec < lines.size() && i > sec && !t.empty() && t.front() == '[') { end = i; break; }
-+    }
-+    if (sec == lines.size()) { lines.push_back("[digital]"); sec = lines.size() - 1; end = lines.size(); }
-+    std::vector<std::string> have;
-+    int next = 0;
-+    for (size_t i = sec + 1; i < end; i++) {
-+        size_t eq = lines[i].find('=');
-+        const std::string k = eq == std::string::npos ? "" : trim(lines[i].substr(0, eq));
-+        if (k.compare(0, 4, "bind") != 0) continue;
-+        have.push_back(trim(lines[i].substr(eq + 1)));
-+        next = std::max(next, atoi(k.c_str() + 4) + 1);
-+    }
-+    bool changed = false;
-+    for (const auto& b : binds->arr) {
-+        const std::string want = valueText(b);
-+        // The keycode is already bound (to this action or to another one the user chose): leave it.
-+        const std::string kc = want.substr(0, want.find(':') + 1);
-+        if (std::any_of(have.begin(), have.end(), [&](const std::string& h) { return h.compare(0, kc.size(), kc) == 0; }))
-+            continue;
-+        size_t ins = end;
-+        while (ins > sec + 1 && trim(lines[ins - 1]).empty()) ins--;
-+        lines.insert(lines.begin() + ins, "bind" + std::to_string(next++) + " = " + want);
-+        end++;
-+        have.push_back(want);
-+        changed = true;
-+    }
-+    return !changed || writeLines(t, lines);
-+}
-+
-+// Android SharedPreferences XML: <int name="k" value="v" /> entries ("type": int, long, boolean)
-+// or <string name="k">v</string>.
-+bool applyXmlPrefs(Target& t, const njson::Value& rule) {
-+    std::string text;
-+    if (!readTarget(t, &text)) return false;
-+    const std::string type = rule.getString("type", "string");
-+    const std::string mode = rule.getString("mode", "add");
-+    const njson::Value* values = rule.find("values");
-+    if (!values || !values->isObject()) return false;
-+    std::vector<std::string> lines = toLines(text);
-+    bool changed = false;
-+    for (const auto& kv : values->obj) {
-+        const std::string want = xmlEscape(valueText(kv.second));
-+        const std::string nameAttr = "name=\"" + xmlEscape(kv.first) + "\"";
-+        bool present = false;
-+        size_t at = 0;
-+        std::string cur;
-+        for (size_t i = 0; i < lines.size(); i++) {
-+            if (lines[i].find(nameAttr) == std::string::npos) continue;
-+            present = true; at = i;
-+            size_t v = lines[i].find("value=\"");
-+            if (v != std::string::npos) {
-+                v += 7;
-+                cur = lines[i].substr(v, lines[i].find('"', v) - v);
-+            } else {
-+                size_t a = lines[i].find('>'), b = lines[i].find("</");
-+                if (a != std::string::npos && b != std::string::npos && b > a) cur = lines[i].substr(a + 1, b - a - 1);
-+            }
-+            break;
-+        }
-+        // An int keycode of 0 (KEYCODE_UNKNOWN) is unbound. A string set is only ever added.
-+        if (present && type == "int" && cur == "0") cur.clear();
-+        std::string v;
-+        if (type == "set") {
-+            if (present) continue;
-+            v = want;
-+        } else if (!wantValue(mode, ",", present, cur, want, &v)) {
-+            continue;
-+        }
-+        const std::string line = type == "string" ? "    <string " + nameAttr + ">" + v + "</string>"
-+            : type == "set" ? "    <set " + nameAttr + "><string>" + v + "</string></set>"
-+            : "    <" + type + " " + nameAttr + " value=\"" + v + "\" />";
-+        if (present) {
-+            lines[at] = line;
-+        } else {
-+            size_t end = lines.size();
-+            for (size_t i = 0; i < lines.size(); i++) if (lines[i].find("</map>") != std::string::npos) { end = i; break; }
-+            if (end == lines.size()) return false;
-+            lines.insert(lines.begin() + end, line);
-+        }
-+        changed = true;
-+    }
-+    return !changed || writeLines(t, lines);
-+}
-+
-+// melonDS for Android (WatermelonDS) controller_config.json: {"inputMapper": [{"input": NAME,
-+// "assignment": {...}}]}. Each wanted input with no assignment gets its key, unless the key is
-+// already bound to something else.
-+bool applyMelonds(Target& t, const njson::Value& rule) {
-+    std::string text;
-+    njson::Value root;
-+    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
-+    const njson::Value* binds = rule.find("binds");
-+    njson::Value* mapper = nullptr;
-+    for (auto& kv : root.obj) if (kv.first == "inputMapper") mapper = &kv.second;
-+    if (!binds || !binds->isObject() || !mapper || !mapper->isArray()) return false;
-+    auto keyOf = [](const njson::Value& e) {
-+        const njson::Value* a = e.find("assignment");
-+        return a && a->getString("type") == "key" ? a->getInt("keyCode", -1) : -1;
-+    };
-+    bool changed = false;
-+    for (const auto& kv : binds->obj) {
-+        const int kc = atoi(valueText(kv.second).c_str());
-+        if (std::any_of(mapper->arr.begin(), mapper->arr.end(), [&](const njson::Value& e) { return keyOf(e) == kc; }))
-+            continue;
-+        njson::Value* entry = nullptr;
-+        for (auto& e : mapper->arr) if (e.getString("input") == kv.first) entry = &e;
-+        if (entry) {
-+            const njson::Value* a = entry->find("assignment");
-+            if (a && a->getString("type", "none") != "none") continue;
-+        } else {
-+            mapper->arr.push_back(njson::Value::makeObject());
-+            entry = &mapper->arr.back();
-+            entry->set("input") = njson::Value::makeString(kv.first);
-+            njson::Value& alt = entry->set("altAssignment");
-+            alt = njson::Value::makeObject();
-+            alt.set("type") = njson::Value::makeString("none");
-+        }
-+        njson::Value a = njson::Value::makeObject();
-+        a.set("type") = njson::Value::makeString("key");
-+        a.set("deviceId") = njson::Value();
-+        a.set("keyCode") = njson::Value::makeNumber(kc);
-+        entry->set("assignment") = a;
-+        changed = true;
-+    }
-+    return !changed || writeLines(t, {njson::serialize(root, false)});
 +}
 +
 +// RetroArch's packages: its profile's, else the builds Thimsy knows.
@@ -41086,29 +40787,13 @@ index 00000000000..bad232fcc71
 +    return out;
 +}
 +
-+void provisionFile(const std::string& path, const njson::Value& rule) {
-+    Target t;
-+    if (!openTarget(path, &t)) return;   // not set up yet, or reached through a link
-+    // A missing file is the emulator's to create, unless the rule brings a starting file
-+    // (the emulator's folder exists, so it has been set up).
-+    struct stat st;
-+    if (fstatat(t.dfd, t.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
-+        const std::string tmpl = rule.getString("template");
-+        if (tmpl.empty() || errno != ENOENT || !writeLines(t, toLines(tmpl), true)) return;
-+    }
-+    const std::string format = rule.getString("format", "ini");
-+    if (format == "ini" || format == "retroarch_cfg") applyLines(t, rule);
-+    else if (format == "flycast_mapping") applyFlycast(t, rule);
-+    else if (format == "xml_prefs") applyXmlPrefs(t, rule);
-+    else if (format == "melonds_mapper") applyMelonds(t, rule);
-+    else ALOGW("hotkeys: %s: unknown provision format %s", path.c_str(), format.c_str());
-+}
++void provisionFile(const std::string& path, const njson::Value& rule) { nanoprovision::provisionFile(path, rule); }
 +
 +}  // namespace nanohotkeys
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..71ee96288a5
+index 00000000000..f0687d1a06c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 @@ -0,0 +1,117 @@
@@ -41224,7 +40909,7 @@ index 00000000000..71ee96288a5
 +// /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 +bool isCardEmulatorFolder(const std::string& path);
 +
-+// One provision rule on the settings file at `path`.
++// One provision rule on the settings file at `path` (nanoprovision::provisionFile, NanoProvisionFile.h).
 +void provisionFile(const std::string& path, const njson::Value& rule);
 +
 +}  // namespace nanohotkeys
@@ -104084,6 +103769,537 @@ index 00000000000..abbc3c71759
 +BannerLayout bannerLayout(const std::string& text, float screenW, float screenH, const MeasureAt& measure);
 +
 +}  // namespace nanoprompt
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
+new file mode 100644
+index 00000000000..6dffbd353d1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
+@@ -0,0 +1,444 @@
++#include "NanoProvisionFile.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/file.h>
++
++#include <algorithm>
++#include <cmath>
++#include <map>
++#include <set>
++
++#include <utils/Log.h>
++
++namespace android {
++namespace nanoprovision {
++
++static const char* const kBom = "\xEF\xBB\xBF";
++
++// Opens the folder of `path` without following any link on the way. false when it does not exist
++// (the emulator has not been set up) or is reached through a link.
++bool openTarget(const std::string& path, Target* t) {
++    const size_t slash = path.rfind('/');
++    if (path.empty() || path[0] != '/' || slash == std::string::npos || slash + 1 >= path.size()) return false;
++    t->path = path;
++    t->name = path.substr(slash + 1);
++    int fd = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
++    size_t from = 1;
++    while (fd >= 0 && from < slash) {
++        size_t to = path.find('/', from);
++        if (to == std::string::npos || to > slash) to = slash;
++        const std::string part = path.substr(from, to - from);
++        from = to + 1;
++        if (part.empty() || part == ".") continue;
++        const int next = part == ".." ? -1 : openat(fd, part.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++        close(fd);
++        fd = next;
++    }
++    if (fd < 0) return false;
++    if (fstat(fd, &t->dirSt) != 0 || !S_ISDIR(t->dirSt.st_mode)) { close(fd); return false; }
++    t->dfd = fd;
++    return true;
++}
++
++bool readTarget(Target& t, std::string* out) {
++    t.haveRead = false;
++    const int fd = openat(t.dfd, t.name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++    if (fd < 0) return false;
++    struct stat st;
++    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size > kMaxSettingsFile) {
++        ALOGW("provision: %s is not a plain settings file; left alone", t.path.c_str());
++        close(fd);
++        return false;
++    }
++    out->clear();
++    char buf[4096];
++    ssize_t n;
++    while ((n = read(fd, buf, sizeof(buf))) > 0) {
++        out->append(buf, (size_t)n);
++        if ((off_t)out->size() > kMaxSettingsFile) { close(fd); return false; }
++    }
++    close(fd);
++    if (n < 0) return false;
++    t.readSt = st;
++    t.haveRead = true;
++    return true;
++}
++
++// A profile value as text: a string, or a number or true/false written without quotes.
++std::string valueText(const njson::Value& v) {
++    if (v.isNumber()) {
++        char buf[32];
++        if (v.num == std::floor(v.num) && std::fabs(v.num) < 1e15) snprintf(buf, sizeof(buf), "%lld", (long long)v.num);
++        else snprintf(buf, sizeof(buf), "%.17g", v.num);
++        return buf;
++    }
++    if (v.isBool()) return v.b ? "true" : "false";
++    return v.asString();
++}
++
++static std::string xmlEscape(const std::string& s) {
++    std::string out;
++    for (char c : s) {
++        switch (c) {
++            case '&': out += "&amp;"; break;
++            case '<': out += "&lt;"; break;
++            case '>': out += "&gt;"; break;
++            case '"': out += "&quot;"; break;
++            default: out += c;
++        }
++    }
++    return out;
++}
++
++std::string trim(const std::string& s) {
++    size_t a = s.find_first_not_of(" \t\r");
++    if (a == std::string::npos) return "";
++    size_t b = s.find_last_not_of(" \t\r");
++    return s.substr(a, b - a + 1);
++}
++
++static std::vector<std::string> split(const std::string& s, const std::string& sep) {
++    std::vector<std::string> out;
++    if (sep.empty()) { out.push_back(s); return out; }
++    size_t from = 0;
++    for (;;) {
++        size_t at = s.find(sep, from);
++        out.push_back(trim(s.substr(from, at == std::string::npos ? std::string::npos : at - from)));
++        if (at == std::string::npos) break;
++        from = at + sep.size();
++    }
++    return out;
++}
++
++// The value a rule wants for a key that has `cur` (present: the key exists). Returns false to
++// leave it. Modes: "add" (default) sets a missing or empty key; "append" also adds the value to a
++// key bound to something else, joined with `sep`; "ifUnset" only sets a missing key; "set"
++// always sets it.
++static bool wantValue(const std::string& mode, const std::string& sep, bool present, const std::string& cur,
++               const std::string& want, std::string* out) {
++    if (present && cur == want) return false;
++    if (mode == "set") { *out = want; return true; }
++    if (mode == "ifUnset") { if (present) return false; *out = want; return true; }
++    if (!present || cur.empty()) { *out = want; return true; }
++    if (mode == "append") {
++        auto parts = split(cur, sep);
++        std::string v = cur;
++        for (const auto& w : split(want, sep))
++            if (std::find(parts.begin(), parts.end(), w) == parts.end()) v += sep + w;
++        if (v == cur) return false;
++        *out = v;
++        return true;
++    }
++    return false;
++}
++
++// Replaces the file through a temporary one in the same open folder. The new file belongs to the
++// folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
++// new file; otherwise nothing is written if the emulator changed the file since it was read.
++bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh) {
++    const bool haveBefore = !fresh && t.haveRead;
++    if (!fresh && !haveBefore) return false;
++    // One provisioning run at a time (provision's lock), so one fixed name, cleared first so a run
++    // cut short leaves nothing behind, and created exclusively, never through a link. Not the name
++    // RetroArch's folder move (NanoRaConfig.cpp) uses for the same config.
++    const std::string tmp = t.name + ".nanohotkeys";
++    unlinkat(t.dfd, tmp.c_str(), 0);
++    const int fd = openat(t.dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (fd < 0) return false;
++    FILE* o = fdopen(fd, "w");
++    if (!o) { close(fd); unlinkat(t.dfd, tmp.c_str(), 0); return false; }
++    for (const auto& l : lines) fprintf(o, "%s\n", l.c_str());
++    bool ok = fflush(o) == 0 && !ferror(o) && fsync(fileno(o)) == 0;
++    struct stat mine;
++    if (fstat(fileno(o), &mine) == 0) {
++        if ((mine.st_uid != t.dirSt.st_uid || mine.st_gid != t.dirSt.st_gid)
++            && fchown(fileno(o), t.dirSt.st_uid, t.dirSt.st_gid) != 0)
++            ALOGW("provision: chown %s failed", t.path.c_str());
++        const mode_t mode = haveBefore ? (t.readSt.st_mode & 0666) : 0660;
++        if ((mine.st_mode & 07777) != mode) fchmod(fileno(o), mode);
++    }
++    ok = fclose(o) == 0 && ok;
++    struct stat now;
++    if (ok && haveBefore && (fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0
++                             || now.st_ino != t.readSt.st_ino || now.st_size != t.readSt.st_size
++                             || now.st_mtim.tv_sec != t.readSt.st_mtim.tv_sec
++                             || now.st_mtim.tv_nsec != t.readSt.st_mtim.tv_nsec)) {
++        ALOGW("provision: %s changed while binding keys; left for next time", t.path.c_str());
++        ok = false;
++    }
++    if (ok && fresh && fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) == 0) ok = false;   // appeared meanwhile
++    if (!ok || renameat(t.dfd, tmp.c_str(), t.dfd, t.name.c_str()) != 0) {
++        unlinkat(t.dfd, tmp.c_str(), 0);
++        return false;
++    }
++    ALOGI("provision: wrote %s", t.path.c_str());
++    return true;
++}
++
++
++std::vector<std::string> toLines(const std::string& text) {
++    std::vector<std::string> lines;
++    size_t from = 0;
++    while (from < text.size()) {
++        size_t nl = text.find('\n', from);
++        std::string l = text.substr(from, nl == std::string::npos ? std::string::npos : nl - from);
++        if (!l.empty() && l.back() == '\r') l.pop_back();
++        lines.push_back(l);
++        if (nl == std::string::npos) break;
++        from = nl + 1;
++    }
++    return lines;
++}
++
++// Line-based settings files: "ini" ([section] then key = value) and "retroarch_cfg"
++// (key = "value", no sections).
++static bool applyLines(Target& t, const njson::Value& rule) {
++    std::string text;
++    if (!readTarget(t, &text)) return false;
++    const std::string format = rule.getString("format", "ini");
++    const bool quoted = format == "retroarch_cfg";
++    const std::string section = quoted ? "" : rule.getString("section");
++    const std::string mode = rule.getString("mode", "add");
++    const std::string sep = rule.getString("separator", ",");
++    const std::string assign = rule.getString("assign", " = ");
++    const njson::Value* values = rule.find("values");
++    if (!values || !values->isObject()) return false;
++
++    // A byte order mark (PPSSPP writes one) is kept, but not matched as part of the first line.
++    const bool bom = text.compare(0, 3, kBom) == 0;
++    std::vector<std::string> lines = toLines(bom ? text.substr(3) : text);
++    // The section's lines: [begin, end). With no section, the lines before the first one.
++    size_t begin = 0, end = lines.size();
++    bool found = section.empty();
++    for (size_t i = 0; i < lines.size(); i++) {
++        const std::string t = trim(lines[i]);
++        if (t.size() < 2 || t.front() != '[' || t.back() != ']') continue;
++        if (found) { end = i; break; }
++        if (t.substr(1, t.size() - 2) == section) { found = true; begin = i + 1; }
++    }
++    if (!found) {
++        lines.push_back("[" + section + "]");
++        begin = end = lines.size();
++    }
++    bool changed = !found;
++    for (const auto& kv : values->obj) {
++        const std::string want = valueText(kv.second);
++        bool present = false;
++        size_t at = 0;
++        std::string cur;
++        for (size_t i = begin; i < end; i++) {
++            size_t eq = lines[i].find('=');
++            if (eq == std::string::npos || trim(lines[i].substr(0, eq)) != kv.first) continue;
++            present = true; at = i;
++            cur = trim(lines[i].substr(eq + 1));
++            if (quoted && cur.size() >= 2 && cur.front() == '"' && cur.back() == '"') cur = cur.substr(1, cur.size() - 2);
++            if (quoted && cur == "nul") cur.clear();   // RetroArch writes an unbound key as "nul"
++            break;
++        }
++        std::string v;
++        if (!wantValue(mode, sep, present, cur, want, &v)) continue;
++        const std::string line = kv.first + assign + (quoted ? "\"" + v + "\"" : v);
++        if (present) {
++            lines[at] = line;
++        } else {
++            // After the section's last setting, so a blank line before the next section stays.
++            size_t ins = end;
++            while (ins > begin && trim(lines[ins - 1]).empty()) ins--;
++            lines.insert(lines.begin() + ins, line);
++            end++;
++        }
++        changed = true;
++    }
++    if (!changed) return true;
++    if (bom) { if (lines.empty()) lines.push_back(""); lines[0] = kBom + lines[0]; }
++    return writeLines(t, lines);
++}
++
++// Flycast controller mappings: "bindN = <keycode>:<action>" lines under [digital], numbered from 0
++// without gaps. Each wanted binding not there yet goes on the next number.
++static bool applyFlycast(Target& t, const njson::Value& rule) {
++    std::string text;
++    if (!readTarget(t, &text)) return false;
++    std::vector<std::string> lines = toLines(text);
++    const njson::Value* binds = rule.find("binds");
++    if (!binds || !binds->isArray()) return false;
++    size_t sec = lines.size(), end = lines.size();
++    for (size_t i = 0; i < lines.size(); i++) {
++        const std::string t = trim(lines[i]);
++        if (t == "[digital]") sec = i;
++        else if (sec < lines.size() && i > sec && !t.empty() && t.front() == '[') { end = i; break; }
++    }
++    if (sec == lines.size()) { lines.push_back("[digital]"); sec = lines.size() - 1; end = lines.size(); }
++    std::vector<std::string> have;
++    int next = 0;
++    for (size_t i = sec + 1; i < end; i++) {
++        size_t eq = lines[i].find('=');
++        const std::string k = eq == std::string::npos ? "" : trim(lines[i].substr(0, eq));
++        if (k.compare(0, 4, "bind") != 0) continue;
++        have.push_back(trim(lines[i].substr(eq + 1)));
++        next = std::max(next, atoi(k.c_str() + 4) + 1);
++    }
++    bool changed = false;
++    for (const auto& b : binds->arr) {
++        const std::string want = valueText(b);
++        // The keycode is already bound (to this action or to another one the user chose): leave it.
++        const std::string kc = want.substr(0, want.find(':') + 1);
++        if (std::any_of(have.begin(), have.end(), [&](const std::string& h) { return h.compare(0, kc.size(), kc) == 0; }))
++            continue;
++        size_t ins = end;
++        while (ins > sec + 1 && trim(lines[ins - 1]).empty()) ins--;
++        lines.insert(lines.begin() + ins, "bind" + std::to_string(next++) + " = " + want);
++        end++;
++        have.push_back(want);
++        changed = true;
++    }
++    return !changed || writeLines(t, lines);
++}
++
++// Android SharedPreferences XML: <int name="k" value="v" /> entries ("type": int, long, boolean)
++// or <string name="k">v</string>.
++static bool applyXmlPrefs(Target& t, const njson::Value& rule) {
++    std::string text;
++    if (!readTarget(t, &text)) return false;
++    const std::string type = rule.getString("type", "string");
++    const std::string mode = rule.getString("mode", "add");
++    const njson::Value* values = rule.find("values");
++    if (!values || !values->isObject()) return false;
++    std::vector<std::string> lines = toLines(text);
++    bool changed = false;
++    for (const auto& kv : values->obj) {
++        const std::string want = xmlEscape(valueText(kv.second));
++        const std::string nameAttr = "name=\"" + xmlEscape(kv.first) + "\"";
++        bool present = false;
++        size_t at = 0;
++        std::string cur;
++        for (size_t i = 0; i < lines.size(); i++) {
++            if (lines[i].find(nameAttr) == std::string::npos) continue;
++            present = true; at = i;
++            size_t v = lines[i].find("value=\"");
++            if (v != std::string::npos) {
++                v += 7;
++                cur = lines[i].substr(v, lines[i].find('"', v) - v);
++            } else {
++                size_t a = lines[i].find('>'), b = lines[i].find("</");
++                if (a != std::string::npos && b != std::string::npos && b > a) cur = lines[i].substr(a + 1, b - a - 1);
++            }
++            break;
++        }
++        // An int keycode of 0 (KEYCODE_UNKNOWN) is unbound. A string set is only ever added.
++        if (present && type == "int" && cur == "0") cur.clear();
++        std::string v;
++        if (type == "set") {
++            if (present) continue;
++            v = want;
++        } else if (!wantValue(mode, ",", present, cur, want, &v)) {
++            continue;
++        }
++        const std::string line = type == "string" ? "    <string " + nameAttr + ">" + v + "</string>"
++            : type == "set" ? "    <set " + nameAttr + "><string>" + v + "</string></set>"
++            : "    <" + type + " " + nameAttr + " value=\"" + v + "\" />";
++        if (present) {
++            lines[at] = line;
++        } else {
++            size_t end = lines.size();
++            for (size_t i = 0; i < lines.size(); i++) if (lines[i].find("</map>") != std::string::npos) { end = i; break; }
++            if (end == lines.size()) return false;
++            lines.insert(lines.begin() + end, line);
++        }
++        changed = true;
++    }
++    return !changed || writeLines(t, lines);
++}
++
++// melonDS for Android (WatermelonDS) controller_config.json: {"inputMapper": [{"input": NAME,
++// "assignment": {...}}]}. Each wanted input with no assignment gets its key, unless the key is
++// already bound to something else.
++static bool applyMelonds(Target& t, const njson::Value& rule) {
++    std::string text;
++    njson::Value root;
++    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
++    const njson::Value* binds = rule.find("binds");
++    njson::Value* mapper = nullptr;
++    for (auto& kv : root.obj) if (kv.first == "inputMapper") mapper = &kv.second;
++    if (!binds || !binds->isObject() || !mapper || !mapper->isArray()) return false;
++    auto keyOf = [](const njson::Value& e) {
++        const njson::Value* a = e.find("assignment");
++        return a && a->getString("type") == "key" ? a->getInt("keyCode", -1) : -1;
++    };
++    bool changed = false;
++    for (const auto& kv : binds->obj) {
++        const int kc = atoi(valueText(kv.second).c_str());
++        if (std::any_of(mapper->arr.begin(), mapper->arr.end(), [&](const njson::Value& e) { return keyOf(e) == kc; }))
++            continue;
++        njson::Value* entry = nullptr;
++        for (auto& e : mapper->arr) if (e.getString("input") == kv.first) entry = &e;
++        if (entry) {
++            const njson::Value* a = entry->find("assignment");
++            if (a && a->getString("type", "none") != "none") continue;
++        } else {
++            mapper->arr.push_back(njson::Value::makeObject());
++            entry = &mapper->arr.back();
++            entry->set("input") = njson::Value::makeString(kv.first);
++            njson::Value& alt = entry->set("altAssignment");
++            alt = njson::Value::makeObject();
++            alt.set("type") = njson::Value::makeString("none");
++        }
++        njson::Value a = njson::Value::makeObject();
++        a.set("type") = njson::Value::makeString("key");
++        a.set("deviceId") = njson::Value();
++        a.set("keyCode") = njson::Value::makeNumber(kc);
++        entry->set("assignment") = a;
++        changed = true;
++    }
++    return !changed || writeLines(t, {njson::serialize(root, false)});
++}
++
++void provisionFile(const std::string& path, const njson::Value& rule) {
++    Target t;
++    if (!openTarget(path, &t)) return;   // not set up yet, or reached through a link
++    // A missing file is the emulator's to create, unless the rule brings a starting file
++    // (the emulator's folder exists, so it has been set up).
++    struct stat st;
++    if (fstatat(t.dfd, t.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
++        const std::string tmpl = rule.getString("template");
++        if (tmpl.empty() || errno != ENOENT || !writeLines(t, toLines(tmpl), true)) return;
++    }
++    const std::string format = rule.getString("format", "ini");
++    if (format == "ini" || format == "retroarch_cfg") applyLines(t, rule);
++    else if (format == "flycast_mapping") applyFlycast(t, rule);
++    else if (format == "xml_prefs") applyXmlPrefs(t, rule);
++    else if (format == "melonds_mapper") applyMelonds(t, rule);
++    else ALOGW("provision: %s: unknown provision format %s", path.c_str(), format.c_str());
++}
++
++njson::Value iniSetRule(const std::string& section,
++                        const std::vector<std::pair<std::string, std::string>>& values) {
++    njson::Value rule = njson::Value::makeObject();
++    rule.set("format") = njson::Value::makeString("ini");
++    rule.set("section") = njson::Value::makeString(section);
++    rule.set("mode") = njson::Value::makeString("set");
++    rule.set("template") = njson::Value::makeString("[" + section + "]");
++    njson::Value v = njson::Value::makeObject();
++    for (const auto& kv : values) v.set(kv.first) = njson::Value::makeString(kv.second);
++    rule.set("values") = v;
++    return rule;
++}
++
++bool provisionFileLocked(const std::string& lockPath, const std::string& path,
++                         const std::vector<njson::Value>& rules) {
++    const int lock = open(lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (lock < 0) return false;
++    if (flock(lock, LOCK_EX) != 0) {
++        close(lock);
++        return false;
++    }
++    for (const njson::Value& rule : rules) provisionFile(path, rule);
++    close(lock);   // releases the lock
++    return true;
++}
++
++}  // namespace nanoprovision
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
+new file mode 100644
+index 00000000000..20b95f6905c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
+@@ -0,0 +1,75 @@
++// Provisioning an emulator's settings file: the rule formats Nano writes into another program's
++// settings (ini, retroarch_cfg, flycast_mapping, xml_prefs, melonds_mapper), and the safe way to
++// open, read and replace such a file. The hotkey profiles' "provision" rules (NanoHotkeys.cpp) and
++// Linux's per-launch rotation settings (W40-D2e, nano/platform/linux/Launcher.cpp) share it, so both
++// write a file the same way. Shared on every platform; no platform call.
++#pragma once
++
++#include <sys/stat.h>
++#include <sys/types.h>
++#include <unistd.h>
++
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "NanoJson.h"
++
++namespace android {
++namespace nanoprovision {
++
++// An emulator's settings file, which may sit in an app's own folder: nano runs as root, so the
++// app must not be able to steer it elsewhere. The folder is opened once, a step at a time with no
++// links followed, and everything after is done relative to that open folder; the file must be a
++// plain file with one link and a sane size.
++struct Target {
++    std::string path;            // for the log
++    std::string name;            // the file's name in the folder
++    int dfd = -1;                // the folder
++    struct stat dirSt = {};
++    struct stat readSt = {};     // the file as read, to see whether the emulator wrote it meanwhile
++    bool haveRead = false;
++    Target() = default;
++    Target(const Target&) = delete;
++    Target& operator=(const Target&) = delete;
++    ~Target() { if (dfd >= 0) close(dfd); }
++};
++
++constexpr off_t kMaxSettingsFile = 1 << 20;
++
++// Opens the folder of `path` without following any link on the way. false when it does not exist
++// (the emulator has not been set up) or is reached through a link.
++bool openTarget(const std::string& path, Target* t);
++// Reads the file (a plain file with one link, at most kMaxSettingsFile), remembering what it read.
++bool readTarget(Target& t, std::string* out);
++// Replaces the file through a temporary one in the same open folder. The new file belongs to the
++// folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
++// new file; otherwise nothing is written if the emulator changed the file since it was read.
++bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = false);
++// The text's lines, without their line ends.
++std::vector<std::string> toLines(const std::string& text);
++// s without leading and trailing blanks, tabs and carriage returns.
++std::string trim(const std::string& s);
++// A rule's value as text: a string, or a number or true/false written without quotes.
++std::string valueText(const njson::Value& v);
++
++// One provision rule on the settings file at `path`: "format" ini (the default; "section", then
++// key = value), retroarch_cfg (key = "value", no sections), flycast_mapping, xml_prefs or
++// melonds_mapper; "mode" add (the default), append, ifUnset or set; "values". A missing file is the
++// emulator's to create, unless the rule brings a "template" (made only when its folder exists).
++// Nothing is done when the folder is missing or reached through a link.
++void provisionFile(const std::string& path, const njson::Value& rule);
++
++// An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the
++// section's header when it is missing.
++njson::Value iniSetRule(const std::string& section,
++                        const std::vector<std::pair<std::string, std::string>>& values);
++
++// provisionFile with each of `rules` on `path`, holding the flock on `lockPath` (the one lock
++// every provisioning run takes, nanora::kRaConfigLock), so it never writes a file while another
++// run writes it. false when the lock could not be taken (nothing written).
++bool provisionFileLocked(const std::string& lockPath, const std::string& path,
++                         const std::vector<njson::Value>& rules);
++
++}  // namespace nanoprovision
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
@@ -261335,10 +261551,10 @@ index 00000000000..4679657526f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..c5ddde4f706
+index 00000000000..5b56bd731aa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,447 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -261508,7 +261724,7 @@ index 00000000000..c5ddde4f706
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("first_frame_timeout_s", "1.5")));
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "key"})")));   // which key?
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "kill"})")));
-+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "config"})")));   // which keys?
++    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "config"})")));   // which values?
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("core_file", "\"libretro.so\"")));
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"A": "{nope}"})")));
 +    EXPECT_NE("(accepted)", refusal(withEntryKey("cwd", "\"relative\"")));
@@ -261729,6 +261945,62 @@ index 00000000000..c5ddde4f706
 +    defs::Definition pp;
 +    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &pp, &error)) << error;
 +    EXPECT_EQ(".iso,.cso,.pbp", defs::joinExtensions(defs::extensionsFor(pp, "", root)));
++}
++
++namespace {
++
++std::string configRotation(const std::string& values, const std::string& file = "") {
++    return withEntryKey("rotation", R"({"mode": "config")" + (file.empty() ? "" : ", \"file\": \"" + file + "\"")
++                                    + ", \"values\": " + values + "}");
++}
++
++const char kFourRotations[] = R"({"0": {"scummvm": {"rotation_mode": "0"}},
++    "90": {"scummvm": {"rotation_mode": "270"}, "extra": {"x": "1"}},
++    "180": {"scummvm": {"rotation_mode": "180"}}, "270": {"scummvm": {"rotation_mode": "90"}}})";
++
++}  // namespace
++
++// W40-D2e: a config rotation names its file and the settings for each of the four rotations.
++TEST(NanoEmuDefs, ReadsAConfigRotation) {
++    defs::Definition d;
++    std::string error;
++    ASSERT_TRUE(defs::parse(configRotation(kFourRotations), defs::Origin::Image, &d, &error)) << error;
++    const defs::Rotation& r = d.launch[0].rotation;
++    EXPECT_EQ("config", r.mode);
++    EXPECT_EQ("{config}", r.file);   // the default
++    ASSERT_EQ(4u, r.values.size());
++    ASSERT_EQ(2u, r.values.at(90).size());
++    EXPECT_EQ("scummvm", r.values.at(90)[0].section);
++    EXPECT_EQ("rotation_mode", r.values.at(90)[0].key);
++    EXPECT_EQ("270", r.values.at(90)[0].value);
++    EXPECT_EQ("extra", r.values.at(90)[1].section);
++    ASSERT_TRUE(defs::parse(configRotation(kFourRotations, "{home}/x.ini"), defs::Origin::Image, &d, &error)) << error;
++    EXPECT_EQ("{home}/x.ini", d.launch[0].rotation.file);
++}
++
++TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
++    // Every rotation given; only the four.
++    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}}})")));
++    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}},
++        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}, "45": {"s": {"k": "4"}}})")));
++    // Names and values: no brackets, no '=' or newline, strings only, something set.
++    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s]": {"k": "0"}}, "90": {"s": {"k": "1"}},
++        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
++    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k=x": "0"}}, "90": {"s": {"k": "1"}},
++        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
++    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0\nx"}}, "90": {"s": {"k": "1"}},
++        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
++    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": 0}}, "90": {"s": {"k": "1"}},
++        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
++    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {}, "90": {"s": {"k": "1"}},
++        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
++    // The file: an absolute path or a placeholder's.
++    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "relative.ini")));
++    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "{nope}/x.ini")));
++    // Another mode takes neither key; a user definition never writes a settings file.
++    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
++    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
++    EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
@@ -270449,6 +270721,106 @@ index 00000000000..23760fc57eb
 +    ASSERT_EQ(L.lines.size(), (size_t)kBannerLines);
 +    EXPECT_NE(L.lines.back().text.find("..."), std::string::npos);
 +    EXPECT_TRUE(bannerLayout("", 640, 480, measure).lines.empty());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp
+new file mode 100644
+index 00000000000..9562fd1e913
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoProvisionFile_test.cpp
+@@ -0,0 +1,94 @@
++// NanoProvisionFile: an emulator's settings file written by a provision rule (the hotkey profiles'
++// rules, NanoHotkeys.cpp; Linux's per-launch rotation settings, W40-D2e): the ini format, the set
++// rule with its starting file, the lock every provisioning run takes, and what is left alone.
++
++#include <gtest/gtest.h>
++
++#include <fcntl.h>
++#include <sys/file.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <fstream>
++#include <sstream>
++#include <string>
++
++#include "NanoProvisionFile.h"
++#include "nano_test_fs.h"
++
++using namespace android;
++namespace prov = android::nanoprovision;
++
++namespace {
++
++std::string slurp(const std::string& path) {
++    std::ifstream f(path, std::ios::binary);
++    std::stringstream s;
++    s << f.rdbuf();
++    return s.str();
++}
++
++void spit(const std::string& path, const std::string& text) {
++    std::ofstream f(path, std::ios::binary);
++    f << text;
++}
++
++bool exists(const std::string& path) {
++    struct stat st;
++    return lstat(path.c_str(), &st) == 0;
++}
++
++}  // namespace
++
++TEST(ProvisionFile, SetRuleChangesOnlyItsKeysInItsSection) {
++    nanotest::TempDir dir("provision");
++    const std::string ini = dir / "scummvm.ini";
++    spit(ini, "[scummvm]\nrotation_mode=0\ngfx_mode=opengl\n\n[monkey1]\nrotation_mode=180\n");
++    prov::provisionFile(ini, prov::iniSetRule("scummvm", {{"rotation_mode", "270"}}));
++    EXPECT_EQ("[scummvm]\nrotation_mode = 270\ngfx_mode=opengl\n\n[monkey1]\nrotation_mode=180\n", slurp(ini));
++    // The same value again writes nothing (the file keeps its inode).
++    struct stat before, after;
++    ASSERT_EQ(0, stat(ini.c_str(), &before));
++    prov::provisionFile(ini, prov::iniSetRule("scummvm", {{"rotation_mode", "270"}}));
++    ASSERT_EQ(0, stat(ini.c_str(), &after));
++    EXPECT_EQ(before.st_ino, after.st_ino);
++}
++
++TEST(ProvisionFile, SetRuleAddsAMissingSectionAndMakesAMissingFile) {
++    nanotest::TempDir dir("provision");
++    const std::string ini = dir / "a.ini";
++    spit(ini, "[Graphics]\nX = 1\n");
++    prov::provisionFile(ini, prov::iniSetRule("Other", {{"K", "v"}}));
++    EXPECT_EQ("[Graphics]\nX = 1\n[Other]\nK = v\n", slurp(ini));
++    const std::string fresh = dir / "b.ini";
++    prov::provisionFile(fresh, prov::iniSetRule("scummvm", {{"rotation_mode", "90"}}));
++    EXPECT_EQ("[scummvm]\nrotation_mode = 90\n", slurp(fresh));
++    // A missing folder is the emulator's to make: nothing is written.
++    prov::provisionFile(dir / "none/c.ini", prov::iniSetRule("s", {{"k", "v"}}));
++    EXPECT_FALSE(exists(dir / "none"));
++}
++
++TEST(ProvisionFile, LeavesALinkAlone) {
++    nanotest::TempDir dir("provision");
++    spit(dir / "real.ini", "[s]\nk = 0\n");
++    ASSERT_EQ(0, symlink((dir / "real.ini").c_str(), (dir / "link.ini").c_str()));
++    prov::provisionFile(dir / "link.ini", prov::iniSetRule("s", {{"k", "1"}}));
++    EXPECT_EQ("[s]\nk = 0\n", slurp(dir / "real.ini"));
++}
++
++TEST(ProvisionFile, LockedRunsEachRuleUnderTheLock) {
++    nanotest::TempDir dir("provision");
++    const std::string ini = dir / "x.ini";
++    const std::string lock = dir / "provision.lock";
++    ASSERT_TRUE(prov::provisionFileLocked(lock, ini, {prov::iniSetRule("a", {{"k", "1"}}),
++                                                      prov::iniSetRule("b", {{"k", "2"}})}));
++    EXPECT_EQ("[a]\nk = 1\n[b]\nk = 2\n", slurp(ini));
++    // The lock is released afterwards.
++    const int fd = open(lock.c_str(), O_RDWR | O_CLOEXEC);
++    ASSERT_GE(fd, 0);
++    EXPECT_EQ(0, flock(fd, LOCK_EX | LOCK_NB));
++    close(fd);
++    // No lock file can be made: nothing written.
++    EXPECT_FALSE(prov::provisionFileLocked(dir / "none/lock", dir / "y.ini", {prov::iniSetRule("a", {{"k", "1"}})}));
++    EXPECT_FALSE(exists(dir / "y.ini"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644

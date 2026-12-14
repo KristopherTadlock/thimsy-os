@@ -49,6 +49,8 @@
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
+#include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
+#include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "ShellGate.h"        // platformExecve
 #include "display/Display.h"  // the docked keys (DISP-OUT)
 
@@ -68,6 +70,7 @@ const char kLaunchVerb[] = "launch";
 const char kLaunchJsonFile[] = "launch.json";
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
+const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
 // padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
 const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 
@@ -617,10 +620,18 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     std::string sdlMappingPath() const { return options_.inputDir + "/" + thimsy::padd::kSdlMappingFile; }
 
-    // What every start needs, outside mu_: the facts read now, and for RetroArch the append config and
-    // its autoconfig folder (RA-PADS, P-56).
+    // What every start needs, outside mu_: the facts read now, a config rotation's settings (W40-D2e),
+    // and for RetroArch the append config and its autoconfig folder (RA-PADS, P-56).
     bool prepareRun(const Queued& q, GameFacts* facts, std::string* error) {
         *facts = gameFactsNow();
+        if (q.plan.rotationMode == "config") {
+            std::string why;
+            const std::string lock = options_.provisionLock.empty() ? std::string(android::nanora::kRaConfigLock)
+                                                                    : options_.provisionLock;
+            if (!applyRotationSettings(q.plan, launchRotation(*facts), lock, &why))
+                ALOGW("rotation settings for %s: %s; the picture may be turned wrong", q.plan.definition.c_str(),
+                      why.c_str());
+        }
         if (!q.plan.retroarch) return true;
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
@@ -941,6 +952,15 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         if (!emudefs::expand(e.second, vars, &v, &why)) return fail(error, def->id + ": " + e.first + ": " + why);
         plan->env.emplace_back(e.first, v);
     }
+    if (entry->rotation.mode == "config") {
+        // W40-D2e: the emulator turns its own picture from its settings, so Thimsy's SDL must not
+        // turn it again (the hook still reads the panel's rotation for its shader pass).
+        std::string why;
+        if (!emudefs::expand(entry->rotation.file, vars, &plan->rotationFile, &why))
+            return fail(error, def->id + ": rotation file: " + why);
+        plan->rotationValues = entry->rotation.values;
+        if (entry->sdl) plan->env.emplace_back(kSdlRotateVar, "0");
+    }
     if (!entry->cwd.empty()) {
         std::string why;
         if (!emudefs::expand(entry->cwd, vars, &plan->cwd, &why)) {
@@ -1072,6 +1092,34 @@ int launchRotation(const GameFacts& facts) {
     if (facts.docked && !facts.output.empty()) return 0;   // a monitor is never turned
     const int r = facts.panelRotation;
     return r == 90 || r == 180 || r == 270 ? r : 0;
+}
+
+std::vector<njson::Value> rotationRules(const LaunchPlan& plan, int rotation) {
+    std::vector<njson::Value> rules;
+    if (plan.rotationMode != "config") return rules;
+    const auto it = plan.rotationValues.find(rotation);
+    if (it == plan.rotationValues.end()) return rules;
+    // One rule a section, in the order the definition first names each.
+    std::vector<std::string> order;
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> bySection;
+    for (const emudefs::RotationSetting& s : it->second) {
+        if (!bySection.count(s.section)) order.push_back(s.section);
+        bySection[s.section].emplace_back(s.key, s.value);
+    }
+    for (const std::string& section : order)
+        rules.push_back(android::nanoprovision::iniSetRule(section, bySection[section]));
+    return rules;
+}
+
+bool applyRotationSettings(const LaunchPlan& plan, int rotation, const std::string& lockPath, std::string* error) {
+    const std::vector<njson::Value> rules = rotationRules(plan, rotation);
+    if (rules.empty()) return fail(error, "no settings for rotation " + std::to_string(rotation));
+    if (plan.rotationFile.empty() || plan.rotationFile[0] != '/') return fail(error, "no settings file");
+    if (!makeDirs(dirName(plan.rotationFile), error)) return false;
+    if (!android::nanoprovision::provisionFileLocked(lockPath, plan.rotationFile, rules))
+        return fail(error, "the provisioning lock " + lockPath + " could not be taken");
+    ALOGI("rotation %d: %s's settings in %s", rotation, plan.definition.c_str(), plan.rotationFile.c_str());
+    return true;
 }
 
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,

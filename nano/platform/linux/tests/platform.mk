@@ -61,10 +61,11 @@ PLAT_SRCS_audiopull_test := AudioPull.cpp
 # The take-ownership request (OA-29) goes through the control keys' request sequence.
 PLAT_SRCS_volumes_test := Volumes.cpp ControlKeys.cpp
 # The launcher (G7-launch-b) runs children: it links the shell gate for its execve (--wrap), and
-# commitLaunch (NanoLaunchCommit.cpp) and the control keys for the path from a commit to a child.
+# commitLaunch (NanoLaunchCommit.cpp) and the control keys for the path from a commit to a child, and the
+# shared settings-file writer for a config rotation (NanoProvisionFile.cpp, W40-D2e).
 PLAT_SRCS_launcher_test := Launcher.cpp ControlKeys.cpp ShellGate.cpp
-PLAT_NANO_SRCS_linuxplatform_test := NanoPlatform.cpp NanoLaunchCommit.cpp
-PLAT_NANO_SRCS_launcher_test := NanoPlatform.cpp NanoLaunchCommit.cpp
+PLAT_NANO_SRCS_linuxplatform_test := NanoPlatform.cpp NanoLaunchCommit.cpp NanoProvisionFile.cpp
+PLAT_NANO_SRCS_launcher_test := NanoPlatform.cpp NanoLaunchCommit.cpp NanoProvisionFile.cpp
 # G7-power: the power (with the control keys' request sequence) and the system actions.
 PLAT_POWER_SRCS := Power.cpp ControlKeys.cpp actions/SystemActions.cpp actions/Run.cpp actions/WpaCtrl.cpp
 PLAT_SRCS_linuxplatform_test += $(PLAT_POWER_SRCS)
@@ -89,7 +90,7 @@ PLAT_SRCS_linuxplatform_test += Settings.cpp Capabilities.cpp
 # W8-EMU: the Emulators (a scratch core folder); it names cores as the launcher does (coreName).
 PLAT_TESTS += emulators_test
 PLAT_SRCS_emulators_test := Emulators.cpp Launcher.cpp ControlKeys.cpp ShellGate.cpp
-PLAT_NANO_SRCS_emulators_test := NanoPlatform.cpp NanoLaunchCommit.cpp
+PLAT_NANO_SRCS_emulators_test := NanoPlatform.cpp NanoLaunchCommit.cpp NanoProvisionFile.cpp
 PLAT_SRCS_linuxplatform_test += Emulators.cpp
 # W28-android-pause: the game pause (the stage's pause and resume verbs, against a stand-in stage).
 PLAT_TESTS += gamepause_test

@@ -136,6 +136,7 @@ NanoLaunch.cpp
 NanoDiscs.cpp
 NanoEmuDefs.cpp
 NanoSystemsHeal.cpp
+NanoProvisionFile.cpp
 NanoHotkeys.cpp
 NanoHotkeysRun.cpp
 NanoDeviceKeys.cpp
@@ -377,6 +378,7 @@ NanoButtonMapArcade.cpp
 NanoRaConfig.cpp
 NanoOwnedFiles.cpp
 NanoArcadeRemap.cpp
+NanoProvisionFile.cpp
 NanoHotkeys.cpp
 NanoSystemsHeal.cpp
 NanoHakuxSetup.cpp
@@ -444,6 +446,7 @@ test/unit/NanoPadLights_test.cpp
 test/unit/NanoPadMerge_test.cpp
 test/unit/NanoPadStandard_test.cpp
 test/unit/NanoPrompt_test.cpp
+test/unit/NanoProvisionFile_test.cpp
 test/unit/NanoRaConfig_test.cpp
 test/unit/NanoRescueInput_test.cpp
 test/unit/NanoRescueMenu_test.cpp

@@ -518,6 +518,7 @@
     "nano:NanoHotkeyCombo.h",
     "nano:NanoHotkeys.h",
     "nano:NanoOwnedFiles.h",
+    "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -1683,6 +1684,17 @@
     "nano:NanoJson.h",
     "nano:NanoPrompt.h",
     "nano:NanoTextWrap.h"
+   ]
+  },
+  "NanoProvisionFile.cpp": {
+   "includes": [
+    "nano:NanoProvisionFile.h",
+    "shim:compat/include/utils/Log.h"
+   ]
+  },
+  "NanoProvisionFile.h": {
+   "includes": [
+    "nano:NanoJson.h"
    ]
   },
   "NanoRaConfig.cpp": {
@@ -3070,6 +3082,8 @@
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoProvisionFile.h",
+    "nano:NanoRaConfig.h",
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/ShellGate.h",
@@ -3082,6 +3096,7 @@
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoEmuDefs.h",
+    "nano:NanoJson.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/ControlKeys.h"
    ]
@@ -5280,6 +5295,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoPrompt.h"
+   ]
+  },
+  "test/unit/NanoProvisionFile_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoProvisionFile.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoRaConfig_test.cpp": {
@@ -7577,6 +7599,13 @@
    ],
    "needs": {}
   },
+  "NanoProvisionFile.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoRaConfig.cpp": {
    "modules": [
     "gammaos-nano",
@@ -8835,6 +8864,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoProvisionFile_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoRaConfig_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9145,6 +9180,7 @@
    "NanoDiscs.cpp": "",
    "NanoEmuDefs.cpp": "",
    "NanoSystemsHeal.cpp": "",
+   "NanoProvisionFile.cpp": "",
    "NanoHotkeys.cpp": "",
    "NanoHotkeysRun.cpp": "",
    "NanoDeviceKeys.cpp": "",

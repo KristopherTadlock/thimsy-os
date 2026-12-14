@@ -18,6 +18,7 @@
 
 #include "NanoEmuDefs.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -217,6 +218,79 @@ bool onlyKeys(const njson::Value& obj, const std::set<std::string>& keys, const 
     return true;
 }
 
+// A rotation's config part (W40-D2e): with mode config, the ini file (a path template, "{config}"
+// when not given) and the settings for each of the four launch rotations, every one given:
+// {"0": {"<section>": {"<key>": "<value>"}}, "90": ..., "180": ..., "270": ...}. Sections and keys
+// are plain names, values strings with no control character; at most kMaxRotationSettings settings
+// a rotation. Only an image definition writes into a settings file (a user definition would steer
+// Nano's writes); any other mode takes neither key.
+constexpr size_t kMaxRotationSettings = 16;
+
+bool iniName(const std::string& s) {
+    if (s.empty() || s.size() > 64) return false;
+    for (char c : s)
+        if (!(isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.' || c == ' ')) return false;
+    return s.front() != ' ' && s.back() != ' ';
+}
+
+bool parseRotationConfig(const njson::Value& r, Origin origin, Rotation* out, std::string* why) {
+    const bool config = out->mode == "config";
+    if (!config) {
+        if (r.find("file") || r.find("values")) {
+            *why = "rotation's file and values go with mode config only";
+            return false;
+        }
+        return true;
+    }
+    if (origin == Origin::User) {
+        *why = "rotation mode config is for the image's definitions only";
+        return false;
+    }
+    if (!readString(r, "file", &out->file, why)) return false;
+    if (out->file.empty()) out->file = "{config}";
+    if (!validPath(out->file, true) || !checkPlaceholders(out->file, why)) {
+        if (why->empty()) *why = "rotation file \"" + out->file + "\" is not an absolute path";
+        return false;
+    }
+    const njson::Value* values = r.find("values");
+    if (!values || !values->isObject()) {
+        *why = "rotation mode config needs its values";
+        return false;
+    }
+    for (const auto& rot : values->obj) {
+        const int deg = rot.first == "0" ? 0 : rot.first == "90" ? 90 : rot.first == "180" ? 180
+                      : rot.first == "270" ? 270 : -1;
+        if (deg < 0 || !rot.second.isObject()) {
+            *why = "rotation values: \"" + rot.first + "\" is not 0, 90, 180 or 270 with its sections";
+            return false;
+        }
+        std::vector<RotationSetting>& list = out->values[deg];
+        for (const auto& sec : rot.second.obj) {
+            if (!iniName(sec.first) || !sec.second.isObject() || sec.second.obj.empty()) {
+                *why = "rotation values: [" + sec.first + "] is not a section name with its settings";
+                return false;
+            }
+            for (const auto& kv : sec.second.obj) {
+                if (!iniName(kv.first) || kv.first.find(' ') != std::string::npos || !kv.second.isString()
+                    || hasControl(kv.second.str) || list.size() >= kMaxRotationSettings) {
+                    *why = "rotation values: " + kv.first + " is not a setting name with a string value";
+                    return false;
+                }
+                list.push_back(RotationSetting{sec.first, kv.first, kv.second.str});
+            }
+        }
+        if (list.empty()) {
+            *why = "rotation values: \"" + rot.first + "\" sets nothing";
+            return false;
+        }
+    }
+    if (out->values.size() != 4) {
+        *why = "rotation mode config needs the values for 0, 90, 180 and 270";
+        return false;
+    }
+    return true;
+}
+
 bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, const std::string& userDir,
                 LinuxLaunch* out, std::string* why) {
     if (!e.isObject()) {
@@ -364,7 +438,7 @@ bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, 
         out->sdl = v->b;
     }
     if (const njson::Value* r = e.find("rotation")) {
-        if (!r->isObject() || !onlyKeys(*r, {"mode", "keys"}, "rotation", why)) {
+        if (!r->isObject() || !onlyKeys(*r, {"mode", "file", "values"}, "rotation", why)) {
             if (why->empty()) *why = "rotation is not an object";
             *why = where + *why;
             return false;
@@ -376,9 +450,8 @@ bool parseEntry(const njson::Value& e, Origin origin, const std::string& defId, 
             *why = where + "rotation mode \"" + out->rotation.mode + "\" is not none, sdl, hook or config";
             return false;
         }
-        if (!readStrings(*r, "keys", &out->rotation.keys, why, 32)) return false;
-        if (out->rotation.mode == "config" && out->rotation.keys.empty()) {
-            *why = where + "rotation mode config needs the keys it writes";
+        if (!parseRotationConfig(*r, origin, &out->rotation, why)) {
+            *why = where + *why;
             return false;
         }
     }

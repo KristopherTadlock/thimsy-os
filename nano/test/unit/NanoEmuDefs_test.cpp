@@ -167,7 +167,7 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
     EXPECT_NE("(accepted)", refusal(withEntryKey("first_frame_timeout_s", "1.5")));
     EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "key"})")));   // which key?
     EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "kill"})")));
-    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "config"})")));   // which keys?
+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "config"})")));   // which values?
     EXPECT_NE("(accepted)", refusal(withEntryKey("core_file", "\"libretro.so\"")));
     EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"A": "{nope}"})")));
     EXPECT_NE("(accepted)", refusal(withEntryKey("cwd", "\"relative\"")));
@@ -388,4 +388,60 @@ TEST(NanoEmuDefs, ReadsACoresExtensionsFromItsInfoFile) {
     defs::Definition pp;
     ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &pp, &error)) << error;
     EXPECT_EQ(".iso,.cso,.pbp", defs::joinExtensions(defs::extensionsFor(pp, "", root)));
+}
+
+namespace {
+
+std::string configRotation(const std::string& values, const std::string& file = "") {
+    return withEntryKey("rotation", R"({"mode": "config")" + (file.empty() ? "" : ", \"file\": \"" + file + "\"")
+                                    + ", \"values\": " + values + "}");
+}
+
+const char kFourRotations[] = R"({"0": {"scummvm": {"rotation_mode": "0"}},
+    "90": {"scummvm": {"rotation_mode": "270"}, "extra": {"x": "1"}},
+    "180": {"scummvm": {"rotation_mode": "180"}}, "270": {"scummvm": {"rotation_mode": "90"}}})";
+
+}  // namespace
+
+// W40-D2e: a config rotation names its file and the settings for each of the four rotations.
+TEST(NanoEmuDefs, ReadsAConfigRotation) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(configRotation(kFourRotations), defs::Origin::Image, &d, &error)) << error;
+    const defs::Rotation& r = d.launch[0].rotation;
+    EXPECT_EQ("config", r.mode);
+    EXPECT_EQ("{config}", r.file);   // the default
+    ASSERT_EQ(4u, r.values.size());
+    ASSERT_EQ(2u, r.values.at(90).size());
+    EXPECT_EQ("scummvm", r.values.at(90)[0].section);
+    EXPECT_EQ("rotation_mode", r.values.at(90)[0].key);
+    EXPECT_EQ("270", r.values.at(90)[0].value);
+    EXPECT_EQ("extra", r.values.at(90)[1].section);
+    ASSERT_TRUE(defs::parse(configRotation(kFourRotations, "{home}/x.ini"), defs::Origin::Image, &d, &error)) << error;
+    EXPECT_EQ("{home}/x.ini", d.launch[0].rotation.file);
+}
+
+TEST(NanoEmuDefs, RefusesAConfigRotationThatBreaksTheRules) {
+    // Every rotation given; only the four.
+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}}})")));
+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0"}}, "90": {"s": {"k": "1"}},
+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}, "45": {"s": {"k": "4"}}})")));
+    // Names and values: no brackets, no '=' or newline, strings only, something set.
+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s]": {"k": "0"}}, "90": {"s": {"k": "1"}},
+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k=x": "0"}}, "90": {"s": {"k": "1"}},
+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": "0\nx"}}, "90": {"s": {"k": "1"}},
+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {"s": {"k": 0}}, "90": {"s": {"k": "1"}},
+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
+    EXPECT_NE("(accepted)", refusal(configRotation(R"({"0": {}, "90": {"s": {"k": "1"}},
+        "180": {"s": {"k": "2"}}, "270": {"s": {"k": "3"}}})")));
+    // The file: an absolute path or a placeholder's.
+    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "relative.ini")));
+    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations, "{nope}/x.ini")));
+    // Another mode takes neither key; a user definition never writes a settings file.
+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl", "values": {}})")));
+    EXPECT_NE("(accepted)", refusal(configRotation(kFourRotations), defs::Origin::User));
+    EXPECT_EQ("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "sdl"})"), defs::Origin::User));
 }

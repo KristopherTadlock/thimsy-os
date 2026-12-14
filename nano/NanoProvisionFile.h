@@ -1,0 +1,75 @@
+// Provisioning an emulator's settings file: the rule formats Nano writes into another program's
+// settings (ini, retroarch_cfg, flycast_mapping, xml_prefs, melonds_mapper), and the safe way to
+// open, read and replace such a file. The hotkey profiles' "provision" rules (NanoHotkeys.cpp) and
+// Linux's per-launch rotation settings (W40-D2e, nano/platform/linux/Launcher.cpp) share it, so both
+// write a file the same way. Shared on every platform; no platform call.
+#pragma once
+
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "NanoJson.h"
+
+namespace android {
+namespace nanoprovision {
+
+// An emulator's settings file, which may sit in an app's own folder: nano runs as root, so the
+// app must not be able to steer it elsewhere. The folder is opened once, a step at a time with no
+// links followed, and everything after is done relative to that open folder; the file must be a
+// plain file with one link and a sane size.
+struct Target {
+    std::string path;            // for the log
+    std::string name;            // the file's name in the folder
+    int dfd = -1;                // the folder
+    struct stat dirSt = {};
+    struct stat readSt = {};     // the file as read, to see whether the emulator wrote it meanwhile
+    bool haveRead = false;
+    Target() = default;
+    Target(const Target&) = delete;
+    Target& operator=(const Target&) = delete;
+    ~Target() { if (dfd >= 0) close(dfd); }
+};
+
+constexpr off_t kMaxSettingsFile = 1 << 20;
+
+// Opens the folder of `path` without following any link on the way. false when it does not exist
+// (the emulator has not been set up) or is reached through a link.
+bool openTarget(const std::string& path, Target* t);
+// Reads the file (a plain file with one link, at most kMaxSettingsFile), remembering what it read.
+bool readTarget(Target& t, std::string* out);
+// Replaces the file through a temporary one in the same open folder. The new file belongs to the
+// folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
+// new file; otherwise nothing is written if the emulator changed the file since it was read.
+bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = false);
+// The text's lines, without their line ends.
+std::vector<std::string> toLines(const std::string& text);
+// s without leading and trailing blanks, tabs and carriage returns.
+std::string trim(const std::string& s);
+// A rule's value as text: a string, or a number or true/false written without quotes.
+std::string valueText(const njson::Value& v);
+
+// One provision rule on the settings file at `path`: "format" ini (the default; "section", then
+// key = value), retroarch_cfg (key = "value", no sections), flycast_mapping, xml_prefs or
+// melonds_mapper; "mode" add (the default), append, ifUnset or set; "values". A missing file is the
+// emulator's to create, unless the rule brings a "template" (made only when its folder exists).
+// Nothing is done when the folder is missing or reached through a link.
+void provisionFile(const std::string& path, const njson::Value& rule);
+
+// An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the
+// section's header when it is missing.
+njson::Value iniSetRule(const std::string& section,
+                        const std::vector<std::pair<std::string, std::string>>& values);
+
+// provisionFile with each of `rules` on `path`, holding the flock on `lockPath` (the one lock
+// every provisioning run takes, nanora::kRaConfigLock), so it never writes a file while another
+// run writes it. false when the lock could not be taken (nothing written).
+bool provisionFileLocked(const std::string& lockPath, const std::string& path,
+                         const std::vector<njson::Value>& rules);
+
+}  // namespace nanoprovision
+}  // namespace android

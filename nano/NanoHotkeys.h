@@ -110,7 +110,7 @@ std::string throughMoveLinks(const std::string& path, const std::function<bool(c
 // /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 bool isCardEmulatorFolder(const std::string& path);
 
-// One provision rule on the settings file at `path`.
+// One provision rule on the settings file at `path` (nanoprovision::provisionFile, NanoProvisionFile.h).
 void provisionFile(const std::string& path, const njson::Value& rule);
 
 }  // namespace nanohotkeys

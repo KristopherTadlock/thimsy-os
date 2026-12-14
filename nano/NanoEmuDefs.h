@@ -61,12 +61,23 @@ enum class Display { Kms, Wayland };
 // the emulator quits on. The session's SIGKILL after the grace is always the last step.
 enum class CloseStep { Sigterm, RetroarchQuit, Key };
 
+// One setting a config rotation writes: `key` = `value` in the ini file's [`section`].
+struct RotationSetting {
+    std::string section;
+    std::string key;
+    std::string value;
+};
+
 struct Rotation {
     // How a portrait panel is turned for this game: "none" (the emulator turns it itself or needs
     // nothing), "sdl" (Thimsy's SDL rotation contract), "hook" (the plane hook's final pass),
-    // "config" (keys written into the emulator's settings: `keys`).
+    // "config" (the emulator's own rotation setting, written before each launch: `file`, `values`;
+    // W40-D2e, image definitions only).
     std::string mode = "none";
-    std::vector<std::string> keys;
+    std::string file;   // config: the ini file the values go in, a template ("{config}" when not given)
+    // config: the settings for each launch rotation (0, 90, 180, 270: counter-clockwise degrees, as
+    // RetroArch's video_rotation and launch.json's rotation), every one given.
+    std::map<int, std::vector<RotationSetting>> values;
 };
 
 struct Close {

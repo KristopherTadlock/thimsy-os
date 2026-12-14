@@ -21,7 +21,15 @@
         "hook": "preload",
         "display": "kms",
         "sdl": true,
-        "rotation": {"mode": "sdl"},
+        "rotation": {
+          "mode": "config",
+          "values": {
+            "0": {"scummvm": {"rotation_mode": "0"}},
+            "90": {"scummvm": {"rotation_mode": "270"}},
+            "180": {"scummvm": {"rotation_mode": "180"}},
+            "270": {"scummvm": {"rotation_mode": "90"}}
+          }
+        },
         "first_frame_timeout_s": 20,
         "close": {"step": "sigterm", "grace_ms": 3000},
         "exit_key": "hotkey+start"
@@ -30,6 +38,7 @@
   },
   "notes": [
     "{file.content} is the game's target, the first line of its .scummvm file (NanoScummvmList.h).",
+    "Rotation (W40-D2e): ScummVM turns its own picture, menus and GMM included, by scummvm.ini's rotation_mode (clockwise degrees, Common::RotationMode), written before each launch as 360 minus the launch's counter-clockwise rotation; Thimsy's SDL is told not to turn it again. A game's own rotation_mode in its section still wins (ScummVM's engine reads it).",
     "The settings file is Linux's live scummvm.ini (LIBRARY-FORMAT.md 4.19; OA-46 replaced OA-39's shared file); its savepath is pointed at the card's scummvm/saves/ by the per-device sync (PCFG-B)."
   ]
 }
