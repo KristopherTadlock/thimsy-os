@@ -3375,11 +3375,16 @@ class TestD60Readopt(D60Case):
 @needs_sh
 class TestD60PackIns(D60Case):
     """CU-W40-D9b-1: the first boot copies /usr/share/thimsy/pack-ins onto the new exFAT while
-    entry 6 is still Linux reserved, and writes Nano's box art index naming the drive's folder.
-    The fake mount mounts nothing, so the copy lands in the mount point itself."""
+    entry 6 is still Linux reserved, and, once it is retyped, writes Nano's box art index naming
+    the drive's folder. The fake mount mounts nothing, so the copy lands in the mount point itself.
+    The index is in Nano's /data tree, which is the config folder's data (the root's /data is a
+    link to it); S00base makes data/system before any deferred script runs."""
 
     SEED = "run/thimsy/firstboot.seed"
-    INDEX = "data/system/nano_scrape/index.json"
+    CONFIG = "storage/.config/thimsy"
+    INDEX_DIR = CONFIG + "/data/system/nano_scrape"
+    INDEX = INDEX_DIR + "/index.json"
+    INDEX_TMP = "storage/.config/.thimsy-nano-index.tmp"
 
     def setUp(self) -> None:
         super().setUp()
@@ -3390,6 +3395,9 @@ class TestD60PackIns(D60Case):
 
     def pack_ins(self, w: Optional["World"] = None) -> None:
         w = w or self.w
+        (w.root / self.CONFIG / "data/system").mkdir(parents=True, exist_ok=True)
+        if not os.path.lexists(str(w.root / "data")):
+            os.symlink(self.CONFIG + "/data", str(w.root / "data"))  # as 10-android-links.sh makes it
         w.write("usr/share/thimsy/pack-ins/ROMs/nes/New.nes", "NEW")
         w.write("usr/share/thimsy/pack-ins/ROMs/nes/LICENSE.txt", "MIT")
         w.write("usr/share/thimsy/pack-ins/ES-DE/gamelists/nes/gamelist.xml", "<gameList/>")
@@ -3432,15 +3440,22 @@ class TestD60PackIns(D60Case):
         self.assertEqual(item["rom"], "/storage/1234-ABCD/ROMs/nes/New.nes")
         self.assertEqual(item["box"], "/storage/1234-ABCD/ES-DE/downloaded_media/nes/covers/New.png")
         self.assertEqual(os.stat(str(self.w.root / self.INDEX)).st_mode & 0o777, 0o600)
-        self.assertEqual(os.stat(str(self.w.root / "data/system/nano_scrape")).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(str(self.w.root / self.INDEX)).st_nlink, 1)
+        self.assertEqual(os.stat(str(self.w.root / self.INDEX_DIR)).st_mode & 0o777, 0o700)
         # Nano's (uid 1000), which reads and rewrites it: the folder, and the index before it
         # takes its name (review C3: both were root's, 0700 and 0600, so Nano could not open them).
+        # Round 2, P5: the folder is named from inside data/system and the index is written in
+        # root's /storage/.config, so no path through nano's tree is given to chown or to a write.
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertEqual(chown, [["-h", "1000:1000", "/data/system/nano_scrape"],
-                                 ["-h", "1000:1000", "/" + self.INDEX + ".tmp"]])
-        self.assertFalse((self.w.root / (self.INDEX + ".tmp")).exists())
+        self.assertEqual(chown, [["-h", "1000:1000", "nano_scrape"],
+                                 ["-h", "1000:1000", "/" + self.INDEX_TMP]])
+        self.assertFalse((self.w.root / self.INDEX_TMP).exists())
+        self.assertEqual(sorted(os.listdir(str(self.w.root / self.INDEX_DIR))), ["index.json"])
         props = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
         self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1234-ABCD"], props)
+        # Round 2, S2: the index is written after the retype, when this format is the last.
+        log = self.w.boot_log()
+        self.assertLess(log.index("retyping entry 6 basic data"), log.index("Nano's box art index lists"))
 
     def test_no_pack_ins_no_mount(self) -> None:
         shutil.rmtree(str(self.w.root / "usr/share/thimsy/pack-ins"))
@@ -3463,18 +3478,87 @@ class TestD60PackIns(D60Case):
         self.w.run(self.D60, "start")
         self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
 
+    def planted(self, name: str) -> Path:
+        """NAME in the config folder (data, data/system or the index folder) is a link to a
+        folder elsewhere that has what the tree would have under that name."""
+        elsewhere = self.w.root / "elsewhere"
+        rest = (self.INDEX_DIR[len(self.CONFIG) + 1:] + "/")[len(name) + 1:]
+        (elsewhere / rest).mkdir(parents=True)
+        at = self.w.root / self.CONFIG / name
+        if at.is_dir():
+            shutil.rmtree(str(at))
+        os.symlink(str(elsewhere), str(at))
+        return elsewhere
+
+    def assert_nothing_through(self, elsewhere: Path, said: str) -> None:
+        self.assert_done()
+        self.assertEqual([str(p.relative_to(elsewhere)) for p in elsewhere.rglob("*") if not p.is_dir()], [])
+        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown"])
+        self.assertFalse((self.w.root / self.INDEX_TMP).exists())
+        self.assertIn(said, self.w.read("dev/kmsg"))
+        self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
+        # The drive is made and has its games all the same.
+        self.assertEqual(self.w.read(self.SEED + "/ROMs/nes/New.nes"), "NEW")
+
     def test_an_index_folder_that_is_a_link_is_not_written_through(self) -> None:
         # /data/system is nano's: root neither writes nor changes owners through a link there.
-        elsewhere = self.w.root / "elsewhere"
-        elsewhere.mkdir()
-        (self.w.root / "data/system").mkdir(parents=True)
-        os.symlink(str(elsewhere), str(self.w.root / "data/system/nano_scrape"))
+        elsewhere = self.planted("data/system/nano_scrape")
+        self.w.run(self.D60, "start")
+        self.assert_nothing_through(elsewhere, "/data/system/nano_scrape is a link")
+
+    def test_a_link_on_the_way_to_the_index_folder_is_not_written_through(self) -> None:
+        # Round 2, P5: data and data/system are nano's too. With a link there, the old
+        # "mkdir -p", "chmod" and the redirection went where the link named, as root.
+        for name in ("data/system", "data"):
+            with self.subTest(name=name):
+                self.setUp()
+                elsewhere = self.planted(name)
+                self.w.run(self.D60, "start")
+                self.assert_nothing_through(elsewhere, "/data/system is behind a link")
+
+    def test_an_index_that_is_a_link_is_replaced_not_followed(self) -> None:
+        # The name is nano's: what a link there names is neither read nor written.
+        for kind in ("file", "folder", "nothing"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                elsewhere = self.w.root / "elsewhere"
+                elsewhere.mkdir()
+                target = elsewhere / "target"
+                if kind == "file":
+                    target.write_text("keep")
+                elif kind == "folder":
+                    target.mkdir()
+                (self.w.root / self.INDEX_DIR).mkdir()
+                os.symlink(str(target), str(self.w.root / self.INDEX))
+                self.w.run(self.D60, "start")
+                self.assert_done()
+                self.assertFalse(os.path.islink(str(self.w.root / self.INDEX)))
+                self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+                if kind == "file":
+                    self.assertEqual(target.read_text(), "keep")
+                elif kind == "folder":
+                    self.assertEqual(os.listdir(str(target)), [])
+                else:
+                    self.assertFalse(target.exists())
+                self.assertFalse((self.w.root / self.INDEX_TMP).exists())
+
+    def test_an_existing_index_folder_keeps_its_mode(self) -> None:
+        # Nano's folder: no chmod and no chown of a folder that is there (round 2, P5).
+        (self.w.root / self.INDEX_DIR).mkdir()
+        os.chmod(str(self.w.root / self.INDEX_DIR), 0o750)
         self.w.run(self.D60, "start")
         self.assert_done()
-        self.assertEqual(list(elsewhere.iterdir()), [])
-        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown"])
-        self.assertIn("/data/system/nano_scrape is a link", self.w.read("dev/kmsg"))
-        self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
+        self.assertEqual(os.stat(str(self.w.root / self.INDEX_DIR)).st_mode & 0o777, 0o750)
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertEqual(chown, [["-h", "1000:1000", "/" + self.INDEX_TMP]])
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+
+    def test_no_data_tree_no_index(self) -> None:
+        shutil.rmtree(str(self.w.root / self.CONFIG / "data"))
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertFalse((self.w.root / self.CONFIG / "data").exists())
+        self.assertIn("Nano's box art index is not written", self.w.read("dev/kmsg"))
 
     def test_a_mount_failure_still_makes_the_drive(self) -> None:
         self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "mount-exfat"})
@@ -3486,14 +3570,17 @@ class TestD60PackIns(D60Case):
         """A re-written card keeps its library as it is (device-safety-2): no copy."""
         self.w.run(self.D60, "start")
         TestD60Readopt.rewrite_image(self)
-        shutil.rmtree(str(self.w.root / "data"), ignore_errors=True)
+        shutil.rmtree(str(self.w.root / self.INDEX_DIR))
         self.w.run(self.D60, "start")
         self.assertNotIn("mount", self.order())
         self.assertFalse((self.w.root / self.INDEX).exists())
 
     def test_power_cut_copies_again(self) -> None:
         """A cut after mkfs, during the copy or before the retype leaves entry 6 reserved: the
-        next boot formats it and copies the games again."""
+        next boot formats it and copies the games again. The second format has a new serial
+        (the fake's second is 1235-ABCE), and the index names that one (round 2, S2: written
+        before the retype, the first format's index was kept as "Nano's own")."""
+        self.assertEqual([fake.exfat_serial_name(n) for n in (0, 1)], ["1234-ABCD", "1235-ABCE"])
         for step, mode in (("mkfs", "after"), ("retype", "before")):
             with self.subTest(step=step, mode=mode):
                 w = World(Path(tempfile.mkdtemp(prefix="test-rcs-cut-")))
@@ -3508,11 +3595,31 @@ class TestD60PackIns(D60Case):
                 w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "%s:%s" % (step, mode)}, check=False)
                 self.assertTrue((w.root / ".powercut").exists(), "the cut did not happen")
                 self.assertEqual(w.disk("mmcblk1")["parts"]["6"]["type"], RESERVED)
+                self.assertFalse((w.root / self.INDEX).exists(), "an index for a format that is not the last")
                 w.reboot()
                 w.run(self.D60, "start")
                 self.assert_done()
                 self.assertEqual(w.read(self.SEED + "/ROMs/nes/New.nes"), "NEW")
-                self.assertIn("/storage/1234-ABCD/", w.read(self.INDEX))
+                index = w.read(self.INDEX)
+                self.assertIn("/storage/1235-ABCE/", index)
+                self.assertNotIn("1234-ABCD", index)
+                props = [c["args"] for c in w.calls() if c["tool"] == "thimsy-prop"]
+                self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1235-ABCE"], props)
+
+    def test_power_cut_after_the_retype_leaves_no_wrong_index(self) -> None:
+        """A cut once the retype is on the card: the drive is ready with its games, and the next
+        boot formats nothing. Today the index is then never written (recorded as open, so this
+        does not ask for that); what must not be there is an index for another serial."""
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "retype:after"}, check=False)
+        self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
+        self.assertEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], BASICDATA)
+        self.w.reboot()
+        self.w.clear_calls()
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertNotIn("mkfs", self.steps())
+        if (self.w.root / self.INDEX).exists():
+            self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
 
 
 @needs_sh

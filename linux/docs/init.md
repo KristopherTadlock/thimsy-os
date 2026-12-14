@@ -579,21 +579,37 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
 2. `mkfs.exfat -L THIMSY` on it, then `sync`; then, when the image has the
    pack-in games (`/usr/share/thimsy/pack-ins`, package `thimsy-packins`;
    CU-W40-D9b-1), mounts the new exFAT at `/run/thimsy/firstboot.seed`,
-   copies `ROMs/` and `ES-DE/` onto it, `sync`, unmounts it, and, when
-   Nano has no box art index or an empty one, writes
-   `/data/system/nano_scrape/index.json` (0600, its folder 0700, both
-   given to `nano`, which reads and rewrites the index; a `nano_scrape` that
-   is a link is refused) from
-   `nano-index.json` with `@GAMES@` replaced by `/storage/<the exFAT's
-   serial>` (byte 100 of its boot sector as `XXXX-XXXX`, the folder
+   copies `ROMs/` and `ES-DE/` onto it, `sync`, unmounts it, and reads the
+   exFAT's serial (byte 100 of its boot sector as `XXXX-XXXX`, the folder
    thimsy-session mounts it at; read through the partition's own node, which
-   `mkfs.exfat` wrote through, since the disk's node has a cache of its own)
-   and sets `sys.gammaos.nano.scrape_reload`.
+   `mkfs.exfat` wrote through, since the disk's node has a cache of its own).
    The entry is still Linux reserved, so nothing else mounts or scans it
    meanwhile. A failed mount or copy is logged and the steps go on;
 3. `sfdisk --part-type <disk> 6 EBD0A0A2-B9E5-4433-87C0-68B6B72699C7` (basic
-   data), `sync`, and `change` into the partition's `uevent` so the session
-   looks at it again;
+   data) and `sync`. Then, when the pack-in games were all copied and Nano
+   has no box art index or an empty one, Nano's index
+   `/data/system/nano_scrape/index.json` is written from `nano-index.json`
+   with `@GAMES@` replaced by `/storage/<the serial>`, and
+   `sys.gammaos.nano.scrape_reload` is set. Only after the retype: a power
+   cut before it makes the next boot format again, with a new serial, and an
+   index written for the earlier format would be kept as Nano's own and name
+   a folder that never comes (round 2, S2). A cut between the retype and the
+   index leaves the drive ready and no index (the art is then in ES-DE's
+   lists only; open in TODO.md). Last, `change` into the partition's `uevent`
+   so the session looks at it again.
+
+   The index is in nano's tree, and Nano and its games run by now, so root
+   gives no path into that tree to anything (round 2, P5). The script goes
+   into `/storage/.config/thimsy` (root's), then `cd -P data/system`, and
+   stops when the folder it is in is not the config folder's `data/system`
+   (a link on the way); it makes a missing `nano_scrape` 0700 by the umask
+   and gives it to `nano` with `chown -h` (one that is there keeps its mode
+   and owner; a link is refused), and goes into it the same way. The new
+   index is written in `/storage/.config/.thimsy-nano-index.tmp` (root's
+   folder, same filesystem), 0600 and given to `nano` there, and gets its
+   name by `rm -f index.json` and `ln -n` from inside the index folder:
+   neither follows a link under that name. Reading an existing index to see
+   whether it has games is the one open of a nano-owned name left;
 4. once entry 6 is basic data and named `games`, retypes entry 5 **Linux
    reserved** if it is still basic data and named `info`. Its FAT stays as
    it is under the new type. From then on `games` is the card's one entry
