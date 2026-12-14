@@ -8,6 +8,7 @@
  * the mode set, path (c), and the heartbeat watchdog; rescue.sock's lines and the CPU Quick Menu over
  * the overlay's (W40-D13b). No libdrm, EGL or GL.
  */
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,6 +165,66 @@ static void test_samples(void) {
     tp_sample_commit(map);
     CHECK(((uint32_t*)map)[2] == 2u && tp_sample_read(map, bytes, out, sizeof(out), &n) == 2 && out[0] == 0x33,
           "seq skips 0 on wrap, in the slot it wrote");
+}
+
+/* A writer that never rests, each sample one byte value throughout, against a reader: no copy the
+ * reader takes for whole may mix two samples. With a seq one higher taken for whole it did: the
+ * writer, done with the other slot, was already filling the copied one again. The writer fills a
+ * slot from its end, a byte at a time: over what a copy under way has yet to reach, and slower than
+ * the copy, so most reads meet no new sample at all. */
+#define TEAR_N 256
+static uint8_t s_tear_map[TP_SAMPLE_HEADER + 2u * TEAR_N * TEAR_N * 4u];
+static int s_tear_stop;
+
+static void tear_write(uint8_t v) {
+    uint8_t* slot = tp_sample_next_slot(s_tear_map);
+    size_t i;
+    for (i = (size_t)TEAR_N * TEAR_N * 4u; i-- > 0;) __atomic_store_n(&slot[i], v, __ATOMIC_RELAXED);
+    tp_sample_commit(s_tear_map);
+}
+
+static void* tear_writer(void* arg) {
+    uint8_t v = 2;
+    (void)arg;
+    while (!__atomic_load_n(&s_tear_stop, __ATOMIC_RELAXED)) {
+        tear_write(v);
+        v = (uint8_t)(v == 255 ? 1 : v + 1);
+    }
+    return NULL;
+}
+
+static void test_samples_never_torn(void) {
+    static uint8_t out[TEAR_N * TEAR_N * 4];
+    const size_t one = sizeof(out);
+    pthread_t writer;
+    int whole = 0, torn = 0, n = 0, reads;
+    memset(s_tear_map, 0, sizeof(s_tear_map));
+    tp_sample_init(s_tear_map, TEAR_N);
+    tear_write(1);
+    s_tear_stop = 0;
+    if (pthread_create(&writer, NULL, tear_writer, NULL) != 0) {
+        CHECK(0, "the writer's thread");
+        return;
+    }
+    for (reads = 0; reads < 8000; reads++) {
+        size_t i;
+        if (tp_sample_read(s_tear_map, sizeof(s_tear_map), out, one, &n) == 0) continue;
+        whole++;
+        /* The writer fills from the end, so a mixed copy shows in its last byte; the rest in steps. */
+        if (out[one - 1] != out[0]) {
+            torn++;
+            continue;
+        }
+        for (i = 61; i < one; i += 61)
+            if (out[i] != out[0]) {
+                torn++;
+                break;
+            }
+    }
+    __atomic_store_n(&s_tear_stop, 1, __ATOMIC_RELAXED);
+    pthread_join(writer, NULL);
+    CHECK(torn == 0, "%d of %d copies taken for whole mixed two samples", torn, whole);
+    CHECK(whole > reads / 2, "the reader got %d samples in %d reads past a writer that never rests", whole, reads);
 }
 
 static int rparse(const char* s, tp_rmsg* m) { return tp_rescue_parse(s, strlen(s), m); }
@@ -950,6 +1011,7 @@ static void test_rescue_painted_in_place(void) {
 int main(void) {
     test_proto();
     test_samples();
+    test_samples_never_torn();
     test_rescue_proto();
     test_planes();
     test_planes_docked();

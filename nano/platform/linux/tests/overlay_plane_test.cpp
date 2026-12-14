@@ -1096,6 +1096,83 @@ TEST(OverlayFollowProto, ReadsTheHooksSeqlock) {
     EXPECT_EQ(readSamples(h.map, h.bytes, out, sizeof out, &n), 0u);    // not the samples
 }
 
+// A hook that never rests against the reader: no copy taken for whole may mix two samples. With a
+// seq one higher taken for whole it did (the hook, done with the other slot, was already writing
+// the copied one again). The writer fills a slot from its end, a byte at a time: over what a copy
+// under way has yet to reach, and slower than the copy.
+TEST(OverlayFollowProto, ACopyTheHookOvertookIsNotTakenForWhole) {
+    const int n = 256;
+    const size_t one = static_cast<size_t>(n) * n * 4;
+    HookSamples h(n);
+    ASSERT_NE(h.map, nullptr);
+    const auto write = [&h, one](uint8_t v) {
+        const uint32_t next = h.seq() + 1;
+        uint8_t* slot = h.map + 64 + static_cast<size_t>(next & 1u) * one;
+        for (size_t i = one; i-- > 0;) __atomic_store_n(&slot[i], v, __ATOMIC_RELAXED);
+        __atomic_store_n(reinterpret_cast<uint32_t*>(h.map) + 2, next, __ATOMIC_RELEASE);
+    };
+    write(1);
+    std::atomic<bool> stop{false};
+    std::thread hook([&] {
+        for (uint8_t v = 2; !stop.load(); v = static_cast<uint8_t>(v == 255 ? 1 : v + 1)) write(v);
+    });
+    std::vector<uint8_t> out(one);
+    int whole = 0, torn = 0, got = 0;
+    const int reads = 4000;
+    for (int r = 0; r < reads; r++) {
+        if (readSamples(h.map, h.bytes, out.data(), out.size(), &got) == 0) continue;
+        whole++;
+        bool mixed = out[one - 1] != out[0];
+        for (size_t i = 61; !mixed && i < one; i += 61) mixed = out[i] != out[0];
+        if (mixed) torn++;
+    }
+    stop.store(true);
+    hook.join();
+    EXPECT_EQ(torn, 0) << "of " << whole << " copies taken for whole";
+    EXPECT_GT(whole, reads / 2);
+}
+
+// The link thread wakes when tick() says, and every wake at Sampling FPS reads a sample: a wake
+// rounded down came before the shared Follower's period was over, read nothing, and the sample came
+// a whole wait later (3 a second for 6 asked).
+TEST(OverlayFollowPacing, ReadsSamplesAtTheRateAsked) {
+    for (int fps : {6, 7, 30, 60}) {
+        HookSamples h(8);
+        ASSERT_NE(h.map, nullptr);
+        nanolinux::overlayfollow::Env env;
+        env.request = [fps] {
+            nanorgbfollow::GameRequest r;
+            r.on = true;
+            r.n = 8;
+            r.fps = fps;
+            r.preFx = true;
+            return r;
+        };
+        env.rates = [fps] {
+            nanorgbfollow::Rates r;
+            r.fps = fps;
+            r.fade = false;
+            return r;
+        };
+        env.screenLevel = [] { return 1.0f; };
+        env.publish = [](const std::string&) {};
+        GameFollow f(std::move(env));
+        f.onSamples(8, h.dupFd());
+        ASSERT_TRUE(f.mapped());
+        int64_t now = 5000;
+        const int64_t end = now + 10 * 1000;
+        while (now < end) {
+            h.write(static_cast<uint8_t>(now), 0, 0);   // the game draws faster than the reader asks
+            int wait = -1;
+            f.tick(now, true, &wait);
+            ASSERT_GE(wait, 0);
+            now += std::max(wait, 1);
+        }
+        EXPECT_GE(f.samplesRead(), fps * 10 * 95 / 100) << fps << " a second asked";
+        EXPECT_LE(f.samplesRead(), fps * 10 + 1) << fps << " a second asked";
+    }
+}
+
 TEST_F(FollowTest, AsksMapsAndPublishesTheSharedColour) {
     setRequest(true, 16, 30, true);
     std::unique_ptr<PlaneLayer> p = startedWithFollow();

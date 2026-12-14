@@ -27,7 +27,9 @@
 //             module reads and ramps itself (CU-RGB-LED-9: a persist key is a durable file write, too
 //             dear at the sample rate), so the sampler sends each sample once. Unset, the gate's keys
 //             read as Nano's rows and the Leds module read them: the LEDs on, Follow Screen (the
-//             owner's answer 3, OQ-RGBFOLLOW: on by default). The screen is off while
+//             owner's answer 3, OQ-RGBFOLLOW: on by default). Only on a device with RGB LEDs
+//             (ro.thimsy.device.leds, Cap::Leds's rule): without them the gate is closed whatever
+//             the keys say, and nothing is sampled. The screen is off while
 //             sys.thimsy.power.state is "sleeping"; its level is persist.gammaos.nano.brightness / 255
 //             (unset: 128).
 //   host      As Linux, into a key the scenarios read back.

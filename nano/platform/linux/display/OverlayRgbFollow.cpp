@@ -57,14 +57,19 @@ uint32_t readSamples(const void* map, size_t size, uint8_t* out, size_t cap, int
     if (n) *n = static_cast<int>(hn);
     const size_t one = static_cast<size_t>(hn) * hn * 4u;
     if (out == nullptr || cap < one) return 0;
-    // The hook's seqlock: seq is published after its slot is written; a copy is whole when seq moved
-    // on by at most one meanwhile (the hook was then writing the other slot).
-    const uint32_t seq = __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE);
-    if (seq == 0) return 0;
-    memcpy(out, slotOf(map, hn, seq), one);
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    const uint32_t again = __atomic_load_n(&h->seq, __ATOMIC_RELAXED);
-    return again - seq <= 1u ? seq : 0;
+    // The hook's two slots: sample seq is in slot seq & 1, and seq is published after its slot is
+    // written. While seq stays as it was read, the hook is at most writing the other slot, so the
+    // copy is whole. One higher is not enough: once the hook has published seq + 1 it may already
+    // be writing seq + 2 into the slot being copied. A copy the hook overtook is made again from
+    // the newer sample, a few times (kSampleReadTries); after that, 0 and the next tick.
+    for (int tries = 0; tries < kSampleReadTries; tries++) {
+        const uint32_t seq = __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE);
+        if (seq == 0) return 0;
+        memcpy(out, slotOf(map, hn, seq), one);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&h->seq, __ATOMIC_RELAXED) == seq) return seq;
+    }
+    return 0;
 }
 
 std::string sampleLine(const nanorgbfollow::GameRequest& r) {
@@ -122,7 +127,11 @@ std::string GameFollow::tick(int64_t nowMs, bool connected, int* waitMs) {
     int64_t next = nextCheckMs_;
     if (sent_.on && map_ != nullptr) {
         if (nowMs >= nextSampleMs_) {
-            nextSampleMs_ = nowMs + 1000 / std::max(1, sent_.fps);
+            // Rounded up: the Follower samples only once a whole period (1000.0 / fps) has passed,
+            // so a wake a fraction of a millisecond early (166 ms for 6 a second) would sample
+            // nothing and the sample would come a whole wait later, at half the rate asked for.
+            const int fps = std::max(1, sent_.fps);
+            nextSampleMs_ = nowMs + (1000 + fps - 1) / fps;
             nanorgbfollow::Rates rates = rates_;
             rates.fps = sent_.fps;
             follower_.tick(static_cast<double>(nowMs), rates, env_.rampHere,
