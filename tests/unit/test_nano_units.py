@@ -46,6 +46,10 @@ TEST_WARN = ["-Wno-dangling-else"]
 LAUNCH_GAME_CALL = ("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string(),\n"
                     "                         discIndex);\n")
 QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex);"
+# Headers a program's helper includes besides its own, written beside it.
+PROGRAM_HEADERS = {
+    "writebuffer": ("NanoWriteBufferCap.h",),   # the sizes and sysctls, shared with thimsy-session (W40-D8f)
+}
 # Each program: the helper's sources and its test.
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
@@ -183,12 +187,14 @@ class HostTests(util.TestCase):
         try:
             files = []
             rels = [rel for rel in PROGRAMS[name] if rel]
-            for rel, text in zip(rels, sources_or_skip(self, rels, util.slurp(PATCH, text=True))):
+            extra = list(PROGRAM_HEADERS.get(name, ()))
+            for rel, text in zip(rels + extra, sources_or_skip(self, rels + extra, util.slurp(PATCH, text=True))):
                 dest = os.path.join(work, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(text)
-                files.append(dest)
+                if rel in rels:
+                    files.append(dest)
             exe = os.path.join(work, name)
             objs = []
             if len(files) == 3:
@@ -1145,10 +1151,18 @@ class UsbDockWiring(util.TestCase):
             self.assertIn(f"genfscon proc /sys/vm/{name} u:object_r:proc_dirty:s0\n", genfs)
         self.assertIn("allow bootanim proc_dirty:file w_file_perms;\n",
                       section_new_side(patch, "system/sepolicy/private/bootanim.te"))
-        # The sysctls, written by the lock holder's thread only when the cap changes.
-        self.assertIn('constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";\n', mtp)
-        self.assertIn('constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";\n', mtp)
-        self.assertIn('    snprintf(background, sizeof background, "%lld", (long long)(cap / 2));\n', mtp)
+        # The sysctls, written by the lock holder's thread only when the cap changes: their names and
+        # the order of the two writes in the shared NanoWriteBufferCap.h (thimsy-session applies the
+        # same rules on Linux, W40-D8f), the writes themselves in the firmware's WriteBuffer seam.
+        cap, fw = nano_sources(["NanoWriteBufferCap.h", "platform/firmware/WriteBuffer.cpp"], patch)
+        self.assertIn('constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";\n', cap)
+        self.assertIn('constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";\n', cap)
+        self.assertIn("inline int64_t backgroundFor(int64_t cap) { return cap / 2; }\n", cap)
+        self.assertIn("inline bool backgroundFirst(int64_t cap, int64_t was) { return was >= 0 && cap < was; }\n", cap)
+        self.assertIn("    if (backgroundFirst(cap, was))\n"
+                      "        return writeSmall(kDirtyBackgroundBytes, background) && writeSmall(kDirtyBytes, limit);\n"
+                      "    return writeSmall(kDirtyBytes, limit) && writeSmall(kDirtyBackgroundBytes, background);\n", fw)
+        self.assertIn("bool wbufSetCap(int64_t cap, int64_t was) { return nanoseam::writebuffer::setCap(cap, was); }", mtp)
         self.assertIn("        mTypecLockFd = fd;   // held until the process exits\n        writeBufferStart();", mtp)
         loop = SdAdoptWiring.body(mtp, "void NanoMenu::writeBufferLoop() {")
         self.assertIn('pthread_setname_np(pthread_self(), "nano-wbuf");', loop)
@@ -1167,7 +1181,7 @@ class UsbDockWiring(util.TestCase):
         wb, = nano_sources(["NanoWriteBuffer.h"], patch)
         self.assertIn("constexpr int64_t kLookMs = 100;", wb)
         self.assertIn("constexpr int64_t kLightLookMs = 1000;", wb)
-        self.assertIn("constexpr int64_t kIdleCap = 32 * kMiB;", wb)
+        self.assertIn("constexpr int64_t kIdleCap = 32 * kMiB;", cap)
         cpp, = nano_sources(["NanoWriteBuffer.cpp"], patch)
         self.assertIn("    st.nextMs = fast_ ? kLookMs : kLightLookMs;\n", cpp)
         self.assertIn("    int64_t want = kIdleCap;\n    if (fast_) {\n", cpp)

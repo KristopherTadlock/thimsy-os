@@ -936,6 +936,7 @@
     "nano:NanoWriteBuffer.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/UsbTransfer.h",
+    "nano:platform/seams/WriteBuffer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "stub:compat/stubs/include/binder/IServiceManager.h",
@@ -2025,6 +2026,11 @@
     "nano:NanoWriteBuffer.h"
    ]
   },
+  "NanoWriteBuffer.h": {
+   "includes": [
+    "nano:NanoWriteBufferCap.h"
+   ]
+  },
   "bootscreen/NanoBootArt.cpp": {
    "includes": [
     "lib:freetype:ft2build.h",
@@ -2583,6 +2589,12 @@
     "nano:platform/seams/WifiConfig.h"
    ]
   },
+  "platform/firmware/WriteBuffer.cpp": {
+   "includes": [
+    "nano:NanoWriteBufferCap.h",
+    "nano:platform/seams/WriteBuffer.h"
+   ]
+  },
   "platform/host/Apps.cpp": {
    "includes": [
     "nano:platform/host/FakeSys.h",
@@ -2981,6 +2993,12 @@
    "includes": [
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/host/WriteBuffer.cpp": {
+   "includes": [
+    "nano:NanoWriteBufferCap.h",
+    "nano:platform/seams/WriteBuffer.h"
    ]
   },
   "platform/linux/Apps.cpp": {
@@ -3519,6 +3537,13 @@
    "includes": [
     "nano:platform/linux/actions/Network.h",
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/linux/WriteBuffer.cpp": {
+   "includes": [
+    "nano:NanoWriteBufferCap.h",
+    "nano:platform/seams/WriteBuffer.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/actions/Network.cpp": {
@@ -4320,6 +4345,15 @@
     "missing:Volumes.h",
     "missing:compat_test_util.h",
     "nano:platform/seams/StorePaths.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/write_buffer_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "nano:NanoWriteBufferCap.h",
+    "nano:platform/seams/WriteBuffer.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5883,6 +5917,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoWifiResult.h"
+   ]
+  },
+  "test/unit/NanoWriteBufferCap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWriteBuffer.h",
+    "nano:NanoWriteBufferCap.h"
    ]
   },
   "test/unit/NanoWriteBuffer_test.cpp": {
@@ -8712,6 +8753,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/WriteBuffer.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "powerwatch/nano_powerwatch.cpp": {
    "modules": [
     "nano-powerwatch"
@@ -9546,6 +9593,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoWriteBufferCap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoWriteBuffer_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9771,6 +9824,7 @@
    "platform/firmware/UsbTransfer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/WifiConfig.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/WriteBuffer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoMenuRgbFollow.cpp": "reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",

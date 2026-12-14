@@ -805,6 +805,7 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | `persist.gammaos.fan_mode` | Fan | Fan Speed (below). |
 | `persist.gammaos.nano.system_name` | SystemName | System Name (W40-C9, below): the host name and the Bluetooth name. |
 | `persist.thimsy.bluetooth.enabled`, `sys.thimsy.btagent.ready` | SystemName | Turned to `1`: the Bluetooth name is asked for again. |
+| `sys.thimsy.wbuf.cap` | WriteBuffer | The write buffer's size Nano asks for (W40-D8f, below): both sysctls written. Also read at start. |
 
 **Keys they write.**
 
@@ -818,6 +819,7 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | `persist.thimsy.safe_mode_next` | SafeMode | `1` until the next start, which clears it. |
 | `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap` (the Swap module runs it) | The swap in use (MB) and `on`, `off` or `error:<why>`. |
 | `sys.thimsy.system.name` | SystemName | The name the device goes by: System Name, else `ro.product.model`, else `Thimsy`. |
+| `sys.thimsy.wbuf.applied` | WriteBuffer | The size last written to both files, or `error:<size>` when a write failed. |
 
 **Performance and Battery Saver (Perf).** The hook action is the fixed mode's `fixedperf-on` while
 that is on, else `perf-powersave` while Battery Saver is on, else `perf-<mode>`. Hook runs are
@@ -873,6 +875,15 @@ change, when the switch turns on and when the pairing agent becomes ready; a fai
 yet) is retried every second, ten times at most, and a missing `bluetoothctl` stops it until the
 next change. BlueZ keeps the alias with the pairings on the data partition. Syncthing names a fresh
 config after the host name; an existing one keeps the name set in Nano's Syncthing menu.
+
+**The write buffer (WriteBuffer, W40-D8f; DECISIONS.md CU-W40-D8-6).** Nano's shared write-buffer
+controller (`nano/NanoWriteBuffer.h`) sizes the kernel's buffer for the storage being written, so a
+slow card does not hold up every thread that writes. Nano runs as user `nano` and cannot write
+`/proc/sys`, so it sets `sys.thimsy.wbuf.cap` (bytes). The module checks the size against the shared
+rules in `nano/NanoWriteBufferCap.h` (4 to 64 MiB), reads `vm.dirty_bytes`, and writes it and half
+of it as `vm.dirty_background_bytes`, the background part first when the size goes down. It answers
+in `sys.thimsy.wbuf.applied`: the size, or `error:<size>` (logged once per kind of failure; Nano asks
+again at its next look). S00base writes the 32 MiB idle size at boot; the module only follows Nano.
 
 **Restore Default Settings (FactoryReset).** At the next boot `S00base`, after mounting `/storage`
 and before any service or Nano reads a setting, erases everything on the data partition but the

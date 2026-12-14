@@ -1,0 +1,9 @@
+# WRITE-BUFFER (CU-W40-D8-6): setting the kernel write buffer's size. The WriteBuffer seam's Linux side
+# (it asks thimsy-session, which runs as root) and the host's; the firmware's,
+# platform/firmware/WriteBuffer.cpp, is compiled by Android.bp's glob. The rules' test.
+[linux]
+platform/linux/WriteBuffer.cpp
+[host]
+platform/host/WriteBuffer.cpp
+[test-unit]
+test/unit/NanoWriteBufferCap_test.cpp

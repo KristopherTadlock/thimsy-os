@@ -98,3 +98,4 @@ menu_a_sys_test	-	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
 NanoSetupTzLookup_test	-	-
+NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-

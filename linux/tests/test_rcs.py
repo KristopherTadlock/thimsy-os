@@ -606,7 +606,7 @@ class TestS00Base(WorldCase):
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
 
     # wbuf-6 (DECISIONS.md CU-W40-D8-5): the write buffer's idle size, nano-144's post-fs-data
-    # values, which are NanoWriteBuffer.h's kIdleCap and half of it.
+    # values, which are NanoWriteBufferCap.h's kIdleCap and half of it.
     def test_write_buffer_is_set_before_storage(self) -> None:
         self.w.mounted_root("179:19")
         for f in ("dirty_bytes", "dirty_background_bytes"):
@@ -614,7 +614,7 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual(self.w.read("proc/sys/vm/dirty_bytes"), "33554432")
         self.assertEqual(self.w.read("proc/sys/vm/dirty_background_bytes"), "16777216")
-        header = (LINUX.parent / "nano/NanoWriteBuffer.h").read_text()
+        header = (LINUX.parent / "nano/NanoWriteBufferCap.h").read_text()
         self.assertIn("constexpr int64_t kIdleCap = 32 * kMiB;", header)
         rc = (LINUX.parent / "nano/gammaos-nano.rc").read_text()
         self.assertIn("on post-fs-data\n    write /proc/sys/vm/dirty_bytes 33554432\n"

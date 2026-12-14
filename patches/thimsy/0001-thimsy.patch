@@ -59192,10 +59192,10 @@ index 00000000000..50cc0b36cd8
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..d5a9c0ab524 100644
+index 8c9eff8851b..c2f079136b4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-@@ -1,30 +1,84 @@
+@@ -1,30 +1,85 @@
 -// GammaOS Nano: the "MTP active" screen.
 +// GammaOS Nano: the USB mode, kept up in the background. Thimsy always uses File Transfer (MTP); the
 +// mode setters stay for the other modes the code supports (usbModeProp picks the mode).
@@ -59265,6 +59265,7 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +#include "NanoUsbGuard.h"
 +#include "NanoWriteBuffer.h"
 +#include "platform/seams/DeviceInfo.h"   // writeBufferMounts (CU-W40-C1)
++#include "platform/seams/WriteBuffer.h"   // setting the cap (CU-W40-D8-6)
 +#include "platform/seams/UsbTransfer.h"  // who sets the gadget up (CU-W40-D8-2)
  
 +#include <binder/IServiceManager.h>
@@ -59294,7 +59295,7 @@ index 8c9eff8851b..d5a9c0ab524 100644
  
  namespace android {
  
-@@ -52,29 +106,37 @@ bool writeSmallFile(const char* path, const char* val) {
+@@ -52,29 +107,37 @@ bool writeSmallFile(const char* path, const char* val) {
      return n == (ssize_t)strlen(val);
  }
  
@@ -59342,7 +59343,7 @@ index 8c9eff8851b..d5a9c0ab524 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -83,24 +145,328 @@ bool mtpFunctionLinked() {
+@@ -83,24 +146,316 @@ bool mtpFunctionLinked() {
      return linked;
  }
  
@@ -59496,12 +59497,8 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +    DIR* d = opendir(p);
 +    if (!d) return false;
 +    char buf[1024];
-     while (dirent* e = readdir(d)) {
-         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
--        std::string p = std::string("/proc/") + e->d_name + "/cmdline";
--        int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) continue;
--        char buf[128] = {}; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
--        if (n > 0 && strcmp(buf, "com.android.providers.media.module") == 0) { found = atoi(e->d_name); break; }
++    while (dirent* e = readdir(d)) {
++        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
 +        snprintf(p, sizeof p, "/proc/%d/task/%s/comm", pid, e->d_name);
 +        if (!readProcFile(p, buf, sizeof buf)) continue;
 +        buf[strcspn(buf, "\n")] = 0;
@@ -59519,9 +59516,8 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +        out.push_back(t);
 +        snprintf(p, sizeof p, "/proc/%d/task/%s/stat", pid, e->d_name);
 +        if (readProcFile(p, buf, sizeof buf) && usbguard::statState(buf) == 'D') *waiting = true;
-     }
-     closedir(d);
--    return found;
++    }
++    closedir(d);
 +    return true;
 +}
 +
@@ -59534,15 +59530,7 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +    char mem[4096];
 +    const int64_t kb = readProcFile("/proc/meminfo", mem, sizeof mem) ? usbguard::meminfoPendingKb(mem) : -1;
 +    return usbguard::storagePending(threadWaiting, kb, storageBusy, devsKnown);
- }
- 
--// Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
--// OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
--void mtpSetMediaModuleAdj(int pid, int adj) {
-+// The write buffer's sysctls. Writing a *_bytes one sets its *_ratio to 0, so Android's 20 % and
-+// 10 % of RAM are gone while Thimsy runs (gammaos-nano.rc writes them at boot too).
-+constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";
-+constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";
++}
 +
 +// A storage device the write buffer is sized for: its number (st_dev), where it is mounted, its
 +// kind, its name below /sys/dev/block, its stat file (and its disk's, for a partition) and its
@@ -59616,17 +59604,10 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +    if (!path.empty() && readProcFile(path.c_str(), buf, sizeof buf)) writebuf::parseInflight(buf, out);
 +}
 +
-+// The write buffer's cap: vm.dirty_bytes, and half of it before the kernel writes back. The one that
-+// must stay the smaller goes first (the background part when the cap goes down, the limit when it
-+// goes up), so the background part is never over the limit between the two writes.
-+bool wbufSetCap(int64_t cap, int64_t was) {
-+    char limit[32], background[32];
-+    snprintf(limit, sizeof limit, "%lld", (long long)cap);
-+    snprintf(background, sizeof background, "%lld", (long long)(cap / 2));
-+    if (was >= 0 && cap < was)
-+        return writeSmallFile(kDirtyBackgroundBytes, background) && writeSmallFile(kDirtyBytes, limit);
-+    return writeSmallFile(kDirtyBytes, limit) && writeSmallFile(kDirtyBackgroundBytes, background);
-+}
++// The write buffer's cap: vm.dirty_bytes, and half of it before the kernel writes back, set by the
++// platform (platform/seams/WriteBuffer.h: Android writes both itself, in NanoWriteBufferCap.h's order;
++// Linux asks the session, which runs as root).
++bool wbufSetCap(int64_t cap, int64_t was) { return nanoseam::writebuffer::setCap(cap, was); }
 +
 +// The storage files the MTP host has open for writing (the file a computer sends goes there), looked
 +// at below FUSE only (usbguard::storageLookPath): a stat of a FUSE file could wait on a stuck FUSE
@@ -59646,8 +59627,12 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +    const int64_t nowMs = (int64_t)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
 +    char p[96], tgt[512], info[512];
 +    std::string lower;
-+    while (dirent* e = readdir(d)) {
-+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+     while (dirent* e = readdir(d)) {
+         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+-        std::string p = std::string("/proc/") + e->d_name + "/cmdline";
+-        int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) continue;
+-        char buf[128] = {}; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
+-        if (n > 0 && strcmp(buf, "com.android.providers.media.module") == 0) { found = atoi(e->d_name); break; }
 +        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
 +        const ssize_t n = readlink(p, tgt, sizeof(tgt) - 1);
 +        if (n <= 0 || n >= (ssize_t)sizeof(tgt) - 1) continue;   // none, or cut short
@@ -59667,11 +59652,15 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +        const int64_t mtimeMs = (int64_t)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
 +        f.ageMs = nowMs > mtimeMs ? nowMs - mtimeMs : 0;
 +        out.push_back(f);
-+    }
-+    closedir(d);
+     }
+     closedir(d);
+-    return found;
 +    return out;
-+}
-+
+ }
+ 
+-// Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
+-// OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
+-void mtpSetMediaModuleAdj(int pid, int adj) {
 +// Pin (or restore) the MTP host's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: the kernel's OOM killer
 +// will not reap it. lmkd will not either while ActivityManager keeps it bound (adj 100): lmkd uses the
 +// adj ActivityManager registered with it (LMK_PROCPRIO), not this file. ActivityManager writes the
@@ -59683,7 +59672,7 @@ index 8c9eff8851b..d5a9c0ab524 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +474,1142 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +463,1143 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -60587,10 +60576,7 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +        break;
 +    }
 +}
- 
--    std::string status; bool failed;
--    { std::lock_guard<std::mutex> lk(mMtpMutex); status = mMtpStatus; failed = mMtpFailed; }
--    const bool busy = mMtpRejigging.load();
++
 +// MTP in use (usbguard::Activity): a computer moving files counts as activity. The screen stays on
 +// (idleSleepTick reads mtp_active into screen_hold), the clocks stay up with the screen off
 +// (nanoScreenOffClock) and the nano_mtp wakelock holds off suspend, re-armed every look so it lapses
@@ -60705,7 +60691,10 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +    const bool writing = mMtpWriting.update(up, pid, mResponderCount.written(), false, now);
 +    mtpShowUse(usbguard::mtpInUse(active, false), writing);
 +}
-+
+ 
+-    std::string status; bool failed;
+-    { std::lock_guard<std::mutex> lk(mMtpMutex); status = mMtpStatus; failed = mMtpFailed; }
+-    const bool busy = mMtpRejigging.load();
 +// What the transfer watch found, in Android's keys: sys.gammaos.nano.mtp_writing (a computer writing
 +// to storage: card scans wait) and sys.gammaos.nano.mtp_active (files moving: the idle sleep waits);
 +// when that changes, Android's wakelock is let go and the screen-off clocks follow.
@@ -60831,14 +60820,15 @@ index 8c9eff8851b..d5a9c0ab524 100644
 +                ctl.writeFailed();   // tried again at the next look
 +                if (!failTold)
 +                    ALOGW("write buffer: cannot write %s or %s (%lld MB); the kernel's buffer stays as it is",
-+                          kDirtyBytes, kDirtyBackgroundBytes, (long long)(step.cap / writebuf::kMiB));
++                          writebuf::kDirtyBytes, writebuf::kDirtyBackgroundBytes,
++                          (long long)(step.cap / writebuf::kMiB));
 +                failTold = true;
 +            }
 +        } else if (written >= 0) {
 +            // Set by someone else since (init's write of the idle cap when the other Nano process
 +            // stops, gammaos-nano.rc): written again at the next look. Nothing else writes it.
-+            char cur[32];
-+            if (readProcFile(kDirtyBytes, cur, sizeof cur) && strtoll(cur, nullptr, 10) != written) {
++            const int64_t cur = nanoseam::writebuffer::currentCap();
++            if (cur >= 0 && cur != written) {
 +                ctl.writeFailed();
 +                written = -1;
 +            }
@@ -127806,25 +127796,23 @@ index 00000000000..790aa8d6a96
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h
 new file mode 100644
-index 00000000000..1926b5fb8e1
+index 00000000000..d886f7f3833
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoWriteBuffer.h
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,154 @@
 +// The kernel's write buffer sized for the storage being written (NanoWriteBuffer.cpp has why).
 +#pragma once
 +
 +#include <cstdint>
 +#include <vector>
 +
++#include "NanoWriteBufferCap.h"   // kMiB, kIdleCap, kMinCap, kMaxCap: shared with thimsy-session
++
 +namespace android {
 +namespace writebuf {
 +
-+constexpr int64_t kMiB = 1024 * 1024;
 +constexpr int64_t kSectorBytes = 512;            // the stat file counts 512-byte sectors on every device
 +
-+constexpr int64_t kIdleCap = 32 * kMiB;          // nothing being written (gammaos-nano.rc sets it at boot)
-+constexpr int64_t kMinCap = 4 * kMiB;
-+constexpr int64_t kMaxCap = 64 * kMiB;
 +constexpr int64_t kStep = 4 * kMiB;              // a grow, and what a shrink rounds up to
 +constexpr int64_t kInternalStart = 32 * kMiB;    // the disk behind /data (UFS, eMMC)
 +constexpr int64_t kRemovableStart = 4 * kMiB;    // an SD card, a USB drive, any other vold volume
@@ -127963,6 +127951,73 @@ index 00000000000..1926b5fb8e1
 +    bool fast_ = false, session_ = false;
 +    int64_t applied_ = -1, lastDirty_ = -1, activeMs_ = 0, usedMin_ = 0, usedMax_ = 0;
 +};
++
++}  // namespace writebuf
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoWriteBufferCap.h b/frameworks/base/cmds/gammaos-nano/NanoWriteBufferCap.h
+new file mode 100644
+index 00000000000..74109cb954a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoWriteBufferCap.h
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// NanoWriteBufferCap: the kernel write buffer's size, as both builds set it (nano-144 wbuf-1 to wbuf-6;
++// docs/linux/DECISIONS.md CU-W40-D8-6).
++//
++// NanoWriteBuffer.h's controller decides the size (vm.dirty_bytes, with half of it as
++// vm.dirty_background_bytes) while storage is written; NanoMenu's writeBufferLoop asks the WriteBuffer
++// seam (platform/seams/WriteBuffer.h) to set it. Android's Nano writes the two files itself. On Linux
++// Nano runs as user nano (OA-27), which cannot write /proc/sys, so it asks the session, which runs as
++// root, through kCapRequestKey; the session's WriteBuffer module applies the same rules from this
++// header and answers in kCapAppliedKey. Header-only and dual-licensed, as shade/ShadeCompile.h is, so
++// the MIT thimsy-session compiles the same rules (linux/package/thimsy-session's nano headers; I5).
++#pragma once
++
++#include <stdint.h>
++
++namespace android {
++namespace writebuf {
++
++constexpr int64_t kMiB = 1024 * 1024;
++constexpr int64_t kIdleCap = 32 * kMiB;   // nothing being written (gammaos-nano.rc and S00base set it at boot)
++constexpr int64_t kMinCap = 4 * kMiB;
++constexpr int64_t kMaxCap = 64 * kMiB;
++
++// The sysctls. Writing a *_bytes one sets its *_ratio to 0.
++constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";
++constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";
++
++// Linux: Nano's request (the cap in bytes, a whole number) and the session's answer: the cap it last
++// wrote to both files, or kCapError and the cap ("error:<cap>") when a write failed.
++constexpr const char* kCapRequestKey = "sys.thimsy.wbuf.cap";
++constexpr const char* kCapAppliedKey = "sys.thimsy.wbuf.applied";
++constexpr const char* kCapError = "error:";
++
++// A cap either side may set: kMinCap..kMaxCap (the controller clamps to it; the idle size is inside).
++inline bool capOk(int64_t cap) { return cap >= kMinCap && cap <= kMaxCap; }
++
++// The background part: half the cap, before the kernel starts writing back.
++inline int64_t backgroundFor(int64_t cap) { return cap / 2; }
++
++// Which file goes first: the one that must stay the smaller, so the background part is never over the
++// limit between the two writes. Going down (from `was`, -1 unknown): the background part first.
++inline bool backgroundFirst(int64_t cap, int64_t was) { return was >= 0 && cap < was; }
++
++// A whole number of bytes, as the keys and the files hold it; false for anything else.
++inline bool parseCap(const char* s, int64_t* out) {
++    if (!s || !*s) return false;
++    int64_t v = 0;
++    for (const char* p = s; *p; ++p) {
++        if (*p == '\n' && p[1] == 0) break;   // a /proc file's newline
++        if (*p < '0' || *p > '9') return false;
++        if (v > (INT64_MAX - (*p - '0')) / 10) return false;
++        v = v * 10 + (*p - '0');
++    }
++    *out = v;
++    return true;
++}
 +
 +}  // namespace writebuf
 +}  // namespace android
@@ -144147,6 +144202,77 @@ index 00000000000..43578507592
 +
 +}  // namespace wificonfig
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/WriteBuffer.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/WriteBuffer.cpp
+new file mode 100644
+index 00000000000..43b4d40c609
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/WriteBuffer.cpp
+@@ -0,0 +1,65 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's WriteBuffer (platform/seams/WriteBuffer.h): Nano writes the two sysctls itself, as
++// nano-144's writeBufferLoop did (the code moved here unchanged).
++
++#include "platform/seams/WriteBuffer.h"
++
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "NanoWriteBufferCap.h"
++
++namespace nanoseam {
++namespace writebuffer {
++namespace {
++
++bool writeSmall(const char* path, const char* val) {
++    const int fd = open(path, O_WRONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    const ssize_t n = write(fd, val, strlen(val));
++    close(fd);
++    return n == (ssize_t)strlen(val);
++}
++
++}  // namespace
++
++bool setCap(int64_t cap, int64_t was) {
++    using namespace android::writebuf;
++    char limit[32], background[32];
++    snprintf(limit, sizeof limit, "%lld", (long long)cap);
++    snprintf(background, sizeof background, "%lld", (long long)backgroundFor(cap));
++    if (backgroundFirst(cap, was))
++        return writeSmall(kDirtyBackgroundBytes, background) && writeSmall(kDirtyBytes, limit);
++    return writeSmall(kDirtyBytes, limit) && writeSmall(kDirtyBackgroundBytes, background);
++}
++
++int64_t currentCap() {
++    char buf[32] = {};
++    const int fd = open(android::writebuf::kDirtyBytes, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return -1;
++    const ssize_t n = read(fd, buf, sizeof buf - 1);
++    close(fd);
++    int64_t v = -1;
++    if (n <= 0 || !android::writebuf::parseCap(buf, &v)) return -1;
++    return v;
++}
++
++}  // namespace writebuffer
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
 index 00000000000..1157aedd0cd
@@ -146603,6 +146729,57 @@ index 00000000000..e9136cd1152
 +bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip);
 +
 +}  // namespace wificonfig
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WriteBuffer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WriteBuffer.h
+new file mode 100644
+index 00000000000..156bc3d9e24
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/WriteBuffer.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// WriteBuffer: setting the kernel write buffer's size that NanoWriteBuffer.h's controller decides
++// (nano-144 wbuf-1 to wbuf-6; docs/linux/DECISIONS.md CU-W40-D8-6). The rules (the files, the order
++// of the two writes, the range) are NanoWriteBufferCap.h's, the same on every platform.
++//
++//   firmware  Nano writes vm.dirty_bytes and vm.dirty_background_bytes itself, as nano-144 does.
++//   linux     Nano (user nano, OA-27) cannot write /proc/sys: it puts the cap in sys.thimsy.wbuf.cap,
++//             and the session's WriteBuffer module (root) writes both files by the same rules and
++//             answers in sys.thimsy.wbuf.applied.
++//   host      nothing is written; the last cap is kept in memory, so the loop runs as on a device.
++//
++// Both are called from writeBufferLoop's thread, at most every 100 ms; neither waits on storage.
++#pragma once
++
++#include <stdint.h>
++
++namespace nanoseam {
++namespace writebuffer {
++
++// Sets the cap (bytes; NanoWriteBufferCap.h capOk), `was` the cap last set (-1 unknown). False when it
++// could not be set or asked for; the loop tries again at its next look.
++bool setCap(int64_t cap, int64_t was);
++
++// The cap in force now, to see whether something else changed it since setCap (Android: init writes
++// the idle size when the other Nano process stops). -1 when it cannot be read. Linux: the cap asked for
++// while the session has not applied it yet, so a request in flight is not taken for a change.
++int64_t currentCap();
++
++}  // namespace writebuffer
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp b/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp
 new file mode 100644
@@ -287782,6 +287959,70 @@ index 00000000000..29df4a65b65
 +    EXPECT_TRUE(adbWifiToggleAllowed(true, true));     // on, joined: written
 +    EXPECT_TRUE(adbWifiToggleAllowed(false, false));   // off is always allowed
 +    EXPECT_TRUE(adbWifiToggleAllowed(false, true));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWriteBufferCap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWriteBufferCap_test.cpp
+new file mode 100644
+index 00000000000..06b3b50855f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWriteBufferCap_test.cpp
+@@ -0,0 +1,58 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoWriteBufferCap.h (W40-D8f, CU-W40-D8-6): the write buffer's range, the order of its two writes and
++// the number both builds and thimsy-session read, one copy for all of them.
++#include <gtest/gtest.h>
++
++#include "NanoWriteBuffer.h"
++#include "NanoWriteBufferCap.h"
++
++using namespace android::writebuf;
++
++TEST(WriteBufferCap, nano144sSizes) {
++    EXPECT_EQ(kIdleCap, 33554432);
++    EXPECT_EQ(backgroundFor(kIdleCap), 16777216);   // gammaos-nano.rc's and S00base's boot values
++    EXPECT_EQ(kMinCap, 4 * kMiB);
++    EXPECT_EQ(kMaxCap, 64 * kMiB);
++    // The controller's own starts and steps stay inside the range.
++    EXPECT_TRUE(capOk(kIdleCap));
++    EXPECT_TRUE(capOk(kInternalStart));
++    EXPECT_TRUE(capOk(kRemovableStart));
++    EXPECT_TRUE(capOk(clampCap(1)));
++    EXPECT_TRUE(capOk(clampCap(INT64_MAX / 2)));
++    EXPECT_FALSE(capOk(kMinCap - 1));
++    EXPECT_FALSE(capOk(kMaxCap + 1));
++}
++
++TEST(WriteBufferCap, TheBackgroundPartIsNeverOverTheLimitBetweenTheWrites) {
++    // Down: the background part first. Up, the same, or unknown: the limit first.
++    EXPECT_TRUE(backgroundFirst(8 * kMiB, kIdleCap));
++    EXPECT_FALSE(backgroundFirst(48 * kMiB, kIdleCap));
++    EXPECT_FALSE(backgroundFirst(kIdleCap, kIdleCap));
++    EXPECT_FALSE(backgroundFirst(8 * kMiB, -1));
++}
++
++TEST(WriteBufferCap, TheNumberIsAWholeNumber) {
++    int64_t v = -1;
++    EXPECT_TRUE(parseCap("33554432", &v));
++    EXPECT_EQ(v, 33554432);
++    EXPECT_TRUE(parseCap("16777216\n", &v));   // as /proc gives it
++    EXPECT_EQ(v, 16777216);
++    for (const char* bad : {"", "-1", "12 MB", "0x100", "1e6", "12\n3", " 12", "99999999999999999999"})
++        EXPECT_FALSE(parseCap(bad, &v)) << bad;
++    EXPECT_FALSE(parseCap(nullptr, &v));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWriteBuffer_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWriteBuffer_test.cpp
 new file mode 100644

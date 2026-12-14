@@ -4,15 +4,13 @@
 #include <cstdint>
 #include <vector>
 
+#include "NanoWriteBufferCap.h"   // kMiB, kIdleCap, kMinCap, kMaxCap: shared with thimsy-session
+
 namespace android {
 namespace writebuf {
 
-constexpr int64_t kMiB = 1024 * 1024;
 constexpr int64_t kSectorBytes = 512;            // the stat file counts 512-byte sectors on every device
 
-constexpr int64_t kIdleCap = 32 * kMiB;          // nothing being written (gammaos-nano.rc sets it at boot)
-constexpr int64_t kMinCap = 4 * kMiB;
-constexpr int64_t kMaxCap = 64 * kMiB;
 constexpr int64_t kStep = 4 * kMiB;              // a grow, and what a shrink rounds up to
 constexpr int64_t kInternalStart = 32 * kMiB;    // the disk behind /data (UFS, eMMC)
 constexpr int64_t kRemovableStart = 4 * kMiB;    // an SD card, a USB drive, any other vold volume

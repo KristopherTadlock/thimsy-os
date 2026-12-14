@@ -159,6 +159,7 @@ Columns: what Nano does, with evidence; how Linux does it today; how Android doe
 | `setpriority(ANDROID_PRIORITY_DISPLAY)`, nice -4 | `main.cpp:1034`; `NanoBootSequence.cpp:37`; `NanoThemeEngine.cpp:423` | root | root | RLIMIT_NICE on Linux; `SYS_NICE` on Android |
 | `mlockall(MCL_CURRENT|MCL_FUTURE)` | `NanoMenu.cpp:1421`; off when `persist.gammaos.nano.mlockall=0` | root | `IPC_LOCK` and `rlimit memlock 512 MiB` | RLIMIT_MEMLOCK covers it with no capability (`mlock(2)`). Linux: the session sets 512 MiB. Android: the rc limit already exists, so `IPC_LOCK` can go |
 | `/proc/sys/vm/drop_caches` | `NanoMenuOverlay.cpp:851` | compiled (`[core]`); fails with EPERM, harmless [I] | root | moves to the helper (Android), or is dropped |
+| `/proc/sys/vm/dirty_bytes`, `dirty_background_bytes` (the write buffer, wbuf-1 to wbuf-6) | `NanoMenuMtp.cpp` `writeBufferLoop`, through `platform/seams/WriteBuffer.h` | asked of the session (`sys.thimsy.wbuf.cap`; W40-D8f, CU-W40-D8-6) | root | Linux: done (the session's `WriteBuffer` module writes them); Android: Nano writes them itself, so a non-root Android Nano needs the helper |
 | `/proc/<pid>/oom_score_adj` on MediaProvider | `NanoMenuMtp.cpp:127-134,204` | not reached [I] | root | Android: helper |
 
 ### 2.5 Power, backlight, wakelocks, CPU, Type-C
