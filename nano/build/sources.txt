@@ -457,6 +457,7 @@ test/unit/NanoScreenRoles_test.cpp
 test/unit/NanoScummvmList_test.cpp
 test/unit/NanoSdAdopt_test.cpp
 test/unit/NanoSearchHome_test.cpp
+test/unit/NanoSettingRows_test.cpp
 test/unit/NanoStorageUse_test.cpp
 test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp

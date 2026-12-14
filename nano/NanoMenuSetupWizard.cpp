@@ -458,9 +458,15 @@ void NanoMenu::applySetupClockFormats(const std::string& tz) {
 // dateIdx: 0 YYYY/MM/DD, 1 MM/DD/YYYY, 2 DD/MM/YYYY. timeIdx: 0 12-hour, 1 24-hour.
 void NanoMenu::setSetupClockFormats(int dateIdx, int timeIdx) {
     mPs3DateFormatIdx = dateIdx;
-    mPs3TimeFormatIdx = timeIdx;
-    const bool h12 = timeIdx == 0;
     property_set("persist.gammaos.nano.datetime.date_format", std::to_string(dateIdx).c_str());
+    applyTimeFormat(timeIdx == 0);
+}
+
+// The clock's format everywhere Nano keeps it: the XMB's Time Format row, the prop Nano's clocks
+// read, and the system's own (Android's time_12_24; on Linux clock12 is that setting). Setup, the
+// XMB's Time Format and the Settings tree's Use 24-Hour Format all set it here (CU-W40-C8-1).
+void NanoMenu::applyTimeFormat(bool h12) {
+    mPs3TimeFormatIdx = h12 ? 0 : 1;
     property_set("persist.gammaos.nano.datetime.time_format", h12 ? "0" : "1");
     property_set("persist.gammaos.nano.clock12", h12 ? "1" : "0");
     nanoplat::get().actions->setTimeFormat(h12);

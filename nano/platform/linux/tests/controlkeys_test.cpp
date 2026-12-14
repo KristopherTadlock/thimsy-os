@@ -208,12 +208,19 @@ TEST_F(ControlKeysTest, NanoActionRebootAndShutdownAreRequests) {
     std::vector<std::string> want = {"poweroff", "reboot"};
     EXPECT_EQ(requests, want);
     EXPECT_EQ(refusedCount(), 0u);
-    // Android, recovery and safe mode have no Linux counterpart.
+    // Android and recovery have no Linux counterpart.
     property_set("service.bootanim.nano_action", "android");
     property_set("service.bootanim.nano_action", "recovery");
     EXPECT_EQ(refusedCount(), 1u);
     EXPECT_EQ(requests, want);
     EXPECT_TRUE(launches.empty() && hooks.empty());
+}
+
+TEST_F(ControlKeysTest, NanoActionSafeModeIsTheSessionsSafeMode) {
+    // The legacy power screen's Safe Mode writes the key itself (CU-W40-C8-4).
+    property_set("service.bootanim.nano_action", "safemode");
+    EXPECT_EQ(requests, (std::vector<std::string>{"reboot:safe"}));
+    EXPECT_EQ(refusedCount(), 0u);
 }
 
 TEST_F(ControlKeysTest, DefaultSessionRequestWritesTheKey) {

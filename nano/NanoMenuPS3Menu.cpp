@@ -12650,14 +12650,10 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             previewThemeSetting(7, sel);
             break;
         case 8:   // Time Format -> also push to the framework so apps agree
-            property_set("persist.gammaos.nano.datetime.time_format", v);
-            { bool h12 = (sel == 0);
-              // nano's themed clocks read this prop directly (it cannot read the setting from
-              // the bootanim domain); set it immediately so the clock updates without waiting
-              // on the SystemServer mirror. Also push to the framework so apps agree.
-              property_set("persist.gammaos.nano.clock12", h12 ? "1" : "0");
-              std::thread([h12]{ system(h12 ? "settings put system time_12_24 12 2>/dev/null"
-                                            : "settings put system time_12_24 24 2>/dev/null"); }).detach(); }
+            // Nano's themed clocks read clock12 directly (they cannot read the setting from the
+            // bootanim domain), so it is set at once; the system's own format follows through the
+            // platform (Android's time_12_24), as Setup and the Settings tree do (CU-W40-C8-1).
+            applyTimeFormat(sel == 0);
             previewThemeSetting(8, sel);
             break;
         case 9: {  // Daylight Saving: switch the timezone to apply or remove DST.

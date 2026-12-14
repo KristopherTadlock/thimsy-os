@@ -1,0 +1,50 @@
+// What a Settings tree row stores, what its toggle does, and the choices a list row offers
+// (NanoSettingRows.h; DECISIONS.md CU-W40-C8-1 to 3).
+
+#include <gtest/gtest.h>
+
+#include "NanoSettingRows.h"
+
+using namespace android::settingrows;
+
+// Use 24-Hour Format stores Android's 24 and 12 and reads 24 as on (PARITY PA-85).
+TEST(SettingRows, TimeFormatStoresTwentyFourAndTwelve) {
+    ToggleValues v = toggleValues("time_12_24", "12");
+    EXPECT_STREQ(v.on, "24");
+    EXPECT_STREQ(v.off, "12");
+    EXPECT_TRUE(toggleIsOn("time_12_24", "24"));
+    EXPECT_FALSE(toggleIsOn("time_12_24", "12"));
+    EXPECT_FALSE(toggleIsOn("time_12_24", "1"));      // the old toggle's value is not 24-hour
+    EXPECT_FALSE(toggleIsOn("time_12_24", "null"));   // Android's unset value
+    EXPECT_EQ(toggleEffect("time_12_24"), ToggleEffect::TimeFormat);
+}
+
+// Every other toggle keeps the values it always wrote.
+TEST(SettingRows, OtherTogglesKeepOneAndZeroOrTrueAndFalse) {
+    ToggleValues a = toggleValues("airplane_mode_on", "0");
+    EXPECT_STREQ(a.on, "1");
+    EXPECT_STREQ(a.off, "0");
+    ToggleValues b = toggleValues("persist.gammaos.sec_force_on", "false");
+    EXPECT_STREQ(b.on, "true");
+    EXPECT_STREQ(b.off, "false");
+    EXPECT_TRUE(toggleIsOn("persist.gammaos.sec_force_on", "1"));
+    EXPECT_TRUE(toggleIsOn("persist.gammaos.sec_force_on", "true"));
+    EXPECT_FALSE(toggleIsOn("persist.gammaos.sec_force_on", "0"));
+    EXPECT_FALSE(toggleIsOn("persist.gammaos.sec_force_on", "24"));
+    EXPECT_EQ(toggleEffect("persist.gammaos.sec_force_on"), ToggleEffect::None);
+}
+
+// The Settings tree's Airplane Mode turns the radios as the Quick Menu's does (PARITY PA-89).
+TEST(SettingRows, AirplaneModeTurnsTheRadios) {
+    EXPECT_EQ(toggleEffect("airplane_mode_on"), ToggleEffect::AirplaneMode);
+}
+
+TEST(SettingRows, DisplayModeOffersOnlyWhatThePlatformDoes) {
+    const std::string all = "docked:Docked,dual:Dual Screen,mirror:Mirror";
+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{}), all);
+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{false, false}), "docked:Docked");
+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{true, false}), "docked:Docked,dual:Dual Screen");
+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, all, ListCaps{false, true}), "docked:Docked,mirror:Mirror");
+    // Another row's choices are never filtered, even when they share a value.
+    EXPECT_EQ(listOptionsShown("persist.gammaos.display.delay.primary_frames", "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
+}

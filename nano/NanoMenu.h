@@ -7109,6 +7109,8 @@ private:
     void setupApplyTimezone(const std::string& tz);
     void applySetupClockFormats(const std::string& tz);   // US zone: MM/DD/YYYY + 12-hour
     void setSetupClockFormats(int dateIdx, int timeIdx);
+    // The clock's 12- or 24-hour format everywhere Nano keeps it (NanoMenuSetupWizard.cpp).
+    void applyTimeFormat(bool h12);
     // Setup's Date and Time screen: the selected row (0 Time Zone, 1 Date Format, 2 Time Format;
     // Left/Right change it, A and Start continue), whether the found zone has been applied, and whether the
     // time zone step was opened from it (it then returns there).

@@ -13,6 +13,8 @@
     {"match": "persist.gammaos.performance_mode=max", "disposition": "routed", "route": "session:perf:max", "source": "manual",
      "note": "As persist.gammaos.performance_mode=stock: setclock_max.sh on Android, the hook's perf-max on Linux."},
     {"match": "persist.gammaos.performance_mode=powersave", "disposition": "routed", "route": "session:perf:powersave", "source": "manual",
-     "note": "As persist.gammaos.performance_mode=stock: setclock_powersave.sh on Android, the hook's perf-powersave on Linux."}
+     "note": "As persist.gammaos.performance_mode=stock: setclock_powersave.sh on Android, the hook's perf-powersave on Linux."},
+    {"match": "service.bootanim.nano_action=safemode", "disposition": "routed", "route": "session:reboot:safe", "source": "manual",
+     "note": "The legacy power screen's Safe Mode (NanoMenuInput.cpp) writes it directly; Android's bootanim service reboots into safe mode. On Linux thimsy-session's SafeMode module reboots into its one-boot safe mode, as the Quick Menu's Safe Mode does through Power.cpp (CU-W40-C8-4)."}
   ]
 }
