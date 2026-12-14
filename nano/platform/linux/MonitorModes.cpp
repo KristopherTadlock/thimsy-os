@@ -140,9 +140,9 @@ class RealEnv : public Env {
             return;
         }
         memcpy(sTermFile, path.c_str(), path.size() + 1);
+        // No SA_RESETHAND: the handler itself puts the default action back, after the unlink (onTerm).
         struct sigaction sa = {};
         sa.sa_handler = onTerm;
-        sa.sa_flags = SA_RESETHAND;   // the default action again, for the raise below
         sigemptyset(&sa.sa_mask);
         if (sigaction(SIGTERM, &sa, nullptr) != 0) ALOGW("SIGTERM: %s", strerror(errno));
     }
@@ -154,11 +154,20 @@ class RealEnv : public Env {
     }
 
  private:
-    // Async-signal-safe: unlink, then the signal again at its default action (delivered when this
-    // handler returns), so Nano still ends "killed by SIGTERM" as thimsy-session expects.
+    // Async-signal-safe (unlink, sigaction and raise all are): unlink, then the default action back,
+    // then the signal again (delivered when this handler returns), so Nano still ends "killed by
+    // SIGTERM" as thimsy-session expects. The default action comes back only after the unlink (review
+    // round 2, I7): the session's orphan stop sends SIGTERM twice (to the group, then to Nano), and
+    // with SA_RESETHAND the second one, taken by another thread while this one had not unlinked yet,
+    // ended Nano with the marker still there. A second SIGTERM that comes before the reset runs this
+    // handler again on its thread, which is harmless (the file is gone, the action is set twice).
     static void onTerm(int sig) {
         const int saved = errno;
         ::unlink(sTermFile);
+        struct sigaction dfl = {};
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        ::sigaction(sig, &dfl, nullptr);
         ::raise(sig);
         errno = saved;
     }

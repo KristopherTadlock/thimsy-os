@@ -19,6 +19,7 @@
 // modes, and a trial as Nano's worker and render thread run it (the worker waits; the render thread
 // splashes again).
 
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -422,6 +423,75 @@ TEST(MonitorModes, TheSessionsSigtermIsAnOrderlyEnd) {
     EXPECT_EQ(0, stat(marker.c_str(), &sb));
     unlink(marker.c_str());
     unlink(other.c_str());
+    rmdir(dir);
+}
+
+// Review round 2, I7: thimsy-session's orphan stop sends SIGTERM twice, to Nano's group and then to
+// Nano (Session.cpp's killOrphanNano), and Nano has many threads. The handler was installed with
+// SA_RESETHAND, so from the moment one thread entered it the signal was back at its default action:
+// the second SIGTERM, taken by another thread before the first had unlinked, ended Nano with the
+// marker still there, and the next Nano settled as after a crash. The handler now stays installed
+// until it has unlinked, and puts the default action back itself.
+TEST(MonitorModes, ASecondSigtermCannotEndNanoBeforeTheMarkerIsRemoved) {
+    char dir[] = "/tmp/monitormodes-term2-XXXXXX";
+    ASSERT_NE(nullptr, mkdtemp(dir));
+    const std::string marker = std::string(dir) + "/nano-running";
+    struct stat sb;
+    int st = 0;
+
+    // The installed action: a handler, and not one the kernel takes off when it is entered.
+    ASSERT_TRUE(Env::real()->writeFile(marker, "1\n"));
+    fflush(nullptr);
+    const pid_t asked = fork();
+    ASSERT_GE(asked, 0);
+    if (asked == 0) {
+        signal(SIGTERM, SIG_DFL);
+        Env::real()->removeAtTerm(marker);
+        struct sigaction now = {};
+        if (sigaction(SIGTERM, nullptr, &now) != 0) _exit(2);
+        if (now.sa_handler == SIG_DFL || now.sa_handler == SIG_IGN) _exit(3);
+        if ((now.sa_flags & SA_RESETHAND) != 0) _exit(4);
+        _exit(0);
+    }
+    ASSERT_EQ(asked, waitpid(asked, &st, 0));
+    ASSERT_TRUE(WIFEXITED(st)) << st;
+    EXPECT_EQ(0, WEXITSTATUS(st));   // 4: the action is reset at the handler's entry
+
+    // Two SIGTERMs back to back at a process with a second thread, as the orphan stop sends them:
+    // whichever threads take them, the marker is gone and the end is still "killed by SIGTERM".
+    for (int round = 0; round < 20; round++) {
+        ASSERT_TRUE(Env::real()->writeFile(marker, "1\n"));
+        int ready[2];
+        ASSERT_EQ(0, pipe(ready));
+        fflush(nullptr);
+        const pid_t child = fork();
+        ASSERT_GE(child, 0);
+        if (child == 0) {
+            close(ready[0]);
+            signal(SIGTERM, SIG_DFL);
+            pthread_t second;
+            if (pthread_create(&second, nullptr, [](void*) -> void* {
+                    while (pause() != 0) {
+                    }
+                    return nullptr;
+                }, nullptr) != 0)
+                _exit(2);
+            Env::real()->removeAtTerm(marker);
+            if (write(ready[1], "1", 1) != 1) _exit(3);
+            for (;;) pause();
+        }
+        close(ready[1]);
+        char c = 0;
+        ASSERT_EQ(1, read(ready[0], &c, 1));
+        close(ready[0]);
+        kill(child, SIGTERM);
+        kill(child, SIGTERM);
+        ASSERT_EQ(child, waitpid(child, &st, 0));
+        EXPECT_TRUE(WIFSIGNALED(st)) << st;
+        EXPECT_EQ(SIGTERM, WTERMSIG(st));
+        EXPECT_NE(0, stat(marker.c_str(), &sb)) << "round " << round;
+    }
+    unlink(marker.c_str());
     rmdir(dir);
 }
 
