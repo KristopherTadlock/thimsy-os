@@ -251796,10 +251796,10 @@ index 00000000000..79050369411
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..760d5b30bfe
+index 00000000000..26446709491
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3001 @@
+@@ -0,0 +1,3011 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -254006,7 +254006,10 @@ index 00000000000..760d5b30bfe
 +        // A lock the exact fits found was placed on the frame's main block: a small island of
 +        // content outside it (an overlay icon) doesn't move the picture.
 +        const Span content = linesGrid(g, mT) ? mainBlock(p, measured, mT) : measured;
-+        const bool outside = content.start < g.origin - 1.0 || content.end > g.end() + 1.0;
++        // A sharp or bilinear step's ramp, and a row's part-lit edge, reach past the lock's ends by
++        // up to half a native pixel: a picture that really grew does so by whole ones.
++        const double reach = g.type == GridType::Plateau ? 1.0 : std::max(1.0, 0.5 * g.s);
++        const bool outside = content.start < g.origin - reach || content.end > g.end() + reach;
 +        const bool shrunk = content.start >= g.origin + g.s && content.end <= g.end() - g.s;
 +        // Inside the lock, or inside the span it was locked on, at one end only: a move once it has
 +        // lasted snapBackNs (see Tuning).
@@ -254133,6 +254136,13 @@ index 00000000000..760d5b30bfe
 +            } else if (mMovedFits) {
 +                const Grid g = mMovedGrid;
 +                lockTo(g);
++            } else if (lockGood && mCandidateFrames >= 1 && sameGrid(mCandidate, mLock.grid, mT)) {
++                // The lock still holds and the frame's own estimate is the lock's grid: the content
++                // reaches a little past its ends (an edge ramp, a part-lit row), not a new picture.
++                // Kept, so that a doubtful grid isn't unlocked here only to lock again a frame later.
++                mLock.grid = mCandidate;
++                mSpanChanges = 0;
++                mLockSpan = measured;
 +            } else {
 +                unlock();
 +            }
