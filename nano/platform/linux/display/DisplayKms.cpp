@@ -41,6 +41,7 @@
 #include <log/log.h>
 
 #include "NanoMenuDrm.h"
+#include "platform/linux/MonitorModes.h"
 
 namespace nanolinux {
 namespace display {
@@ -82,9 +83,33 @@ int pickPanelFromModeinfo(const struct drm_mode_modeinfo* modes, int count, cons
 
 // sDrmOutputModePick (NanoMenuDrm.h): the platform's pick from the output connector's modes
 // (pickOutputMode, Display.h), then the same size at the locked rate when the lock asks for one and
-// the connector lists it (S-25b). MONITOR-MODES puts the held mode and its Auto rule here.
+// the connector lists it (S-25b), when the monitor holds no mode (MonitorModes.h: none listed).
+// The connector the splash lights (useOutput's name): the held mode's monitor.
+std::string sOutputName;
+
 int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
     const std::vector<OutputMode> list = outputModes(modes, count);
+    // The monitor's held mode (MONITOR-MODES, CU-W40-D7-2): a trial, the stored mode or nano-144's
+    // Auto; it replaces CU-DISP-OUT-4's cap. The refresh lock doesn't move it.
+    std::vector<nanolinux::monitormodes::DrmMode> drm;
+    for (int i = 0; i < count; i++) {
+        nanolinux::monitormodes::DrmMode d;
+        d.width = modes[i].hdisplay;
+        d.height = modes[i].vdisplay;
+        d.vrefresh = modes[i].vrefresh;
+        d.clockKhz = modes[i].clock;
+        d.htotal = modes[i].htotal;
+        d.vtotal = modes[i].vtotal;
+        d.preferred = (modes[i].type & DRM_MODE_TYPE_PREFERRED) != 0;
+        d.interlaced = (modes[i].flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) != 0;
+        drm.push_back(d);
+    }
+    const int held = nanolinux::monitormodes::output().pick(sOutputName, drm);
+    if (held >= 0) {
+        ALOGI("output mode: %ux%u@%u, the held mode, of %d", list[(size_t)held].width, list[(size_t)held].height,
+              list[(size_t)held].refreshHz, count);
+        return held;
+    }
     int pick = pickOutputMode(list);
     if (pick >= 0 && sLockedHz != 0) {
         const int locked = pickLockedMode(list, list[(size_t)pick].width, list[(size_t)pick].height, sLockedHz);
@@ -125,9 +150,17 @@ class DrmKms : public Kms {
             android::sDrmOutputConnector = id;
         }
         android::drmEarlySplash(fd);
+        if (android::sDrmOutputConnector == 0) {
+            nanolinux::monitormodes::output().panels();
+        } else {
+            nanolinux::monitormodes::output().lit(android::drmOnPlatformOutput());
+        }
     }
 
-    void useOutput(const std::string& connector) override { output_ = connector; }
+    void useOutput(const std::string& connector) override {
+        output_ = connector;
+        sOutputName = connector;
+    }
 
     bool onOutput() const override { return android::drmOnPlatformOutput(); }
 
@@ -177,7 +210,10 @@ class DrmKms : public Kms {
         }
         // The output found at the splash stays named (sDrmOutputConnector): connector ids do not
         // change while the card is up.
-        return android::drmReacquireForHome(dpy, timeoutMs);
+        const bool ok = android::drmReacquireForHome(dpy, timeoutMs);
+        if (ok && android::sDrmOutputConnector != 0)
+            nanolinux::monitormodes::output().lit(android::drmOnPlatformOutput());
+        return ok;
     }
 
     // DISPLAY-2.

@@ -391,7 +391,7 @@ class MainScreen(Sections):
         self.assertIn("return nanoscreen::dualScreenRowsShown(externalDisplayMode(),\n"
                       '                                           property_get_int32("sys.gammaos.display.second", -1));',
                       mon)
-        self.assertIn('runDisplayCmd("gammaos-main", args, &out);', mon)
+        self.assertIn('nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);', mon)
         self.assertIn("mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game));", mon)
         # The game named: an emulator's, or an Android game (an app Android Games lists); a game
         # Nano can't name is refused in Nano, never sent unnamed.

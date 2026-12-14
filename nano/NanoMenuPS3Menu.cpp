@@ -12208,8 +12208,10 @@ std::string NanoMenu::externalDisplayMode() {
 // The open External Display list follows a change made elsewhere (the Quick Settings tile, the
 // Quick Menu's copy of the list, restored as it was), a monitor plugged in or out, its mode and a
 // game starting or ending: rebuilt within half a second, the cursor kept on its row. Also runs the
-// monitor mode calls and dialog (monitorModeTick), whatever is open.
+// monitor mode calls and dialog (monitorModeTick) and the held mode's timers (monitorOutputTick),
+// whatever is open.
 void NanoMenu::externalDisplayTick() {
+    monitorOutputTick();
     monitorModeTick();
     mainScreenTick();
     if (mPs3Stack.empty() || mPs3Stack.back().screenKind != EXT_DISPLAY) return;

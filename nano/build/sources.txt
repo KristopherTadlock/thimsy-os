@@ -79,6 +79,7 @@ NanoMenuOta.cpp
 NanoDisplayTarget.cpp
 NanoMonitorMode.cpp
 NanoMonitorPolicy.cpp
+NanoMonitorHolder.cpp
 NanoMenuMonitorMode.cpp
 NanoMenuSetupWizard.cpp
 NanoMenuStrings.cpp
@@ -212,6 +213,8 @@ platform/firmware/LaunchWatch.cpp
 platform/firmware/Launcher.cpp
 # platform/firmware/MenuFeed.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/MenuFeed.cpp
+# platform/firmware/MonitorModes.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/MonitorModes.cpp
 # platform/firmware/Network.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Network.cpp
 # platform/firmware/OverlayLayerSf.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -408,6 +411,7 @@ NanoUsbGuard.cpp
 NanoWriteBuffer.cpp
 NanoMonitorMode.cpp
 NanoMonitorPolicy.cpp
+NanoMonitorHolder.cpp
 NanoEmuSync.cpp
 NanoManual.cpp
 NanoTextWrap.cpp
@@ -455,6 +459,7 @@ test/unit/NanoManual_test.cpp
 test/unit/NanoMenuUtils_test.cpp
 test/unit/NanoMonitorMode_test.cpp
 test/unit/NanoMonitorPolicy_test.cpp
+test/unit/NanoMonitorHolder_test.cpp
 test/unit/NanoMonitor_test.cpp
 test/unit/NanoMoveApp_test.cpp
 test/unit/NanoMoveGate_test.cpp

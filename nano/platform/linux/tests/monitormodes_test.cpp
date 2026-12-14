@@ -1,0 +1,315 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Linux's monitor modes (MonitorModes.h; CU-W40-D7-2) over a fake Env: the connector's modes as the
+// Holder sees them, the EDID's key and native size, the store, the running marker and the session
+// modes, and a trial as Nano's worker and render thread run it (the worker waits; the render thread
+// splashes again).
+
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "MonitorModes.h"
+
+using nanolinux::monitormodes::DrmMode;
+using nanolinux::monitormodes::Env;
+using nanolinux::monitormodes::Output;
+namespace mm = nanolinux::monitormodes;
+
+namespace {
+
+class FakeEnv : public Env {
+ public:
+    std::atomic<int64_t> now{50000};
+    std::mutex mu;
+    std::map<std::string, std::string> files;
+    std::map<std::string, std::string> props;
+
+    int64_t nowMs() override { return now.load(); }
+    bool readFile(const std::string& path, std::string* out) override {
+        std::lock_guard<std::mutex> lk(mu);
+        const auto it = files.find(path);
+        if (it == files.end()) return false;
+        *out = it->second;
+        return true;
+    }
+    bool writeFile(const std::string& path, const std::string& text) override {
+        std::lock_guard<std::mutex> lk(mu);
+        files[path] = text;
+        return true;
+    }
+    void removeFile(const std::string& path) override {
+        std::lock_guard<std::mutex> lk(mu);
+        files.erase(path);
+    }
+    void setProp(const char* key, const std::string& value) override {
+        std::lock_guard<std::mutex> lk(mu);
+        props[key] = value;
+    }
+    std::string prop(const char* key) override {
+        std::lock_guard<std::mutex> lk(mu);
+        return props[key];
+    }
+    bool has(const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu);
+        return files.count(path) > 0;
+    }
+    std::string file(const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu);
+        return files[path];
+    }
+};
+
+DrmMode drm(uint32_t w, uint32_t h, uint32_t vrefresh, uint32_t clockKhz, uint32_t htotal, uint32_t vtotal,
+            bool preferred = false, bool interlaced = false) {
+    DrmMode m;
+    m.width = w;
+    m.height = h;
+    m.vrefresh = vrefresh;
+    m.clockKhz = clockKhz;
+    m.htotal = htotal;
+    m.vtotal = vtotal;
+    m.preferred = preferred;
+    m.interlaced = interlaced;
+    return m;
+}
+
+// A 1440p monitor's list as KMS gives it: 0 its preferred 2560x1440 (CVT-RB, 59.95 Hz), 1 1920x1080
+// at 60, 2 at 59.94, 3 a 4K mode (not listed without uhd), 4 1080i (never listed), 5 720p.
+std::vector<DrmMode> modes() {
+    return {drm(2560, 1440, 60, 241500, 2720, 1481, true), drm(1920, 1080, 60, 148500, 2200, 1125),
+            drm(1920, 1080, 60, 148352, 2200, 1125),         drm(3840, 2160, 60, 594000, 4400, 2250),
+            drm(1920, 1080, 60, 74250, 2200, 1125, false, true), drm(1280, 720, 60, 74250, 1650, 750)};
+}
+
+// The base block of an EDID: maker SKG, product 0x1234, model year 2024, name "THIMSY TEST", its
+// preferred mode the 2560x1440 above.
+std::string edid() {
+    uint8_t e[128] = {0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00};
+    const char* pnp = "SKG";
+    const uint16_t id = (uint16_t)(((pnp[0] - '@') << 10) | ((pnp[1] - '@') << 5) | (pnp[2] - '@'));
+    e[8] = (uint8_t)(id >> 8);
+    e[9] = (uint8_t)(id & 0xff);
+    e[10] = 0x34;
+    e[11] = 0x12;
+    e[16] = 0xff;          // model year
+    e[17] = 2024 - 1990;
+    e[18] = 1;
+    e[19] = 4;
+    const uint8_t dtd[18] = {0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50};   // 241.5 MHz, 2560+160, 1440+41
+    memcpy(e + 54, dtd, sizeof(dtd));
+    const uint8_t name[18] = {0, 0, 0, 0xfc, 0, 'T', 'H', 'I', 'M', 'S', 'Y', ' ', 'T', 'E', 'S', 'T', '\n', ' '};
+    memcpy(e + 72, name, sizeof(name));
+    uint8_t sum = 0;
+    for (int i = 0; i < 127; i++) sum = (uint8_t)(sum + e[i]);
+    e[127] = (uint8_t)(0x100 - sum);
+    return std::string((const char*)e, sizeof(e));
+}
+
+std::string cmd(Output& o, const std::string& args, bool* ok = nullptr) {
+    std::string out;
+    const bool r = o.command("gammaos-monitor-mode", args, &out);
+    if (ok != nullptr) *ok = r;
+    return out;
+}
+
+// Nano's render thread for a try on the worker: each frame's tick; when it asks, the re-splash (the
+// pick, then lit).
+std::string tryWithResplash(Output& o, const std::string& wh, int* pickedDrm) {
+    std::string out;
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        out = cmd(o, "try " + wh);
+        done = true;
+    });
+    while (!done) {
+        if (o.tick()) {
+            *pickedDrm = o.pick("HDMI-A-1", modes());
+            o.lit(true);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    worker.join();
+    return out;
+}
+
+}  // namespace
+
+TEST(MonitorModes, ExactRate) {
+    EXPECT_FLOAT_EQ(60.0f, mm::exactHz(drm(1920, 1080, 60, 148500, 2200, 1125)));
+    EXPECT_NEAR(59.94f, mm::exactHz(drm(1920, 1080, 60, 148352, 2200, 1125)), 0.005f);
+    EXPECT_FLOAT_EQ(75.0f, mm::exactHz(drm(1024, 768, 75, 0, 0, 0)));   // no timing: vrefresh
+}
+
+TEST(MonitorModes, SessionText) {
+    std::map<std::string, android::monpolicy::Mode> m;
+    android::monpolicy::Mode a;
+    a.width = 1280;
+    a.height = 720;
+    a.hz = 59.94f;
+    m["HDMI-A-1:none"] = a;
+    const std::string text = mm::formatSession(m);
+    EXPECT_EQ("HDMI-A-1:none 1280x720@59.94\n", text);
+    EXPECT_EQ(1u, mm::parseSession(text + "junk\nX 1x1@1 extra\n").size());
+    EXPECT_EQ(a, mm::parseSession(text)["HDMI-A-1:none"]);
+}
+
+TEST(MonitorModes, AutoTakesTheNativeSizeAndMarksIt) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    EXPECT_TRUE(env.has(mm::kRunningFile));
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    const std::string store = env.file(mm::kStoreFile);
+    EXPECT_EQ(0u, store.find("applying ")) << store;
+    o.lit(true);
+    EXPECT_TRUE(o.busy());   // the marker's 20 s
+    bool ok = false;
+    const std::string list = cmd(o, "list", &ok);
+    EXPECT_TRUE(ok);
+    EXPECT_NE(std::string::npos, list.find("\nheld 2560x1440@59.95 auto\nactive 2560x1440@59.95\n")) << list;
+    EXPECT_NE(std::string::npos, list.find("\nnative 2560x1440\n")) << list;
+    EXPECT_EQ(std::string::npos, list.find("3840")) << list;
+    EXPECT_NE(std::string::npos, list.find("\nmode 1920x1080@60\nmode 1920x1080@59.94\nmode 1280x720@60\n")) << list;
+    env.now += android::monpolicy::kApplyingMs;
+    EXPECT_FALSE(o.tick());
+    EXPECT_FALSE(env.has(mm::kStoreFile));   // the marker went, nothing stored
+    EXPECT_FALSE(o.busy());
+    o.cleanExit();
+    EXPECT_FALSE(env.has(mm::kRunningFile));
+}
+
+TEST(MonitorModes, TrialSplashesAgainAndKeepStores) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    EXPECT_EQ("trial 1920x1080@59.94 15 2560x1440@59.95\n", tryWithResplash(o, "1920 1080 59.94", &picked));
+    EXPECT_EQ(2, picked);
+    EXPECT_EQ("1920x1080@59.94;trial", env.prop(mm::kMonitorModeProp));
+    bool ok = false;
+    EXPECT_EQ("kept 1920x1080@59.94\n", cmd(o, "keep", &ok));
+    EXPECT_TRUE(ok);
+    EXPECT_FALSE(o.tick());   // kept: the mode it runs at already
+    EXPECT_NE(std::string::npos, env.file(mm::kStoreFile).find(" 1920x1080@59.94\n"));
+    o.cleanExit();
+
+    // The next Nano holds it.
+    Output next(&env);
+    EXPECT_EQ(2, next.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("1920x1080@59.94;user", env.prop(mm::kMonitorModeProp));
+}
+
+TEST(MonitorModes, TrialRevertsWhenNotKept) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ(5, picked);
+    env.now += android::monpolicy::kTrialMs;
+    EXPECT_TRUE(o.tick());   // not kept in time: back to Auto
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    o.lit(true);
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+}
+
+TEST(MonitorModes, AModeThatNeverLightsIsReverted) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    std::string out;
+    std::thread worker([&] { out = cmd(o, "try 1280 720 60"); });
+    while (!o.tick()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    o.pick("HDMI-A-1", modes());
+    o.lit(false);   // the splash fell back to the panels
+    env.now += android::monpolicy::kVerifyMs;
+    while (!o.tick()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    worker.join();
+    EXPECT_EQ("Error: the monitor didn't switch to 1280x720@60 within 3 s; back at 2560x1440@59.95;auto\n", out);
+}
+
+TEST(MonitorModes, ACrashDropsTheModeItWasApplying) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    {
+        Output o(&env);
+        o.pick("HDMI-A-1", modes());
+        o.lit(true);
+        int picked = -1;
+        tryWithResplash(o, "1280 720 60", &picked);
+        cmd(o, "keep");
+    }
+    {
+        Output o(&env);   // the next Nano marks the stored mode, then dies with it (no cleanExit)
+        EXPECT_EQ(5, o.pick("HDMI-A-1", modes()));
+        EXPECT_NE(std::string::npos, env.file(mm::kStoreFile).find("applying "));
+    }
+    Output after(&env);
+    EXPECT_EQ(1, after.pick("HDMI-A-1", modes()));   // dropped; Auto without the native step
+    EXPECT_EQ("1920x1080@60;auto", env.prop(mm::kMonitorModeProp));
+    EXPECT_NE(std::string::npos, env.file(mm::kStoreFile).find("nonative "));
+}
+
+TEST(MonitorModes, KeylessMonitorKeepsItsModeUntilNanoStartsOnThePanels) {
+    FakeEnv env;   // no EDID
+    {
+        Output o(&env);
+        o.pick("HDMI-A-1", modes());
+        o.lit(true);
+        int picked = -1;
+        tryWithResplash(o, "1280 720 60", &picked);
+        EXPECT_EQ("kept 1280x720@60 until unplugged\n", cmd(o, "keep"));
+        EXPECT_EQ("HDMI-A-1:none 1280x720@60\n", env.file(mm::kSessionFile));
+        EXPECT_FALSE(env.has(mm::kStoreFile));
+        o.cleanExit();
+    }
+    {
+        Output o(&env);   // Nano back from a game
+        EXPECT_EQ(5, o.pick("HDMI-A-1", modes()));
+        o.cleanExit();
+    }
+    Output panel(&env);   // unplugged: the session starts Nano on the panels
+    panel.panels();
+    EXPECT_FALSE(env.has(mm::kSessionFile));
+}
+
+TEST(MonitorModes, BeforeAnySplash) {
+    FakeEnv env;
+    Output o(&env);   // the overlay, or a home on the panels
+    bool ok = true;
+    EXPECT_EQ("Error: no monitor\n", cmd(o, "list", &ok));
+    EXPECT_FALSE(ok);
+    std::string out;
+    EXPECT_FALSE(o.command("gammaos-main", "panel", &out));
+    EXPECT_FALSE(o.tick());
+    EXPECT_FALSE(o.busy());
+    o.cleanExit();
+    EXPECT_TRUE(env.files.empty());
+}

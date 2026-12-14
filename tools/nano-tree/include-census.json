@@ -618,6 +618,7 @@
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
     "nano:platform/seams/MenuFeed.h",
+    "nano:platform/seams/MonitorModes.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Updater.h",
@@ -916,6 +917,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMonitorMode.h",
     "nano:NanoScreenChoice.h",
+    "nano:platform/seams/MonitorModes.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1596,6 +1598,17 @@
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
+   ]
+  },
+  "NanoMonitorHolder.cpp": {
+   "includes": [
+    "nano:NanoMonitorHolder.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoMonitorHolder.h": {
+   "includes": [
+    "nano:NanoMonitorPolicy.h"
    ]
   },
   "NanoMonitorMode.cpp": {
@@ -2387,6 +2400,11 @@
     "nano:platform/seams/MenuFeed.h"
    ]
   },
+  "platform/firmware/MonitorModes.cpp": {
+   "includes": [
+    "nano:platform/seams/MonitorModes.h"
+   ]
+  },
   "platform/firmware/Network.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2876,6 +2894,11 @@
     "shim:compat/include/android-base/properties.h"
    ]
   },
+  "platform/host/MonitorModes.cpp": {
+   "includes": [
+    "nano:platform/seams/MonitorModes.h"
+   ]
+  },
   "platform/host/PadOpen.cpp": {
    "includes": [
     "nano:platform/linux/PadOpenKey.h",
@@ -3218,6 +3241,20 @@
     "nano:platform/seams/MenuFeed.h"
    ]
   },
+  "platform/linux/MonitorModes.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/MonitorModes.h",
+    "nano:platform/seams/MonitorModes.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/MonitorModes.h": {
+   "includes": [
+    "nano:NanoMonitorHolder.h"
+   ]
+  },
   "platform/linux/OverlayLayer.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -3502,6 +3539,7 @@
   "platform/linux/display/DisplayKms.cpp": {
    "includes": [
     "nano:NanoMenuDrm.h",
+    "nano:platform/linux/MonitorModes.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/log/log.h"
    ]
@@ -3976,6 +4014,12 @@
    "includes": [
     "android:media/MediaMime.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/linux/tests/monitormodes_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:MonitorModes.h"
    ]
   },
   "platform/linux/tests/network_test.cpp": {
@@ -5460,6 +5504,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoMenuUtils.h"
+   ]
+  },
+  "test/unit/NanoMonitorHolder_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMonitorHolder.h"
    ]
   },
   "test/unit/NanoMonitorMode_test.cpp": {
@@ -7813,6 +7863,13 @@
     ]
    }
   },
+  "NanoMonitorHolder.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoMonitorMode.cpp": {
    "modules": [
     "gammaos-nano",
@@ -8396,6 +8453,12 @@
    "needs": {}
   },
   "platform/firmware/MenuFeed.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/MonitorModes.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -9103,6 +9166,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoMonitorHolder_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoMonitorMode_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9467,6 +9536,7 @@
    "NanoDisplayTarget.cpp": "",
    "NanoMonitorMode.cpp": "",
    "NanoMonitorPolicy.cpp": "",
+   "NanoMonitorHolder.cpp": "",
    "NanoMenuMonitorMode.cpp": "",
    "NanoMenuSetupWizard.cpp": "",
    "NanoMenuStrings.cpp": "",
@@ -9569,6 +9639,7 @@
    "platform/firmware/LaunchWatch.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/MenuFeed.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/MonitorModes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PadOpen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

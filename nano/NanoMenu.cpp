@@ -73,6 +73,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoAbxy.h"
 #include "NanoDeviceKeys.h"
 #include "NanoMenuDrm.h"
+#include "platform/seams/MonitorModes.h"
 #include "NanoCanvasTurn.h"
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
@@ -445,6 +446,36 @@ static bool nanoForceSfPath() {
            strstr(platform, "sharkl") != nullptr;
 }
 
+// The home's size from the lit display: the turn the home draws with is the install rotation and the
+// Screen Orientation row's turn where the platform applies it (ORIENT W40-D4b; a portrait home lays
+// out portrait). readyToRun, and a re-splash at another mode (monitorOutputTick).
+void NanoMenu::drmTakeSize() {
+    const DrmDisplay& prim = sDrmDisplays[sDrmPrimaryIdx];
+    const int contentTurn = drmContentTurnDeg();
+    if (contentTurn == 90 || contentTurn == 270) {
+        mWidth = (int)prim.h;
+        mHeight = (int)prim.w;
+    } else {
+        mWidth = (int)prim.w;
+        mHeight = (int)prim.h;
+    }
+}
+
+// The platform's held monitor mode (the MonitorModes seam; Linux, where Nano holds it): its timers,
+// and the output splashed again at another mode, whose size the home takes as followDisplay0 takes a
+// monitor's on Android (resizeFlingerSurface: the new size, a frame drawn at it).
+void NanoMenu::monitorOutputTick() {
+    if (!nanoseam::monitormodes::renderTick()) return;
+    if (!mDrmBootPath || !sDrmActive || sDrmDisplays.empty() || sDrmPrimaryIdx < 0 ||
+        sDrmPrimaryIdx >= (int)sDrmDisplays.size()) return;
+    const int prevW = mWidth, prevH = mHeight;
+    drmTakeSize();
+    ALOGI("NanoMenu: the output was set again: %dx%d (was %dx%d)", mWidth, mHeight, prevW, prevH);
+    displayMoved();   // the first frame at the new mode may wait on the display: not a stall
+    mDisplayDirty = true;
+    mMonitorFresh = false;
+}
+
 // A start that fails (no EGL, no display from SurfaceFlinger) leaves the process up with no render loop:
 // main() sits in joinThreadPool. The USB-C thread readyToRunSetup started early would keep the USB-C
 // lock in a Nano that shows nothing, and the other Nano could not take the USB port, MTP and the dock
@@ -613,17 +644,7 @@ status_t NanoMenu::readyToRunSetup() {
         // rendering goes through AHB-backed FBOs flipped to DRM scanout.
         mDrmBootPath = true;
 
-        const DrmDisplay& prim = sDrmDisplays[sDrmPrimaryIdx];
-        // The turn the home draws with: the install rotation and the Screen Orientation row's turn
-        // where the platform applies it (ORIENT W40-D4b; a portrait home lays out portrait).
-        const int contentTurn = drmContentTurnDeg();
-        if (contentTurn == 90 || contentTurn == 270) {
-            mWidth = (int)prim.h;
-            mHeight = (int)prim.w;
-        } else {
-            mWidth = (int)prim.w;
-            mHeight = (int)prim.h;
-        }
+        drmTakeSize();
         // The platform put Nano on a monitor (Linux's Docked, DISP-OUT; never the firmware): the
         // panels are off, as with the firmware's monitor target (touch, the dock notice's ask).
         if (drmOnPlatformOutput()) mTargetMonitor = true;
@@ -6380,6 +6401,7 @@ bool NanoMenu::frameTicksPending() {
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
     if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick
+    if (nanoseam::monitormodes::busy()) return true;                                     // monitorOutputTick
     for (const auto& l : mPs3Stack)
         if (l.screenKind == NS_LIST || l.screenKind == NS_EDITOR || l.screenKind == APP_INFO
             || l.screenKind == APP_STORAGE || l.screenKind == APP_PERMS) return true;

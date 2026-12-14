@@ -18,7 +18,8 @@
 // Output Resolution (one list of modes, each a size at one rate) and Forget Monitor Resolutions.
 // system_server holds the monitor's mode (DisplayManagerService.gammaos*MonitorMode); Nano asks it
 // through `cmd display gammaos-monitor-mode`, off the render thread, and reads what it holds from
-// sys.gammaos.display.monitor_mode.
+// sys.gammaos.display.monitor_mode. On Linux the home Nano holds it itself, with the same answers
+// (the MonitorModes seam, platform/seams/MonitorModes.h).
 //
 // A mode chosen in Output Resolution runs as a trial (`try`): system_server reverts it after 15 s
 // unless Nano sends `keep`, so a monitor that shows nothing at the new mode comes back by itself,
@@ -46,11 +47,11 @@
 #include "NanoLaunch.h"
 #include "NanoMonitorMode.h"
 #include "NanoScreenChoice.h"
+#include "platform/seams/MonitorModes.h"
 
 #include <cutils/properties.h>
 #include <log/log.h>
 #include <stdio.h>
-#include <sys/wait.h>
 #include <utils/SystemClock.h>
 
 #include <algorithm>
@@ -104,20 +105,6 @@ std::string nativeWords(const std::string& what) {
     char buf[160];
     snprintf(buf, sizeof(buf), trDyn("%s (native)"), what.c_str());
     return buf;
-}
-
-// Runs `cmd display VERB ARGS` (gammaos-monitor-mode or gammaos-main): what it printed (stdout and
-// stderr) goes to out, true when it exited 0. `try` waits up to 3.5 s for the mode; a wedged binder
-// is killed at 10 s.
-bool runDisplayCmd(const char* verb, const std::string& args, std::string* out) {
-    const std::string cmd = std::string("timeout -s KILL 10 cmd display ") + verb + " " + args + " 2>&1";
-    FILE* p = popen(cmd.c_str(), "r");
-    if (!p) return false;
-    char buf[512];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), p)) > 0) out->append(buf, n);
-    const int status = pclose(p);
-    return status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 }  // namespace
@@ -199,7 +186,7 @@ bool NanoMenu::monitorModeCall(int call, const std::string& args) {
     std::thread([this, args] {
         nanoThreadNormalPriority();
         std::string out;
-        const bool ok = runDisplayCmd("gammaos-monitor-mode", args, &out);
+        const bool ok = nanoseam::monitormodes::displayCommand("gammaos-monitor-mode", args, &out);
         {
             std::lock_guard<std::mutex> lk(mMonModeMutex);
             mMonModeOut = out;
@@ -509,7 +496,7 @@ bool NanoMenu::mainScreenCall(int call, const std::string& args) {
     std::thread([this, args] {
         nanoThreadNormalPriority();
         std::string out;
-        const bool ok = runDisplayCmd("gammaos-main", args, &out);
+        const bool ok = nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);
         {
             std::lock_guard<std::mutex> lk(mMainMutex);
             mMainOut = out;
