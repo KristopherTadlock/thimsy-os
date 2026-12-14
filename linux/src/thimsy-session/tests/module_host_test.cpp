@@ -173,6 +173,7 @@ class Probe : public Module {
         }
         if (r.arg == "fail") return "error:asked to fail";
         if (r.arg == "sleep") ctx.request("sleep");
+        if (r.arg == "again") ctx.hearNextWrite("sys.test.mode");
         if (r.arg == "run") {
             SpawnSpec s;
             s.argv = {ctx.tool("probe-tool")};
@@ -504,6 +505,20 @@ TEST_F(ModuleHostTest, KeyWatchesSeeChangesOnly) {
     services.store().set("sys.test.mode", "");
     host->keyChanged("sys.test.mode");   // removed
     EXPECT_EQ(seen.keys, (std::vector<std::string>{"sys.test.mode=b", "sys.test.mode="}));
+}
+
+TEST_F(ModuleHostTest, AModuleCanAskToHearAKeysNextWriteWhateverItsValue) {
+    services.store().set("sys.test.mode", "b");
+    host->keyChanged("sys.test.mode");
+    Request again;   // to Probe by its index (Alpha holds "probe:")
+    again.verb = Verb::Module;
+    again.module = parse("probe-later").module;
+    again.name = "probe:";
+    again.arg = "again";
+    ASSERT_EQ(host->request(again), "ok");
+    host->keyChanged("sys.test.mode");   // written again with the same value: told once
+    host->keyChanged("sys.test.mode");   // and after that a same-value write is no news again
+    EXPECT_EQ(seen.keys, (std::vector<std::string>{"sys.test.mode=b", "sys.test.mode=b"}));
 }
 
 TEST_F(ModuleHostTest, PersistKeysThroughThePersistFile) {

@@ -80,6 +80,8 @@ class WriteBufferModule : public Module {
             // Once per kind of failure: Nano asks again at each look while it fails.
             if (err != lastError_) ctx.log("write buffer: cannot set " + value + " bytes: " + err);
             lastError_ = err;
+            // Nano's retry writes the same size again: a key watch alone would never tell of it.
+            ctx.hearNextWrite(wb::kCapRequestKey);
             return;
         }
         lastError_.clear();

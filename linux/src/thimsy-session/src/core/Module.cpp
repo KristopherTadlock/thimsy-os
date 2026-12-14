@@ -155,6 +155,8 @@ void Context::cancelTimer(int id) { host_->timers_.erase(std::make_pair(index_, 
 
 bool Context::timerSet(int id) const { return host_->timers_.count(std::make_pair(index_, id)) > 0; }
 
+void Context::hearNextWrite(const std::string& key) { host_->seen_.erase(key); }
+
 void Context::dozeReasonChanged() { services().dozeReasonsChanged(); }
 
 bool Context::watchFd(int fd, int id) {
