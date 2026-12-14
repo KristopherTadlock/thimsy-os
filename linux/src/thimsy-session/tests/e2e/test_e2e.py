@@ -753,6 +753,55 @@ class NanoLeavesAGameRunning(SessionCase):
         self.assertIn("sys.gammaos.nano.app_drawn cleared (the game ended)", self.log())
 
 
+# A Nano that leaves for a game with music playing: it notes the media state it found, publishes
+# "playing, music" as nanoPublishMediaState does, starts a game and exits 0 (its way out publishes
+# nothing). Its second run stays.
+NANO_MEDIA = TOOL + r"""R=$THIMSY_ROOT
+""" + NANO_SETS + r"""n=$(cat "$R/nano.runs" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$R/nano.runs"
+echo "$(cat "$R/run/thimsy/props/sys.gammaos.nano.media.state" 2>/dev/null)/$(cat "$R/run/thimsy/props/sys.gammaos.nano.media.kind" 2>/dev/null)" >> "$R/nano.media_state"
+case $n in
+1)
+	set_prop sys.gammaos.nano.media.state playing
+	set_prop sys.gammaos.nano.media.kind music
+	setsid sleep 60 > /dev/null 2>&1 &
+	set_prop sys.thimsy.game.pid "$!"
+	exit 0 ;;
+esac
+exec sleep 1000
+"""
+
+
+class MediaStateDoesNotOutliveNano(SessionCase):
+    """Nano's now-playing keys (sys.gammaos.nano.media.state and .kind, which thimsy-btagent shows a
+    Bluetooth remote) are Nano's own players' state. With no Nano process nothing plays: the session
+    resets them to an idle Nano's values when Nano exits, and before it starts one (a value an
+    earlier session's Nano left)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("thimsy-nano", NANO_MEDIA)
+        r.write("/run/thimsy/props/sys.gammaos.nano.media.state", "paused")
+        r.write("/run/thimsy/props/sys.gammaos.nano.media.kind", "radio")
+
+    def test_the_keys_are_reset_when_nano_is_gone(self):
+        wait_for(lambda: "Nano left game" in self.log(), what="the game watched")
+        wait_for(lambda: self.prop("sys.gammaos.nano.media.kind") == "none", what="the kind reset")
+        self.assertEqual(self.prop("sys.gammaos.nano.media.state"), "stopped")
+        self.assertIn("sys.gammaos.nano.media.state reset (before Nano starts)", self.log())
+        self.assertIn("sys.gammaos.nano.media.kind reset (Nano exited)", self.log())
+        # The first Nano found the idle state, not what the earlier session's Nano left.
+        self.assertEqual(self.r.read("/nano.media_state").split()[0], "stopped/none")
+        # While the game runs there is no Nano, and the keys stay idle.
+        time.sleep(0.3)
+        self.assertEqual(len(self.ran("thimsy-nano")), 1)
+        self.assertEqual(self.prop("sys.gammaos.nano.media.kind"), "none")
+        self.set_prop("sys.thimsy.session.request", "1:quit-game")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="quit-game done")
+        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano started again")
+
+
 # A Nano whose launch fails at its start on every run (an auto-launch of a broken game, say): exit 0
 # with no game each time, at once.
 NANO_LAUNCH_LOOP = TOOL + r"""R=$THIMSY_ROOT

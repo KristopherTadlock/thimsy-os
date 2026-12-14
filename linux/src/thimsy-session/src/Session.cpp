@@ -100,6 +100,11 @@ constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // launcher sets app_launched when it takes a launch, and the session clears both (clearAppState).
 constexpr const char* kKeyAppLaunched = "sys.gammaos.nano.app_launched";
 constexpr const char* kKeyAppDrawn = "sys.gammaos.nano.app_drawn";
+// Nano's now-playing state (nano/NanoMenuMedia.cpp nanoPublishMediaState), which thimsy-btagent's
+// media bridge shows a Bluetooth remote. Nano writes them; the session resets them when Nano is gone
+// (clearMediaState).
+constexpr const char* kKeyMediaState = "sys.gammaos.nano.media.state";
+constexpr const char* kKeyMediaKind = "sys.gammaos.nano.media.kind";
 constexpr const char* kKeyVolumesSerial = "sys.thimsy.volumes.serial";
 constexpr const char* kKeyHudVolume = "sys.thimsy.hud.volume";
 constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
@@ -247,6 +252,7 @@ class Session : public Services {
     int gamePid() const;
     void gameEnded(Ms now);
     void clearAppState(const char* why);
+    void clearMediaState(const char* why);
     std::vector<std::string> nanoEnvironment();
     void addProxyEnvironment(Env& env);
     void startModules();
@@ -1042,6 +1048,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // Nano starts only with no game of its own running (the supervisor holds it until
                 // the game ends), so an app_launched left at 1 (a crash, an earlier session) is stale.
                 if (gamePid() == 0) clearAppState("before Nano starts");
+                clearMediaState("before Nano starts");   // left by a Nano an earlier session had
                 // Each Nano sets it to 1 at its own first frame (once per process): from 0, the
                 // change is seen, and the supervisor knows when this Nano was first on screen.
                 store_->set(kKeyFirstFrame, "0");
@@ -1378,6 +1385,24 @@ void Session::clearAppState(const char* why) {
         if (v.empty() || v == "0") continue;
         store_->set(k, "0");
         log(std::string(k) + " cleared (" + why + ")");
+    }
+}
+
+// Nano's players run in its own process, and its way out (a launch, a crash) publishes nothing: the
+// keys kept saying "playing" with a kind for the whole game, and a Bluetooth remote showed that.
+// With no Nano process nothing it described is playing, so the state is what an idle Nano writes:
+// stopped, kind none. The next Nano publishes its own at its first frame (its change gate starts
+// empty in each process), so nothing it would write is held back by this.
+void Session::clearMediaState(const char* why) {
+    struct Idle {
+        const char* key;
+        const char* value;
+    };
+    for (const Idle& i : {Idle{kKeyMediaState, "stopped"}, Idle{kKeyMediaKind, "none"}}) {
+        const std::string v = store_->get(i.key);
+        if (v.empty() || v == i.value) continue;
+        store_->set(i.key, i.value);
+        log(std::string(i.key) + " reset (" + why + ")");
     }
 }
 
@@ -1971,6 +1996,7 @@ void Session::reap() {
                 int game = gamePid();
                 if (game == pid) game = 0;
                 kmsg("nano exited (" + how + ")");
+                clearMediaState("Nano exited");
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));
                 break;
