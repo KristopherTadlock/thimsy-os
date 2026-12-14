@@ -263,6 +263,21 @@ class CommittedRecipes(unittest.TestCase):
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
 
+    def test_a_package_that_selects_bash_selects_its_visibility_symbol(self):
+        # Buildroot's bash depends on BR2_PACKAGE_BUSYBOX_SHOW_OTHERS (package/bash/Config.in), which
+        # is off while BusyBox is in the image. A select does not turn its target's dependencies on,
+        # so a package that selects bash alone gets "unmet direct dependencies" in every config
+        # run; Buildroot's own packages select both.
+        seen = 0
+        for cfg in sorted(LINUX.glob("package/*/Config.in")) + sorted(LINUX.glob("gpl/package/*/Config.in")):
+            selects = re.findall(r"^\tselect (BR2_[A-Z0-9_]+)", cfg.read_text(encoding="utf-8"), re.M)
+            if "BR2_PACKAGE_BASH" not in selects:
+                continue
+            seen += 1
+            with self.subTest(package=cfg.parent.name):
+                self.assertIn("BR2_PACKAGE_BUSYBOX_SHOW_OTHERS", selects)
+        self.assertTrue(seen, "thimsy-portmaster selects bash: the test checks nothing")
+
     def test_libretro_macro_is_included_first(self):
         mk = (LINUX / "external.mk").read_text(encoding="utf-8")
         self.assertLess(mk.index("package/libretro/libretro.mk"), mk.index("package/*/*.mk"))
