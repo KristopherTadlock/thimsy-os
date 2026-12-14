@@ -64,8 +64,8 @@ SessionShadeIo::~SessionShadeIo() {
 }
 
 bool SessionShadeIo::spawn(const ts::CompileJob& job) {
-    unsigned long id = static_cast<unsigned long>(clock_());
-    if (id <= id_) id = id_ + 1;
+    // Within the nine digits the session reads, whatever the uptime (ShadeCompile.h jobId).
+    const unsigned long id = ls::jobId(clock_(), id_);
     if (!writeFile(paths_.jobFile, ls::jobText(job, id))) {
         ALOGW("shader compile: cannot write %s (%s): is thimsy-session's ShaderCompile module up?",
               paths_.jobFile.c_str(), strerror(errno));

@@ -394,6 +394,21 @@ inline bool number_(const std::string& t, unsigned long* out) {
     return true;
 }
 
+// A job's id has nine digits at most: what number_ reads on both sides, and what an unsigned long
+// holds on a 32-bit unit. Nano takes it from its monotonic clock's milliseconds, so a Nano that
+// starts again does not reuse an id whose result may still be in the key. The clock itself passes
+// nine digits after 11.6 days of uptime (and the session then refused every job as "bad id"), so
+// the id is the clock modulo 10^9, never 0. nowMs is the clock, last the id of the job before (0:
+// none): the same millisecond as the last job, or a clock a little behind it, gives the id after
+// the last; a last id far above is the clock having passed 10^9, and the new id stands.
+constexpr unsigned long kJobIdMax = 999999999UL;
+inline unsigned long jobId(long long nowMs, unsigned long last) {
+    unsigned long id = (unsigned long)((unsigned long long)(nowMs < 0 ? 0 : nowMs) % (kJobIdMax + 1ULL));
+    if (id == 0) id = 1;
+    if (id <= last && last - id < kJobIdMax / 2) id = last >= kJobIdMax ? 1 : last + 1;
+    return id;
+}
+
 // Reads a job file into *j (preset, roots, builtinDir, panel; the rest untouched) and *id. false with
 // *why for anything else: an unknown or repeated line, a relative path, no id or no preset, more
 // than kMaxRoots roots, a bad panel.

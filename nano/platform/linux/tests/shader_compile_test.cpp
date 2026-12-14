@@ -96,6 +96,31 @@ TEST_F(ShaderCompileTest, ASpawnWritesTheJobAndAsksTheSession) {
     EXPECT_EQ(io.jobId(), 5001u);
 }
 
+// CLOCK_MONOTONIC in milliseconds has ten digits after 11.6 days of uptime, and the session reads
+// nine: the job written then must still be one the session takes, and its result still ends it.
+TEST_F(ShaderCompileTest, AJobAfterTwelveDaysOfUptimeIsStillOneTheSessionReads) {
+    now_ = 12LL * 24 * 3600 * 1000;   // 1036800000
+    sc::SessionShadeIo io = make();
+    ASSERT_TRUE(io.spawn(job("/p.slangp")));
+    ts::CompileJob back;
+    unsigned long id = 0;
+    std::string why;
+    ASSERT_TRUE(ls::jobParse(compat_test::readFile(paths_.jobFile), &back, &id, &why)) << why;
+    EXPECT_EQ(id, io.jobId());
+    EXPECT_LE(id, ls::kJobIdMax);
+    ts::CompileEnd end;
+    EXPECT_FALSE(io.pollEnd(&end));
+    property_set(ls::kResultKey, ls::resultValue(id, ts::CompileEnd()).c_str());
+    ASSERT_TRUE(io.pollEnd(&end));
+    EXPECT_EQ(end.how, ts::Ended::Exited);
+    // The next one, a moment later, has its own id.
+    now_ += 40;
+    ASSERT_TRUE(io.spawn(job("/p.slangp")));
+    EXPECT_NE(io.jobId(), id);
+    ASSERT_TRUE(ls::jobParse(compat_test::readFile(paths_.jobFile), &back, &id, &why)) << why;
+    EXPECT_EQ(id, io.jobId());
+}
+
 // Only the line with this job's id ends it; the stderr tail comes with a process that died.
 TEST_F(ShaderCompileTest, TheResultIsTheOneWithThisJobsId) {
     sc::SessionShadeIo io = make();

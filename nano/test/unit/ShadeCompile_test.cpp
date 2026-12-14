@@ -542,6 +542,49 @@ TEST(ShadeCompileLinux, TheSessionRefusesAJobItCannotVouchFor) {
     EXPECT_EQ(why, "too many roots");
 }
 
+// The id comes from Nano's monotonic clock in milliseconds, which has ten digits after 11.6 days
+// of uptime; both parsers read nine. Whatever the uptime, the id is one both sides read.
+TEST(ShadeCompileLinux, AJobsIdStaysWithinNineDigitsWhateverTheUptime) {
+    EXPECT_EQ(ls::jobId(5000, 0), 5000u);
+    EXPECT_EQ(ls::jobId(5000, 5000), 5001u);   // the same millisecond: the one after
+    EXPECT_EQ(ls::jobId(5000, 5001), 5002u);   // and again
+    EXPECT_EQ(ls::jobId(0, 0), 1u);            // never 0
+    const long long day = 24LL * 3600 * 1000;
+    CompileJob j;
+    j.preset = "/p.slangp";
+    unsigned long last = 0;
+    for (long long ms : {12 * day, 12 * day + 1, 50 * day, 400 * day, 999999999LL, 1000000000LL, 1000000000LL,
+                         1000000001LL, 4294967296LL, 4294967297LL}) {
+        const unsigned long id = ls::jobId(ms, last);
+        EXPECT_GE(id, 1u) << ms;
+        EXPECT_LE(id, ls::kJobIdMax) << ms;
+        EXPECT_NE(id, last) << ms;
+        CompileJob back;
+        unsigned long parsed = 0;
+        std::string why;
+        ASSERT_TRUE(ls::jobParse(ls::jobText(j, id), &back, &parsed, &why)) << ms << ": " << why;
+        EXPECT_EQ(parsed, id);
+        CompileEnd e, got;
+        e.how = Ended::Exited;
+        ASSERT_TRUE(ls::resultParse(ls::resultValue(id, e), &parsed, &got)) << ms;
+        EXPECT_EQ(parsed, id);
+        last = id;
+    }
+    EXPECT_EQ(ls::jobId(12 * day, 0), 36800000u);
+    // The clock passing 10^9: the small id stands against the large one before it.
+    EXPECT_EQ(ls::jobId(1000000005LL, 999999990UL), 5u);
+    // The last id at the top and the same millisecond again: it goes round to 1.
+    EXPECT_EQ(ls::jobId(999999999LL, ls::kJobIdMax), 1u);
+    // What the session refuses, and why the id is bounded: the clock itself after 12 days.
+    CompileJob back;
+    unsigned long parsed = 0;
+    std::string why;
+    EXPECT_FALSE(ls::jobParse("id " + std::to_string(12 * day) + "\npreset /p.slangp\n", &back, &parsed, &why));
+    EXPECT_EQ(why, "bad id");
+    EXPECT_TRUE(ls::jobParse("id " + std::to_string(ls::kJobIdMax) + "\npreset /p.slangp\n", &back, &parsed, &why)) << why;
+    EXPECT_EQ(parsed, ls::kJobIdMax);
+}
+
 TEST(ShadeCompileLinux, TheSessionFixesTheCacheTheFilesAndTheLimits) {
     CompileJob n;
     n.preset = "/p.slangp";
