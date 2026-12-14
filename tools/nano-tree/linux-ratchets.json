@@ -36,7 +36,7 @@
   "android_paths": {
     "/config": 7,
     "/data": 317,
-    "/mnt": 61,
+    "/mnt": 60,
     "/sdcard": 27,
     "/storage": 146,
     "/system": 74
