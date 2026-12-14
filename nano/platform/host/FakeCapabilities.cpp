@@ -117,6 +117,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::BluetoothAudio: return "BluetoothAudio";
     case Cap::KeepRunning: return "KeepRunning";
     case Cap::AppButtonMappings: return "AppButtonMappings";
+    case Cap::BatterySaver: return "BatterySaver";
     case Cap::Count: return "";
     }
     return "";

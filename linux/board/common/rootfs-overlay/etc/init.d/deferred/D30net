@@ -162,9 +162,17 @@ save_default_mtu() {
 case ${1:-start} in
 start)
 	"$IP" link set lo up 2>/dev/null || thimsy_log $TAG "loopback not set up"
-	if [ -r "$R/etc/hostname" ]; then
-		"$HOSTNAME" -F "$R/etc/hostname" 2>/dev/null || :
-	fi
+	# The image's name, only while the kernel has none: thimsy-session's
+	# SystemName module sets it from System Name before rcD runs (W40-C9).
+	_hn=
+	[ -r "$R/proc/sys/kernel/hostname" ] && read -r _hn < "$R/proc/sys/kernel/hostname"
+	case $_hn in
+	'' | '(none)' | localhost)
+		if [ -r "$R/etc/hostname" ]; then
+			"$HOSTNAME" -F "$R/etc/hostname" 2>/dev/null || :
+		fi
+		;;
+	esac
 	if airplane_at_boot; then
 		thimsy_log $TAG "airplane mode: Wi-Fi and Bluetooth left off"
 		exit 0

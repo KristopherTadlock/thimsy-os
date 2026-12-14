@@ -766,6 +766,8 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | `persist.thimsy.time.ntp` | Clock | Set via Internet (Android's `auto_time`): `0` runs `D40time stop`, anything else `D40time start`. One run at a time; the newest switch wins. |
 | `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: runs `D15swap start`, once more if the key changed during a run. |
 | `persist.gammaos.fan_mode` | Fan | Fan Speed (below). |
+| `persist.gammaos.nano.system_name` | SystemName | System Name (W40-C9, below): the host name and the Bluetooth name. |
+| `persist.thimsy.bluetooth.enabled`, `sys.thimsy.btagent.ready` | SystemName | Turned to `1`: the Bluetooth name is asked for again. |
 
 **Keys they write.**
 
@@ -778,6 +780,7 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | `sys.thimsy.safe_mode` | SafeMode | `1` for the boot after `reboot:safe` (Shared runtime keys, above). |
 | `persist.thimsy.safe_mode_next` | SafeMode | `1` until the next start, which clears it. |
 | `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap` (the Swap module runs it) | The swap in use (MB) and `on`, `off` or `error:<why>`. |
+| `sys.thimsy.system.name` | SystemName | The name the device goes by: System Name, else `ro.product.model`, else `Thimsy`. |
 
 **Performance and Battery Saver (Perf).** The hook action is the fixed mode's `fixedperf-on` while
 that is on, else `perf-powersave` while Battery Saver is on, else `perf-<mode>`. Hook runs are
@@ -818,6 +821,21 @@ SHADER-PKG's `ShaderPreload` adds no `LD_PRELOAD` (no plane hook, no shaders) an
 `NanoEmuDefs` loads only the image's emulator definitions. Nano's Quick Menu > Power > Safe Mode
 (`Power::powerAction("safemode")`) sends `reboot:safe`; the row shows with the marker
 `/usr/share/thimsy/features/safe-mode` (`Cap::RebootSafeMode`).
+
+**System Name (SystemName, W40-C9).** Nano's System Settings > System Name stores
+`persist.gammaos.nano.system_name` (shared code, as on Android, where nothing else reads it). On
+Linux it is the device's name on the network and over Bluetooth (the owner's Linux settings split of
+2026-12-11). At the session's start and at each change the module resolves the name (the key, else
+`ro.product.model`, else `Thimsy`), publishes it in `sys.thimsy.system.name` and sets the kernel's
+host name from it: ASCII letters and digits, lowercased, every other run of characters one `-`, at
+most 63 (`Kris's RG35XX` is `kris-s-rg35xx`; nothing left is `thimsy`). `D30net` runs `hostname -F
+/etc/hostname` only while the kernel's name is still unset, so the session's name stays. Under
+`--fake-hw` the host name is the file `run/fake-hw/hostname`. While Bluetooth runs (as BtSleep
+checks it), the module runs `bluetoothctl --timeout 5 system-alias <name>` at the start, at each
+change, when the switch turns on and when the pairing agent becomes ready; a failure (no controller
+yet) is retried every second, ten times at most, and a missing `bluetoothctl` stops it until the
+next change. BlueZ keeps the alias with the pairings on the data partition. Syncthing names a fresh
+config after the host name; an existing one keeps the name set in Nano's Syncthing menu.
 
 **Restore Default Settings (FactoryReset).** At the next boot `S00base`, after mounting `/storage`
 and before any service or Nano reads a setting, erases everything on the data partition but the

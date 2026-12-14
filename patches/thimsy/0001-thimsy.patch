@@ -102141,10 +102141,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..9ed46be1353
+index 00000000000..70ac91ce0b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,945 @@
+@@ -0,0 +1,949 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -102858,6 +102858,10 @@ index 00000000000..9ed46be1353
 +    // mapping editor, an Android app. The firmware only; Linux's equivalent is Nano's own Button
 +    // and Axis Remap rows.
 +    AppButtonMappings,
++    // Battery > Battery Saver (global low_power) and the XMB's Battery Saver row: Android's own
++    // battery saver. The firmware only; Linux hides it (the owner's Linux settings split of
++    // 2026-12-11, W40-C9): its power is the Performance Mode profiles.
++    BatterySaver,
 +    Count                // not a capability: how many there are
 +};
 +
@@ -134807,10 +134811,10 @@ index 00000000000..f1bd184cf13
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..3c17649208c
+index 00000000000..54fc1585848
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,121 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -134916,6 +134920,7 @@ index 00000000000..3c17649208c
 +        case Cap::BluetoothAudio:
 +        case Cap::KeepRunning:
 +        case Cap::AppButtonMappings:   // LineageParts' button mapping editor
++        case Cap::BatterySaver:        // Android's own battery saver (global low_power)
 +            return true;
 +        case Cap::Count:
 +            return false;

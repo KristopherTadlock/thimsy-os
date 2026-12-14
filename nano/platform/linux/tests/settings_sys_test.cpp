@@ -15,7 +15,7 @@
  */
 
 // SEAM-SYS on Linux (CU-SEAM-SYS), on a scratch property store: the settings rows of
-// settings.d/sys.inc (Airplane Mode, Automatic Date & Time, Performance Mode, Battery Saver), and the
+// settings.d/sys.inc (Airplane Mode, Automatic Date & Time, Performance Mode, Battery Saver hidden), and the
 // Linux system seams (PerfMode.cpp, FactoryReset.cpp, Radios.cpp, Clock.cpp, SysSeams.cpp): the
 // session requests they send, the answer they wait for, and the radios they turn through a
 // recording SystemActions that keeps the switches as actions/SystemActions.cpp does.
@@ -190,9 +190,9 @@ TEST_F(SysTest, AirplaneRowFollowsItsCapability) {
     }
 }
 
-// S-4 and S-2/batterysaver: Performance Mode and Battery Saver show only where the family hook has
-// the profiles.
-TEST_F(SysTest, PerformanceAndBatterySaverFollowTheHook) {
+// S-4: Performance Mode shows only where the family hook has the profiles. S-2/batterysaver: Battery
+// Saver never shows on Linux, even then (Cap::BatterySaver; the owner's settings split, W40-C9).
+TEST_F(SysTest, PerformanceFollowsTheHookAndBatterySaverIsHidden) {
     {
         std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(&actions);
         EXPECT_FALSE(s->supports(SettingSource::kProp, "persist.gammaos.performance_mode"));
@@ -204,11 +204,38 @@ TEST_F(SysTest, PerformanceAndBatterySaverFollowTheHook) {
     EXPECT_EQ(s->read(SettingSource::kProp, "persist.gammaos.performance_mode", "stock"), "stock");
     EXPECT_TRUE(s->write(SettingSource::kProp, "persist.gammaos.performance_mode", "max"));
     EXPECT_EQ(prop("persist.gammaos.performance_mode"), "max");
-    EXPECT_TRUE(s->supports(SettingSource::kGlobal, "low_power"));
-    EXPECT_EQ(s->read(SettingSource::kGlobal, "low_power", "0"), "0");
-    EXPECT_TRUE(s->write(SettingSource::kGlobal, "low_power", "1"));
-    EXPECT_EQ(prop("persist.thimsy.power.saver"), "1");
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::BatterySaver));
+    EXPECT_FALSE(s->supports(SettingSource::kGlobal, "low_power"));
+    EXPECT_FALSE(s->write(SettingSource::kGlobal, "low_power", "1"));
+    EXPECT_EQ(prop("persist.thimsy.power.saver"), "<unset>");
     EXPECT_EQ(prop("low_power"), "<unset>");   // nothing kept under Android's name
+}
+
+// W40-C9, the owner's Linux settings split: developer options, Battery Saver, Do Not Disturb,
+// Location and Deep Sleep Mode are Android's alone, so their rows stay hidden on Linux even with
+// every marker the features near them install (touch-viz, usb-debugging, stay-awake) and the
+// family hook's profiles.
+TEST_F(SysTest, AndroidOnlyRowsStayHidden) {
+    for (const char* m : {"touch-viz", "usb-debugging", "stay-awake", "screen-saver"}) {
+        ASSERT_TRUE(touch(features + "/" + m));
+    }
+    hookOffersProfiles();
+    std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(&actions);
+    struct Row { SettingSource source; const char* key; };
+    for (const Row& r : {Row{SettingSource::kGlobal, "stay_on_while_plugged_in"},
+                         Row{SettingSource::kSystem, "show_touches"},
+                         Row{SettingSource::kSystem, "pointer_location"},
+                         Row{SettingSource::kGlobal, "transition_animation_scale"},
+                         Row{SettingSource::kGlobal, "window_animation_scale"},
+                         Row{SettingSource::kGlobal, "animator_duration_scale"},
+                         Row{SettingSource::kGlobal, "adb_enabled"},
+                         Row{SettingSource::kGlobal, "adb_wifi_enabled"},
+                         Row{SettingSource::kGlobal, "low_power"},
+                         Row{SettingSource::kGlobal, "zen_mode"},
+                         Row{SettingSource::kSecure, "location_mode"},
+                         Row{SettingSource::kProp, "persist.gammaos.ultra_low_power_saving_mode"}}) {
+        EXPECT_FALSE(s->supports(r.source, r.key)) << r.key;
+    }
 }
 
 // --- PerfMode -------------------------------------------------------------------------------------

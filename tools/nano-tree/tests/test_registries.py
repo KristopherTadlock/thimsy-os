@@ -197,7 +197,8 @@ class Capabilities(unittest.TestCase):
                           ("ArchiveBrowsing", 'define("NANO_FEATURE_ARCHIVE"'),
                           ("ManualViewer", 'define("NANO_FEATURE_PDF"'),
                           ("Notifications", "never()"),
-                          ("AppButtonMappings", "never()")):
+                          ("AppButtonMappings", "never()"),
+                          ("BatterySaver", "never()")):
             self.assertRegex(linux, r"\{Cap::%s, %s" % (cap, re.escape(cond)), cap)
         # The defines the rules read are the ones the feature fragments set.
         for d in re.findall(r'define\("(NANO_FEATURE_\w+)"', linux):

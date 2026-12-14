@@ -1158,7 +1158,7 @@ class SystemModules(PersistKeys, SessionCase):
     """SESSION-SYS's session modules on the real binary: Performance Mode, the fixed mode and Battery
     Saver through the family hook (a charger turns the saver off), the clocks (set-time, sync-time
     through D40time, Set via Internet), Virtual Memory through D15swap, Fan Speed on a fake hwmon,
-    and last Restore Default Settings, which reboots."""
+    the host name from System Name, and last Restore Default Settings, which reboots."""
 
     @classmethod
     def prepare(cls, r: Root) -> None:
@@ -1228,6 +1228,13 @@ class SystemModules(PersistKeys, SessionCase):
         # Cool with the built-in curve: 40 % at 45 C, 60 + 195 * 40 %.
         self.set_persist("persist.gammaos.fan_mode", "cool")
         wait_for(lambda: self.r.read("/sys/class/hwmon/hwmon0/pwm1") == "138", what="the cool curve at 45 C")
+
+    def test_05_system_name(self):
+        # W40-C9: the session sets the host name from Nano's System Name (the fake hardware's file).
+        wait_for(lambda: self.r.read("/run/fake-hw/hostname") != "", what="the host name at start")
+        self.set_persist("persist.gammaos.nano.system_name", "Kris's Pad")
+        wait_for(lambda: self.r.read("/run/fake-hw/hostname") == "kris-s-pad\n", what="the new host name")
+        self.assertIn("SystemName: host name kris-s-pad", self.log())
 
     def test_09_restore_default_settings_reboots(self):
         self.assertEqual(self.ask(9, "factory-reset"), "ok")

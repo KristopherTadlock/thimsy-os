@@ -25,6 +25,7 @@ THIMSY_SETTING_IF(CpuProfiles, Prop, "persist.gammaos.performance_mode", "", AsI
 
 // Battery > Battery Saver (S-2/batterysaver): Android's global low_power. Linux keeps it in
 // persist.thimsy.power.saver; while it is 1, SESSION-SYS's Perf module applies the powersave profile
-// whatever the mode, and turns it off when a charger comes online. It needs the hook's profiles, so
-// it is shown where Cap::CpuProfiles.
-THIMSY_SETTING_IF(CpuProfiles, Global, "low_power", "persist.thimsy.power.saver", AsIs)
+// whatever the mode, and turns it off when a charger comes online. Hidden on Linux since W40-C9 (the
+// owner's settings split: Performance Mode is Linux's power control), by Cap::BatterySaver, which
+// Linux never has; the alias and the session's handling stay for a family that turns it back on.
+THIMSY_SETTING_IF(BatterySaver, Global, "low_power", "persist.thimsy.power.saver", AsIs)

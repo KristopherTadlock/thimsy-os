@@ -103,6 +103,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::BluetoothAudio:
         case Cap::KeepRunning:
         case Cap::AppButtonMappings:   // LineageParts' button mapping editor
+        case Cap::BatterySaver:        // Android's own battery saver (global low_power)
             return true;
         case Cap::Count:
             return false;

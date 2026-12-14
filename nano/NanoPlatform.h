@@ -711,6 +711,10 @@ enum class Cap {
     // mapping editor, an Android app. The firmware only; Linux's equivalent is Nano's own Button
     // and Axis Remap rows.
     AppButtonMappings,
+    // Battery > Battery Saver (global low_power) and the XMB's Battery Saver row: Android's own
+    // battery saver. The firmware only; Linux hides it (the owner's Linux settings split of
+    // 2026-12-11, W40-C9): its power is the Performance Mode profiles.
+    BatterySaver,
     Count                // not a capability: how many there are
 };
 
