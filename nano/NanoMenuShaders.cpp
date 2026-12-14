@@ -25,6 +25,7 @@
 #include <GLES2/gl2.h>
 
 #include "NanoMenu.h"
+#include "NanoCanvasTurn.h"
 #include "NanoMenuDrm.h"
 #include "NanoMenuShaders.h"
 
@@ -836,6 +837,16 @@ void NanoMenu::initShaders() {
         sDrmGlRotation = true;
         ALOGI("NanoMenu: DRM user flip applied (h=%d v=%d) rotMat=[%g %g %g %g]",
               sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0,
+              sDrmRotMat[0], sDrmRotMat[1], sDrmRotMat[2], sDrmRotMat[3]);
+    }
+
+    // The Screen Orientation row's turn of the home (ORIENT W40-D4b, where the platform applies it):
+    // the logical picture is turned first and then mapped to the panel by the matrix above, so the
+    // panel's own correction (install, PRIME Y-flip, user flips) stays as each device has it.
+    if (sDrmActive && sDrmHomeTurnDeg != 0) {
+        canvasturn::turnedFirst(sDrmRotMat, sDrmHomeTurnDeg, sDrmRotMat);
+        sDrmGlRotation = true;
+        ALOGI("NanoMenu: home turned %d° by Screen Orientation rotMat=[%g %g %g %g]", sDrmHomeTurnDeg,
               sDrmRotMat[0], sDrmRotMat[1], sDrmRotMat[2], sDrmRotMat[3]);
     }
 

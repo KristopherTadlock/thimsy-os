@@ -1226,6 +1226,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoSettingRows.h",
     "nano:NanoTextWrap.h",
     "nano:NanoVideo.h",
     "nano:platform/seams/BtPairing.h",
@@ -1463,6 +1464,7 @@
   "NanoMenuShaders.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoCanvasTurn.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuShaders.h",
@@ -3130,6 +3132,7 @@
     "nano:platform/linux/AudioPull.h",
     "nano:platform/linux/Boot.h",
     "nano:platform/linux/Capabilities.h",
+    "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/ExternalPads.h",
     "nano:platform/linux/GamePause.h",
@@ -3205,6 +3208,7 @@
   "platform/linux/Settings.cpp": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoCanvasTurn.h",
     "nano:platform/linux/Capabilities.h",
     "nano:platform/linux/Settings.h",
     "nano:shade/GlobalShaderModel.h",
@@ -3216,6 +3220,7 @@
     "nano:platform/linux/settings.d/display.inc",
     "nano:platform/linux/settings.d/eq.inc",
     "nano:platform/linux/settings.d/multivolume.inc",
+    "nano:platform/linux/settings.d/orientation-home.inc",
     "nano:platform/linux/settings.d/reg-nano.inc",
     "nano:platform/linux/settings.d/rgb.inc",
     "nano:platform/linux/settings.d/session-sys.inc",
@@ -3228,7 +3233,6 @@
     "optional:settings.d/doze.inc",
     "optional:settings.d/idle.inc",
     "optional:settings.d/mouse.inc",
-    "optional:settings.d/orientation-home.inc",
     "optional:settings.d/orientation.inc",
     "optional:settings.d/overlayhome.inc",
     "optional:settings.d/pspclock.inc",
@@ -3382,6 +3386,7 @@
     "lib:libdrm:drm_mode.h",
     "libthimsy:thimsy/atomic_file.h",
     "libthimsy:thimsy/json.h",
+    "nano:NanoCanvasTurn.h",
     "nano:NanoDisplayColour.h",
     "nano:NanoDisplayTarget.h",
     "nano:platform/linux/display/Display.h",
@@ -3894,6 +3899,15 @@
     "missing:Settings.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_orientation_home_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/tests/settings_reg_nano_test.cpp": {

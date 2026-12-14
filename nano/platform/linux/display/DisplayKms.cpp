@@ -136,6 +136,7 @@ class DrmKms : public Kms {
     bool active() const override { return android::sDrmActive; }
 
     void setRotationDeg(int deg) override { android::sDrmRotationDeg = deg; }
+    void setHomeTurnDeg(int deg) override { android::sDrmHomeTurnDeg = deg; }
 
     std::string panelOrientation() override {
         if (android::sDrmFd < 0 || android::sDrmDisplays.empty()) return "";

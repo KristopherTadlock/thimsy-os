@@ -614,7 +614,10 @@ status_t NanoMenu::readyToRunSetup() {
         mDrmBootPath = true;
 
         const DrmDisplay& prim = sDrmDisplays[sDrmPrimaryIdx];
-        if (sDrmRotationDeg == 90 || sDrmRotationDeg == 270) {
+        // The turn the home draws with: the install rotation and the Screen Orientation row's turn
+        // where the platform applies it (ORIENT W40-D4b; a portrait home lays out portrait).
+        const int contentTurn = drmContentTurnDeg();
+        if (contentTurn == 90 || contentTurn == 270) {
             mWidth = (int)prim.h;
             mHeight = (int)prim.w;
         } else {

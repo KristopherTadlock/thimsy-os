@@ -31,6 +31,8 @@ inline constexpr const char* kTimeFormatKey = "time_12_24";
 inline constexpr const char* kAirplaneKey = "airplane_mode_on";
 // External Display > Mode: docked, dual or mirror.
 inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
+// Display > Screen Orientation, Nano's home: auto, landscape, rev_landscape, portrait, rev_portrait.
+inline constexpr const char* kScreenOrientationKey = "persist.gammaos.nano.orientation";
 
 // The values a toggle row writes for on and for off. Most rows store 1 and 0, or true and false
 // where the row's default is one of those; Use 24-Hour Format stores Android's own 24 and 12.
@@ -73,13 +75,18 @@ inline ToggleEffect toggleEffect(const std::string& key) {
 struct ListCaps {
     bool dualScreen = true;   // nanoplat::Cap::DualScreen
     bool mirrorMode = true;   // nanoplat::Cap::MirrorMode
+    bool accelerometer = true;  // nanoplat::Cap::Accelerometer
 };
 
 // A list row's choices ("value:Label,..." as parseListOptions reads them) without those the
 // platform cannot do: External Display > Mode offers Dual Screen and Mirror only where the platform
-// does them, as the PS3 menus' Dual Screen Mode and Mirror Mode rows. Every other row is unchanged.
+// does them, as the PS3 menus' Dual Screen Mode and Mirror Mode rows; Screen Orientation offers
+// Auto only with an accelerometer to turn the home by (ORIENT W40-D4b: Linux's fixed orientations).
+// Every other row is unchanged.
 inline std::string listOptionsShown(const std::string& key, const std::string& options, const ListCaps& caps) {
-    if (key != kDisplayModeKey) return options;
+    const bool displayMode = key == kDisplayModeKey;
+    const bool orientation = key == kScreenOrientationKey;
+    if (!displayMode && !orientation) return options;
     std::string out;
     size_t start = 0;
     while (start <= options.size()) {
@@ -87,8 +94,9 @@ inline std::string listOptionsShown(const std::string& key, const std::string& o
         if (end == std::string::npos) end = options.size();
         const std::string item = options.substr(start, end - start);
         const std::string value = item.substr(0, item.find(':'));
-        const bool shown = !item.empty() && !(value == "dual" && !caps.dualScreen) &&
-                           !(value == "mirror" && !caps.mirrorMode);
+        const bool shown = !item.empty() && !(displayMode && value == "dual" && !caps.dualScreen) &&
+                           !(displayMode && value == "mirror" && !caps.mirrorMode) &&
+                           !(orientation && value == "auto" && !caps.accelerometer);
         if (shown) {
             if (!out.empty()) out += ',';
             out += item;

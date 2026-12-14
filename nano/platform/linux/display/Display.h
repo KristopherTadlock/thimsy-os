@@ -68,6 +68,12 @@
 // convention, the device tree's `rotation`. When the store has
 // ro.surface_flinger.primary_display_orientation, drmEarlySplash has applied it and it wins.
 //
+// The Screen Orientation row (ORIENT W40-D4b, D-6a; DECISIONS.md CU-W40-D4-2): Nano's home on the
+// panel is turned by persist.gammaos.nano.orientation on top of the panel's rotation
+// (canvasturn::homeTurnFor: Landscape 0, Landscape (reverse) 180, Portrait 270, Portrait (reverse)
+// 90), read with the rotation; a monitor is never turned. Nano lays its home out at readyToRun, so a
+// change of the row takes effect when Nano starts again (Settings.cpp asks the session for it).
+//
 // The calls into NanoMenuDrm.cpp go through Kms, bound in DisplayKms.cpp, so this header and
 // Display.cpp build and are tested without the EGL headers and libdrm (Display.cpp needs only the
 // kernel's DRM uapi headers, for findConnector).
@@ -93,6 +99,7 @@ class Kms {
     virtual void finishGpu() = 0;                // glFinish, on Nano's current EGL context
     virtual bool active() const = 0;             // sDrmActive
     virtual void setRotationDeg(int deg) = 0;    // sDrmRotationDeg
+    virtual void setHomeTurnDeg(int deg) = 0;    // sDrmHomeTurnDeg: the Screen Orientation row's (W40-D4b)
     virtual std::string panelOrientation() = 0;  // the primary connector's, readPanelOrientation()
     virtual void waitForFlips() = 0;             // drmDrainPageFlipEvents
     virtual int disableOverlayPlanes() = 0;      // the Cluster planes Nano set up, off; how many
@@ -161,6 +168,8 @@ constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // 
 // output). The overlay process draws the Quick Menu turned by it into the hook's buffers, which are
 // at the game's mode, the panel's own (OverlayLayer.cpp, ORIENT, W40-D4a).
 constexpr const char kRotationKey[] = "sys.thimsy.display.rotation";
+// The home's Screen Orientation row, Nano's own preference (Settings.cpp; W40-D4b).
+constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
 constexpr const char kPanelNoticeKey[] = "sys.thimsy.display.panel_notice";  // Nano: "1" while it asks
 constexpr const char kPanelOutput[] = "panel";                               // the built-in panel(s)
 

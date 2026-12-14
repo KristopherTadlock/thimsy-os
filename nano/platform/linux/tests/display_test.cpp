@@ -46,7 +46,8 @@ using namespace nanolinux::display;
 
 namespace {
 
-// Records every call as one word; "rot=<deg>" for setRotationDeg.
+// Records every call as one word; "rot=<deg>" for setRotationDeg, "turn=<deg>" for a setHomeTurnDeg
+// that turns (0, the default, is not a word).
 struct Recorder {
     std::vector<std::string> calls;
     bool active = true;
@@ -54,6 +55,7 @@ struct Recorder {
     bool takeBackOk = true;
     int takeBackTimeout = -1;
     std::string orientation;
+    int homeTurn = -1;  // the last setHomeTurnDeg; -1: none
     int overlayPlanes = 0;
     std::string output;       // the last useOutput
     bool outputLights = true;  // a named output lights at the splash and the take-back
@@ -87,6 +89,10 @@ class FakeKms : public Kms {
     void finishGpu() override { r_->calls.push_back("finish"); }
     bool active() const override { return r_->active; }
     void setRotationDeg(int deg) override { r_->calls.push_back("rot=" + std::to_string(deg)); }
+    void setHomeTurnDeg(int deg) override {
+        r_->homeTurn = deg;
+        if (deg != 0) r_->calls.push_back("turn=" + std::to_string(deg));
+    }
     std::string panelOrientation() override {
         r_->calls.push_back("orientation");
         return r_->orientation;
@@ -429,6 +435,44 @@ TEST_F(DisplayTest, AnOutputPublishesNoRotation) {
     rec.orientation = "Right Side Up";
     make()->startScanout(-1, false, nullptr);
     EXPECT_EQ(propOr("sys.thimsy.display.rotation"), "0");
+}
+
+// ORIENT (W40-D4b): the Screen Orientation row turns the home on the panel, after its rotation.
+TEST_F(DisplayTest, TheScreenOrientationTurnsTheHome) {
+    const struct { const char* row; int turn; } rows[] = {
+        {"landscape", 0}, {"rev_landscape", 180}, {"portrait", 270}, {"rev_portrait", 90}, {"auto", 0}, {"", 0},
+    };
+    for (const auto& r : rows) {
+        SCOPED_TRACE(r.row);
+        property_set("persist.gammaos.nano.orientation", r.row);
+        rec.calls.clear();
+        rec.orientation = "Right Side Up";
+        make()->startScanout(-1, false, nullptr);
+        EXPECT_EQ(rec.homeTurn, r.turn);
+        EXPECT_EQ(rec.joined(), r.turn == 0 ? std::string("splash(-1) orientation rot=90")
+                                            : "splash(-1) orientation rot=90 turn=" + std::to_string(r.turn));
+        // The overlay over a game keeps the panel's own rotation: the game is not turned by the row.
+        EXPECT_EQ(propOr("sys.thimsy.display.rotation"), "90");
+    }
+}
+
+TEST_F(DisplayTest, TheScreenOrientationKeepsItsTurnAfterAGame) {
+    property_set("persist.gammaos.nano.orientation", "portrait");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    rec.calls.clear();
+    ASSERT_TRUE(d->releaseForChild());
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop takeBack rot=0 turn=270");
+}
+
+TEST_F(DisplayTest, AMonitorIsNotTurnedByTheScreenOrientation) {
+    property_set("persist.gammaos.nano.orientation", "portrait");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.docked", "1");
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.homeTurn, 0);
+    EXPECT_EQ(rec.joined(), "use(HDMI-A-1) splash(-1) onOutput rot=0");
 }
 
 // An earlier Nano's value is cleared before the splash, so the session never takes it for this one's.

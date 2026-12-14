@@ -1130,6 +1130,7 @@ std::string settingsListOptions(const SettingNode& n) {
     settingrows::ListCaps caps;
     caps.dualScreen = platform.has(nanoplat::Cap::DualScreen);
     caps.mirrorMode = platform.has(nanoplat::Cap::MirrorMode);
+    caps.accelerometer = platform.has(nanoplat::Cap::Accelerometer);
     return settingrows::listOptionsShown(n.key, n.options, caps);
 }
 

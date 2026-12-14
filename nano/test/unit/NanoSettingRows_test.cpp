@@ -48,3 +48,18 @@ TEST(SettingRows, DisplayModeOffersOnlyWhatThePlatformDoes) {
     // Another row's choices are never filtered, even when they share a value.
     EXPECT_EQ(listOptionsShown("persist.gammaos.display.delay.primary_frames", "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
 }
+
+// ORIENT (W40-D4b): Screen Orientation's Auto only where an accelerometer turns the home.
+TEST(SettingRows, ScreenOrientationOffersAutoOnlyWithAnAccelerometer) {
+    const std::string all = "auto:Auto,landscape:Landscape,rev_landscape:Landscape (reverse),"
+                            "portrait:Portrait,rev_portrait:Portrait (reverse)";
+    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, all, ListCaps{}), all);
+    ListCaps noAccel;
+    noAccel.accelerometer = false;
+    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, all, noAccel),
+              "landscape:Landscape,rev_landscape:Landscape (reverse),portrait:Portrait,rev_portrait:Portrait (reverse)");
+    // The accelerometer never touches External Display's choices, and Dual Screen and Mirror never Screen Orientation's.
+    const std::string modes = "docked:Docked,dual:Dual Screen,mirror:Mirror";
+    EXPECT_EQ(listOptionsShown(kDisplayModeKey, modes, noAccel), modes);
+    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
+}

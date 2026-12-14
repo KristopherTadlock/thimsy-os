@@ -1,0 +1,14 @@
+// Copyright (C) 2026 The Thimsy OS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// ORIENT's home rows (W40-D4b, FEATURE-GAPS D-6a; DECISIONS.md CU-W40-D4-2): rows of Settings.cpp's
+// fragment table (README.md).
+
+// Display > Screen Orientation: Nano's own home, turned on the panel by display/Display.cpp from
+// Nano's next start (a change starts Nano again: Settings.cpp's restartForTurn). Android's
+// WindowManager reads the key there; on Linux Nano is its only reader. Its Auto choice shows only with
+// Cap::Accelerometer (NanoMenuPS3Menu.cpp's ps3BindingOptions), and reads as Landscape until a
+// reader turns the home by the accelerometer (IIO-ACCEL). Force Orientation
+// (persist.gammaos.nano.orient_mode) stays unsupported: it forces other apps, and Linux's games keep
+// their own rotation settings (D-6c).
+THIMSY_SETTING(Prop, "persist.gammaos.nano.orientation", "", AsIs)
