@@ -15,10 +15,14 @@
  */
 
 // The firmware's Apps (platform/seams/Apps.h; CU-W40-C1): the commands the shared code ran before the
-// seam, moved here unchanged. forceStop is the overlay's and the menus' `am force-stop` through the
-// shell (NanoMenuOverlay.cpp, NanoMenuPS3Folder.cpp, NanoControlCenter.cpp, NanoSdMove.cpp's ES-DE
-// stop); forceStopWithin is NanoSdMove's stop without a shell (runArgv, NanoSdMove.cpp);
-// allowAllFilesAccess is the `appops` grant of Move to microSD and the PS3 folder.
+// seam, moved here as one form each. forceStop is the overlay's and the menus' `am force-stop`
+// through the shell (NanoMenuOverlay.cpp, NanoMenuPS3Folder.cpp, NanoControlCenter.cpp,
+// NanoSdMove.cpp's ES-DE stop); forceStopWithin is NanoSdMove's stop without a shell (runArgv,
+// NanoSdMove.cpp); allowAllFilesAccess is the `appops` grant of Move to microSD and the PS3 folder.
+// Two things are not as nano-144 wrote them at every site: the overlay's and the Control Center's
+// stops sent only standard error to /dev/null and now send standard output there too (as the
+// PS3 folder's and NanoSdMove's stops always did; `am force-stop` prints nothing on success), and
+// the sites that named a fixed package now pass it through shellQuote like the rest.
 
 #include "platform/seams/Apps.h"
 
