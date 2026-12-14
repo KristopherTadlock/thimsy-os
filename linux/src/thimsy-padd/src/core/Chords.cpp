@@ -399,16 +399,22 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
     if (armed_ && functionHeld()) {
         chordUsed_ = true;
         holdAt_ = -1;  // any other key cancels the hold until the function button is let go
-        if (shown_) return false;  // the menu gets it as a normal press
         const Phys p = bmap::standardPhysOf(code);  // before the swap
+        // With the menu shown, Start and the Button Map Button make the same two chords, which Nano
+        // reads as nano-144's evdev path reads the function button held with them: Applications and
+        // the button map open or close (CU-W40-D3-2). Any other key goes to the menu as a normal
+        // press, and no hotkey runs: nano-144's PhoneWindowManager reads no chord while the overlay
+        // is up.
         if (p == Phys::Start) {
             summon(2, controller, out);
         } else if (p != Phys::kCount && p == cfg_.buttonMap) {
             summon(3, controller, out);
+        } else if (shown_) {
+            return false;  // the menu gets it as a normal press
         } else if (cfg_.hotkeysEnabled) {
             runHotkey(controller, code, now, out);
         }
-        return true;  // the game never sees half a chord
+        return true;  // the game never sees half a chord, nor the menu half of one
     }
 
     // The hotkey combo, over a game with the menu hidden: both buttons still reach the game.

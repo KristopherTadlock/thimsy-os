@@ -35,6 +35,7 @@
 
 #include "NanoAbxy.h"
 #include "compat_test_util.h"
+#include "platform/seams/MenuFeed.h"
 
 using namespace nanolinux::input;
 
@@ -90,6 +91,14 @@ class Tap {
     }
     bool sendRaw(const void* data, size_t size) {
         return ::send(client_, data, size, MSG_NOSIGNAL) == static_cast<ssize_t>(size);
+    }
+    // The next request packet from the client, "" when none is waiting (or "<eof>" once it closed).
+    std::string recv() {
+        char buf[64];
+        ssize_t n = ::recv(client_, buf, sizeof buf, MSG_DONTWAIT);
+        if (n == 0) return "<eof>";
+        if (n < 0) return "";
+        return std::string(buf, static_cast<size_t>(n));
     }
     void dropClient() {
         if (client_ >= 0) close(client_);
@@ -167,45 +176,49 @@ TEST_F(InputPolicyTest, TheTouchBlocksFlagsAreTheCalibration) {
     EXPECT_FALSE(m.flipY);
 }
 
-TEST_F(InputPolicyTest, CreateClearsAStaleIntercept) {
-    property_set(kInterceptKey, "1");
+// The intercept is a lease on the tap connection (CU-W40-D3-1): sys.thimsy.padd.intercept is padd's
+// mirror and Nano never writes it, at start, while silenced or at the end.
+TEST_F(InputPolicyTest, CreateLeavesTheMirrorAlone) {
+    property_set(kInterceptKey, "1");  // padd's mirror of another client's lease: not ours to clear
     std::unique_ptr<LinuxInputPolicy> p = make();
-    EXPECT_EQ(intercept(), "0");
+    EXPECT_EQ(intercept(), "1");
     EXPECT_FALSE(p->silenced());
 }
 
-TEST_F(InputPolicyTest, CreateLeavesAnUnsetKeyUnset) {
-    std::unique_ptr<LinuxInputPolicy> p = make();
-    EXPECT_EQ(intercept(), "<unset>");
-}
-
-TEST_F(InputPolicyTest, SilenceSetsTheKeyAndConnectsTheTap) {
+TEST_F(InputPolicyTest, SilenceAsksForTheLeaseOnTheTap) {
     Tap tap(tapPath);
     ASSERT_TRUE(tap.ok());
     std::unique_ptr<LinuxInputPolicy> p = make();
     p->silenceGamePad(true);
     EXPECT_TRUE(p->silenced());
-    EXPECT_EQ(intercept(), "1");
     EXPECT_GE(p->tapFd(), 0);
-    EXPECT_TRUE(tap.accept());  // connected before the key was set
+    EXPECT_EQ(nanoseam::menuFeedFd(), p->tapFd());
+    ASSERT_TRUE(tap.accept());
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);  // one packet, on the connection the menu reads
+    EXPECT_EQ(tap.recv(), "");
+    EXPECT_EQ(intercept(), "<unset>");  // the mirror is padd's to write
 
     p->silenceGamePad(true);  // again: nothing changes
-    EXPECT_EQ(intercept(), "1");
+    EXPECT_EQ(tap.recv(), "");
 
     p->silenceGamePad(false);
     EXPECT_FALSE(p->silenced());
-    EXPECT_EQ(intercept(), "0");
     EXPECT_EQ(p->tapFd(), -1);
+    EXPECT_EQ(nanoseam::menuFeedFd(), -1);
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);  // given back, then closed
+    EXPECT_EQ(tap.recv(), "<eof>");
+    EXPECT_EQ(intercept(), "<unset>");
 }
 
 TEST_F(InputPolicyTest, NoTapLeavesThePadToTheGame) {
     std::unique_ptr<LinuxInputPolicy> p = make();  // nothing listens at tapPath
     p->silenceGamePad(true);
     EXPECT_FALSE(p->silenced());
-    EXPECT_EQ(intercept(), "<unset>");
     EXPECT_EQ(p->tapFd(), -1);
+    EXPECT_EQ(nanoseam::menuFeedFd(), -1);
     std::vector<struct input_event> evs;
     EXPECT_EQ(p->readTap(&evs), 0u);
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
 }
 
 TEST_F(InputPolicyTest, ReadTapTurnsPacketsIntoEvents) {
@@ -265,28 +278,30 @@ TEST_F(InputPolicyTest, ReconnectsWhenPaddComesBack) {
     std::vector<struct input_event> evs;
     EXPECT_EQ(p->readTap(&evs), 0u);
     EXPECT_EQ(p->tapFd(), -1);
-    EXPECT_TRUE(p->silenced());  // the key stays ours
-    EXPECT_EQ(intercept(), "1");
+    EXPECT_TRUE(p->silenced());  // still wanted
     EXPECT_EQ(p->readTap(&evs), 0u);  // still no padd: nothing, no error
 
-    tap.reset(new Tap(tapPath));  // a restarted padd
+    tap.reset(new Tap(tapPath));  // a restarted padd: it holds no lease for us
     ASSERT_TRUE(tap->ok());
     EXPECT_EQ(p->readTap(&evs), 0u);  // reconnects
     EXPECT_GE(p->tapFd(), 0);
     ASSERT_TRUE(tap->accept());
+    EXPECT_EQ(tap->recv(), kTapLeaseOn);  // and asks again
     ASSERT_TRUE(tap->send({{EV_KEY, BTN_START, 1}, {EV_SYN, SYN_REPORT, 0}}));
     EXPECT_EQ(p->readTap(&evs), 2u);
 }
 
-TEST_F(InputPolicyTest, DestroyGivesThePadBack) {
+TEST_F(InputPolicyTest, DestroyClosesTheLeasedTap) {
     Tap tap(tapPath);
     ASSERT_TRUE(tap.ok());
     {
         std::unique_ptr<LinuxInputPolicy> p = make();
         p->silenceGamePad(true);
-        ASSERT_EQ(intercept(), "1");
+        ASSERT_TRUE(tap.accept());
+        ASSERT_EQ(tap.recv(), kTapLeaseOn);
     }
-    EXPECT_EQ(intercept(), "0");
+    EXPECT_EQ(tap.recv(), "<eof>");  // a closed connection: padd gives the lease back
+    EXPECT_EQ(intercept(), "<unset>");
 }
 
 TEST_F(InputPolicyTest, ATooLongTapPathFails) {
@@ -354,4 +369,112 @@ TEST_F(InputPolicyTest, PadRecordsCarryEachPadsCodeFamily) {
     EXPECT_EQ(evs[1].code, BTN_NORTH);
     EXPECT_EQ(evs[4].code, BTN_NORTH);
     EXPECT_EQ(evs[7].code, BTN_WEST);
+}
+
+// The menu's feed while silenced (nanoseam::readMenuFeed): the tap's events, a
+// keyboard's keys as read (player 0, no pad state) and padd's summons as kMenuSummonEvent records.
+TEST_F(InputPolicyTest, TheMenuFeedCarriesKeyboardsAndSummons) {
+    static_assert(nanoseam::kMenuSummonEvent == kTapSummonRecord, "one number on both sides");
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+
+    std::vector<struct input_event> evs;
+    // A keyboard's batch: player 0. KEY_ENTER is not a face button, and BTN_SOUTH from player 0
+    // is passed as read (no pad's print to read it by).
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 0, 0}, {EV_KEY, KEY_ENTER, 1}, {EV_KEY, BTN_SOUTH, 1},
+                          {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<int> players;
+    ASSERT_EQ(p->readTap(&evs, &players), 3u);
+    EXPECT_EQ(evs[0].code, KEY_ENTER);
+    EXPECT_EQ(evs[1].code, BTN_SOUTH);
+    EXPECT_EQ(players, (std::vector<int>{0, 0, 0}));
+
+    // A summon: the Applications view (code 2), seq 7.
+    evs.clear();
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 2, 7}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_EQ(nanoseam::readMenuFeed(&evs), 2u);  // the seam reads the newest policy made
+    EXPECT_EQ(evs[0].type, nanoseam::kMenuSummonEvent);
+    EXPECT_EQ(evs[0].code, 2);
+    EXPECT_EQ(evs[0].value, 7);
+}
+
+// The parked overlay's standby (CU-W40-D3-1, overlay.md 4.4): the tap stays connected with no lease,
+// so padd's summon gives this Nano the lease at the chord; a lease it did not take is given back.
+TEST_F(InputPolicyTest, StandbyKeepsTheTapWithoutALease) {
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    nanoseam::menuFeedStandby(true);
+    EXPECT_FALSE(p->silenced());
+    EXPECT_GE(p->tapFd(), 0);
+    EXPECT_EQ(nanoseam::menuFeedFd(), -1);  // no feed while the game has the pad
+    ASSERT_TRUE(tap.accept());
+    EXPECT_EQ(tap.recv(), "");  // connected, nothing asked
+
+    // A summon while parked: padd's lease and record; then a batch sent under that lease, before
+    // the menu took the pad. Both are dropped when it does, and the lease is asked on the same
+    // connection.
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 1, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    const int standbyFd = p->tapFd();
+    p->silenceGamePad(true);
+    EXPECT_TRUE(p->silenced());
+    EXPECT_EQ(p->tapFd(), standbyFd);
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);
+    std::vector<struct input_event> evs;
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+
+    // Off: the lease given back, the connection kept for the next summon.
+    p->silenceGamePad(false);
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);
+    EXPECT_EQ(tap.recv(), "");
+    EXPECT_EQ(p->tapFd(), standbyFd);
+
+    nanoseam::menuFeedStandby(false);
+    EXPECT_EQ(p->tapFd(), -1);
+    EXPECT_EQ(tap.recv(), "<eof>");
+}
+
+TEST_F(InputPolicyTest, StandbyGivesBackALeaseNotTaken) {
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->standby(true);
+    ASSERT_TRUE(tap.accept());
+    std::vector<struct input_event> evs;
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);  // dropped; no summon, nothing to give back
+    EXPECT_EQ(tap.recv(), "");
+    // The menu came up touch-only (drop_input not set): the summon's lease is given back.
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 2, 4}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_TRUE(evs.empty());
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);
+    EXPECT_GE(p->tapFd(), 0);
+}
+
+TEST_F(InputPolicyTest, StandbyWithoutPaddIsQuiet) {
+    std::unique_ptr<LinuxInputPolicy> p = make();  // nothing listens at tapPath
+    p->standby(true);
+    EXPECT_EQ(p->tapFd(), -1);
+    EXPECT_EQ(p->readStandby(), 0u);
+    p->silenceGamePad(true);  // still tries the tap itself
+    EXPECT_FALSE(p->silenced());
+}
+
+TEST_F(InputPolicyTest, TheSeamsReachTheNewestPolicy) {
+    std::unique_ptr<LinuxInputPolicy> a = make();
+    EXPECT_EQ(active(), a.get());
+    {
+        std::unique_ptr<LinuxInputPolicy> b = make();
+        EXPECT_EQ(active(), b.get());
+    }
+    EXPECT_EQ(active(), nullptr);  // the newest was destroyed: none, never a stale one
+    std::vector<struct input_event> evs;
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_EQ(nanoseam::menuFeedFd(), -1);
+    nanoseam::menuFeedStandby(true);  // a no-op
 }

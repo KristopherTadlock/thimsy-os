@@ -465,6 +465,12 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     const bool notAnbernic = !(mAnbernicHeld && anbernicPhysicallyDown());   // a pair's chord, not Anbernic's
     if (notAnbernic && overGame) return false;   // the hotkey combo + bottom is the game's over a game
+    bmapOpenForChord(code, dev, notAnbernic);
+    return true;
+}
+
+void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic) {
+    const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
@@ -484,11 +490,11 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     // The chord is taken whether or not there is a map: the button never also goes back or confirms.
-    ui->swallowUp.insert(code);
+    if (code > 0) ui->swallowUp.insert(code);
     if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map here");
-        return true;
+        return;
     }
     ui->open = true;
     ui->overApp = false;
@@ -502,7 +508,6 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     ui->input = bmap::NavInput(bmap::NavConfig());
     navRelease(NavDir::None);
     mDisplayDirty = true;
-    return true;
 }
 
 void NanoMenu::bmapClose(bool resumeApp) {

@@ -2959,6 +2959,10 @@ void NanoMenu::overlayPoll() {
     bool want = (v[0] == '1' && v[1] == '\0');
     if (want && !mOverlayShown) {
         overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
+    } else if (want && mMenuFeedFd >= 0 && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
+        // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
+        // reads it as the function button's chord (menuSummon, CU-W40-D3-2). Only the request is dropped.
+        property_set("sys.gammaos.nano.qs_summon", "0");
     } else if (want && property_get_int32("sys.gammaos.nano.qs_summon", 0) != 0) {
         // The Anbernic button pressed while the layer was still up (a retract holding it): open
         // the Quick Menu (or, for Anbernic + Start, the Applications view) on it rather than leave

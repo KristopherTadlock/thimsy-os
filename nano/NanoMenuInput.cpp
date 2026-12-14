@@ -66,6 +66,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
+#include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
+#include "platform/seams/MenuFeed.h"   // menuFeedPoll: the menu feed (CU-W40-D3-1)
 #include "NanoPlatform.h"       // nanoplat::get().input: the devices' grab (G7-input); .power: the screen holds
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
@@ -1606,10 +1608,17 @@ void NanoMenu::touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease
     mTouch.press(r, press);
 }
 
-// The next event to handle: a held-back key event first, then the device's own.
+// The next event to handle: a held-back key event first, then the device's own (the menu feed's
+// from mMenuFeed).
 bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     mKeyReplaying = !mKeyReplay.empty();
     mKeyReplayTouch = mKeyReplaying && mKeyReplay.front().touch;
+    if (!mKeyReplaying && fd >= 0 && fd == mMenuFeedFd) {
+        if (mMenuFeed.empty()) return false;
+        ev = mMenuFeed.front();
+        mMenuFeed.pop_front();
+        return true;
+    }
     if (!mKeyReplaying) return read(fd, &ev, sizeof(ev)) == sizeof(ev);
     ev = {};
     ev.type = EV_KEY;
@@ -1617,6 +1626,63 @@ bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     ev.value = mKeyReplay.front().value;
     mKeyReplay.pop_front();
     return true;
+}
+
+void NanoMenu::menuFeedPoll() {
+    // Silenced exactly while Nano holds the app's input (drop_input), whichever site set it: the
+    // overlay's show and hide, a pop-up's raise, the Control Center, a launch's commit.
+    const bool drop = android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false);
+    if (drop != mGamePadSilenced) {
+        nanoplat::get().input->silenceGamePad(drop);
+        mGamePadSilenced = drop;
+    }
+    nanoseam::menuFeedStandby(mOverlayMode);   // the overlay instance stays reachable while parked
+    std::vector<struct input_event> evs;
+    nanoseam::readMenuFeed(&evs);
+    const int fd = nanoseam::menuFeedFd();
+    if (fd != mMenuFeedFd) {
+        // The feed ended or was replaced (padd restarted): what it held is let go, as for a device
+        // whose queue was lost.
+        if (mMenuFeedFd >= 0) inputEventsLost(mMenuFeedFd);
+        mMenuFeed.clear();
+        mMenuFeedFd = fd;
+    }
+    if (fd >= 0) mMenuFeed.insert(mMenuFeed.end(), evs.begin(), evs.end());
+}
+
+void NanoMenu::menuSummon(int which) {
+    ALOGI("NanoMenu: summon %d on the menu feed", which);
+    if (which == overlayraise::kSummonQuickMenu) {
+        // The function button let go on its own: its press and release, through everything that reads
+        // them (a pop-up yields to the Quick Menu, a dialog opened from it closes, the Quick Menu
+        // opens or closes).
+        mKeyReplay.push_back({KEY_F10, 1});
+        mKeyReplay.push_back({KEY_F10, 0});
+        return;
+    }
+    // A chord with the function button: what takes every key before the chords are read (a pop-up,
+    // a dock notice, the controller test and calibration, the colour picker) takes it too.
+    if (mPromptUp || !mPromptSwallowUp.empty() || dockNoticeShowing() || mGpTestActive || mGpCalibActive
+        || mCpActive)
+        return;
+    mAnbernicArmed = false;
+    if (which == overlayraise::kSummonButtonMap) {
+        if (bmapActive()) {
+            bmapClose();
+            return;
+        }
+        if (mOverlayMode && !mOverlayShown) return;
+        bmap::DeviceId dev;
+        if (!bmap::parseDeviceId(android::base::GetProperty("sys.gammaos.nano.bmap_dev", ""), &dev))
+            dev = bmap::DeviceId();
+        bmapOpenForChord(0, dev, false);
+    } else if (which == overlayraise::kSummonApplications) {
+        if (bmapActive()) return;   // the map takes the keys
+        if (mPs3Xmb && !mWaitForRelease && mLaunchFadeStart == 0 && !(mPspClockOn || mPspClockReveal > 0.0f)) {
+            if (applicationsViewOpen()) closeApplicationsView();
+            else openApplicationsView();
+        }
+    }
 }
 
 // The pairs that open the Quick Menu now: Start + Select always, and the hotkey combo when it is
@@ -2804,6 +2870,7 @@ void NanoMenu::powerHoldTick() {
 }
 
 void NanoMenu::pollInput() {
+    menuFeedPoll();
     if (!mOverlayMode) promptPoll();   // Nano mode's pop-ups; the overlay polls in overlayPoll
     powerHoldTick();
     functionHomeTick();
@@ -2831,6 +2898,7 @@ void NanoMenu::pollInput() {
             }
         }
         property_set("sys.gammaos.nano.nav", "");   // swallow scripted nav too
+        mMenuFeed.clear();
         touchResync(-1, true);
         if (powerPressed) {
             ALOGI("bootscreen: power pressed, closing it");
@@ -3128,10 +3196,16 @@ void NanoMenu::pollInput() {
     }
 
     struct input_event ev;
-    for (int fd : mInputFds) {
+    std::vector<int> inputFds = mInputFds;
+    if (mMenuFeedFd >= 0) inputFds.push_back(mMenuFeedFd);   // the menu feed: one more device, read last
+    for (int fd : inputFds) {
         while (nextInputEvent(fd, ev)) {
             launchStartNote();   // before this event can change mLastInputTouch
             mCurrentInputFd = fd;   // which device this event came from (Control Center touch routing)
+            if (!mKeyReplaying && fd == mMenuFeedFd && ev.type == nanoseam::kMenuSummonEvent) {
+                menuSummon(ev.code);
+                continue;
+            }
             // The kernel dropped this device's queue: the rest of the packet is incomplete, so it is
             // skipped through the next SYN_REPORT, as Android's InputReader does.
             if (!mKeyReplaying) {
@@ -3293,7 +3367,8 @@ void NanoMenu::pollInput() {
                 if (ev.type == EV_KEY) gpCaptureHandleKey(ev.code, ev.value);
                 continue;
             }
-            if (!mKeyReplaying) nanoabxy::unswap(fd, ev);   // the capture above records the raw code
+            // The feed's buttons were read by each pad's print already (LinuxInputPolicy::readTap).
+            if (!mKeyReplaying && fd != mMenuFeedFd) nanoabxy::unswap(fd, ev);   // the capture above records the raw code
             // A Nano pop-up takes every key while it is up, power and volume aside, and the releases of
             // the presses it took (NanoMenuPrompt.cpp). The device's function and Back buttons read as
             // KEY_F10 and KEY_BACK, as below.

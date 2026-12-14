@@ -89,7 +89,9 @@ class DualFocus(dual.Sections):
         self.assertIn("mTouchInputOff == 1", rec)   # Touch Input turned Off: the pad comes back
         tick = dual.function(text, "void NanoMenu::imeAwayTick() {")
         self.assertIn("(mDualPanel || mMonitorSecond) && !mPanelApp.empty()", tick)
-        bm = dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"), "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
+        # bmapChordKey's open (CU-W40-D3-2: split out so the menu feed's summon opens the map too).
+        bm = dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"),
+                           "void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic) {")
         self.assertIn("if (mDualTouchOnly) overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);", bm)
 
     def test_the_pad_comes_back_when_the_second_screen_cannot_show_the_menu(self):
@@ -327,7 +329,8 @@ class ControllerNeverOnTheSecondScreen(dual.Sections):
         self.assertNotIn("ButtonMap", kind)
         self.assertIn("if (mDualTouchOnly) overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);",
                       dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"),
-                                    "bool NanoMenu::bmapChordKey(int fd, int code, int value) {"))
+                                    "void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, "
+                                    "bool notAnbernic) {"))
         # And the pad is ignored for it (the Anbernic / Back chords stay Nano's, as before).
         self.assertIn("mDualTouchOnly && !mKeyReplayTouch && !touchEv && overlaypause::isPadEvent(ev.type, ev.code)",
                       self.left(INPUT))

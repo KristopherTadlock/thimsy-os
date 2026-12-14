@@ -238,6 +238,36 @@ TEST_F(ChordsTest, MenuShown) {
     EXPECT_EQ(actions, (Strings{"summon 1 -1", "emergency -1"}));
 }
 
+// CU-W40-D3-2: with the menu shown, the function button with Start or the Button Map Button is the
+// same chord as over the game (nano-144's evdev path: Anbernic + Start, Anbernic + bottom); any other
+// key goes to the menu, and no hotkey runs. The Toolbox switch off changes only the lone tap.
+TEST_F(ChordsTest, MenuShownChords) {
+    ChordConfig c = chords.config();
+    c.buttonMap = Phys::South;
+    chords.setConfig(c);
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(kPad, BTN_START, true, 100));   // Applications: kept from the menu
+    EXPECT_TRUE(key(kPad, BTN_SOUTH, true, 200));   // the button map: kept from the menu
+    EXPECT_FALSE(key(kPad, BTN_NORTH, true, 300));  // the menu's, as a normal press; no hotkey
+    key(kPad, BTN_NORTH, false, 350);
+    key(kPad, BTN_SOUTH, false, 400);
+    key(kPad, BTN_START, false, 500);
+    key(kPad, BTN_MODE, false, 600);                // a chord: no summon 1
+    EXPECT_EQ(actions, (Strings{"summon 2 -1", "summon 3 -1"}));
+
+    actions.clear();
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 1000);
+    EXPECT_TRUE(key(kPad, BTN_START, true, 1100));
+    key(kPad, BTN_START, false, 1200);
+    key(kPad, BTN_MODE, false, 1300);
+    key(kPad, BTN_MODE, true, 2000);
+    key(kPad, BTN_MODE, false, 2100);               // the lone tap: nothing
+    EXPECT_EQ(actions, Strings{"summon 2 -1"});
+}
+
 TEST_F(ChordsTest, TheEmergencyHoldWorksWithTheMenuLeftShownAndNoGame) {
     // Intercept left on after the stage ended (an overlay crash): every padd device is silent, and
     // the 10 s hold still turns it off, as Android's does whenever drop_input is set.

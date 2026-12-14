@@ -616,6 +616,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Updater.h",
@@ -864,8 +865,10 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
+    "nano:platform/seams/MenuFeed.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -2343,6 +2346,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/MenuFeed.cpp": {
+   "includes": [
+    "nano:platform/seams/MenuFeed.h"
+   ]
+  },
   "platform/firmware/Network.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2666,6 +2674,11 @@
   "platform/host/FakeLauncher.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/host/FakeMenuFeed.cpp": {
+   "includes": [
+    "nano:platform/seams/MenuFeed.h"
    ]
   },
   "platform/host/FakeNetwork.cpp": {
@@ -3118,6 +3131,12 @@
     "nano:platform/linux/actions/Network.h",
     "nano:platform/linux/actions/SystemActions.h",
     "nano:platform/linux/display/Display.h"
+   ]
+  },
+  "platform/linux/MenuFeed.cpp": {
+   "includes": [
+    "nano:platform/linux/InputPolicy.h",
+    "nano:platform/seams/MenuFeed.h"
    ]
   },
   "platform/linux/OverlayLayer.cpp": {
@@ -3726,6 +3745,7 @@
     "missing:InputPolicy.h",
     "missing:compat_test_util.h",
     "nano:NanoAbxy.h",
+    "nano:platform/seams/MenuFeed.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -8092,6 +8112,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/MenuFeed.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Network.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9220,6 +9246,7 @@
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Keyboards.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/MenuFeed.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Pdf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

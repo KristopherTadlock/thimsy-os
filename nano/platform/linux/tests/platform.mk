@@ -73,7 +73,7 @@ PLAT_SRCS_power_test := Power.cpp ControlKeys.cpp
 PLAT_SRCS_actions_test := actions/SystemActions.cpp actions/Run.cpp actions/WpaCtrl.cpp
 # G7-input: the input policy (padd's intercept and tap).
 PLAT_TESTS += inputpolicy_test
-PLAT_SRCS_inputpolicy_test := InputPolicy.cpp
+PLAT_SRCS_inputpolicy_test := InputPolicy.cpp MenuFeed.cpp
 PLAT_SRCS_linuxplatform_test += InputPolicy.cpp
 # G7-net: Wi-Fi over a fake wpa_supplicant socket, Bluetooth through canned bluetoothctl output.
 PLAT_TESTS += network_test

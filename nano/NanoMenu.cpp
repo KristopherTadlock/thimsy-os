@@ -104,6 +104,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
+#include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
 
@@ -4417,6 +4418,9 @@ if (sRingPrimedCount >= 2) {
                                               // summoned over). Reached only when a higher-priority gate in
                                               // controlCenterActive() (app_launched=0) trips, never mid-session.
                 hideControlCenterLayer();
+                // Parked: the menu feed's standby (platform/seams/MenuFeed.h; Linux: padd's tap kept
+                // connected, so a summon gives the overlay the pad at the chord itself, CU-W40-D3-1).
+                nanoseam::menuFeedStandby(true);
                 // Hidden overlay: block on the show_overlay trigger instead of
                 // spin-polling at 30Hz. A spin-poll wakes this thread 30x/sec
                 // even with nothing to do, and while a 3D game is foreground
