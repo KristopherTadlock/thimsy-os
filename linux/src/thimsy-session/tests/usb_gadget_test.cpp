@@ -542,3 +542,102 @@ TEST(UsbConnection, AnAdoptedConnectionIsUp) {
     unsupported.adopt(4242, 1000);
     EXPECT_EQ(unsupported.responder(), 0);
 }
+
+TEST(UsbCable, TheExtconThatShowsACableIsTheOneRead) {
+    const std::string hostPort = "USB=0\nUSB-HOST=1\n";
+    const std::string devicePort = "USB=1\nUSB-HOST=0\nSDP=1\n";
+    // The host port's is listed first and has a USB line: the first one alone would hide the cable.
+    EXPECT_EQ(pickExtcon({"HEADPHONE=1\n", hostPort, devicePort}), devicePort);
+    EXPECT_EQ(pickExtcon({devicePort, hostPort}), devicePort);
+    // No cable anywhere: the first with a USB device-side line.
+    EXPECT_EQ(pickExtcon({"HEADPHONE=1\n", hostPort, "USB=0\nSDP=0\n"}), hostPort);
+    EXPECT_EQ(pickExtcon({"HEADPHONE=1\n", "USB-HOST=1\n"}), "");
+    EXPECT_EQ(pickExtcon({}), "");
+}
+
+// usb.gadget.cable "udc": the UDC reads "not attached" until a gadget is bound, so the gadget is
+// bound first and the cable is read after.
+TEST(UsbConnection, AUdcCableSourceBindsBeforeAnyCable) {
+    Connection c(true, true);
+    c.setCable(udcCable("not attached"), 0);
+    EXPECT_TRUE(c.take().empty());   // not before Nano's first frame
+    EXPECT_EQ(c.state(), "unplugged");
+    c.setReady(10);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    EXPECT_EQ(c.state(), "unplugged");
+    c.started(500, 10);
+    c.setCable(udcCable("not attached"), 50);   // the poll, still nothing bound
+    EXPECT_TRUE(c.take().empty());
+    c.tick(10 + kBindFirstMs);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Bind}));
+    c.bindDone(BindResult::Ok, 110);
+    // Bound and waiting: nothing ends it, however long.
+    c.setCable(udcCable("not attached"), 5000);
+    c.setUdcState("not attached", 5000);
+    c.tick(5000);
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.state(), "unplugged");
+    EXPECT_EQ(c.responder(), 500);
+    // A computer.
+    c.setCable(udcCable("powered"), 6000);
+    c.setUdcState("powered", 6000);
+    EXPECT_EQ(c.state(), "connecting");
+    c.setCable(udcCable("configured"), 7000);
+    c.setUdcState("configured", 7000);
+    EXPECT_EQ(c.state(), "connected");
+    EXPECT_TRUE(c.take().empty());
+}
+
+TEST(UsbConnection, AUdcCableSourceStartsAFreshConnectionAfterAHostLeft) {
+    Connection c(true, true);
+    c.setReady(0);
+    c.take();
+    c.started(500, 0);
+    c.tick(kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, kBindFirstMs);
+    c.setCable(Cable::Sdp, 1000);
+    c.setUdcState("configured", 1000);
+    ASSERT_EQ(c.state(), "connected");
+    // The host goes: the connection ends as at any unplug, and the next responder waits until
+    // the old one has had its second to close ep0.
+    c.setCable(udcCable("not attached"), 2000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder, Act::BumpSerial}));
+    EXPECT_EQ(c.state(), "unplugged");
+    EXPECT_EQ(c.nextDeadline(), 2000 + kUdcRestartMs);
+    c.setCable(udcCable("not attached"), 2500);
+    EXPECT_TRUE(c.take().empty());
+    c.setCable(udcCable("not attached"), 2000 + kUdcRestartMs);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    // That one, never seen by a host, ends at sleep with no news for Nano's serial.
+    c.started(501, 3000);
+    c.tick(3000 + kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, 3100);
+    c.sleep(4000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder}));
+    c.setCable(udcCable("not attached"), 5000);
+    EXPECT_TRUE(c.take().empty());   // asleep
+    c.wake(5000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+}
+
+TEST(UsbConnection, AUdcCableSourcesResponderThatEndsIsStartedAgainAfterTheBackOff) {
+    Connection c(true, true);
+    c.setReady(0);
+    c.take();
+    c.started(500, 0);
+    c.tick(kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, kBindFirstMs);
+    c.exited(500, 200);   // no cable, and it must still come back: nothing else would ever bind
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Unbind}));
+    EXPECT_EQ(c.state(), "failed:responder");
+    c.setCable(udcCable("not attached"), 300);   // the poll does not cut the back-off short
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.nextDeadline(), 200 + retryDelay(1));
+    c.tick(200 + retryDelay(1));
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    c.started(0, 1300);
+    EXPECT_EQ(c.nextDeadline(), 1300 + retryDelay(2));
+}

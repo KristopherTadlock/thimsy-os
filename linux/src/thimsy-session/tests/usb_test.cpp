@@ -530,3 +530,32 @@ TEST(UsbModule, NoLiveConnectionMeansTheLeftoverIsCleared) {
     EXPECT_TRUE(r.io->count("leftover"));
     EXPECT_FALSE(r.io->prepared.empty());
 }
+
+TEST(UsbModule, ADeviceThatReadsItsUdcBindsFirstAndSeesTheComputerAfter) {
+    UsbRig r;
+    r.startModule(
+        R"({"model":"Some Unit","usb":{"gadget":{"udc":"fcc00000.usb","role":"peripheral","cable":"udc","max_speed":"high-speed"}}})");
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+    EXPECT_EQ(r.key(usb::kStateKey), "unplugged");
+    EXPECT_TRUE(r.svc.spawned.empty());
+    // Nothing is bound, so the UDC reads "not attached": the gadget must still come up.
+    r.setKey(usb::kFirstFrameKey, "1");
+    ASSERT_EQ(r.svc.spawned.size(), 1u);
+    r.advance(usb::kBindFirstMs);
+    EXPECT_TRUE(r.io->count("bind fcc00000.usb"));
+    r.advance(5 * usb::kPollMs);
+    EXPECT_EQ(r.key(usb::kStateKey), "unplugged");
+    EXPECT_FALSE(r.io->count("unbind"));
+    r.io->udc = "configured";
+    r.advance(usb::kPollMs);
+    EXPECT_EQ(r.key(usb::kStateKey), "connected");
+    // The computer goes: that connection ends, and a fresh one waits for the next.
+    r.io->udc = "not attached";
+    r.advance(usb::kPollMs);
+    EXPECT_TRUE(r.io->count("unbind"));
+    EXPECT_TRUE(r.io->count("stop " + std::to_string(r.svc.pids[0])));
+    EXPECT_EQ(r.key(usb::kStateKey), "unplugged");
+    r.advance(2 * usb::kPollMs);
+    EXPECT_EQ(r.svc.spawned.size(), 2u);
+    EXPECT_EQ(r.key(usb::kStateKey), "unplugged");
+}

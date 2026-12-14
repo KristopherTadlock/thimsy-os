@@ -45,7 +45,7 @@ bool UsbModule::start(Context& ctx) {
         }
     }
     ctx.store().set(kSupportedKey, supported ? "1" : "0");
-    conn_ = Connection(supported);
+    conn_ = Connection(supported, gadget_.cable == "udc");
     if (!supported) {
         ctx.log("no file transfer: " + why);
         ctx.store().set(kStateKey, "");

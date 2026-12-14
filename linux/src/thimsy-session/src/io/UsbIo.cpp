@@ -117,12 +117,12 @@ class SystemUsbIo : public UsbIo {
 
     std::string extconState() override {
         const Sysfs& fs = ctx_.sysfs();
+        std::vector<std::string> texts;
         for (const std::string& n : fs.list("/sys/class/extcon")) {
             std::string text;
-            Cable c;
-            if (fs.readAll("/sys/class/extcon/" + n + "/state", &text) && extconCable(text, &c)) return text;
+            if (fs.readAll("/sys/class/extcon/" + n + "/state", &text)) texts.push_back(text);
         }
-        return "";
+        return pickExtcon(texts);
     }
 
     std::string unitSerial() override {

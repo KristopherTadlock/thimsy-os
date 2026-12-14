@@ -1347,7 +1347,12 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   connection is cleared as above.
 - **When.** Nothing runs before Nano's first frame (`sys.thimsy.nano.first_frame=1`, latched). Then
   a computer on the cable (extcon `SDP`, `CDP` or `USB`; `DCP` is a charger) starts a connection.
-  A device whose block says `cable: udc` reads the UDC's state alone, once a second.
+  A device whose block says `cable: udc` reads the UDC's state alone, once a second. A UDC reads
+  `not attached` while no gadget is bound to it, so such a device binds first: after Nano's first
+  frame the responder runs and the gadget stays bound while awake, the state reads `unplugged`
+  until the UDC shows a host, and when a host that was seen goes that connection ends and a fresh
+  one is bound a second later. No device file uses `udc` yet, so this is checked in unit tests only;
+  the first extcon that shows a cable is the one read when a unit has two with a USB line.
 - **A connection.** The mounted drives of `volumes.json` are bound into their slots (`game` 0, `sd`
   1-4, `usb` 5-15; a slot keeps its drive while it stays mounted), the config is written to
   `/run/thimsy/usb/umtprd.conf` (16 `storage` lines, the empty ones `notmounted`; product the system

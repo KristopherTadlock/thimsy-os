@@ -11,7 +11,9 @@
 //     computer's port), CDP (a computer's charging port), DCP (a charger) [guess at the line names
 //     the RK3566's inno-usb2 PHY uses; M0 reads them]. Only SDP and CDP are a computer. A device
 //     whose cable source is "udc" (device.json usb.gadget.cable) reads its UDC's state instead: any
-//     state but "not attached" counts as a computer, so it never sees a charger.
+//     state but "not attached" counts as a computer, so it never sees a charger. That state is
+//     all a UDC reads until a gadget is bound, so such a device keeps the gadget bound while it
+//     waits for a cable (Connection's cableFromUdc).
 //   - One fresh umtprd per connection (section 4.2): at plug-in the module renders umtprd.conf from
 //     the slots as they are then, starts the responder, and binds the UDC, retried every 100 ms for
 //     up to 2 s while the kernel answers EBUSY (umtprd has not written its descriptors yet), then
@@ -118,6 +120,8 @@ constexpr Ms kPollMs = 1000;         // the UDC's state, while a connection is u
 constexpr Ms kSteadyMs = 60000;      // a connection this long resets the back-off
 // The back-off before the n-th try again (n from 1).
 Ms retryDelay(int failures);
+// usb.gadget.cable "udc": the wait between a host's leaving and the next responder.
+constexpr Ms kUdcRestartMs = 1000;
 
 // ---- The cable -----------------------------------------------------------------------------------
 
@@ -129,6 +133,11 @@ inline bool isComputer(Cable c) { return c == Cable::Sdp || c == Cable::Cdp; }
 // file has no USB device-side line (USB, SDP, CDP or DCP), so it is some other extcon (a jack, the
 // host port's). DCP wins over the others (a charger), then CDP, then SDP or USB.
 bool extconCable(std::string_view stateText, Cable* out);
+// The extcon to read, of every extcon's state file: the first that shows a cable, or else the first
+// with a USB device-side line ("" for none). A unit can have two with such a line (the device
+// port's PHY and the host port's, which reads USB=0 for ever); the first one alone could be the
+// wrong one.
+std::string pickExtcon(const std::vector<std::string>& stateTexts);
 // A UDC's state file (/sys/class/udc/<udc>/state) as the cable, for usb.gadget.cable "udc".
 Cable udcCable(std::string_view udcState);
 
@@ -283,7 +292,15 @@ class Connection {
  public:
     // supported: device.json has a usable gadget block and its UDC exists. Unsupported, nothing
     // ever starts.
-    explicit Connection(bool supported = false) : supported_(supported) {}
+    // cableFromUdc: the cable is the UDC's state (usb.gadget.cable "udc"). A UDC reads "not
+    // attached" for as long as no gadget is bound to it, so such a device cannot wait for a cable
+    // before it binds: once Nano has drawn, the responder runs and the gadget stays bound, awake,
+    // and the state reads "unplugged" until the UDC shows a host. When a host that was seen goes,
+    // the connection ends as at any unplug and the next one starts kUdcRestartMs later (the old
+    // responder is only signalled, and must have closed ep0 first). A responder that ends is
+    // started again after the back-off, cable or not.
+    explicit Connection(bool supported = false, bool cableFromUdc = false)
+        : supported_(supported), cableFromUdc_(cableFromUdc) {}
 
     // Nano has drawn its first frame: connections may start (latched).
     void setReady(Ms now);
@@ -331,6 +348,9 @@ class Connection {
     void fail(const char* why, Ms now);
 
     bool supported_ = false;
+    bool cableFromUdc_ = false;
+    bool hostSeen_ = false;     // cableFromUdc_: this connection has shown a host
+    Ms startAt_ = 0;            // cableFromUdc_: no new responder before this
     bool ready_ = false;
     bool asleep_ = false;
     Cable cable_ = Cable::None;
