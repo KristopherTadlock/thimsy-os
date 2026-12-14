@@ -643,11 +643,23 @@ std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir
     return raConfigDirFor(cfgText, defaultDir, raw) + "/MAME/MAME.opt";
 }
 
-std::string coreOptFor(const std::string& cfgText, const std::string& defaultDir, const std::string& library,
-                       const std::function<std::string(const std::string&)>& raw) {
+std::string coreOptFor(const std::string& cfgText, const std::string& cfgPath, const std::string& defaultDir,
+                       const std::string& library, const std::function<std::string(const std::string&)>& raw) {
     if (!safeFileName(library)) return std::string();
+    if (cfgValueOf(cfgText, "global_core_options") == "true") {
+        // RetroArch's one global options file is not in the config folder: it is core_options_path
+        // when that is set, else retroarch-core-options.cfg beside the config file RetroArch was
+        // started with (runloop.c's core options path: resolved against RARCH_PATH_CONFIG).
+        const std::string set = cfgValueOf(cfgText, "core_options_path");
+        if (!set.empty()) {
+            const std::string file = raw ? raw(set) : raRawPath(set);
+            return !file.empty() && file[0] == '/' && file.back() != '/' ? file : std::string();
+        }
+        const size_t slash = cfgPath.rfind('/');
+        if (slash == std::string::npos) return std::string();
+        return cfgPath.substr(0, slash) + "/retroarch-core-options.cfg";
+    }
     const std::string dir = raConfigDirFor(cfgText, defaultDir, raw);
-    if (cfgValueOf(cfgText, "global_core_options") == "true") return dir + "/retroarch-core-options.cfg";
     return dir + "/" + library + "/" + library + ".opt";
 }
 
@@ -664,7 +676,7 @@ std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, c
             if (readAt(dfd, name, &text, &st)) text.clear();   // no config yet: RetroArch's defaults
             close(dfd);
         }
-        const std::string opt = coreOptFor(text, defaultDir, library, raw);
+        const std::string opt = coreOptFor(text, cfg, defaultDir, library, raw);
         if (!opt.empty() && std::find(out.begin(), out.end(), opt) == out.end()) out.push_back(opt);
     }
     return out;
