@@ -46,6 +46,7 @@
 #include "FakeLauncher.h"  // G7-launch-b
 #include "FakePower.h"  // G7-power
 #include "FakeInput.h"  // G7-input
+#include "FakeMenuFeed.h"  // W40-D3c
 #include "FakeNetwork.h"  // G7-net
 #include "FakeEmulators.h"  // W8-EMU
 #include "FakeGamePause.h"  // W28-android-pause
@@ -167,6 +168,7 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->power = createFakePower();  // G7-power
     platform->actions = createFakeActions();  // G7-power
     platform->input = createFakeInput();  // G7-input
+    installMenuFeed();   // W40-D3c: the menu feed the runner's `feed` lines fill (FakeMenuFeed.h)
     platform->net = std::move(net);   // G7-net: the config's scripted networks and devices
     platform->boot = createFakeBoot(nanoOwnsBootScreen);   // W6-boot: the config's answer; nothing waits
     platform->caps = std::move(caps);   // W6-caps: the firmware's answers unless the config's "caps" says

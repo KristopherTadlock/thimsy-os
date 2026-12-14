@@ -2679,7 +2679,11 @@
   },
   "platform/host/FakeMenuFeed.cpp": {
    "includes": [
-    "nano:platform/seams/MenuFeed.h"
+    "nano:platform/host/FakeInput.h",
+    "nano:platform/host/FakeMenuFeed.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/MenuFeed.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/host/FakeNetwork.cpp": {
@@ -2793,6 +2797,7 @@
     "nano:platform/host/FakeGamePause.h",
     "nano:platform/host/FakeInput.h",
     "nano:platform/host/FakeLauncher.h",
+    "nano:platform/host/FakeMenuFeed.h",
     "nano:platform/host/FakeNetwork.h",
     "nano:platform/host/FakePower.h",
     "nano:platform/host/FakeSettings.h",
@@ -4766,6 +4771,16 @@
     "nano:test/host/headless/tests/headless_test_util.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "test/host/headless/tests/fake_menufeed_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/FakeInput.h",
+    "nano:platform/host/FakeMenuFeed.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/MenuFeed.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
   "test/host/headless/tests/fake_network_test.cpp": {

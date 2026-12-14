@@ -155,6 +155,17 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"http": {"zips": {"h/a.zip": {"/x": "y"}}}}}',
             '{"boot": {"http": {"files": {"h/a": "x"}, "zips": {"h/a": {"b": "c"}}}}}',
             '{"boot": {"http": {"routes": {}}}}',
+            '{"boot": {"overlay": "yes"}}',                         # W40-D3c
+            '{"boot": {}}\n{"feed": []}',
+            '{"boot": {}}\n{"feed": {"summon": 1}}',
+            '{"boot": {}}\n{"feed": [{"summon": 4}]}',
+            '{"boot": {}}\n{"feed": [{"summon": 1, "press": "A"}]}',
+            '{"boot": {}}\n{"feed": [{"press": "WARP"}]}',
+            '{"boot": {}}\n{"feed": [{"summon": 1, "hold_ms": 5}]}',
+            '{"boot": {}}\n{"feed": [{"press": "A", "hold_ms": -1}]}',
+            '{"boot": {}}\n{"feed": [{"event": [1, 2]}]}',
+            '{"boot": {}}\n{"feed": [{"event": [70000, 1, 1]}]}',
+            '{"boot": {}}\n{"feed": [{"key": "A"}]}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -253,6 +264,16 @@ class ScenarioFormat(util.TestCase):
         self.assertFalse(nano_scenario.match_value("", {"nonempty": True}))
 
     @unittest.skipUnless(POSIX and struct.calcsize("l") == 8, "struct input_event's 64-bit layout")
+    def test_feed_lines(self):
+        """W40-D3c: a feed item's control lines (FakeMenuFeed.h), each key edge with its SYN_REPORT."""
+        self.assertEqual(nano_scenario.feed_lines({"summon": 1}), ["feed 245 1 1"])
+        self.assertEqual(nano_scenario.feed_lines({"event": [3, 16, -1]}), ["feed 3 16 -1"])
+        self.assertEqual(nano_scenario.feed_lines({"press": "B", "hold_ms": 30}),
+                         ["feed 1 305 1", "feed 0 0 0", 30, "feed 1 305 0", "feed 0 0 0"])
+        steps = nano_scenario.parse('{"boot": {"overlay": true}}\n{"feed": [{"summon": 2}, {"press": "A"}]}')
+        self.assertTrue(steps[0]["boot"]["overlay"])
+        self.assertEqual(len(steps[1]["feed"]), 2)
+
     def test_input_events(self):
         data = nano_scenario.input_events(0x130, 1, now=12.5)
         self.assertEqual(len(data), 48)
@@ -476,6 +497,8 @@ def setprop(k, v):
     open(os.path.join(cfg["run_dir"], k), "w").write(v)
     event("prop", key=k, value=v)
 event("start", pid=os.getpid(), config="")
+if "--overlay" in sys.argv:
+    event("display", op="start", overlay=True)
 ctl = os.open(cfg["control"], os.O_RDWR | os.O_NONBLOCK)
 pad = os.open(cfg["devices"][0]["path"], os.O_RDONLY | os.O_NONBLOCK)
 rules = [i for i, r in enumerate(cfg["shell"]["rules"]) if "settings get global fake".startswith(r["match"])]
@@ -492,6 +515,9 @@ while True:
         if cmd[0] == "barrier": barrier = cmd[1] == "on"; grants = 0
         elif cmd[0] == "grant": grants += int(cmd[1])
         elif cmd[0] == "capture": capture = cmd[1]
+        elif cmd[0] == "feed":
+            t, c, v = (int(x, 0) for x in cmd[1].split())
+            event("feed", type=t, code=c, value=v)
         elif cmd[0] == "quit":
             if os.environ.get("FAKE_ASAN_AT_QUIT"):
                 sys.stderr.write("==1==ERROR: AddressSanitizer: heap-use-after-free on address 0x1\n"); sys.stderr.flush()
@@ -590,6 +616,17 @@ class RunnerWithAFakeNano(util.TestCase):
         self.assertIn("settings get global fake", str(cm.exception))
         # Unless the scenario allows it.
         self.run_text('{"boot": {"shell": {"unexpected": "allow"}}}\n{"expect": {"present_count_at_least": 1}}', "f3")
+
+    def test_overlay_and_feed(self):
+        """W40-D3c: boot.overlay starts the program with --overlay, and a feed step reaches it on the
+        control FIFO as `feed T C V` lines."""
+        run = self.run_text('{"boot": {"overlay": true, "shell": {"unexpected": "allow"}}}\n'
+                            '{"expect": {"event": {"ev": "display", "op": "start", "overlay": true}}}\n'
+                            '{"feed": [{"summon": 1}, {"press": "B", "hold_ms": 10}]}\n'
+                            '{"expect": {"event": {"ev": "feed", "type": 1, "code": 305, "value": 0}}}\n'
+                            '{"quit": true}', "overlay")
+        feeds = [(e["type"], e["code"], e["value"]) for e in run.events.all if e.get("ev") == "feed"]
+        self.assertEqual(feeds, [(245, 1, 1), (1, 305, 1), (0, 0, 0), (1, 305, 0), (0, 0, 0)])
 
     def test_a_crash_is_not_a_launch(self):
         """test-quality-3: Nano aborting after launch_app but before do_launch is no hand-off."""

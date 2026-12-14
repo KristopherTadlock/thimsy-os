@@ -43,7 +43,19 @@ class FakeDisplay : public nanoplat::Display {
         gRecord = DisplayRecord();
     }
 
-    int startScanout(int earlyDrmFd, bool, bool (*)()) override {
+    int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
+        // `nano-headless --overlay` (W40-D3c), as Linux's `nano --overlay`: the game has the panel, so
+        // no splash and no scanout; the menu goes through the overlay layer (FakeOverlayLayer.h).
+        if (overlayMode) {
+            overlay_ = true;
+            {
+                std::lock_guard<std::mutex> lock(gRecordMu);
+                gRecord.starts++;
+                gRecord.overlay = true;
+            }
+            event("display", "\"op\":\"start\",\"overlay\":true");
+            return -1;
+        }
         drm_->earlySplash(earlyDrmFd);  // as on Linux: no SurfaceFlinger, so always the panel
         const int w = drm_->active() ? drm_->width() : 0;
         const int h = drm_->active() ? drm_->height() : 0;
@@ -59,6 +71,12 @@ class FakeDisplay : public nanoplat::Display {
     }
 
     bool releaseForChild() override {
+        if (overlay_) {
+            // As Linux's Display (CU-W40-D3-6): the overlay instance never held the panel.
+            ALOGI("fake display: the overlay instance holds no panel");
+            event("display", "\"op\":\"release\",\"overlay\":true,\"ok\":false");
+            return false;
+        }
         if (released_ || !drm_->active()) {
             ALOGW("fake display: release without the panel");
             return false;
@@ -100,6 +118,7 @@ class FakeDisplay : public nanoplat::Display {
 
  private:
     std::unique_ptr<HostDrm> drm_;
+    bool overlay_ = false;  // startScanout ran in overlay mode (W40-D3c)
     bool released_ = false;
     bool panelAsked_ = false;
 };

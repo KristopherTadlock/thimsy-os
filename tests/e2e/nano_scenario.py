@@ -57,10 +57,16 @@ SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
          "expect_shader",
-         "press", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
+         "press", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
-               "emulators", "caps", "http")
+               "emulators", "caps", "http", "overlay")
+# boot.overlay: nano-headless runs as `--overlay`, the instance Linux's stage starts over a game
+# (main_headless.cpp, W40-D3c, CU-W40-D3-6): the fake display leaves the panel to the game and the menu
+# goes through the overlay layer (FakeOverlayLayer.h). Its input comes through the "feed" step, as
+# padd's tap (FakeMenuFeed.h).
+FEED_FIELDS = ("summon", "press", "event")
+MENU_SUMMON_EVENT = 0xF5   # nanoseam::kMenuSummonEvent (platform/seams/MenuFeed.h)
 # boot.http: the files the local HTTP fixture serves (nano/test/host/fixtures/http/http_fixture.py),
 # by "<host>/<path>" as the host's fake Http asks for them (platform/host/Http.cpp): plain files, and
 # zips given as {entry path: text}. The runner serves them for the whole scenario and passes the
@@ -234,6 +240,8 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
                 not all(isinstance(x, bool) for x in caps.values()):
             raise ScenarioError("%s: boot.caps is \"linux\" or maps %s to true or false" % (where, ", ".join(CAP_FIELDS)))
         _check_http(v.get("http", {}), where)
+        if not isinstance(v.get("overlay", False), bool):
+            raise ScenarioError("%s: boot.overlay is true or false" % where)
     elif kind == "expect":
         if not isinstance(v, dict) or not v or set(v) - set(EXPECT_FIELDS):
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
@@ -266,6 +274,11 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         key_code(v)
         if "hold_ms" in step and (not isinstance(step["hold_ms"], int) or step["hold_ms"] < 0):
             raise ScenarioError("%s: hold_ms is a non-negative integer" % where)
+    elif kind == "feed":
+        if not isinstance(v, list) or not v:
+            raise ScenarioError("%s: feed lists events" % where)
+        for item in v:
+            _check_feed_item(item, where)
     elif kind in ("frames", "wait_ms"):
         if not isinstance(v, int) or isinstance(v, bool) or v < 0:
             raise ScenarioError("%s: %s is a non-negative integer" % (where, kind))
@@ -284,6 +297,39 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     elif kind == "quit":
         if v not in (True, {}):
             raise ScenarioError("%s: quit is true" % where)
+
+
+def _check_feed_item(item: Any, where: str) -> None:
+    """One item of a "feed" step: {"summon": 1..3}, {"press": key, "hold_ms": N} or
+    {"event": [type, code, value]}."""
+    if not isinstance(item, dict) or len(set(item) & set(FEED_FIELDS)) != 1 or \
+            set(item) - set(FEED_FIELDS) - {"hold_ms"}:
+        raise ScenarioError("%s: each feed item has one of %s" % (where, ", ".join(FEED_FIELDS)))
+    if "hold_ms" in item and ("press" not in item or not isinstance(item["hold_ms"], int)
+                              or isinstance(item["hold_ms"], bool) or item["hold_ms"] < 0):
+        raise ScenarioError("%s: hold_ms goes with a feed press, a non-negative integer" % where)
+    if "summon" in item and item["summon"] not in (1, 2, 3):
+        raise ScenarioError("%s: a feed summon is 1 (Quick Menu), 2 (Applications) or 3 (button map)" % where)
+    if "press" in item:
+        key_code(item["press"])
+    if "event" in item:
+        e = item["event"]
+        if not isinstance(e, list) or len(e) != 3 or \
+                not all(isinstance(x, int) and not isinstance(x, bool) for x in e) or \
+                not (0 <= e[0] <= 0xFFFF and 0 <= e[1] <= 0xFFFF and -2 ** 31 <= e[2] < 2 ** 31):
+            raise ScenarioError("%s: a feed event is [type, code, value]" % where)
+
+
+def feed_lines(item: Dict[str, Any]) -> List[Any]:
+    """The control lines one feed item writes, with the pause between a press's down and up as a
+    number of milliseconds (CU-W40-D3-6: each key edge is followed by its SYN_REPORT, as padd's tap)."""
+    if "summon" in item:
+        return ["feed %d %d 1" % (MENU_SUMMON_EVENT, item["summon"])]
+    if "event" in item:
+        return ["feed %d %d %d" % tuple(item["event"])]
+    code = key_code(item["press"])
+    return ["feed %d %d 1" % (EV_KEY, code), "feed %d 0 0" % EV_SYN, item.get("hold_ms", 80),
+            "feed %d %d 0" % (EV_KEY, code), "feed %d 0 0" % EV_SYN]
 
 
 def _relative_path(p: Any) -> bool:
@@ -506,8 +552,10 @@ class HeadlessRun:
         self.starts += 1
         log = open(self.log_path, "ab")
         try:
-            self.proc = self.jail.spawn(["/opt/nano/" + os.path.basename(self.binary), "--host-config",
-                                         HEADLESS_DIR + "/host.json"], env, aslr_off=True,
+            argv = ["/opt/nano/" + os.path.basename(self.binary), "--host-config", HEADLESS_DIR + "/host.json"]
+            if self.boot.get("overlay", False):
+                argv.append("--overlay")
+            self.proc = self.jail.spawn(argv, env, aslr_off=True,
                                         name="nano-%d" % self.starts, stdout=log, stderr=subprocess.STDOUT)
         finally:
             log.close()
@@ -639,6 +687,13 @@ class HeadlessRun:
                 raise ScenarioFailure("%s: shell commands that must not run: %s" % (where, bad))
         elif kind == "press":
             self.press(key_code(v), step.get("hold_ms", 80), step.get("device"))
+        elif kind == "feed":
+            for item in v:
+                for line in feed_lines(item):
+                    if isinstance(line, int):
+                        time.sleep(line * self.time_scale / 1000.0)
+                    else:
+                        self.fifos.control(line)
         elif kind == "frames":
             target = self.presents() + v
             self.fifos.control("grant %d" % v)

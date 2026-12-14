@@ -1,0 +1,28 @@
+# W40-D3c (docs/linux/DECISIONS.md CU-W40-D3-6): the Quick Menu over a game, as Linux's stage runs it.
+# nano-headless starts as `--overlay` (boot.overlay): the fake display leaves the panel to the game
+# (no splash), and the menu goes through the overlay layer seam (FakeOverlayLayer.h), whose layer is
+# made at start. A summon as padd makes it (qs_summon and show_overlay, overlay.md 4.2) raises the
+# layer: one first frame, then one show with "stale": false, the game paused (FakeGamePause) and the
+# game's pad silenced (drop_input), which opens the menu feed (FakeMenuFeed.h, padd's tap on Linux).
+# Back, pressed on the feed, closes the Quick Menu: one hide, the game resumed, the pad let go.
+# TODO(G10): nano-headless does not build in every environment yet (AOSP libziparchive), and this
+# scenario has not run: its waits and the Back press are first guesses, fixed from the first run's
+# events, as the other scenarios' key sequences.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb"}}}
+{"expect": {"event": {"ev": "display", "op": "start", "overlay": true}}, "within_ms": 30000, "note": "no splash: the panel is the game's"}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 10000, "note": "the layer is made once, at start"}
+{"expect": {"event": {"ev": "input", "op": "standby", "on": true}}, "note": "the parked overlay keeps the feed's standby connection"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "frame", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000, "note": "shown only with a fresh frame"}
+{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": true}}, "within_ms": 5000, "note": "drop_input: the menu feed is open"}
+{"expect_prop": {"key": "sys.gammaos.nano.qs_summon", "equals": "0"}, "within_ms": 5000, "note": "the request consumed"}
+{"wait_ms": 500}
+{"feed": [{"press": "B"}], "note": "Back on padd's tap"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "resume"}}, "within_ms": 5000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": false}}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 5000}
+{"expect": {"exited": false}, "note": "the overlay instance stays parked for the next summon"}
+{"quit": true}
