@@ -50,6 +50,8 @@
  *                   connector lists one 640x960 mode; its mode set lights both CRTCs, the lower at
  *                   y=480; each flip goes to both, the lower with no event; the atomic cap is refused
  *   stack_mismatch  panels of two widths: the top panel's own mode, and the atomic cap passes
+ *   stack_mismatch_caps  the same for a game that asks for the atomic cap before it reads the device
+ *   stack_caps_first  two panels that stack, the cap asked for first: refused, then the stacked mode
  *   stack_turned    the turned copy at 180 degrees: not stacked, the top panel's own mode
  *   stack_colour    a stacked game's colour file goes on both CRTCs, and again on both when it changes
  *   colour          the colour file as DISPLAY-2 writes it (matrix, gains, dim): with a CTM and a
@@ -1208,8 +1210,11 @@ static void scenario_stack(void) {
     no_violations();
 }
 
-/* Stacking needs two panels of one width: a lower panel 480 wide leaves the game the top one. */
-static void scenario_stack_mismatch(void) {
+/* Stacking needs two panels of one width: a lower panel 480 wide leaves the game the top one, and
+ * its atomic cap. caps_first: the game asks for the cap straight after opening the card, before it
+ * has read anything (review of #85, round 2: the cap was then refused on THIMSY_OUTPUT_BELOW alone,
+ * though the panels never stacked). */
+static void stack_mismatch(int caps_first) {
     drmModeResPtr res;
     drmModeConnectorPtr c;
     setenv("THIMSY_OUTPUT", "DSI-1", 1);
@@ -1217,13 +1222,42 @@ static void scenario_stack_mismatch(void) {
     dev_two_panels();
     fk_add_connector(73, DRM_MODE_CONNECTOR_DSI, 3, 1);
     fk_add_connector_mode(73, 480, 640, 60, 1);
+    if (caps_first)
+        CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0 && fk_cap_atomic(),
+              "the atomic cap is the game's before it has read the device: the panels do not stack");
     res = drmModeGetResources(10);
+    CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 70, "the game sees the top panel's connector");
     drmModeFreeResources(res);
     c = drmModeGetConnector(10, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 480, "the top panel's own mode (%ux%u)",
           c ? c->modes[0].hdisplay : 0, c ? c->modes[0].vdisplay : 0);
     drmModeFreeConnector(c);
-    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0, "the atomic cap is the game's again");
+    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0 && fk_cap_atomic(), "the atomic cap is the game's again");
+    no_violations();
+}
+
+static void scenario_stack_mismatch(void) { stack_mismatch(0); }
+static void scenario_stack_mismatch_caps(void) { stack_mismatch(1); }
+
+/* Two panels that do stack, and a game that asks for the atomic cap first: the stack is decided at
+ * the cap, which is refused, and the game's own reads then show the stacked mode. */
+static void scenario_stack_caps_first(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    setenv("THIMSY_OUTPUT", "DSI-1", 1);
+    setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
+    dev_two_panels();
+    errno = 0;
+    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == -1 && errno == EOPNOTSUPP && !fk_cap_atomic(),
+          "the atomic cap is refused before the game has read the device: its panels stack");
+    CHECK(fk_connector_probes() == 0, "decided without a probe: the panels' modes were there");
+    res = drmModeGetResources(10);
+    CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 70, "the game sees the top panel's connector alone");
+    drmModeFreeResources(res);
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 960,
+          "with the stacked mode (%ux%u)", c ? c->modes[0].hdisplay : 0, c ? c->modes[0].vdisplay : 0);
+    drmModeFreeConnector(c);
     no_violations();
 }
 
@@ -2154,6 +2188,7 @@ static const scenario kScenarios[] = {
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},
     {"stack", scenario_stack},                 {"stack_mismatch", scenario_stack_mismatch},
+    {"stack_mismatch_caps", scenario_stack_mismatch_caps}, {"stack_caps_first", scenario_stack_caps_first},
     {"stack_turned", scenario_stack_turned},   {"stack_colour", scenario_stack_colour},
     {"colour_dim", scenario_colour_dim},       {"colour_atomic", scenario_colour_atomic},
     {"refresh_lock", scenario_refresh_lock},

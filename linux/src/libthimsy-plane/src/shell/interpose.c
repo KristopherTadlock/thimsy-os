@@ -554,11 +554,46 @@ static void stack_flip_below_locked(int fd, uint32_t crtc_id, uint32_t fb, uint3
         tp_log("Dual-Stack Display: a lower-panel flip was refused; it skips such frames");
 }
 
+/* With tp_g.lock held, for a game that asks for the atomic cap: whether it is, or will be, shown the
+ * stacked mode. A game may set its caps straight after opening the card, before the reads that
+ * decide the stack (its resources: both panels and the lease's two CRTCs; the top connector: modes
+ * that stack), so the hook makes those reads itself here, through the same steps. 1: stacked. 0: not
+ * (why is logged where it was found). -1: this fd would not say. */
+static int stack_resolve_locked(int fd) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    int ok;
+    if (s_stack.ready) return 1;
+    if (!stack_wanted_locked()) return 0;
+    if (tp_real.drmModeGetResources == NULL || tp_real.drmModeGetConnector == NULL ||
+        tp_real.drmModeGetConnectorCurrent == NULL)
+        return -1;
+    res = tp_real.drmModeGetResources(fd);
+    if (res == NULL) return -1;
+    filter_resources_locked(fd, res); /* the top panel's connector, and through it stack_found_locked */
+    drmModeFreeResources(res);
+    if (!s_stack.want || !s_out.active || s_stack.below_id == 0) return 0;
+    /* The top connector's modes as the kernel holds them; a list never filled is probed, as the
+     * game's own drmModeGetConnector would. */
+    c = tp_real.drmModeGetConnectorCurrent(fd, s_out.id);
+    if (c != NULL && c->count_modes <= 0) {
+        drmModeFreeConnector(c);
+        c = tp_real.drmModeGetConnector(fd, s_out.id);
+    }
+    if (c == NULL) return -1;
+    ok = c->connection != DRM_MODE_DISCONNECTED && c->count_modes > 0 && c->modes != NULL && stack_ready_locked(fd, c);
+    drmModeFreeConnector(c);
+    return ok;
+}
+
 /* drmSetClientCap: the stacked view is the legacy mode set and flip's (SDL's KMSDRM and RetroArch's
- * drm_ctx use them), so a stacked game asking for the atomic cap is refused it and stays legacy. The
- * hook's own menu asks the real function. */
+ * drm_ctx use them), so a stacked game asking for the atomic cap is refused it and stays legacy. Only
+ * a stacked one: THIMSY_OUTPUT_BELOW alone does not make the panels stack, so the stack is decided
+ * first (stack_resolve_locked), and a game whose panels do not stack gets the cap it asked for. Where
+ * the fd would not say, the cap is refused, as it was before the stack was decided here. The hook's
+ * own menu asks the real function. */
 TP_EXPORT int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
-    int want;
+    int stacked;
     tp_real_resolve();
     if (tp_real.drmSetClientCap == NULL) {
         errno = ENOSYS;
@@ -566,9 +601,14 @@ TP_EXPORT int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
     }
     if (capability == DRM_CLIENT_CAP_ATOMIC && value != 0 && !tp_g.forked) {
         pthread_mutex_lock(&tp_g.lock);
-        want = stack_wanted_locked();
+        stacked = stack_resolve_locked(fd);
+        if (stacked == 0 && s_stack.want) {
+            /* The game is atomic from here on: the stacked mode is not shown to it later either. */
+            tp_log("THIMSY_OUTPUT_BELOW=%s: the panels do not stack at the game's atomic cap: one panel", s_stack.below);
+            s_stack.want = 0;
+        }
         pthread_mutex_unlock(&tp_g.lock);
-        if (want) {
+        if (stacked != 0) {
             tp_log("Dual-Stack Display: the game's atomic cap is refused (the stacked view is legacy)");
             errno = EOPNOTSUPP;
             return -1;
