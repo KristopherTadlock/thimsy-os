@@ -54,6 +54,7 @@ cc_binary {
         "platform/firmware/*.cpp",
         "NanoMenu.cpp",
         "NanoLaunchCommit.cpp",            // the launch handshake's writes (G7-launch-a)
+        "NanoPkgList.cpp",                 // the per-app package lists (CU-DUAL-PANEL-8)
         "NanoMenuDrm.cpp",
         "NanoMenuDrmBuffers.cpp", // the render targets' buffer back end (AHardwareBuffer, gralloc)
         "NanoMenuRgbFollow.cpp",

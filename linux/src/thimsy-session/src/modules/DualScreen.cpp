@@ -27,6 +27,17 @@ namespace {
 
 enum Timer { kTimerSettle = 1, kTimerMainTrial = 2 };
 
+// One lease's objects for both panels of a Dual-Stack game (CU-DUAL-PANEL-8): the first set's, then
+// the second's.
+std::vector<uint32_t> stackedObjects(const std::vector<kms::LeaseSet>& sets) {
+    std::vector<uint32_t> out;
+    for (const kms::LeaseSet& s : sets) {
+        const std::vector<uint32_t> o = s.objects();
+        out.insert(out.end(), o.begin(), o.end());
+    }
+    return out;
+}
+
 // A hotplug's settle time when device.json gives none (DisplayRoute's, core/DisplayRoute.h).
 constexpr int kMaxSettleMs = 10000;
 
@@ -128,6 +139,10 @@ class DualScreenModule : public Module {
             ctx.log("dual: " + game.definition + " takes no plane hook: no leases, one screen");
             return;
         }
+        // Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): Nano's launch.json marks a game on its
+        // list; on two panels it gets one lease of both, the overlay none (no Control Center, as
+        // nano-144's controlCenterActive leaves a dual-stack app alone).
+        const bool stacked = panels && extraField(game, kLaunchDualStack) == "1";
         std::string err;
         if (!takeCard(ctx, &err)) {
             ctx.log("dual: no leases for this launch: " + err);
@@ -139,6 +154,24 @@ class DualScreenModule : public Module {
             !kms::planLeases(card, {mainOutput, secondOutput}, &sets, &err)) {
             ctx.log("dual: no leases for this launch: " + err);
             release(ctx);
+            return;
+        }
+        if (stacked) {
+            Lease l;
+            l.fd = kms::createLease(card_, io_.ioctl, stackedObjects(sets), &l.lessee, &err);
+            if (l.fd < 0) {
+                ctx.log("dual: no lease for this Dual-Stack game: " + err);
+                release(ctx);
+                return;
+            }
+            l.connector = sets[0].connector;
+            leases_.push_back(l);
+            below_ = sets[1].connector;
+            ctx.store().set(kKeyDisplayLeased, l.connector + "+" + below_);
+            ctx.log("dual: leased " + l.connector + " and " + below_ + " to " + game.definition +
+                    " (Dual-Stack Display: " + l.connector + " on top)");
+            mainNow_.clear();
+            fds.push_back({l.fd, LaunchFd::To::Game});
             return;
         }
         for (const kms::LeaseSet& s : sets) {
@@ -160,8 +193,15 @@ class DualScreenModule : public Module {
     }
 
     // The game's output, for the plane hook's output filter and colour (interpose.c): the main
-    // screen it was leased; "panel" names the built-in panel.
+    // screen it was leased; "panel" names the built-in panel. A Dual-Stack game's lease holds both
+    // panels: THIMSY_OUTPUT names the top one and THIMSY_OUTPUT_BELOW the one under it, which the
+    // hook stacks into one tall screen (CU-DUAL-PANEL-8).
     void gameEnvironment(Context&, const GameInfo&, Env& env) override {
+        if (leases_.size() == 1 && !below_.empty()) {
+            env.set("THIMSY_OUTPUT", leases_[0].connector);
+            env.set(kEnvOutputBelow, below_);
+            return;
+        }
         if (leases_.size() != 2) return;
         env.set("THIMSY_OUTPUT", mainNow_ == kMainPanel ? std::string(kDisplayPanel) : leases_[0].connector);
     }
@@ -176,6 +216,11 @@ class DualScreenModule : public Module {
     };
 
     std::string cardPath(Context& ctx) const { return ctx.path(kDualCardPath); }
+
+    static std::string extraField(const GameInfo& game, const char* name) {
+        const auto it = game.extra.find(name);
+        return it == game.extra.end() ? std::string() : it->second;
+    }
 
     // Opens the card and takes its master. False with *err (and the card closed) when either fails.
     bool takeCard(Context& ctx, std::string* err) {
@@ -203,6 +248,7 @@ class DualScreenModule : public Module {
         }
         const bool had = !leases_.empty();
         leases_.clear();
+        below_.clear();
         if (card_ >= 0) {
             if (!kms::dropMaster(card_, io_.ioctl, &err)) ctx.log("dual: " + err);
             ::close(card_);
@@ -297,6 +343,7 @@ class DualScreenModule : public Module {
     int panels_ = 1;   // device.json's panels.count
     int card_ = -1;
     std::vector<Lease> leases_;
+    std::string below_;   // a Dual-Stack game's lower panel (its one lease holds both), else ""
     std::string mainNow_;
     bool trialOpen_ = false;   // Main Screen's trial: the built-in screen is main until kept or its end
 };

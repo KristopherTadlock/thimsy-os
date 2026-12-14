@@ -43,6 +43,7 @@
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
+#include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
 #include "NanoShadeCompile.h" // custom presets: the compile driver's status and its start (W40-D6c)
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
@@ -183,12 +184,6 @@ static void ps3InfoRow(std::string& body, const char* label, const std::string& 
     body += l; body += v; body += "\n";
 }
 
-// Forward declarations for the per-app sysprop-list helpers (defined lower in this file). The
-// dual-screen detect prompt (ps3XmbSelect / pollDualScreenDetect, higher up) reads and writes the
-// "don't ask again" list before the definitions appear.
-// nanoPkgListRead is declared in NanoMenu.h (shared with loadInstalledApps); external linkage.
-static bool nanoPkgListHas(const char* baseProp, const std::string& pkg);
-static void nanoPkgListSet(const char* baseProp, const std::string& pkg, bool enable);
 // Pinned-apps sysprop-list base key. Named here (before buildPs3Cats / buildPinnedAppsSubmenu use
 // it) though the dual-stack / primary-screen keys stay next to their wrappers lower down.
 static const char* kPinnedAppsProp = "persist.gammaos.nano.pinned_pkgs";
@@ -13525,99 +13520,15 @@ void NanoMenu::closePs3Dialog(bool apply) {
 // short list of real per-item actions over the focused column item. A separate
 // modal from the theme chooser so Information can open a dialog cleanly.
 // ---------------------------------------------------------------------------
-// -- Per-app allowlist helpers (comma-separated sysprop lists with _1/_2/... continuations) -----
-// Generic read/write for a base prop plus any sequential base_1/base_2/... continuations
-// (comma-separated, split to beat the ~91-char sysprop value cap). Used for both the framework
-// Dual-Stack allowlist (persist.gammaos.dualstack.pkgs, read by DualStackPropertyUtils.java) and
-// the nano "Run on primary screen" allowlist (persist.gammaos.nano.primary_pkgs, read by the same
-// util). nano toggles a package in/out from the XMB option menu.
-std::vector<std::string> nanoPkgListRead(const char* baseProp) {
-    std::vector<std::string> out;
-    auto addFrom = [&](const char* raw) {
-        std::string s(raw);
-        size_t start = 0;
-        while (start <= s.size()) {
-            size_t comma = s.find(',', start);
-            size_t end = (comma == std::string::npos) ? s.size() : comma;
-            std::string tok = s.substr(start, end - start);
-            size_t a = tok.find_first_not_of(" \t");
-            size_t b = tok.find_last_not_of(" \t");
-            if (a != std::string::npos) {
-                tok = tok.substr(a, b - a + 1);
-                if (!tok.empty()) out.push_back(tok);
-            }
-            if (comma == std::string::npos) break;
-            start = comma + 1;
-        }
-    };
-    char v[PROPERTY_VALUE_MAX];
-    property_get(baseProp, v, "");
-    addFrom(v);
-    for (int i = 1; ; i++) {
-        char key[96];
-        snprintf(key, sizeof key, "%s_%d", baseProp, i);
-        property_get(key, v, "");
-        if (v[0] == '\0') break;   // first empty continuation ends the list (matches the framework reader)
-        addFrom(v);
-    }
-    return out;
-}
+// -- Per-app allowlist helpers: nanoPkgListRead / Has / Set are NanoPkgList.h's (shared with the
+// platforms, which read the same lists at a launch; CU-DUAL-PANEL-8).
 
-static bool nanoPkgListHas(const char* baseProp, const std::string& pkg) {
-    if (pkg.empty()) return false;
-    for (const auto& p : nanoPkgListRead(baseProp))
-        if (p == pkg) return true;
-    return false;
-}
-
-static void nanoPkgListSet(const char* baseProp, const std::string& pkg, bool enable) {
-    if (pkg.empty()) return;
-    std::vector<std::string> pkgs = nanoPkgListRead(baseProp);
-    bool present = false;
-    for (const auto& p : pkgs)
-        if (p == pkg) { present = true; break; }
-    if (enable == present) return;   // already in the desired state -> no write
-    if (enable) pkgs.push_back(pkg);
-    else pkgs.erase(std::remove(pkgs.begin(), pkgs.end(), pkg), pkgs.end());
-
-    // Re-pack the list comma-joined into the base prop + _1/_2/..., keeping each value within the
-    // sysprop cap (PROPERTY_VALUE_MAX counts the NUL, so 91 usable chars).
-    const size_t kCap = PROPERTY_VALUE_MAX - 1;
-    std::vector<std::string> chunks;
-    std::string cur;
-    for (const auto& p : pkgs) {
-        size_t addLen = cur.empty() ? p.size() : p.size() + 1;   // +1 for the joining comma
-        if (!cur.empty() && cur.size() + addLen > kCap) { chunks.push_back(cur); cur.clear(); }
-        if (!cur.empty()) cur += ",";
-        cur += p;
-    }
-    if (!cur.empty()) chunks.push_back(cur);
-
-    property_set(baseProp, chunks.empty() ? "" : chunks[0].c_str());
-    int idx = 1;
-    for (; idx < (int)chunks.size(); idx++) {
-        char key[96];
-        snprintf(key, sizeof key, "%s_%d", baseProp, idx);
-        property_set(key, chunks[idx].c_str());
-    }
-    // Clear any leftover continuation props left behind by a previously longer list.
-    for (; ; idx++) {
-        char key[96];
-        snprintf(key, sizeof key, "%s_%d", baseProp, idx);
-        char v[PROPERTY_VALUE_MAX];
-        property_get(key, v, "");
-        if (v[0] == '\0') break;
-        property_set(key, "");
-    }
-}
-
-static const char* kDualstackProp   = "persist.gammaos.dualstack.pkgs";
 static const char* kPrimaryScreenProp = "persist.gammaos.nano.primary_pkgs";
 static const char* kBackgroundProp  = "persist.gammaos.nano.background_pkgs";
 // kPinnedAppsProp is defined near the top of this file (buildPs3Cats uses it before this point).
 
-bool NanoMenu::dualstackHas(const std::string& pkg) { return nanoPkgListHas(kDualstackProp, pkg); }
-void NanoMenu::dualstackSet(const std::string& pkg, bool enable) { nanoPkgListSet(kDualstackProp, pkg, enable); }
+bool NanoMenu::dualstackHas(const std::string& pkg) { return nanoPkgListHas(kDualstackPkgsProp, pkg); }
+void NanoMenu::dualstackSet(const std::string& pkg, bool enable) { nanoPkgListSet(kDualstackPkgsProp, pkg, enable); }
 
 // "Run on primary screen": launch this app's main activity on the primary/bottom display (see
 // RootWindowContainer.getNanoTargetDisplayId), so a dual-SCREEN app gets primary-on-bottom + both

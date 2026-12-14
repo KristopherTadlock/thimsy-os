@@ -1339,7 +1339,11 @@ TEST_F(LauncherTest, TheFactsFromTheStore) {
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     property_set("ro.thimsy.device.panel.rotation", "270");
     property_set("sys.thimsy.padd.player.2", "/dev/input/event9 045e:028e Xbox 360 Controller");
+    EXPECT_TRUE(f.dualStack.empty());
+    property_set("persist.gammaos.dualstack.pkgs", "com.dsemu.drastic,emu:melonds");
+    property_set("persist.gammaos.dualstack.pkgs_1", "org.ppsspp.ppsspp");
     f = nanolinux::launcher::gameFactsNow();
+    EXPECT_EQ(f.dualStack, (std::vector<std::string>{"com.dsemu.drastic", "emu:melonds", "org.ppsspp.ppsspp"}));
     EXPECT_EQ(f.locale, "fr-FR");
     EXPECT_TRUE(f.docked);
     EXPECT_EQ(f.output, "HDMI-A-1");
@@ -1501,6 +1505,11 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(v.getString("system"), "psp");
     EXPECT_EQ(v.getString("package"), "org.ppsspp.ppsspp");
     EXPECT_EQ(v.find("sdl"), nullptr);   // the session's default, system: the definition's sdl is no preload
+    EXPECT_EQ(v.find("dual_stack"), nullptr);   // not on Dual-Stack Display's list
+    // On the list (CU-DUAL-PANEL-8): the session leases it both panels.
+    facts.dualStack = {"com.dsemu.drastic", "org.ppsspp.ppsspp"};
+    ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, vars), &v));
+    EXPECT_EQ(v.getString("dual_stack"), "1");
     // Docked (D-2c): the connector, rotation 0, THIMSY_OUTPUT.
     facts.docked = true;
     facts.output = "HDMI-A-1";
@@ -1509,6 +1518,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(v.getString("output"), "HDMI-A-1");
     EXPECT_EQ(v.getInt("rotation", -1), 0);
     EXPECT_EQ(v.find("env")->getString("THIMSY_OUTPUT"), "HDMI-A-1");
+    EXPECT_EQ(v.find("dual_stack"), nullptr);   // docked: the TV, not the two panels
     // RetroArch's: linked, closed by its QUIT command.
     ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("snes9x", "/r/a.sfc"), defs, context(), &plan, &err));
     ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, {}), &v));

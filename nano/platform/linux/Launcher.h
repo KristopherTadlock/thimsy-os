@@ -194,6 +194,9 @@ struct GameFacts {
     std::string output;          // that connector ("HDMI-A-1") while docked, else ""
     int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation)
     std::vector<std::string> players;   // sys.thimsy.padd.player.1 to .kPlayers, "" where unset
+    // Dual-Stack Display's packages (persist.gammaos.dualstack.pkgs, NanoPkgList.h): a game whose
+    // package is here spans both panels of a two-panel device (DUAL-PANEL-c, CU-DUAL-PANEL-8).
+    std::vector<std::string> dualStack;
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
@@ -337,9 +340,11 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
 // first_frame_timeout_s; and, kept by the session as strings for the modules: system, core, package,
-// entry, exit_key, close_key, rotation_mode, sdl_program). env is the plan's, then `variables`, whose
-// values win. Docked: output is the connector and rotation 0; else no output (the stage's default
-// connector) and the panel's rotation.
+// entry, exit_key, close_key, rotation_mode, sdl_program, dual_stack). env is the plan's, then
+// `variables`, whose values win. Docked: output is the connector and rotation 0; else no output (the
+// stage's default connector) and the panel's rotation. dual_stack is "1" when the plan's package is
+// in facts.dualStack and the game is not docked (the session leases it both panels; CU-DUAL-PANEL-8),
+// else left out.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
 // launch.json's rotation: 0 while docked, else the panel's (90, 180 or 270; anything else is 0).
 int launchRotation(const GameFacts& facts);

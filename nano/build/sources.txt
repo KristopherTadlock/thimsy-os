@@ -32,6 +32,7 @@ NanoBootSequence.cpp
 NanoPlatform.cpp
 NanoMenu.cpp
 NanoLaunchCommit.cpp
+NanoPkgList.cpp
 NanoMenuXmb.cpp
 NanoMenuShaders.cpp
 NanoMenuEffects.cpp

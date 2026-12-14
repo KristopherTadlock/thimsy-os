@@ -1237,6 +1237,7 @@
     "nano:NanoPadActions.h",
     "nano:NanoPadMerge.h",
     "nano:NanoPadRemap.h",
+    "nano:NanoPkgList.h",
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
@@ -1511,6 +1512,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoPkgList.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -1710,6 +1712,12 @@
   "NanoPadTransform.h": {
    "includes": [
     "nano:NanoPadRemap.h"
+   ]
+  },
+  "NanoPkgList.cpp": {
+   "includes": [
+    "nano:NanoPkgList.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "NanoPlatform.cpp": {
@@ -3320,6 +3328,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoPkgList.h",
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:platform/linux/Emulators.h",
@@ -8248,6 +8257,12 @@
    ],
    "needs": {}
   },
+  "NanoPkgList.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "NanoPlatform.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9873,6 +9888,7 @@
    "NanoPlatform.cpp": "",
    "NanoMenu.cpp": "",
    "NanoLaunchCommit.cpp": "",
+   "NanoPkgList.cpp": "",
    "NanoMenuXmb.cpp": "",
    "NanoMenuShaders.cpp": "",
    "NanoMenuEffects.cpp": "",

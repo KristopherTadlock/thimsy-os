@@ -94,7 +94,8 @@ NON_PREF_NAMESPACES = tuple(ns + "." for ns in PROP_NAMESPACES if ns != "persist
 #   templates + prefixes: each "%s..." literal in FILE starting with TEMPLATES, its %s replaced by
 #     each of PREFIXES (the part of a prefix before any "%" must be a key literal in FILE);
 #   templates + bases_from: the same, with the prefixes taken from the first argument of every call
-#     to the functions in BASES_FROM (a key literal, or a name given a key literal in the same file;
+#     to the functions in BASES_FROM (a key literal, or a name given a key literal in the same file
+#     or, the same everywhere, in a header;
 #     PARAMS are the helpers' own parameter names, skipped).
 RUNTIME_FAMILIES = (
     {"name": "shader parameters", "file": "shade/GlobalShaderParams.inc", "prefix": "persist.gammaos.shader.",
@@ -107,9 +108,11 @@ RUNTIME_FAMILIES = (
      "array": "kField", "field": 0, "suffixes": (".main", ".aux")},
     {"name": "button-action rules", "file": "NanoMenuPS3Menu.cpp", "templates": "%sact",
      "prefixes": ("persist.gammaos.gamepad.", "persist.gammaos.gamepad.pa%d_")},
-    {"name": "chunked list continuations", "file": "NanoMenuPS3Menu.cpp", "templates": "%s_%d",
-     "bases_from": ("nanoPkgListRead", "nanoPkgListHas", "nanoPkgListSet", "qsSpecList"),
-     "params": ("baseProp", "base")},
+    {"name": "chunked list continuations", "file": "NanoPkgList.cpp", "templates": "%s_%d",
+     "bases_from": ("nanoPkgListRead", "nanoPkgListHas", "nanoPkgListSet"),
+     "params": ("baseProp",)},
+    {"name": "Quick Settings spec lists", "file": "NanoMenuPS3Menu.cpp", "templates": "%s_%d",
+     "bases_from": ("qsSpecList",), "params": ("base",)},
 )
 # A printf template whose prefix comes at run time: "%s" then key characters ("%sact", "%s.top") and
 # %d, %u or %s fields ("%s_%d", "%s.%s").
@@ -338,9 +341,11 @@ def scan_text(text: str, rel: str, out: Dict[str, Use], ctx: Optional[Context] =
         if ctx is not None and RUNTIME_TEMPLATE.match(s):
             ctx.templates.setdefault(rel, {}).setdefault(s, t.line)
             continue
-        if ctx is not None and PROP_KEY.match(s) and i >= 2 and toks[i - 1].kind == "o" and toks[i - 1].text == "=" \
-                and toks[i - 2].kind == "i":
-            ctx.consts.setdefault(rel, {})[toks[i - 2].text] = s
+        if ctx is not None and PROP_KEY.match(s) and i >= 2 and toks[i - 1].kind == "o" and toks[i - 1].text == "=":
+            if toks[i - 2].kind == "i":
+                ctx.consts.setdefault(rel, {})[toks[i - 2].text] = s
+            elif i >= 4 and toks[i - 2].text == "]" and toks[i - 3].text == "[" and toks[i - 4].kind == "i":
+                ctx.consts.setdefault(rel, {})[toks[i - 4].text] = s   # const char kName[] = "key"
         if ctx is not None and PROP_KEY.match(s) and not s.endswith(".") and _joined(toks, i):
             ctx.joins.setdefault(rel, {}).setdefault(s, t.line)
         if is_key(s):
@@ -659,6 +664,12 @@ def expand_runtime(found: Found, ctx: Context, families=RUNTIME_FAMILIES) -> Non
                             continue
                         elif a.kind == "i":
                             base = ctx.consts.get(frel, {}).get(a.text)
+                            if base is None:
+                                # A name a header gives a key literal (NanoPkgList.h's kDualstackPkgsProp),
+                                # when every header that names it gives the same one.
+                                vals = {c[a.text] for f, c in ctx.consts.items()
+                                        if f.endswith(".h") and a.text in c}
+                                base = vals.pop() if len(vals) == 1 else None
                             if base is None:
                                 found.problems.append("runtime family %r: cannot resolve %s at %s:%d to a key "
                                                       "literal" % (name, a.text, frel, tk.line))
