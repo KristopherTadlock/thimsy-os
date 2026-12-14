@@ -136,6 +136,14 @@ Want overlayWant(const std::string& second, bool leased, const std::string& main
 // Center; never the main screen a monitor.
 Want panelWant(const std::string& panelSecond, bool leased);
 
+// The overlay process's choice between the two (poll(), SecondScreenSeam.cpp): Dual Screen's second
+// screen while it is wanted (`dual`, overlayWant's answer); else the bottom panel while that is
+// (`panel`, panelWant's); else nothing is lit and Dual Screen's answer stands, which still says
+// whether the main screen is the monitor. A one-panel device docked in Dual Screen whose game got no
+// leases is that last case: the overlay draws on the monitor, and the built-in screen's touches are
+// not that menu's (NanoMenu's mTargetMonitor).
+Want overlayChoice(const Want& dual, const Want& panel);
+
 // The lease descriptor thimsy-stage names (kms::kLeaseFdEnv): -1 when the text is not a number
 // between 0 and 1023.
 int parseLeaseFd(const char* text);

@@ -121,6 +121,11 @@ Want panelWant(const std::string& panelSecond, bool leased) {
     return w;
 }
 
+Want overlayChoice(const Want& dual, const Want& panel) {
+    if (dual.on || !panel.on) return dual;
+    return panel;
+}
+
 int parseLeaseFd(const char* text) {
     if (!text || !*text) return -1;
     char* end = nullptr;

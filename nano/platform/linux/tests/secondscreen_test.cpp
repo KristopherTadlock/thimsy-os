@@ -320,6 +320,36 @@ TEST(SecondScreen, TheOverlayWantsTheBottomPanelsLease) {
     EXPECT_FALSE(ss::panelWant("", true).builtInPanel);
 }
 
+// The overlay's choice between the two (poll): Dual Screen's second screen first, else the bottom
+// panel, else neither, and then what Dual Screen says of the main screen is kept.
+TEST(SecondScreen, TheOverlayChoosesBetweenDualScreenAndTheBottomPanel) {
+    // A one-panel device docked in Dual Screen, the game without leases: nothing is lit here, and the
+    // main screen is still the monitor (the built-in screen's touches are not the menu's).
+    const ss::Want noLease = ss::overlayChoice(ss::overlayWant("DSI-1", /*leased=*/false, "monitor"),
+                                               ss::panelWant("", /*leased=*/false));
+    EXPECT_FALSE(noLease.on);
+    EXPECT_TRUE(noLease.mainIsMonitor);
+    EXPECT_FALSE(noLease.builtInPanel);
+    EXPECT_EQ(noLease.id, 0u);
+    // The same with the built-in screen as the main one, and outside Dual Screen: not the monitor.
+    EXPECT_FALSE(ss::overlayChoice(ss::overlayWant("HDMI-A-1", false, "panel"), ss::panelWant("", false)).mainIsMonitor);
+    EXPECT_FALSE(ss::overlayChoice(ss::overlayWant("", false, ""), ss::panelWant("", false)).mainIsMonitor);
+    // Dual Screen's lease: its second screen, whatever the panel key says.
+    const ss::Want dual = ss::overlayWant("DSI-1", true, "monitor");
+    const ss::Want both = ss::overlayChoice(dual, ss::panelWant("DSI-2", true));
+    EXPECT_TRUE(both.on);
+    EXPECT_EQ(both.id, dual.id);
+    EXPECT_TRUE(both.mainIsMonitor);
+    EXPECT_FALSE(both.builtInPanel);
+    // A two-panel device outside Dual Screen: the bottom panel, never with a monitor as the main screen.
+    const ss::Want bottom = ss::panelWant("DSI-2", true);
+    const ss::Want panels = ss::overlayChoice(ss::overlayWant("", true, ""), bottom);
+    EXPECT_TRUE(panels.on);
+    EXPECT_TRUE(panels.builtInPanel);
+    EXPECT_EQ(panels.id, bottom.id);
+    EXPECT_FALSE(panels.mainIsMonitor);
+}
+
 TEST(SecondScreen, ParsesTheLeaseDescriptor) {
     EXPECT_EQ(ss::parseLeaseFd("9"), 9);
     EXPECT_EQ(ss::parseLeaseFd("0"), 0);

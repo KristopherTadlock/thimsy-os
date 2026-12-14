@@ -91,7 +91,6 @@ namespace {
 const char kDeviceRotationKey[] = "ro.thimsy.device.panel.rotation";
 const char kRotationSourceKey[] = "ro.thimsy.device.panel.rotation_source";
 const char kFbconRotate[] = "/sys/class/graphics/fbcon/rotate";
-const char kMainNowKey[] = "sys.gammaos.display.main_now";   // the session's DualScreen: "monitor", "panel"
 const char kPanelSecondKey[] = "sys.thimsy.display.panel_second";   // the overlay's panel (CU-DUAL-PANEL-5)
 
 int sysIoctl(int fd, unsigned long request, void* arg) { return ::ioctl(fd, request, arg); }
@@ -370,7 +369,8 @@ bool poll(State* out) {
         sName = named;
     }
     const nanolinux::display::HomeScreen home = nanolinux::display::homeScreen();
-    ss::Want want = home.overlay ? ss::overlayWant(sName, leaseFd() >= 0, trimmed(prop(kMainNowKey)))
+    ss::Want want = home.overlay ? ss::overlayWant(sName, leaseFd() >= 0,
+                                                   trimmed(prop(nanolinux::display::kMainNowKey)))
                                  : ss::homeWant(sName, home.shown, home.onOutput, home.splashes);
     if (home.overlay && !want.on) {   // a two-panel device's bottom panel (CU-DUAL-PANEL-7)
         if (sPanelObserver < 0) {
@@ -383,7 +383,9 @@ bool poll(State* out) {
                                            named.empty() ? "none" : named.c_str());
             sPanelName = named;
         }
-        want = ss::panelWant(sPanelName, leaseFd() >= 0);
+        // The bottom panel only while it is wanted: with neither, Dual Screen's answer stands, which
+        // still says whether the main screen is the monitor (overlayChoice).
+        want = ss::overlayChoice(want, ss::panelWant(sPanelName, leaseFd() >= 0));
     }
     sTarget = !want.on ? std::string() : want.builtInPanel ? sPanelName : sName;
     State now;
