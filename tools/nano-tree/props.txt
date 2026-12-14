@@ -648,6 +648,7 @@ persist.sys.spk.wide.pre
 persist.sys.spk.wide.seq
 persist.sys.timezone
 persist.thimsy.nano.fpslog
+persist.thimsy.net.proxy
 persist.vendor.
 ro.board.platform
 ro.build.characteristics

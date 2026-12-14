@@ -3234,6 +3234,7 @@
   "platform/linux/HttpCurl.h": {
    "includes": [
     "lib:libcurl:curl/curl.h",
+    "nano:NanoProxyKey.h",
     "nano:platform/seams/Http.h"
    ]
   },
@@ -5804,6 +5805,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoProvisionFile.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoProxyKey_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoProxyKey.h"
    ]
   },
   "test/unit/NanoRaConfig_test.cpp": {
@@ -9487,6 +9494,12 @@
    "needs": {}
   },
   "test/unit/NanoProvisionFile_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoProxyKey_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

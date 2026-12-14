@@ -42,7 +42,7 @@ namespace {
 // Buildroot's ca-certificates installs it; libcurl's own default is used when it is missing (the
 // host tests run this file on a desktop whose libcurl knows its own bundle).
 constexpr const char* kCaBundle = "/etc/ssl/certs/ca-certificates.crt";
-constexpr const char* kProxyKey = "persist.thimsy.net.proxy";
+constexpr const char* kProxyKey = android::netproxy::kProxyKey;   // NanoProxyKey.h
 
 nanolinux::httpcurl::Transport transport() {
     nanolinux::httpcurl::Transport t;

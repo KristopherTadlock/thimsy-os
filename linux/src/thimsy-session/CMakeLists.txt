@@ -10,8 +10,8 @@
 # ../../../libthimsy when this is a checkout.
 #
 # Nano's shared shader-compile contract (shade/ShadeCompile.h and the headers it includes, header
-# only; modules/ShaderCompile.h) and the write buffer's rules (NanoWriteBufferCap.h;
-# modules/WriteBuffer.h) come from THIMSY_NANO_DIR, by default the repository's
+# only; modules/ShaderCompile.h), the write buffer's rules (NanoWriteBufferCap.h;
+# modules/WriteBuffer.h) and the Wi-Fi proxy's (NanoProxyKey.h; Session.cpp) come from THIMSY_NANO_DIR, by default the repository's
 # ../../../nano; Buildroot's recipe unpacks those from the nano tarball and points it there.
 #
 # Installs the binary as /usr/libexec/thimsy/session, the path inittab respawns.
@@ -27,7 +27,7 @@ set(THIMSY_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "libthimsy's source tree (empty: t
 set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
     "Where Nano's shared headers are (shade/ShadeCompile.h and the others)")
 foreach(_h shade/ShadeCompile.h shade/GlobalShaderModel.h shade/GlobalShaderParams.inc shade/ShadeBundle.h
-           NanoWriteBufferCap.h)
+           NanoWriteBufferCap.h NanoProxyKey.h)
     if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
         message(FATAL_ERROR "thimsy-session: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
     endif()
