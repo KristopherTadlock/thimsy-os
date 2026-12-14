@@ -101,7 +101,7 @@ constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
 constexpr Rule kRules[] = {
     // Android's own apps, services and boot modes: Linux has no counterpart to offer.
     {Cap::OverlayApps, runtimeKey("sys.thimsy.overlay.process"), kNone, "OVERLAY-NANO: the overlay process (main_linux --overlay writes it)"},
-    {Cap::DualStack, deviceCount("panels"), kNone, "DUAL-PANEL: device.json's panels.count of 2"},
+    {Cap::DualStack, never(), kNone, "DUAL-PANEL-c: a game across both panels, when libthimsy-plane splits its frame over the two CRTCs (CU-DUAL-PANEL-4)"},
     {Cap::SystemSettingsApp, never(), kNone, "Nano's menus are the only settings"},
     {Cap::FactoryReset, marker("factory-reset"), kNone, "SESSION-SYS: the FactoryReset module and S00base's wipe"},
     // The Reset Options row runs Android's cmd wifi and bluetooth_manager; Linux's radios are
@@ -173,6 +173,7 @@ constexpr Rule kRules[] = {
     {Cap::PadActionLaunch, marker("pad-actions"), kNone, "PADD-ACTIONS: padd fires them; the home starts the app, the session's PadShell runs thimsy-pad-shell (CU-W40-D5-9, -10)"},
     {Cap::PerAppPadActions, marker("pad-actions"), kNone, "PADD-ACTIONS: the picker lists the emulator definitions (CU-W40-D5-6)"},
     {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
+    {Cap::ControlCenter, never(), kNone, "DUAL-PANEL-b: the overlay on the bottom panel's lease while a game holds the top (CU-DUAL-PANEL-3)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");

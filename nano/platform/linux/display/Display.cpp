@@ -802,6 +802,21 @@ int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_
     return first;
 }
 
+// --- Two built-in panels (DUAL-PANEL) ---------------------------------------------------------------
+
+int panelMainPort(const std::string& text) {
+    return text.size() == 1 && text[0] >= '0' && text[0] <= '3' ? text[0] - '0' : -1;
+}
+
+int panelMountTurn(const std::string& text) { return text == "180" ? 180 : 0; }
+
+int panelMainPortHook() { return panelMainPort(prop(kPanelMainKey)); }
+
+int panelMountTurnHook(int port) {
+    if (port < 0 || port > 3) return 0;
+    return panelMountTurn(prop((std::string(kPanelMountRotationPrefix) + std::to_string(port)).c_str()));
+}
+
 // --- The colour (DISPLAY-2) -------------------------------------------------------------------------
 
 double readPwmFloor(const std::string& path) {

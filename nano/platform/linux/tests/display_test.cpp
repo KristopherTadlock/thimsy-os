@@ -1315,3 +1315,24 @@ TEST_F(ColourDisplayTest, DockedNoDcDim) {
 }
 
 }  // namespace
+
+// DUAL-PANEL (CU-DUAL-PANEL-1): device.json's main panel and turned mount, by video port, as the
+// splash's panel hooks read them.
+class LinuxDisplayPanels : public compat_test::StoreTest {};
+
+TEST_F(LinuxDisplayPanels, MainPortAndMountTurn) {
+    using namespace nanolinux::display;
+    EXPECT_EQ(panelMainPort(""), -1);
+    EXPECT_EQ(panelMainPort("1"), 1);
+    EXPECT_EQ(panelMainPort("4"), -1);
+    EXPECT_EQ(panelMainPort("12"), -1);
+    EXPECT_EQ(panelMountTurn("180"), 180);
+    EXPECT_EQ(panelMountTurn("90"), 0);   // the DRM path draws a half turn only
+    EXPECT_EQ(panelMountTurn(""), 0);
+    property_set("ro.thimsy.device.panels.main", "1");
+    property_set("ro.thimsy.device.panels.mount_rotation.1", "180");
+    EXPECT_EQ(panelMainPortHook(), 1);
+    EXPECT_EQ(panelMountTurnHook(1), 180);
+    EXPECT_EQ(panelMountTurnHook(0), 0);
+    EXPECT_EQ(panelMountTurnHook(9), 0);
+}

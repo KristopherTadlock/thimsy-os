@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "A block of device.json (device.schema.json's panels). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. DISPLAY-2 filled it (CU-DISPLAY-2-6); DUAL-PANEL adds the second panel's fields.",
-  "description": "The panels as a set: how many (thimsy-prop boot writes ro.thimsy.device.panels; Cap::DualStack from two) and the backlight's PWM floor for DC Dimming Emulation (Nano's display reads it from device.json itself).",
+  "description": "The panels as a set: how many (thimsy-prop boot writes ro.thimsy.device.panels; Cap::DualStack from two) and the backlight's PWM floor for DC Dimming Emulation (Nano's display reads it from device.json itself); on a two-panel device (DUAL-PANEL), which panel is Nano's main one and which is mounted turned (thimsy-prop writes ro.thimsy.device.panels.main and ro.thimsy.device.panels.mount_rotation.<port>).",
   "type": "object",
   "properties": {
     "count": {
@@ -15,6 +15,26 @@
       "minimum": 0.01,
       "maximum": 1,
       "description": "The lowest backlight level, as a fraction of max_brightness, at which the panel's PWM backlight does not flicker visibly. With DC Dimming Emulation on, Nano keeps the backlight at or above it and does the rest of the dimming in the picture (the CRTC's colour properties; FEATURE-GAPS S-25h). Measured per panel in Phase 0; without it Nano uses 0.20, a guess (display::kPwmFloorGuess)."
+    },
+    "main": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3,
+      "description": "The display controller's video port (the CRTC's index on the card) of the panel Nano's home, menus and games use; the other panel is the bottom one (the Control Center, the DS's touch screen). nano-144's persist.gammaos.nano.primary_display: the RG DS's top panel is on port 1. Default 0."
+    },
+    "mount_rotation": {
+      "type": "object",
+      "description": "A panel mounted turned, by video port: degrees the picture is turned for it (nano-144's persist.gsf.rot.<port>; the RG DS's top panel, on port 1, scans from the hinge: 180). Only 180 is drawn on this path.",
+      "propertyNames": {
+        "pattern": "^[0-3]$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "enum": [
+          0,
+          180
+        ]
+      }
     }
   }
 }

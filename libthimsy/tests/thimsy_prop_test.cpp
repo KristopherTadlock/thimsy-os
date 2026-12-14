@@ -256,6 +256,22 @@ TEST_F(PropTool, BootDerivesTheCapabilityDeviceKeys) {
     EXPECT_EQ(s->get("ro.thimsy.device.panels"), "2");
 }
 
+// DUAL-PANEL (CU-DUAL-PANEL-1): the main panel's port and a panel mounted turned, by port; a port
+// out of range writes nothing.
+TEST_F(PropTool, BootWritesTheTwoPanelKeys) {
+    thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
+    thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "rk3566", "model": "M",
+        "panels": {"count": 2, "main": 1, "mount_rotation": {"1": 180, "7": 180}}})");
+    auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 0) << r.err;
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("ro.thimsy.device.panels"), "2");
+    EXPECT_EQ(s->get("ro.thimsy.device.panels.main"), "1");
+    EXPECT_EQ(s->get("ro.thimsy.device.panels.mount_rotation.1"), "180");
+    EXPECT_EQ(s->get("ro.thimsy.device.panels.mount_rotation.7"), "");
+}
+
 // The touch block's scalars, for Nano's mounting of the touchscreen (W40-C10, nanotouch::
 // mountFromDevice): written as they are, false included, since a written flag means the block
 // states the whole calibration; the match object is not a scalar and writes nothing.

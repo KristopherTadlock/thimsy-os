@@ -1837,6 +1837,7 @@ void NanoMenu::ccUpdateSleep() {
 // bottom panel is free for the dashboard during app play in either theme.
 bool NanoMenu::controlCenterActive() {
     if (!mControlCenterEnabled) return false;
+    if (!nanoplat::get().has(nanoplat::Cap::ControlCenter)) return false;   // CU-DUAL-PANEL-3
     if (!mOverlayMode) return false;
     if (property_get_bool("sys.gammaos.nano.show_overlay", false)) return false;
     if (!property_get_bool("sys.gammaos.nano.app_launched", false)) return false;

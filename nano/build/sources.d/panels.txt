@@ -1,0 +1,7 @@
+# DUAL-PANEL (CU-DUAL-PANEL-2): the built-in panels seam. Linux answers from device.json's
+# panels.count (ro.thimsy.device.panels); the host's is the firmware's (SurfaceFlinger answers). The
+# firmware's twin, platform/firmware/Panels.cpp, is compiled by Android.bp's glob.
+[linux]
+platform/linux/Panels.cpp
+[host]
+platform/host/Panels.cpp

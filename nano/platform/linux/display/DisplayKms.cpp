@@ -131,6 +131,9 @@ class DrmKms : public Kms {
         // The Linux platform names Nano's output (Display.h); the firmware never sets these.
         android::sDrmPlatformOutput = true;
         android::sDrmOutputModePick = pickFromModeinfo;
+        // Two built-in panels (DUAL-PANEL): device.json names the main one and a turned mount.
+        android::sDrmPanelMainPortHook = panelMainPortHook;
+        android::sDrmPanelMountTurnHook = panelMountTurnHook;
     }
 
     void earlySplash(int fd) override {

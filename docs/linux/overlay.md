@@ -479,7 +479,9 @@ screen on it and draws there whenever nano-144's rule puts its UI on the second 
 Menu over a game, `uiToPanel`): Nano's main pass then binds and presents the second screen's buffer
 in place of the plane hook's layer. `Cap::DualScreen` follows the card and `device.json` (CU-DUAL-13). Main Screen's trial is the
 session's (DUAL-2, CU-DUAL-14); moving a running app to the second screen waits for DUAL-2b
-(`Cap::SecondScreenApps`, CU-DUAL-15).
+(`Cap::SecondScreenApps`, CU-DUAL-15). On a device with two built-in panels (the RG DS) the
+overlay does not yet draw nano-144's Control Center on the bottom panel over a game: it needs that
+panel's lease, which DUAL-PANEL-b adds, so `Cap::ControlCenter` keeps it closed (CU-DUAL-PANEL-3).
 
 ## 5. The input path
 

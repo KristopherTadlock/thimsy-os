@@ -298,6 +298,17 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     const json::Value& panelCount = d["panels"]["count"];
     if (panelCount.isInt() && panelCount.asInt() >= 1)
         addUnique(&src, "ro.thimsy.device.panels", std::to_string(panelCount.asInt()));
+    // DUAL-PANEL (CU-DUAL-PANEL-1): which panel is Nano's main one, and a panel mounted turned, by the
+    // display controller's video port (the CRTC's index), as nano-144's primary_display and
+    // persist.gsf.rot.<port> name them on Android.
+    const json::Value& panelMain = d["panels"]["main"];
+    if (panelMain.isInt() && panelMain.asInt() >= 0 && panelMain.asInt() <= 3)
+        addUnique(&src, "ro.thimsy.device.panels.main", std::to_string(panelMain.asInt()));
+    for (const auto& m : d["panels"]["mount_rotation"].members()) {
+        const std::string port = sanitizeKeyPart(m.key);
+        if (port.size() == 1 && port[0] >= '0' && port[0] <= '3' && m.value.isInt())
+            addUnique(&src, "ro.thimsy.device.panels.mount_rotation." + port, std::to_string(m.value.asInt()));
+    }
     return src;
 }
 
