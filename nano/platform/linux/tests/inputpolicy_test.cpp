@@ -466,6 +466,7 @@ TEST_F(InputPolicyTest, StandbyWithoutPaddIsQuiet) {
 }
 
 TEST_F(InputPolicyTest, TheSeamsReachTheNewestPolicy) {
+    EXPECT_TRUE(nanoseam::menuFeedPresent());  // Linux has a feed whatever the policy: NanoMenu polls it
     std::unique_ptr<LinuxInputPolicy> a = make();
     EXPECT_EQ(active(), a.get());
     {

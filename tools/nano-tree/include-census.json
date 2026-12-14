@@ -5450,6 +5450,12 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/firmware_menufeed_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/MenuFeed.h"
+   ]
+  },
   "test/host/headless/tests/firmware_padopen_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",

@@ -1638,6 +1638,10 @@ bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
 }
 
 void NanoMenu::menuFeedPoll(bool parked) {
+    // No feed on this platform (the firmware: its overlay reads the device nodes, and its
+    // silenceGamePad does nothing): there is no silence to keep in step and nothing to read, so
+    // every input poll is spared the drop_input read and the feed's calls. mMenuFeedFd stays -1.
+    if (!nanoseam::menuFeedPresent()) return;
     // Silenced exactly while Nano holds the app's input (drop_input), whichever site set it: the
     // overlay's show and hide, a pop-up's raise, the Control Center, a launch's commit.
     // Parked, the overlay reads no pad (the main loop never reaches pollInput), so it holds none:
@@ -3209,8 +3213,14 @@ void NanoMenu::pollInput() {
     }
 
     struct input_event ev;
-    std::vector<int> inputFds = mInputFds;
-    if (mMenuFeedFd >= 0) inputFds.push_back(mMenuFeedFd);   // the menu feed: one more device, read last
+    // The menu feed is one more device, read last. Only while it is open is the list copied to add
+    // it; otherwise (always on the firmware) the devices are walked in place, as before the feed.
+    std::vector<int> fdsWithFeed;
+    if (mMenuFeedFd >= 0) {
+        fdsWithFeed = mInputFds;
+        fdsWithFeed.push_back(mMenuFeedFd);
+    }
+    const std::vector<int>& inputFds = mMenuFeedFd >= 0 ? fdsWithFeed : mInputFds;
     for (int fd : inputFds) {
         while (nextInputEvent(fd, ev)) {
             launchStartNote();   // before this event can change mLastInputTouch

@@ -29,6 +29,8 @@ static_assert(nanoseam::kMenuSummonEvent > EV_MAX, "a summon is no input event t
 
 namespace nanoseam {
 
+bool menuFeedPresent() { return true; }
+
 void menuFeedStandby(bool on) {
     if (nanolinux::input::LinuxInputPolicy* in = nanolinux::input::active()) in->standby(on);
 }

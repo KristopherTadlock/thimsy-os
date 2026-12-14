@@ -366,6 +366,11 @@ HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
 # W40-D3c: the host's menu feed (CU-W40-D3-6); HostPlatform installs it.
 HL_TESTS += fake_menufeed_test
 HL_PLATFORM_SRCS += platform/host/FakeMenuFeed.cpp
+# The firmware's menu feed, which is none (stack review round 2, I5): its own program, as it defines
+# the functions FakeMenuFeed.cpp defines for every other one here. hl_objs_<test> replaces the host
+# platform's objects for a test that must not link them.
+HL_TESTS += firmware_menufeed_test
+hl_objs_firmware_menufeed_test := $(HL_O)/obj/platform/firmware/MenuFeed.o
 # The system seams (SEAM-SYS, and USB-TRANSFER's UsbTransfer): fake_sys_test links the host's fakes and firmware_sys_test the
 # firmware's, which define the same functions, so neither set is in HL_PLATFORM_SRCS; the firmware's
 # run their commands through the record-only shell gate.
@@ -442,7 +447,7 @@ HL_DRM_UAPI ?= /usr/include/drm
 HL_FIRMWARE_BOOT_OBJS := $(HL_O)/obj/platform/firmware/Boot.o $(HL_O)/obj/compat/stubs/src/stub_log.o
 $(HL_FIRMWARE_BOOT_OBJS): HL_CPPFLAGS += -I$(NANO)/compat/stubs/include -idirafter $(HL_DRM_UAPI)
 define HL_RULE
-$(call hl_bin,$(1)): $(HL_O)/obj/test/host/headless/tests/$(1).o $(HL_PLATFORM_OBJS) $(hl_extra_$(1)) \
+$(call hl_bin,$(1)): $(HL_O)/obj/test/host/headless/tests/$(1).o $(or $(hl_objs_$(1)),$(HL_PLATFORM_OBJS)) $(hl_extra_$(1)) \
 		$(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | host-guard compat-guard
 	@mkdir -p $$(@D)
 	$$(COMPAT_CC_RUN) $$(CXX) $$(UNIT_FLAGS) $$(HEADLESS_WRAP) $$(filter %.o,$$^) $$(NANOCOMPAT_ASAN_LIBS) -o $$@

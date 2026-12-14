@@ -62,6 +62,7 @@ struct FakeMenuFeedTest : public ::testing::Test {
 };
 
 TEST_F(FakeMenuFeedTest, ClosedUntilTheGamePadIsSilenced) {
+    EXPECT_TRUE(nanoseam::menuFeedPresent());   // the host has a feed, as Linux: NanoMenu polls it
     EXPECT_EQ(nanoseam::menuFeedFd(), -1);
     ASSERT_TRUE(feedEvent(EV_KEY, BTN_SOUTH, 1));
     std::vector<struct input_event> out;

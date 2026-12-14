@@ -114,6 +114,8 @@ void resetMenuFeedForTest() {
 
 namespace nanoseam {
 
+bool menuFeedPresent() { return true; }
+
 void menuFeedStandby(bool on) {
     bool changed = false;
     {
