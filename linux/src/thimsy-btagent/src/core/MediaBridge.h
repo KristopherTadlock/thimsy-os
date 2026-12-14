@@ -111,6 +111,14 @@ std::string readMetaFile(const std::string& path);
 bool removalDropsPlayer(const std::string& adapter, const std::string& path,
                         const std::vector<std::string>& interfaces);
 
+// BlueZ's ObjectManager said interfaces came to the object at path (InterfacesAdded). True when the
+// player can be registered now: the media interface (org.bluez.Media1) came to the controller the
+// agent uses (`adapter`), or to any object when it knows no controller yet ("": the interface is
+// only ever a controller's). This, not a timer, is what brings the registration when a controller
+// appears after the agent started or comes back after it went.
+bool additionOffersPlayer(const std::string& adapter, const std::string& path,
+                          const std::vector<std::string>& interfaces);
+
 class MediaBridge {
  public:
     static constexpr int64_t kSeekToleranceMs = 2000;

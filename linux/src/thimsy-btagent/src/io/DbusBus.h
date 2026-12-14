@@ -15,11 +15,14 @@
 //
 // It is also the media player BlueZ's AVRCP target talks to (core/MediaBridge.h; CU-BT-MEDIA-1): an
 // org.mpris.MediaPlayer2.Player object at kPlayerPath, registered with the controller's
-// org.bluez.Media1.RegisterPlayer after the agent, again whenever bluetoothd comes back, and tried
-// again every kRetryMs while no controller is there yet. A controller that goes while bluetoothd
-// stays (ObjectManager's InterfacesRemoved; MediaBridge.h's removalDropsPlayer) took the player with
-// it: it is registered again the same way once a controller is back. A bluetoothd without Media1
-// (no A2DP) is told once in the log and not asked again.
+// org.bluez.Media1.RegisterPlayer after the agent, again whenever bluetoothd comes back, and when a
+// controller's media interface appears while it stays (ObjectManager's InterfacesAdded;
+// MediaBridge.h's additionOffersPlayer): a controller attached after the agent started, or one that
+// went (InterfacesRemoved; removalDropsPlayer) and took the player with it. While BlueZ says no
+// controller is there nothing is asked on a timer; a registration that failed for another reason (or
+// a BlueZ that did not answer) is tried again after kRetryMs. A controller without Media1 (no A2DP)
+// is told once in the log and not asked again until the interface appears; a controller gone before
+// the call ("unknown object") is not that.
 //
 // Single-threaded: every call happens on the main loop's thread. The short calls that wait for
 // BlueZ (Properties.GetAll, GetManagedObjects, the registration) wait at most kCallTimeoutMs; the
@@ -119,7 +122,9 @@ class DbusBus : public Bus, public MediaBus {
     void log(const std::string& msg);
     void registerAgent();
     void registerPlayer();
-    bool findAdapter();
+    // The first controller into adapter_. *answered: BlueZ answered (false: the call failed or timed
+    // out, which says nothing about the controllers).
+    bool findAdapter(bool* answered = nullptr);
     uint64_t hold(DBusMessage* msg);
     DBusMessage* take(uint64_t call);
     void sendReply(DBusMessage* reply);
@@ -134,7 +139,8 @@ class DbusBus : public Bus, public MediaBus {
     Agent* agent_ = nullptr;
     MediaBridge* media_ = nullptr;
     bool playerRegistered_ = false;
-    bool playerUnsupported_ = false;             // bluetoothd has no Media1: not asked again
+    bool playerUnsupported_ = false;             // the controller has no Media1: not asked again
+    bool watching_ = false;                      // ObjectManager's signals are watched (start())
     Ms playerRetryAt_ = -1;
     std::string adapter_;                        // "/org/bluez/hci0"; "" until found
     bool registered_ = false;

@@ -384,6 +384,22 @@ TEST(Media, AControllerThatGoesTakesThePlayer) {
     EXPECT_FALSE(removalDropsPlayer("", hci, {"org.bluez.Adapter1"}));                  // none known
 }
 
+// Review round 2 (B3): the player is registered when a controller's media interface appears
+// (InterfacesAdded), not by asking BlueZ for its objects every two seconds for as long as no
+// controller is there.
+TEST(Media, AControllersMediaInterfaceBringsThePlayer) {
+    const std::string hci = "/org/bluez/hci0";
+    // A controller appearing: BlueZ names every interface of the new object.
+    EXPECT_TRUE(additionOffersPlayer("", hci, {"org.freedesktop.DBus.Introspectable", "org.bluez.Adapter1",
+                                               "org.bluez.Media1"}));
+    EXPECT_TRUE(additionOffersPlayer(hci, hci, {"org.bluez.Media1"}));   // the interface alone, later
+    EXPECT_FALSE(additionOffersPlayer("", hci, {"org.bluez.Adapter1"}));  // no media interface (yet)
+    EXPECT_FALSE(additionOffersPlayer(hci, hci + "/dev_AA_BB_CC_DD_EE_FF", {"org.bluez.Device1"}));   // a headphone
+    EXPECT_FALSE(additionOffersPlayer(hci, "/org/bluez/hci1", {"org.bluez.Media1"}));   // not the agent's controller
+    EXPECT_FALSE(additionOffersPlayer("", "", {"org.bluez.Media1"}));
+    EXPECT_FALSE(additionOffersPlayer(hci, hci, {}));
+}
+
 TEST(Media, AMissingFileKeepsTheStatus) {
     Rig r;
     r.keys.values[mediakeys::kKind] = "video";

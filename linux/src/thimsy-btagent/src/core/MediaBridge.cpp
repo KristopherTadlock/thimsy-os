@@ -85,6 +85,15 @@ bool removalDropsPlayer(const std::string& adapter, const std::string& path,
     return false;
 }
 
+bool additionOffersPlayer(const std::string& adapter, const std::string& path,
+                          const std::vector<std::string>& interfaces) {
+    if (path.empty() || (!adapter.empty() && path != adapter)) return false;
+    for (const std::string& i : interfaces) {
+        if (i == "org.bluez.Media1") return true;
+    }
+    return false;
+}
+
 MediaBridge::MediaBridge(Keys& keys, MediaBus& bus, std::function<std::string(const std::string&)> readFile,
                          std::function<Ms()> now, std::function<void(const std::string&)> log)
     : keys_(keys), bus_(bus), readFile_(std::move(readFile)), now_(std::move(now)), log_(std::move(log)) {}
