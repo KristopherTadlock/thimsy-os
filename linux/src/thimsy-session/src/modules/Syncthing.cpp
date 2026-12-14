@@ -58,6 +58,23 @@ std::string exitProblem(int code) {
     return "Syncthing stopped unexpectedly (exit code " + std::to_string(code) + "). Starting it again.";
 }
 
+const char kNoPackProblem[] =
+    "The Syncthing pack is not on this card. Add thimsy/packs/syncthing.erofs with the installer";
+const char kNoStartProblem[] = "Syncthing could not be started. Trying again.";
+
+std::string fitProblem(std::string text) {
+    if (text.size() > kMaxValueLength) {
+        text.resize(kMaxValueLength - 3);
+        text += "...";
+    }
+    return text;
+}
+
+std::string folderProblem(const std::string& err) {
+    const size_t at = err.rfind(": ");
+    return fitProblem("Syncthing's folder could not be made: " + (at == std::string::npos ? err : err.substr(at + 2)));
+}
+
 bool plannedExit(int code) { return code == 0 || code == 3; }
 
 }  // namespace syncthing
@@ -65,9 +82,6 @@ bool plannedExit(int code) { return code == 0 || code == 3; }
 namespace {
 
 using namespace syncthing;
-
-constexpr const char kNoPack[] =
-    "The Syncthing pack is not on this card. Add thimsy/packs/syncthing.erofs with the installer";
 
 // ---- The daemon's child: its namespace and its user (device only) -------------------------------
 
@@ -535,14 +549,14 @@ void SyncthingModule::startDaemon(Context& ctx) {
         // Nothing to retry until the switch moves again (the installer adds the pack with the card
         // out of the device).
         ctx.log(std::string("not started: no ") + kPackFile);
-        publish(ctx, "failed", kNoPack);
+        publish(ctx, "failed", kNoPackProblem);
         return;
     }
     std::string err;
     if (!io_->prepare(&err)) {
         ctx.log("not started: " + err);
         failures_++;
-        publish(ctx, "starting", "Syncthing's folder could not be made: " + err);
+        publish(ctx, "starting", folderProblem(err));
         scheduleStart(ctx, restartDelay(failures_));
         return;
     }
@@ -550,7 +564,7 @@ void SyncthingModule::startDaemon(Context& ctx) {
     if (pid < 0) {
         ctx.log("the daemon could not be started");
         failures_++;
-        publish(ctx, "starting", "Syncthing could not be started. Trying again.");
+        publish(ctx, "starting", kNoStartProblem);
         scheduleStart(ctx, restartDelay(failures_));
         return;
     }
@@ -614,9 +628,11 @@ void SyncthingModule::daemonEnded(Context& ctx, pid_t pid, int waitStatus) {
 
 void SyncthingModule::scheduleStart(Context& ctx, Ms delay) { ctx.setTimerIn(kStartTimer, delay); }
 
-void SyncthingModule::publish(Context& ctx, const std::string& state, const std::string& error) {
+void SyncthingModule::publish(Context& ctx, const std::string& state, const std::string& problem) {
     // The store refuses a value over 91 bytes (thimsy::kMaxValueLength), which would leave Nano with
-    // no problem to show; every message here fits (syncthing_test's MessagesFitTheStore).
+    // no problem to show. Every message is written to fit (syncthing_test's MessagesFitTheStore);
+    // the cut here is for one that is added later without that.
+    const std::string error = fitProblem(problem);
     if (state != state_) {
         ctx.store().set(kStateKey, state);
         state_ = state;

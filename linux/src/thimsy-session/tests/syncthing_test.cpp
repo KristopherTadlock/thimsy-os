@@ -32,7 +32,7 @@ class FakeSyncthingIo : public SyncthingIo {
 
     bool packPresent() override { return pack; }
     bool prepare(std::string* err) override {
-        if (!prepareOk) *err = "read-only file system";
+        if (!prepareOk) *err = prepareError;
         return prepareOk;
     }
     pid_t start(Services::ExitFn onExit) override {
@@ -50,6 +50,7 @@ class FakeSyncthingIo : public SyncthingIo {
 
     bool pack = true;
     bool prepareOk = true;
+    std::string prepareError = "read-only file system";
     pid_t leftoverPid = 0;
     bool leftoverAlive = false;
     pid_t pidFile = 0;
@@ -110,8 +111,6 @@ TEST(SyncthingRules, TheCommandLineAndTheReasons) {
     EXPECT_NE(st::exitProblem(127).find("no syncthing program"), std::string::npos);
     EXPECT_NE(st::exitProblem(-1).find("a signal"), std::string::npos);
     EXPECT_NE(st::exitProblem(1).find("exit code 1"), std::string::npos);
-    // The store keeps a value of 91 bytes at most; a longer problem would never reach Nano.
-    for (int code : {126, 127, -1, 1, 255}) EXPECT_LE(st::exitProblem(code).size(), thimsy::kMaxValueLength) << code;
     EXPECT_TRUE(st::plannedExit(0));
     EXPECT_TRUE(st::plannedExit(3));
     EXPECT_FALSE(st::plannedExit(1));
@@ -119,6 +118,25 @@ TEST(SyncthingRules, TheCommandLineAndTheReasons) {
     // Nano's SyncthingPaths.cpp names the same pack and home (the two share no code, I5).
     EXPECT_STREQ(st::kPackFile, "/storage/thimsy/packs/syncthing.erofs");
     EXPECT_STREQ(st::kHome, "/storage/.config/thimsy/syncthing");
+}
+
+// The store keeps a value of 91 bytes at most and refuses a longer one, so a longer problem would
+// never reach Nano's Status row.
+TEST(SyncthingRules, MessagesFitTheStore) {
+    for (int code : {126, 127, -1, 1, 255}) EXPECT_LE(st::exitProblem(code).size(), thimsy::kMaxValueLength) << code;
+    EXPECT_LE(std::string(st::kNoPackProblem).size(), thimsy::kMaxValueLength);
+    EXPECT_LE(std::string(st::kNoStartProblem).size(), thimsy::kMaxValueLength);
+    // The io side's real error names the path, which alone is 38 bytes: the reason is what is shown.
+    const std::string real = "make /storage/.config/thimsy/syncthing: Read-only file system";
+    EXPECT_EQ(st::folderProblem(real), "Syncthing's folder could not be made: Read-only file system");
+    // A reason that is itself too long is cut, never refused.
+    const std::string cut = st::folderProblem("/run/thimsy/syncthing is not the session's own folder (owner 1000, mode 0755), left alone");
+    EXPECT_EQ(cut.size(), thimsy::kMaxValueLength);
+    EXPECT_EQ(cut.compare(cut.size() - 3, 3, "..."), 0);
+    EXPECT_EQ(cut.compare(0, 38, "Syncthing's folder could not be made: "), 0);
+    EXPECT_EQ(st::fitProblem("short"), "short");
+    EXPECT_EQ(st::fitProblem(std::string(91, 'x')), std::string(91, 'x'));
+    EXPECT_EQ(st::fitProblem(std::string(92, 'x')), std::string(88, 'x') + "...");
 }
 
 TEST(Syncthing, OffStartsNothingAndSetsNoTimer) {
@@ -340,6 +358,18 @@ TEST(Syncthing, AFolderThatCannotBeMadeIsTriedAgain) {
     rig.advance(2000);
     EXPECT_EQ(rig.svc.spawned.size(), 1u);
     EXPECT_EQ(rig.error(), "");
+}
+
+// The system side's error names the folder's path: with the sentence before it, it is over the
+// store's 91 bytes, and the store refuses such a value whole.
+TEST(Syncthing, TheRealFoldersErrorStillReachesNano) {
+    StRig rig;
+    rig.startModule();
+    rig.io->prepareOk = false;
+    rig.io->prepareError = "make /storage/.config/thimsy/syncthing: Read-only file system";
+    rig.setKey(st::kEnabledKey, "1");
+    EXPECT_EQ(rig.state(), "starting");
+    EXPECT_EQ(rig.error(), "Syncthing's folder could not be made: Read-only file system");
 }
 
 TEST(Syncthing, TheLogIsLookedAtWhileItRuns) {

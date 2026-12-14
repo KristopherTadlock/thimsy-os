@@ -111,6 +111,17 @@ std::vector<std::string> daemonEnv(const std::string& home);
 // user), 127 a pack without the program.
 std::string exitProblem(int code);
 
+// The other problems the key takes. The store refuses a value over 91 bytes
+// (thimsy::kMaxValueLength), which would leave Nano's Status row with no reason at all, so every
+// text is at most that long (syncthing_test's MessagesFitTheStore).
+extern const char kNoPackProblem[];    // the pack file is not on the card
+extern const char kNoStartProblem[];   // the session could not start the daemon's process
+// The home or the run folder could not be made. err is the io side's "<step> <path>: <reason>": the
+// reason alone is shown (the whole line is in the session's log), cut to fit.
+std::string folderProblem(const std::string& err);
+// text when it fits the store, else its start with "..." in the last three bytes.
+std::string fitProblem(std::string text);
+
 // Whether an exit with this code is the daemon's own choice (0: shut down from its GUI or REST;
 // 3: its restart, which --no-restart leaves to the module, as init on Android): started again
 // after kQuickRestartMs, not counted as a failure.
