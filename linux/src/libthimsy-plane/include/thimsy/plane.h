@@ -53,7 +53,8 @@ int thimsy_plane_osk_open(int type);
 #define THIMSY_PLANE_OSK_SHOWN 0    /* asked or up: poll again */
 #define THIMSY_PLANE_OSK_COMMIT 1   /* the user's text is in text (NUL-terminated, cut to cap - 1 bytes
                                      * on a UTF-8 boundary); the keyboard is down */
-#define THIMSY_PLANE_OSK_CANCEL 2   /* backed out, or Nano did not take the request in 3 s; down */
+#define THIMSY_PLANE_OSK_CANCEL 2   /* backed out, Nano did not take the request in 3 s, or the overlay
+                                     * went away with its keyboard up; down */
 
 /* Where the request stands; text is written only on a commit. */
 int thimsy_plane_osk_poll(char* text, unsigned long cap);

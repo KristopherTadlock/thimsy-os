@@ -130,8 +130,11 @@ bridge folder (`THIMSY_OSK_DIR`, default `/run/thimsy/osk`, 0700), then `sys.gam
 (`THIMSY_RUN_DIR`, default `/run/thimsy/props`), each written as the store writes a key. Poll
 answers shown, commit (with the text, cut at a whole UTF-8 character), cancel, or none. Ids are
 `ime-<CLOCK_MONOTONIC ms>`, so Nano drops one a game left behind; the client gives up when Nano has
-not taken it in 3 s. Thimsy's SDL2 and SDL3 are the clients (`SDL_kmsdrm_thimsy_osk.c`). `core/osk.c`
-is pure; `shell/osk.c` uses libc only.
+not taken it in 3 s. A keyboard Nano has up has no time limit; if the overlay goes away meanwhile
+(the hook's `overlay.sock` closes: it exited, or the stage killed it to start it again) the next
+poll answers cancel, since the overlay started in its place knows nothing of the request. Thimsy's
+SDL2 and SDL3 are the clients (`SDL_kmsdrm_thimsy_osk.c`). `core/osk.c` is pure; `shell/osk.c` uses
+libc only.
 
 ## Tests
 

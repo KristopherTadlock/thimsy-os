@@ -137,6 +137,39 @@ static void test_core(void) {
     CHECK(tp_osk_advance(&o, "", "ok:ime-10000", 99999) == TP_OSK_COMMIT, "ok");
     CHECK(o.phase == TP_OSK_IDLE, "idle after ok");
 
+    /* The overlay went away with its keyboard up for us: given up at the next poll. */
+    tp_osk_begin(&o, 11000);
+    CHECK(tp_osk_advance(&o, "", "", 11050) == TP_OSK_WAIT && o.phase == TP_OSK_OPEN, "taken");
+    tp_osk_lost(&o);
+    CHECK(tp_osk_advance(&o, "", "", 11100) == TP_OSK_GIVE_UP, "the overlay is gone: given up");
+    CHECK(o.phase == TP_OSK_IDLE && o.id[0] == '\0' && !o.lost, "idle after the overlay went");
+    /* Taken, and the overlay gone before the poll that would have seen it taken. */
+    tp_osk_begin(&o, 12000);
+    tp_osk_lost(&o);
+    CHECK(tp_osk_advance(&o, "", "", 12050) == TP_OSK_GIVE_UP, "taken, then gone, between two polls");
+    /* An answer written just before the overlay went still counts. */
+    tp_osk_begin(&o, 13000);
+    CHECK(tp_osk_advance(&o, "", "", 13050) == TP_OSK_WAIT, "taken");
+    tp_osk_lost(&o);
+    CHECK(tp_osk_advance(&o, "", "ok:ime-13000", 13100) == TP_OSK_COMMIT, "the last answer is read first");
+    /* Gone before it took the request: still asked, for the overlay started in its place. */
+    tp_osk_begin(&o, 14000);
+    tp_osk_lost(&o);
+    CHECK(tp_osk_advance(&o, "ime-14000", "", 14050) == TP_OSK_WAIT && o.phase == TP_OSK_ASKED && !o.lost,
+          "not taken: the next overlay may take it");
+    CHECK(tp_osk_advance(&o, "", "", 15000) == TP_OSK_WAIT && o.phase == TP_OSK_OPEN, "the next overlay took it");
+    CHECK(tp_osk_advance(&o, "", "", 99999) == TP_OSK_WAIT, "and its keyboard has no time limit");
+    CHECK(tp_osk_advance(&o, "", "cancel:ime-14000", 99999) == TP_OSK_CANCEL, "until it answers");
+    tp_osk_begin(&o, 16000);
+    tp_osk_lost(&o);
+    CHECK(tp_osk_advance(&o, "ime-16000", "", 19000) == TP_OSK_GIVE_UP, "not taken by anyone in 3 s: given up as before");
+    /* Nothing out: nothing to lose, and the next request starts clean. */
+    tp_osk_lost(&o);
+    CHECK(o.phase == TP_OSK_IDLE && !o.lost, "no request, nothing lost");
+    tp_osk_begin(&o, 17000);
+    CHECK(tp_osk_advance(&o, "", "", 17050) == TP_OSK_WAIT && o.phase == TP_OSK_OPEN, "a later request is not lost");
+    tp_osk_withdraw(&o, NULL, 0);
+
     /* Answered before it was seen taken (a request Nano dropped as withdrawn or too old). */
     tp_osk_begin(&o, 20000);
     CHECK(tp_osk_advance(&o, "", "cancel:ime-20000", 20010) == TP_OSK_CANCEL, "cancel at once");
@@ -256,6 +289,46 @@ static void test_give_up(void) {
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down");
 }
 
+/* The overlay exits, or is restarted by the stage, with its keyboard up: no answer will come, so
+ * the hook's link (overlay.sock closing) ends the request and the game can ask again. */
+static void test_overlay_lost(void) {
+    char v[128], id[64], id2[64], text[64];
+    clean_store();
+    tp_osk_overlay_lost(); /* nothing asked: nothing happens */
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "nothing asked");
+
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
+    nano_take(id, sizeof(id));
+    s_now += 60000;
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "up, for as long as the user types");
+    tp_osk_overlay_lost();
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_CANCEL, "the overlay went: cancelled");
+    CHECK(text[0] == '\0', "no text");
+    CHECK(read_text(s_run, TP_OSK_KEY_ABORT, v, sizeof(v)) && strcmp(v, id) == 0, "osk_abort %s", v);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down");
+
+    /* The game asks again, and the overlay started in its place answers. */
+    s_now += 1000;
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked again");
+    nano_take(id2, sizeof(id2));
+    CHECK(strcmp(id, id2) != 0, "a new request");
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "up again");
+    write_text(s_osk, TP_OSK_OUT_FILE, "again");
+    snprintf(v, sizeof(v), "ok:%s", id2);
+    write_text(s_run, TP_OSK_KEY_DONE, v);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_COMMIT && strcmp(text, "again") == 0, "committed");
+
+    /* Gone before it took the request: the request stays for the next overlay, within the 3 s. */
+    remove_in(s_run, TP_OSK_KEY_ABORT);
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "asked");
+    tp_osk_overlay_lost();
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "not taken yet: still asked");
+    CHECK(exists(s_run, TP_OSK_KEY_REQ) && !exists(s_run, TP_OSK_KEY_ABORT), "the request stands");
+    nano_take(id, sizeof(id));
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "the next overlay took it");
+    thimsy_plane_osk_close();
+}
+
 static void test_unwritable_store(void) {
     char bad[300];
     snprintf(bad, sizeof(bad), "%s/missing", s_run);
@@ -283,6 +356,7 @@ int main(void) {
     test_commit();
     test_cancel_and_close();
     test_give_up();
+    test_overlay_lost();
     test_unwritable_store();
 
     CHECK(mode_of(base, "osk") == 0700, "the bridge's folder is the game's own: %o", (unsigned)mode_of(base, "osk"));

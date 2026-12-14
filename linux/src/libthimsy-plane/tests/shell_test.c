@@ -67,6 +67,10 @@
  *   docked_busy     Cluster0 still shown by the other CRTC: never taken, path (c)
  *   target          a custom preset: `target composition`, and `target surface` after Apply To
  *                   changes, on overlay.sock
+ *
+ * Nano's keyboard (DECISIONS.md CU-KEYBOARD; the bridge itself is tests/osk_test.c's):
+ *   osk_overlay_gone  the overlay goes away (overlay.sock closes) with its keyboard up for the game:
+ *                   the next poll answers cancel, and the game can ask again
  */
 #define _GNU_SOURCE
 
@@ -2027,6 +2031,35 @@ static void scenario_lease_open(void) {
     close(lease);
 }
 
+/* Nano's keyboard is up for the game when the overlay goes away (it exits, or the stage kills it to
+ * start it again): the overlay started in its place knows nothing of the request, so the link's
+ * close ends it with a cancel (core/osk.h, tp_osk_lost). */
+static void scenario_osk_overlay_gone(void) {
+    overlay o;
+    game g;
+    char osk_dir[600], req[700], text[32];
+    int i, r = THIMSY_PLANE_OSK_SHOWN;
+    snprintf(osk_dir, sizeof(osk_dir), "%s/osk", s_dir);
+    setenv("THIMSY_OSK_DIR", osk_dir, 1);
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480), "the hook connects");
+    CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "the game asks for the keyboard");
+    snprintf(req, sizeof(req), "%s/run/sys.gammaos.nano.osk_req", s_dir);
+    CHECK(unlink(req) == 0, "Nano takes the request");
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "its keyboard is up");
+    sleep_ms(100);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "and stays up while the overlay lives");
+    close(o.fd); /* the overlay goes away with its keyboard up */
+    o.fd = -1;
+    for (i = 0; i < 80 && r == THIMSY_PLANE_OSK_SHOWN; i++) {
+        sleep_ms(25);
+        r = thimsy_plane_osk_poll(text, sizeof(text));
+    }
+    CHECK(r == THIMSY_PLANE_OSK_CANCEL, "the request is cancelled once overlay.sock closes (%d)", r);
+    CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_NONE, "down: the game can ask again");
+    no_violations();
+}
+
 static const scenario kScenarios[] = {
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
@@ -2047,7 +2080,7 @@ static const scenario kScenarios[] = {
     {"rescue_modeset", scenario_rescue_modeset},
     {"rescue_overlay_modeset", scenario_rescue_overlay_modeset},
     {"rescue_overlay_modeset_hidden", scenario_rescue_overlay_modeset_hidden},
-    {"lease_open", scenario_lease_open},
+    {"lease_open", scenario_lease_open},       {"osk_overlay_gone", scenario_osk_overlay_gone},
 };
 
 int main(int argc, char** argv) {
