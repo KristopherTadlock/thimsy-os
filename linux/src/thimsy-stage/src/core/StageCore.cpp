@@ -57,6 +57,9 @@ Acts StageCore::start(Ms now) {
                            (setup_.launch.retroarch() ? ", RetroArch commands on stdin" : "") +
                            (setup_.haveCgroup ? "" : ", no cgroup") + ")"));
     out.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
+    // The launch guard's start (C3): nothing drawn yet, and when this launch began.
+    out.push_back(Act::setKey(kKeyGameDrawn, ""));
+    if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     // overlay.md 4.4 step 4: the overlay first, parked, then the game.
     if (setup_.overlay) append(&out, startOverlay(now));
     if (rescueOn()) {
@@ -304,6 +307,9 @@ Acts StageCore::exitNow() {
     overlayStopAt_ = kNever;
     exitAt_ = kNever;
     Acts out{Act::setKey(kKeyStageDisplay, "")};
+    // The launch is over (C3): no first frame or start stays behind for the next launch to read.
+    out.push_back(Act::setKey(kKeyGameDrawn, ""));
+    if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
     if (rescueActive_) {   // the stage stopped waiting for the rescue to exit
         rescueActive_ = false;
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
@@ -362,6 +368,13 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = setRescueActive(v.arg == "1");
             break;
         case VerbKind::Path:
+            // The hook connects at the game's first flip, so its first `path` is the game's first
+            // frame: the launch guard's "drew" (C3). The overlay's own no-hook report is not.
+            if (!drawn_ && !(v.arg == "none" && v.why == kNoHookWhy)) {
+                drawn_ = true;
+                a.acts.push_back(Act::log("the game's first frame reached the hook"));
+                a.acts.push_back(Act::setKey(kKeyGameDrawn, setup_.launch.definition));
+            }
             if (v.arg != path_) {
                 a.acts.push_back(Act::log("the menu's path: " + v.arg + (v.why.empty() ? std::string() : " (" + v.why + ")")));
                 if (v.arg == "none") {

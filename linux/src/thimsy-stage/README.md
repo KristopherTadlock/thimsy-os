@@ -17,7 +17,10 @@ What it does:
   `/usr/bin/thimsy-nano --overlay`) is forked parked, in its own process group, with
   `THIMSY_STAGE_SOCK` and `THIMSY_OVERLAY_SOCK` set and the stage's `RLIMIT_RTPRIO` (2) for its
   `SCHED_FIFO` 2. Then `spawn` goes to the session on the launch channel. The stage writes
-  `sys.thimsy.stage.display=kms`, and clears it when it exits.
+  `sys.thimsy.stage.display=kms`, and clears it when it exits. For Nano's launch guard (C3) it also
+  writes `sys.thimsy.game.start_ms` (its start on `CLOCK_BOOTTIME`) and clears
+  `sys.thimsy.game.drawn`, which it sets to the launch's definition at the hook's first `path` (the
+  game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit.
 - **Supervises the game** through the pidfd the session sends with `spawned`, and its cgroup
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the

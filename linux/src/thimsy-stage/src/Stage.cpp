@@ -49,6 +49,14 @@ Ms monotonicMs() {
     return static_cast<Ms>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
 }
 
+// Nano's launch guard measures against elapsedRealtime, which is CLOCK_BOOTTIME
+// (CU-W40-C3), so the start time the stage writes is on that clock too.
+long long bootMs() {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return 0;
+    return static_cast<long long>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
 enum class FdKind { Channel, Listen, Conn, Signal, Pidfd, Cgroup, RaOut, GameErr, Uevent };
 
 class Stage {
@@ -271,6 +279,7 @@ bool Stage::setUp() {
     setup.rescue = opts_.rescueCmd != "none" && !opts_.rescueCmd.empty();
     setup.watchOutput = ueventFd_ >= 0;
     setup.display = opts_.display;
+    setup.bootMs = bootMs();
     core_.reset(new StageCore(StageConfig(), std::move(setup)));
     if (opts_.rotation) log("panel rotation " + std::to_string(opts_.rotation) + " (the game rotates in its last pass)");
     return true;
