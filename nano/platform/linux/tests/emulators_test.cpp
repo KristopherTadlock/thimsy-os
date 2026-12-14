@@ -632,7 +632,9 @@ TEST(CoreOptions, TheListsShape) {
 // romSeedReady). The shared test read Android's storage and bridge keys, which nothing on Linux
 // writes, so on Linux the seeding waited 120 seconds and gave up, every time. Linux is ready once
 // Nano's first frame is out (sys.boot_completed) and the session's drive list is read with no drive
-// on its way; none of Android's keys is needed. Last in this file: it installs the process's platform.
+// on its way; none of Android's keys is needed. Round 2 (S1): the list counts only once the boot's
+// first drive scan has happened (rcD's deferred-done), since the session's first list is empty
+// whatever is plugged in. Last in this file: it installs the process's platform.
 TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     compat_test::ScratchDir dir;
     ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
@@ -662,10 +664,23 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     o.file = file;
     o.storageDir = dir.path();
     o.isMount = [&](const std::string& p) { return p == card && cardMounted; };
+    o.bootMarksDir = dir / "boot";
+    o.uptime = [] { return 10.0; };   // the seconds since boot, against the breadcrumbs' 9.50
+    ASSERT_EQ(mkdir(o.bootMarksDir.c_str(), 0755), 0);
+    const auto mark = [&](const char* name) {
+        FILE* f = fopen((o.bootMarksDir + "/" + name).c_str(), "wb");
+        ASSERT_TRUE(f != nullptr);
+        fputs("9.50\n", f);
+        fclose(f);
+    };
     platform->volumes = nanolinux::makeVolumes(o);
     EXPECT_FALSE(nanoseam::romSeedReady());   // the session's list is not there
     publish("");
-    EXPECT_TRUE(nanoseam::romSeedReady());    // no drive: internal storage, ready
+    EXPECT_FALSE(nanoseam::romSeedReady());   // the session's first list: no drive scanned yet
+    mark("deferred-start");
+    EXPECT_FALSE(nanoseam::romSeedReady());   // rcD is announcing the drives (D10cards)
+    mark("deferred-done");
+    EXPECT_TRUE(nanoseam::romSeedReady());    // scanned, no drive: internal storage, ready
     publish(drive("checking"));
     EXPECT_FALSE(nanoseam::romSeedReady());   // the games drive is being checked
     publish(drive("mounted"));

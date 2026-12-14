@@ -103,7 +103,10 @@ first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
 `deferred-start`, `deferred-done`) holding `/proc/uptime` at that moment,
 read with shell builtins (no fork). The log is `/run/thimsy/log/boot.log`;
-warnings also go to `/dev/kmsg`.
+warnings also go to `/dev/kmsg`. The last two are read too: D30net and
+D35bluetooth tell the boot's start from a later one by them, and Nano takes
+the session's drive list as the boot's drives only once `deferred-done` is
+there (`session.md`, "`/run/thimsy/volumes.json`").
 
 ### The budget
 

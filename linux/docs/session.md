@@ -26,6 +26,14 @@ changes, and once at start (with an empty list), so it always exists while the s
 each write the session sets `sys.thimsy.volumes.serial` to a new, larger number: watch that key
 (or the file) and re-read the file when it changes.
 
+The list at start is empty whatever is plugged in: the drives that were in at boot are announced
+only when the deferred services run, after Nano's first frame (`D10cards`, below), and a first boot's
+games drive later still (`D60firstboot`). A reader that needs "these are the drives", not "the
+drives so far", also waits for rcD's `/run/thimsy/boot/deferred-done` (`init.md`), which is written
+after the last deferred script and stays for the boot. Nano's ROM seeding does (`Volumes.h`,
+`drivesSettled` and `firstScanDoneIn`; with no such folder it does not wait, and it stops waiting
+300 s after `deferred-start`).
+
 ```json
 {
   "version": 1,

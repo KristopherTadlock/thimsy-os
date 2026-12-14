@@ -89,6 +89,7 @@ class VolumesTest : public ::testing::Test {
         storage = dir / "storage";
         ASSERT_EQ(mkdir(storage.c_str(), 0755), 0);
         file = dir / "volumes.json";
+        marks = dir / "boot";
     }
 
     std::unique_ptr<nanoplat::Volumes> make() {
@@ -96,6 +97,8 @@ class VolumesTest : public ::testing::Test {
         o.file = file;
         o.storageDir = storage;
         o.isMount = [this](const std::string& p) { return mounts.count(p) != 0; };
+        o.bootMarksDir = marks;   // not there unless a test makes it: no first scan to wait for
+        o.uptime = [this] { return uptime; };
         return nanolinux::makeVolumes(o);
     }
 
@@ -112,9 +115,10 @@ class VolumesTest : public ::testing::Test {
     }
 
     compat_test::ScratchDir dir;
-    std::string storage, file;
+    std::string storage, file, marks;
     std::set<std::string> mounts;
     int serial = 0;
+    double uptime = 20.0;   // the seconds since boot the Volumes read
 };
 
 }  // namespace
@@ -651,6 +655,69 @@ TEST_F(VolumesTest, DrivesSettled) {
     e.state = "mounted";
     EXPECT_FALSE(nanolinux::drivesSettledIn({e}, never));
     EXPECT_TRUE(nanolinux::drivesSettledIn({e}, [](const VolumeEntry&) { return true; }));
+}
+
+// Review round 2, S1: the session writes an empty list at its start and hears of the drives only
+// when the deferred services run, after Nano's first frame (D10cards; on a first boot D60firstboot
+// makes the games drive later still). Until rcD's deferred-done is there the list is not "the
+// drives", whatever it holds: an empty one read then made ROM seeding run as for a device with no
+// games drive.
+TEST_F(VolumesTest, DrivesSettledWaitsForTheBootsFirstScan) {
+    const std::string card = drive("AAAA-0001");
+    ASSERT_EQ(mkdir(marks.c_str(), 0755), 0);   // S00base's folder: this boot leaves breadcrumbs
+    auto v = make();
+    publish({});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // the session's first list, before any scan
+    writeText(marks + "/deferred-start", "12.50\n");
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // rcD runs: D10cards, then the rest
+    publish({entry("AAAA-0001", "checking", card, "sd", true)});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));
+    publish({entry("AAAA-0001", "mounted", card, "sd", true)});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // mounted, but rcD has not finished (D60firstboot)
+    writeText(marks + "/deferred-done", "19.75\n");
+    EXPECT_TRUE(nanolinux::drivesSettled(*v));
+    // Once scanned, scanned: the list alone decides from then on.
+    unlink((marks + "/deferred-done").c_str());
+    publish({entry("AAAA-0001", "checking", card, "sd", true)});
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));
+    publish({entry("AAAA-0001", "mounted", card, "sd", true)});
+    EXPECT_TRUE(nanolinux::drivesSettled(*v));
+
+    // A device with no drive at all: ready when rcD has finished, with the list still empty.
+    auto none = make();
+    publish({});
+    EXPECT_FALSE(nanolinux::drivesSettled(*none));
+    writeText(marks + "/deferred-done", "19.75\n");
+    EXPECT_TRUE(nanolinux::drivesSettled(*none));
+    unlink((marks + "/deferred-done").c_str());
+
+    // An rcD that never finishes (killed, or a script that hangs) holds the list back for
+    // kDeferredGiveUpSec after its start, not for the whole boot.
+    auto late = make();
+    uptime = 12.5 + nanolinux::kDeferredGiveUpSec;
+    EXPECT_FALSE(nanolinux::drivesSettled(*late));
+    uptime += 1;
+    EXPECT_TRUE(nanolinux::drivesSettled(*late));
+    // Without deferred-start there is no clock to give up by.
+    unlink((marks + "/deferred-start").c_str());
+    auto unstarted = make();
+    EXPECT_FALSE(nanolinux::drivesSettled(*unstarted));
+
+    // The rule by itself.
+    nanolinux::DeferredMarks m;
+    EXPECT_TRUE(nanolinux::firstScanDoneIn(m));    // no folder: nothing here writes breadcrumbs
+    m.folder = true;
+    EXPECT_FALSE(nanolinux::firstScanDoneIn(m));   // rcD has not started
+    m.startedAt = 12.5;
+    m.now = 30;
+    EXPECT_FALSE(nanolinux::firstScanDoneIn(m));
+    m.done = true;
+    EXPECT_TRUE(nanolinux::firstScanDoneIn(m));
+    m.done = false;
+    m.now = 12.5 + nanolinux::kDeferredGiveUpSec + 0.5;
+    EXPECT_TRUE(nanolinux::firstScanDoneIn(m));
+    m.startedAt = -1;
+    EXPECT_FALSE(nanolinux::firstScanDoneIn(m));   // an unreadable stamp is no start
 }
 
 TEST(VolumesJson, TheBootCardsGamesDrive) {
