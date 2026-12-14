@@ -3704,6 +3704,7 @@
     "nano:NanoMenuDrm.h",
     "nano:platform/linux/MonitorModes.h",
     "nano:platform/linux/display/Display.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },

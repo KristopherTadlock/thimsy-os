@@ -220,6 +220,15 @@ std::string connectorName(uint32_t type, uint32_t typeId);
 // The id of the connector called `name` on `drmFd`, read through `ioctlFn` without probing it (no
 // EDID read); 0 when there is none or a call fails.
 uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn);
+// The name of connector `id` on `drmFd`, read the same way; "" when there is none or the call fails.
+std::string connectorNameById(int drmFd, uint32_t id, IoctlFn ioctlFn);
+
+// The main panel of a two-panel device, for the session (DUAL-PANEL-b, CU-DUAL-PANEL-5): the
+// connector Nano lit its menu on when it lit two or more panels and no output, else "". The session's
+// DualScreen module leases that panel to a game and the other to the overlay.
+constexpr const char kPanelMainConnectorKey[] = "sys.thimsy.display.panel_main";
+std::string panelMainConnector(int drmFd, uint32_t menuConnectorId, size_t panelsLit, bool onOutput,
+                               IoctlFn ioctlFn);
 
 // One mode of a connector's list, as the output's pick needs it.
 struct OutputMode {

@@ -45,6 +45,7 @@ class DualScreenModule : public Module {
         d.verb("dual-main:").uevents("drm");
         d.watch(kKeyDisplayMode);
         d.watch(kKeyDisplayMain);
+        d.watch(kKeyDisplayPanelMain);
     }
 
     bool start(Context& ctx) override {
@@ -54,6 +55,8 @@ class DualScreenModule : public Module {
             const int64_t v = outs["settle_ms"].asInt();
             settleMs_ = static_cast<int>(v < 0 ? 0 : v > kMaxSettleMs ? kMaxSettleMs : v);
         }
+        const json::Value& count = ctx.device()["panels"]["count"];
+        if (count.isInt() && count.asInt() >= 1 && count.asInt() <= 2) panels_ = static_cast<int>(count.asInt());
         // A respawned session's leases went with the session that made them (its descriptor closed,
         // so the kernel took them back); its probe still holds for this card.
         ctx.store().set(kKeyDisplayLeased, "");
@@ -111,7 +114,11 @@ class DualScreenModule : public Module {
         const std::string known = ctx.store().get(kKeyDisplayLeases);
         if (known != "1" && known != "0") probe(ctx);   // Nano has let go of the card now
         const DualArrangement a = evaluate(ctx, false);
-        if (!a.active) return;
+        // Dual Screen's two screens, else a two-panel device's (CU-DUAL-PANEL-5).
+        const bool panels = !a.active && panelsPublished_.active;
+        if (!a.active && !panels) return;
+        const std::string mainOutput = panels ? panelsPublished_.mainOutput : a.mainOutput;
+        const std::string secondOutput = panels ? panelsPublished_.secondOutput : a.secondOutput;
         if (game.display != "kms") {
             ctx.log("dual: " + game.definition + " is a " + game.display + " game: no leases, one screen");
             return;
@@ -129,7 +136,7 @@ class DualScreenModule : public Module {
         kms::Card card;
         std::vector<kms::LeaseSet> sets;
         if (!kms::readCard(card_, io_.ioctl, &card, &err) ||
-            !kms::planLeases(card, {a.mainOutput, a.secondOutput}, &sets, &err)) {
+            !kms::planLeases(card, {mainOutput, secondOutput}, &sets, &err)) {
             ctx.log("dual: no leases for this launch: " + err);
             release(ctx);
             return;
@@ -147,7 +154,7 @@ class DualScreenModule : public Module {
         }
         ctx.store().set(kKeyDisplayLeased, leases_[0].connector + " " + leases_[1].connector);
         ctx.log("dual: leased " + leases_[0].connector + " to the game, " + leases_[1].connector + " to the overlay");
-        mainNow_ = a.mainNow;
+        mainNow_ = panels ? std::string() : a.mainNow;   // the game's panel by its connector
         fds.push_back({leases_[0].fd, LaunchFd::To::Game});
         fds.push_back({leases_[1].fd, LaunchFd::To::Overlay});
     }
@@ -256,7 +263,15 @@ class DualScreenModule : public Module {
         f.nanoTwoScreens = io_.nanoTwoScreens;
         f.listed = listed_;
         f.connected = connectedConnectors(ctx.sysfs());
+        f.panels = panels_;
+        f.mainPanel = ctx.store().get(kKeyDisplayPanelMain);
         const DualArrangement a = chooseDualArrangement(f);
+        const PanelArrangement p = choosePanelArrangement(f, a.active);
+        if (force || p != panelsPublished_) {
+            if (panels_ > 1 && (p.active != panelsPublished_.active || force)) ctx.log(p.why);
+            ctx.store().set(kKeyDisplayPanelSecond, p.active ? p.secondOutput : "");
+            panelsPublished_ = p;
+        }
         if (force || a != published_) {
             if (a.active != published_.active || a.mainOutput != published_.mainOutput || force) ctx.log(a.why);
             ctx.store().set(kKeyDisplayDual, a.cap ? "1" : "0");
@@ -277,6 +292,8 @@ class DualScreenModule : public Module {
     std::vector<DisplayOutputSpec> listed_;
     int settleMs_ = kDisplaySettleMs;
     DualArrangement published_;
+    PanelArrangement panelsPublished_;
+    int panels_ = 1;   // device.json's panels.count
     int card_ = -1;
     std::vector<Lease> leases_;
     std::string mainNow_;

@@ -60,6 +60,11 @@ constexpr const char kKeyDisplaySecond[] = "sys.thimsy.display.second";
 constexpr const char kKeyDisplaySecondId[] = "sys.gammaos.display.second";
 // The trial's seconds: system_server's (`trial panel 15`), which Nano's Keep This Main Screen? counts down.
 constexpr int kMainTrialSeconds = 15;
+// A device with two built-in panels (DUAL-PANEL-b, CU-DUAL-PANEL-5): the panel Nano lit its menu on
+// (Nano's display writes it at its splash), and the other one while the session has arranged them,
+// which the overlay lights on its lease over a game.
+constexpr const char kKeyDisplayPanelMain[] = "sys.thimsy.display.panel_main";
+constexpr const char kKeyDisplayPanelSecond[] = "sys.thimsy.display.panel_second";
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
 
@@ -79,6 +84,8 @@ struct DualFacts {
     bool nanoTwoScreens = false;               // Nano draws its home on two screens (DUAL-1b2)
     std::vector<DisplayOutputSpec> listed;     // device.json's outputs, in its order
     std::map<std::string, bool> connected;     // every connector of /sys/class/drm, by name
+    int panels = 1;                            // device.json's panels.count
+    std::string mainPanel;                     // the panel Nano's menu is on (kKeyDisplayPanelMain)
 };
 
 struct DualArrangement {
@@ -148,6 +155,60 @@ inline DualArrangement chooseDualArrangement(const DualFacts& f) {
     a.mainNow = panelMain ? kMainPanel : kMainMonitor;
     a.why = "dual: " + a.mainOutput + " is the main screen, " + a.secondOutput + " the second";
     return a;
+}
+
+// A two-panel device's panels, outside Dual Screen (DUAL-PANEL-b, CU-DUAL-PANEL-5): the panel Nano's
+// menu is on is the game's, the other the overlay's, as nano-144's RG DS has an app on the top panel
+// and the Control Center on the bottom one. Not Dual Screen: no Main Screen, no Cap::DualScreen.
+struct PanelArrangement {
+    bool active = false;
+    std::string mainOutput;    // the game's panel
+    std::string secondOutput;  // the overlay's
+    std::string why;
+
+    bool operator==(const PanelArrangement& o) const {
+        return active == o.active && mainOutput == o.mainOutput && secondOutput == o.secondOutput;
+    }
+    bool operator!=(const PanelArrangement& o) const { return !(*this == o); }
+};
+
+// `dualActive`: Dual Screen is arranged, which keeps its own two screens.
+inline PanelArrangement choosePanelArrangement(const DualFacts& f, bool dualActive) {
+    PanelArrangement p;
+    if (f.panels < 2) {
+        p.why = "panels: one built-in panel";
+        return p;
+    }
+    if (dualActive) {
+        p.why = "panels: Dual Screen has the screens";
+        return p;
+    }
+    if (!f.leasesWork) {
+        p.why = "panels: display leases do not work here";
+        return p;
+    }
+    if (f.mainPanel.empty() || !isPanelConnectorName(f.mainPanel)) {
+        p.why = "panels: Nano has not named the panel its menu is on";
+        return p;
+    }
+    const auto main = f.connected.find(f.mainPanel);
+    if (main == f.connected.end() || !main->second) {
+        p.why = "panels: " + f.mainPanel + " does not read connected";
+        return p;
+    }
+    for (const auto& kv : f.connected) {
+        if (!kv.second || kv.first == f.mainPanel || !isPanelConnectorName(kv.first)) continue;
+        bool listed = false;
+        for (const DisplayOutputSpec& o : f.listed) listed = listed || o.connector == kv.first;
+        if (listed) continue;
+        p.active = true;
+        p.mainOutput = f.mainPanel;
+        p.secondOutput = kv.first;
+        p.why = "panels: " + p.mainOutput + " is the game's, " + p.secondOutput + " the overlay's";
+        return p;
+    }
+    p.why = "panels: no second built-in panel reads connected";
+    return p;
 }
 
 // One Main Screen command (the text after "dual-main:"): nano-144's gammaos-main arguments,

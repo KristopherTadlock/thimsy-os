@@ -103,6 +103,50 @@ TEST(DualRule, PanelNames) {
     EXPECT_FALSE(isPanelConnectorName("DP-1"));
 }
 
+// ---- Two built-in panels (DUAL-PANEL-b, CU-DUAL-PANEL-5) ------------------------------------------
+
+DualFacts twoPanels() {
+    DualFacts f;
+    f.leasesWork = true;
+    f.nanoTwoScreens = true;
+    f.panels = 2;
+    f.mainPanel = "DSI-2";   // the RG DS's top panel
+    f.connected = {{"DSI-1", true}, {"DSI-2", true}};
+    return f;
+}
+
+TEST(PanelRule, TheMenusPanelIsTheGamesTheOtherTheOverlays) {
+    const PanelArrangement p = choosePanelArrangement(twoPanels(), false);
+    EXPECT_TRUE(p.active);
+    EXPECT_EQ(p.mainOutput, "DSI-2");
+    EXPECT_EQ(p.secondOutput, "DSI-1");
+    // Not Dual Screen: no capability, no Main Screen.
+    const DualArrangement a = chooseDualArrangement(twoPanels());
+    EXPECT_FALSE(a.cap);
+    EXPECT_FALSE(a.active);
+}
+
+TEST(PanelRule, WhatItNeeds) {
+    DualFacts f = twoPanels();
+    f.panels = 1;
+    EXPECT_FALSE(choosePanelArrangement(f, false).active);
+    f = twoPanels();
+    EXPECT_FALSE(choosePanelArrangement(f, true).active);   // Dual Screen keeps its screens
+    f.leasesWork = false;
+    EXPECT_FALSE(choosePanelArrangement(f, false).active);
+    f = twoPanels();
+    f.mainPanel = "";
+    EXPECT_EQ(choosePanelArrangement(f, false).why, "panels: Nano has not named the panel its menu is on");
+    f.mainPanel = "HDMI-A-1";
+    EXPECT_FALSE(choosePanelArrangement(f, false).active);
+    f = twoPanels();
+    f.connected["DSI-1"] = false;
+    EXPECT_EQ(choosePanelArrangement(f, false).why, "panels: no second built-in panel reads connected");
+    f = twoPanels();
+    f.connected["DSI-2"] = false;
+    EXPECT_FALSE(choosePanelArrangement(f, false).active);
+}
+
 // ---- Main Screen's commands (DUAL-2, CU-DUAL-14) -------------------------------------------------
 
 TEST(DualMain, ParsesNanosArguments) {
@@ -528,6 +572,53 @@ TEST_F(DualMainTest, NotWhileAGameHoldsTheMainScreen) {
     svc.gamePgidValue = 4242;
     EXPECT_EQ(ask("try panel game org.ppsspp.ppsspp"), "error:game");
     EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+}
+
+
+// ---- Two built-in panels: the module (CU-DUAL-PANEL-5) ---------------------------------------------
+
+const char kTwoPanelDevice[] = "{\"panels\": {\"count\": 2}}";
+
+class PanelModuleTest : public DualModuleTest {
+ protected:
+    void SetUp() override {
+        DualModuleTest::SetUp();
+        ASSERT_TRUE(svc.setDevice(kTwoPanelDevice));
+        // The RG DS: two DSI panels, the second on video port 1 (a guess until it has a board).
+        kms.conns[1] = {172, DRM_MODE_CONNECTOR_DSI, 2, true, {171}, {}};
+        hdmi(false);
+        svc.write("/sys/class/drm/card0-DSI-2/status", "connected\n");
+    }
+};
+
+TEST_F(PanelModuleTest, NanosMenuPanelGoesToTheGameTheOtherToTheOverlay) {
+    start();
+    EXPECT_EQ(key(kKeyDisplayPanelSecond), "");   // until Nano names its menu's panel
+    set(kKeyDisplayPanelMain, "DSI-2");
+    EXPECT_EQ(key(kKeyDisplayPanelSecond), "DSI-1");
+    EXPECT_EQ(key(kKeyDisplayDual), "0");          // not Dual Screen
+    EXPECT_EQ(key(kKeyDisplaySecond), "");
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);
+    EXPECT_EQ(holder->fds[0].to, LaunchFd::To::Game);
+    EXPECT_EQ(holder->fds[1].to, LaunchFd::To::Overlay);
+    EXPECT_EQ(key(kKeyDisplayLeased), "DSI-2 DSI-1");
+    Env env;
+    host->gameEnvironment(holder->game, env);
+    ASSERT_EQ(env.entries().size(), 1u);
+    EXPECT_EQ(env.entries()[0], "THIMSY_OUTPUT=DSI-2");   // the panel by name: "panel" names two
+    holder->end(*holder->ctx_);
+    EXPECT_TRUE(kms.leases.empty());
+}
+
+TEST_F(PanelModuleTest, OnePanelLeftIsOneScreen) {
+    start();
+    set(kKeyDisplayPanelMain, "DSI-2");
+    svc.write("/sys/class/drm/card0-DSI-1/status", "disconnected\n");
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayPanelSecond), "");
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
 }
 
 }  // namespace
