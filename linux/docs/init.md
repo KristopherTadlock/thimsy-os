@@ -353,14 +353,15 @@ root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
   link.
 - `persist.props` that is a link, a FIFO or anything but a regular file is
   removed (logged; the settings start from their defaults), and a missing one
-  is made empty, nano's, 0600. Root reads this file at every boot: the scripts
-  with `thimsy_persist`, which reads nothing unless the name is a regular file
-  and no link, and libthimsy with `readRegularFile` (`O_NOFOLLOW`,
-  `O_NONBLOCK`, regular files only). So a name planted by a nano process
-  neither holds the boot nor makes root read another file. `thimsy_persist`
-  tests and then opens (the shell cannot do both in one step): at rcS nothing
-  runs as nano, but a deferred script or `wpa-action` that reads a switch
-  while a nano process swaps the name can still be held. While such a name is
+  is made empty, nano's, 0600. Root reads this file at every boot, never
+  through a test and then an open (CU-REVIEW-47): the deferred scripts and
+  `wpa-action` with `thimsy_persist`, which runs `thimsy-readfile`
+  (libthimsy's tool: `O_NOFOLLOW`, `O_NONBLOCK`, regular files of at most
+  1 MiB), and libthimsy with `readRegularFile` and the same limit. So a name
+  planted by a nano process neither holds root nor makes it read another file
+  or a huge one. S00base, before any nano process runs, reads with the
+  builtin `thimsy_persist_rcs`, which rcS may call and nothing else may
+  (`check_rcs.py`; the rcS path starts no program). While such a name is
   there the store's writes fail (the read fails), until the next boot.
 
 Before L3 Nano was root and wrote files as root in these trees, so L3 (W40-D14c), which
@@ -466,7 +467,7 @@ from `device.json`'s `family` and `modules` (the latter space-separated;
 
 `thimsy-session` runs `rcD start` in the background after the first frame;
 `rcK` runs `rcD stop` (reverse order). Persistent switches are read from
-`/storage/.config/thimsy/persist.props` (libthimsy's file) with builtins:
+`/storage/.config/thimsy/persist.props` (libthimsy's file) with `thimsy_persist`:
 
 | Script | Does | Switch |
 |---|---|---|

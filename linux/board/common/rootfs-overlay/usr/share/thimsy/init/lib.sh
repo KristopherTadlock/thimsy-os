@@ -5,6 +5,8 @@
 # so this file uses shell builtins only (read, printf, case, test) and is
 # sourced, never executed. Nothing here may start a program: check_rcs.py
 # treats it as part of the synchronous rcS path.
+# The one exception is thimsy_persist, which the rcS path may not call
+# (it has thimsy_persist_rcs).
 #
 # Test seams (docs/init.md):
 #   THIMSY_ROOT     prefix for every path the scripts touch (empty on a device)
@@ -49,6 +51,7 @@ thimsy_tool DBUS_UUIDGEN dbus-uuidgen
 thimsy_tool BLUETOOTHD bluetoothd
 thimsy_tool FLOCK flock
 thimsy_tool SHA256SUM sha256sum
+thimsy_tool READFILE thimsy-readfile
 
 # Tunables; /etc/thimsy/init.conf may override them.
 THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev
@@ -185,15 +188,33 @@ thimsy_partname() {
 # thimsy_persist KEY DEFAULT: PERSIST_OUT is KEY from persist.props.
 # The file is libthimsy's (key=value lines, B.3); values with escapes are
 # not needed by the init scripts. It is nano's, in a folder nano may write
-# (S00base nano_owner), and this runs as root: only a regular file that is
-# not a link is opened. A FIFO under the name would hold the open, and with
-# it the boot, until something wrote to it, and a link would have root read
-# another file; either reads as no file, so the default. rcS's scripts run
-# before anything runs as nano, and S00base has removed such a name by then
-# (persist_files). A deferred script runs beside Nano: there the two tests
-# leave a moment in which the name can still be changed, which the shell
-# cannot close.
+# (S00base nano_owner), and this runs as root beside Nano's processes (the
+# deferred scripts, wpa-action): thimsy-readfile opens the name in one step,
+# following no link and waiting on no FIFO, and reads a regular file of at
+# most 1 MiB (libthimsy's kMaxPersistFileBytes) or nothing. Anything else
+# reads as no file, so the default. The shell's own test-then-open left a
+# moment in which a FIFO put under the name held the script (review round 2,
+# what CU-REVIEW-26 left). It starts a program, so the rcS path uses
+# thimsy_persist_rcs (check_rcs.py).
 thimsy_persist() {
+	PERSIST_OUT=$2
+	_text=$("$READFILE" --max 1048576 "$THIMSY_CONFIG/persist.props" 2>/dev/null) || return 0 # rcs-allow: READFILE (not called on the rcS path)
+	while IFS='=' read -r _k _v; do
+		if [ "$_k" = "$1" ]; then
+			PERSIST_OUT=$_v
+		fi
+	done <<EOF
+$_text
+EOF
+}
+
+# thimsy_persist_rcs KEY DEFAULT: thimsy_persist with shell builtins only,
+# for the rcS path, where nothing runs as nano yet and S00base has removed a
+# persist.props that is a link or not a regular file (persist_files). Only a
+# regular file that is not a link is opened, and the test and the open are
+# two steps: after rcS a nano process could change the name between them,
+# which is why nothing else may call it (check_rcs.py).
+thimsy_persist_rcs() {
 	PERSIST_OUT=$2
 	[ -f "$THIMSY_CONFIG/persist.props" ] && [ ! -L "$THIMSY_CONFIG/persist.props" ] || return 0
 	[ -r "$THIMSY_CONFIG/persist.props" ] || return 0

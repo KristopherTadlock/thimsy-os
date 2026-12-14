@@ -508,7 +508,7 @@ bind_home() {
 	is_mounted /root && return 0
 	thimsy_build_prop ro.thimsy.build.type release
 	if [ "$BUILD_PROP_OUT" != dev ]; then
-		thimsy_persist persist.thimsy.ssh.enabled 0
+		thimsy_persist_rcs persist.thimsy.ssh.enabled 0
 		if [ "$PERSIST_OUT" != 1 ]; then
 			thimsy_log $TAG "release build, SSH off: /root stays the root's empty directory"
 			return 0

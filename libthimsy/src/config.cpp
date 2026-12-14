@@ -257,7 +257,7 @@ struct ConfigStore::Impl {
         std::string text;
         // The persist file is nano's, in a folder nano may write, and root reads it too: only a
         // regular file under that name is read, so a link or a FIFO put there holds nobody.
-        if (now.exists && !readRegularFile(roots.persistFile, &text)) return;  // try again next time
+        if (now.exists && !readRegularFile(roots.persistFile, &text, kMaxPersistFileBytes)) return;  // next time
         persistStamp = now;
         applyPersistLocked(parsePersist(text), changes);
     }
@@ -367,11 +367,11 @@ struct ConfigStore::Impl {
         removeStaleTemps(roots.persistFile);
         std::string text;
         Map m;
-        if (readRegularFile(roots.persistFile, &text)) {
+        if (readRegularFile(roots.persistFile, &text, kMaxPersistFileBytes)) {
             m = parsePersist(text);
         } else if (errno != ENOENT) {
-            // Not written either while a link or a FIFO has the file's name: what was stored may
-            // only be out of reach. S00base removes such a name at the next boot.
+            // Not written either while a link, a FIFO or a file over kMaxPersistFileBytes has the
+            // file's name: what was stored may only be out of reach. S00base removes such a name at the next boot.
             ::close(lfd);
             return SetResult::IoError;
         }

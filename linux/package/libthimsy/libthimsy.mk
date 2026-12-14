@@ -16,7 +16,7 @@ LIBTHIMSY_SOURCE = libthimsy-$(LIBTHIMSY_VERSION).tar.gz
 LIBTHIMSY_LICENSE = MIT
 LIBTHIMSY_LICENSE_FILES = LICENSE
 # The static library and headers for thimsy-nano, thimsy-session and
-# thimsy-padd; thimsy-prop in the target (staging keeps a copy, unused).
+# thimsy-padd; thimsy-prop and thimsy-readfile in the target (staging keeps a copy, unused).
 LIBTHIMSY_INSTALL_STAGING = YES
 LIBTHIMSY_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF
 

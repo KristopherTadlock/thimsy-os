@@ -154,7 +154,7 @@ GAMES_START = IMAGE_END + 2 * MIB
 class World:
     """A fake root: /proc, /sys, /dev with fake disks, the overlay, fake tools."""
 
-    PY_TOOLS = ["sfdisk", "mkfs.exfat"]
+    PY_TOOLS = ["sfdisk", "mkfs.exfat", "thimsy-readfile"]
     SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "modprobe", "thimsy-prop",
                 "thimsy-padd", "amixer", "alsactl", "dd", "chown", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
@@ -524,7 +524,8 @@ class TestCheckRcsFaults(unittest.TestCase):
 
     def test_forbidden_on_sync_path(self) -> None:
         for text in ("sleep 1\n", 'ntpd -p pool.ntp.org &\n', '"$SFDISK" --dump /dev/x\n',
-                     "/usr/sbin/wpa_supplicant -B\n", "mkfs.ext4 /dev/x\n", "fsck -p /dev/x\n"):
+                     "/usr/sbin/wpa_supplicant -B\n", "mkfs.ext4 /dev/x\n", "fsck -p /dev/x\n",
+                     "thimsy_persist persist.x 0\n", '"$READFILE" /x\n'):
             with self.subTest(text=text):
                 p = self.initd / "S02padd"
                 orig = p.read_text(encoding="utf-8")
@@ -537,6 +538,14 @@ class TestCheckRcsFaults(unittest.TestCase):
         self.append(self.initd / "deferred" / "D40time", "sleep 1\n")
         self.append(self.initd / "S02padd", "sleep 1 # rcs-allow: sleep\n")
         self.assertEqual(self.check(), [])
+
+    def test_builtin_persist_reader_only_on_the_rcs_path(self) -> None:
+        """CU-REVIEW-47: thimsy_persist_rcs reads nano's persist.props with shell tests, safe only
+        before nano's session runs; a deferred script uses thimsy_persist."""
+        self.append(self.initd / "S02padd", "thimsy_persist_rcs persist.x 0\n")
+        self.assertEqual(self.check(), [])
+        self.append(self.initd / "deferred" / "D40time", "thimsy_persist_rcs persist.x 0\n")
+        self.assertTrue(any("thimsy_persist_rcs off the rcS path" in m for m in self.check()))
 
     def test_family_hook_is_sync(self) -> None:
         hook = next(self.linux.glob("board/*/common/rootfs-overlay/usr/share/thimsy/family/*/hook"))
@@ -1511,31 +1520,46 @@ class TestJsonReaders(unittest.TestCase):
 
 @needs_sh
 class TestPersistReader(unittest.TestCase):
-    """lib.sh's thimsy_persist, which root's scripts read nano's persist.props with (review fix,
-    round 2, for #58): a regular file is read; a FIFO under the name is not opened (the open would
-    wait for a writer) and a link is not followed, and either reads as the default."""
+    """lib.sh's thimsy_persist, which root's deferred scripts read nano's persist.props with (review
+    fix, round 2, for #58; CU-REVIEW-47): the read goes through thimsy-readfile (here its fake,
+    which opens as the real one does), so a regular file of at most 1 MiB is read and a FIFO, a
+    link or a bigger file under the name reads as the default; no shell test comes between a check
+    and the open. thimsy_persist_rcs is the builtin reader only rcS may use (S00base, before
+    nano's session can run)."""
 
-    def read(self, make: Any, key: str = "persist.thimsy.ssh.enabled") -> str:
+    def read(self, make: Any, key: str = "persist.thimsy.ssh.enabled", fn: str = "thimsy_persist") -> str:
         assert SH is not None
         tmp = Path(tempfile.mkdtemp(prefix="rcs-persist-"))
         try:
             cfg = tmp / "storage/.config/thimsy"
             cfg.mkdir(parents=True)
             make(tmp, cfg / "persist.props")
+            tools = tmp / "tools"
+            tools.mkdir()
+            write_lf(tools / "thimsy-readfile", '#!/bin/sh\nexec "%s" -I -S "%s" thimsy-readfile "$@"\n'
+                     % (posix(Path(sys.executable)), posix(HERE / "rcs_fake_tool.py")))
+            os.chmod(str(tools / "thimsy-readfile"), 0o755)
             lib = LINUX / check_rcs.LIB
-            r = subprocess.run(SH + ["-c", '. "$1"; thimsy_persist "$2" dflt; printf "%s\\n" "$PERSIST_OUT"',
+            r = subprocess.run(SH + ["-c", '. "$1"; %s "$2" dflt; printf "%%s\\n" "$PERSIST_OUT"' % fn,
                                      "sh", posix(lib), key],
-                               env=dict(os.environ, THIMSY_ROOT=posix(tmp)), stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=30)   # a blocked open would time out
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp), THIMSY_TOOLDIR=posix(tools)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               timeout=30)   # a blocked open would time out
             self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
             return r.stdout.decode().strip()
         finally:
             shutil.rmtree(str(tmp), ignore_errors=True)
 
     def test_a_regular_file_is_read(self) -> None:
-        self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\npersist.thimsy.ssh.enabled=1\n")), "1")
-        self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\n")), "dflt")
-        self.assertEqual(self.read(lambda tmp, p: None), "dflt")          # no file
+        for fn in ("thimsy_persist", "thimsy_persist_rcs"):
+            with self.subTest(fn=fn):
+                self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\npersist.thimsy.ssh.enabled=1\n"),
+                                           fn=fn), "1")
+                self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\n"), fn=fn), "dflt")
+                self.assertEqual(self.read(lambda tmp, p: None, fn=fn), "dflt")          # no file
+                # A later line wins.
+                self.assertEqual(self.read(lambda tmp, p: write_lf(
+                    p, "persist.thimsy.ssh.enabled=0\npersist.thimsy.ssh.enabled=1\n"), fn=fn), "1")
 
     def test_a_fifo_is_not_opened(self) -> None:
         if not hasattr(os, "mkfifo"):
@@ -1547,7 +1571,33 @@ class TestPersistReader(unittest.TestCase):
         def make(tmp: Path, p: Path) -> None:
             write_lf(tmp / "elsewhere", "persist.thimsy.ssh.enabled=1\n")
             os.symlink(str(tmp / "elsewhere"), str(p))
-        self.assertEqual(self.read(make), "dflt")
+        for fn in ("thimsy_persist", "thimsy_persist_rcs"):
+            with self.subTest(fn=fn):
+                self.assertEqual(self.read(make, fn=fn), "dflt")
+
+    def test_a_file_over_its_limit_is_not_read(self) -> None:
+        line = "persist.thimsy.ssh.enabled=1\n"
+        pad = "persist.pad=" + "x" * 1000 + "\n"
+        over = line + pad * 1100                       # over 1 MiB
+        self.assertGreater(len(over), 1 << 20)
+        self.assertEqual(self.read(lambda tmp, p: write_lf(p, over)), "dflt")
+        self.assertEqual(self.read(lambda tmp, p: write_lf(p, line + pad * 1000)), "1")
+
+    def test_deferred_scripts_read_through_the_tool(self) -> None:
+        """No script but S00base calls the builtin reader, and lib.sh's thimsy_persist reads only
+        through $READFILE (CU-REVIEW-47)."""
+        lib = (LINUX / check_rcs.LIB).read_text(encoding="utf-8")
+        body = lib[lib.index("thimsy_persist() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('"$READFILE"', body)
+        self.assertNotIn("[ -f", body)
+        for path in sorted((LINUX / check_rcs.INITD).rglob("*")) + [LINUX / check_rcs.OVERLAY / "usr/share/thimsy/net/wpa-action"]:
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if path.name == "S00base":
+                continue
+            self.assertNotIn("thimsy_persist_rcs", text, str(path))
 
 
 class TestFirmwarePackStatic(unittest.TestCase):

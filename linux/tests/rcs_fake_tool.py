@@ -6,9 +6,9 @@
 
 The init scripts run tools through THIMSY_TOOLDIR; test_rcs.py puts a small
 sh wrapper per tool there that execs this file. Each call is appended to
-THIMSY_FAKE_LOG as one tab-separated line. Only sfdisk and mkfs.exfat
-are here; test_rcs.py writes the trivial tools as sh scripts (a Python start
-per call is slow on Windows).
+THIMSY_FAKE_LOG as one tab-separated line. Only sfdisk, mkfs.exfat and
+thimsy-readfile (not logged: it only reads) are here; test_rcs.py writes
+the trivial tools as sh scripts (a Python start per call is slow on Windows).
 
 Disks. ``$THIMSY_ROOT/dev/<disk>`` is a JSON file holding a GPT:
     {"kind": "disk", "name", "sector_size", "size_sectors", "first_lba",
@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import struct
 import sys
 import uuid
@@ -453,14 +454,64 @@ def mkfs_exfat(args: List[str]) -> int:
     return 0
 
 
+def readfile(args: List[str]) -> int:
+    """thimsy-readfile [--max BYTES] FILE, as libthimsy/tools/thimsy-readfile.cpp: the file's
+    bytes on stdout when FILE is a regular file of at most BYTES (1 MiB by default); a link is
+    not followed and a FIFO is not waited on. Exit 1 for anything else (quiet when the name is
+    missing), 64 for a usage error. Not logged: it reads, and the init scripts call it often."""
+    limit = 1 << 20
+    if len(args) == 3 and args[0] == "--max" and args[1].isdigit():
+        limit = int(args[1])
+        args = args[2:]
+    if len(args) != 1 or args[0].startswith("-"):
+        sys.stderr.write("usage: thimsy-readfile [--max BYTES] FILE\n")
+        return 64
+    path = args[0]
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return 1
+    except OSError as e:
+        sys.stderr.write("thimsy-readfile: %s: %s\n" % (path, e.strerror))
+        return 1
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            sys.stderr.write("thimsy-readfile: %s: is not a regular file\n" % path)
+            return 1
+        if st.st_size > limit:
+            sys.stderr.write("thimsy-readfile: %s: is over %d bytes\n" % (path, limit))
+            return 1
+        data = b""
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            data += chunk
+            if len(data) > limit:
+                sys.stderr.write("thimsy-readfile: %s: is over %d bytes\n" % (path, limit))
+                return 1
+    finally:
+        os.close(fd)
+    sys.stdout.buffer.write(data)
+    return 0
+
+
 TOOLS = {
     "sfdisk": sfdisk,
     "mkfs.exfat": mkfs_exfat,
+    "thimsy-readfile": readfile,
 }
+
+# Tools that only read: not logged, and a power cut does not stop them (nothing they do reaches a disk).
+QUIET = {"thimsy-readfile"}
 
 
 def main(argv: List[str]) -> int:
     tool, args = argv[0], argv[1:]
+    if tool in QUIET:
+        return TOOLS[tool](args)
     if (root_dir() / ".powercut").exists():
         log_call(tool, args, "no power")
         return 1

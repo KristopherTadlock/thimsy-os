@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 
 namespace thimsy {
@@ -116,7 +117,8 @@ bool writeFileAtomic(const std::string& path, std::string_view data, const Atomi
 
 namespace {
 
-bool readAll(int fd, std::string* out) {
+// Reads fd to its end, or to maxBytes + 1 bytes: more than maxBytes fails with EFBIG. Closes fd.
+bool readAll(int fd, std::string* out, size_t maxBytes = SIZE_MAX) {
     std::string data;
     char buf[8192];
     for (;;) {
@@ -129,6 +131,11 @@ bool readAll(int fd, std::string* out) {
             return false;
         }
         if (n == 0) break;
+        if (static_cast<size_t>(n) > maxBytes - data.size()) {
+            ::close(fd);
+            errno = EFBIG;
+            return false;
+        }
         data.append(buf, static_cast<size_t>(n));
     }
     ::close(fd);
@@ -145,6 +152,10 @@ bool readFile(const std::string& path, std::string* out) {
 }
 
 bool readRegularFile(const std::string& path, std::string* out) {
+    return readRegularFile(path, out, SIZE_MAX);
+}
+
+bool readRegularFile(const std::string& path, std::string* out, size_t maxBytes) {
     // O_NONBLOCK: a FIFO without a writer opens at once instead of holding the caller; it changes
     // nothing for a regular file.
     const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
@@ -161,7 +172,12 @@ bool readRegularFile(const std::string& path, std::string* out) {
         errno = EINVAL;
         return false;
     }
-    return readAll(fd, out);
+    if (static_cast<uintmax_t>(st.st_size) > maxBytes) {   // the read below catches one that grows
+        ::close(fd);
+        errno = EFBIG;
+        return false;
+    }
+    return readAll(fd, out, maxBytes);
 }
 
 void removeStaleTemps(const std::string& path) {

@@ -246,6 +246,27 @@ TEST_F(StoreTest, ALinkUnderThePersistFilesNameIsNotFollowed) {
     EXPECT_EQ(thimsy_test::slurp(elsewhere), "persist.thimsy.theirs=9\n");
 }
 
+// What CU-REVIEW-26 left (round 2, P1): root read the persist file whatever its size. One over
+// kMaxPersistFileBytes is read like a link at the name: the defaults, and no write over it.
+TEST_F(StoreTest, APersistFileOverItsLimitIsNotRead) {
+    store.reset();
+    std::string big = "persist.thimsy.theirs=9\n";
+    big.resize(thimsy::kMaxPersistFileBytes + 1, '#');
+    thimsy_test::spit(roots.persistFile, big);
+    auto s = open();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("persist.thimsy.theirs", "dflt"), "dflt");
+    EXPECT_EQ(s->trySet("persist.thimsy.new", "2"), ConfigStore::SetResult::IoError);
+    EXPECT_EQ(thimsy_test::slurp(roots.persistFile).size(), big.size());
+    // At the limit it is read.
+    s.reset();
+    big.resize(thimsy::kMaxPersistFileBytes);
+    thimsy_test::spit(roots.persistFile, big);
+    s = open();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("persist.thimsy.theirs", "dflt"), "9");
+}
+
 TEST_F(StoreTest, AFifoOrALinkUnderARunKeysNameIsNoValue) {
     ASSERT_TRUE(store->set("sys.thimsy.real", "1"));
     ASSERT_EQ(mkfifo((roots.runDir + "/sys.thimsy.fifo").c_str(), 0660), 0);
