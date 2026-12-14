@@ -40,10 +40,10 @@ int menuFeedFd() {
     return in && in->silenced() ? in->tapFd() : -1;
 }
 
-size_t readMenuFeed(std::vector<struct input_event>* out) {
+size_t readMenuFeed(std::vector<struct input_event>* out, std::vector<int>* ruleCodes) {
     nanolinux::input::LinuxInputPolicy* in = nanolinux::input::active();
     if (!in) return 0;
-    return in->silenced() ? in->readTap(out) : in->readStandby();
+    return in->silenced() ? in->readTap(out, nullptr, ruleCodes) : in->readStandby();
 }
 
 }  // namespace nanoseam

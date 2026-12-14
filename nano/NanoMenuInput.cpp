@@ -1622,10 +1622,15 @@ void NanoMenu::touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease
 bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     mKeyReplaying = !mKeyReplay.empty();
     mKeyReplayTouch = mKeyReplaying && mKeyReplay.front().touch;
+    mMenuFeedRuleCode = -1;
     if (!mKeyReplaying && fd >= 0 && fd == mMenuFeedFd) {
         if (mMenuFeed.empty()) return false;
         ev = mMenuFeed.front();
         mMenuFeed.pop_front();
+        if (!mMenuFeedRuleCodes.empty()) {
+            mMenuFeedRuleCode = mMenuFeedRuleCodes.front();
+            mMenuFeedRuleCodes.pop_front();
+        }
         return true;
     }
     if (!mKeyReplaying) return read(fd, &ev, sizeof(ev)) == sizeof(ev);
@@ -1655,16 +1660,23 @@ void NanoMenu::menuFeedPoll(bool parked) {
     }
     nanoseam::menuFeedStandby(mOverlayMode);   // the overlay instance stays reachable while parked
     std::vector<struct input_event> evs;
-    nanoseam::readMenuFeed(&evs);
+    std::vector<int> ruleCodes;
+    nanoseam::readMenuFeed(&evs, &ruleCodes);
+    // One stored code for each event (I1); a platform that gave none leaves the capture's old reading.
+    ruleCodes.resize(evs.size(), -1);
     const int fd = nanoseam::menuFeedFd();
     if (fd != mMenuFeedFd) {
         // The feed ended or was replaced (padd restarted): what it held is let go, as for a device
         // whose queue was lost.
         if (mMenuFeedFd >= 0) inputEventsLost(mMenuFeedFd);
         mMenuFeed.clear();
+        mMenuFeedRuleCodes.clear();
         mMenuFeedFd = fd;
     }
-    if (fd >= 0) mMenuFeed.insert(mMenuFeed.end(), evs.begin(), evs.end());
+    if (fd >= 0) {
+        mMenuFeed.insert(mMenuFeed.end(), evs.begin(), evs.end());
+        mMenuFeedRuleCodes.insert(mMenuFeedRuleCodes.end(), ruleCodes.begin(), ruleCodes.end());
+    }
 }
 
 void NanoMenu::menuSummon(int which) {
@@ -2916,6 +2928,7 @@ void NanoMenu::pollInput() {
         }
         property_set("sys.gammaos.nano.nav", "");   // swallow scripted nav too
         mMenuFeed.clear();
+        mMenuFeedRuleCodes.clear();
         touchResync(-1, true);
         if (powerPressed) {
             ALOGI("bootscreen: power pressed, closing it");
@@ -3388,11 +3401,17 @@ void NanoMenu::pollInput() {
                 ssReleaseTaken(ev);
                 gpCaptureEvent(fd, ev.type, ev.code, ev.value);
                 // Stored in gammapad's code space (nanoabxy::ruleCode: the virtual pad's own code on
-                // Android, unchanged; a thimsy-padd device's turned into it). The menu feed's keys are
-                // gamepad.rst codes already (readTap).
-                if (ev.type == EV_KEY)
-                    gpCaptureHandleKey(fd == mMenuFeedFd ? nanoabxy::ruleFromStandard(ev.code)
-                                                         : nanoabxy::ruleCode(fd, ev.code), ev.value);
+                // Android, unchanged; a thimsy-padd device's turned into it). The menu feed's keys were
+                // read by their print already (readTap), so a key from it is stored by the code the feed
+                // gave beside it, the key as padd sent it (round 2's I1): what a capture at the home
+                // reads from Thimsy Gamepad, and what padd looks the rule up by.
+                if (ev.type == EV_KEY) {
+                    int rule;
+                    if (fd != mMenuFeedFd) rule = nanoabxy::ruleCode(fd, ev.code);
+                    else if (mMenuFeedRuleCode >= 0) rule = mMenuFeedRuleCode;
+                    else rule = nanoabxy::ruleFromStandard(ev.code);   // a replayed key
+                    gpCaptureHandleKey(rule, ev.value);
+                }
                 continue;
             }
             // The feed's buttons were read by each pad's print already (LinuxInputPolicy::readTap).

@@ -29,7 +29,12 @@
 
 namespace android {
 
+// dropHandle (round 2's D1, docs/linux/DECISIONS.md CU-REVIEW-46): once the framebuffer is made, the
+// gbm_bo is destroyed, so drmFd's file keeps no GEM handle of it; the framebuffer, the dma-buf and the
+// EGL image keep the memory. The overlay's lease asks for it: that file outlives an overlay that
+// crashed, and then the framebuffer is all it still holds, which the next overlay removes
+// (secondscreen::removeFileFbs). Such a target cannot be locked for reading (AHardwareBuffer_lock).
 bool drmAllocAhbTargetOn(int drmFd, EGLDisplay eglDpy, uint32_t w, uint32_t h, AhbRenderTarget* target,
-                         const char* label);
+                         const char* label, bool dropHandle = false);
 
 }  // namespace android

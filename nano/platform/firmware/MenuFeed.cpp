@@ -24,6 +24,6 @@ namespace nanoseam {
 bool menuFeedPresent() { return false; }
 void menuFeedStandby(bool) {}
 int menuFeedFd() { return -1; }
-size_t readMenuFeed(std::vector<struct input_event>*) { return 0; }
+size_t readMenuFeed(std::vector<struct input_event>*, std::vector<int>*) { return 0; }
 
 }  // namespace nanoseam

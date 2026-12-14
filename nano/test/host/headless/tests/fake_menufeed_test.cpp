@@ -88,6 +88,15 @@ TEST_F(FakeMenuFeedTest, DeliversWhileSilenced) {
     EXPECT_EQ(out[1].value, 1);
     EXPECT_EQ(nanoseam::readMenuFeed(&out), 0u);  // drained
     EXPECT_EQ(menuFeedRecord().delivered, 2u);
+
+    // Beside each event, the code a Custom Button Actions capture stores (round 2's I1): the key's
+    // position in gammapad's numbering (the left button 307, the top 308), any other event as read.
+    ASSERT_TRUE(feedEvent(EV_KEY, BTN_WEST, 1));
+    ASSERT_TRUE(feedEvent(EV_KEY, BTN_SOUTH, 1));
+    out.clear();
+    std::vector<int> rules;
+    ASSERT_EQ(nanoseam::readMenuFeed(&out, &rules), 2u);
+    EXPECT_EQ(rules, (std::vector<int>{BTN_NORTH, BTN_SOUTH}));
     EXPECT_EQ(count("\"type\":245,\"code\":1,\"value\":1"), 1u);
 
     input->silenceGamePad(false);

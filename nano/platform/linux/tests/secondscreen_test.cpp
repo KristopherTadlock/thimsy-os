@@ -361,3 +361,47 @@ TEST(SecondScreen, ParsesTheLeaseDescriptor) {
     EXPECT_EQ(ss::parseLeaseFd("1024"), -1);
     EXPECT_EQ(ss::parseLeaseFd("99999999999999999999"), -1);
 }
+
+// Round 2's D1 (CU-REVIEW-46): what a crashed overlay left on the lease's file is removed before the
+// next overlay's second screen, every framebuffer the file lists, and nothing else is touched.
+TEST(SecondScreen, RemovesTheFramebuffersTheLeaseFileStillHolds) {
+    FakeKms k = litHandheld();
+    k.fbs = {41, 42, 43};
+    std::string err;
+    EXPECT_EQ(ss::removeFileFbs(9, k.fn(), &err), 3) << err;
+    EXPECT_TRUE(k.fbs.empty());
+    EXPECT_EQ(k.kmsCalls, (std::vector<std::string>{"rmfb 41", "rmfb 42", "rmfb 43"}));
+    // None left: nothing to do.
+    k.kmsCalls.clear();
+    EXPECT_EQ(ss::removeFileFbs(9, k.fn(), &err), 0);
+    EXPECT_TRUE(k.kmsCalls.empty());
+}
+
+TEST(SecondScreen, ARefusedRemovalIsToldAndTheRestStillGo) {
+    FakeKms k = litHandheld();
+    k.fbs = {41, 42, 43};
+    const thimsy::kms::IoctlFn inner = k.fn();
+    const thimsy::kms::IoctlFn io = [&](int fd, unsigned long request, void* arg) {
+        if (request == DRM_IOCTL_MODE_RMFB && *static_cast<uint32_t*>(arg) == 42) {
+            errno = EPERM;
+            return -1;
+        }
+        return inner(fd, request, arg);
+    };
+    std::string err;
+    EXPECT_EQ(ss::removeFileFbs(9, io, &err), 2);
+    EXPECT_NE(err.find("RMFB 42"), std::string::npos) << err;
+    EXPECT_EQ(k.fbs, (std::vector<uint32_t>{42}));
+}
+
+TEST(SecondScreen, AnUnreadableListRemovesNothing) {
+    FakeKms k = litHandheld();
+    const thimsy::kms::IoctlFn io = [](int, unsigned long, void*) {
+        errno = EBADF;
+        return -1;
+    };
+    std::string err;
+    EXPECT_EQ(ss::removeFileFbs(9, io, &err), -1);
+    EXPECT_NE(err.find("GETRESOURCES"), std::string::npos) << err;
+    EXPECT_EQ(k.fbs.size(), 4u);
+}

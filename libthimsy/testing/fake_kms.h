@@ -13,7 +13,8 @@
 //     lease holds, and gives a real descriptor (/dev/null here) that the caller closes;
 //   - a connector lists its `modes` (none unless a test gives some); SETCRTC lights or turns off a
 //     CRTC (GETCRTC says which), PAGE_FLIP queues one flip per CRTC without an event and refuses the
-//     next with EBUSY until vblank() lands it, RMFB removes a framebuffer that `fbs` holds.
+//     next with EBUSY until vblank() lands it, RMFB removes a framebuffer that `fbs` holds,
+//     and GETRESOURCES lists `fbs` as the calling file's own.
 #pragma once
 
 #include <drm/drm.h>
@@ -149,7 +150,7 @@ class FakeKms {
                 copyOut(r->crtc_id_ptr, &r->count_crtcs, crtcs);
                 copyOut(r->connector_id_ptr, &r->count_connectors, connIds);
                 copyOut(r->encoder_id_ptr, &r->count_encoders, encIds);
-                r->count_fbs = 0;
+                copyOut(r->fb_id_ptr, &r->count_fbs, fbs);   // the calling file's own: here every one
                 return 0;
             }
             case DRM_IOCTL_MODE_GETCONNECTOR: {

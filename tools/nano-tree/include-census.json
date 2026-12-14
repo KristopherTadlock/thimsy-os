@@ -2831,6 +2831,7 @@
   },
   "platform/host/FakeMenuFeed.cpp": {
    "includes": [
+    "nano:NanoPadTransform.h",
     "nano:platform/host/FakeInput.h",
     "nano:platform/host/FakeMenuFeed.h",
     "nano:platform/host/HostControl.h",
@@ -3819,6 +3820,8 @@
   },
   "platform/linux/display/SecondScreen.cpp": {
    "includes": [
+    "lib:libdrm:drm.h",
+    "lib:libdrm:drm_mode.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/SecondScreen.h",
     "shim:compat/include/log/log.h"

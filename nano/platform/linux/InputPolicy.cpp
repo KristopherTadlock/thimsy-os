@@ -272,7 +272,8 @@ int LinuxInputPolicy::tapFd() const {
     return tap_;
 }
 
-size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vector<int>* players) {
+size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vector<int>* players,
+                                 std::vector<int>* ruleCodes) {
     std::lock_guard<std::mutex> lock(mu_);
     if (!silenced_) return 0;
     if (tap_ < 0) {
@@ -321,6 +322,13 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
             ev.type = type;
             ev.code = code;
             ev.value = value;
+            // The code a capture stores (I1): the key as padd sent it, before the print turns it below.
+            if (ruleCodes) {
+                ruleCodes->push_back(type == EV_KEY && player > 0
+                                             ? nanoabxy::ruleCodeWith(nanoabxy::tapKey(player), code,
+                                                                      [](int) { return true; }, nanoabxy::storedCodes)
+                                             : code);
+            }
             // Each pad's face buttons by their print, with that pad's own tag and held state.
             if (player > 0) nanoabxy::unswapTagged(nanoabxy::tapKey(player), ev);
             out->push_back(ev);
