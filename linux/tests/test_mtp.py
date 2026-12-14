@@ -31,13 +31,18 @@ EROFS_PART = LINUX / "board" / "common" / "post-image.d" / "10-erofs.sh"
 HW_PACKAGES = ("BR2_PACKAGE_HOST_", "BR2_PACKAGE_ROCKCHIP_RKBIN", "BR2_PACKAGE_LINUX_FIRMWARE")
 
 # mtp_plan.md section 3.2's ten options, all built in.
-OPTIONS = ("CONFIG_POSIX_MQUEUE", "CONFIG_USB_GADGET", "CONFIG_USB_DWC3", "CONFIG_USB_DWC3_DUAL_ROLE",
-           "CONFIG_PHY_ROCKCHIP_INNO_USB2", "CONFIG_EXTCON", "CONFIG_CONFIGFS_FS", "CONFIG_USB_CONFIGFS",
-           "CONFIG_USB_CONFIGFS_F_FS", "CONFIG_USB_F_FS")
+GADGET = ("CONFIG_POSIX_MQUEUE", "CONFIG_USB_GADGET", "CONFIG_USB_DWC3", "CONFIG_USB_DWC3_DUAL_ROLE",
+          "CONFIG_PHY_ROCKCHIP_INNO_USB2", "CONFIG_EXTCON", "CONFIG_CONFIGFS_FS", "CONFIG_USB_CONFIGFS",
+          "CONFIG_USB_CONFIGFS_F_FS", "CONFIG_USB_F_FS")
+# Nano's transfer watch (W40-D8e, CU-W40-D8-5; review fix for #50): /proc/<pid>/task/<tid>/io is
+# there only with TASK_IO_ACCOUNTING, which depends on TASK_XACCT (it counts rchar and wchar),
+# which depends on TASKSTATS (the kernel's init/Kconfig).
+IO_COUNTS = ("CONFIG_TASKSTATS", "CONFIG_TASK_XACCT", "CONFIG_TASK_IO_ACCOUNTING")
+OPTIONS = GADGET + IO_COUNTS
 
 
 class TestKernel(unittest.TestCase):
-    def test_the_ten_options_are_pinned_for_rk3566(self) -> None:
+    def test_the_options_are_pinned_for_rk3566(self) -> None:
         pinned = kconfig.read_critical(MTP_CONF, "RK3566")
         self.assertEqual(sorted(pinned), sorted(OPTIONS))
         for opt, (want, reason) in pinned.items():
@@ -63,6 +68,16 @@ class TestKernel(unittest.TestCase):
         for opt in OPTIONS:
             with self.subTest(opt=opt):
                 self.assertEqual(merged.get(opt), "y")
+
+    def test_the_transfer_watch_reads_the_io_file_the_options_give(self) -> None:
+        # The reader the three options are for: Nano's mtpThreads, on the session's umtprd.
+        src = (LINUX.parent / "nano" / "NanoMenuMtp.cpp").read_text(encoding="utf-8")
+        self.assertIn('"/proc/%d/task/%s/io"', src)
+        for field in ('"rchar: "', '"wchar: "'):
+            self.assertIn(field, src)
+        pinned = kconfig.read_critical(MTP_CONF, "RK3566")
+        for opt in IO_COUNTS:
+            self.assertEqual(pinned[opt][0], "y", opt)
 
 
 class TestPackage(unittest.TestCase):
