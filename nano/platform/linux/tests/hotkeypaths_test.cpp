@@ -38,7 +38,10 @@ TEST(HotkeyPaths, SafeModeReadsOnlyTheImages) {
     EXPECT_EQ(hp::dirsFor(true), (std::vector<std::string>{"/usr/share/thimsy/hotkeys"}));
 }
 
-TEST(HotkeyPaths, TheSeamFollowsTheSafeModeKey) {
+// The key is read from a property store of the test's own (the default one may not be writable).
+class HotkeyPathsStore : public compat_test::StoreTest {};
+
+TEST_F(HotkeyPathsStore, TheSeamFollowsTheSafeModeKey) {
     property_set("sys.thimsy.safe_mode", "");
     EXPECT_EQ(nanoseam::hotkeyProfileDirs().size(), 2u);
     property_set("sys.thimsy.safe_mode", "1");

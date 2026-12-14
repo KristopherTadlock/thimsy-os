@@ -41,7 +41,16 @@ namespace {
 
 pid_t tid() { return static_cast<pid_t>(syscall(SYS_gettid)); }
 
+// What a test's threads report. A Thread may be destroyed on its own thread after the test's last
+// reference goes (as on Android), so Shared outlives every object that points at it: each one counts
+// itself in `alive`, and ~Shared waits for the count to reach 0.
 struct Shared {
+    ~Shared() {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (alive.load() != 0 && std::chrono::steady_clock::now() < end)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::atomic<int> alive{0};
     std::atomic<int> ready{0};
     std::atomic<int> loops{0};
     std::atomic<int> destroyed{0};
@@ -56,8 +65,13 @@ class Worker : public Thread {
  public:
     // loopsBeforeFalse < 0: loop until an exit is requested.
     Worker(Shared* s, int loopsBeforeFalse, status_t readyStatus = android::OK)
-        : Thread(false), s_(s), limit_(loopsBeforeFalse), readyStatus_(readyStatus) {}
-    ~Worker() override { s_->destroyed++; }
+        : Thread(false), s_(s), limit_(loopsBeforeFalse), readyStatus_(readyStatus) {
+        s_->alive++;
+    }
+    ~Worker() override {
+        s_->destroyed++;
+        s_->alive--;  // the last touch of Shared
+    }
 
     bool callExitPending() const { return exitPending(); }
 
@@ -87,7 +101,8 @@ class Worker : public Thread {
 
 class SelfWaiter : public Thread {
  public:
-    explicit SelfWaiter(Shared* s) : s_(s) {}
+    explicit SelfWaiter(Shared* s) : s_(s) { s_->alive++; }
+    ~SelfWaiter() override { s_->alive--; }
 
  private:
     bool threadLoop() override {
@@ -101,8 +116,11 @@ class SelfWaiter : public Thread {
 // Starts its own thread when the first strong reference is taken.
 class StartsOnFirstRef : public Thread {
  public:
-    explicit StartsOnFirstRef(Shared* s) : s_(s) {}
-    ~StartsOnFirstRef() override { s_->destroyed++; }
+    explicit StartsOnFirstRef(Shared* s) : s_(s) { s_->alive++; }
+    ~StartsOnFirstRef() override {
+        s_->destroyed++;
+        s_->alive--;
+    }
     status_t started = -1;
 
  private:
