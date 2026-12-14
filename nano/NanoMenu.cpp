@@ -4122,6 +4122,13 @@ if (sRingPrimedCount >= 2) {
             // idempotent (ccRestoreBacklightIfSlept early-returns once settled), and re-arm the idle timer.
             if (mOverlayShown) { ccRestoreBacklightIfSlept(); mCcActiveSeeded = false; }
             if (!mOverlayShown) {
+                // Parked, this branch never reaches pollInput, where the menu feed is polled: the
+                // game's pad, silenced while the menu was up, is let go here (Linux: padd's lease
+                // given back; without it the game got no input after the menu closed), and the
+                // feed's standby kept (platform/seams/MenuFeed.h; Linux: padd's tap kept connected,
+                // so a summon gives the overlay the pad at the chord itself, CU-W40-D3-1). In every
+                // parked case, the Control Center's included; Android has no feed, every call a no-op.
+                menuFeedPoll(true);
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
@@ -4446,9 +4453,6 @@ if (sRingPrimedCount >= 2) {
                                               // summoned over). Reached only when a higher-priority gate in
                                               // controlCenterActive() (app_launched=0) trips, never mid-session.
                 hideControlCenterLayer();
-                // Parked: the menu feed's standby (platform/seams/MenuFeed.h; Linux: padd's tap kept
-                // connected, so a summon gives the overlay the pad at the chord itself, CU-W40-D3-1).
-                nanoseam::menuFeedStandby(true);
                 // Hidden overlay: block on the show_overlay trigger instead of
                 // spin-polling at 30Hz. A spin-poll wakes this thread 30x/sec
                 // even with nothing to do, and while a 3D game is foreground

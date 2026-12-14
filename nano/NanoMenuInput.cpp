@@ -1637,10 +1637,14 @@ bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     return true;
 }
 
-void NanoMenu::menuFeedPoll() {
+void NanoMenu::menuFeedPoll(bool parked) {
     // Silenced exactly while Nano holds the app's input (drop_input), whichever site set it: the
     // overlay's show and hide, a pop-up's raise, the Control Center, a launch's commit.
-    const bool drop = android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false);
+    // Parked, the overlay reads no pad (the main loop never reaches pollInput), so it holds none:
+    // the silence a hide left is ended here, and the feed's read below, as for any read while not
+    // silenced, drops what waits and gives back a summon's lease the menu did not take (a raise
+    // left to the CPU Quick Menu, one the relaunch guard held back).
+    const bool drop = !parked && android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false);
     if (drop != mGamePadSilenced) {
         nanoplat::get().input->silenceGamePad(drop);
         mGamePadSilenced = drop;
