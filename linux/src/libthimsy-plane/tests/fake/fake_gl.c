@@ -16,6 +16,14 @@
 
 static GLuint s_next_name = 1;
 static unsigned char s_mapped[1 << 20];
+static uint32_t s_read_fill;
+static int s_reads;
+
+void fk_gl_read_fill(uint32_t rgba) {
+    __atomic_store_n(&s_read_fill, rgba, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_reads, 0, __ATOMIC_RELAXED);
+}
+int fk_gl_reads(void) { return __atomic_load_n(&s_reads, __ATOMIC_RELAXED); }
 
 static GLuint name(void) { return __atomic_fetch_add(&s_next_name, 1, __ATOMIC_RELAXED); }
 
@@ -265,13 +273,20 @@ void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitf
 void glPixelStorei(GLenum pname, GLint param) { (void)pname; (void)param; }
 void glReadBuffer(GLenum src) { (void)src; }
 void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) {
+    uint32_t fill = __atomic_load_n(&s_read_fill, __ATOMIC_RELAXED);
     (void)x;
     (void)y;
-    (void)width;
-    (void)height;
-    (void)format;
-    (void)type;
-    (void)pixels;
+    __atomic_fetch_add(&s_reads, 1, __ATOMIC_RELAXED);
+    if (fill && pixels && format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 && height > 0) {
+        unsigned char* p = pixels;
+        size_t i, n = (size_t)width * (size_t)height;
+        for (i = 0; i < n; i++) {
+            p[i * 4 + 0] = (unsigned char)(fill >> 24);
+            p[i * 4 + 1] = (unsigned char)(fill >> 16);
+            p[i * 4 + 2] = (unsigned char)(fill >> 8);
+            p[i * 4 + 3] = (unsigned char)fill;
+        }
+    }
 }
 void glScissor(GLint x, GLint y, GLsizei width, GLsizei height) {
     (void)x;

@@ -35,7 +35,9 @@
 //   - mirrors the hook's `path`, `shader`, `grid` and `target` lines into the store (sys.thimsy.overlay.path,
 //     sys.gammaos.shader.status, sys.thimsy.shader.reason, sys.gammaos.renderengine.active,
 //     sys.gammaos.shader.crop.state, sys.gammaos.shader.custom.target_now) and passes `path` to the
-//     stage; with no hook by launch.json's first_frame_timeout_s it publishes `none` (overlay.md 4.5).
+//     stage; with no hook by launch.json's first_frame_timeout_s it publishes `none` (overlay.md 4.5);
+//   - Follow Screen over the game (W40-D12b): asks the hook for samples of the game's frame (`sample`),
+//     maps them (`samples` + a memfd) and turns them into the LEDs' colour (OverlayRgbFollow.h).
 //
 // The protocol is reimplemented here from overlay.md 2A.3 and the hook's documented lines (I5: Nano's
 // Apache code and the MIT hook share no source); overlay_plane_test checks it against the lines the
@@ -65,6 +67,9 @@
 #include "thimsy/padd_protocol.h"   // kOverlayPathKey, the contract padd reads it by
 
 namespace nanolinux {
+namespace overlayfollow {
+class GameFollow;   // OverlayRgbFollow.h
+}
 namespace overlayplane {
 
 // ---- Names ---------------------------------------------------------------------------------------
@@ -110,12 +115,12 @@ enum class Alpha { Premult, Straight, Opaque };
 enum class Path { Unknown, A, B, C, D, None };
 
 // The lines Nano reads (hook -> overlay).
-enum class Kind { Unknown, Hello, Buffers, Alloc, Use, Release, Shown, Hidden, Path, Frozen, Shader, Grid, Target };
+enum class Kind { Unknown, Hello, Buffers, Alloc, Use, Release, Shown, Hidden, Path, Frozen, Shader, Grid, Target, Samples };
 
 struct Msg {
     Kind kind = Kind::Unknown;
     int first = 0;           // buffers, alloc, use
-    int n = 0;               // buffers, alloc
+    int n = 0;               // buffers, alloc; samples (8-256 a side)
     int idx = -1;            // release
     uint32_t format = 0;     // buffers, alloc, frozen (a DRM fourcc)
     uint64_t modifier = 0;   // buffers, frozen
@@ -292,6 +297,9 @@ struct Options {
     // the process and thimsy-stage starts it again.
     std::function<void()> relayout;
     uid_t allowUid = 0;         // a peer may run as this uid or as root; 0 = getuid()
+    // Follow Screen over the game (W40-D12b), or none: the link thread asks the hook for samples and
+    // hands it the `samples` maps (main_linux: the Linux seam's; tests: fakes).
+    std::shared_ptr<overlayfollow::GameFollow> follow;
 };
 
 class PlaneLayer {

@@ -47,6 +47,7 @@
 
 #include "../GamePause.h"
 #include "Display.h"
+#include "OverlayRgbFollow.h"
 
 namespace nanolinux {
 namespace overlayplane {
@@ -182,6 +183,10 @@ bool parseLine(const char* line, size_t len, Msg* out) {
         if (w.size() < 2) return false;
         m.text = restText(line, len, w[1]);
         m.kind = verb == "shader" ? Kind::Shader : Kind::Grid;
+    } else if (verb == "samples") {
+        if (w.size() != 2 || !wordInt(w[1], overlayfollow::kSampleNMax, &m.n) || m.n < overlayfollow::kSampleNMin)
+            return false;
+        m.kind = Kind::Samples;
     } else if (verb == "target") {
         if (w.size() != 2 || (w[1] != "surface" && w[1] != "composition")) return false;
         m.text = std::string(w[1]);
@@ -735,6 +740,7 @@ void PlaneLayer::loseLocked(const char* why) {
     bufSize_ = Size();
     gen_++;
     hasFrozen_ = false;
+    if (opts_.follow) opts_.follow->onLost();
     std::unique_ptr<Job> j(new Job());
     j->kind = Job::Kind::DropAll;
     jobs_.push_back(std::move(j));
@@ -907,6 +913,14 @@ void PlaneLayer::onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t t,
         case Kind::Target:
             for (KeyWrite& k : mirrorsFor(m)) writes->push_back(std::move(k));
             break;
+        case Kind::Samples:
+            if (fds.size() != 1 || !opts_.follow) {
+                ALOGW("overlay.sock: `samples` with %zu fds%s: ignored", fds.size(), opts_.follow ? "" : " (no follow)");
+                break;
+            }
+            opts_.follow->onSamples(m.n, fds[0]);   // takes the fd
+            fds.clear();
+            break;
         case Kind::Unknown: break;
     }
 }
@@ -1032,6 +1046,22 @@ void PlaneLayer::linkLoop() {
                   relayoutAt.h);
             opts_.setKey(kLayoutKey, sizeText(relayoutAt));
             opts_.relayout();
+        }
+
+        // Follow Screen over the game (W40-D12b): outside the lock, as it reads keys and writes the colour.
+        if (opts_.follow) {
+            bool conn;
+            {
+                std::lock_guard<std::mutex> lock(mu_);
+                conn = connected_;
+            }
+            int followMs = -1;
+            const std::string line = opts_.follow->tick(now(), conn, &followMs);
+            if (!line.empty()) {
+                std::lock_guard<std::mutex> lock(mu_);
+                if (!connected_ || !sendLocked(line, {})) opts_.follow->unsent();
+            }
+            if (followMs >= 0) timeoutMs = timeoutMs < 0 ? followMs : std::min(timeoutMs, followMs);
         }
 
         // A frame's fence: the socket is looked at without waiting first, then the fence for a slice.

@@ -334,6 +334,11 @@ int tp_shade_rect_add_locked(drmModeAtomicReqPtr req, uint32_t plane, int own);
  * set-CRTC with a new mode). The mode behind the game's plane is read again at the next frame. */
 void tp_shade_mode_changed_locked(void);
 
+/* Follow Screen over a game (W40-D12b, sample.c), tp_g.lock held, on the hook's thread: draws
+ * fb_id (the game's framebuffer, or a shaded or turned copy) into an n x n picture, one nearest texel
+ * a pixel, and reads it into out (n * n * 4 bytes, R, G, B, A). 1 when out holds it. */
+int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out);
+
 /* The watch thread compiles bundle dir in the compile context and publishes it as pending. */
 void tp_shade_compile_on_thread(const char* dir);
 
@@ -388,6 +393,20 @@ void tp_overlay_read(int64_t now);
 
 /* The next time tp_overlay_try_connect wants to run (1 for now), or 0 (connected, or no overlay). */
 int64_t tp_overlay_next_try(void);
+
+/* ---- Follow Screen over a game (sample.c; W40-D12b) ------------------------------------------- */
+
+/* tp_g.lock held, on the hook's thread. The overlay's `sample` line (n 0: off): makes the shared
+ * samples and sends `samples` with their fd, once per connection and size. */
+void tp_sample_on_message_locked(const tp_msg* m, int64_t now);
+/* The overlay went away: sampling stops and the samples are dropped (a new connection asks again). */
+void tp_sample_on_lost_locked(void);
+/* The overlay is sampling: the 10 s free leaves the frame context alone. */
+int tp_sample_active_locked(void);
+/* When the next sample is due (ns), 0 for none. */
+int64_t tp_sample_due_locked(void);
+/* Takes a sample if one is due. */
+void tp_sample_run_locked(int64_t now);
 
 /* ---- The links' transport (seqpacket.c) ------------------------------------------------------- */
 

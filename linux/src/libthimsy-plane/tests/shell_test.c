@@ -90,6 +90,7 @@
 
 #include "fake/fake.h"
 #include "../include/thimsy/plane.h"
+#include "core/menu_proto.h"
 
 static int s_tests, s_failed;
 
@@ -1438,6 +1439,79 @@ static void scenario_target(void) {
     no_violations();
 }
 
+/* ---- Follow Screen over the game (W40-D12b) ----------------------------------------------------- */
+
+/* The newest sample's seq in a samples map of 16 x 16, and its first pixel. */
+static uint32_t sample_seq(const void* map, size_t bytes, uint32_t* first) {
+    static uint8_t px[16 * 16 * 4];
+    int n = 0;
+    uint32_t seq = tp_sample_read(map, bytes, px, sizeof(px), &n);
+    if (first) *first = seq ? ((uint32_t)px[0] << 24 | (uint32_t)px[1] << 16 | (uint32_t)px[2] << 8 | px[3]) : 0;
+    return seq;
+}
+
+static uint32_t wait_seq_above(const void* map, size_t bytes, uint32_t above, int timeout_ms) {
+    int waited;
+    for (waited = 0; waited < timeout_ms; waited += 10) {
+        uint32_t seq = sample_seq(map, bytes, NULL);
+        if (seq > above) return seq;
+        sleep_ms(10);
+    }
+    return sample_seq(map, bytes, NULL);
+}
+
+static void scenario_follow(void) {
+    overlay o;
+    game g;
+    struct stat st;
+    void* map = MAP_FAILED;
+    size_t bytes = 0;
+    uint32_t seq, first = 0, still;
+    int fd = -1;
+    dev_h700();
+    fk_gl_read_fill(0x11223344u);
+    CHECK(connect_game(&o, &g, 640, 480), "connected");
+    game_run(&g, EVENT);
+    ov_send(&o, "sample 16 30 1\n");
+    CHECK(ov_expect(&o, "samples 16", 1500) && s_got_nfds == 1, "the shared samples, one fd: '%s' (%d fds)", s_got,
+          s_got_nfds);
+    if (s_got_nfds == 1) {
+        fd = dup(s_got_fds[0]);
+        CHECK(fstat(fd, &st) == 0 && (size_t)st.st_size == tp_sample_bytes(16), "its size");
+        CHECK((fcntl(fd, F_GET_SEALS) & (F_SEAL_SHRINK | F_SEAL_GROW)) == (F_SEAL_SHRINK | F_SEAL_GROW),
+              "sealed: the overlay can trust its size");
+        bytes = tp_sample_bytes(16);
+        map = mmap(NULL, bytes, PROT_READ, MAP_SHARED, fd, 0);
+    }
+    CHECK(map != MAP_FAILED, "the overlay maps it");
+    if (map == MAP_FAILED) {
+        game_stop(&g);
+        return;
+    }
+    seq = wait_seq_above(map, bytes, 2, 2000);
+    sample_seq(map, bytes, &first);
+    CHECK(seq > 2 && first == 0x11223344u, "the game's frame, sampled over and over: seq %u, first pixel %08x",
+          (unsigned)seq, (unsigned)first);
+    ov_send(&o, "sample 16 30 0\n");
+    CHECK(!ov_expect(&o, "samples", 300), "the same size: no new samples line");
+    seq = sample_seq(map, bytes, NULL);
+    CHECK(wait_seq_above(map, bytes, seq + 1, 2000) > seq + 1, "as shown, still sampling");
+    ov_send(&o, "sample off\n");
+    sleep_ms(200);
+    seq = sample_seq(map, bytes, NULL);
+    sleep_ms(400);
+    still = sample_seq(map, bytes, NULL);
+    CHECK(still == seq, "off: no more samples (%u, then %u)", (unsigned)seq, (unsigned)still);
+    ov_send(&o, "sample 16 30 1\n");
+    CHECK(wait_seq_above(map, bytes, still, 2000) > still, "on again, in the same map");
+    ov_send(&o, "sample 24 30 1\n");
+    CHECK(ov_expect(&o, "samples 24", 1500) && s_got_nfds == 1, "a new size, a new map: '%s'", s_got);
+    game_stop(&g);
+    munmap(map, bytes);
+    close(fd);
+    no_violations();
+}
+
 /* ---- Running them ----------------------------------------------------------------------------- */
 
 
@@ -1773,7 +1847,7 @@ static const scenario kScenarios[] = {
     {"refresh_lock", scenario_refresh_lock},
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},
     {"docked", scenario_docked},               {"docked_busy", scenario_docked_busy},
-    {"target", scenario_target},
+    {"target", scenario_target},               {"follow", scenario_follow},
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
     {"turn_landscape", scenario_turn_landscape},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},

@@ -106,6 +106,66 @@ static void test_proto(void) {
     CHECK(strcmp(line, "shader") == 0, "verb");
 }
 
+/* `sample` and `samples`, and the shared samples' seqlock (Follow Screen over the game, W40-D12b). */
+static void test_samples(void) {
+    tp_msg m;
+    char line[TP_PROTO_LINE_MAX];
+    static uint32_t map[(TP_SAMPLE_HEADER + 2 * 8 * 8 * 4) / 4 + 16];
+    uint8_t out[8 * 8 * 4];
+    const size_t bytes = tp_sample_bytes(8);
+    int n = -1;
+    uint8_t* slot;
+
+    CHECK(parse("sample 16 30 1\n", &m) && m.kind == TP_MSG_SAMPLE && m.sample_n == 16 && m.sample_fps == 30 &&
+              m.sample_prefx == 1,
+          "sample");
+    CHECK(parse("sample 8 60 0", &m) && m.sample_n == 8 && m.sample_fps == 60 && m.sample_prefx == 0, "sample's ends");
+    CHECK(parse("sample off", &m) && m.kind == TP_MSG_SAMPLE && m.sample_n == 0, "sample off");
+    CHECK(!parse("sample 7 30 1", &m) && !parse("sample 257 30 1", &m), "n from 8 to 256");
+    CHECK(!parse("sample 16 0 1", &m) && !parse("sample 16 61 1", &m), "fps from 1 to 60");
+    CHECK(!parse("sample 16 30 2", &m) && !parse("sample 16 30", &m) && !parse("sample", &m), "sample's words");
+    CHECK(!parse("sample on", &m) && !parse("sample off now", &m), "only off");
+    CHECK(parse("samples 16", &m) && m.kind == TP_MSG_SAMPLES && m.sample_n == 16, "samples");
+    CHECK(!parse("samples 4", &m) && !parse("samples", &m) && !parse("samples 16 1", &m), "samples' words");
+    tp_proto_sample(line, sizeof(line), 24, 30, 1);
+    CHECK(strcmp(line, "sample 24 30 1\n") == 0 && parse(line, &m) && m.sample_n == 24, "sample round trip: '%s'", line);
+    tp_proto_sample(line, sizeof(line), 0, 30, 1);
+    CHECK(strcmp(line, "sample off\n") == 0, "sample off written: '%s'", line);
+    tp_proto_samples(line, sizeof(line), 24);
+    CHECK(strcmp(line, "samples 24\n") == 0 && parse(line, &m) && m.kind == TP_MSG_SAMPLES, "samples round trip");
+
+    CHECK(tp_sample_bytes(8) == TP_SAMPLE_HEADER + 512u && tp_sample_bytes(7) == 0 && tp_sample_bytes(257) == 0,
+          "the samples' size");
+    CHECK(bytes <= sizeof(map), "the test's map holds 8 x 8");
+    memset(map, 0, sizeof(map));
+    CHECK(tp_sample_read(map, bytes, out, sizeof(out), &n) == 0, "no samples before init");
+    tp_sample_init(map, 8);
+    CHECK(tp_sample_read(map, bytes, out, sizeof(out), &n) == 0 && n == 8, "init: the size, no sample yet");
+    slot = tp_sample_next_slot(map);
+    memset(slot, 0x11, 8 * 8 * 4);
+    CHECK(tp_sample_read(map, bytes, out, sizeof(out), &n) == 0, "a sample being written is not read");
+    tp_sample_commit(map);
+    CHECK(tp_sample_read(map, bytes, out, sizeof(out), &n) == 1 && out[0] == 0x11 && out[255] == 0x11, "sample 1");
+    slot = tp_sample_next_slot(map);
+    CHECK(slot == (uint8_t*)map + TP_SAMPLE_HEADER, "sample 2 goes in slot 0, sample 1 was in slot 1");
+    memset(slot, 0x22, 8 * 8 * 4);
+    CHECK(tp_sample_read(map, bytes, out, sizeof(out), &n) == 1 && out[0] == 0x11,
+          "the writer works in the other slot: sample 1 still whole");
+    tp_sample_commit(map);
+    CHECK(tp_sample_read(map, bytes, out, sizeof(out), &n) == 2 && out[0] == 0x22, "sample 2");
+    CHECK(tp_sample_read(map, bytes, out, 16, &n) == 0, "out too small");
+    CHECK(tp_sample_read(map, TP_SAMPLE_HEADER + 100u, out, sizeof(out), &n) == 0, "a map too small for its n");
+    ((uint32_t*)map)[0] = 0;
+    CHECK(tp_sample_read(map, bytes, out, sizeof(out), &n) == 0, "not a samples map");
+    tp_sample_init(map, 8);
+    ((uint32_t*)map)[2] = 0xffffffffu;
+    slot = tp_sample_next_slot(map);
+    memset(slot, 0x33, 8 * 8 * 4);
+    tp_sample_commit(map);
+    CHECK(((uint32_t*)map)[2] == 2u && tp_sample_read(map, bytes, out, sizeof(out), &n) == 2 && out[0] == 0x33,
+          "seq skips 0 on wrap, in the slot it wrote");
+}
+
 static int rparse(const char* s, tp_rmsg* m) { return tp_rescue_parse(s, strlen(s), m); }
 
 static void test_rescue_proto(void) {
@@ -889,6 +949,7 @@ static void test_rescue_painted_in_place(void) {
 
 int main(void) {
     test_proto();
+    test_samples();
     test_rescue_proto();
     test_planes();
     test_planes_docked();

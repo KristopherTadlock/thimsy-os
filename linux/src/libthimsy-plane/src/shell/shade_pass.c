@@ -1358,6 +1358,119 @@ static void turn_free_locked(int gl) {
     turn_free_ring(0);
 }
 
+/* ---- Follow Screen's samples (W40-D12b, sample.c) ---------------------------------------------- */
+
+static GLuint s_sample_tex, s_sample_fbo;
+static int s_sample_n;
+
+static void sample_free_locked(int gl) {
+    if (gl && s_sample_fbo) glDeleteFramebuffers(1, &s_sample_fbo);
+    if (gl && s_sample_tex) glDeleteTextures(1, &s_sample_tex);
+    s_sample_fbo = s_sample_tex = 0;
+    s_sample_n = 0;
+}
+
+/* The turned copy's buffer behind fb_id, when it is one: its texture, made at first use. */
+static GLuint turn_ring_texture(uint32_t fb_id) {
+    int i;
+    for (i = 0; i < tp_g.turn_ring_count; i++) {
+        tp_scanout* t = &tp_g.turn_ring[i];
+        if (t->fb_id != fb_id) continue;
+        if (t->tex == 0 && t->image != EGL_NO_IMAGE_KHR) {
+            glGenTextures(1, &t->tex);
+            glBindTexture(GL_TEXTURE_2D, t->tex);
+            p_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)t->image);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        return t->tex;
+    }
+    return 0;
+}
+
+/* An n x n RGBA8 target in the frame context (current). */
+static int sample_target(int n) {
+    if (s_sample_fbo && s_sample_n == n) return 1;
+    sample_free_locked(1);
+    glGenTextures(1, &s_sample_tex);
+    glBindTexture(GL_TEXTURE_2D, s_sample_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, n, n, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffers(1, &s_sample_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s_sample_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_sample_tex, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        sample_free_locked(1);
+        return 0;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    s_sample_n = n;
+    return 1;
+}
+
+int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out) {
+    egl_saved sv;
+    tp_fb like;
+    tp_fb* fb;
+    GLuint tex;
+    float m[9];
+    int ok;
+    if (fb_id == 0 || n <= 0 || out == NULL) return 0;
+    if (!ensure_context() || !make_current(&sv)) return 0;
+    /* A shaded or turned copy is the hook's own buffer; anything else is the game's framebuffer. */
+    tex = shade_ring_texture(fb_id, &like);
+    if (tex == 0) tex = turn_ring_texture(fb_id);
+    if (tex == 0) {
+        fb = tp_fbtable_find(&tp_g.fbs, fb_id);
+        if (fb == NULL) fb = lookup_fb(fd, fb_id);
+        tex = fb ? fb_texture(fd, fb) : 0;
+    }
+    if (tex == 0 || !turn_program_locked() || !sample_target(n)) {
+        restore_current(&sv);
+        return 0;
+    }
+    /* The turn's program unturned: one nearest texel for each of the n x n pixels, the points the
+     * sampler's strided walk of the whole frame would read. */
+    tp_turn_uv(0, (uint32_t)n, (uint32_t)n, m);
+    glBindFramebuffer(GL_FRAMEBUFFER, s_sample_fbo);
+    glViewport(0, 0, n, n);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (tp_g.caps.gles_major >= 3) {
+        glBindVertexArray(0);
+        glBindSampler(0, 0);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    }
+    glUseProgram(tp_g.turn_program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glUniform1i(tp_g.turn_u_tex, 0);
+    glUniformMatrix3fv(tp_g.turn_u_m, 1, GL_FALSE, m);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, kTurnTri);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisableVertexAttribArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    /* 64 x 64 by default: the read waits only for this small draw, under the commit mutex. */
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ok = glGetError() == GL_NO_ERROR;
+    restore_current(&sv);
+    return ok;
+}
+
 /* ---- Path S2 ---------------------------------------------------------------------------------- */
 
 #define TP_SAVED_UNITS 16
@@ -1712,6 +1825,7 @@ void tp_shade_free_locked(void) {
     free_retired();
     free_ring(0);
     turn_free_locked(gl);
+    sample_free_locked(gl);
     if (gl) restore_current(&sv);
     tp_g.chain = tp_g.pending_chain = NULL;
     tp_g.grid = NULL;

@@ -146,6 +146,7 @@ static void close_link(int64_t now) {
     pthread_mutex_unlock(&s_link_lock);
     tp_log("overlay.sock closed");
     pthread_mutex_lock(&tp_g.lock);
+    tp_sample_on_lost_locked();
     tp_menu_on_lost_locked();
     pthread_mutex_unlock(&tp_g.lock);
 }
@@ -172,7 +173,13 @@ void tp_overlay_read(int64_t now) {
             continue;
         }
         pthread_mutex_lock(&tp_g.lock);
-        tp_menu_on_message_locked(&m, fds, nfds, now);
+        if (m.kind == TP_MSG_SAMPLE) { /* Follow Screen's (sample.c); a sign of life like any line */
+            for (i = 0; i < nfds; i++) close(fds[i]);
+            tp_sample_on_message_locked(&m, now);
+            tp_menu_heartbeat(&tp_g.menu, now);
+        } else {
+            tp_menu_on_message_locked(&m, fds, nfds, now);
+        }
         pthread_mutex_unlock(&tp_g.lock);
     }
 }

@@ -66,6 +66,9 @@ constexpr const char* kKeyFps = "persist.gammaos.rgb.fps";
 constexpr const char* kKeyFade = "persist.gammaos.rgb.fade.enable";
 constexpr const char* kKeyFadeFps = "persist.gammaos.rgb.fade.fps";
 constexpr const char* kKeySampleSize = "persist.gammaos.rgb.sample_size_px";
+// Pre-FX Sampling: the frame before the global shader (true) or as shown. SurfaceFlinger reads it on
+// Android; on Linux the plane hook does (W40-D12b), as the game's frame or the shaded copy.
+constexpr const char* kKeyPreFx = "persist.gammaos.rgb.sample.pre_fx";
 
 // What the gate's keys mean when unset (platform/seams/RgbFollow.h's gateDefaults).
 struct GateDefaults {
@@ -101,6 +104,31 @@ inline Rates readRates() {
 // Samples per side of a frame (8-256): the frame is walked with steps of width / n and height / n.
 inline int sampleCount() {
     return std::max(8, std::min(256, propInt(kKeySampleSize, 64)));
+}
+
+// ---- Follow Screen over a game (W40-D12b) ----------------------------------------------------------
+
+// What the sampler asks of whoever holds the game's frames (Linux: the plane hook, overlay.sock's
+// `sample`): off, or n x n samples (sampleCount(): one a strided step of the full frame) at Sampling
+// FPS, before the shader or as shown. Android's SurfaceFlinger reads the same keys itself.
+struct GameRequest {
+    bool on = false;
+    int n = 0;
+    int fps = 0;
+    bool preFx = true;
+    bool operator==(const GameRequest& o) const {
+        return on == o.on && (!on || (n == o.n && fps == o.fps && preFx == o.preFx));
+    }
+    bool operator!=(const GameRequest& o) const { return !(*this == o); }
+};
+inline GameRequest readGameRequest(const GateDefaults& d, bool screenOn) {
+    GameRequest r;
+    if (!followOn(d, screenOn)) return r;
+    r.on = true;
+    r.n = sampleCount();
+    r.fps = readRates().fps;
+    r.preFx = propBool(kKeyPreFx, true);
+    return r;
 }
 
 // The pipeline's tunables, read once per sample. screenLevel is the panel's level 0..1, or < 0 when
