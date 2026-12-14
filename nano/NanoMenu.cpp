@@ -73,6 +73,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoAbxy.h"
 #include "NanoDeviceKeys.h"
 #include "NanoMenuDrm.h"
+#include "NanoCanvasTurn.h"
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
 
@@ -1019,9 +1020,12 @@ status_t NanoMenu::readyToRunSetup() {
         nanoseam::overlaylayer::Created made;
         if (nanoseam::overlaylayer::create(spec, &made)) {
             if (made.window == nullptr && made.width > 0 && made.height > 0) {
-                mWidth = made.width;
-                mHeight = made.height;
-                ALOGD("NanoMenu: overlay layer with its own targets, %dx%d (no SurfaceFlinger)", mWidth, mHeight);
+                // A turned layer (ORIENT): the Quick Menu is laid out on the turned size and drawn
+                // turned into the layer's targets, as the DRM-direct home draws its panel.
+                canvasturn::layoutSize(made.turnDeg, made.width, made.height, &mWidth, &mHeight);
+                nanoSetCanvasTurn(made.turnDeg, made.width, made.height);
+                ALOGD("NanoMenu: overlay layer with its own targets, %dx%d turned %d (laid out %dx%d, no SurfaceFlinger)",
+                      made.width, made.height, made.turnDeg, mWidth, mHeight);
                 return NO_ERROR;
             }
             nanoseam::overlaylayer::destroy();   // a layer with a window is the SurfaceFlinger path's
@@ -1942,8 +1946,7 @@ bool NanoMenu::threadLoop() {
                     drawSplashOverlay();
                     // Pass 2: primary panel (top DS screen).
                     drmFrameBegin();
-                    if (sDrmGlRotation && sDrmZeroCopy) glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-                    else                                glViewport(0, 0, mWidth, mHeight);
+                    nanoTargetViewport(mWidth, mHeight);
                     glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue QR backdrop, never pure black
                     glClear(GL_COLOR_BUFFER_BIT);
                     if (showingGame) previewDs->renderTopScreen(dsSat, dsGrad);
@@ -1954,8 +1957,7 @@ bool NanoMenu::threadLoop() {
                     // sAhbTarget is only valid on the DRM zero-copy path; gate on sDrmZeroCopy
                     // so a force-SF self-rotate (sDrmGlRotation=true, no AHB) does not collapse
                     // the viewport to 0x0. See the note in NanoMenuRender.cpp render().
-                    if (sDrmGlRotation && sDrmZeroCopy) glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-                    else                                glViewport(0, 0, mWidth, mHeight);
+                    nanoTargetViewport(mWidth, mHeight);
                     glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue behind the DS, never pure black on a miss
                     glClear(GL_COLOR_BUFFER_BIT);
                     if (showingGame) {
@@ -3767,11 +3769,7 @@ if (sRingPrimedCount >= 2) {
                                 // Text overlay -- fades naturally as saturation
                                 // approaches 1.0 (textAlpha -> 0). Game is
                                 // always playable underneath.
-                                if (sDrmGlRotation && sDrmZeroCopy) {
-                                    glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-                                } else {
-                                    glViewport(0, 0, mWidth, mHeight);
-                                }
+                                nanoTargetViewport(mWidth, mHeight);
                                 glEnable(GL_BLEND);
                                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                                 const char* msg = trDyn("Quick Resuming...");
@@ -3944,11 +3942,7 @@ if (sRingPrimedCount >= 2) {
                                 // even in the edge case where the text does not draw.
                                 glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                                 glClear(GL_COLOR_BUFFER_BIT);
-                                if (sDrmGlRotation && sDrmZeroCopy) {
-                                    glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-                                } else {
-                                    glViewport(0, 0, mWidth, mHeight);
-                                }
+                                nanoTargetViewport(mWidth, mHeight);
                                 glEnable(GL_BLEND);
                                 glBlendFunc(GL_SRC_ALPHA,
                                             GL_ONE_MINUS_SRC_ALPHA);
@@ -6174,11 +6168,7 @@ if (sRingPrimedCount >= 2) {
                 }
                 touchResync(-1, true);
                 drmFrameBegin();
-                if (sDrmGlRotation && sDrmZeroCopy) {
-                    glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-                } else {
-                    glViewport(0, 0, mWidth, mHeight);
-                }
+                nanoTargetViewport(mWidth, mHeight);
                 glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT);
                 glEnable(GL_BLEND);

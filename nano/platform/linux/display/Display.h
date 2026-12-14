@@ -144,6 +144,7 @@ std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Option
 int rotationFromPanelOrientation(const std::string& enumName);  // the kernel's names, e.g. "Right Side Up"
 int rotationFromFbcon(const std::string& text);                  // /sys/class/graphics/fbcon/rotate: 0 to 3
 int rotationFromDegrees(const std::string& text);                // "0", "90", "180" or "270"
+int rotationFromSfOrientation(const std::string& text);          // "ORIENTATION_90" ... (drmEarlySplash's)
 
 // PanelOrientation.cpp: the name of the value of DRM connector `connectorId`'s "panel orientation"
 // property, read on `drmFd` through `ioctlFn` (::ioctl in production); "" when the connector has
@@ -156,6 +157,10 @@ std::string readPanelOrientation(int drmFd, uint32_t connectorId, IoctlFn ioctlF
 constexpr const char kOutputKey[] = "sys.thimsy.display.output";             // the session: what to show on
 constexpr const char kDockedKey[] = "sys.thimsy.display.docked";             // the session: "1" while docked
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // Nano: what it shows on
+// Nano: the turn in degrees its picture takes on what it shows on, the panel's rotation (0 on an
+// output). The overlay process draws the Quick Menu turned by it into the hook's buffers, which are
+// at the game's mode, the panel's own (OverlayLayer.cpp, ORIENT, W40-D4a).
+constexpr const char kRotationKey[] = "sys.thimsy.display.rotation";
 constexpr const char kPanelNoticeKey[] = "sys.thimsy.display.panel_notice";  // Nano: "1" while it asks
 constexpr const char kPanelOutput[] = "panel";                               // the built-in panel(s)
 

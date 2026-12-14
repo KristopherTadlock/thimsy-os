@@ -27,6 +27,7 @@
 
 #include "NanoMenu.h"
 #include "NanoMenuDrm.h"
+#include "NanoCanvasTurn.h"
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
 
@@ -211,8 +212,10 @@ void NanoMenu::renderEffect() {
     // the DRM PRIME Y-flip and the user panel flips (XOR: two negations cancel).
     bool fxRotXFlip = false, fxRotYFlip = false;
     float coordSwap;
-    if (sDrmActive) {
-        coordSwap = (sDrmRotationDeg == 90 || sDrmRotationDeg == 270) ? 1.0f : 0.0f;
+    if (sDrmActive || nanoTargetTurnDeg() != 0) {
+        // DRM-direct, or a turned canvas (the Linux overlay, ORIENT): the target's own turn. The
+        // canvas's matrix leaves out the home's scanout y-flip, and so does sDrmYFlipForPrime there.
+        coordSwap = canvasturn::swapsAxes(nanoTargetTurnDeg()) ? 1.0f : 0.0f;
     } else {
         // coordSwap alone rotates the sampling by -90 (device-verified: that renders the effect
         // upside-down at the 90 self-rotation), so the +90 case (q==1) needs the extra half-turn
@@ -309,7 +312,7 @@ void NanoMenu::renderEffect() {
             if (!(mRenderingPanel == 0 && drawTopVideoWallpaper()))
                 drawWallpaperFill(mRenderingPanel);
             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                          sDrmActive && sDrmGlRotation, false);
+                          nanoTargetTurned(), false);
             // ps3bg built the work texture as the bare gradient (the wave is off with a wallpaper). Paint the
             // wallpaper into it so the glass icons, the frosted submenu/dialog backdrops and the PSP clock
             // lens + glow all sample the wallpaper instead of the gradient (matches what is on the panel).
@@ -318,7 +321,7 @@ void NanoMenu::renderEffect() {
             // Wave on -> the cloth wave composites (over any wallpaper, which stays hidden until the wave is
             // turned off). Wave off with no wallpaper -> just the calm per-month gradient.
             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                          sDrmActive && sDrmGlRotation);
+                          nanoTargetTurned());
         }
     }
 }

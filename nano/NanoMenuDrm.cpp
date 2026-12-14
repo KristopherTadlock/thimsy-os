@@ -53,6 +53,7 @@
 
 // Include NanoMenuDrm.h BEFORE arm_neon.h so GAMMAOS_NANO_HAVE_NEON is defined
 #include "NanoMenuDrm.h"
+#include "NanoCanvasTurn.h"
 
 #if GAMMAOS_NANO_HAVE_NEON
 #include <arm_neon.h>
@@ -1615,6 +1616,38 @@ void nanoSetOverlayRenderRotation(int rot) {
     default: sDrmRotMat[0] = 1.0f; sDrmRotMat[1] = 0.0f;  sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = 1.0f;  break; // 0
     }
     sDrmGlRotation = (rot & 3) != 0;
+}
+
+// A canvas Nano draws turned (NanoCanvasTurn.h, ORIENT W40-D4a).
+static int sCanvasTurnDeg = 0;
+static int sCanvasW = 0;
+static int sCanvasH = 0;
+
+void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
+    if (sDrmActive) return;   // the DRM-direct home turns by its install matrix already
+    const int d = android::canvasturn::normalized(deg);
+    sCanvasTurnDeg = d;
+    sCanvasW = canvasW;
+    sCanvasH = canvasH;
+    if (d == 0) return;
+    float install[4];
+    drmBuildInstallMatrix(install, d);
+    android::canvasturn::canvasMatrix(install, sDrmRotMat);
+    sDrmGlRotation = true;
+}
+
+int nanoTargetTurnDeg() { return sDrmActive ? sDrmRotationDeg : sCanvasTurnDeg; }
+
+bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
+
+void nanoTargetViewport(int logicalW, int logicalH) {
+    if (sDrmGlRotation && sDrmZeroCopy) {
+        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
+    } else if (sCanvasTurnDeg != 0 && sCanvasW > 0 && sCanvasH > 0) {
+        glViewport(0, 0, sCanvasW, sCanvasH);
+    } else {
+        glViewport(0, 0, logicalW, logicalH);
+    }
 }
 
 // ---------------------------------------------------------------------------

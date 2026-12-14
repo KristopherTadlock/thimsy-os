@@ -14172,7 +14172,9 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         mDigitizerMount = nanoplat::get().input->digitizerMount();
         mOskTouchTuneRead = true;
     }
-    if (!sDrmActive) {
+    // A turned canvas (the Linux overlay over a portrait panel, ORIENT) is drawn as the DRM-direct
+    // home draws its panel, so its touch is the home's too: the platform's mounting at that turn.
+    if (!sDrmActive && nanoTargetTurnDeg() == 0) {
         if (mTouchDevRot < 0) {
             char v[PROPERTY_VALUE_MAX] = {};
             int rot = 0;
@@ -14188,7 +14190,7 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         }
         nanotouch::turnBack(mTouchDevRot, nx, ny);   // the inverse rotation of the mounting
     } else if (!mOskTouchSwap && !mOskTouchFlipX && !mOskTouchFlipY) {
-        nanotouch::apply(mDigitizerMount, sDrmRotationDeg, nx, ny);   // the platform's mounting
+        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), nx, ny);   // the platform's mounting
     }
     nanotouch::calibrate(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a

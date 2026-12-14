@@ -358,6 +358,18 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
 // Rotate nano's own SF-overlay rendering to follow the logical display rotation (0..3). No-op
 // DRM-direct. See the definition in NanoMenuDrm.cpp.
 void nanoSetOverlayRenderRotation(int rot);
+// A canvas Nano draws turned (NanoCanvasTurn.h; the Linux overlay over a portrait panel, ORIENT): its
+// turn (0, 90, 180, 270) and its size. A turn sets sDrmRotMat to the home's install matrix for it
+// (less the scanout y-flip) and sDrmGlRotation; 0 leaves the matrix alone. No-op DRM-direct.
+void nanoSetCanvasTurn(int deg, int canvasW, int canvasH);
+// The turn of what Nano draws into: the DRM-direct panel's install rotation, else a turned canvas's
+// (0 when neither turns).
+int nanoTargetTurnDeg();
+// Whether what Nano draws into is turned: the DRM-direct home's GL rotation, or a turned canvas.
+bool nanoTargetTurned();
+// The frame's viewport: the target's own size when it is turned (the DRM zero-copy AHB, a turned
+// canvas), else the layout's (logicalW x logicalH).
+void nanoTargetViewport(int logicalW, int logicalH);
 // Re-commit the modeset + reset flip bookkeeping after a kernel
 // suspend/resume cycle (resume re-enables the CRTCs with no planes; every
 // legacy page flip then EBUSYs forever). Call once at the wake point, on

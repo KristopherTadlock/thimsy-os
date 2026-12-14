@@ -52,6 +52,7 @@
 #include <log/log.h>
 
 #include "HostControl.h"
+#include "NanoCanvasTurn.h"
 #include "NanoMenuDrm.h"
 
 // The GL stub's draw counter (nano/test/host/glstub), when the stub is what is linked.
@@ -480,6 +481,41 @@ void nanoSetOverlayRenderRotation(int rot) {
     default: sDrmRotMat[0] = 1.0f; sDrmRotMat[1] = 0.0f;  sDrmRotMat[2] = 0.0f;  sDrmRotMat[3] = 1.0f;  break;
     }
     sDrmGlRotation = (rot & 3) != 0;
+}
+
+// A turned canvas (NanoCanvasTurn.h): as NanoMenuDrm.cpp. The host's layer is never turned (its
+// overlay layer fake makes turnDeg 0), but the shared render paths call these.
+namespace {
+int sCanvasTurnDeg = 0;
+int sCanvasW = 0;
+int sCanvasH = 0;
+}  // namespace
+
+void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
+    if (sDrmActive) return;
+    const int d = canvasturn::normalized(deg);
+    sCanvasTurnDeg = d;
+    sCanvasW = canvasW;
+    sCanvasH = canvasH;
+    if (d == 0) return;
+    float install[4];
+    drmBuildInstallMatrix(install, d);
+    canvasturn::canvasMatrix(install, sDrmRotMat);
+    sDrmGlRotation = true;
+}
+
+int nanoTargetTurnDeg() { return sDrmActive ? sDrmRotationDeg : sCanvasTurnDeg; }
+
+bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
+
+void nanoTargetViewport(int logicalW, int logicalH) {
+    if (sDrmGlRotation && sDrmZeroCopy) {
+        glViewport(0, 0, (GLsizei)sAhbTarget.w, (GLsizei)sAhbTarget.h);
+    } else if (sCanvasTurnDeg != 0 && sCanvasW > 0 && sCanvasH > 0) {
+        glViewport(0, 0, sCanvasW, sCanvasH);
+    } else {
+        glViewport(0, 0, logicalW, logicalH);
+    }
 }
 
 void drmResolveTurnedTargets(int) {}  // no turned panels on the host
