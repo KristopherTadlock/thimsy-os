@@ -490,6 +490,8 @@ void Router::applySettings(int64_t nowNs) {
     // Custom Button Actions: the global rules and the running definition's (CU-W40-D5-2); never the
     // function button.
     buttons_.readRules(get, host_->get(pp::kGameDefinitionKey));
+    // A rule is for the button the pad sends its code for: after ABXY Swap and Button Remap.
+    buttons_.setSeen(swap, xform.remapButtons);
     {
         std::set<uint16_t> exempt;
         if (chords_.config().hotkey > 0) exempt.insert(static_cast<uint16_t>(chords_.config().hotkey));

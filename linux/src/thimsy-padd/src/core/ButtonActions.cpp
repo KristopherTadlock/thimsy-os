@@ -39,6 +39,19 @@ uint16_t ButtonActions::deviceCode(int controller, uint16_t rule) const {
     return static_cast<uint16_t>(bm::evdevOf(codesOf(controller), p));
 }
 
+int ButtonActions::seenCode(int controller, uint16_t code) const {
+    if (code < BTN_MISC) return code;
+    int standard = bm::toStandard(codesOf(controller), code, /*alts=*/true);
+    if (swap_) {
+        const bm::Phys p = bm::standardPhysOf(standard);
+        const bm::Phys to = p == bm::Phys::kCount ? p : bm::swappedPhys(p);
+        if (to != p) standard = bm::standardEvdevOf(to);
+    }
+    const int rule = px::ruleFromStandard(standard);
+    auto r = remap_.find(rule);
+    return r == remap_.end() ? rule : r->second;
+}
+
 void ButtonActions::setRules(std::map<int, pa::Rule> rules) {
     rules_ = std::move(rules);
     for (auto& [controller, p] : presses_) {
@@ -59,8 +72,19 @@ void ButtonActions::setIntercept(bool on) {
             (void)controller;
             p.clear();
         }
+        taken_.clear();
     }
 }
+
+namespace {
+// Whether a button still down was taken as code.
+bool stillTaken(const std::map<uint16_t, int>& taken, int code) {
+    for (const auto& t : taken) {
+        if (t.second == code) return true;
+    }
+    return false;
+}
+}  // namespace
 
 std::set<uint16_t> ButtonActions::keys(int controller, const std::vector<KeyEdge>& edges, int64_t nowNs,
                                        std::vector<std::pair<int, Fired>>* fired, std::vector<KeyEdge>* rest) {
@@ -71,19 +95,32 @@ std::set<uint16_t> ButtonActions::keys(int controller, const std::vector<KeyEdge
         found->second.setRules(rules_);
     }
     pa::Presses& presses = found->second;
+    std::map<uint16_t, int>& taken = taken_[controller];
+    const int64_t ms = toMs(nowNs);
     for (const KeyEdge& e : edges) {
-        const uint16_t code = ruleCode(controller, e.code);
-        const bool taken = e.down ? (!intercept_ && !exempt_.count(e.code) && e.code != BTN_MODE && presses.hasRule(code))
-                                  : presses.held(code);
-        if (!taken) {
+        if (e.down) {
+            // By the code the pad sends for it (seenCode): the one the editor stored the rule under.
+            const int code = seenCode(controller, e.code);
+            if (intercept_ || exempt_.count(e.code) || e.code == BTN_MODE || !presses.hasRule(code)) {
+                rest->push_back(e);
+                continue;
+            }
+            // (A second button that comes out as a code already held adds no press: Presses keeps one.)
+            for (Fired& f : presses.press(code, ms)) fired->emplace_back(controller, std::move(f));
+            taken[e.code] = code;
+            withhold.insert(e.code);
+            continue;
+        }
+        // A release is its press's: taken as the same code, or not at all.
+        auto t = taken.find(e.code);
+        if (t == taken.end()) {
             rest->push_back(e);
             continue;
         }
-        const int64_t ms = toMs(nowNs);
-        for (Fired& f : e.down ? presses.press(code, ms) : presses.release(code, ms)) {
-            fired->emplace_back(controller, std::move(f));
-        }
-        if (e.down) withhold.insert(e.code);
+        const int code = t->second;
+        taken.erase(t);
+        if (stillTaken(taken, code)) continue;  // another button that comes out as it is still down
+        for (Fired& f : presses.release(code, ms)) fired->emplace_back(controller, std::move(f));
     }
     return withhold;
 }
@@ -91,7 +128,14 @@ std::set<uint16_t> ButtonActions::keys(int controller, const std::vector<KeyEdge
 void ButtonActions::keysGone(int controller, const std::set<uint16_t>& codes) {
     auto it = presses_.find(controller);
     if (it == presses_.end()) return;
-    for (uint16_t c : codes) it->second.forget(ruleCode(controller, c));
+    std::map<uint16_t, int>& taken = taken_[controller];
+    for (uint16_t c : codes) {
+        auto t = taken.find(c);
+        if (t == taken.end()) continue;
+        const int code = t->second;
+        taken.erase(t);
+        if (!stillTaken(taken, code)) it->second.forget(code);
+    }
 }
 
 void ButtonActions::tick(int64_t nowNs, std::vector<std::pair<int, Fired>>* fired) {

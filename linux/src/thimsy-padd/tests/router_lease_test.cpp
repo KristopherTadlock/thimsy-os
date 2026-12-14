@@ -540,6 +540,48 @@ TEST(RouterButtonActions, APadTapIsHeldForATapsLength) {
     EXPECT_EQ(a.router->nextDeadlineNs(), -1);
 }
 
+// The rule's button is the one the pad sends its code for (ButtonActions::seenCode): the settings'
+// ABXY Swap and Button Remap reach the lookup (Router::applySettings).
+TEST(RouterButtonActions, ARuleIsLookedUpByTheCodeThePadSends) {
+    // A rule stored under 305 that taps L1 (310).
+    std::map<std::string, std::string> store = {{"persist.gammaos.gamepad.act_count", "1"},
+                                                {"persist.gammaos.gamepad.act0_code", "305"},
+                                                {"persist.gammaos.gamepad.act0_s", "key=310"}};
+    const std::vector<std::string> l1Down = {"pad BTN_TL 1", "pad SYN_REPORT 0"};
+    // The ARC's keys report their print and device.json puts them at their positions: its bottom
+    // button is the source's BTN_EAST (to BTN_SOUTH), its right one the source's BTN_SOUTH.
+    const uint16_t bottom = BTN_EAST, right = BTN_SOUTH;
+    {
+        Arc a(store);  // Swap off: the right button is sent as 305
+        a.key(a.buttons, right, 1, 100);
+        EXPECT_EQ(padCalls(a.host), l1Down);
+    }
+    store[pp::kSwapKey] = "1";
+    {
+        Arc a(store);  // Swap on: the bottom button is sent as 305
+        a.router->applySettings(50 * kMs);
+        a.host.padBatches.clear();
+        a.key(a.buttons, bottom, 1, 100);
+        EXPECT_EQ(padCalls(a.host), l1Down);
+        a.key(a.buttons, bottom, 0, 110);
+        a.router->tick(200 * kMs);
+        a.host.padBatches.clear();
+        a.key(a.buttons, right, 1, 300);  // sent as 304: no rule, the game's
+        const std::vector<std::string> got = padCalls(a.host);
+        EXPECT_EQ(std::count(got.begin(), got.end(), "pad BTN_SOUTH 1"), 1);
+        EXPECT_EQ(std::count(got.begin(), got.end(), "pad BTN_TL 1"), 0);
+    }
+    store.erase(pp::kSwapKey);
+    store[android::padxform::kRemapButtonsKey] = "311:305";  // R1 sent as the right button's code
+    {
+        Arc a(store);
+        a.router->applySettings(50 * kMs);
+        a.host.padBatches.clear();
+        a.key(a.buttons, BTN_TR, 1, 100);
+        EXPECT_EQ(padCalls(a.host), l1Down);
+    }
+}
+
 TEST(RouterButtonActions, TappedAgainWhileDownItIsLetGoFirst) {
     Arc a(kR1TapsA);
     a.key(a.buttons, BTN_TR, 1, 100);

@@ -13,8 +13,18 @@
 // - Codes: a rule's button and a gamepad button an action taps are in gammapad's code space, the one
 //   Nano's lists and Button Remap use (NanoPadTransform.h's ruleFromStandard of the gamepad.rst
 //   position). Each controller's edges come in its own code family (setControllerCodes, as Chords
-//   reads them), so a rule names the same position on every pad; a pad tap goes out in the
+//   reads them), so a rule names the same button on every pad; a pad tap goes out in the
 //   controller's own codes. Keyboard and media keys (below BTN_MISC) are taken as they come.
+// - Which button a rule is for: the one the pad sends that code for (seenCode). Nano's editor stores
+//   the code it reads from the device (NanoMenuInput.cpp's capture, nanoabxy::ruleCode), and a padd
+//   device sends a button after ABXY Swap and Button Remap, while the edges here come before both
+//   (core/Merger.h's KeyHook). So an edge is looked up by what it comes out as: the code of the
+//   position ABXY Swap gives it (as Chords::seenAs reads the hotkeys), then Button Remap's target for
+//   that code (setSeen, from the settings). With both off that is the button's own code. A press keeps
+//   the code it was taken as until its release, whatever the settings do meanwhile. A pad tap goes
+//   out as the stored code says, past the swap and the remap, so the game gets the button the editor
+//   read. Android's side of this is not in the tree (gammapad's rule reader): that it matches the
+//   code its virtual pad sends, which is what the editor stores there too, is this file's reading.
 // - Every pad's buttons are covered, as gammapad's one merged pad covers every pad on Android: each
 //   controller (Chords' numbering: Thimsy Gamepad, or a mirror's player) has its own presses. A button
 //   with a rule is kept from the game (withheld), press and release, while the actions act.
@@ -88,6 +98,15 @@ class ButtonActions {
     // An edge's code in gammapad's space, and a gammapad-space gamepad button in the controller's codes.
     uint16_t ruleCode(int controller, uint16_t code) const;
     uint16_t deviceCode(int controller, uint16_t rule) const;
+    // What the pads do to a button on its way out: ABXY Swap, and Button Remap's rules (gammapad's
+    // space, NanoPadTransform.h's Config::remapButtons). Presses under way keep the code they have.
+    void setSeen(bool swap, std::map<int, int> remap) {
+        swap_ = swap;
+        remap_ = std::move(remap);
+    }
+    // The code, in gammapad's space, the controller's device sends for an edge's button pressed alone:
+    // the code a rule for it is stored under.
+    int seenCode(int controller, uint16_t code) const;
 
     // The buttons no rule may take (the function button), in the controller's own codes.
     void setExempt(std::set<uint16_t> codes) { exempt_ = std::move(codes); }
@@ -108,6 +127,7 @@ class ButtonActions {
     void keysGone(int controller, const std::set<uint16_t>& codes);
     void controllerGone(int controller) {
         presses_.erase(controller);
+        taken_.erase(controller);
         codes_.erase(controller);
     }
 
@@ -125,6 +145,11 @@ class ButtonActions {
  private:
     std::map<int, android::padactions::Rule> rules_;
     std::map<int, android::padactions::Presses> presses_;  // by controller
+    // By controller: each button taken and still down (the controller's own code), and the code its
+    // press was taken as (seenCode then), which its release is too.
+    std::map<int, std::map<uint16_t, int>> taken_;
+    bool swap_ = false;
+    std::map<int, int> remap_;
     std::map<int, android::bmap::PadCodes> codes_;
     std::set<uint16_t> exempt_;
     bool intercept_ = false;
