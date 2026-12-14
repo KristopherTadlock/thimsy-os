@@ -41,7 +41,7 @@ ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
-CORE_NAMES := core/fbtable core/shadestate core/menu core/menu_proto core/menu_plane
+CORE_NAMES := core/fbtable core/shadestate core/turn core/menu core/menu_proto core/menu_plane
 SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link shell/grid_worker shell/menu_kms shell/menu_quad
 MENU_CORE := core/menu core/menu_proto core/menu_plane
 FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl

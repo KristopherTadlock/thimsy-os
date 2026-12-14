@@ -6,12 +6,14 @@
  * pass-through; a substituted flip keeps flags and user_data; a refused one re-issues the game's
  * call) come with phase O2's fake KMS (overlay.md 12, global-shaders.md 12).
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "core/fbtable.h"
 #include "core/shadestate.h"
+#include "core/turn.h"
 
 static int s_tests, s_failed;
 
@@ -218,12 +220,111 @@ static void test_panel_rotation_fixture(void) {
     CHECK(envs > 0 && panels > 0, "panel_rotation.txt has env and panel lines");
 }
 
+/* The turned copy (ORIENT D4c, core/turn.h). */
+static void test_turn(void) {
+    static const int kDeg[] = {90, 180, 270};
+    char name[32];
+    uint64_t in[8], out[8];
+    tp_turn_box b;
+    size_t k;
+    /* Only on the session's ask, and only on a turned panel. */
+    CHECK(tp_turn_degrees("1", 270) == 270 && tp_turn_degrees("1", 90) == 90 && tp_turn_degrees("1", 180) == 180,
+          "THIMSY_TURN_COPY=1 turns by the panel's rotation");
+    CHECK(tp_turn_degrees("1", 0) == 0 && tp_turn_degrees(NULL, 270) == 0 && tp_turn_degrees("0", 270) == 0 &&
+              tp_turn_degrees("yes", 270) == 0 && tp_turn_degrees("1", 45) == 0,
+          "no turn on a landscape panel, without the variable, or for anything but 1");
+    CHECK(tp_turn_swaps(90) && tp_turn_swaps(270) && !tp_turn_swaps(180) && !tp_turn_swaps(0), "quarter turns swap");
+    /* The ARC-D: a 640x480 picture on its 480x640 panel at 270 (tests/fixtures/panel_rotation.txt): the
+     * picture's top-left corner is the panel's bottom-left. */
+    b.x = 0;
+    b.y = 0;
+    b.w = 1;
+    b.h = 1;
+    b = tp_turn_box_map(270, 640, 480, b);
+    CHECK(b.x == 0 && b.y == 639 && b.w == 1 && b.h == 1, "270: the picture's first pixel is the panel's bottom-left");
+    for (k = 0; k < sizeof(kDeg) / sizeof(kDeg[0]); k++) {
+        const int d = kDeg[k];
+        int lw, lh, pw, ph, x, y, bad = 0;
+        float m[9];
+        ts_affine to_panel;
+        lw = 640;
+        lh = 480;
+        pw = tp_turn_swaps(d) ? lh : lw;
+        ph = tp_turn_swaps(d) ? lw : lh;
+        to_panel = ts_logical_to_panel(d, lw, lh);
+        tp_turn_uv(d, (uint32_t)pw, (uint32_t)ph, m);
+        /* Every logical pixel centre lands on a panel pixel centre whose sample is that pixel. */
+        for (y = 0; y < lh; y += 37) {
+            for (x = 0; x < lw; x += 41) {
+                const ts_vec2 p = ts_affine_apply(to_panel, (float)x + 0.5f, (float)y + 0.5f);
+                const float u = m[0] * p.x + m[3] * p.y + m[6];
+                const float v = m[1] * p.x + m[4] * p.y + m[7];
+                if (fabsf(u - ((float)x + 0.5f) / (float)lw) > 1e-5f || fabsf(v - ((float)y + 0.5f) / (float)lh) > 1e-5f)
+                    bad++;
+            }
+        }
+        CHECK(bad == 0, "%d: the copy samples the picture pixel the panel shows (%d misses)", d, bad);
+        /* A box agrees with the point map on its corners. */
+        b.x = 10;
+        b.y = 20;
+        b.w = 300;
+        b.h = 200;
+        b = tp_turn_box_map(d, lw, lh, b);
+        {
+            const ts_vec2 c0 = ts_affine_apply(to_panel, 10.0f, 20.0f);
+            const ts_vec2 c1 = ts_affine_apply(to_panel, 310.0f, 220.0f);
+            const float x0 = c0.x < c1.x ? c0.x : c1.x, y0 = c0.y < c1.y ? c0.y : c1.y;
+            CHECK((float)b.x == x0 && (float)b.y == y0 && (float)b.w == fabsf(c1.x - c0.x) &&
+                      (float)b.h == fabsf(c1.y - c0.y),
+                  "%d: the box map is the point map's bounding box", d);
+        }
+    }
+    /* A game's full-screen plane on the ARC-D: SRC the whole 640x480 frame, CRTC the whole landscape
+     * mode. Turned: the whole 480x640 buffer on the whole real mode. */
+    in[0] = 0;
+    in[1] = 0;
+    in[2] = (uint64_t)640 << 16;
+    in[3] = (uint64_t)480 << 16;
+    in[4] = 0;
+    in[5] = 0;
+    in[6] = 640;
+    in[7] = 480;
+    tp_turn_rect(270, 640, 480, 640, 480, in, out);
+    CHECK(out[0] == 0 && out[1] == 0 && out[2] == (uint64_t)480 << 16 && out[3] == (uint64_t)640 << 16 && out[4] == 0 &&
+              out[5] == 0 && out[6] == 480 && out[7] == 640,
+          "the whole frame on the whole panel");
+    /* A 320x240 frame scaled to a centred 4:3 box in a 800x480 landscape view (an 800x480 panel at 90):
+     * SRC stays the whole turned frame, CRTC goes to the turned box. */
+    in[2] = (uint64_t)320 << 16;
+    in[3] = (uint64_t)240 << 16;
+    in[4] = 80;
+    in[5] = 0;
+    in[6] = 640;
+    in[7] = 480;
+    tp_turn_rect(90, 320, 240, 800, 480, in, out);
+    CHECK(out[0] == 0 && out[1] == 0 && out[2] == (uint64_t)240 << 16 && out[3] == (uint64_t)320 << 16 && out[4] == 0 &&
+              out[5] == 80 && out[6] == 480 && out[7] == 640,
+          "a pillarboxed frame is letterboxed on the turned panel: %lld %lld %lld %lld", (long long)out[4],
+          (long long)out[5], (long long)out[6], (long long)out[7]);
+    /* A negative CRTC_X keeps its sign through the map. */
+    in[4] = (uint64_t)(int64_t)-16;
+    tp_turn_rect(270, 320, 240, 800, 480, in, out);
+    CHECK((int64_t)out[5] == 800 - (-16 + 640) && (int64_t)out[4] == 0, "a plane hanging off the left edge");
+    /* The game reads "640x480" for the ARC-D's "480x640" mode; other names stay. */
+    CHECK(tp_turn_mode_name("480x640", name, sizeof(name)) && strcmp(name, "640x480") == 0, "a mode's name is swapped");
+    CHECK(tp_turn_mode_name("1080x1920i", name, sizeof(name)) && strcmp(name, "1920x1080i") == 0, "interlaced too");
+    CHECK(!tp_turn_mode_name("panel-mode", name, sizeof(name)) && strcmp(name, "panel-mode") == 0,
+          "a name that is not WxH is kept");
+    CHECK(!tp_turn_mode_name("480x640x", name, sizeof(name)) && strcmp(name, "480x640x") == 0, "nor WxH with more after");
+}
+
 int main(void) {
     test_fbtable();
     test_actions();
     test_reshade_and_free();
     test_report_and_rotation();
     test_panel_rotation_fixture();
+    test_turn();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

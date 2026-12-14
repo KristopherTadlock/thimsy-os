@@ -139,7 +139,7 @@ static void ov_listen(overlay* o) {
     o->listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%.*s", (int)sizeof(addr.sun_path) - 1, path);
     unlink(path);
     if (o->listen_fd < 0 || bind(o->listen_fd, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(o->listen_fd, 4) != 0)
         fprintf(stderr, "cannot serve %s: %s\n", path, strerror(errno));
@@ -1437,6 +1437,163 @@ static void scenario_target(void) {
 
 /* ---- Running them ----------------------------------------------------------------------------- */
 
+
+/* ---- The turned copy (ORIENT D4c) --------------------------------------------------------------- */
+
+/* The ARC-D's panel: a 480x640 portrait mode on DSI-1, Esmart0 its primary. */
+static void dev_arc_portrait(void) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 480, 640, 60);
+    p = plane(41, 1, 1, 1);
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.zpos_value = 1;
+    p.crtc_id = CRTC;
+    fk_add_plane(&p);
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 480, 640, 60, 1);
+}
+
+/* The session's variables for a port whose SDL cannot be replaced, on the ARC-D (its --rotation is 90,
+ * which the hook reads as a 270 turn: tests/fixtures/panel_rotation.txt). */
+static void turn_env(const char* rotation) {
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    setenv("THIMSY_TURN_COPY", "1", 1);
+    setenv("THIMSY_PANEL_ROTATION", rotation, 1);
+}
+
+static int is_game_fb(const game* g, uint32_t fb) { return fb == g->fbs[0] || fb == g->fbs[1]; }
+
+/* Flips (or mode sets) from line from on that showed a hook buffer of w x h: how many, and how many
+ * different buffers. */
+static int hook_frames(const game* g, int from, uint32_t w, uint32_t h, int* distinct) {
+    uint32_t seen[8];
+    int n = 0, nseen = 0, i, j;
+    for (i = from; i < fk_log_lines(); i++) {
+        const char* l = fk_log_line(i);
+        unsigned crtc = 0, fb = 0;
+        uint32_t fw = 0, fh = 0;
+        if (sscanf(l, "flip crtc=%u fb=%u", &crtc, &fb) != 2 && sscanf(l, "setcrtc crtc=%u fb=%u", &crtc, &fb) != 2) continue;
+        if (is_game_fb(g, fb) || !fk_fb_size(fb, &fw, &fh) || fw != w || fh != h) continue;
+        n++;
+        for (j = 0; j < nseen && seen[j] != fb; j++) {
+        }
+        if (j == nseen && nseen < 8) seen[nseen++] = fb;
+    }
+    if (distinct) *distinct = nseen;
+    return n;
+}
+
+static int log_count_with(const char* op, const char* needle) {
+    int i, n = 0;
+    for (i = 0; i < fk_log_lines(); i++) {
+        const char* l = fk_log_line(i);
+        if (strncmp(l, op, strlen(op)) == 0 && l[strlen(op)] == ' ' && strstr(l, needle)) n++;
+    }
+    return n;
+}
+
+static void scenario_turn(void) {
+    game g;
+    drmModeConnectorPtr c;
+    drmModeCrtcPtr crtc;
+    drmModePropertyBlobPtr b;
+    drmModeModeInfo back;
+    uint32_t blob = 0;
+    int i, distinct = 0, mark;
+    char want[96];
+    turn_env("90");
+    dev_arc_portrait();
+    /* The game's view: a landscape panel, with the mode's own refresh. */
+    c = drmModeGetConnector(10, 70);
+    CHECK(c && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 480 &&
+              c->modes[0].htotal == 640 + 45 && c->modes[0].vtotal == 480 + 160 && c->modes[0].vrefresh == 60 &&
+              strcmp(c->modes[0].name, "640x480") == 0,
+          "the connector lists the panel's mode turned: %ux%u '%s'", c ? c->modes[0].hdisplay : 0,
+          c ? c->modes[0].vdisplay : 0, c ? c->modes[0].name : "");
+    crtc = drmModeGetCrtc(10, CRTC);
+    CHECK(crtc && crtc->mode.hdisplay == 640 && crtc->mode.vdisplay == 480 && crtc->width == 640 && crtc->height == 480,
+          "the CRTC's mode reads landscape too");
+    if (crtc) drmModeFreeCrtc(crtc);
+    /* An atomic game's MODE_ID blob from that mode holds the real one. */
+    if (c && drmModeCreatePropertyBlob(10, &c->modes[0], sizeof(c->modes[0]), &blob) == 0 &&
+        (b = drmModeGetPropertyBlob(10, blob)) != NULL) {
+        memcpy(&back, b->data, sizeof(back));
+        CHECK(b->length == sizeof(back) && back.hdisplay == 480 && back.vdisplay == 640 && strcmp(back.name, "480x640") == 0,
+              "the kernel gets the real mode: %ux%u", back.hdisplay, back.vdisplay);
+        drmModeFreePropertyBlob(b);
+        drmModeDestroyPropertyBlob(10, blob);
+    } else {
+        CHECK(0, "a mode blob is made");
+    }
+    if (c) drmModeFreeConnector(c);
+    /* The game sets its 640x480 mode with a 640x480 frame: the panel gets its own mode and a turned
+     * 480x640 frame. */
+    mark = fk_log_lines();
+    game_start(&g, 640, 480);
+    snprintf(want, sizeof(want), "setcrtc crtc=%u fb=", CRTC);
+    i = fk_log_index("setcrtc", mark);
+    CHECK(i >= 0 && strstr(fk_log_line(i), " 480x640 @60") != NULL, "the mode set names the real mode: '%s'",
+          i >= 0 ? fk_log_line(i) : fk_log());
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 1, "the first frame goes out turned:\n%s", fk_log());
+    mark = fk_log_lines();
+    for (i = 0; i < 6; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, &distinct) == 6 && distinct == 3,
+          "every flip shows one of three turned buffers (%d distinct):\n%s", distinct, fk_log());
+    CHECK(log_count_with("addfb", " 480x640") == 3, "three turned buffers, made once:\n%s", fk_log());
+    /* The game's teardown frees the turn's buffers with the rest. */
+    drmModeRmFB(g.fd, g.fbs[0]);
+    drmModeRmFB(g.fd, g.fbs[1]);
+    gbm_device_destroy(g.gbm);
+    eglTerminate(fk_egl_display());
+    CHECK(fk_gbm_live_bos() == 0, "the turn's buffers were freed before the device");
+    no_violations();
+}
+
+/* A shader on a turned game: the shader draws the landscape frame unturned, and the turn comes after. */
+static void scenario_turn_shaded(void) {
+    game g;
+    int i, mark;
+    write_file("persist.props", "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=crt-simple\n");
+    turn_env("90");
+    dev_arc_portrait();
+    game_start(&g, 640, 480);
+    mark = fk_log_lines();
+    for (i = 0; i < 100 && log_count_with("addfb", " 640x480") < 2 + 3; i++) {
+        game_flip(&g, i, EVENT);
+        sleep_ms(20);
+    }
+    for (i = 0; i < 4; i++) game_flip(&g, i, EVENT);
+    CHECK(log_count_with("addfb", " 640x480") == 2 + 3, "the shader's three buffers at the game's landscape size:\n%s",
+          fk_log());
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) >= 4, "its frames go out turned:\n%s", fk_log());
+    CHECK(hook_frames(&g, mark, 640, 480, NULL) == 0, "never the shader's own landscape buffer");
+    no_violations();
+}
+
+/* THIMSY_TURN_COPY on a landscape panel changes nothing: the view and every flip pass through. */
+static void scenario_turn_landscape(void) {
+    game g;
+    drmModeConnectorPtr c;
+    int mark;
+    char want[128];
+    turn_env("0");
+    dev_h700();
+    add_outputs(0);
+    c = drmModeGetConnector(10, 70);
+    CHECK(c && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 480 && strcmp(c->modes[0].name, "640x480") == 0,
+          "the mode reads as it is");
+    if (c) drmModeFreeConnector(c);
+    game_start(&g, 640, 480);
+    mark = fk_log_lines();
+    game_flip(&g, 0, EVENT);
+    snprintf(want, sizeof(want), "flip crtc=%u fb=%u flags=0x1 ud=%p", CRTC, g.fbs[0], UD);
+    CHECK(log_find("flip", mark, want, NULL) >= 0, "the game's flip passes through:\n%s", fk_log());
+    CHECK(log_count_with("addfb", " 480x640") == 0, "no turned buffers");
+    no_violations();
+}
+
 typedef struct {
     const char* name;
     void (*run)(void);
@@ -1455,6 +1612,8 @@ static const scenario kScenarios[] = {
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},
     {"docked", scenario_docked},               {"docked_busy", scenario_docked_busy},
     {"target", scenario_target},
+    {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
+    {"turn_landscape", scenario_turn_landscape},
 };
 
 int main(int argc, char** argv) {

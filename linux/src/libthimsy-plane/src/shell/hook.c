@@ -309,6 +309,10 @@ static void* thread_main(void* arg) {
                 tp_g.shade.last_reshade_ns = now;
                 if (tp_shade_refresh_locked()) fb = tp_shade_s1_locked(tp_g.drm_fd, tp_g.last_game_fb, 0);
                 if (fb == 0) fb = tp_g.last_game_fb; /* off now: the game's own frame goes back */
+                if (tp_g.turn_deg != 0) { /* a turned game's frame stays turned (ORIENT D4c) */
+                    const uint32_t turned = tp_turn_frame_locked(tp_g.drm_fd, fb);
+                    if (turned != 0) fb = turned;
+                }
                 if (tp_menu_reshade_locked(fb) ||
                     (tp_g.have_setcrtc && tp_real.drmModeSetCrtc != NULL &&
                      tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn,
@@ -355,6 +359,7 @@ static void start(void) {
     tp_shade_init(&tp_g.shade, mali_g31());
     tp_menu_init(&tp_g.menu);
     tp_g.panel_rotation = tp_panel_rotation(getenv("THIMSY_PANEL_ROTATION"));
+    tp_turn_init(); /* usually done already, at the game's first query */
     pthread_atfork(NULL, NULL, atfork_child);
     /* The first frame already knows the settings. */
     ts_store_roots(NULL, &persist_file, &run_dir);

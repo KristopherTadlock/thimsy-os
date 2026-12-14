@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,9 +80,21 @@ static void resolve(void) {
     LOAD(drmModeGetResources);
     LOAD(drmModeGetConnector);
     LOAD(drmModeGetConnectorCurrent);
+    LOAD(drmModeGetCrtc);
+    LOAD(drmModeCreatePropertyBlob);
 }
 
 void tp_real_resolve(void) { pthread_once(&s_once, resolve); }
+
+drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id) {
+    tp_real_resolve();
+    return tp_real.drmModeGetCrtc ? tp_real.drmModeGetCrtc(fd, crtc_id) : NULL;
+}
+
+int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id) {
+    tp_real_resolve();
+    return tp_real.drmModeCreatePropertyBlob ? tp_real.drmModeCreatePropertyBlob(fd, data, size, id) : -ENOSYS;
+}
 
 /* plane.h: whether a program that links the hook may hand its libdrm, GBM and EGL calls to the
  * interposers. 0 when a real function the interposers forward to is missing (each would fail soft,
@@ -89,7 +102,8 @@ void tp_real_resolve(void) { pthread_once(&s_once, resolve); }
  * (THIMSY_HOOK=none: the definition's "hook: none", or safe mode; linux/docs/session.md). Any
  * thread; SDL asks once. drmModeCloseFB is optional (libdrm 2.4.117 and later). PLANE-DISPLAY's
  * output filter forwards drmModeGetResources, drmModeGetConnector and drmModeGetConnectorCurrent,
- * so they are required too (wave 3 merge, CU-WAVE3-3). */
+ * so they are required too (wave 3 merge, CU-WAVE3-3), and so are drmModeGetCrtc and
+ * drmModeCreatePropertyBlob, which the turned copy's landscape view forwards (ORIENT D4c). */
 TP_EXPORT int thimsy_plane_ready(void) {
     const char* off = getenv("THIMSY_HOOK");
     tp_real_resolve();
@@ -101,7 +115,8 @@ TP_EXPORT int thimsy_plane_ready(void) {
            tp_real.gbm_create_device != NULL && tp_real.gbm_device_destroy != NULL &&
            tp_real.eglSwapBuffers != NULL && tp_real.eglTerminate != NULL &&
            tp_real.drmModeGetResources != NULL && tp_real.drmModeGetConnector != NULL &&
-           tp_real.drmModeGetConnectorCurrent != NULL;
+           tp_real.drmModeGetConnectorCurrent != NULL && tp_real.drmModeGetCrtc != NULL &&
+           tp_real.drmModeCreatePropertyBlob != NULL;
 }
 
 /* The interposers (interpose.c). */
@@ -124,6 +139,8 @@ EGLBoolean eglTerminate(EGLDisplay);
 drmModeResPtr drmModeGetResources(int);
 drmModeConnectorPtr drmModeGetConnector(int, uint32_t);
 drmModeConnectorPtr drmModeGetConnectorCurrent(int, uint32_t);
+drmModeCrtcPtr drmModeGetCrtc(int, uint32_t);
+int drmModeCreatePropertyBlob(int, const void*, size_t, uint32_t*);
 
 void* tp_interposer_for(const char* name) {
     static const struct {
@@ -147,6 +164,8 @@ void* tp_interposer_for(const char* name) {
         {"drmModeGetResources", (void*)drmModeGetResources},
         {"drmModeGetConnector", (void*)drmModeGetConnector},
         {"drmModeGetConnectorCurrent", (void*)drmModeGetConnectorCurrent},
+        {"drmModeGetCrtc", (void*)drmModeGetCrtc},
+        {"drmModeCreatePropertyBlob", (void*)drmModeCreatePropertyBlob},
     };
     size_t i;
     if (name == NULL) return NULL;
