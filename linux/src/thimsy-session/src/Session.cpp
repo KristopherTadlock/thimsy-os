@@ -145,7 +145,14 @@ class Session : public Services {
         pc.mediaRwDir = "/mnt/media_rw";
         pc.nanoRunsAsNano = kNanoRunsAsNano;
         vols_ = VolumeManager(pc);
-        closeGame_ = [this](int pgid) { runSup(sup_.quitGame(monoNow(), pgid)); };
+        // The stage's ladder when a module takes the close (the Launch module, STAGE-2), else the
+        // game's group signalled here. Returns how long the shutdown waits for the game.
+        closeGame_ = [this](int pgid) -> Ms {
+            const Ms wait = modules_.closeGame(/*now=*/false);
+            if (wait > 0) return wait;
+            runSup(sup_.quitGame(monoNow(), pgid));
+            return kGameCloseWaitMs;
+        };
     }
     ~Session() override;
 
@@ -302,9 +309,10 @@ class Session : public Services {
     bool shutdownWaiting_ = false;
     Ms shutdownWaitUntil_ = kNever;
     Ms shutdownPollAt_ = kNever;
-    // The "close game" hook point of the shutdown (OA-17): STAGE-2 wires it to the stage's ladder.
-    // Until then the game's process group gets SIGCONT and SIGTERM, and SIGKILL 3 s later.
-    std::function<void(int pgid)> closeGame_;
+    // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
+    // (STAGE-2, W40-D1); with no stage, the game's process group gets SIGCONT and SIGTERM, and
+    // SIGKILL 3 s later. Returns how long the shutdown waits for the game.
+    std::function<Ms(int pgid)> closeGame_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
     // A wake kept dark (PlugWake, Services::keepScreenOff): keepDark_ while the wake runs,
@@ -531,10 +539,6 @@ void Session::loadDeviceFacts() {
     }
     device_ = dj;
     memSleepPref_ = dj["power"]["mem_sleep"].asString("");
-    for (const json::Value& b : dj["pad"]["hotkey"]["quit_combo"].elements()) {
-        InputCode c;
-        if (b.isString() && inputCodeByName(b.asString(), &c)) keyConfig_.quitCombo.push_back(c);
-    }
     audioCards_ = audioCardsFromDevice(dj);
     // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
@@ -1188,7 +1192,6 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
             case KeyAction::VolumeDown: stepVolume(-1); break;
             case KeyAction::BrightnessUp: stepBrightnessKey(+1); break;
             case KeyAction::BrightnessDown: stepBrightnessKey(-1); break;
-            case KeyAction::QuitGame: runSup(sup_.quitGame(monoNow(), gamePgid())); break;
             case KeyAction::LidOpen:
                 // Opening the lid wakes the screen, as on Android. After a suspend the kernel has
                 // already woken the device; a doze keeps it up, so the session wakes it here, or the
@@ -1338,8 +1341,8 @@ std::string Session::setBrightness(int percent) {
 }
 
 // Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
-// then the game closed through the "close game" hook point (closeGame_; STAGE-2 wires the stage's
-// ladder there) and waited for, at most kGameCloseWaitMs, then sync and BusyBox poweroff or reboot
+// then the game closed through the "close game" hook point (closeGame_: the stage's ladder, waited
+// for at most 7 s, STAGE-2; with no stage, the game's group, at most kGameCloseWaitMs), then sync and BusyBox poweroff or reboot
 // (init then runs rcK). Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
@@ -1351,10 +1354,10 @@ void Session::power(Verb v, const std::string& why) {
     const int pg = gamePgid();
     if (pg > 0 && closeGame_) {
         log("closing the game (group " + std::to_string(pg) + ") before the " + what);
-        closeGame_(pg);
+        const Ms wait = closeGame_(pg);
         const Ms now = monoNow();
         shutdownWaiting_ = true;
-        shutdownWaitUntil_ = now + kGameCloseWaitMs;
+        shutdownWaitUntil_ = now + wait;
         shutdownPollAt_ = now + 100;
         return;
     }
@@ -1869,7 +1872,7 @@ int Session::loop() {
                         KeyContext ctx;
                         ctx.nanoRunning = sup_.nanoRunning();
                         ctx.gameRunning = gamePgid() > 0;
-                        if (ev.source == KeyEvent::Source::Keys && ev.type == EV_KEY) {
+                        if (ev.type == EV_KEY) {
                             // The long hold's watch sees every press and release (not the repeats).
                             if (ev.code == KEY_POWER && (ev.value == 0 || ev.value == 1)) {
                                 powerWatch_.onKey(ev.value == 1, ev.time);

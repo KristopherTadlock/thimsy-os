@@ -5,9 +5,9 @@
 // the decision's text, not from Nano's nano-powerwatch (I5):
 //
 //   held 7 s     an orderly shutdown, whether Nano, a game or nothing is in front: the session sets
-//                sys.thimsy.shutdown_started first, closes the game (the "close game" hook point,
-//                which STAGE-2 wires to the stage; SIGCONT and SIGTERM to the game's group until
-//                then), syncs and powers off (Session.cpp, beginShutdown).
+//                sys.thimsy.shutdown_started first, closes the game (the "close game" hook point:
+//                the stage's ladder, STAGE-2; SIGCONT and SIGTERM to the game's group with no
+//                stage), syncs and powers off (Session.cpp, power()).
 //   held 12 s    still no shutdown under way (the orderly one never started, the flag never set):
 //                forced, the power-off asked of init at once, without waiting for the game.
 //   60 s later   a shutdown under way since the hold reached 7 s has not finished (a stuck driver,

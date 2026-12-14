@@ -3,8 +3,8 @@
 //
 // The input nodes the session reads (plan 5.3: "volume, power and lid stay separate nodes, read by
 // thimsy-session"): every /dev/input/event* whose capabilities (sysfs, capabilities/key and /sw)
-// include KEY_POWER, a volume key or SW_LID, except gamepads (thimsy-padd grabs their sources);
-// and the "Thimsy Gamepad" itself, read without a grab, for the quit hotkey.
+// include KEY_POWER, a volume key or SW_LID, except gamepads (thimsy-padd grabs their sources, and
+// the "Thimsy Gamepad" is padd's: the session's quit combo there went with STAGE-2, W40-D1).
 //
 // On a device the nodes are read as struct input_event with CLOCK_MONOTONIC stamps. On fake
 // hardware the nodes are FIFOs (named like the real ones, with the same sysfs entries in the test
@@ -50,7 +50,6 @@ class Evdev {
     struct Node {
         std::string node;     // "event3"
         std::string devName;  // the device's name
-        KeyEvent::Source source = KeyEvent::Source::Keys;
         std::string text;     // fake: unfinished line
         bool haveBase = false;
         int64_t baseMs = 0;   // fake: the time of the first stamped line

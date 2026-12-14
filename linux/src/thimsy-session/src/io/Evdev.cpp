@@ -11,6 +11,8 @@
 
 #include <sstream>
 
+#include "core/InputCodes.h"
+
 namespace thimsy {
 namespace session {
 
@@ -68,14 +70,10 @@ bool Evdev::scan() {
         Node n;
         n.node = node;
         n.devName = name;
-        if (name == "Thimsy Gamepad") {
-            n.source = KeyEvent::Source::Pad;
-        } else {
-            bool pad = capabilityHas(keys, BTN_GAMEPAD);
-            bool wanted = capabilityHas(keys, KEY_POWER) || capabilityHas(keys, KEY_VOLUMEUP) ||
-                          capabilityHas(keys, KEY_VOLUMEDOWN) || capabilityHas(sw, SW_LID);
-            if (pad || !wanted) continue;
-        }
+        bool pad = capabilityHas(keys, BTN_GAMEPAD);
+        bool wanted = capabilityHas(keys, KEY_POWER) || capabilityHas(keys, KEY_VOLUMEUP) ||
+                      capabilityHas(keys, KEY_VOLUMEDOWN) || capabilityHas(sw, SW_LID);
+        if (pad || !wanted) continue;
         int fd = ::open(sysfs_.path("/dev/input/" + node).c_str(),
                         (fake_ ? O_RDWR : O_RDONLY) | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
@@ -114,7 +112,6 @@ bool Evdev::parseLine(Node* n, const std::string& line, int64_t nowMs, KeyEvent*
     if (!(in >> code >> value)) return false;
     InputCode ic;
     if (!inputCodeByName(code, &ic)) return false;
-    ev->source = n->source;
     ev->type = ic.type;
     ev->code = ic.code;
     ev->value = static_cast<int>(value);
@@ -168,7 +165,6 @@ bool Evdev::read(int fd, int64_t nowMs, std::vector<KeyEvent>* out) {
             const struct input_event& e = evs[i];
             if (e.type != EV_KEY && e.type != EV_SW) continue;
             KeyEvent ev;
-            ev.source = n.source;
             ev.type = e.type;
             ev.code = e.code;
             ev.value = e.value;

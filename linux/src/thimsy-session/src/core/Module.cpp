@@ -453,6 +453,16 @@ void ModuleHost::fdReady(int fd) {
     call(i, "descriptor", [&] { entries_[i].module->onFdReady(*entries_[i].ctx, fd, id); });
 }
 
+Ms ModuleHost::closeGame(bool now) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (!entries_[i].running) continue;
+        Ms wait = 0;
+        call(i, "close game", [&] { wait = entries_[i].module->closeGame(*entries_[i].ctx, now); });
+        if (wait > 0) return wait;
+    }
+    return 0;
+}
+
 void ModuleHost::launchReady() {
     const size_t i = launchOwner_;
     if (i == kNoOwner || i >= entries_.size()) {

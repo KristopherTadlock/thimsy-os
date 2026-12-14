@@ -18,17 +18,12 @@ const char* toString(KeyAction a) {
         case KeyAction::VolumeDown: return "volume-down";
         case KeyAction::BrightnessUp: return "brightness-up";
         case KeyAction::BrightnessDown: return "brightness-down";
-        case KeyAction::QuitGame: return "quit-game";
         case KeyAction::LidOpen: return "lid-open";
     }
     return "?";
 }
 
-KeyMachine::KeyMachine(KeyConfig config) : config_(std::move(config)) {
-    if (config_.quitCombo.empty()) {
-        config_.quitCombo = {{EV_KEY, BTN_MODE}, {EV_KEY, BTN_START}};
-    }
-}
+KeyMachine::KeyMachine(KeyConfig config) : config_(std::move(config)) {}
 
 void KeyMachine::longAction(const KeyContext& ctx, std::vector<KeyAction>* out) const {
     // With Nano not running the long press does nothing more: a hold of 7 s is PowerWatch's orderly
@@ -48,31 +43,6 @@ void KeyMachine::volumeKey(int dir, const KeyContext& ctx, std::vector<KeyAction
 
 std::vector<KeyAction> KeyMachine::onEvent(const KeyEvent& ev, const KeyContext& ctx) {
     std::vector<KeyAction> out;
-    if (ev.source == KeyEvent::Source::Pad) {
-        if (ev.type != EV_KEY) return out;
-        bool inCombo = false;
-        for (const InputCode& c : config_.quitCombo) {
-            if (c.type == EV_KEY && c.code == ev.code) inCombo = true;
-        }
-        if (!inCombo) return out;
-        if (ev.value == 0) {
-            padHeld_.erase(ev.code);
-            comboLatched_ = false;
-            return out;
-        }
-        if (ev.value != 1) return out;
-        padHeld_.insert(ev.code);
-        bool all = true;
-        for (const InputCode& c : config_.quitCombo) {
-            if (!padHeld_.count(c.code)) all = false;
-        }
-        if (all && !comboLatched_) {
-            comboLatched_ = true;
-            if (ctx.gameRunning) out.push_back(KeyAction::QuitGame);
-        }
-        return out;
-    }
-
     if (ev.type == EV_SW && ev.code == SW_LID) {
         bool closed = ev.value != 0;
         if (closed && !lidClosed_) out.push_back(KeyAction::Sleep);

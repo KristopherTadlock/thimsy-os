@@ -7,6 +7,7 @@
 
 #include <vector>
 
+#include "core/InputCodes.h"
 #include "core/KeyMachine.h"
 #include "gtest/gtest.h"
 
@@ -29,12 +30,6 @@ KeyEvent lid(int value, Ms t) {
     e.code = SW_LID;
     e.value = value;
     e.time = t;
-    return e;
-}
-
-KeyEvent pad(int code, int value, Ms t) {
-    KeyEvent e = key(code, value, t);
-    e.source = KeyEvent::Source::Pad;
     return e;
 }
 
@@ -179,42 +174,6 @@ TEST(KeyMachine, OpeningALidNeverSeenClosedDoesNothing) {
     KeyMachine km;
     EXPECT_TRUE(km.onEvent(lid(0, 0), ctx(true, false)).empty());
     EXPECT_STREQ(toString(KeyAction::LidOpen), "lid-open");
-}
-
-TEST(KeyMachine, QuitComboQuitsOnlyARunningGameAndOncePerHold) {
-    KeyMachine km;
-    KeyContext noGame = ctx(true, false);
-    KeyContext game = ctx(true, true);
-    EXPECT_TRUE(km.onEvent(pad(BTN_MODE, 1, 0), noGame).empty());
-    EXPECT_TRUE(km.onEvent(pad(BTN_START, 1, 10), noGame).empty());
-    EXPECT_TRUE(km.onEvent(pad(BTN_START, 0, 20), noGame).empty());
-    EXPECT_TRUE(km.onEvent(pad(BTN_MODE, 0, 30), noGame).empty());
-
-    EXPECT_TRUE(km.onEvent(pad(BTN_MODE, 1, 100), game).empty());
-    std::vector<KeyAction> a = km.onEvent(pad(BTN_START, 1, 110), game);
-    ASSERT_EQ(a.size(), 1u);
-    EXPECT_EQ(a[0], KeyAction::QuitGame);
-    EXPECT_TRUE(km.onEvent(pad(BTN_START, 2, 200), game).empty());
-    EXPECT_TRUE(km.onEvent(pad(BTN_SOUTH, 1, 210), game).empty());
-    EXPECT_TRUE(km.onEvent(pad(BTN_START, 0, 300), game).empty());
-    EXPECT_EQ(km.onEvent(pad(BTN_START, 1, 400), game).size(), 1u);  // released and pressed again
-}
-
-TEST(KeyMachine, QuitComboFromDeviceJson) {
-    KeyConfig cfg;
-    cfg.quitCombo = {{EV_KEY, BTN_SELECT}, {EV_KEY, BTN_START}};
-    KeyMachine km(cfg);
-    KeyContext game = ctx(true, true);
-    EXPECT_TRUE(km.onEvent(pad(BTN_MODE, 1, 0), game).empty());
-    EXPECT_TRUE(km.onEvent(pad(BTN_START, 1, 10), game).empty());
-    EXPECT_EQ(km.onEvent(pad(BTN_SELECT, 1, 20), game).size(), 1u);
-}
-
-TEST(KeyMachine, PadEventsNeverActAsSystemKeys) {
-    KeyMachine km;
-    KeyEvent e = pad(KEY_POWER, 1, 0);
-    EXPECT_TRUE(km.onEvent(e, ctx(false, false)).empty());
-    EXPECT_FALSE(km.powerHeld());
 }
 
 // C-9b: function + Volume steps the brightness over a game (or with no Nano), never the volume.

@@ -831,6 +831,46 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_TRUE(services.watched.empty());
 }
 
+// STAGE-2 (W40-D1): a power-off or reboot closes the game through the stage's ladder, on the launch
+// channel, and waits as long as the ladder runs; with no stage the module leaves it to the session.
+TEST_F(LaunchTest, APowerOffClosesTheGameThroughTheStagesLadder) {
+    startHost();
+    EXPECT_EQ(host->closeGame(false), 0);   // no launch
+    installStage();
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    ASSERT_GE(gStageEnd, 0);
+    const int chan = sessionEnd();
+    ASSERT_GE(chan, 0);
+    ASSERT_TRUE(stageSend("hello 1"));
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 2u);
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(services.spawnedPids[1]));
+
+    EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
+    EXPECT_EQ(stageRecv(), "close");
+    EXPECT_TRUE(services.logged("asked the stage to close launch 1"));
+    EXPECT_EQ(host->closeGame(true), launch::kStageCloseNowWaitMs);
+    EXPECT_EQ(stageRecv(), "close now");
+    EXPECT_EQ(launch::kStageCloseWaitMs, 7000);   // the stage's 3 s + 3 s ladder and a second
+
+    // The stage gone: nothing to ask, the session closes the game itself.
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    EXPECT_EQ(stageRecv(), "exited " + std::to_string(services.spawnedPids[1]) + " signal 15");
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_EQ(host->closeGame(false), 0);
+}
+
+TEST_F(LaunchTest, WithNoStageAPowerOffIsTheSessionsOwnClose) {
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    ASSERT_EQ(services.spawned.size(), 1u);
+    EXPECT_EQ(host->closeGame(false), 0);
+    services.endChild(services.spawnedPids[0], SIGTERM);
+}
+
 TEST_F(LaunchTest, AStageThatAnswersNeitherFreezeNorThawIsHung) {
     installStage();
     startHost();
