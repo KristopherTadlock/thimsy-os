@@ -333,24 +333,42 @@ class KeyboardTest(unittest.TestCase):
             self.assertLess(dev.index("if (!thimsy_osk_available()) {"),
                             dev.index("device->ShowScreenKeyboard"), name)
 
-    def test_sdl2_text_events_stay_on_by_default(self):
-        """SDL2's SDL_VideoInit calls SDL_StartTextInput itself only when the device has no screen
-        keyboard, so a device that offers Nano's turns the text events on: a game written for a
-        desktop still gets SDL_TEXTINPUT from a hardware keyboard without asking. (SDL3 has no such
-        default: its text input is per window and always asked for.)"""
-        osk = self.osk("sdl2")
-        self.assertIn('#include "SDL_events.h"', osk)
-        dev = osk[osk.index("void KMSDRM_Thimsy_OskDevice("):]
-        dev = dev[:dev.index("\n}\n")]
-        for event in ("SDL_TEXTINPUT", "SDL_TEXTEDITING"):
-            call = "(void)SDL_EventState(%s, SDL_ENABLE);" % event
-            self.assertIn(call, dev)
-            # Only with the keyboard's entry points: without the hook the device is upstream's, and
-            # SDL_VideoInit starts text input as it always did.
-            self.assertLess(dev.index("if (!thimsy_osk_available()) {"), dev.index(call))
-            self.assertLess(dev.index("device->HasScreenKeyboardSupport ="), dev.index(call))
+    def test_sdl2_text_input_active_means_the_game_asked(self):
+        """Review round 2's I8 (DECISIONS.md CU-REVIEW-43). SDL 2.32's SDL_VideoInit calls
+        SDL_StartTextInput itself (the screen keyboard's hint at 0), so the text events are on from
+        the start on every device and a hardware keyboard's text reaches a game that never asks.
+        Upstream's SDL_IsTextInputActive was then true before the game had asked, and a game that
+        calls SDL_StartTextInput only while it is false never opened Nano's keyboard. While a screen
+        keyboard is offered, the answer is whether the game itself has asked."""
+        patch = [f for f in series_files("sdl2") if "nano-keyboard" in f.name][0]
+        files = parse_patch(patch)
+        self.assertIn("src/video/SDL_video.c", files)
+        hunks = files["src/video/SDL_video.c"]["hunks"]
+
+        def added_in(context: str) -> list:
+            """The added lines of the hunk whose unchanged lines hold `context`."""
+            for h in hunks:
+                if any(b[:1] == " " and context in b for b in h[4]):
+                    return [b[1:].strip() for b in h[4] if b[:1] == "+"]
+            raise AssertionError("no SDL_video.c hunk at %r" % context)
+
+        flag = "thimsy_text_input_asked"
+        self.assertIn("static SDL_bool %s = SDL_FALSE;" % flag,
+                      added_in("static SDL_VideoDevice *_this = NULL;"))
+        # SDL_VideoInit's own start is not the game's ask.
+        self.assertIn("%s = SDL_FALSE; /* SDL's default, not the program's ask */" % flag,
+                      added_in('SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");'))
+        self.assertIn("%s = SDL_TRUE;" % flag, added_in("/* First, enable text events */"))
+        self.assertIn("%s = SDL_FALSE;" % flag, added_in("/* Finally disable text events */"))
+        query = added_in("SDL_bool SDL_IsTextInputActive(void)")
+        self.assertIn("if (!%s && SDL_HasScreenKeyboardSupport() &&" % flag, query)
+        # A game's own SDL_ENABLE_SCREEN_KEYBOARD=0 keeps upstream's answer.
+        self.assertIn("SDL_GetHintBoolean(SDL_HINT_ENABLE_SCREEN_KEYBOARD, SDL_TRUE)) {", query)
+        self.assertIn("return SDL_FALSE;", query)
+        # The text events themselves are SDL_VideoInit's: the glue no longer sets them.
+        self.assertNotIn("SDL_EventState", self.osk("sdl2"))
         # The keyboard itself is still shown only by SDL's own call for the game's SDL_StartTextInput.
-        self.assertEqual(osk.count("thimsy_osk_show(THIMSY_OSK_TEXT);"), 1)
+        self.assertEqual(self.osk("sdl2").count("thimsy_osk_show(THIMSY_OSK_TEXT);"), 1)
         self.assertNotIn("SDL_EventState", self.osk("sdl3"))
 
     def test_commit_is_text_then_return(self):

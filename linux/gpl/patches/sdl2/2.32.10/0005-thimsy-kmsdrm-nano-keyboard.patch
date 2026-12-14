@@ -1,5 +1,5 @@
 SPDX-License-Identifier: Zlib
-Thimsy-Provenance: written for Thimsy (step W40-later-keyboard, 2026-12-13; docs/linux/DECISIONS.md CU-KEYBOARD; nano-144's keyboard bridge, NanoMenuOverlay.cpp); compiled on the build host, not yet run on a device; the text events' default (review round 1, 2026-12-14) written against SDL 2.32's SDL_VideoInit from memory, not yet compiled
+Thimsy-Provenance: written for Thimsy (step W40-later-keyboard, 2026-12-13; docs/linux/DECISIONS.md CU-KEYBOARD; nano-144's keyboard bridge, NanoMenuOverlay.cpp); compiled on the build host, not yet run on a device; SDL_IsTextInputActive's answer (review round 2's I8, 2026-12-14, CU-REVIEW-43) written against the SDL 2.32.10 release's SDL_video.c, applied and built (KMSDRM, SDL_THIMSY) and checked on the dummy driver, not yet run on a device
 From: Thimsy <thimsy@users.noreply.github.com>
 Subject: [PATCH 5/6] kmsdrm: Nano's keyboard as the screen keyboard
 
@@ -9,18 +9,22 @@ nano-144 keyboard bridge). What the user commits arrives as text input
 followed by Return; a cancel sends nothing. Without the hook, or under
 THIMSY_HOOK=none, the driver has no screen keyboard, as upstream.
 
-SDL_VideoInit starts text input by default only on a device without a
-screen keyboard, so the driver turns the text events on itself when it
-offers Nano's: a game written for a desktop still gets SDL_TEXTINPUT
-from a hardware keyboard without calling SDL_StartTextInput, and Nano's
-keyboard shows at the game's own SDL_StartTextInput.
+SDL_VideoInit starts text input itself, with the screen keyboard's hint
+at 0, so the text events are on from the start and a game written for a
+desktop gets SDL_TEXTINPUT from a hardware keyboard without asking. That
+also made SDL_IsTextInputActive true before the game had asked, so a game
+that calls SDL_StartTextInput only while it is false never opened Nano's
+keyboard. While a screen keyboard is offered (and SDL_ENABLE_SCREEN_KEYBOARD
+is not 0), SDL_IsTextInputActive now answers whether the program itself has
+called SDL_StartTextInput, and not SDL_StopTextInput since; the text events
+themselves are unchanged.
 
 ---
 diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,213 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -226,13 +230,11 @@ new file mode 100644
 +    device->ShowScreenKeyboard = KMSDRM_Thimsy_ShowScreenKeyboard;
 +    device->HideScreenKeyboard = KMSDRM_Thimsy_HideScreenKeyboard;
 +    device->IsScreenKeyboardShown = KMSDRM_Thimsy_IsScreenKeyboardShown;
-+    /* SDL_VideoInit starts text input by default only on a device with no screen keyboard, so with
-+       these entry points a game written for a desktop, which never calls SDL_StartTextInput, would
-+       get no SDL_TEXTINPUT from a hardware keyboard. The text events stay on by default, as on
-+       upstream's KMSDRM (all that SDL_VideoInit's own SDL_StartTextInput does there: no window
-+       yet, so nothing is shown). Nano's keyboard shows at the game's own SDL_StartTextInput. */
-+    (void)SDL_EventState(SDL_TEXTINPUT, SDL_ENABLE);
-+    (void)SDL_EventState(SDL_TEXTEDITING, SDL_ENABLE);
++    /* SDL_VideoInit's own SDL_StartTextInput (with the screen keyboard's hint at 0, and no window
++       yet) turns the text events on for every device, this one included, so a game written for a
++       desktop still gets SDL_TEXTINPUT from a hardware keyboard without asking. Nano's keyboard
++       shows at the game's own SDL_StartTextInput, and SDL_IsTextInputActive answers whether the
++       game has asked (SDL_video.c, under SDL_THIMSY). */
 +}
 +
 +#endif /* SDL_VIDEO_DRIVER_KMSDRM && SDL_THIMSY */
@@ -346,3 +348,65 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  
      KMSDRM_DeinitDisplays(_this);
  
+diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -357,6 +357,11 @@ static int SDL_CreateWindowTexture(SDL_VideoDevice *_this, SDL_Window *window, U
+ }
+ 
+ static SDL_VideoDevice *_this = NULL;
++#ifdef SDL_THIMSY
++/* Thimsy OS: whether the program itself has asked for text input with SDL_StartTextInput, as against
++   SDL_VideoInit's own start below; SDL_IsTextInputActive answers this while Nano's keyboard is offered. */
++static SDL_bool thimsy_text_input_asked = SDL_FALSE;
++#endif
+ static SDL_atomic_t SDL_messagebox_count;
+ 
+ static int SDL_UpdateWindowTexture(SDL_VideoDevice *unused, SDL_Window *window, const SDL_Rect *rects, int numrects)
+@@ -594,6 +599,9 @@ int SDL_VideoInit(const char *driver_name)
+             SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+         }
+         SDL_StartTextInput();
++#ifdef SDL_THIMSY
++        thimsy_text_input_asked = SDL_FALSE; /* SDL's default, not the program's ask */
++#endif
+         if (!hint) {
+             SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, NULL);
+         }
+@@ -4368,6 +4376,9 @@ void SDL_StartTextInput(void)
+     /* First, enable text events */
+     (void)SDL_EventState(SDL_TEXTINPUT, SDL_ENABLE);
+     (void)SDL_EventState(SDL_TEXTEDITING, SDL_ENABLE);
++#ifdef SDL_THIMSY
++    thimsy_text_input_asked = SDL_TRUE;
++#endif
+ 
+     /* Then show the on-screen keyboard, if any */
+     if (SDL_GetHintBoolean(SDL_HINT_ENABLE_SCREEN_KEYBOARD, SDL_TRUE)) {
+@@ -4401,6 +4412,16 @@ SDL_bool SDL_IsTextInputShown(void)
+ 
+ SDL_bool SDL_IsTextInputActive(void)
+ {
++#ifdef SDL_THIMSY
++    /* Thimsy OS: the text events are on from SDL_VideoInit, so upstream's answer is true before the
++       program has asked for anything, and a program that calls SDL_StartTextInput only while this is
++       false would never open the screen keyboard (Nano's). While one is offered, the answer is
++       whether the program has asked; without one, or with SDL_ENABLE_SCREEN_KEYBOARD=0, upstream's. */
++    if (!thimsy_text_input_asked && SDL_HasScreenKeyboardSupport() &&
++        SDL_GetHintBoolean(SDL_HINT_ENABLE_SCREEN_KEYBOARD, SDL_TRUE)) {
++        return SDL_FALSE;
++    }
++#endif
+     return SDL_GetEventState(SDL_TEXTINPUT) == SDL_ENABLE;
+ }
+ 
+@@ -4424,6 +4445,9 @@ void SDL_StopTextInput(void)
+     /* Finally disable text events */
+     (void)SDL_EventState(SDL_TEXTINPUT, SDL_DISABLE);
+     (void)SDL_EventState(SDL_TEXTEDITING, SDL_DISABLE);
++#ifdef SDL_THIMSY
++    thimsy_text_input_asked = SDL_FALSE;
++#endif
+ }
+ 
+ void SDL_SetTextInputRect(const SDL_Rect *rect)
