@@ -189,7 +189,9 @@ TEST(Replay, SettingsReachTheHotkeyLayer) {
 // overlay reads sys.gammaos.nano.bmap_dev (overlay.md 4.2), and the tap carries the summon.
 TEST(Replay, AMirrorsButtonMapSummonNamesItsPad) {
     std::string err;
-    std::string got = replay(kArc + kOverlay +
+    // Merge Controllers off (OA-77): merged, the one external pad would be player 1 through the
+    // Thimsy Gamepad, and the button map would name that.
+    std::string got = replay(kArc + kOverlay + "set persist.gammaos.gamepad.merge_external=0\n" +
                                  "node pad name=\"8BitDo Pro 2\" bus=0x03 vendor=0x2dc8 product=0x6006\n"
                                  "caps pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_START BTN_SELECT BTN_MODE\n"
                                  "caps pad abs ABS_X 0 255\n"

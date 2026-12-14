@@ -127314,10 +127314,10 @@ index 00000000000..cbf8853843e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/file.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/file.cpp
 new file mode 100644
-index 00000000000..399cede4d65
+index 00000000000..9440d075de2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/file.cpp
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,228 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -127341,6 +127341,7 @@ index 00000000000..399cede4d65
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <limits.h>
++#include <stdint.h>
 +#include <stdlib.h>
 +#include <string.h>
 +#include <sys/stat.h>
@@ -280013,10 +280014,10 @@ index 00000000000..38fa0b5fd4d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
 new file mode 100644
-index 00000000000..1a463d119b3
+index 00000000000..f10510599da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,317 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -280155,8 +280156,11 @@ index 00000000000..1a463d119b3
 +            EXPECT_EQ(Fail::Parse, r.fail);
 +            EXPECT_NE(std::string::npos, r.error.find(c.error)) << r.error;
 +        }
-+        if (c.warning) EXPECT_TRUE(anyContains(r.warnings, c.warning));
-+        else if (r.ok) EXPECT_FALSE(anyContains(r.warnings, "thimsy_target"));
++        if (c.warning) {
++            EXPECT_TRUE(anyContains(r.warnings, c.warning));
++        } else if (r.ok) {
++            EXPECT_FALSE(anyContains(r.warnings, "thimsy_target"));
++        }
 +    }
 +}
 +

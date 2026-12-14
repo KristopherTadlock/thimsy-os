@@ -130,9 +130,10 @@ TEST(SleepPlan, LidClosingDuringAGame) {
         if (s.kind == StepKind::SignalGroup && s.pgid == 4242 && s.signal == SIGCONT) cont = true;
     }
     EXPECT_TRUE(cont);
-    // Reopening the lid asks for nothing: the kernel wakes the device.
+    // Reopening the lid asks for no sleep step (the kernel wakes the device), only LidOpen, which
+    // wakes a doze (KeyMachine.h).
     e.value = 0;
-    EXPECT_TRUE(km.onEvent(e, ctx).empty());
+    EXPECT_EQ(km.onEvent(e, ctx), std::vector<KeyAction>{KeyAction::LidOpen});
 }
 
 // The doze (W37-screen): a sleep while the scraper runs turns the screen off and stops the game, but

@@ -55,8 +55,7 @@ std::vector<std::string> daemonEnv(const std::string& home) {
 
 std::string exitProblem(int code) {
     if (code == 126) {
-        return "Syncthing could not be started: its pack could not be mounted or its sandbox set up "
-               "(/run/thimsy/log/syncthing.log).";
+        return "Syncthing could not be started: its pack did not mount or its sandbox failed (see its log).";
     }
     if (code == 127) return "The Syncthing pack has no syncthing program. Copy the pack again with the installer.";
     if (code < 0) return "Syncthing stopped unexpectedly (a signal). Starting it again.";
@@ -72,7 +71,7 @@ namespace {
 using namespace syncthing;
 
 constexpr const char kNoPack[] =
-    "The Syncthing pack is not on this card (thimsy/packs/syncthing.erofs). Add it with the installer.";
+    "The Syncthing pack is not on this card. Add thimsy/packs/syncthing.erofs with the installer";
 
 // ---- The daemon's child: its namespace and its user (device only) -------------------------------
 
@@ -642,6 +641,8 @@ void SyncthingModule::daemonEnded(Context& ctx, pid_t pid, int waitStatus) {
 void SyncthingModule::scheduleStart(Context& ctx, Ms delay) { ctx.setTimerIn(kStartTimer, delay); }
 
 void SyncthingModule::publish(Context& ctx, const std::string& state, const std::string& error) {
+    // The store refuses a value over 91 bytes (thimsy::kMaxValueLength), which would leave Nano with
+    // no problem to show; every message here fits (syncthing_test's MessagesFitTheStore).
     if (state != state_) {
         ctx.store().set(kStateKey, state);
         state_ = state;

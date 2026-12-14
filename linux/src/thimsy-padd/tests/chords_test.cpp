@@ -449,6 +449,7 @@ TEST(ChordConfig, YIsTheTopButton) {
     chords.setGameRunning(true);
     std::vector<ChordAction> out;
     chords.keys(Chords::kBuiltIn, {{BTN_MODE, true}}, 0, &out);
+    out.clear();  // the function button's own state (Kind::Function)
     EXPECT_TRUE(chords.keys(Chords::kBuiltIn, {{BTN_WEST, true}}, 10 * kMs, &out).count(BTN_WEST));
     chords.keys(Chords::kBuiltIn, {{BTN_NORTH, true}}, 20 * kMs, &out);
     ASSERT_EQ(out.size(), 2u);

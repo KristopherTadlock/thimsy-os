@@ -154,4 +154,4 @@ void ts_bundle_free(ts_bundle* b) {
 
 const ts_manifest* ts_bundle_manifest(const ts_bundle* b) { return &b->manifest; }
 
-const char* ts_bundle_dir(const ts_bundle* b) { return b->dir; }
+const char* ts_bundle_loaded_dir(const ts_bundle* b) { return b->dir; }

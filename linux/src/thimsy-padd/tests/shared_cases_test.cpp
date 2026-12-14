@@ -229,7 +229,9 @@ TEST(SharedCases, ComboStep) {
         for (const Value& st : seq["steps"].elements()) {
             SCOPED_TRACE(name + ", step " + std::to_string(n++));
             const int64_t t = st["t"].asInt();
-            if (st.find("combo")) ASSERT_TRUE(android::hkcombo::parse(st["combo"].asString(), &cfg.combo));
+            if (st.find("combo")) {
+                ASSERT_TRUE(android::hkcombo::parse(st["combo"].asString(), &cfg.combo));
+            }
             cfg.bindings = st["can_arm"].asBool(true);  // Controller Bindings off: the combo cannot chord
             chords.setConfig(cfg);
             const int dev = static_cast<int>(st["dev"].asInt(0));
@@ -259,7 +261,9 @@ TEST(SharedCases, ComboStep) {
             EXPECT_EQ(chords.comboArmed(), st["armed"].asBool());
             const bool hotkey = contains(want, "hotkey");
             EXPECT_EQ(has(out, ChordAction::Kind::Hotkey), hotkey);
-            if (down) EXPECT_EQ(keep.count(static_cast<uint16_t>(code)) > 0, hotkey);
+            if (down) {
+                EXPECT_EQ(keep.count(static_cast<uint16_t>(code)) > 0, hotkey);
+            }
             if (contains(want, "start_hold")) {
                 EXPECT_EQ(chords.nextDeadlineNs(), (t + android::hkcombo::kHoldMs) * kMs);
             } else if (contains(want, "stop_hold")) {
@@ -599,7 +603,9 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                     }
                 }
                 for (int k = 2; k <= kMaxPublishedPlayers; ++k) {
-                    if (!mirrored.count(k)) EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
+                    if (!mirrored.count(k)) {
+                        EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
+                    }
                 }
                 // sys.thimsy.padd.pads: "<handle>:<player>", lowest player first, for Nano's sub-section.
                 std::sort(places.begin(), places.end());
@@ -783,6 +789,7 @@ TEST(SharedCases, EveryDriversButtonsByPosition) {
                 continue;
             }
             chords.keys(kPad, {{BTN_MODE, true}}, 0, &out);
+            out.clear();  // the function button's own state (Kind::Function)
             EXPECT_TRUE(chords.keys(2, {{c.second, true}}, 10 * kMs, &out).count(c.second));
             ASSERT_EQ(out.size(), 1u);
             EXPECT_EQ(fmt(out[0]), "summon 3");

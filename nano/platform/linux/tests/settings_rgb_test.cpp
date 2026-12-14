@@ -92,7 +92,9 @@ class RgbSettingsTest : public ::testing::Test {
     void TearDown() override { unsetenv("THIMSY_FEATURES_DIR"); }
     // The settings as Nano makes them, on a device with or without an RGB block.
     std::unique_ptr<nanoplat::Settings> make(bool leds) {
-        if (leds) EXPECT_EQ(property_set("ro.thimsy.device.leds", "1"), 0);   // as thimsy-prop boot
+        if (leds) {
+            EXPECT_EQ(property_set("ro.thimsy.device.leds", "1"), 0);   // as thimsy-prop boot
+        }
         return nanolinux::settings::create(nullptr);
     }
     // RGB-FOLLOW's marker, as its image installs it.

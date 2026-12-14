@@ -1168,7 +1168,12 @@ The merge brought nano-144 from 20cd092f to 035bd163 (69 commits: build 49 to 51
 - [ ] MTP write buffer on Linux (wbuf-6): no `linux/board` sysctl file sets `vm.dirty_bytes` 33554432 and `vm.dirty_background_bytes` 16777216, and the controller only starts on `/data/system/nano_typec.lock` (mtp_plan.md 4.8).
 - [ ] ROM seeding: `romseed` `installed()` looks in `/data/data`; Search home's disc state (`discStatePath`, NanoMenuXmb.cpp) uses Android paths. Move them behind nanoplat.
 - [ ] OA-4 follow-up: the rest of nano-144's new Android commands and paths in shared code (`NanoRomSeed` and its menu, `NanoSdMove`'s `am force-stop` and `appops`, the MTP write buffer's roots, ES-DE's played-file sweep, the launch guard's force-stops, the keyboard picker's `ime` reads), then lower the ratchets CU-SYNC035B-8 raised.
-- [ ] Build check (OA-36: nothing was compiled for an image or a unit): build the Linux image and `make -f nano/platform/linux/tests/platform.mk check` once builds are allowed. The http, overlay, media and archive tests were not built here (no curl, EGL, FFmpeg or libarchive headers).
+- [ ] Build check (OA-36: nothing was compiled for an image or a unit): build the Linux image and `make -f nano/platform/linux/tests/platform.mk check` once builds are allowed. The http, overlay, media and archive tests were not built here (no curl, EGL, FFmpeg or libarchive headers). *W40-A1 (2026-12-11): the host and unit programs, `platform.mk check` and every Linux daemon's suite are compiled and run (DECISIONS.md CU-W40-A1-1); the image and Nano's CMake build are still to do (below).*
+
+### linux-next unfinished tasks (W40, 2026-12-11): one pull request each
+The task list `linux-next-unfinished-tasks.md`, done one task at a time, each in its own pull request (DECISIONS.md CU-W40-A1-1 onward).
+- [x] A1, first build window for the host and unit programs (W40-A1, 2026-12-11): every C++ suite of `tests/run.sh cxx` and thimsy-stage's builds with GCC 13 and passes, but the two Linux platform cases A2 lists (CU-W40-A1-1 to 5).
+- [ ] A1, still to build: Nano's CMake configure and `thimsy-nano` (needs `libtinyxml2-dev` on the build machine, CU-W40-A1-2), the image decoder's JPEG, WebP, GIF and AVIF cases (their development packages), and the Buildroot image through `linux/build.sh`.
 
 ### Catch-up registries (REG-NANO, wave 1 of linux-catchup-plan-v2, 2026-12-07): written, uncompiled
 The hot registries are split into per-package fragments, every capability the catch-up needs is declared with a Linux rule, and the rows that still showed on Linux go through the capability checks (DECISIONS.md CU-REG-NANO-1 to CU-REG-NANO-16; IMPLEMENTATION.md B.9). Nothing was compiled (OA-36).

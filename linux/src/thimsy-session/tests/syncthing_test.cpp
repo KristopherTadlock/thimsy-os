@@ -17,6 +17,7 @@
 #include "gtest/gtest.h"
 #include "modules/Syncthing.h"
 #include "session_sys_fake.h"
+#include "thimsy/config.h"
 
 using namespace sessionsys_test;
 namespace st = thimsy::session::syncthing;
@@ -109,6 +110,8 @@ TEST(SyncthingRules, TheCommandLineAndTheReasons) {
     EXPECT_NE(st::exitProblem(127).find("no syncthing program"), std::string::npos);
     EXPECT_NE(st::exitProblem(-1).find("a signal"), std::string::npos);
     EXPECT_NE(st::exitProblem(1).find("exit code 1"), std::string::npos);
+    // The store keeps a value of 91 bytes at most; a longer problem would never reach Nano.
+    for (int code : {126, 127, -1, 1, 255}) EXPECT_LE(st::exitProblem(code).size(), thimsy::kMaxValueLength) << code;
     EXPECT_TRUE(st::plannedExit(0));
     EXPECT_TRUE(st::plannedExit(3));
     EXPECT_FALSE(st::plannedExit(1));

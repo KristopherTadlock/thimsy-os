@@ -122,7 +122,8 @@ TEST(RefBase, MovesDoNotTouchTheCount) {
     sp<Counted> c;
     c = std::move(b);
     EXPECT_EQ(raw->getStrongCount(), 1);
-    c = std::move(c);  // self-move keeps it
+    sp<Counted>& alias = c;  // through a reference, so the compiler's self-move warning stays quiet
+    c = std::move(alias);  // self-move keeps it
     EXPECT_EQ(c.get(), raw);
     c = nullptr;
     EXPECT_EQ(e.destroyed, 1);

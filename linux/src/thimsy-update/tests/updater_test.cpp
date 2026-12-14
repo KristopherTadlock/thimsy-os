@@ -377,7 +377,7 @@ TEST_F(UpdaterTest, SlotsFollowTheTiling) {
 TEST_F(UpdaterTest, ApplyWritesTheSpareHalvesAndStartsATrial) {
     const Images im = newImages(10, false);
     const std::string file = updateFile(im, true, manifest(im, true));
-    Outcome out = apply(opt_, file);
+    Outcome out = thimsy::update::apply(opt_, file);
     ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
     EXPECT_EQ("0.2.0", out.version);
     EXPECT_EQ("ready 100", states_.back());
@@ -406,7 +406,7 @@ TEST_F(UpdaterTest, ApplyWritesTheSpareHalvesAndStartsATrial) {
 
 TEST_F(UpdaterTest, AnUnchangedUbootIsNotWritten) {
     const Images im = newImages(20, true);
-    Outcome out = apply(opt_, updateFile(im, true, manifest(im, true)));
+    Outcome out = thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true)));
     ASSERT_TRUE(out.ok) << out.detail;
     EXPECT_FALSE(table().entry(kUbootNextEntry).used());
     EXPECT_EQ(kFlagBoot | kFlagRoot, record().flags);
@@ -414,35 +414,35 @@ TEST_F(UpdaterTest, AnUnchangedUbootIsNotWritten) {
 
 TEST_F(UpdaterTest, Refusals) {
     const Images im = newImages(30, false);
-    EXPECT_EQ("device", apply(opt_, updateFile(im, false, manifest(im, false, "powkiddy-rgb30"))).reason);
+    EXPECT_EQ("device", thimsy::update::apply(opt_, updateFile(im, false, manifest(im, false, "powkiddy-rgb30"))).reason);
     // A signature scheme this updater does not know (the security audit's slot).
     std::string signedManifest = manifest(im, false);
     signedManifest.replace(signedManifest.find("signature=none"), 14, "signature=ed25519");
-    EXPECT_EQ("signature", apply(opt_, updateFile(im, false, signedManifest)).reason);
+    EXPECT_EQ("signature", thimsy::update::apply(opt_, updateFile(im, false, signedManifest)).reason);
     // A file whose image does not match its hash: nothing pending afterwards.
-    Outcome bad = apply(opt_, updateFile(im, false, manifest(im, false, "anbernic-rg-arc-d", std::string(64, 'b'))));
+    Outcome bad = thimsy::update::apply(opt_, updateFile(im, false, manifest(im, false, "anbernic-rg-arc-d", std::string(64, 'b'))));
     EXPECT_EQ("damaged", bad.reason);
     EXPECT_EQ(RecordState::None, record().state);
     EXPECT_FALSE(table().entry(kBootNextEntry).used());
     // Booted from eMMC, or a trial boot: never.
     const std::string file = updateFile(im, false, manifest(im, false));
     bootFrom(lba(12), false, "1");
-    EXPECT_EQ("emmc", apply(opt_, file).reason);
+    EXPECT_EQ("emmc", thimsy::update::apply(opt_, file).reason);
     bootFrom(lba(12), true);
-    EXPECT_EQ("busy", apply(opt_, file).reason);
+    EXPECT_EQ("busy", thimsy::update::apply(opt_, file).reason);
     // A running root in a spare half (a card someone flipped by hand): never written over.
     bootFrom(lba(14), false);
-    EXPECT_EQ("busy", apply(opt_, file).reason);
+    EXPECT_EQ("busy", thimsy::update::apply(opt_, file).reason);
     // An image larger than its entry.
     bootFrom(lba(12), false);
     Images big = im;
     big.boot = pattern(kBootMiB * kMiB + 512, 9);
-    EXPECT_EQ("space", apply(opt_, updateFile(big, false, manifest(big, false))).reason);
+    EXPECT_EQ("space", thimsy::update::apply(opt_, updateFile(big, false, manifest(big, false))).reason);
 }
 
 TEST_F(UpdaterTest, CommitOnTheTrialBootMakesItTheCardsSystem) {
     const Images im = newImages(40, false);
-    ASSERT_TRUE(apply(opt_, updateFile(im, true, manifest(im, true))).ok);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true))).ok);
     // Reboot: U-Boot takes a try and boots root_next.
     setBootId("22222222-2222-3333-4444-555555555555");
     ASSERT_TRUE(ubootBoot());
@@ -472,7 +472,7 @@ TEST_F(UpdaterTest, APowerCutAfterTheUbootCopyCommitsOnTheNextTrialBoot) {
     // the table is saved leaves the new U-Boot in place and the trial pending: the next trial boot
     // commits with an identical copy.
     const Images im = newImages(42, false);
-    ASSERT_TRUE(apply(opt_, updateFile(im, true, manifest(im, true))).ok);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true))).ok);
     setBootId("29999999-2222-3333-4444-555555555555");
     ASSERT_TRUE(ubootBoot());
     {
@@ -502,7 +502,7 @@ TEST_F(UpdaterTest, APowerCutAfterTheUbootCopyCommitsOnTheNextTrialBoot) {
 TEST_F(UpdaterTest, AnSplThatFollowsTheEntryGetsTheUbootEntryFlipped) {
     opt_.splFollowsUbootEntry = true;
     const Images im = newImages(45, false);
-    ASSERT_TRUE(apply(opt_, updateFile(im, true, manifest(im, true))).ok);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, true, manifest(im, true))).ok);
     setBootId("33333333-2222-3333-4444-555555555555");
     ASSERT_TRUE(ubootBoot());
     bootFrom(lba(14), true);
@@ -513,7 +513,7 @@ TEST_F(UpdaterTest, AnSplThatFollowsTheEntryGetsTheUbootEntryFlipped) {
 
 TEST_F(UpdaterTest, ThreeFailedBootsRollBack) {
     const Images im = newImages(50, false);
-    ASSERT_TRUE(apply(opt_, updateFile(im, false, manifest(im, false))).ok);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(im, false, manifest(im, false))).ok);
     setBootId("44444444-2222-3333-4444-555555555555");
     // Three tries that never reach Nano's first frame, then U-Boot gives up and boots the old halves.
     EXPECT_TRUE(ubootBoot());
@@ -537,7 +537,7 @@ TEST_F(UpdaterTest, ThreeFailedBootsRollBack) {
 
 TEST_F(UpdaterTest, TwoUpdatesAlternateTheHalves) {
     const Images first = newImages(60, false);
-    ASSERT_TRUE(apply(opt_, updateFile(first, false, manifest(first, false))).ok);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(first, false, manifest(first, false))).ok);
     setBootId("55555555-2222-3333-4444-555555555555");
     ASSERT_TRUE(ubootBoot());
     bootFrom(lba(14), true);
@@ -547,7 +547,7 @@ TEST_F(UpdaterTest, TwoUpdatesAlternateTheHalves) {
     bootFrom(lba(14), false);
     EXPECT_EQ("none", settle(opt_).reason);
     const Images second = newImages(70, false);
-    ASSERT_TRUE(apply(opt_, updateFile(second, false, manifest(second, false))).ok);
+    ASSERT_TRUE(thimsy::update::apply(opt_, updateFile(second, false, manifest(second, false))).ok);
     Gpt g = table();
     EXPECT_EQ(lba(10), g.entry(kBootNextEntry).firstLba);
     EXPECT_EQ(lba(12), g.entry(kRootNextEntry).firstLba);

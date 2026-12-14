@@ -5,6 +5,7 @@
 // the pad's own codes and ranges, ABXY Swap, the source tag, withholding, intercept, removal and
 // resync.
 #include "core/Mirror.h"
+#include "core/PadClass.h"
 
 #include <linux/input.h>
 

@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
     if (cmd == "check") {
         out = check(o, file, true);
     } else if (cmd == "apply") {
-        out = apply(o, file);
+        out = thimsy::update::apply(o, file);
     } else if (cmd == "commit") {
         out = commit(o);
     } else {
