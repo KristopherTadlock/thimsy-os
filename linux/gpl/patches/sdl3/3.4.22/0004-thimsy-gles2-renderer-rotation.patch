@@ -1,7 +1,7 @@
 SPDX-License-Identifier: Zlib
 Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
 From: Thimsy <thimsy@users.noreply.github.com>
-Subject: [PATCH 4/5] render/opengles2: turn framebuffer 0 to the portrait panel
+Subject: [PATCH 4/6] render/opengles2: turn framebuffer 0 to the portrait panel
 
 On a KMSDRM window on a portrait panel, the GLES2 renderer turns its
 projection, viewport, scissor and read-back rectangles to the panel for

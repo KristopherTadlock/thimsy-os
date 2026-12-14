@@ -32,10 +32,8 @@
 #include "core/menu_proto.h"
 #include "core/shadestate.h"
 #include "core/turn.h"
+#include "shell/export.h"
 
-/* The library is built with -fvisibility=hidden: only the interposers, dlsym and the thimsy_plane_*
- * API (thimsy/plane.h) carry this. */
-#define TP_EXPORT __attribute__((visibility("default")))
 
 /* ---- The real functions (real.c) -------------------------------------------------------------- */
 

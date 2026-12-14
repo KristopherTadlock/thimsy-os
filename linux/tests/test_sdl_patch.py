@@ -4,8 +4,8 @@
 - the patch series in gpl/patches/sdl2/<version>/ and sdl3/<version>/ are well formed (an SPDX
   line, a provenance line, every hunk's line counts right) and sit in the folder of the version
   each recipe builds;
-- the pure files (core, blit, plane, the glue's header) are the same in both series, and the glue
-  is the same below its "Common" line;
+- the pure files (core, blit, plane, the glue's headers) are the same in both series, and the glue
+  and its keyboard part are the same below their "Common" lines;
 - every change to an upstream file is under SDL_THIMSY, so the series is inert without it;
 - the environment the glue reads is the one its header documents; the hook entry points SDL looks
   up are the ones libthimsy-plane exports (or documents as reserved);
@@ -13,6 +13,8 @@
   rotation (so the shader runs unturned on that buffer), and the connector names are the kernel's;
 - the recipes build KMSDRM dynamically with OpenGL ES only, define SDL_THIMSY and link the hook;
   thimsy-sdl2 installs where thimsy-session preloads it from;
+- the screen keyboard is Nano's, through the hook's keyboard calls, and the hook speaks nano-144's
+  keyboard bridge (the keys Nano reads, CU-KEYBOARD);
 - features/sdl.fragment puts Thimsy's SDL in every tier, and nothing selects Buildroot's SDL2.
 
 Nothing here compiles C or reaches SDL's upstream sources: the series were checked against the
@@ -36,7 +38,9 @@ SERIES = {"sdl2": "2.32.10", "sdl3": "3.4.22"}
 KMS = "src/video/kmsdrm/"
 SHARED = ["SDL_kmsdrm_thimsy_core.h", "SDL_kmsdrm_thimsy_core.c", "SDL_kmsdrm_thimsy_blit.h",
           "SDL_kmsdrm_thimsy_blit.c", "SDL_kmsdrm_thimsy_plane.h", "SDL_kmsdrm_thimsy_plane.c",
-          "SDL_kmsdrm_thimsy.h"]
+          "SDL_kmsdrm_thimsy.h", "SDL_kmsdrm_thimsy_osk.h"]
+# Thimsy's .c files with SDL2 and SDL3 names above a "Common" line and the same code below it.
+SPLIT = ["SDL_kmsdrm_thimsy.c", "SDL_kmsdrm_thimsy_osk.c"]
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -126,14 +130,21 @@ class SeriesTest(unittest.TestCase):
         for f in SHARED:
             self.assertEqual(new_file("sdl2", KMS + f), new_file("sdl3", KMS + f), f)
         marker = "/* ---- Common to Thimsy's SDL2 and SDL3 series"
-        g2 = new_file("sdl2", KMS + "SDL_kmsdrm_thimsy.c")
-        g3 = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy.c")
-        self.assertIn(marker, g2)
-        self.assertEqual(g2[g2.index(marker):], g3[g3.index(marker):])
+        for f in SPLIT:
+            g2 = new_file("sdl2", KMS + f)
+            g3 = new_file("sdl3", KMS + f)
+            self.assertIn(marker, g2, f)
+            # The entry points SDL calls differ in their types: compared up to them.
+            end = "/* ---- SDL"
+            c2 = g2[g2.index(marker):]
+            c3 = g3[g3.index(marker):]
+            if end in c2:
+                c2, c3 = c2[:c2.index(end)], c3[:c3.index(end)]
+            self.assertEqual(c2, c3, f)
 
     def test_new_files_guarded(self):
         for name in SERIES:
-            for f in SHARED + ["SDL_kmsdrm_thimsy.c"]:
+            for f in SHARED + SPLIT:
                 text = new_file(name, KMS + f)
                 self.assertIn("Permission is granted to anyone to use this software", text, f)
                 if f.endswith(".c"):
@@ -173,11 +184,12 @@ class GlueTest(unittest.TestCase):
         loadso = "\n".join(b for f in route.values() for h in f["hunks"] for b in h[4])
         looked_up |= set(re.findall(r'"(thimsy_plane_\w+)"', loadso))
         looked_up |= set(re.findall(r'"(thimsy_plane_\w+)"', self.glue()))
+        looked_up |= set(re.findall(r'"(thimsy_plane_\w+)"', new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_osk.c")))
         header = (PLANE / "include" / "thimsy" / "plane.h").read_text(encoding="utf-8")
         exported = set()
         for src in (PLANE / "src" / "shell").glob("*.c"):
             text = src.read_text(encoding="utf-8")
-            # Every export carries hook.h's TP_EXPORT, never the attribute spelled out.
+            # Every export carries export.h's TP_EXPORT, never the attribute spelled out.
             self.assertNotIn('visibility("default")', text, src.name)
             exported |= set(re.findall(r"^TP_EXPORT [\w* ]*?\b(thimsy_plane_\w+)\(", text, flags=re.M))
         for n in looked_up:
@@ -186,6 +198,8 @@ class GlueTest(unittest.TestCase):
                          "only the fused shader blit is reserved, not yet written (CU-SDL-PATCH-6)")
         self.assertIn("thimsy_plane_gate_listener", exported)
         self.assertIn("thimsy_plane_ready", exported)
+        for n in ("open", "poll", "close"):
+            self.assertIn("thimsy_plane_osk_" + n, looked_up)
 
     def test_only_a_ready_hook_is_used(self):
         # SDL_LoadFunction (0002) and the glue use the hook only when thimsy_plane_ready() says it can
@@ -263,6 +277,66 @@ class GlueTest(unittest.TestCase):
             for call in ("GLES2_ThimsyViewport(data);", "GLES2_ThimsyScissor(data);", "GLES2_ThimsyReadPixels(",
                          "KMSDRM_Thimsy_RendererRotation(window);", "THIMSY_RotateProjection("):
                 self.assertIn(call, text, (name, call))
+
+
+class KeyboardTest(unittest.TestCase):
+    """Nano's keyboard as SDL's screen keyboard (DECISIONS.md CU-KEYBOARD)."""
+
+    def osk(self, name: str) -> str:
+        return new_file(name, KMS + "SDL_kmsdrm_thimsy_osk.c")
+
+    def series_text(self, name: str, part: str) -> str:
+        p = [f for f in series_files(name) if part in f.name][0]
+        return p.read_text(encoding="utf-8")
+
+    def test_driver_uses_the_keyboard_part(self):
+        for name in SERIES:
+            text = self.series_text(name, "nano-keyboard")
+            self.assertIn("KMSDRM_Thimsy_OskDevice(device);", text, name)
+            self.assertIn("KMSDRM_Thimsy_OskPump(_this);", text, name)
+            self.assertIn("KMSDRM_Thimsy_OskQuit(_this);", text, name)
+            self.assertEqual(series_files(name)[-1].name, "%04d-thimsy-kmsdrm-nano-keyboard.patch"
+                             % len(series_files(name)), name)
+
+    def test_only_a_ready_hook_gives_a_keyboard(self):
+        for name in SERIES:
+            osk = self.osk(name)
+            self.assertIn('dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD)', osk, name)
+            self.assertIn("if (ready && ready()) {", osk, name)
+            dev = osk[osk.index("void KMSDRM_Thimsy_OskDevice("):]
+            dev = dev[:dev.index("\n}\n")]
+            # No hook, no screen keyboard: SDL's device keeps upstream's (none).
+            self.assertLess(dev.index("if (!thimsy_osk_available()) {"),
+                            dev.index("device->ShowScreenKeyboard"), name)
+
+    def test_commit_is_text_then_return(self):
+        for name in SERIES:
+            osk = self.osk(name)
+            pump = osk[osk.index("void KMSDRM_Thimsy_OskPump("):]
+            pump = pump[:pump.index("\n}\n")]
+            self.assertLess(pump.index("SDL_SendKeyboardText(text);"), pump.index("THIMSY_OSK_RETURN_KEY();"), name)
+            self.assertIn("SDL_SCANCODE_RETURN", osk, name)
+
+    def test_sdl3_password_fields_and_hint(self):
+        osk = self.osk("sdl3")
+        self.assertIn("SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN", osk)
+        self.assertIn("SDL_TEXTINPUT_TYPE_NUMBER_PASSWORD_HIDDEN", osk)
+        # A default, so a game's own SDL_ENABLE_SCREEN_KEYBOARD=0 still wins.
+        self.assertIn('SDL_SetHintWithPriority(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1", SDL_HINT_DEFAULT);', osk)
+
+    def test_hook_speaks_nanos_bridge(self):
+        """The keys and file names the hook uses are the ones nano-144's overlay reads, and its
+        request ids are Nano Keyboard's ("ime-", which Nano drops after 2.5 s)."""
+        core = (PLANE / "src" / "core" / "osk.h").read_text(encoding="utf-8")
+        nano = (LINUX.parent / "nano" / "NanoMenuOverlay.cpp").read_text(encoding="utf-8")
+        names = dict(re.findall(r'#define (TP_OSK_(?:KEY|IN|OUT)_\w+) "([^"]+)"', core))
+        self.assertEqual(len(names), 8)
+        for macro, value in names.items():
+            # Keys whole; the two files at the end of a folder's path.
+            self.assertIn(('"%s"' if "_KEY_" in macro else '/%s"') % value, nano, macro)
+        self.assertIn('strncmp(req, "ime-", 4) == 0', nano)
+        osk = (PLANE / "src" / "core" / "osk.c").read_text(encoding="utf-8")
+        self.assertIn('"ime-%lld"', osk)
 
 
 class RecipeTest(unittest.TestCase):

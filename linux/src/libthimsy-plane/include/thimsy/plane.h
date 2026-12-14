@@ -36,6 +36,31 @@ unsigned thimsy_plane_settings_generation(void);
  * thread. SDL looks it up with dlsym, so an older hook without it only leaves the audio running. */
 void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user);
 
+/* Nano's keyboard over the game (KEYBOARD; docs/linux/DECISIONS.md CU-KEYBOARD): Thimsy's SDL calls
+ * these for a game's SDL_StartTextInput, as SDL on Android shows Nano Keyboard. The hook asks Nano
+ * through nano-144's keyboard bridge (the store's sys.gammaos.nano.osk_* keys and two files in
+ * /run/thimsy/osk); `nano --overlay` shows its keyboard over the game, which keeps running, and
+ * answers with the text or a cancel. None of the three waits for Nano. Any thread. SDL looks them
+ * up with dlsym, so an older hook without them leaves SDL with no screen keyboard, as upstream. */
+#define THIMSY_PLANE_OSK_TEXT 0
+#define THIMSY_PLANE_OSK_PASSWORD 1 /* Nano masks what is typed */
+
+/* Asks for the keyboard: 1 when asked (or already asked or up), 0 when the store or the folder
+ * could not be written. */
+int thimsy_plane_osk_open(int type);
+
+#define THIMSY_PLANE_OSK_NONE (-1)  /* nothing asked */
+#define THIMSY_PLANE_OSK_SHOWN 0    /* asked or up: poll again */
+#define THIMSY_PLANE_OSK_COMMIT 1   /* the user's text is in text (NUL-terminated, cut to cap - 1 bytes
+                                     * on a UTF-8 boundary); the keyboard is down */
+#define THIMSY_PLANE_OSK_CANCEL 2   /* backed out, or Nano did not take the request in 3 s; down */
+
+/* Where the request stands; text is written only on a commit. */
+int thimsy_plane_osk_poll(char* text, unsigned long cap);
+
+/* Withdraws the request (the game stopped its text input): Nano closes its keyboard. */
+void thimsy_plane_osk_close(void);
+
 /* Reserved for the fused copy (i) and shader pass (docs/linux/global-shaders.md 3.4; not written
  * yet: it needs the runner to take a source already in the picture's orientation, TODO.md
  * "SDL-PATCH"). Thimsy's SDL looks it up with dlsym and, when the hook offers it, calls

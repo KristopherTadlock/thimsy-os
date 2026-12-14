@@ -107,11 +107,25 @@ ramp per channel of the CRTC's `GAMMA_LUT_SIZE` entries; with a CTM alone, CTM =
 x `matrix`; with a GAMMA_LUT alone, the GAMMA_LUT = `gains * dim`. A part that is the identity is
 cleared. A line the file leaves out is the identity (`matrix`) or 1 (`gains`, `dim`).
 
+## Nano's keyboard
+
+`thimsy_plane_osk_open(type)`, `thimsy_plane_osk_poll(text, cap)` and `thimsy_plane_osk_close()`
+(`thimsy/plane.h`) ask Nano's overlay for its keyboard over nano-144's keyboard bridge, unchanged
+(`nano/NanoMenuOverlay.cpp`, "osk bridge"; `DECISIONS.md` CU-KEYBOARD): the field's file in the
+bridge folder (`THIMSY_OSK_DIR`, default `/run/thimsy/osk`, 0700), then `sys.gammaos.nano.osk_dir`,
+`osk_type` (`text` or `password`) and `osk_req` in the config store's run directory
+(`THIMSY_RUN_DIR`, default `/run/thimsy/props`), each written as the store writes a key. Poll
+answers shown, commit (with the text, cut at a whole UTF-8 character), cancel, or none. Ids are
+`ime-<CLOCK_MONOTONIC ms>`, so Nano drops one a game left behind; the client gives up when Nano has
+not taken it in 3 s. Thimsy's SDL2 and SDL3 are the clients (`SDL_kmsdrm_thimsy_osk.c`). `core/osk.c`
+is pure; `shell/osk.c` uses libc only.
+
 ## Tests
 
 - `make check` (no libdrm or GL needed, AddressSanitizer and UBSan): `tests/core_test.c` (the
   framebuffer table, the shader's decisions) and `tests/menu_test.c` (the lines, the plane picker
-  against each family's planes, the menu's state machine on an injected clock).
+  against each family's planes, the menu's state machine on an injected clock) and `tests/osk_test.c`
+  (the keyboard's requests, and the calls against a temporary store and folder playing Nano).
 - `make check-shell` (the libdrm, GBM, EGL and GLES headers only, UBSan): `tests/shell_test.c` runs
   the hook as a shared library over the fakes in `tests/fake/` (libdrm, GBM, EGL and GLES that log
   every call and report misuse), with the test as the game and as the overlay on a real socket:
