@@ -104,9 +104,17 @@ class RomSeedGlue(util.TestCase):
         # review52: nor a default folder the user removed from the system (Nano no longer scans it).
         self.assertIn("for (const auto& d : s.disabledDefaultFolders) if (d == lowDir) dirOff = true;", glue)
         self.assertIn("!nanoscummvm::listsGames(s.romDir, s.launchPkg) && dirThere(\"/data/data/\" + sf.pkg)", glue)
-        self.assertIn("offeredOf(sf.pkg).count(nanoromseed::sameFolderKey(nanoromseed::folderUri(f)))", glue)
-        self.assertIn("sf.makeDir = dir;", glue)
-        self.assertIn("mkdir(p.c_str(), 0775)", glue)
+        # review52 round 2: not a folder Nano offered or made before (a made folder the user deleted stays
+        # deleted even before its emulator was seeded), and only on the volume ES-DE keeps the ROMs on,
+        # while it is mounted (a card that is out gets no folder made on internal storage in its place).
+        # The rule itself is host-tested in NanoRomSeed_test.cpp (MakesTheFolderOnlyWhereTheRomsAreKept).
+        self.assertIn("std::set<std::string> done = offeredOf(sf.pkg);\n"
+                      "                        done.insert(made.begin(), made.end());", glue)
+        self.assertIn("sf.makeDir = nanoromseed::makeDirFor(req.romsRoot, req.configuredRoot, s.romDir, mounted, done);", glue)
+        self.assertIn('req.configuredRoot = esdeSettingsGet("ROMDirectory");', glue)
+        # Recorded only when Nano's mkdir made the folder.
+        self.assertIn("if (mkdir(p.c_str(), 0775) == 0) noteMade(p);", glue)
+        self.assertIn('constexpr const char* kMadeFile = "/data/system/nano_romseed_made.txt";', glue)
         self.assertIn("constexpr int kLaterTries = 20;", glue)
         # review52: only for a settings file not there yet (a running emulator gets a run when its game
         # closes, not a look every 30 s while it is played), and each request has its own tries.

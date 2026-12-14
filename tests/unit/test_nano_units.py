@@ -376,7 +376,8 @@ class HostTests(util.TestCase):
                      "RomSeedSync.AnEmulatorThatRunsIsLeftAndTriedAgain", "RomSeedSync.NothingIsWrittenWhenAStepFails",
                      "RomSeedSync.NotInstalledNoFileAndBadFiles",
                      "RomSeedPlan.MakesTheSystemsFolderOnAFreshInstall", "RomSeedJoey64.AddsToTheSetAndKeepsEveryOtherSetting",
-                     "RomSeedJoey64.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.Joey64GetsItsNewFolderAndTheGrant"):
+                     "RomSeedJoey64.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.Joey64GetsItsNewFolderAndTheGrant",
+                     "RomSeedFolders.VolumeOfAPath", "RomSeedPlan.MakesTheFolderOnlyWhereTheRomsAreKept"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_sdadopt(self):

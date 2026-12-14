@@ -218,9 +218,15 @@ class Wiring(util.TestCase):
         pause = monitor[monitor.index("int[] thimsyPausePlayers("):monitor.index("private void thimsyAwaitPaused(")]
         self.assertIn("mThimsyStarted.playing(", pause)
         start = monitor[monitor.index("void thimsyStartPlayers("):monitor.index("boolean thimsyRecheckPlayers(")]
-        self.assertIn("mThimsyStarted.started(", start)
+        # Noted before the start is sent, so a STARTED report that comes back at once is not wiped.
+        self.assertLess(start.index("mThimsyStarted.started("), start.index("apc.getPlayerProxy().start();"))
         recheck = monitor[monitor.index("boolean thimsyRecheckPlayers("):]
-        self.assertIn("NanoAppSuspendPolicy.startAgain(apc.getPlayerState())", recheck)
+        # review52 round 2: a player that reported STARTED after Nano's start and then paused itself is
+        # not started again (StartedPlayers.reached, from playerEvent).
+        self.assertIn("mThimsyStarted.startAgain(piid, apc.getPlayerState())", recheck)
+        self.assertLess(recheck.index("mThimsyStarted.started("), recheck.index("apc.getPlayerProxy().start();"))
+        self.assertIn("if (event == AudioPlaybackConfiguration.PLAYER_STATE_STARTED) {\n"
+                      "                    mThimsyStarted.reached(piid);", monitor)
         self.assertIn("mThimsyStarted.released(piid)", monitor)
         self.assertIn("thimsyRecheckPlayers", added(self.patch, AUDIOSERVICE))
         self.assertIn("thimsyRecheckPlayers", added(self.patch, INTERNAL))

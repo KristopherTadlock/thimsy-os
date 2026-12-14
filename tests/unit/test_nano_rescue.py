@@ -231,7 +231,13 @@ class NoAppLeft(dual.Sections):
         tick = overlay[overlay.index("void NanoMenu::overlayFocusTick() {"):]
         tick = tick[:tick.index("\n}\n")]
         # A removed task (exit, force-stop) leaves fg_pkg published and empty: the focus ends too.
-        self.assertIn("gone = (overlayFgPublished() && fg.empty()) || (fg == mRaiseFocus.pkg && overlayFgGone());", tick)
+        self.assertIn("} else if (fg.empty()) {\n            gone = overlayFgPublished();", tick)
+        # While fg_pkg names the app, fg_live decides and its pid is noted; once another package is in
+        # front (an app kept behind whose task is the top one now), the noted process decides.
+        self.assertIn("if (const int pid = overlayFgLivePid()) mRaiseFocusPid = pid;\n            gone = overlayFgGone();", tick)
+        self.assertIn("gone = mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0;", tick)
+        # The noted pid never outlives the focus it was for.
+        self.assertEqual(overlay.count("mRaiseFocus = nanofocus::Focus();"), overlay.count("mRaiseFocusPid = 0;"))
         # What the raise suspended is resumed while the focus still names it, then the focus ends.
         self.assertLess(tick.index("overlayPauseApp(false);"), tick.index("mRaiseFocus = nanofocus::Focus();"))
         self.assertEqual(overlay.count('property_set("sys.gammaos.nano.left_pkg", '), 3)

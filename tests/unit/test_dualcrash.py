@@ -82,10 +82,20 @@ class HoldTheGame(dual.Sections):
         self.assertIn("mSwapHoldUntilMs.store((int64_t)(endMs + nanoscreen::kSwapAfterRevertMs));", ask)
         answer = dual.function(mm, "void NanoMenu::mainScreenAnswer(bool keep) {")
         self.assertIn("nanoscreen::swapHoldAfterAnswer(nowMs, true, mSwapTryDoneMs)", answer)
+        # Keep shortens the hold also when the resume already waits out the hold (the menu came down, or a
+        # touch-only re-raise suspended nothing): mSwapFroze is false there, the waiting resume is not.
+        self.assertLess(answer.index("if (swapHoldInForce())"),
+                        answer.index("nanoscreen::swapHoldAfterAnswer(nowMs, true, mSwapTryDoneMs)"))
+        inforce = dual.function(self.left(OVERLAY), "bool NanoMenu::swapHoldInForce() {")
+        self.assertIn("std::lock_guard<std::mutex> lk(mSwapResumeMutex);", inforce)
+        self.assertIn("return mSwapFroze || mSwapResumePending;", inforce)
         revert = dual.function(mm, "void NanoMenu::mainScreenRevert() {")
         self.assertIn("nanoscreen::swapHoldAfterAnswer((long)android::uptimeMillis(), false, mSwapTryDoneMs)", revert)
         result = dual.function(mm, "void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long doneMs) {")
         self.assertIn("if (ok) mSwapTryDoneMs = doneMs;", result)
+        # A failed Keep holds a waiting resume too, until system_server's swap back has settled.
+        keep_fail = result[result.index("case MSC_KEEP:"):]
+        self.assertLess(keep_fail.index("if (swapHoldInForce())"), keep_fail.index("swapHoldAfterAnswer("))
         # A refusal gives the game back at once.
         self.assertIn("swapRefused();   // refused: nothing changed, the game runs again", result)
 
