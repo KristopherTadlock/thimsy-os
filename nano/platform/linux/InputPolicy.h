@@ -120,7 +120,10 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     // it is closed. silenceGamePad(false) keeps the lease's connection as the standby one.
     void standby(bool on);
     // While not silenced: reads and drops what waits on the standby connection; a summon's record
-    // among it is a lease padd gave that this Nano did not take, which is given back at once.
+    // among it is a lease padd gave that this Nano has not taken, which is given back at the next
+    // read that brings no new summon, unless the pad is silenced before it (stack review round 2,
+    // I4: the parked overlay reads the show key before this read, so one more pass lets it see a
+    // summon that landed between the two).
     // While a silence is wanted that silenceGamePad(true) could not get, it asks for the lease again
     // instead (and gives nothing back). Returns 0 (no events). Never blocks.
     size_t readStandby();
@@ -141,6 +144,9 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     bool wanted_ = false;    // guarded by mu_; silenceGamePad's last word, taken or not
     bool standby_ = false;   // guarded by mu_
     int64_t lastStandbyTryMs_ = 0;  // guarded by mu_
+    // A summon's lease seen on the standby connection while not silenced, held for one more read
+    // (readStandby); cleared when the lease is taken, given back or the connection closes.
+    bool summonLeasePending_ = false;  // guarded by mu_
     int tap_ = -1;           // guarded by mu_
 };
 

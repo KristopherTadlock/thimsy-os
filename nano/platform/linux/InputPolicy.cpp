@@ -141,9 +141,23 @@ size_t LinuxInputPolicy::readStandby() {
     }
     if (tap_ < 0) return 0;
     // padd gives every connected client a lease with a summon (overlay.md 4.4). Read while the pad
-    // is not silenced, a summon's lease is one Nano did not take (the menu came up touch-only, or
-    // not at all): given back at once, so the game keeps its pad.
-    if (drainLocked() && tap_ >= 0) {
+    // is not silenced, a summon's lease is one Nano has not taken (the menu came up touch-only, or
+    // not at all), and is given back so the game keeps its pad; but not at the read that finds it.
+    // The parked overlay reads its show key and then this feed, and padd writes the show key before
+    // it sends the summon's record, so a summon that lands between the two reads is found here
+    // before the overlay has seen its show key. Given back at once, the game had its pad for one
+    // pass and the overlay took it again at the next (stack review round 2, I4). Held for one more
+    // read instead: the parked loop wakes on the show key's change, the overlay that shows silences
+    // the pad (taking this lease, which clears it) before its next read, and a menu that did not
+    // take the pad has it given back at that read. A new summon at that read starts the wait again.
+    const bool summoned = drainLocked();
+    if (tap_ < 0) return 0;  // padd exited: the closed connection gave the lease back
+    if (summoned) {
+        summonLeasePending_ = true;
+        return 0;
+    }
+    if (summonLeasePending_) {
+        summonLeasePending_ = false;
         ALOGI("standby: a summon's lease not taken: given back");
         if (!request(tap_, kTapLeaseOff)) closeTapLocked();
     }
@@ -186,6 +200,7 @@ int LinuxInputPolicy::connectTap() const {
 void LinuxInputPolicy::closeTapLocked() {
     if (tap_ >= 0) close(tap_);
     tap_ = -1;
+    summonLeasePending_ = false;  // a closed connection gives its lease back
 }
 
 nanotouch::DigitizerMount LinuxInputPolicy::digitizerMount() {
@@ -208,6 +223,7 @@ bool LinuxInputPolicy::takeLeaseLocked() {
         drainLocked();
         if (tap_ >= 0 && request(tap_, kTapLeaseOn)) {
             silenced_ = true;
+            summonLeasePending_ = false;  // a summon's lease still held is the one taken
             return true;
         }
         closeTapLocked();
@@ -240,6 +256,7 @@ void LinuxInputPolicy::silenceGamePad(bool on) {
         if (tap_ >= 0 && !sent)
             ALOGW("silenceGamePad: %s: %s; closing it gives the lease back", options_.tapPath.c_str(), strerror(errno));
         silenced_ = false;
+        summonLeasePending_ = false;
         if (!standby_ || !sent) closeTapLocked();
         ALOGI("silenceGamePad: off%s", tap_ >= 0 ? " (the connection kept for standby)" : "");
     }
