@@ -1456,7 +1456,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/usr/share/thimsy/gpu.json` | read: the GPU pack's environment for Nano (At start) |
 | `/run/thimsy/nano.pid`, `/run/thimsy/padd.pid` | the processes it supervises |
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |
-| `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start |
+| `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start: only as a regular file of at most 64 KiB, with no link followed and a FIFO not waited on (the folder is one `nano` can make names in); anything else is a log line and an empty set |
 | `/storage/thimsy/packs/syncthing.erofs` | read: the Syncthing pack, mounted only inside the daemon's namespace (Syncthing, above) |
 | `/storage/.config/thimsy/syncthing/` | the Syncthing daemon's home (`config.xml`, its keys and database), mode 0700 |
 | `/run/thimsy/syncthing/pack`, `/run/thimsy/syncthing/syncthing.pid` | the pack's mount point (empty outside the daemon's namespace) and the daemon's pid; `/run/thimsy/log/syncthing.log` its output |

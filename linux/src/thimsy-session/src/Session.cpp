@@ -61,6 +61,9 @@ constexpr const char* kPropsDir = "/run/thimsy/props";
 constexpr const char* kPersistFile = "/storage/.config/thimsy/persist.props";
 // The ext2/3/4 drives the user chose to keep read-only, one id per line (W8-IDMAP-15).
 constexpr const char* kKeepReadOnlyFile = "/storage/.config/thimsy/keep-read-only";
+constexpr const char* kKeepReadOnlyDir = "/storage/.config/thimsy";   // kKeepReadOnlyFile's two parts,
+constexpr const char* kKeepReadOnlyName = "keep-read-only";           // for the read at start
+constexpr size_t kKeepReadOnlyMax = 64 * 1024;
 constexpr const char* kStateDir = "/run/thimsy/session";
 // <dev>.pid of every running check, so a respawned session can stop what an earlier one left.
 constexpr const char* kFsckDir = "/run/thimsy/session/fsck";
@@ -1000,8 +1003,16 @@ bool Session::init() {
     // The volumes file exists from the start, so Nano can read it at once.
     int64_t serial = 0;
     if (parseInt64(store_->get(kKeyVolumesSerial), &serial) && serial > 0) volumesSerial_ = static_cast<uint64_t>(serial);
-    std::string kept;
-    if (readFile(P(kKeepReadOnlyFile), &kept)) vols_.setKeptReadOnly(parseKeptReadOnly(kept));
+    // The config folder is one Nano's user can make names in: the list counts only as a regular
+    // file there. A FIFO is not waited on (a plain open held the session's start for good) and a
+    // link is not followed (io/RunPaths.h). No file is the usual case and says nothing.
+    std::string kept, why;
+    struct stat keptSt;
+    if (readRegularIn(P(kKeepReadOnlyDir), kKeepReadOnlyName, kKeepReadOnlyMax, &kept, &why)) {
+        vols_.setKeptReadOnly(parseKeptReadOnly(kept));
+    } else if (lstat(P(kKeepReadOnlyFile).c_str(), &keptSt) == 0) {
+        log("keep-read-only not read: " + why);
+    }
     adoptMounts();
     publishVolumes();
 

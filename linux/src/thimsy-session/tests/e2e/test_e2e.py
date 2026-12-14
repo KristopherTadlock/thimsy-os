@@ -1253,6 +1253,45 @@ class UsbTransfer(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class KeepReadOnlyIsAFifo(SessionCase):
+    """/storage/.config/thimsy is a folder Nano's user can make names in. A FIFO where the list of
+    drives kept read-only belongs is not waited on: the session starts (a plain open of it, with no
+    writer, held the start for good) and says the list was not read."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.fifo("/storage/.config/thimsy/keep-read-only")
+
+    def test_the_session_starts(self):
+        wait_for(lambda: "keep-read-only not read: " in self.log(), what="the refusal")
+        self.assertIn("is not a regular file", self.log())
+        self.assertIsNone(self.proc.poll())
+
+
+class KeepReadOnlyIsALink(SessionCase):
+    """A link there is not followed, whatever it names."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/elsewhere/list", "1234-ABCD\n")
+        r.link("/storage/.config/thimsy/keep-read-only", r.p("/elsewhere/list"))
+
+    def test_the_link_is_not_read(self):
+        wait_for(lambda: "keep-read-only not read: " in self.log(), what="the refusal")
+        self.assertIsNone(self.proc.poll())
+
+
+class KeepReadOnlyIsAFile(SessionCase):
+    """The usual case stays quiet: a regular file is read, with no line in the log."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/keep-read-only", "1234-ABCD\n")
+
+    def test_nothing_is_logged(self):
+        self.assertNotIn("keep-read-only not read", self.log())
+
+
 def usb_serial_for(unit_serial: str) -> str:
     """core/UsbGadget.cpp serialFor: FNV-1a 64 over "thimsy-usb:" and the unit's serial."""
     h = 1469598103934665603
