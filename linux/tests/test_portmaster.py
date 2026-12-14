@@ -5,6 +5,8 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
 
   * the image's PortMaster is copied to the control folder the first time, and again only when
     the image's release (.thimsy-pin) changes; what the ports added there stays;
+  * a copy that was cut is made again at the next start, though the pin (one of the files copied)
+    is already there: .thimsy-copying marks it, and goes only after the sync;
   * gptokeyb, gptokeyb2, libinterpose and 7-Zip are links to the image's own builds, made at every
     start, and left out when the image lacks one;
   * a /roms/ports that is a link to a folder not made yet gets the folder;
@@ -47,6 +49,14 @@ class PortMasterScripts(unittest.TestCase):
         for t in ("gptokeyb", "gptokeyb2", "libinterpose.so"):
             (self.tools / t).write_text(t)
         self.zz.write_text("7zz")
+        # sync: not the machine's (slow, and nothing here needs it). The fake records whether the
+        # copy's mark was still there when it ran.
+        self.sync = self.root / "sync"
+        self.sync_log = self.root / "sync.log"
+        self.sync.write_text("#!/bin/sh\n"
+                             "if [ -e \"%s/ports/PortMaster/.thimsy-copying\" ]; then echo marked; else echo bare; fi"
+                             " >> \"%s\"\n" % (self.storage, self.sync_log))
+        os.chmod(self.sync, 0o755)
         # /roms/ports as the image has it: a link to a folder on the card that is not there yet.
         os.symlink(str(self.storage / "ports"), str(self.ports))
         self.release("2026.06.23-0015", control="echo control 1\n")
@@ -64,12 +74,18 @@ class PortMasterScripts(unittest.TestCase):
     def env(self) -> dict:
         e = {k: v for k, v in os.environ.items() if not k.startswith(("THIMSY_", "HM_"))}
         e.update(THIMSY_PORTMASTER_SHARE=str(self.share), THIMSY_PORTMASTER_TOOLS=str(self.tools),
-                 THIMSY_PORTS_DIR=str(self.ports), THIMSY_7ZZ=str(self.zz))
+                 THIMSY_PORTS_DIR=str(self.ports), THIMSY_7ZZ=str(self.zz), THIMSY_SYNC=str(self.sync))
         return e
 
-    def run_script(self, name: str, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([BASH, str(self.share / name), *args], env=self.env(), cwd=str(self.root),
+    def run_script(self, name: str, *args: str, path: str = "") -> subprocess.CompletedProcess:
+        env = self.env()
+        if path:
+            env["PATH"] = path + os.pathsep + env.get("PATH", "")
+        return subprocess.run([BASH, str(self.share / name), *args], env=env, cwd=str(self.root),
                               capture_output=True, text=True, timeout=30)
+
+    def syncs(self) -> list:
+        return self.sync_log.read_text().split() if self.sync_log.exists() else []
 
     @property
     def control(self) -> Path:
@@ -106,6 +122,58 @@ class PortMasterScripts(unittest.TestCase):
         self.assertTrue((self.control / "gptokeyb").is_symlink())
         # The copy never wrote through the old links into the image's tools.
         self.assertEqual((self.tools / "gptokeyb").read_text(), "gptokeyb")
+
+    def test_the_copys_mark_goes_after_the_sync(self) -> None:
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual(self.syncs(), ["marked"])      # synced once, the mark still there
+        self.assertFalse((self.control / ".thimsy-copying").exists())
+        # Nothing to copy: no sync, no mark.
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual(self.syncs(), ["marked"])
+        self.assertFalse((self.control / ".thimsy-copying").exists())
+
+    def test_a_cut_copy_is_made_again(self) -> None:
+        """Review C9: the pin is copied with the rest, so a copy cut after it looked complete and
+        was never finished. Here the reading tar takes the pin and then fails."""
+        real = shutil.which("tar")
+        fake = self.root / "fakebin"
+        fake.mkdir()
+        (fake / "tar").write_text("#!/bin/sh\n"
+                                  "[ \"$1\" = xf ] || exec \"%s\" \"$@\"\n"
+                                  "\"%s\" xf - ./.thimsy-pin\nexit 1\n" % (real, real))
+        os.chmod(fake / "tar", 0o755)
+        r = self.run_script("start", "--prepare", path=str(fake))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the copy failed", r.stderr)
+        self.assertEqual((self.control / ".thimsy-pin").read_text().strip(), "2026.06.23-0015")
+        self.assertFalse((self.control / "control.txt").exists())
+        self.assertTrue((self.control / ".thimsy-copying").exists())
+        self.assertEqual(self.syncs(), [])
+        # The next start, with the machine's tar: the same release, copied again and whole.
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("did not end", r.stderr)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
+        self.assertEqual((self.control / "PortMaster.sh").read_text(),
+                         (self.share / "PortMaster" / "PortMaster.sh").read_text())
+        self.assertFalse((self.control / ".thimsy-copying").exists())
+        self.assertTrue((self.control / "gptokeyb").is_symlink())
+        self.assertEqual(self.syncs(), ["marked"])
+
+    def test_a_failed_writer_fails_the_copy(self) -> None:
+        # The archive's writer fails and its reader sees only an end: the copy does not count.
+        real = shutil.which("tar")
+        fake = self.root / "fakebin"
+        fake.mkdir()
+        (fake / "tar").write_text("#!/bin/sh\n[ \"$1\" = cf ] || exec \"%s\" \"$@\"\n"
+                                  "\"%s\" cf - ./.thimsy-pin\nexit 2\n" % (real, real))
+        os.chmod(fake / "tar", 0o755)
+        r = self.run_script("start", "--prepare", path=str(fake))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the copy failed", r.stderr)
+        self.assertTrue((self.control / ".thimsy-copying").exists())
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
 
     def test_a_tool_the_image_lacks_is_left_out(self) -> None:
         (self.tools / "gptokeyb2").unlink()

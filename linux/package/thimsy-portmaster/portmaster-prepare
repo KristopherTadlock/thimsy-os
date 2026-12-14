@@ -7,18 +7,23 @@
 # - /roms/ports/PortMaster (the image links /roms/ports to /storage/ports) gets
 #   the image's PortMaster, copied over it when the image's release is not the
 #   one copied there last (.thimsy-pin), so the files the ports and PortMaster
-#   add there (libs/, config/, themes) stay;
+#   add there (libs/, config/, themes) stay. .thimsy-pin is one of the files
+#   copied, so it is there before the copy ends: .thimsy-copying, made before
+#   the first file and removed after the last is on the card, marks a copy that
+#   was cut (a power cut, the port closed), and the next start copies again;
 # - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
 #   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
 #   at every start: the copies in PortMaster.zip are not in the image, and a
 #   PortMaster the user updated from its own menu brings them back.
 # The paths can be moved for the tests: THIMSY_PORTMASTER_SHARE,
-# THIMSY_PORTMASTER_TOOLS, THIMSY_PORTS_DIR, THIMSY_7ZZ.
+# THIMSY_PORTMASTER_TOOLS, THIMSY_PORTS_DIR, THIMSY_7ZZ, and THIMSY_SYNC (the
+# sync program).
 
 PM_SHARE="${THIMSY_PORTMASTER_SHARE:-/usr/share/thimsy/portmaster}"
 PM_TOOLS="${THIMSY_PORTMASTER_TOOLS:-/usr/lib/thimsy/portmaster}"
 PM_PORTS="${THIMSY_PORTS_DIR:-/roms/ports}"
 PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7zz}"
+PM_SYNC="${THIMSY_SYNC:-sync}"
 PM_CONTROL="$PM_PORTS/PortMaster"
 
 pm_log() { echo "portmaster: $*" >&2; }
@@ -34,14 +39,30 @@ prepare() {
 	[ -L "$PM_PORTS" ] && mkdir -p "$(readlink "$PM_PORTS")"
 	mkdir -p "$PM_CONTROL" || { pm_log "cannot make $PM_CONTROL"; return 1; }
 	have="$(cat "$PM_CONTROL/.thimsy-pin" 2>/dev/null)"
+	if [ -e "$PM_CONTROL/.thimsy-copying" ]; then
+		pm_log "the last copy to $PM_CONTROL did not end"
+		have=
+	fi
 	if [ "$have" != "$want" ]; then
 		pm_log "copying PortMaster $want to $PM_CONTROL (was: ${have:-none})"
+		# Made before anything is copied and removed last: the pin is copied
+		# with the rest, so alone it does not say that the copy ended.
+		: > "$PM_CONTROL/.thimsy-copying" || { pm_log "cannot write in $PM_CONTROL"; return 1; }
 		# The links the last start made go first, so the copy never writes
 		# through one; they are made again below. tar, not cp: BusyBox's cp
-		# has no way to merge into a folder.
+		# has no way to merge into a folder. Both ends of the pipe must
+		# succeed: a reader that failed may leave a writer that saw no error.
 		rm -f "$PM_CONTROL/gptokeyb" "$PM_CONTROL/gptokeyb2" \
 			"$PM_CONTROL/libinterpose.aarch64.so" "$PM_CONTROL/7zzs.aarch64"
-		(cd "$src" && tar cf - .) | (cd "$PM_CONTROL" && tar xf -) || { pm_log "the copy failed"; return 1; }
+		(cd "$src" && tar cf - .) | (cd "$PM_CONTROL" && tar xf -)
+		case "${PIPESTATUS[*]}" in
+		"0 0") ;;
+		*) pm_log "the copy failed"; return 1 ;;
+		esac
+		# The files are on the card before the mark goes, so a power cut
+		# after this leaves no file cut short behind a copy that counts.
+		"$PM_SYNC" || pm_log "sync failed: the copy is not known to be on the card yet"
+		rm -f "$PM_CONTROL/.thimsy-copying" || return 1
 	fi
 	local pair link target
 	for pair in \
