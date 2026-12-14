@@ -338,13 +338,42 @@ factory_reset() {
 # and Mupen64Plus's saves) and .cache (thimsy-shaderc's shaders/, the shares'
 # spool); and ports, PortMaster's folder (/roms/ports links to it).
 # nano_owner gives them to nano.
+#
+# A new stamp makes the tree again over a card an earlier image set up, where
+# data and all in it are nano's already: nano can have put a link where one
+# of data's folders was, or where data was (it owns data, so the config
+# folder's sticky bit lets it), and mkdir, ln and chmod would follow it with
+# root's rights. chmod 1777 on a local/tmp that is a link to ssh/ would open
+# root's SSH keys to nano. So under data a folder is only made, linked into
+# or given its mode when neither it nor a folder on the way to it is a link;
+# one that is, is left as it is and said (nano_owner skips a link the same
+# way). Nothing runs as nano this early, so what is tested here cannot change
+# before it is used. The other folders are in /storage and /storage/.config,
+# which are root's.
 first_boot_tree() {
 	stamp=$THIMSY_CONFIG/.tree-v2
 	[ -e "$stamp" ] && return 0
 	thimsy_log $TAG "first boot: making the /storage tree"
 	d=$THIMSY_CONFIG/data
-	mkdir -p "$d/system" "$d/local/tmp" "$d/data" "$d/user" "$d/misc" \
-		"$d/gammaos_ota" "$d/media" \
+	set --
+	_tmp= _user= _media=
+	if [ -L "$d" ]; then
+		thimsy_warn $TAG "${d#"$R"} is a link: Nano's /data tree is not made"
+	else
+		for _n in system local local/tmp data user misc gammaos_ota media; do
+			if [ -L "$d/${_n%%/*}" ] || [ -L "$d/$_n" ]; then
+				thimsy_warn $TAG "${d#"$R"}/$_n is or is behind a link: not made"
+				continue
+			fi
+			set -- "$@" "$d/$_n"
+			case $_n in
+			local/tmp) _tmp=1 ;;
+			user) _user=1 ;;
+			media) _media=1 ;;
+			esac
+		done
+	fi
+	mkdir -p "$@" \
 		"$THIMSY_CONFIG/ssh" "$THIMSY_CONFIG/home/root/.ssh" \
 		"$R/storage/.config/retroarch" "$R/storage/thimsy" \
 		"$R/storage/emulated/0" "$R/storage/self" \
@@ -353,14 +382,14 @@ first_boot_tree() {
 		"$R/storage/.config/mupen64plus" \
 		"$R/storage/.local/share" "$R/storage/.cache" "$R/storage/ports" || return 1
 	# Android: /data/user/0 is /data/data.
-	ln -sfn ../data "$d/user/0"
-	ln -sfn /storage/emulated/0 "$d/media/0"
+	[ -z "$_user" ] || ln -sfn ../data "$d/user/0"
+	[ -z "$_media" ] || ln -sfn /storage/emulated/0 "$d/media/0"
 	ln -sfn /storage/emulated/0 "$R/storage/self/primary"
 	if [ ! -e "$THIMSY_CONFIG/localtime" ] && [ ! -L "$THIMSY_CONFIG/localtime" ]; then
 		ln -s /usr/share/zoneinfo/Etc/UTC "$THIMSY_CONFIG/localtime"
 	fi
 	chmod 0700 "$THIMSY_CONFIG/ssh" "$THIMSY_CONFIG/home/root" "$THIMSY_CONFIG/home/root/.ssh"
-	chmod 1777 "$d/local/tmp"
+	[ -z "$_tmp" ] || chmod 1777 "$d/local/tmp"
 	# nano_owner runs next and gives what was made here to nano. Its record
 	# goes first, so it does that even when an earlier boot, which left this
 	# tree incomplete, recorded the owners' version already.

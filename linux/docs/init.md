@@ -303,6 +303,16 @@ cannot; a new emulator's folder is added here and to `nano_owner`
 
 A later release that needs more bumps the stamp to `.tree-v3`.
 
+`data/` is nano's once the tree was made, and the tree is made again over
+itself (an upgrade from `.tree-v1`, a boot after a cut), so a rerun does not
+make, link or `chmod` through a name in it that is a link (round 2, P4):
+when `data` is a link nothing of Nano's `/data` tree is made, and each of
+`system`, `local/tmp`, `data`, `user`, `misc`, `gammaos_ota` and `media` is
+left out when it or a folder on its way is a link (`local/tmp` gets its 1777
+only when it was made, `user/0` and `media/0` only when their folder was).
+Each is logged; the stamp is written all the same. These are tests of the
+names before they are used, at rcS, when nothing runs as `nano`.
+
 ### Nano's trees (OA-27)
 
 After the tree, `S00base` gives Nano's trees to `nano` (uid and gid 1000,

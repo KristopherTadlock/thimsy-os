@@ -1268,6 +1268,82 @@ class TestS00Base(WorldCase):
         self.assertEqual((cfg / "data/system/nano_state.txt").read_text(encoding="utf-8"), "kept\n")
         self.assertTrue((cfg / ".tree-v2").exists())
 
+    # Review fix (round 2) for the first-boot tree's new stamp (P4). A card an earlier image set
+    # up has data and all in it as nano's, so nano can have left a link where one of its folders
+    # was; the new stamp makes the tree again, and root followed the link with mkdir, ln and
+    # chmod 1777. A folder that is a link, or behind one, is left alone now.
+    def upgraded_card(self) -> Path:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v1").write_text("", encoding="utf-8")
+        for d in self.GAME_TREES:
+            shutil.rmtree(str(self.w.root / d.lstrip("/")))
+        return cfg
+
+    def again(self) -> None:
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.write("dev/kmsg", "")
+        self.w.run(INITD + "/S00base", "start")
+
+    @needs_links
+    def test_the_tree_is_not_made_through_a_link_at_local_tmp(self) -> None:
+        cfg = self.upgraded_card()
+        # ssh/ is root's, 0700: chmod 1777 through the link would open it to nano.
+        os.rmdir(str(cfg / "data/local/tmp"))
+        os.symlink(str(cfg / "ssh"), str(cfg / "data/local/tmp"))
+        self.again()
+        self.assertEqual((cfg / "ssh").stat().st_mode & 0o7777, 0o700)
+        self.assertTrue((cfg / "data/local/tmp").is_symlink())
+        self.assertIn("/storage/.config/thimsy/data/local/tmp is or is behind a link", self.w.read("dev/kmsg"))
+        # The rest of the tree is made, and the stamp is written.
+        for d in self.GAME_TREES:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertFalse((cfg / ".tree-v1").exists())
+
+    @needs_links
+    def test_the_tree_is_not_made_through_a_link_on_the_way(self) -> None:
+        cfg = self.upgraded_card()
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        os.chmod(str(elsewhere), 0o700)
+        for name in ("local", "user", "media"):
+            p = cfg / "data" / name
+            for child in list(p.iterdir()):
+                if child.is_symlink():
+                    child.unlink()
+                else:
+                    os.rmdir(str(child))
+            os.rmdir(str(p))
+            os.symlink(str(elsewhere), str(p))
+        self.again()
+        self.assertEqual(list(elsewhere.iterdir()), [])          # no tmp, no "0" links
+        self.assertEqual(elsewhere.stat().st_mode & 0o7777, 0o700)
+        log = self.w.read("dev/kmsg")
+        for name in ("local", "local/tmp", "user", "media"):
+            self.assertIn("/storage/.config/thimsy/data/%s is or is behind a link" % name, log)
+        self.assertTrue((cfg / "data/system").is_dir())
+        self.assertTrue((cfg / ".tree-v2").exists())
+
+    @needs_links
+    def test_the_tree_is_not_made_through_a_link_at_data(self) -> None:
+        cfg = self.upgraded_card()
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        shutil.rmtree(str(cfg / "data"))
+        os.symlink(str(elsewhere), str(cfg / "data"))
+        self.again()
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertIn("/storage/.config/thimsy/data is a link: Nano's /data tree is not made",
+                      self.w.read("dev/kmsg"))
+        for d in self.GAME_TREES:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertNotIn("/storage/.config/thimsy/data", self.owned_trees())
+
     # the firmware pack (DEVICE-CATALOG.md 6.2) ---------------------------------------
     PARAM = "sys/module/firmware_class/parameters/path"
 

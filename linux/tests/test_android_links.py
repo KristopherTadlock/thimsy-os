@@ -184,8 +184,13 @@ class AgreesWithS00baseTest(unittest.TestCase):
             r"THIMSY_CONFIG=\$R/storage/\.config/thimsy\b")
         self.assertIn('"$R/storage/emulated/0"', text)
         self.assertIn('ln -sfn /storage/emulated/0 "$R/storage/self/primary"', text)
+        # first_boot_tree names data's folders in one list and makes "$d/<name>" for each that
+        # is not, and is not behind, a link (test_rcs.py runs it; this reads the list).
+        m = re.search(r'^\t+for _n in ([^;\n]+); do\n(?:.*\n){1,8}?\t+set -- "\$@" "\$d/\$_n"$', text, re.M)
+        self.assertIsNotNone(m, "first_boot_tree's list of data's folders")
+        names = m.group(1).split()
         for sub in ("system", "local/tmp", "data", "user", "misc", "gammaos_ota", "media"):
-            self.assertRegex(text, r'"\$d/%s"' % re.escape(sub), sub)
+            self.assertIn(sub, names, sub)
 
     def test_script_text(self) -> None:
         text = SCRIPT.read_text(encoding="utf-8")
