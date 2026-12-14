@@ -103,9 +103,10 @@ Result mergeAzahar(std::string* text, const std::vector<std::string>& values, st
 Result mergeWatermelon(std::string* text, const std::vector<std::string>& values, std::string* why);
 Result mergeSeedless(std::string* text, const std::vector<std::string>& values, std::string* why);
 
+// Where each writer's file is, is the platform's (Env::fileOf): the Android paths are the firmware's
+// EmulatorPaths (romSeedSettingsFile, CU-W40-C1), RetroArch's config the menu's.
 struct Writer {
     const char* pkg;
-    const char* file;     // as root reaches it; "" = the device finds it (RetroArch's config)
     bool needsGrant;      // reads its folders only through a grant (as if picked in the folder picker)
     bool shared;          // the file is on shared storage (not in the app's own /data/data folder)
     bool uri;             // the folders are tree URIs (else plain paths)
@@ -117,7 +118,6 @@ inline constexpr size_t kMaxFileSize = 16u << 20;
 // On the device: sdReadPrefs / sdReadFile, sdWriteAppFile / raEditFile, sdUriGrant, packageRunning
 // (NanoMenuRomSeed.cpp).
 struct Env {
-    std::string root;   // prefixed to a writer's file; "" on the device
     std::function<bool(const std::string& pkg)> installed;
     std::function<bool(const std::string& pkg)> running;
     // The file as it is: false when it is not there (or cannot be read).
@@ -129,7 +129,8 @@ struct Env {
     // A copy of the file before Nano's first edit of it (kept once); false = no copy, no edit.
     std::function<bool(const std::string& pkg, const std::string& path, const std::string& text)> backup;
     std::function<bool(const std::string& pkg, const Folder&)> grant;   // answered "ok"
-    // The file of a writer whose file is "" (RetroArch's config): "" when there is none.
+    // The emulator's settings file this writer edits: "" when there is none (not on this platform, or
+    // RetroArch's config not found).
     std::function<std::string(const std::string& pkg)> fileOf;
     // Nano's own record (outside the emulator's files) of the folders it offered an emulator, as
     // sameFolderKey keys. A folder in it is not added again, so one the user removed stays removed.

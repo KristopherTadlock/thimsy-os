@@ -43,6 +43,12 @@ std::vector<StoragePlace> storagePlaces() {
     return {here};
 }
 
+std::vector<BlockMount> writeBufferMounts() {
+    BlockMount here;
+    here.path = ".";
+    return {here};
+}
+
 GpuReading readGpu() {
     return GpuReading();
 }

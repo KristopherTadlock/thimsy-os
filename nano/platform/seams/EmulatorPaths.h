@@ -83,4 +83,24 @@ void biosLayout(android::nanobios::Layout* layout);
 // Where the BIOS installer's manifest (installed.json) and its reinstall marker are.
 std::string biosManifestDir();
 
+// ---- ROM folder seeding (romseed, NanoRomSeed.h; C1 and C2) ----
+// Whether the emulator `package` is installed for seeding: the firmware's app data folder
+// (/data/data/<package>) is a folder, as NanoMenuRomSeed.cpp read it before the seam. Linux: false,
+// so nothing is seeded until C2 says how a definition counts (TODO.md, C2). The host: false.
+bool romSeedInstalled(const std::string& package);
+// The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
+// gives it); "" when this platform names none. The firmware's: the Android files the writer table
+// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's and SeedlessDS's), "" for
+// RetroArch (the menu finds its config) and for any other package. Linux and the host: "" (C2).
+std::string romSeedSettingsFile(const std::string& package);
+
+// ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
+// The folder RetroArch uses when retroarch.cfg's savefile_directory, or savestate_directory, is
+// "default" (NanoDiscs.h SaveDir::defaultDir). Firmware: the Cube's RetroArch,
+// /storage/emulated/0/RetroArch/saves and /states. Linux and the host: "", RetroArch's own rule
+// without a frontend default: beside the content (NanoDiscs saveFolder). Not verified against a Linux
+// build of RetroArch (TODO.md, C1).
+std::string retroarchDefaultSaveDir();
+std::string retroarchDefaultStateDir();
+
 }  // namespace nanoseam

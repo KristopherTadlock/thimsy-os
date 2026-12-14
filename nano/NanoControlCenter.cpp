@@ -24,6 +24,7 @@
 #include "NanoMenuUtils.h"     // setLaunchRomPath
 #include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"      // Cap::CpuProfiles gates the Performance tile
+#include "platform/seams/Apps.h"         // the bottom app's stop (CU-W40-C1)
 #include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
 #include <cutils/properties.h>
 #include <sys/system_properties.h>
@@ -1257,7 +1258,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
     }
     if (stopApp) {
         std::string bp = mCcBottomApp;
-        std::thread([bp]{ std::string c = "am force-stop " + nanolaunch::shellQuote(bp) + " 2>/dev/null"; (void)system(c.c_str()); }).detach();
+        std::thread([bp] { nanoseam::apps::forceStop(bp); }).detach();
     }
     mCcBottomApp.clear();
     mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // any in-flight poll for this instance is now stale

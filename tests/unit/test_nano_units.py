@@ -104,7 +104,7 @@ READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonm
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
     # Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed, item romseed49; pure).
-    "romseed": (("NanoRomSeed.h",), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
+    "romseed": (("NanoRomSeed.h", "NanoStorageNames.h"), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
@@ -132,7 +132,7 @@ PLAIN = {
                    ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
     # Item dolfix: a game URI's folders spelled as the volume lists them (NanoLaunch's volumePrefixLength
     # and diskSpelling), apart from NanoLaunch_test, which needs NanoJson and the launch templates.
-    "launchdisk": (("NanoLaunch.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+    "launchdisk": (("NanoLaunch.h", "NanoStorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                    ("NanoLaunch.cpp",), "test/unit/NanoLaunchDisk_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
@@ -433,7 +433,7 @@ class HostTests(util.TestCase):
         if not os.path.isdir(templates):
             self.skipTest(f"no AOSP tree with Nano's launch templates at {util.AOSP}")
         proc = self.build_and_run_sources(
-            "launch", ("NanoJson.h", "NanoLaunch.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+            "launch", ("NanoJson.h", "NanoLaunch.h", "NanoStorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
             ("NanoJson.cpp", "NanoLaunch.cpp"), "test/unit/NanoLaunch_test.cpp", [],
             env_extra={"NANO_DAIJISHOU_DIR": templates})
         for name in ("NanoLaunchUri.SafSubfoldersAndVolumes", "NanoLaunchEquivalence.BundledTemplatesFound",
@@ -1789,7 +1789,7 @@ class GamelistWriterWiring(util.TestCase):
         self.assertIn("mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);", drain)
         move, = nano_sources(["NanoSdMove.cpp"], patch)
         start = body(move, "void NanoMenu::esdeMoveStart()")
-        self.assertLess(start.index("    if (!esdeGamelistDrain(kEsdeDrainMs)) {\n"), start.index("am force-stop"))
+        self.assertLess(start.index("    if (!esdeGamelistDrain(kEsdeDrainMs)) {\n"), start.index("nanoseam::apps::forceStop("))
         self.assertNotIn("esdeGamelistFlush();", move)
 
     def test_the_wait_for_a_computers_copy_ends(self):
@@ -1901,7 +1901,7 @@ class LaunchHangWiring(util.TestCase):
         self.assertLess(close.index("case guard::Step::LeaveRunning:"), close.index("sys.gammaos.nano.overlay_esc"))
         self.assertLess(close.index("case guard::Step::ForceStopNow:"), close.index("sys.gammaos.nano.overlay_esc"))
         force = close[close.index("case guard::Step::ForceStopNow:"):close.index("case guard::Step::EscThenForceStop:")]
-        self.assertIn('am force-stop %s', force)
+        self.assertIn("nanoseam::apps::forceStop(old);", force)
         self.assertNotIn("overlay_esc", force)   # nothing to save: no ESC wait
         # The ESC wait is the decision's bound, a game that responds is still asked to save.
         self.assertIn("i < d.escWaitMs / 100", close)
@@ -1944,8 +1944,8 @@ class LaunchHangWiring(util.TestCase):
         at = o.index("void NanoMenu::overlayLaunchFailed(")
         failed = o[at:o.index("    mDisplayDirty = true;\n}\n", at)]
         # The signals clear before the stop (it cannot start the app again), then the menu is the launcher and says so.
-        self.assertLess(failed.index('"sys.gammaos.nano.app_launched", "0"'), failed.index("am force-stop"))
-        self.assertLess(failed.index("am force-stop"), failed.index('overlayStayAsLauncher("launch failed")'))
+        self.assertLess(failed.index('"sys.gammaos.nano.app_launched", "0"'), failed.index("nanoseam::apps::forceStop("))
+        self.assertLess(failed.index("nanoseam::apps::forceStop("), failed.index('overlayStayAsLauncher("launch failed")'))
         self.assertLess(failed.index('overlayStayAsLauncher("launch failed")'), failed.index("showXmbMessage("))
         self.assertIn('trDyn(game ? "The game did not start" : "The app did not start")', failed)
         self.assertIn('trDyn("It was stopped. You can try again.")', failed)

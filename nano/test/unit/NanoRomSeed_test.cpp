@@ -337,6 +337,20 @@ TEST(RomSeedWriters, TheTable) {
 
 namespace {
 
+// The settings files the firmware names (platform/firmware/EmulatorPaths.cpp's romSeedSettingsFile,
+// CU-W40-C1), as the menu's Env::fileOf hands them to sync on the device.
+std::string androidSettingsFile(const std::string& pkg) {
+    if (pkg == "com.armsx2") return "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
+    if (pkg == "org.dolphinemu.dolphinemu")
+        return "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini";
+    if (pkg == "org.azahar_emu.azahar")
+        return "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
+    if (pkg == "me.magnum.melondualds")
+        return "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml";
+    if (pkg == "com.seedlessds.app") return "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml";
+    return std::string();
+}
+
 struct Disk {
     std::map<std::string, std::string> files;
     std::set<std::string> installed, running;
@@ -373,7 +387,7 @@ struct Disk {
             granted.insert(pkg + "|" + folderUri(f));
             return true;
         };
-        e.fileOf = [this](const std::string&) { return raCfg; };
+        e.fileOf = [this](const std::string& pkg) { return pkg == kRetroarchPkg ? raCfg : androidSettingsFile(pkg); };
         if (record) {
             e.offered = [this](const std::string& p) { return offeredKeys[p]; };
             e.noteOffered = [this](const std::string& p, const std::vector<std::string>& k) {
@@ -557,6 +571,26 @@ TEST(RomSeedSync, NotInstalledNoFileAndBadFiles) {
     d.files[kDolphinFile] = std::string(kMaxFileSize + 1, '#');
     r = sync(d.env(), {twoSeeds()[1]});
     EXPECT_EQ((int)Outcome::kSkipped, (int)r[0].outcome);
+}
+
+// A platform that names no settings file for an emulator (Linux, until C2: EmulatorPaths'
+// romSeedSettingsFile is "" there) edits nothing and creates nothing (CU-W40-C1).
+TEST(RomSeedSync, NoFileNamedByThePlatformWritesNothing) {
+    Disk d;
+    d.installed = {"com.armsx2", "org.dolphinemu.dolphinemu"};
+    d.files[kArmsx2File] = prefsWith("");
+    Env e = d.env();
+    e.fileOf = [](const std::string&) { return std::string(); };
+    std::vector<Report> r = sync(e, twoSeeds());
+    ASSERT_EQ(2u, r.size());
+    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
+    EXPECT_EQ("no settings file yet", r[0].note);
+    EXPECT_EQ(prefsWith(""), d.files[kArmsx2File]);
+    EXPECT_EQ(1u, d.files.size());
+    e.fileOf = nullptr;   // none given at all: the same
+    r = sync(e, twoSeeds());
+    EXPECT_EQ((int)Outcome::kLater, (int)r[1].outcome);
+    EXPECT_TRUE(d.backups.empty());
 }
 
 TEST(RomSeedSync, RetroarchUsesPlainPathsAndItsOwnConfig) {

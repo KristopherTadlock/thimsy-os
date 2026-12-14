@@ -188,4 +188,11 @@ void biosLayout(android::nanobios::Layout* layout) {
 
 std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
 
+// romseed on Linux is C2's (how a definition counts as installed, and which of its files lists ROM
+// folders): until then nothing is seeded. RetroArch's "default" folders: none, so beside the content.
+bool romSeedInstalled(const std::string& /*package*/) { return false; }
+std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
+std::string retroarchDefaultSaveDir() { return std::string(); }
+std::string retroarchDefaultStateDir() { return std::string(); }
+
 }  // namespace nanoseam

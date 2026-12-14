@@ -174,9 +174,13 @@ class DualFocus(dual.Sections):
         fb = dual.function(text, "void NanoMenu::imeFallbackTick() {")
         for part in ('"sys.gammaos.nano.ime_need_switch"', 'property_set("sys.gammaos.nano.ime_need_switch", "");',
                      "mPanelApp.empty()", "mPanelApp != need", "mOskOverApp", "mImeFallbackTries >= 3",
-                     "grep -m1 mCurMethodId", "com.gammaos.shadercontrol", "ime list -s", "pickOtherIme(list, hint)",
-                     "selectImeNow(id);"):
+                     "nanoseam::keyboards::currentLine()", "com.gammaos.shadercontrol",
+                     "pickOtherIme(nanoseam::keyboards::enabledList(), hint)", "selectImeNow(id);"):
             self.assertIn(part, fb)
+        # The lookups are Android's commands, behind the Keyboards seam (CU-W40-C1).
+        kb = self.left(NANO + "platform/firmware/Keyboards.cpp")
+        for part in ("dumpsys input_method 2>/dev/null | grep -m1 mCurMethodId", "ime list -s 2>/dev/null"):
+            self.assertIn(part, kb)
         # The restore may have run during the lookups: rechecked before and after the switch.
         self.assertEqual(fb.count('property_get_bool("sys.gammaos.nano.ime_away", false)'), 2)
         # review50: the switch runs on this thread, so the second check really comes after it.

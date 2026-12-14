@@ -17,27 +17,28 @@
     "Lowered by ESDE-THEMES (CU-ESDE-THEMES): the theme downloader runs on Http, FileOps and nanoarc instead of esdeRunProc's /system/bin programs (mkdir, rm, unzip, mv, chown, restorecon, gammaos-net), so spawners[execv] 2 to 1, spawners[fork] 2 to 1, android_tool_literals[total] 137 to 133, android_paths[/data] 330 to 325 and android_paths[/system] 98 to 80.",
     "Lowered at the wave 3 merge (DECISIONS.md CU-WAVE3-6): the merged packages' own lowerings combined (MENU-A, MEDIA-APPS, SYNCTHING, ESDE-THEMES and the rest each lowered from the same base), then lowered once more with --lower: popen 18, android_tool_literals 114, android_includes 105.",
     "Raised once at the W39-SYNC035B merge of nano-144 (20cd092f to 035bd163) into linux-next: nano-144's own new code (NanoRomSeed and its menu, NanoSdMove's haku_x folders and restorecon calls, the MTP write buffer roots, the ES-DE played-file sweep, the launch guard's force-stops and the keyboard picker's ime and input_method reads in NanoMenuOverlay) added spawners[system] 53 to 55, spawners[popen] 18 to 20, android_tool_literals[total] 114 to 130, android_paths[/data] 319 to 334, android_paths[/sdcard] 31 to 32, android_paths[/storage] 151 to 160, android_paths[/mnt] 63 to 69, android_paths[/system] 79 to 89. Nothing the merge resolution wrote raised them; they shrink again as that code moves behind nanoplat (OA-4).",
-    "Lowered after the W39-SYNC035B merge: NanoSdMove's thirteen restorecon calls go through nanoseam::fileops::fixOwnership (Owner::Unchanged, with nano-144's timeouts in the new Options::timeoutMs), so android_tool_literals[total] 130 to 117 and android_paths[/system] 89 to 76."
+    "Lowered after the W39-SYNC035B merge: NanoSdMove's thirteen restorecon calls go through nanoseam::fileops::fixOwnership (Owner::Unchanged, with nano-144's timeouts in the new Options::timeoutMs), so android_tool_literals[total] 130 to 117 and android_paths[/system] 89 to 76.",
+    "Lowered by W40-C1 (DECISIONS.md CU-W40-C1-1): the force-stops and all-files grants moved behind platform/seams/Apps.h, the input-method switches behind platform/seams/Keyboards.h, NanoRomSeed's settings files and RetroArch's default save and state folders behind EmulatorPaths, the write buffer's disk list behind DeviceInfo, and the storage names NanoLaunch and NanoRomSeed respell into NanoStorageNames.h, so spawners[system] 55 to 36, spawners[popen] 20 to 17, android_tool_literals 117 to 93, android_paths[/data] 334 to 320, [/mnt] 69 to 61, [/sdcard] 32 to 27, [/storage] 160 to 146, [/system] 76 to 74."
   ],
   "spawners": {
     "execv": 1,
     "fork": 1,
-    "popen": 20,
-    "system": 55
+    "popen": 17,
+    "system": 36
   },
   "android_tool_literals": {
-    "total": 117
+    "total": 93
   },
   "android_includes": {
     "total": 105
   },
   "android_paths": {
     "/config": 7,
-    "/data": 334,
-    "/mnt": 69,
-    "/sdcard": 32,
-    "/storage": 160,
-    "/system": 76
+    "/data": 320,
+    "/mnt": 61,
+    "/sdcard": 27,
+    "/storage": 146,
+    "/system": 74
   },
   "device_literals": {
     "baseparameter": 7,

@@ -63,6 +63,8 @@
 #include "NanoCloseLabel.h"   // Close Game / Close App and its confirmation
 #include "NanoFocus.h"        // who has focus when the overlay is raised
 #include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
+#include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
+#include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 
 #include <stdlib.h>
@@ -1819,10 +1821,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
                     isGame ? overlaypause::Release::kNone : overlaypause::releaseCall(held, false, false, false);
                 if (overlaySignalPackage(p.c_str(), 0) > 0) {
                     overlayPauseStopping(release);
-                    char c[320];
-                    snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null",
-                             overlayShq(p).c_str());
-                    system(c);
+                    nanoseam::apps::forceStop(p);
                     ALOGI("overlay: quit %s ignored ESC, force-stopped", p.c_str());
                 }
                 overlayPauseRelease(release);
@@ -1844,10 +1843,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     const overlaypause::Release release = overlaypause::releaseCall(held, keepAlive, false, false);
     if (!pkg.empty() && !keepAlive) {
         overlayPauseStopping(release);
-        char cmd[320];
-        snprintf(cmd, sizeof(cmd), "am force-stop %s 2>/dev/null",
-                 overlayShq(pkg).c_str());
-        system(cmd);
+        nanoseam::apps::forceStop(pkg);
         ALOGI("overlay: quit -> force-stopped %s, returning to home XMB", pkg.c_str());
     }
     if (overlaypause::releaseBlocks(release))
@@ -2088,9 +2084,7 @@ void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release relea
             if (pkg.empty() || pkg.find('.') == std::string::npos) continue;
             if (pkg.find("gammaos") != std::string::npos) continue;          // never ourselves
             if (!includeForeground && !fg.empty() && pkg == fg) continue;    // keep the running game
-            char c[320];
-            snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null", overlayShq(pkg).c_str());
-            system(c);
+            nanoseam::apps::forceStop(pkg);
             killed++;
         }
         ALOGI("nano: quickKillApps(includeForeground=%d) force-stopped %d third-party packages",
@@ -2180,9 +2174,7 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
         case guard::Step::ForceStopNow: {
             const overlaypause::Release release = overlaypause::releaseCall(held, false, false, true);
             overlayPauseStopping(release);   // let through to its stop (Linux: the gate opens)
-            char c[320];
-            snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null", overlayShq(old).c_str());
-            system(c);
+            nanoseam::apps::forceStop(old);
             // Until the process is really gone (a force-stop of a hung one takes a moment), so the new
             // start does not race the husk. At most 3 s.
             for (int i = 0; i < 30 && overlayAnyAlive(oldPids); i++) usleep(100000);
@@ -2221,9 +2213,7 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
         if (alive) {
             // Last resort ONLY (it never exited - a hung save): force-stop so the relaunch does not
             // race a stuck instance.
-            char c[320];
-            snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null", overlayShq(old).c_str());
-            system(c);
+            nanoseam::apps::forceStop(old);
             usleep(400000);
             ALOGW("overlay: %s did not self-exit %d ms after ESC, force-stopped", old.c_str(), d.escWaitMs);
         } else {
@@ -2259,8 +2249,7 @@ void NanoMenu::overlayLaunchFailed(const std::string& target) {
     property_set("sys.gammaos.nano.launch_start_ms", "");
     property_set("sys.gammaos.nano.win_drawn_pkg", "");
     if (nanolaunch::isValidPackageName(pkg)) {
-        const std::string c = "am force-stop " + overlayShq(pkg) + " 2>/dev/null";
-        std::thread([c]() { (void)system(c.c_str()); }).detach();
+        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();
     }
     overlayStayAsLauncher("launch failed");
     property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
@@ -2579,18 +2568,9 @@ void NanoMenu::oskPublishLive() {
 // Runs "ime enable <id>; ime set <id>" off the calling thread and logs the result.
 // Android can be a while listing a keyboard on the first boot (setup finished before it knew the
 // Nano keyboard), so one it calls unknown is tried again for half a minute.
-// One "ime enable; ime set" on the calling thread; true when Android knew the keyboard.
+// One "ime enable; ime set" on the calling thread (Keyboards.h); true when Android knew the keyboard.
 static bool selectImeNow(const std::string& id) {
-    const std::string cmd = "ime enable " + overlayShq(id) + " 2>&1; ime set " + overlayShq(id) + " 2>&1";
-    std::string out;
-    if (FILE* f = popen(cmd.c_str(), "r")) {
-        char buf[256];
-        while (fgets(buf, sizeof(buf), f) && out.size() < 1024) out += buf;
-        pclose(f);
-    }
-    for (char& c : out) if (c == '\n') c = ' ';
-    ALOGI("keyboard %s: %s", id.c_str(), out.c_str());
-    return out.find("Unknown input method") == std::string::npos;
+    return nanoseam::keyboards::select(id);
 }
 
 static void selectIme(const std::string& id) {
@@ -2671,23 +2651,12 @@ void NanoMenu::imeFallbackTick() {
     const int attempt = mImeFallbackTries;
     ALOGI("keyboard: the service could not switch for %s, switching as root (try %d)", need, attempt);
     std::thread([hint, attempt] {
-        std::string cur;
-        if (FILE* f = popen("dumpsys input_method 2>/dev/null | grep -m1 mCurMethodId", "r")) {
-            char buf[256];
-            while (fgets(buf, sizeof(buf), f) && cur.size() < 512) cur += buf;
-            pclose(f);
-        }
+        const std::string cur = nanoseam::keyboards::currentLine();
         if (cur.find("com.gammaos.shadercontrol") == std::string::npos) {
             ALOGI("keyboard: not Nano's keyboard now (%s): nothing to switch", cur.c_str());
             return;
         }
-        std::string list;
-        if (FILE* f = popen("ime list -s 2>/dev/null", "r")) {
-            char buf[256];
-            while (fgets(buf, sizeof(buf), f) && list.size() < 4096) list += buf;
-            pclose(f);
-        }
-        const std::string id = pickOtherIme(list, hint);
+        const std::string id = pickOtherIme(nanoseam::keyboards::enabledList(), hint);
         if (id.empty()) {
             ALOGW("keyboard: no other keyboard in ime list (try %d)", attempt);
             return;
@@ -3957,7 +3926,7 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
             in.old.onPanel = true;
             in.old.keepAlive = backgroundHas(oldPanel) || overlayHasForegroundService(oldPanel);
             if (nanolaunchguard::decide(in).step == nanolaunchguard::Step::ForceStopNow)
-                (void)system(("am force-stop " + nanolaunch::shellQuote(oldPanel) + " 2>/dev/null").c_str());
+                nanoseam::apps::forceStop(oldPanel);
         }
         (void)system(c.c_str());
     }).detach();
@@ -4070,7 +4039,7 @@ bool NanoMenu::panelAppToMonitorRestart() {
         overlayLaunchPackage(pkg);
         return true;
     }
-    (void)system(("am force-stop " + nanolaunch::shellQuote(pkg) + " 2>/dev/null").c_str());
+    nanoseam::apps::forceStop(pkg);
     launchInstalledApp(pkg, true);
     return true;
 }
@@ -4231,8 +4200,7 @@ void NanoMenu::moveAppTick() {
     const nanomove::HandOver h = nanomove::handOver(mMoveToMain, pkg, r, mPanelApp, stale);
     if (!stale && applicationsViewOpen()) closeApplicationsView();
     if (!h.closeSecond.empty()) {
-        const std::string c = "am force-stop " + nanolaunch::shellQuote(h.closeSecond) + " 2>/dev/null";
-        std::thread([c]() { (void)system(c.c_str()); }).detach();
+        std::thread([p = h.closeSecond]() { nanoseam::apps::forceStop(p); }).detach();
     }
     if (h.mainHome) overlayQuitToHome(true);   // the app is kept: it moved
     if (h.setSecond) {
@@ -4299,8 +4267,7 @@ void NanoMenu::screenSwapPoll() {
 
 void NanoMenu::panelAppClose() {
     if (mPanelApp.empty()) return;
-    const std::string c = "am force-stop " + nanolaunch::shellQuote(mPanelApp) + " 2>/dev/null";
-    std::thread([c]() { (void)system(c.c_str()); }).detach();
+    std::thread([p = mPanelApp]() { nanoseam::apps::forceStop(p); }).detach();
     mPanelAppGoneGen.store(mPanelAppGen.load(std::memory_order_acquire), std::memory_order_release);
 }
 
@@ -4366,8 +4333,7 @@ void NanoMenu::panelAppTick() {
         ALOGI("NanoMenu: the panel's app %s has gone", mPanelApp.c_str());
         if (leaving) {
             // Back to docked or unplugged: it closes with the panel (DESTROY_CONTENT does too).
-            const std::string c = "am force-stop " + nanolaunch::shellQuote(mPanelApp) + " 2>/dev/null";
-            std::thread([c]() { (void)system(c.c_str()); }).detach();
+            std::thread([p = mPanelApp]() { nanoseam::apps::forceStop(p); }).detach();
         }
         mPanelApp.clear();
         mPanelAppGen.fetch_add(1, std::memory_order_acq_rel);

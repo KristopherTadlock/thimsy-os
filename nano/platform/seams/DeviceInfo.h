@@ -65,6 +65,23 @@ struct StoragePlace {
 // {"Games", <the games drive>} while one is mounted apart from the data partition.
 std::vector<StoragePlace> storagePlaces();
 
+// A mount the MTP write buffer is sized for (NanoMenuMtp.cpp's wbufFindDisks; wbuf-6, CU-W40-C1): its
+// folder, whose st_dev names the block device, and whether it is removable storage (a card or a USB
+// drive) rather than the device's own. The caller stats each, keeps one per device (the first) and
+// leaves out a folder with no block device.
+struct BlockMount {
+    std::string path;
+    bool removable = false;
+};
+
+// In order, the device's own storage first. Firmware (moved unchanged): /data, then every folder below
+// /mnt/media_rw (public volumes) and /mnt/expand (a card adopted as internal storage), each removable.
+// Linux: the data partition (/storage), then every folder below /storage, each removable (the data
+// partition's own folders share its device, so the caller drops them; the drives are mounts there,
+// platform/linux/Volumes.h). The host: the scenario's working folder. Reads one or two folders' entries;
+// called when the write buffer starts and as it watches, never per frame.
+std::vector<BlockMount> writeBufferMounts();
+
 // The GPU's clock and load. A field that could not be read is 0 (clocks) or -1 (load): the caller
 // keeps what it showed.
 struct GpuReading {

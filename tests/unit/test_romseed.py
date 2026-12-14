@@ -94,12 +94,14 @@ class RomSeedGlue(util.TestCase):
         self.assertNotIn("O_TRUNC", glue)
 
     def test_files_named_are_the_ones_nano_knows(self):
-        engine, app_files = shipped(self, "NanoRomSeed.cpp", "NanoAppFiles.h")
+        # The files are the firmware's (EmulatorPaths' romSeedSettingsFile, CU-W40-C1); the engine names none.
+        engine, files, app_files = shipped(self, "NanoRomSeed.cpp", "platform/firmware/EmulatorPaths.cpp", "NanoAppFiles.h")
         arm = re.search(r'kArmsx2Prefs = "([^"]+)"', app_files).group(1)
         azahar = re.search(r'kAzaharPrefs = "([^"]+)"', app_files).group(1)
-        self.assertIn(f'"{arm}"', engine)
-        self.assertIn(f'"{azahar}"', engine)
-        self.assertIn("/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini", engine)
+        self.assertIn(f'"{arm}"', files)
+        self.assertIn(f'"{azahar}"', files)
+        self.assertIn("/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini", files)
+        self.assertNotIn("shared_prefs", engine)
 
     def test_the_engine_stays_pure(self):
         header, engine = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp")
@@ -119,7 +121,7 @@ class RomSeedGrantList(util.TestCase):
         java = arrangement.shipped_text(patch, f"{GAMMAOS}/NanoUriGrant.java")
         self.assertIsNotNone(java)
         apps = set(re.findall(r'"([a-z0-9_.]+)"', re.search(r"APPS = \{(.*?)\};", java, re.S).group(1)))
-        rows = re.findall(r'\{(?:"([a-z0-9_.]+)"|kRetroarchPkg),\s*"[^"]*",\s*(true|false), (?:true|false), (?:true|false)', engine,
+        rows = re.findall(r'\{(?:"([a-z0-9_.]+)"|kRetroarchPkg),\s*(true|false), (?:true|false), (?:true|false), merge', engine,
                           re.S)
         self.assertEqual(6, len(rows), rows)
         needs = {pkg for pkg, grant in rows if grant == "true"}

@@ -1242,14 +1242,17 @@ void NanoMenu::esdePlayedAdoptOrphans() {
     const ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (n > 0) selfExe.assign(exe, (size_t)n);
     std::vector<std::string> orphans;
-    if (DIR* d = opendir("/data/system")) {
+    // The journal's own folder (Nano's state folder; Linux reaches it through the image's /data link).
+    const std::string journal = kEsdePlayedFile;
+    const std::string folder = journal.substr(0, journal.find_last_of('/'));
+    if (DIR* d = opendir(folder.c_str())) {
         while (dirent* e = readdir(d)) {
             const std::string name = e->d_name;
             for (const char* prefix : {"nano_esde_played.txt.", "nano_esde_played.wait."}) {
                 const size_t pl = strlen(prefix);
                 if (name.compare(0, pl, prefix) != 0 || name.size() == pl || !isdigit((unsigned char)name[pl])) continue;
                 const int pid = atoi(name.c_str() + pl);
-                const std::string path = "/data/system/" + name;
+                const std::string path = folder + "/" + name;
                 if (pid == getpid() ? !mine.count(path) : !esdeNanoAlive(pid, selfExe)) orphans.push_back(path);
             }
         }

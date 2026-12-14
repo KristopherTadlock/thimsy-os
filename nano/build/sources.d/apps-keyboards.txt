@@ -1,0 +1,9 @@
+# CU-W40-C1: the Apps (force-stop, all-files access) and Keyboards (input-method switching) seams'
+# Linux implementations and the host's fakes. Their firmware files are Android.bp's
+# platform/firmware/*.cpp glob; the headers are nano/platform/seams/.
+[linux]
+platform/linux/Apps.cpp
+platform/linux/Keyboards.cpp
+[host]
+platform/host/Apps.cpp
+platform/host/Keyboards.cpp

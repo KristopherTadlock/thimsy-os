@@ -369,6 +369,12 @@ HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
 HL_TESTS += fake_sys_test firmware_sys_test
 hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock)
 hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock)
+# Apps and Keyboards (CU-W40-C1): fake_appskb_test links the host's (they record through
+# FakePerfMode.cpp's sysRecord), firmware_appskb_test the firmware's (NanoLaunch.cpp's shellQuote;
+# the test defines NanoSdMove.cpp's runArgv).
+HL_TESTS += fake_appskb_test firmware_appskb_test
+hl_extra_fake_appskb_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,Apps Keyboards FakePerfMode)
+hl_extra_firmware_appskb_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,Apps Keyboards) $(HL_O)/obj/NanoLaunch.o
 # WifiConfig (NET-WIFI): fake_wificonfig_test links the host's, firmware_wificonfig_test the firmware's
 # (the gammaos-net command, recorded by the test's own runCmd; NanoLaunch.cpp's shellQuote).
 HL_TESTS += fake_wificonfig_test firmware_wificonfig_test
