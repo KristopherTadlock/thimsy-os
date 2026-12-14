@@ -9204,6 +9204,110 @@ index b07b02c0759..fa6bfa336cb 100644
      void    trigger();                                        // fire one playback; non-blocking (render-thread safe)
      void    shutdown();
      void    release();                                        // stop and close the stream; the clip stays loaded and a later trigger reopens it
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoBackHold.h b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
+new file mode 100644
+index 00000000000..05587ece8c5
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoBackHold.h
+@@ -0,0 +1,98 @@
++// Back held for 3 seconds always ends in Nano's menu (nano-144 backhold48, OWNER_DECISIONS_45.md
++// backhold; HOTKEYS.md "Back held for 3 seconds always ends in Nano's menu"). Header only and plain
++// C++, so Nano's host tests and Linux's thimsy-padd share one copy. Android decides the same thing in
++// ThimsyBackHold.java (PhoneWindowManager), which keeps the Android-only steps (drastic-nano's exit,
++// the system's dialogs and keyboards, the tasks of the second screen): the timings and the go_home
++// numbering here are its, held to them by tests/unit/test_back_hold.py (CU-W40-C4-2).
++//
++// The request: Nano's overlay reads sys.gammaos.nano.go_home (a number), closes every pop-up,
++// keyboard, dialog and menu, stays up as the launcher, and answers with sys.gammaos.nano.home_ack set
++// to the same number (NanoMenuOverlay.cpp overlayGoHomeStep). Whoever asked checks the answer after
++// kCheckMs: missing, it asks again once (a new number), then recovers hard.
++#pragma once
++
++#include <stdlib.h>
++
++#include <string>
++#include <vector>
++
++namespace android {
++namespace backhold {
++
++// Back held this long ends in Nano on top. The 0.5 s long press (the exit) comes first.
++constexpr long kHoldMs = 3000;
++// After the raise, how long Nano has to say it is up before the first fallback.
++constexpr long kCheckMs = 1500;
++// Where Back doubles as the function button, the function button's own 3 s hold to quit runs at
++// kHoldMs; the guarantee follows it, so it does not race it.
++constexpr long kSharedBackDelayMs = 1500;
++
++// When the guarantee runs, from Back's press.
++inline long guaranteeDelayMs(bool sharedBack) { return sharedBack ? kHoldMs + kSharedBackDelayMs : kHoldMs; }
++
++// A property's number, 0 when it holds none.
++inline long long seqOf(const std::string& v) {
++    if (v.empty()) return 0;
++    char* end = nullptr;
++    const long long n = strtoll(v.c_str(), &end, 10);
++    while (end && (*end == ' ' || *end == '\n' || *end == '\t')) end++;
++    return end && !*end && n > 0 ? n : 0;
++}
++
++// The next go_home number: above every number the properties still hold (they outlive the asker, and
++// a stale home_ack must never answer a new request) and above the asker's own last one.
++inline long long nextSeq(long long last, const std::string& homeAck, const std::string& goHome) {
++    long long top = last;
++    if (seqOf(homeAck) > top) top = seqOf(homeAck);
++    if (seqOf(goHome) > top) top = seqOf(goHome);
++    return top + 1;
++}
++
++// Nano says it is up once its acknowledgement reaches the request's number.
++inline bool nanoUp(long long requestSeq, const std::string& homeAck) {
++    return seqOf(homeAck) > 0 && seqOf(homeAck) >= requestSeq;
++}
++
++// The fallback after each unanswered check: first the request again, then the hard recovery.
++enum class Fallback { None, Reassert, Recover };
++inline Fallback fallbackFor(int failedChecks) {
++    if (failedChecks <= 0) return Fallback::None;
++    return failedChecks == 1 ? Fallback::Reassert : Fallback::Recover;
++}
++
++// ---- Linux's plan (thimsy-padd) ----
++// The steps keep ThimsyBackHold's numbers. Linux has no drastic-nano session, no system dialogs or
++// other apps' keyboards, and no home launch that a stop re-enters (the launch keys are the launcher's
++// once read, platform/linux/Launcher.cpp), so it has no STEP_DRASTIC_EXIT, STEP_CLEAR_LAUNCH or
++// STEP_CLOSE_DIALOGS. The game's quit is the hotkey profile's "quit" (the emulator's own quit key,
++// then the stage's close), Android's ESC and stop in one.
++enum Step { kRaiseNano = 4, kQuit = 5, kWatch = 7 };
++
++struct State {
++    bool gameRunning = false;   // a game runs (the stage's, or one the session started)
++    bool overlay = true;        // Nano's menu can be drawn over it (sys.thimsy.overlay.path)
++    bool keepRunning = false;   // Keep Running in Background keeps it (KEEPRUN; never yet on Linux)
++    bool quitSent = false;      // this hold's 0.5 s long press already quit it
++};
++
++struct Plan {
++    bool raise = false;   // show the overlay and send go_home, then watch for its answer
++    bool quit = false;    // quit the game
++    std::vector<int> steps;
++};
++
++// The plan for STATE. A kept game stays running behind Nano; a game the long press already quit is not
++// asked twice (a second quit mid-save can make an emulator quit twice). With no Nano menu over the
++// game, quitting it is what brings Nano back (the session shows the home when the game ends).
++inline Plan plan(const State& s) {
++    Plan p;
++    p.raise = s.overlay;
++    p.quit = s.gameRunning && !s.keepRunning && !s.quitSent;
++    if (p.raise) p.steps.push_back(kRaiseNano);
++    if (p.quit) p.steps.push_back(kQuit);
++    if (p.raise) p.steps.push_back(kWatch);
++    return p;
++}
++
++}  // namespace backhold
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBidi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBidi.cpp
 new file mode 100644
 index 00000000000..ff765ed880e
@@ -28565,10 +28669,10 @@ index 00000000000..f0dab91405c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
 new file mode 100644
-index 00000000000..14bdc7aca81
+index 00000000000..285536754a0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,183 @@
 +#define LOG_TAG "NanoDeviceKeys"
 +
 +#include "NanoDeviceKeys.h"
@@ -28691,15 +28795,6 @@ index 00000000000..14bdc7aca81
 +    return sharedBack ? "Back" : "Anbernic";
 +}
 +
-+BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
-+    if (used || heldMs < 0) return BackRelease::Nothing;
-+    if (sharedBack) {
-+        if (heldMs < kSharedBackTapMs) return BackRelease::Back;
-+        return heldMs < kSharedBackMenuMs ? BackRelease::QuickMenu : BackRelease::Nothing;
-+    }
-+    return heldMs < kRecoveryHoldMs ? BackRelease::Back : BackRelease::Nothing;
-+}
-+
 +Map builtin() {
 +    Map m;
 +    m.function = builtinFunction();
@@ -28763,10 +28858,10 @@ index 00000000000..14bdc7aca81
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..913da497ff2
+index 00000000000..4640f6316ea
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,88 @@
 +// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
 +// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano and drastic-nano
 +// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
@@ -28820,22 +28915,9 @@ index 00000000000..913da497ff2
 +    std::string functionPrompt() const;
 +};
 +
-+// What a Back key does when it is let go (it acts on release, never on press). used: another key
-+// went down while it was held. Where Back doubles as the function button, a tap is Back, a hold of
-+// 1 to 3 s the Quick Menu, and a longer hold was the hold to quit; elsewhere anything short of the
-+// 10 s recovery hold (kRecoveryHoldMs, NanoDeviceKeysRules.h) is Back. ThimsyDeviceKeys.backRelease
-+// is the same.
-+enum class BackRelease { Nothing, Back, QuickMenu };
-+constexpr long kSharedBackTapMs = 1000;
-+constexpr long kSharedBackMenuMs = 3000;
-+BackRelease backRelease(bool sharedBack, bool used, long heldMs);
-+
-+// The function button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) are in
-+// NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
-+
-+// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
-+// Menu" is on (switchOn), or the key is HOME, which can't be given to an app.
-+inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
++// Back's release (backRelease, BackRelease, kSharedBackTapMs, kSharedBackMenuMs), the function
++// button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) and whether the button is the
++// system's (functionToSystem) are in NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
 +
 +// Kiosk Mode takes Start's ES-DE menu away, which leaves the Quick Menu, raised by the function
 +// button, as the way to every setting. So it holds only while the button opens the Quick Menu
@@ -28870,16 +28952,17 @@ index 00000000000..913da497ff2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
 new file mode 100644
-index 00000000000..97317ac8ad1
+index 00000000000..d2f05586d06
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,60 @@
 +// The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
-+// what holding it on its own does. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
++// what holding it on its own does; Back's release; whether the button is the system's. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
 +// reading, so Nano, drastic-nano, the host tests and Linux's thimsy-padd (its hotkey layer,
 +// docs/linux/controls.md 6) share one copy; ThimsyDeviceKeys.java (PhoneWindowManager) follows the
-+// same rules, held to the same cases (test/fixtures/devkeys/cases.json, function_release and
-+// function_hold). NanoDeviceKeys.h includes it.
++// same rules, held to the same cases (test/fixtures/devkeys/cases.json, function_release,
++// function_hold and back_release). NanoDeviceKeys.h includes it. backRelease and functionToSystem
++// moved here from NanoDeviceKeys.h (CU-W40-C4-1), so padd no longer writes them again.
 +#pragma once
 +
 +namespace android {
@@ -28910,6 +28993,26 @@ index 00000000000..97317ac8ad1
 +    if (home) return FunctionHold::Home;
 +    return hotkeys ? FunctionHold::Quit : FunctionHold::Nothing;
 +}
++
++// What a Back key does when it is let go (it acts on release, never on press). used: another key
++// went down while it was held. Where Back doubles as the function button, a tap is Back, a hold of
++// 1 to 3 s the Quick Menu, and a longer hold was the hold to quit; elsewhere anything short of the
++// 10 s recovery hold is Back. ThimsyDeviceKeys.backRelease is the same.
++enum class BackRelease { Nothing, Back, QuickMenu };
++constexpr long kSharedBackTapMs = 1000;
++constexpr long kSharedBackMenuMs = 3000;
++inline BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
++    if (used || heldMs < 0) return BackRelease::Nothing;
++    if (sharedBack) {
++        if (heldMs < kSharedBackTapMs) return BackRelease::Back;
++        return heldMs < kSharedBackMenuMs ? BackRelease::QuickMenu : BackRelease::Nothing;
++    }
++    return heldMs < kRecoveryHoldMs ? BackRelease::Back : BackRelease::Nothing;
++}
++
++// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
++// Menu" is on (switchOn), or the key is HOME, which can't be given to an app (never on Linux).
++inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
 +
 +}  // namespace devkeys
 +}  // namespace android

@@ -120,15 +120,6 @@ std::string Map::functionPrompt() const {
     return sharedBack ? "Back" : "Anbernic";
 }
 
-BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
-    if (used || heldMs < 0) return BackRelease::Nothing;
-    if (sharedBack) {
-        if (heldMs < kSharedBackTapMs) return BackRelease::Back;
-        return heldMs < kSharedBackMenuMs ? BackRelease::QuickMenu : BackRelease::Nothing;
-    }
-    return heldMs < kRecoveryHoldMs ? BackRelease::Back : BackRelease::Nothing;
-}
-
 Map builtin() {
     Map m;
     m.function = builtinFunction();

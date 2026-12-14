@@ -41,6 +41,11 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 4200 tap EV_SYN SYN_REPORT 0
 5000 tap EV_KEY KEY_BACK 1
 5000 tap EV_SYN SYN_REPORT 0
+8000 chord go-home player 1
+8000 set sys.gammaos.nano.show_overlay="1"
+8000 set sys.gammaos.nano.go_home="1"
+8000 route quit fallback: exit
+8000 stage close
 15000 chord emergency player 1
 15000 tap EV_KEY KEY_BACK 0
 15000 tap EV_SYN SYN_REPORT 0

@@ -377,3 +377,62 @@ class BackHoldWiring(util.TestCase):
         self.assertLess(esc.index("escCheckStillCurrent"), esc.index("nanoBackHoldRaise();"))
         self.assertNotIn("nanoStopPackage(", esc)   # a responsive slow save is still never cut
 
+
+
+class BackHoldSharedHeader(util.TestCase):
+    """nano/NanoBackHold.h, the copy Linux's thimsy-padd compiles (CU-W40-C4-2), held to
+    ThimsyBackHold.java: the same timings, step numbers and answer rules, and the same property
+    names as Nano's overlay."""
+
+    HEADER = os.path.join(util.ROOT, "nano/NanoBackHold.h")
+    PROTOCOL = os.path.join(util.ROOT, "libthimsy/include/thimsy/padd_protocol.h")
+    CHORDS = os.path.join(util.ROOT, "linux/src/thimsy-padd/src/core/Chords.cpp")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.helper = arrangement.new_file(cls.patch, HELPER_REL)
+        cls.header = util.slurp(cls.HEADER, text=True)
+
+    def java_const(self, name):
+        import re
+        m = re.search(r"static final (?:long|int) %s = (\d+);" % name, self.helper)
+        self.assertIsNotNone(m, name)
+        return int(m.group(1))
+
+    def cxx_const(self, name):
+        import re
+        m = re.search(r"constexpr long %s = (\d+);" % name, self.header)
+        self.assertIsNotNone(m, name)
+        return int(m.group(1))
+
+    def test_timings_are_android_s(self):
+        for java, cxx in (("HOLD_MS", "kHoldMs"), ("CHECK_MS", "kCheckMs"),
+                          ("SHARED_BACK_DELAY_MS", "kSharedBackDelayMs")):
+            self.assertEqual(self.cxx_const(cxx), self.java_const(java), java)
+
+    def test_steps_keep_android_s_numbers(self):
+        for java, cxx in (("STEP_RAISE_NANO", "kRaiseNano"), ("STEP_ESC", "kQuit"), ("STEP_WATCH", "kWatch")):
+            self.assertIn("%s = %d" % (cxx, self.java_const(java)), self.header, java)
+
+    def test_answer_and_fallback_rules_match(self):
+        # nanoUp: the answer reaches the request's number; fallback: once again, then recover.
+        self.assertIn("return seqOf(homeAck) > 0 && seqOf(homeAck) >= requestSeq;", self.header)
+        self.assertIn("return failedChecks == 1 ? Fallback::Reassert : Fallback::Recover;", self.header)
+        self.assertIn("return sharedBack ? kHoldMs + kSharedBackDelayMs : kHoldMs;", self.header)
+
+    def test_padd_writes_the_names_nano_reads(self):
+        protocol = util.slurp(self.PROTOCOL, text=True)
+        overlay = arrangement.section_post(self.patch, NANO_REL + "NanoMenuOverlay.cpp")
+        for name in ("sys.gammaos.nano.go_home", "sys.gammaos.nano.home_ack"):
+            self.assertIn(f'"{name}"', protocol, name)
+            self.assertIn(f'"{name}"', overlay, name)
+
+    def test_padd_compiles_nano_s_rules_and_writes_none_again(self):
+        chords = util.slurp(self.CHORDS, text=True)
+        self.assertIn('#include "NanoBackHold.h"', chords)
+        self.assertIn("backhold::guaranteeDelayMs(sharedBack)", chords)
+        self.assertNotIn("BackRelease backRelease(", chords)   # devkeys::backRelease, one copy
+        rules = util.slurp(os.path.join(util.ROOT, "nano/NanoDeviceKeysRules.h"), text=True)
+        self.assertIn("inline BackRelease backRelease(", rules)
+        self.assertIn("inline bool functionToSystem(", rules)

@@ -255,6 +255,7 @@ void Replayer::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Back: out_ << "back"; break;
         case ChordAction::Kind::Function: break;
         case ChordAction::Kind::Menu: out_ << "menu"; break;
+        case ChordAction::Kind::GoHome: out_ << "go-home" << (a.quitSent ? " quit-sent" : ""); break;
     }
     out_ << " player " << player << "\n";
 }

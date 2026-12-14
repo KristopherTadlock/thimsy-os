@@ -2,23 +2,17 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/Chords.h"
 
+#include "NanoBackHold.h"
 #include "NanoDeviceKeysRules.h"
 
 namespace padd {
+
+namespace backhold = android::backhold;
 
 namespace devkeys = android::devkeys;
 namespace hkcombo = android::hkcombo;
 namespace bmap = android::bmap;
 namespace pp = thimsy::padd;
-
-BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
-    if (used || heldMs < 0) return BackRelease::Nothing;
-    if (sharedBack) {
-        if (heldMs < kSharedBackTapMs) return BackRelease::Back;
-        return heldMs < kSharedBackMenuMs ? BackRelease::QuickMenu : BackRelease::Nothing;
-    }
-    return heldMs < devkeys::kRecoveryHoldMs ? BackRelease::Back : BackRelease::Nothing;
-}
 
 std::string shaderToggled(const std::string& enable) { return hkcombo::boolValue(enable, false) ? "0" : "1"; }
 
@@ -93,6 +87,8 @@ void Chords::forget() {
     backTaken_ = false;
     backUsed_ = true;
     longBackAt_ = backEmergencyAt_ = -1;
+    goHomeAt_ = -1;
+    backQuitSent_ = false;
 }
 
 void Chords::updateGame() {
@@ -291,7 +287,11 @@ bool Chords::backPress(int64_t now) {
         backTaken_ = false;
         backUsed_ = false;
         backEmergencyAt_ = now + devkeys::kRecoveryHoldMs * kMs;
-        if (armed_ && functionHeld()) chordUsed_ = true;  // a key with the function button
+        if (armed_ && functionHeld()) {
+            chordUsed_ = true;  // a key with the function button
+        } else {
+            armGoHome(now, false);
+        }
         return false;
     }
     // Over a game: kept until it is let go. Like any other key it ends a hold to quit. Pressed while
@@ -306,8 +306,16 @@ bool Chords::backPress(int64_t now) {
     holdAt_ = -1;
     comboHoldAt_ = -1;
     backUsed_ = chord;
-    if (!chord) longBackAt_ = now + kLongBackMs * kMs;
+    if (!chord) {
+        longBackAt_ = now + kLongBackMs * kMs;
+        armGoHome(now, false);
+    }
     return true;
+}
+
+void Chords::armGoHome(int64_t now, bool sharedBack) {
+    goHomeAt_ = now + backhold::guaranteeDelayMs(sharedBack) * kMs;
+    backQuitSent_ = false;
 }
 
 void Chords::backReleased(uint16_t code, int64_t now, std::vector<ChordAction>* out) {
@@ -340,6 +348,8 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
     // hold turns intercept off, as Android's recovery hold does whenever drop_input is set.
     if (!acting()) return false;
 
+    // Any other key while Back is held: no 3 s hold (it is a chord, or Back is being used).
+    if (goHomeAt_ >= 0 && !isBack(controller, code)) goHomeAt_ = -1;
     if (back) return backPress(now);
     // Another key while Back is held over a game: Back will send nothing (HOTKEYS.md).
     if (backDown_ && backTaken_) {
@@ -364,6 +374,9 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             holdAt_ = canHold && !others ? now + devkeys::kFunctionHoldMs * kMs : -1;
             emergencyAt_ = canHold ? -1 : now + devkeys::kRecoveryHoldMs * kMs;
             comboHoldAt_ = -1;
+            // A Back that doubles as the function button, alone over a game: its 3 s guarantee runs
+            // after the function button's own hold (backhold::guaranteeDelayMs).
+            if (!shown_ && !others && isBack(controller, code)) armGoHome(now, true);
         } else {
             chordUsed_ = true;  // a second function button: a chord of nothing
             holdAt_ = -1;
@@ -411,6 +424,7 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
         if (it->second.empty()) held_.erase(it);
     }
     if (quitButtonAt_ >= 0 && controller == quitButtonController_ && code == quitButtonCode_) quitButtonAt_ = -1;
+    if (isBack(controller, code)) goHomeAt_ = -1;
     comboKey(controller, code, false, now, out);
     if (backKey) {
         backReleased(code, now, out);
@@ -508,6 +522,7 @@ void Chords::keysGone(int controller, const std::set<uint16_t>& codes) {
             backDown_ = backTaken_ = false;
             longBackAt_ = backEmergencyAt_ = -1;
         }
+        if (isBack(controller, s)) goHomeAt_ = -1;
         if (it != held_.end()) it->second.erase(s);
         if (quitButtonAt_ >= 0 && quitButtonController_ == controller && quitButtonCode_ == s) quitButtonAt_ = -1;
         const int slot = cfg_.combo.slotOfLinux(s);
@@ -533,6 +548,7 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
     if (due(&holdAt_) && game_ && armed_ && !chordUsed_ && functionHeld()) {
         action(ChordAction::Kind::Quit, fnController_, out);
         chordUsed_ = true;
+        if (goHomeAt_ >= 0) backQuitSent_ = true;  // a shared Back's own hold to quit
     }
     if (due(&emergencyAt_) && (game_ || shown_) && armed_ && functionHeld()) {
         action(ChordAction::Kind::Emergency, fnController_, out);
@@ -550,6 +566,22 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
     if (due(&longBackAt_) && game_ && !shown_ && backDown_ && backTaken_ && !backUsed_) {
         action(ChordAction::Kind::Quit, kBuiltIn, out);
         backUsed_ = true;
+        if (goHomeAt_ >= 0) backQuitSent_ = true;
+    }
+    // Back held 3 s (4.5 s where it doubles as the function button): Nano's menu in front. Its
+    // release then sends nothing, and opens no Quick Menu.
+    if (due(&goHomeAt_) && acting() && cfg_.back >= 0 && heldOn(kBuiltIn, cfg_.back)) {
+        ChordAction a;
+        a.kind = ChordAction::Kind::GoHome;
+        a.controller = kBuiltIn;
+        a.quitSent = backQuitSent_;
+        out->push_back(a);
+        backUsed_ = true;
+        longBackAt_ = -1;
+        if (armed_) {
+            chordUsed_ = true;
+            holdAt_ = -1;
+        }
     }
     // Back held 10 s with the menu shown: the recovery, as the function button's.
     if (due(&backEmergencyAt_) && shown_ && backDown_) {
@@ -560,7 +592,7 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
 
 int64_t Chords::nextDeadlineNs() const {
     int64_t next = -1;
-    for (int64_t at : {holdAt_, emergencyAt_, quitButtonAt_, comboHoldAt_, longBackAt_, backEmergencyAt_}) {
+    for (int64_t at : {holdAt_, emergencyAt_, quitButtonAt_, comboHoldAt_, longBackAt_, backEmergencyAt_, goHomeAt_}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
     return next;

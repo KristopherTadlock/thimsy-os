@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 
+#include "NanoBackHold.h"
 #include "NanoRumbleRoute.h"
 #include "core/PadClass.h"
 #include "core/Xform.h"
@@ -448,17 +449,71 @@ void Router::applySettings(int64_t nowNs) {
 
 void Router::tick(int64_t nowNs) {
     now_ = nowNs;
+    checkGoHome();
     chords_.tick(nowNs, &actions_);
     hot_.tick(nowNs, &hotOut_);
     runActions();
 }
 
 int64_t Router::nextDeadlineNs() const {
-    const int64_t a = chords_.nextDeadlineNs();
-    const int64_t b = hot_.nextDeadlineNs();
-    if (a < 0) return b;
-    if (b < 0) return a;
-    return std::min(a, b);
+    int64_t next = -1;
+    for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), goHomeCheckAt_}) {
+        if (at >= 0 && (next < 0 || at < next)) next = at;
+    }
+    return next;
+}
+
+// ---- Back held 3 s (nano/NanoBackHold.h; ThimsyBackHold.java on Android) ----
+
+void Router::goHome(bool quitSent) {
+    namespace backhold = android::backhold;
+    backhold::State s;
+    s.gameRunning = chords_.gameRunning();
+    s.overlay = chords_.config().overlay;
+    s.quitSent = quitSent;
+    const backhold::Plan p = backhold::plan(s);
+    if (p.raise) {
+        // RAISE_NANO: the overlay up and holding the pad, then the request; the overlay closes every
+        // pop-up and menu on it and answers in home_ack (NanoMenuOverlay.cpp overlayGoHomeStep).
+        for (int c : tapClients_) leases_.insert(c);
+        if (!leases_.empty()) setIntercept(true);
+        host_->set(pp::kShowOverlayKey, "1");
+        goHomeFails_ = 0;
+        sendGoHome();
+    }
+    // ESC and STOP in one: the profile's quit (the emulator's own quit key, then the stage's close).
+    if (p.quit) hot_.run("quit", now_, &hotOut_);
+}
+
+void Router::sendGoHome() {
+    namespace backhold = android::backhold;
+    goHomeSeq_ = backhold::nextSeq(goHomeSeq_, host_->get(pp::kHomeAckKey), host_->get(pp::kGoHomeKey));
+    host_->set(pp::kGoHomeKey, std::to_string(goHomeSeq_));
+    goHomeCheckAt_ = now_ + static_cast<int64_t>(backhold::kCheckMs) * 1000000;
+}
+
+void Router::checkGoHome() {
+    namespace backhold = android::backhold;
+    if (goHomeCheckAt_ < 0 || now_ < goHomeCheckAt_) return;
+    goHomeCheckAt_ = -1;
+    if (backhold::nanoUp(goHomeSeq_, host_->get(pp::kHomeAckKey))) return;
+    switch (backhold::fallbackFor(++goHomeFails_)) {
+        case backhold::Fallback::None: break;
+        case backhold::Fallback::Reassert:
+            host_->route("go-home: no answer from Nano's overlay, asking again");
+            host_->set(pp::kShowOverlayKey, "1");
+            sendGoHome();
+            break;
+        case backhold::Fallback::Recover:
+            // As the 10 s emergency: the pad back to the game and the overlay reset by the stage.
+            host_->route("go-home: still no answer, every intercept lease dropped, overlay-reset");
+            leases_.clear();
+            setIntercept(false);
+            if (!host_->get(pp::kStagePidKey).empty() && !host_->stage("overlay-reset")) {
+                host_->route("overlay-reset: the stage did not answer");
+            }
+            break;
+    }
 }
 
 // ---- the intercept lease and the tap's requests ----
@@ -657,6 +712,9 @@ void Router::runActions() {
                 // No Nano menu over this game: the profile's own "menu" action (RetroArch's
                 // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
                 hot_.run("menu", now_, &hotOut_);
+                break;
+            case ChordAction::Kind::GoHome:
+                goHome(a.quitSent);
                 break;
         }
     }

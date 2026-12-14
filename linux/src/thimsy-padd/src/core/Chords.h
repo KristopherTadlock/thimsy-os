@@ -17,10 +17,10 @@
 //     read as the gamepad.rst code of their position through its code family (setControllerCodes,
 //     OA-76 Q10): an xpad pad's left button (307) is BTN_WEST here, its top (308) BTN_NORTH, as
 //     Android's key layouts name them BUTTON_X and BUTTON_Y.
-// Two of Nano's rules live in nano/NanoDeviceKeys.h, whose header declares the device table's reader
-// (NanoDeviceKeys.cpp), which padd does not compile (I5): Back's release (devkeys::backRelease) and
-// whether the function button is the system's (devkeys::functionToSystem). padd writes them again
-// below from HOTKEYS.md, held to the same cases (cases.json's back_release, shared_cases_test).
+//   - Back's release and whether the function button is the system's: nano/NanoDeviceKeysRules.h too
+//     (devkeys::backRelease, functionToSystem), moved there from NanoDeviceKeys.h (CU-W40-C4-1);
+//   - Back held 3 s ending in Nano's menu: nano/NanoBackHold.h (backhold::guaranteeDelayMs, plan),
+//     ThimsyBackHold.java's timings.
 // What is Linux's alone stays here: which device a key came from (the controller), withholding
 // through the devices' KeyHook, the deadlines (the daemon's timer), and the rules Android keeps in
 // ThimsyHotkeyController (function + Start, the Button Map Button, the Quit Game Button's 1 s),
@@ -78,6 +78,12 @@
 //   Where Back doubles as the function button (fallback "back"), it follows the function button's
 //   rules instead, except on its own: let go within 1 s it is Back, from 1 to 3 s the Quick Menu,
 //   held 3 s the hold to quit.
+// Back held 3 s, with the menu shown or not (backhold::guaranteeDelayMs: 4.5 s where Back doubles
+//   as the function button, after that button's own hold): Nano's menu in front with nothing open on
+//   it (a GoHome action: the router shows the overlay, sends go_home and quits the game unless this
+//   hold's long press already did; backhold::plan). Any other key pressed while Back is held cancels
+//   it, as does the function button held when Back went down (a chord, not where Back is that
+//   button). Its release then sends nothing. The 10 s emergency stays the last resort.
 // Menu shown (intercept on):
 //   function tapped: summon 1 (the overlay closes); held 10 s: the emergency; no hold to quit and
 //   no hotkeys: a key pressed with the function button goes to the menu as a normal press, except
@@ -102,6 +108,7 @@
 #include <string>
 #include <vector>
 
+#include "NanoDeviceKeysRules.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoPadStandard.h"
 #include "core/Merger.h"
@@ -112,20 +119,12 @@ namespace padd {
 using thimsy::padd::kStagePidKey;
 using Phys = android::bmap::Phys;
 
-// ---- Nano's rules from nano/NanoDeviceKeys.h, written again (see above) ----
-
-// devkeys::functionToSystem: the function button is the system's rather than the app's when
-// Toolbox's switch is on or the key is Android's HOME (never on Linux: home is false here).
-inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
-
-// devkeys::backRelease: what a Back key does when let go after heldMs (used: another key went down
-// while it was held, or its long press ran). Where Back doubles as the function button a tap
-// (under kSharedBackTapMs) is Back, a hold to kSharedBackMenuMs the Quick Menu, and longer nothing
-// (that was the hold to quit); elsewhere anything short of the 10 s recovery hold is Back.
-enum class BackRelease { Nothing, Back, QuickMenu };
-constexpr long kSharedBackTapMs = 1000;
-constexpr long kSharedBackMenuMs = 3000;
-BackRelease backRelease(bool sharedBack, bool used, long heldMs);
+// ---- Nano's rules (nano/NanoDeviceKeysRules.h), by the names padd's code and tests use ----
+using android::devkeys::BackRelease;
+using android::devkeys::backRelease;
+using android::devkeys::functionToSystem;
+using android::devkeys::kSharedBackMenuMs;
+using android::devkeys::kSharedBackTapMs;
 
 // How long Back is held for the long-press exit over a game: PhoneWindowManager posts its long press
 // after SingleKeyGestureDetector.sDefaultLongPressTimeout, AOSP's config_globalActionsKeyTimeout
@@ -190,17 +189,19 @@ struct ChordAction {
     // Summon: open a view (summon). Hotkey: a profile action (hotkey). Quit: close the game (the 3 s
     // holds, the Quit Game Button, the long Back). Emergency: the 10 s hold. Shader: function +
     // Select. Back: send the game a Back press and release (key). Function: the function button's
-    // state changed (down). Menu: ask for the game's own menu (no Nano menu over it).
-    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, Menu };
+    // state changed (down). Menu: ask for the game's own menu (no Nano menu over it). GoHome: Back
+    // held 3 s (quitSent: this hold's long press already quit the game).
+    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, Menu, GoHome };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
     int controller = 0;   // the controller that made the chord (Chords::kBuiltIn or a player)
     std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind
     int key = -1;         // Back: the code to send on the controller's pad
     bool down = false;    // Function: held now
+    bool quitSent = false;  // GoHome: the long press of the same hold already sent Quit
     bool operator==(const ChordAction& o) const {
         return kind == o.kind && summon == o.summon && controller == o.controller && hotkey == o.hotkey &&
-               key == o.key && down == o.down;
+               key == o.key && down == o.down && quitSent == o.quitSent;
     }
 };
 
@@ -266,6 +267,8 @@ class Chords {
     // padd acts: a game runs or the menu is shown.
     bool acting() const { return game_ || shown_; }
     bool heldOn(int controller, int code) const;
+    // Starts Back's 3 s guarantee (backhold::guaranteeDelayMs) from NOW.
+    void armGoHome(int64_t now, bool sharedBack);
     // Any key held on any pad, other than code on controller (a key pressed during the function
     // button's hold cancels it).
     bool otherHeld(int controller, uint16_t code) const;
@@ -328,6 +331,10 @@ class Chords {
     int64_t backDownAt_ = 0;
     int64_t longBackAt_ = -1;       // the long-press exit
     int64_t backEmergencyAt_ = -1;  // the 10 s recovery hold with the menu shown
+    // Back held 3 s (backhold): when it acts, -1 when not armed or cancelled; and whether this hold's
+    // long press sent Quit. It survives the menu opening or closing; a game starting or ending ends it.
+    int64_t goHomeAt_ = -1;
+    bool backQuitSent_ = false;
 
     bool fnShown_ = false;  // the function button's state last sent
 };

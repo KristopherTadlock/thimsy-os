@@ -4,6 +4,9 @@
 # game it is kept until it is let go: a tap reaches the game then, as a press and release; a long press
 # (500 ms) closes the game and its release sends nothing; another key, or the function button held,
 # makes it send nothing. With the menu shown it is the menu's, and held 10 s it gives the pad back.
+# Held 3 s, with the menu shown or not, it ends in Nano's menu (nano/NanoBackHold.h): the overlay is
+# shown, go_home asks it to close everything on it, and the game is quit; the overlay's home_ack
+# answers, so no fallback follows.
 device back-device.json
 set sys.thimsy.overlay.path=a
 node event2 name="gpio-keys" bus=0x19
@@ -44,7 +47,8 @@ caps event3 keys BTN_BACK
 3200 event2 EV_SYN SYN_REPORT 0
 3300 event3 EV_KEY BTN_BACK 0
 3300 event3 EV_SYN SYN_REPORT 0
-# Menu shown: Back is the menu's (Nano acts on its release); held 10 s it gives the pad back.
+# Menu shown: Back is the menu's (Nano acts on its release); held 3 s it brings Nano's menu to the
+# front (the overlay answers at 8100), and held 10 s it gives the pad back.
 4000 intercept 1
 4100 event2 EV_KEY KEY_BACK 1
 4100 event2 EV_SYN SYN_REPORT 0
@@ -52,5 +56,6 @@ caps event3 keys BTN_BACK
 4200 event2 EV_SYN SYN_REPORT 0
 5000 event2 EV_KEY KEY_BACK 1
 5000 event2 EV_SYN SYN_REPORT 0
+8100 set sys.gammaos.nano.home_ack=1
 15100 event2 EV_KEY KEY_BACK 0
 15100 event2 EV_SYN SYN_REPORT 0

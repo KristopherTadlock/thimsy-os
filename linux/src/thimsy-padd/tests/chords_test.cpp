@@ -9,6 +9,7 @@
 
 #include <linux/input.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -35,6 +36,7 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Back: return "back " + std::to_string(a.key);
         case ChordAction::Kind::Function: return "";
         case ChordAction::Kind::Menu: return "menu " + std::to_string(a.controller);
+        case ChordAction::Kind::GoHome: return std::string("go-home") + (a.quitSent ? " quit-sent" : "");
     }
     return "?";
 }
@@ -765,7 +767,7 @@ TEST_F(BackTest, BackEndsTheCombosHoldToQuit) {
     EXPECT_EQ(chords.nextDeadlineNs(), 3010 * kMs);
     key(kPad, KEY_BACK, true, 100);   // ends it, as any key does
     EXPECT_EQ(chords.nextDeadlineNs(), (100 + kLongBackMs) * kMs);  // Back's own long press only
-    tick(4000);
+    tick(3000);
     EXPECT_EQ(actions, Strings{"quit -1"});  // the long Back's exit, once
 }
 
@@ -774,11 +776,79 @@ TEST_F(BackTest, WithTheMenuShownItIsTheMenusAndTheRecoveryKey) {
     EXPECT_FALSE(key(kPad, KEY_BACK, true, 0));  // Nano acts on its release
     key(kPad, KEY_BACK, false, 300);
     EXPECT_FALSE(key(kPad, KEY_BACK, true, 1000));
-    tick(10999);
+    tick(3999);
     EXPECT_TRUE(actions.empty());
+    tick(4000);  // held 3 s: Nano's menu in front, with nothing open on it
+    EXPECT_EQ(actions, Strings{"go-home"});
+    tick(10999);
+    EXPECT_EQ(actions.size(), 1u);
     tick(11000);
     key(kPad, KEY_BACK, false, 11500);
-    EXPECT_EQ(actions, Strings{"emergency -1"});
+    EXPECT_EQ(actions, (Strings{"go-home", "emergency -1"}));
+}
+
+// Back held 3 s always ends in Nano's menu (nano/NanoBackHold.h, ThimsyBackHold on Android).
+TEST_F(BackTest, HeldThreeSecondsOverAGameItGoesHomeAfterTheLongPress) {
+    key(kPad, KEY_BACK, true, 0);
+    tick(500);
+    EXPECT_EQ(actions, Strings{"quit -1"});  // the long press first
+    EXPECT_EQ(chords.nextDeadlineNs(), 3000 * kMs);
+    tick(2999);
+    EXPECT_EQ(actions.size(), 1u);
+    tick(3000);
+    EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));  // no second quit in the same hold
+    key(kPad, KEY_BACK, false, 3500);
+    EXPECT_EQ(actions.size(), 2u);  // its release sends nothing
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+}
+
+TEST_F(BackTest, LetGoBeforeThreeSecondsItDoesNotGoHome) {
+    key(kPad, KEY_BACK, true, 0);
+    tick(500);
+    key(kPad, KEY_BACK, false, 2999);
+    tick(5000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+TEST_F(BackTest, AnotherKeyWhileHeldCancelsTheThreeSecondHold) {
+    key(kPad, KEY_BACK, true, 0);
+    key(kPad, BTN_SOUTH, true, 100);
+    key(kPad, BTN_SOUTH, false, 200);
+    tick(5000);
+    EXPECT_TRUE(actions.empty());  // no long press, no go-home
+    key(kPad, KEY_BACK, false, 5100);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(BackTest, WithTheFunctionButtonHeldItIsAChordNotAHold) {
+    key(kPad, BTN_MODE, true, 0);
+    key(kPad, KEY_BACK, true, 100);
+    tick(4000);
+    key(kPad, KEY_BACK, false, 4100);
+    EXPECT_EQ(std::count(actions.begin(), actions.end(), std::string("go-home")), 0);
+}
+
+TEST_F(BackTest, AMenuOpeningWhileHeldKeepsTheThreeSecondHold) {
+    key(kPad, KEY_BACK, true, 0);
+    chords.setMenuShown(true);
+    tick(3000);
+    EXPECT_EQ(actions, Strings{"go-home"});
+}
+
+TEST_F(BackTest, AGameEndingWhileHeldEndsTheThreeSecondHold) {
+    key(kPad, KEY_BACK, true, 0);
+    tick(500);
+    chords.setGameRunning(false);  // the long press's quit closed it: the session shows Nano's home
+    tick(3000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+TEST_F(BackTest, OnTheHomeThereIsNoThreeSecondHold) {
+    chords.setGameRunning(false);
+    key(kPad, KEY_BACK, true, 0);
+    tick(5000);
+    EXPECT_TRUE(actions.empty());
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
 }
 
 TEST_F(BackTest, OnTheHomeAndAcrossAGameEndingItIsNano) {
@@ -824,6 +894,32 @@ TEST_F(SharedBackTest, ATapIsBackAHoldTheQuickMenuALongerHoldQuits) {
     key(kPad, KEY_BACK, false, 7100);
     EXPECT_EQ(actions, (Strings{"back " + std::to_string(KEY_BACK), "summon 1 -1", "quit -1"}));
     EXPECT_EQ(fnStates, (Strings{"fn 1", "fn 0", "fn 1", "fn 0", "fn 1", "fn 0"}));
+}
+
+// Back held 3 s where it doubles as the function button: the guarantee waits 1.5 s more, after the
+// button's own hold to quit (backhold::guaranteeDelayMs).
+TEST_F(SharedBackTest, HeldItGoesHomeAfterTheFunctionButtonsHoldToQuit) {
+    key(kPad, KEY_BACK, true, 0);
+    tick(3000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+    EXPECT_EQ(chords.nextDeadlineNs(), 4500 * kMs);
+    tick(4499);
+    EXPECT_EQ(actions.size(), 1u);
+    tick(4500);
+    EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
+    key(kPad, KEY_BACK, false, 5000);
+    EXPECT_EQ(actions.size(), 2u);
+}
+
+TEST_F(SharedBackTest, WithNoHoldToQuitItsReleaseAfterGoingHomeOpensNothing) {
+    ChordConfig c = chords.config();
+    c.quitHold = false;
+    chords.setConfig(c);
+    key(kPad, KEY_BACK, true, 0);
+    tick(4500);
+    EXPECT_EQ(actions, Strings{"go-home"});
+    key(kPad, KEY_BACK, false, 5000);  // no Quick Menu, no Back
+    EXPECT_EQ(actions, Strings{"go-home"});
 }
 
 TEST_F(SharedBackTest, ItsChordsAreTheFunctionButtons) {
