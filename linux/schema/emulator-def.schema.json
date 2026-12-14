@@ -147,7 +147,7 @@
         "core_file": {"type": "string", "pattern": "^[^/{}]*\\{core\\}[^/{}]*\\.so$", "description": "The core's file name with {core}: RetroArch's {core}_libretro.so."},
         "frontend": {"const": "libretro", "description": "This entry takes systems.json's libretro-core launches (image definitions only, one in all)."},
         "extensions": {"type": "array", "items": {"type": "string", "pattern": "^\\.?[A-Za-z0-9_-]{1,16}$"}},
-        "hook": {"enum": ["preload", "linked", "none"], "description": "How the overlay's plane hook reaches the game (docs/linux/overlay.md 4): preloaded (the default), linked in, or none (the emulator's own menu only)."},
+        "hook": {"enum": ["preload", "linked", "none"], "description": "How the overlay's plane hook reaches the game (docs/linux/overlay.md 4): preloaded, linked in, or none (the emulator's own menu only). When absent, thimsy-session's default for the kind applies: linked for a retroarch-kind launch, preload for the rest (W40-D15c)."},
         "display": {"enum": ["kms", "wayland"], "description": "Bare KMS (the default, v1) or a Wayland compositor (O7)."},
         "sdl": {"type": "boolean", "description": "An SDL program: it gets Thimsy's SDL mappings, rotation contract and hook."},
         "rotation": {
