@@ -165,7 +165,11 @@ std::map<std::string, gid_t> parseGroupFile(std::string_view text);
 // overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm and SDL_JOYSTICK_HIDAPI=0 for a kms
 // game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
 // preload, and Thimsy's SDL2 ahead of it for sdl preload (the armhf copies for abi armhf), each
-// only when exists(path). A wayland game (O7) gets none of them.
+// only when exists(path); and THIMSY_TURN_COPY=1 when the launch's rotation_mode is "hook" and the
+// hook is in the game (the plane hook then turns the game's frames on a portrait panel, ORIENT D4d,
+// CU-W40-D4-4). A wayland game (O7) gets none of them.
+constexpr const char* kTurnCopyVar = "THIMSY_TURN_COPY";
+constexpr const char* kRotationModeHook = "hook";
 void overlayEnvironment(const GameInfo& game, bool withStage, const std::function<bool(const std::string&)>& exists,
                         Env* env);
 

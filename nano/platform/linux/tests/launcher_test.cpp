@@ -1069,6 +1069,32 @@ TEST(LauncherPlan, ScummvmTakesTheGamesId) {
     EXPECT_NE(err.find("no game ID"), std::string::npos) << err;
 }
 
+// ORIENT D4d (CU-W40-D4-4): a hook rotation. The plane hook turns the game's frames (the session sets
+// THIMSY_TURN_COPY from launch.json's rotation_mode), so an SDL program is told not to turn them too.
+TEST(LauncherPlan, AHookRotationTellsThimsysSdlNotToTurn) {
+    const std::string def = R"({"schema": 1, "id": "scummvm", "name": "ScummVM", "kind": "standalone",
+  "packages": ["org.scummvm.scummvm"], "systems": ["scummvm"], "extensions": [".scummvm", ".svm"],
+  "config": {"home": "/storage/.config/scummvm", "main": "/storage/.config/scummvm/scummvm.ini"},
+  "launch": {"linux": [{"id": "scummvm", "argv": ["/usr/bin/scummvm", "--fullscreen"],
+    "env": {"HOME": "/storage"}, "sdl": true, "rotation": {"mode": "hook"}}]}})";
+    const std::vector<emudefs::Definition> defs = {parseDef(def)};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", ""), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.rotationMode, "hook");
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}, {"THIMSY_SDL_ROTATE", "0"}}));
+    EXPECT_NE(nanolinux::launcher::launchJson(plan, GameFacts{}, {}).find("\"rotation_mode\": \"hook\""),
+              std::string::npos);
+    // Not an SDL program: nothing to tell.
+    std::string other = def;
+    other.replace(other.find("\"sdl\": true"), strlen("\"sdl\": true"), "\"sdl\": false");
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", ""), {parseDef(other)}, context(),
+                                             &plan, &err))
+            << err;
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
+}
+
 // W40-D2e: a config rotation. ScummVM turns its own picture from scummvm.ini's rotation_mode (clockwise
 // degrees), so Thimsy's SDL is told not to turn it, and the setting for the launch's rotation is
 // written before the start: every time, whatever it was, and only that key.

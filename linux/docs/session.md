@@ -472,7 +472,8 @@ file's. A `wayland` game (O7) gets none of 4.2's variables.
 emulator definition's `launch.linux` entry; written, uncompiled, DECISIONS.md CU-LAUNCH-NANO-1 to 7. It also
 writes the stage's `close`, `close_grace_ms` and `first_frame_timeout_s`, and the strings `system`, `core`,
 `package`, `entry`, `exit_key`, `close_key`, `rotation_mode` and `sdl_program`, which the session keeps in
-`extra`. Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
+`extra` (a `rotation_mode` of `hook` gives the game `THIMSY_TURN_COPY=1` while the hook is in it, DECISIONS.md
+CU-W40-D4-4). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
 and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never `ALSA_CARD`):
 
 ```json
