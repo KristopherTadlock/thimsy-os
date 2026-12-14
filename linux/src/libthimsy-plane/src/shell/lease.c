@@ -2,9 +2,10 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * The game's display lease (DUAL-1; core/lease.h): open() and its relatives give a copy of the lease
- * for the card it was made on, and are the real functions for everything else. Only a preloaded hook
- * comes before libc in the search order, so only a preloaded hook is reached here; Thimsy's SDL and
- * RetroArch, which link the hook, ask thimsy_plane_open_card (thimsy/plane.h) before their own open.
+ * for the card it was made on, and are the real functions for everything else. They are reached only
+ * where the hook comes before libc in the search order: preloaded, or linked ahead of libc (RetroArch's
+ * patch 0001). Thimsy's SDL links it behind libc, so SDL and RetroArch ask thimsy_plane_open_card
+ * (thimsy/plane.h) by name before their own open (DUAL-1b1, docs/linux/DECISIONS.md CU-DUAL-8).
  *
  * Every other path costs one compare of its first bytes and the real call. The real functions are
  * resolved with the rest (real.c); before that, or where one is missing, the openat system call

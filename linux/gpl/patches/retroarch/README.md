@@ -3,7 +3,7 @@
 GPL-3.0-or-later, as RetroArch (decision I9). Buildroot applies them in file-name order through
 `BR2_GLOBAL_PATCH_DIR` (`gpl/patches/README.md`). The recipe is `package/retroarch/retroarch.mk`;
 the design is `docs/linux/overlay.md` 2A.2, 3.3 and 5.3, and the decisions are
-`docs/linux/DECISIONS.md` CU-RA-PATCH-1 to 10.
+`docs/linux/DECISIONS.md` CU-RA-PATCH-1 to 10 and CU-DUAL-8.
 
 | Patch | File | What |
 |---|---|---|
@@ -11,11 +11,15 @@ the design is `docs/linux/overlay.md` 2A.2, 3.3 and 5.3, and the decisions are
 | `0002` | `runloop.c` | A core's `RETRO_ENVIRONMENT_SET_ROTATION` keeps `video_rotation` (the panel's turn) under the core's rotation, as video init already does through `retroarch_get_rotation()`. Without it a core that turns its picture after the video driver is up shows sideways on a portrait panel. |
 | `0003` | `gfx/common/drm_common.c` | `drm_get_connector()` takes the connector `THIMSY_OUTPUT` names (`HDMI-A-1` while docked, the kernel's spelling) when it is connected and has modes; otherwise the monitor index picks, as upstream. |
 | `0004` | `frontend/drivers/platform_unix.c` | The default shader folder is `$(ASSETS_DIR)/shaders` (`/usr/share/retroarch/shaders`) when it exists, as the assets and filters already are. The image's one shader set lives there (OA-75 Q7). |
+| `0005` | `gfx/common/drm_common.c`, `.h`; `gfx/drivers_context/drm_ctx.c`; `gfx/drivers/drm_gfx.c` | Dual Screen (DUAL-1b1, CU-DUAL-8): the KMS context and the DRM driver open the card with `drm_thimsy_open_card()`, which asks the linked hook's `thimsy_plane_open_card()` first. In Dual Screen that is a copy of the game's display lease, master of its own screen alone; otherwise, or without the hook, the card is opened as upstream. The hook's own `open()` answers only while patch `0001` keeps the hook ahead of libc in `DT_NEEDED`; the explicit call does not depend on the link order. |
 
 Nothing here is per frame: `0001` changes the link, `0002` runs when a core sets its rotation,
-`0003` once at video init, `0004` once at start.
+`0003` and `0005` once at video init, `0004` once at start.
 
 **Not compiled (OA-36).** Each hunk's context lines were read from RetroArch's `v1.22.2` tag
 through a web reader, line by line, not from a checkout, and the line numbers are estimates.
 The first `make retroarch-patch` checks that every hunk applies with no fuzz; a hunk that needs
 an offset is fine, a hunk that needs fuzz or fails is fixed then (TODO.md, "Catch-up RA-PATCH").
+On 2026-12-13 (step W40-later-dual) the series was applied to a `v1.22.2` checkout with no fuzz
+(offsets only), and `0005` was written there and its three files compile against it
+(`-fsyntax-only` with libdrm's headers); the whole program is still unbuilt.

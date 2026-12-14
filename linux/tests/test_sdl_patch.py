@@ -295,8 +295,32 @@ class KeyboardTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_OskDevice(device);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskPump(_this);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskQuit(_this);", text, name)
-            self.assertEqual(series_files(name)[-1].name, "%04d-thimsy-kmsdrm-nano-keyboard.patch"
-                             % len(series_files(name)), name)
+            # The keyboard, then Dual Screen's lease (DUAL-1b), last in the series.
+            self.assertEqual([p.name for p in series_files(name)[-2:]],
+                             ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (len(series_files(name)) - 1),
+                              "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % len(series_files(name))], name)
+
+    def test_driver_opens_the_card_through_the_lease(self):
+        # DUAL-1b (DECISIONS.md CU-DUAL-8): every open of the card asks the linked hook's
+        # thimsy_plane_open_card first, under SDL_THIMSY, with upstream's open kept in the #else.
+        header = (PLANE / "include" / "thimsy" / "plane.h").read_text(encoding="utf-8")
+        self.assertIn("int thimsy_plane_open_card(const char* path, int flags);", header)
+        lease = (PLANE / "src" / "shell" / "lease.c").read_text(encoding="utf-8")
+        self.assertRegex(lease, r"(?m)^TP_EXPORT int thimsy_plane_open_card\(")
+        for name in SERIES:
+            text = self.series_text(name, "dual-screen-lease")
+            files = parse_patch([f for f in series_files(name) if "dual-screen-lease" in f.name][0])
+            self.assertEqual(list(files), [KMS + "SDL_kmsdrmvideo.c"], name)
+            self.assertIn('dlsym(handle, "thimsy_plane_open_card")', text, name)
+            self.assertIn('dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD)', text, name)
+            self.assertIn("return open(path, flags);", text, name)
+            calls = re.findall(r"^\+\s*(.*) = KMSDRM_Thimsy_OpenCard\((.*)\);$", text, flags=re.M)
+            self.assertEqual(3, len(calls), name)   # get_driindex, the video init and the GBM init
+            for lhs, args in calls:
+                self.assertIn("    %s = open(%s);" % (lhs, args), text, name)
+            # No upstream open of the card is left outside the #ifdef.
+            added = "\n".join(b[1:] for f in files.values() for h in f["hunks"] for b in h[4] if b[:1] == "+")
+            self.assertEqual(added.count("#ifdef SDL_THIMSY"), 4, name)
 
     def test_only_a_ready_hook_gives_a_keyboard(self):
         for name in SERIES:

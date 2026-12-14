@@ -58,7 +58,7 @@ struct DualFacts {
     std::string mode;                          // persist.gammaos.display.mode
     std::string main;                          // persist.gammaos.display.main
     bool leasesWork = false;                   // the module's probe
-    bool nanoTwoScreens = false;               // Nano draws its home on two screens (DUAL-1b)
+    bool nanoTwoScreens = false;               // Nano draws its home on two screens (DUAL-1b2)
     std::vector<DisplayOutputSpec> listed;     // device.json's outputs, in its order
     std::map<std::string, bool> connected;     // every connector of /sys/class/drm, by name
 };
