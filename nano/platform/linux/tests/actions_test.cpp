@@ -48,6 +48,7 @@
 #include "compat_test_util.h"
 
 using nanolinux::actions::RunResult;
+using nanolinux::actions::SessionReply;
 
 namespace {
 
@@ -155,12 +156,17 @@ class ActionsTest : public compat_test::StoreTest {
         mkdirs(dir_ / "root/tmp");
         mkdirs(dir_ / "root/storage/.config/thimsy");
         o.root = dir_ / "root";
-        put(o.root + o.btScript, "#!/bin/sh\n");  // run through o.run below; it only has to exist
         o.background = false;  // on this thread: the checks below follow each call
         o.run = [this](const std::vector<std::string>& argv, int timeoutMs) {
             runs.push_back(argv);
             timeouts.push_back(timeoutMs);
             return next;
+        };
+        // The session's answers to the radios' requests (wifi:on, bt:on ...), recorded with the runs.
+        o.ask = [this](const std::string& verb, int timeoutMs) {
+            runs.push_back({"ask", verb});
+            timeouts.push_back(timeoutMs);
+            return askReply;
         };
         zones.clear();
         o.followZone = [this](const std::string& z) { zones.push_back(z); };
@@ -172,6 +178,7 @@ class ActionsTest : public compat_test::StoreTest {
     std::vector<int> timeouts;
     std::vector<std::string> zones;
     RunResult next{0, false, ""};
+    SessionReply askReply{SessionReply::State::Ok, ""};
 };
 
 }  // namespace
@@ -325,17 +332,18 @@ TEST(WpaCtrl, SocketsInterfacesFirst) {
 
 // --- SystemActions.cpp -----------------------------------------------------------------------------
 
-TEST_F(ActionsTest, WifiOnAndOffRunD30net) {
+// The session runs D30net as root (W40-D14b): Nano only asks.
+TEST_F(ActionsTest, WifiOnAndOffAskTheSession) {
     auto a = make();
     a->setWifiEnabled(true);
     EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "1");
+    askReply = SessionReply{SessionReply::State::Error, "exit 1"};   // logged; the setting stays
     a->setWifiEnabled(false);
     EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "0");
-    const std::string script = o.root + "/etc/init.d/deferred/D30net";
     ASSERT_EQ(runs.size(), 2u);
-    EXPECT_EQ(runs[0], (std::vector<std::string>{"/bin/sh", script, "start"}));
-    EXPECT_EQ(runs[1], (std::vector<std::string>{"/bin/sh", script, "stop"}));
-    EXPECT_GE(timeouts[0], 10000);
+    EXPECT_EQ(runs[0], (std::vector<std::string>{"ask", "wifi:on"}));
+    EXPECT_EQ(runs[1], (std::vector<std::string>{"ask", "wifi:off"}));
+    EXPECT_GT(timeouts[0], 30000);   // past the session's own 30 s for the script
 }
 
 TEST_F(ActionsTest, ForgetRemovesAndSaves) {
@@ -361,9 +369,8 @@ TEST_F(ActionsTest, ForgetWithoutWpaSupplicant) {
     EXPECT_TRUE(runs.empty());
 }
 
-TEST_F(ActionsTest, BluetoothThroughD35AndBluetoothctl) {
+TEST_F(ActionsTest, BluetoothThroughTheSessionAndBluetoothctl) {
     auto a = make();
-    const std::string script = o.root + "/etc/init.d/deferred/D35bluetooth";
     a->setBluetoothEnabled(true);
     EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "1");
     a->setBluetoothEnabled(false);
@@ -371,16 +378,16 @@ TEST_F(ActionsTest, BluetoothThroughD35AndBluetoothctl) {
     a->connectBluetooth("aa:BB:cc:00:11:22");
     a->connectBluetooth("aa:BB:cc:00:11");          // not an address
     a->connectBluetooth("aa:BB:cc:00:11:22; reboot");
-    next.status = 1;                                // D35bluetooth could not start bluetoothd
+    askReply = SessionReply{SessionReply::State::Error, "exit 1"};   // D35bluetooth could not start bluetoothd
     a->setBluetoothEnabled(true);
     ASSERT_EQ(runs.size(), 6u);
-    EXPECT_EQ(runs[0], (std::vector<std::string>{"/bin/sh", script, "start"}));  // the daemons first
+    EXPECT_EQ(runs[0], (std::vector<std::string>{"ask", "bt:on"}));  // the daemons first
     EXPECT_EQ(runs[1], (std::vector<std::string>{"bluetoothctl", "power", "on"}));
     EXPECT_EQ(runs[2], (std::vector<std::string>{"bluetoothctl", "power", "off"}));  // the radio first
-    EXPECT_EQ(runs[3], (std::vector<std::string>{"/bin/sh", script, "stop"}));
+    EXPECT_EQ(runs[3], (std::vector<std::string>{"ask", "bt:off"}));
     EXPECT_EQ(runs[4], (std::vector<std::string>{"bluetoothctl", "connect", "aa:BB:cc:00:11:22"}));
-    EXPECT_EQ(runs[5], (std::vector<std::string>{"/bin/sh", script, "start"}));  // failed: no bluetoothctl
-    EXPECT_GE(timeouts[0], 10000);
+    EXPECT_EQ(runs[5], (std::vector<std::string>{"ask", "bt:on"}));  // failed: no bluetoothctl
+    EXPECT_GT(timeouts[0], 30000);
     EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "1");  // status 1: it may work next time
 }
 
@@ -399,7 +406,7 @@ TEST_F(ActionsTest, PowerOnIsTriedAgainWhileBluetoothdRegistersTheController) {
     const std::vector<std::string> on = {"bluetoothctl", "power", "on"};
 
     // "No default controller available" twice, then the radio comes on.
-    answers = {{0, false, ""}, {1, false, ""}, {1, false, ""}};
+    answers = {{1, false, ""}, {1, false, ""}};
     a->setBluetoothEnabled(true);
     ASSERT_EQ(runs.size(), 4u);
     EXPECT_EQ(runs[1], on);
@@ -409,16 +416,16 @@ TEST_F(ActionsTest, PowerOnIsTriedAgainWhileBluetoothdRegistersTheController) {
     // Five tries at most.
     runs.clear();
     pauses.clear();
-    answers = {{0, false, ""}, {1, false, ""}, {1, false, ""}, {1, false, ""}, {1, false, ""}, {1, false, ""}};
+    answers = {{1, false, ""}, {1, false, ""}, {1, false, ""}, {1, false, ""}, {1, false, ""}};
     a->setBluetoothEnabled(true);
-    EXPECT_EQ(runs.size(), 6u);  // the script, then five
+    EXPECT_EQ(runs.size(), 6u);  // the request, then five
     EXPECT_EQ(pauses.size(), 4u);
 
     // Not on this image, or a timeout: no second try.
     for (RunResult end : {RunResult{127, false, ""}, RunResult{137, true, ""}}) {
         runs.clear();
         pauses.clear();
-        answers = {{0, false, ""}, end};
+        answers = {end};
         a->setBluetoothEnabled(true);
         EXPECT_EQ(runs.size(), 2u);
         EXPECT_TRUE(pauses.empty());
@@ -426,42 +433,50 @@ TEST_F(ActionsTest, PowerOnIsTriedAgainWhileBluetoothdRegistersTheController) {
     EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "1");
 }
 
+// The session's error:none: D35bluetooth's status 3 (device.json, the kernel or the controller says
+// there is none), or an image without D35bluetooth.
 TEST_F(ActionsTest, ADeviceWithoutBluetoothTurnsTheSwitchBackOff) {
-    next.status = 3;  // D35bluetooth: device.json, the kernel or the controller says there is none
-    make()->setBluetoothEnabled(true);
+    askReply = SessionReply{SessionReply::State::Error, "none"};
+    auto a = make();
+    a->setBluetoothEnabled(true);
     ASSERT_EQ(runs.size(), 1u);  // no bluetoothctl
+    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
+    runs.clear();
+    nanolinux::actions::switchBluetooth(true, o);
+    ASSERT_EQ(runs.size(), 1u);
     EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
 }
 
-TEST_F(ActionsTest, AnImageWithoutD35bluetoothTurnsTheSwitchBackOff) {
-    ASSERT_EQ(unlink((o.root + o.btScript).c_str()), 0);
+// No answer (the session did not answer in time) or no session to ask: no radio, the setting kept
+// for the next boot's D35bluetooth.
+TEST_F(ActionsTest, NoAnswerSwitchesNothingAndKeepsTheSetting) {
+    askReply = SessionReply{};   // Unanswered
+    make()->setBluetoothEnabled(true);
+    ASSERT_EQ(runs.size(), 1u);
+    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "1");
+    runs.clear();
+    o.ask = nullptr;
     auto a = make();
     a->setBluetoothEnabled(true);
-    EXPECT_TRUE(runs.empty());  // no script to run, and no bluetoothctl
-    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
-    a->setBluetoothEnabled(false);  // the radio off; no script to stop
-    ASSERT_EQ(runs.size(), 1u);
-    EXPECT_EQ(runs[0], (std::vector<std::string>{"bluetoothctl", "power", "off"}));
-    runs.clear();
-    nanolinux::actions::switchBluetooth(true, o);
+    a->setWifiEnabled(true);
     EXPECT_TRUE(runs.empty());
-    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
+    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "1");
+    EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "1");
 }
 
 // switchBluetooth (Network::setBtRadio's) is the same switch on the caller's thread, background or not.
 TEST_F(ActionsTest, SwitchBluetoothIsTheSameSwitchOnTheCallersThread) {
-    const std::string script = o.root + "/etc/init.d/deferred/D35bluetooth";
     o.background = true;
     nanolinux::actions::switchBluetooth(true, o);
     EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "1");
     ASSERT_EQ(runs.size(), 2u);
-    EXPECT_EQ(runs[0], (std::vector<std::string>{"/bin/sh", script, "start"}));
+    EXPECT_EQ(runs[0], (std::vector<std::string>{"ask", "bt:on"}));
     EXPECT_EQ(runs[1], (std::vector<std::string>{"bluetoothctl", "power", "on"}));
     nanolinux::actions::switchBluetooth(false, o);
     EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
     ASSERT_EQ(runs.size(), 4u);
     EXPECT_EQ(runs[2], (std::vector<std::string>{"bluetoothctl", "power", "off"}));
-    EXPECT_EQ(runs[3], (std::vector<std::string>{"/bin/sh", script, "stop"}));
+    EXPECT_EQ(runs[3], (std::vector<std::string>{"ask", "bt:off"}));
 }
 
 TEST_F(ActionsTest, SlowActionsRunOnAWorkerInOrder) {
@@ -478,6 +493,13 @@ TEST_F(ActionsTest, SlowActionsRunOnAWorkerInOrder) {
         seen.push_back(argv.back());
         return RunResult{0, false, ""};
     };
+    o.ask = [&](const std::string& verb, int) {
+        if (std::this_thread::get_id() == caller) onCaller = true;
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::lock_guard<std::mutex> l(mu);
+        seen.push_back(verb);
+        return SessionReply{SessionReply::State::Ok, ""};
+    };
     {
         auto a = make();
         a->setWifiEnabled(true);    // the worker blocks in the first run until released
@@ -493,7 +515,7 @@ TEST_F(ActionsTest, SlowActionsRunOnAWorkerInOrder) {
         release = true;
     }  // destroying the actions runs what is queued, then stops the worker
     EXPECT_FALSE(onCaller);
-    EXPECT_EQ(seen, (std::vector<std::string>{"start", "off", "stop", "00:11:22:33:44:55", "stop"}));
+    EXPECT_EQ(seen, (std::vector<std::string>{"wifi:on", "off", "bt:off", "00:11:22:33:44:55", "wifi:off"}));
 }
 
 TEST_F(ActionsTest, TimeFormatIsTheStoresOnly) {

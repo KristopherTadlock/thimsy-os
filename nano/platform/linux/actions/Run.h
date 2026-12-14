@@ -19,6 +19,7 @@
 // Linux commands, not Nano's Android ones), its output collected, and killed at a deadline.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,18 @@ struct RunResult {
 // keeps none of Nano's: Run.cpp). Blocks until the program exits or `timeoutMs` has passed; at the
 // deadline only the program itself is killed, not what it left running.
 RunResult runProgram(const std::vector<std::string>& argv, int timeoutMs);
+
+// A thimsy-session request's answer, for what root runs for Nano (OA-27, OA-30): the radios'
+// scripts and wpa-action APPLY (the session's Radios module, linux/docs/session.md). Error carries
+// the text after "error:" ("none", "timed out" ...).
+struct SessionReply {
+    enum class State { Ok, Error, Unanswered };
+    State state = State::Unanswered;
+    std::string error;
+};
+// Sends `verb` and waits up to `timeoutMs` for its answer. The platform gives SysSeams'
+// (sysseams::asker()); a test gives its own.
+using SessionAsk = std::function<SessionReply(const std::string& verb, int timeoutMs)>;
 
 }  // namespace actions
 }  // namespace nanolinux

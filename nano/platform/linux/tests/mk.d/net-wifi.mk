@@ -6,3 +6,6 @@
 # Connection Test's probe against a loopback HTTP server; the WifiConfig seam's Linux file is linked
 # in so it is compiled with them (no test calls it: it works on the device's paths).
 PLAT_SRCS_network_test += WifiConfig.cpp
+# W40-D14b: the seam and LinuxPlatform.cpp hand Network sysseams::asker() (wifi:apply, bt:on|off).
+PLAT_SRCS_network_test += SysSeams.cpp ControlKeys.cpp
+PLAT_SRCS_linuxplatform_test += SysSeams.cpp

@@ -16,18 +16,22 @@
 
 // The Linux platform's nanoplat::SystemActions (docs/linux/IMPLEMENTATION.md B.6, G7-power):
 //
-// - setWifiEnabled: persist.thimsy.wifi.enabled (1 or 0), which D30net reads at boot, then
-//   `sh /etc/init.d/deferred/D30net start` or `stop` (wpa_supplicant on the first wlan interface,
-//   with its control socket in /run/wpa_supplicant, and udhcpc).
+// - setWifiEnabled: persist.thimsy.wifi.enabled (1 or 0), which D30net reads at boot, then the
+//   session request `wifi:on` or `wifi:off`, for which thimsy-session runs `D30net start` or `stop`
+//   as root (wpa_supplicant on the first wlan interface, with its control socket in
+//   /run/wpa_supplicant, and udhcpc). Nano does not start daemons itself: it will run as user nano
+//   (OA-27, OA-30; W40-D14b).
 // - forgetWifiNetwork: REMOVE_NETWORK <id> and SAVE_CONFIG on wpa_supplicant's control socket
 //   (WpaCtrl.h); the id is wpa_supplicant's own network id.
 // - setBluetoothEnabled: persist.thimsy.bluetooth.enabled (1 or 0), which D35bluetooth reads at
-//   boot; on: `sh /etc/init.d/deferred/D35bluetooth start` (D-Bus and bluetoothd, only on a device
-//   whose device.json has "bluetooth": true and with a controller), then `bluetoothctl power on`
-//   (not when the script failed; tried up to 5 times 500 ms apart while it fails at once, as
-//   bluetoothd may not have registered the controller yet); off: `bluetoothctl power off`, then
-//   `D35bluetooth stop`. When the script says the device has no Bluetooth (status 3: device.json,
-//   the kernel, or no controller), or the image has no D35bluetooth at all, the key goes back to 0.
+//   boot; on: the session request `bt:on` (the session runs `D35bluetooth start`: D-Bus and
+//   bluetoothd, only on a device whose device.json has "bluetooth": true and with a controller),
+//   then `bluetoothctl power on` (not when the request failed; tried up to 5 times 500 ms apart
+//   while it fails at once, as bluetoothd may not have registered the controller yet); off:
+//   `bluetoothctl power off`, then `bt:off`. When the session answers that the device has no
+//   Bluetooth (error:none: the script's status 3, or no D35bluetooth on the image), the key goes
+//   back to 0. bluetoothctl talks to bluetoothd over D-Bus, which group nano may do
+//   (/etc/dbus-1/system.d/thimsy-nano.conf).
 //   switchBluetooth is that whole switch on the caller's thread, for Network::setBtRadio (the PS3
 //   wizard's Turn On/Off, which Nano already calls on a thread of its own).
 //   connectBluetooth: `bluetoothctl connect <mac>`. An image without BlueZ logs that once per call.
@@ -62,9 +66,10 @@ struct Options {
     std::string zoneinfo = "/usr/share/zoneinfo";
     std::string wpaDir = "/run/wpa_supplicant";        // D30net's ctrl_interface
     std::string wpaLocalDir = "/tmp";                  // where this client binds its socket
-    std::string netScript = "/etc/init.d/deferred/D30net";
-    std::string btScript = "/etc/init.d/deferred/D35bluetooth";
-    // Runs a program; empty: runProgram (Run.h).
+    // The session's answer to wifi:on|off and bt:on|off (Run.h); the platform gives
+    // sysseams::asker(). Empty: no session to ask, so the radios' daemons are not switched (logged).
+    SessionAsk ask;
+    // Runs a program (bluetoothctl); empty: runProgram (Run.h).
     std::function<RunResult(const std::vector<std::string>& argv, int timeoutMs)> run;
     // Makes this process follow the zone just set; empty: setenv("TZ", zone) and tzset().
     std::function<void(const std::string& zone)> followZone;
@@ -84,8 +89,8 @@ bool validZoneId(const std::string& id);
 bool validMac(const std::string& mac);
 
 // setBluetoothEnabled's switch, all of it on the caller's thread: the key, then D35bluetooth start
-// and `bluetoothctl power on` (with its tries), or `power off` and D35bluetooth stop. Uses the
-// options' root, btScript, run and pause.
+// and `bluetoothctl power on` (with its tries), or `power off` and bt:off. Uses the options' ask,
+// run and pause.
 void switchBluetooth(bool on, Options options = Options());
 
 std::unique_ptr<nanoplat::SystemActions> create(Options options = Options());

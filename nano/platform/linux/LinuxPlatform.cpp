@@ -32,6 +32,7 @@
 #include "Boot.h"  // W6-boot
 #include "Capabilities.h"  // W6-caps
 #include "Settings.h"  // W6-caps
+#include "SysSeams.h"  // the session's answers, for the radios (W40-D14b)
 #include "ControlKeys.h"  // the session's restart-nano, for the Screen Orientation (W40-D4b)
 #include "Emulators.h"  // W8-EMU
 #include "GamePause.h"  // W28-android-pause
@@ -45,9 +46,14 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->audio = nanolinux::makeAudio();
     platform->volumes = nanolinux::makeVolumes();   // /run/thimsy/volumes.json
     platform->power = nanolinux::power::create();  // G7-power
-    platform->actions = nanolinux::actions::create();  // G7-power
+    // The radios' daemons and wpa-action APPLY are root's: the session runs them (OA-27, W40-D14b).
+    nanolinux::actions::Options actionOptions;
+    actionOptions.ask = nanolinux::sysseams::asker();
+    platform->actions = nanolinux::actions::create(actionOptions);  // G7-power
     platform->input = nanolinux::input::create();  // G7-input
-    platform->net = nanolinux::net::create();  // G7-net: wpa_supplicant and bluetoothctl
+    nanolinux::net::Options netOptions;
+    netOptions.ask = nanolinux::sysseams::asker();
+    platform->net = nanolinux::net::create(netOptions);  // G7-net: wpa_supplicant and bluetoothctl
     platform->boot = nanolinux::boot::create();  // W6-boot: Nano always owns the boot; nothing waits
     platform->caps = nanolinux::caps::create();  // W6-caps: only what Linux implements
     // W6-caps: Nano's preferences; unknown keys fail closed. The Wi-Fi and Bluetooth switches go

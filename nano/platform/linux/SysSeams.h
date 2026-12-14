@@ -23,6 +23,7 @@
 #include <string>
 
 #include "NanoPlatform.h"
+#include "actions/Run.h"
 #include "platform/seams/PerfMode.h"
 
 namespace nanolinux {
@@ -81,7 +82,12 @@ enum class Answer { Ok, Error, Unanswered };
 // not hide it. Unanswered when the answer did not
 // come in time, or when the request's sequence number could not be seen (another request of Nano's
 // was written in between, or the hooks replace the request). Blocks: a worker thread only.
-Answer requestAndWait(const std::string& verb, int timeoutMs);
+// With `error`, an Error answer's text after "error:" goes there.
+Answer requestAndWait(const std::string& verb, int timeoutMs, std::string* error = nullptr);
+
+// requestAndWait as the actions' SessionAsk (actions/Run.h): the radios and wpa-action APPLY go
+// through the session (OA-27; the session's Radios module).
+actions::SessionAsk asker();
 
 // Sends `verb` as a session request (the hooks' or controlkeys::sessionRequest). Does not block.
 void request(const std::string& verb);

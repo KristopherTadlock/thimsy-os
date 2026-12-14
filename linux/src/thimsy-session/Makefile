@@ -46,7 +46,7 @@ LIB_NAMES := atomic_file config json uevent watch
 # The modules, by name (src/modules/*.cpp without ModuleList.cpp), sorted.
 MODULE_NAMES := $(sort $(basename $(notdir $(filter-out %/ModuleList.cpp,$(wildcard $(SRC)/src/modules/*.cpp)))))
 CORE_NAMES := core/InputCodes core/KeyMachine core/SleepPlan core/VolumePolicy core/Supervisor core/Requests \
-	core/NanoJail core/NodePolicy core/Accounts core/GpuEnv core/AudioRoute core/Module core/PowerWatch core/LedEffects io/Sysfs io/Blkid io/Mounter io/Idmap io/Proc \
+	core/NanoJail core/NodePolicy core/Accounts core/RadioVerbs core/GpuEnv core/AudioRoute core/Module core/PowerWatch core/LedEffects io/Sysfs io/Blkid io/Mounter io/Idmap io/Proc \
 	io/Netlink io/Evdev io/Cgroup io/Privileges modules/ModuleList $(MODULE_NAMES:%=modules/%)
 APP_NAMES := Session main
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))

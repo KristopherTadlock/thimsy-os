@@ -768,6 +768,31 @@ class TestS00Base(WorldCase):
         self.assertNotIn("/storage/emulated/0", rh[0])
         self.assertIn("/storage/emulated/0 is a link: not given to nano", self.w.read("dev/kmsg"))
 
+    # W40-D14b: the config folders Nano writes, where they exist, and the time zone's link itself.
+    def test_nano_owner_gives_nanos_config_folders_and_the_zone_link(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        top = self.w.root / cfg.lstrip("/")
+        for d in ("net", "hotkeys", "syncthing"):
+            (top / d).mkdir(exist_ok=True)
+        if os.path.lexists(str(top / "localtime")):
+            (top / "localtime").unlink()
+        os.symlink("/usr/share/zoneinfo/UTC", str(top / "localtime"))
+        (top / ".owner").unlink()
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        rh = [c for c in chown if c[0] == "-Rh"]
+        self.assertEqual(len(rh), 1, chown)
+        for d in ("net", "hotkeys", "syncthing"):
+            self.assertIn(cfg + "/" + d, rh[0])
+        for d in ("nano_bios", "display"):          # not made: skipped
+            self.assertNotIn(cfg + "/" + d, rh[0])
+        self.assertNotIn(cfg + "/localtime", rh[0])
+        self.assertIn(["-h", "1000:1000", cfg + "/localtime"], chown)
+
     def test_release_without_ssh_keeps_the_empty_root(self) -> None:
         for props in (None, "release"):
             with self.subTest(build_props=props):

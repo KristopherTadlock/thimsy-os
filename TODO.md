@@ -1798,7 +1798,7 @@ The Internet Connection wizard's advanced settings go through the WifiConfig sea
 - [ ] SECRETS (owns D30net next): keep the `wpa_cli -a` start and the airplane guard when `wpa_supplicant.conf` moves to `secure/`.
 - [x] Review fixes (2026-12-08): wpa-action and D30net wait for the old udhcpc to end before its pidfile goes; the wizard's values Linux cannot use are left out instead of refusing the join (PA-192); the airplane guard at boot keeps Bluetooth off too (D35bluetooth finds its switch off). Written, uncompiled; `test_net_scripts.py` and `network_test` cases added.
 - [ ] Android check (PARITY PA-192): on the Cube, the wizard with subnet mask 255.255.255.1, and with proxy host `user@proxy`: does gammaos-net join? If Android refuses the whole join, decide whether Linux refuses too.
-- [ ] Non-root Nano (OA-27, OA-30; CU-NET-WIFI-10): Nano's `wpa-action IFACE APPLY ID` run needs root (`ip addr`, `ip route`, udhcpc, `/etc/resolv.conf`, `thimsy-prop set`). With the session verbs below (`wifi:`), add `wifi:apply:<iface>:<hex id>`: thimsy-session checks the two forms and runs wpa-action as root, and Nano's `LinuxNetwork::apply` sends the request instead of running the script. Keep `/storage/.config/thimsy/net/` writable by `nano`, or let the session write the file from Nano's request.
+- [x] *Done in W40-D14b (CU-W40-D14-7, -8, -10).* Non-root Nano (OA-27, OA-30; CU-NET-WIFI-10): Nano's `wpa-action IFACE APPLY ID` run needs root (`ip addr`, `ip route`, udhcpc, `/etc/resolv.conf`, `thimsy-prop set`). With the session verbs below (`wifi:`), add `wifi:apply:<iface>:<hex id>`: thimsy-session checks the two forms and runs wpa-action as root, and Nano's `LinuxNetwork::apply` sends the request instead of running the script. Keep `/storage/.config/thimsy/net/` writable by `nano`, or let the session write the file from Nano's request.
 
 ### Catch-up SYNCTHING: Syncthing on Linux, an optional pack (N-7, 2026-12-08): written, uncompiled
 
@@ -1877,8 +1877,9 @@ The catch-up plan's wave 3 package CORES (DECISIONS.md CU-CORES-1 to 13; FEATURE
 - [ ] Next commit that touches `nano/NanoMenuXmb.cpp` (with an android-surface line): its comments still describe Linux's removed table. Above `seedEmuDefaults`, say "the platform's image definitions (Linux's defaults lists)" for "the platform's own table when it has one (Linux's)"; above `systemsWithoutEmuOff`, replace the example "Linux's built-in PSP, whose PPSSPP is an Android app" with "a system whose only emulator the device's definitions hide (OA-22)" (Linux's PSP now has a PPSSPP default, CU-CORES-1, -2). Comments only; CORES leaves the shared file alone.
 - [ ] Integrator: CORES touched, outside its owned paths, `mods/emulators/retroarch.json`, `ppsspp.json`, `drastic.json`, `scummvm.json`, `portmaster.json` (their `defaults` lists; RetroArch's systems gain `naomi` and `atomiswave`), `linux/schema/emulator-def.schema.json` (`defaults`, `core_options`), `nano/platform/linux/Emulators.{h,cpp}` and `tests/emulators_test.cpp` (outside the Android surface), `scripts/core_sources.py` (six `LINUX_CORES` rows), `linux/tests/test_packages.py` (33 cores, the new build options), `linux/tests/test_emulator_defs.py`, the generated `linux/package/Config.in` and `tools/nano-tree/include-census.json`, `mods/emulators/README.md` and `LIBRARY-FORMAT.md` 4.27.
 
-### Non-root Nano on Linux and Android (nonroot_nano_plan.md): Linux L1 built (W40-D14a, 2026-12-12); L2 and L3 next (follows OA-14, 2026-11-26)
+### Non-root Nano on Linux and Android (nonroot_nano_plan.md): Linux L1 and L2 built (W40-D14a and -D14b, 2026-12-12); L3 next (follows OA-14, 2026-11-26)
 - [ ] W40-D14 device check: after a cold boot and after a hotplug on the ARC-D, `ls -l /dev/dri /dev/input /dev/snd /dev/uinput` shows the groups `nano.conf` names; `/run/thimsy`, `props` and `update` as S00base sets them; `/storage/.config/thimsy` root:nano 1770 and `persist.props` nano's after a setting change; a FAT card's files owned by 1000.
+- [ ] W40-D14b device check: Settings' Wi-Fi switch, a network with a static address (APPLY) and the Bluetooth switch work while the session runs the scripts; `bluetoothctl` as `nano` reaches `org.bluez`; a sleep while a Wi-Fi switch is running ends with the radio as the switch says (CU-W40-D14-10).
 - [ ] W40-D14c (L3): audit that a `nano` process cannot rename `/run/thimsy/props/ro` (props is 2770, not sticky, CU-W40-D14-2); raise `OWNER_VERSION` to 2.
 - **Goal:** Nano runs below root on both builds, with privileged work behind the platform layer (OA-4): `thimsy-session` on Linux; init services, NanoNetBridge and a small root helper on Android.
 - **Today:** Nano is root on both.
@@ -1891,7 +1892,7 @@ The catch-up plan's wave 3 package CORES (DECISIONS.md CU-CORES-1 to 13; FEATURE
   - `/run/thimsy/update` owned by `nano:nano`, mode 0700, made at boot *(L1 done, CU-W40-D14-2.)* (Nano's Linux Updater writes the prepared update's manifest and source there; Catch-up UPDATER).
   - exFAT and vfat mounted with `uid=`/`gid=`. *(L1 done, CU-W40-D14-4.)*
   - A one-time chown of `/storage`. *(L1 done, once per version, CU-W40-D14-4.)*
-  - Session verbs `wifi:`, `bt:` and `perf:` (`wifi:` includes `wifi:apply:<iface>:<hex id>` for NET-WIFI's action script, CU-NET-WIFI-10).
+  - Session verbs `wifi:`, `bt:` and `perf:` (`wifi:` includes `wifi:apply:<iface>:<hex id>` for NET-WIFI's action script, CU-NET-WIFI-10). *(L2 done, W40-D14b, CU-W40-D14-7 and -8; `perf:` was already the session's.)*
   - RLIMIT_RTPRIO, RLIMIT_NICE and RLIMIT_MEMLOCK in place of capabilities, then `setresuid` and `no_new_privs`.
   - The session checks that the game pid Nano names is its own. *(L1 done, CU-W40-D14-6.)*
   - A non-root mode in the headless E2E.

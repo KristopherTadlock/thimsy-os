@@ -724,7 +724,7 @@ The Internet Connection wizard's Save with any manual setting (`NanoMenu::connec
 
 **Airplane mode at boot.** D30net's start before rcD's `deferred-done`, with `persist.thimsy.airplane=1` and no `persist.thimsy.airplane.wifi`, applies airplane mode as the Radios seam would: the Wi-Fi and (on a device with Bluetooth) Bluetooth switches to 0, both memories to what was on. Wi-Fi stays off, and D35bluetooth finds its switch off (CU-NET-WIFI-7).
 
-**Under non-root Nano.** `APPLY` and the settings file need root today (CU-NET-WIFI-10): with OA-27 and OA-30 they become a `wifi:apply:<iface>:<hex id>` request to thimsy-session.
+**Under non-root Nano.** `APPLY` is a `wifi:apply:<iface>:<hex id>` request to thimsy-session, which checks both forms and that the interface is wireless, and runs wpa-action as root (CU-NET-WIFI-10, CU-W40-D14-7); the settings files in `net/` are `nano`'s (CU-W40-D14-10).
 ---
 
 ### B.15 The SyncthingPaths seam (CU-SYNCTHING; FEATURE-GAPS N-7, written)
@@ -1203,6 +1203,7 @@ linux/src/thimsy-session/
                                 scrape (starts thimsy-nano-scrape, as gammaos-nano.rc's scrape_run trigger)
   src/core/NanoJail.*           Nano's mount namespace: /dev/null over the eMMC's block nodes (B.5)
   src/core/Accounts.*           Nano's uid and gid (1000) and the passwd and group readers (W40-D14a)
+  src/core/RadioVerbs.*         wifi: and bt: requests: their forms, the scripts' argv and the answers (W40-D14b)
   src/core/NodePolicy.*         /etc/mdev.d rules applied to /dev at start and per added device:
                                 the GPU, input, sound and uinput groups (OA-27, W40-D14a)
   src/io/                       Netlink, Evdev (KEY_POWER from rk805-pwrkey, volume, SW_LID), Sysfs,

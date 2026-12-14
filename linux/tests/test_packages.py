@@ -1085,10 +1085,12 @@ def bt_packed(pkg):
 
 OTHER = ("etc/init.d/deferred/D35bluetooth", "etc/init.d/deferred/D30net", "var/lib/bluetooth",
          "etc/alsa/conf.d/25-bluealsa.conf", "etc/alsa/conf.d/10-thimsy-default.conf",
-         "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/swap")
+         "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/swap",
+         "etc/dbus-1/system.d/thimsy-nano.conf")
 # EXTRA's files in the fixture: the overlay's and the link (OTHER), thimsy-btaudio (BT_TREE).
 BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "etc/alsa/conf.d/25-bluealsa.conf",
-            "usr/bin/thimsy-btaudio", "usr/share/thimsy/features/bluetooth-audio"]
+            "usr/bin/thimsy-btaudio", "usr/share/thimsy/features/bluetooth-audio",
+            "etc/dbus-1/system.d/thimsy-nano.conf"]
 BT_PACKAGES = ["dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt"]
 
 
@@ -1230,6 +1232,24 @@ class BtPack(unittest.TestCase):
         # The fragment that adds BlueZ to a tier selects it.
         frag = (LINUX / "configs/fragments/bluetooth.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_THIMSY_BTAGENT=y", frag)
+
+    def test_nanos_bus_policy_goes_into_the_pack(self):
+        """W40-D14b: Nano runs as nano and its system actions run bluetoothctl, so the bus lets the
+        nano group call org.bluez (send only; owning the name stays root's). The policy belongs to
+        devices with Bluetooth, with the bus."""
+        rel = "etc/dbus-1/system.d/thimsy-nano.conf"
+        self.assertIn(rel, bt_pack.EXTRA)
+        import xml.etree.ElementTree as ET
+        root = ET.parse(str(LINUX / "board/common/rootfs-overlay" / rel)).getroot()
+        self.assertEqual(root.tag, "busconfig")
+        policies = root.findall("policy")
+        self.assertEqual([p.attrib for p in policies], [{"group": "nano"}])
+        self.assertEqual([(r.tag, r.attrib) for r in policies[0]],
+                         [("allow", {"send_destination": "org.bluez"})])
+        code, _, err = self.run_pack()
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.work / "bluetooth" / rel).is_file())
+        self.assertFalse(os.path.lexists(str(self.target / rel)))
 
     def test_bluetooth_audio_goes_into_the_pack(self):
         """AUDIO-BT: bluez-alsa links libdbus (rule 3), its codec libraries serve only it, and the

@@ -23,13 +23,17 @@
 
 #include <string>
 
+#include "SysSeams.h"
 #include "actions/Network.h"
 
 namespace nanoseam {
 namespace wificonfig {
 
 bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip) {
-    return nanolinux::net::joinWithConfig(ssid, security, key, ip);
+    // wpa-action APPLY is root's: the session runs it (wifi:apply, OA-27, W40-D14b).
+    nanolinux::net::Options o;
+    o.ask = nanolinux::sysseams::asker();
+    return nanolinux::net::joinWithConfig(ssid, security, key, ip, o);
 }
 
 }  // namespace wificonfig

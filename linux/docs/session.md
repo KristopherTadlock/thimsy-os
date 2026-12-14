@@ -103,7 +103,8 @@ Session modules add verbs of their own (Modules, below). A request the table abo
 the module whose verb prefix matches it, so `perf:max` or `reboot:safe` reach their module while
 `sleep` and `eject:<id>` always stay the session's. A verb no module claims gets the table's error,
 as before. An unnumbered module request is answered with its prefix (`perf:ok`). SESSION-SYS's verbs
-(`perf:`, `factory-reset`, `set-time:`, `sync-time`, `reboot:safe`) are listed under System modules.
+(`perf:`, `factory-reset`, `set-time:`, `sync-time`, `reboot:safe`) and the radios' (`wifi:`, `bt:`) are
+listed under System modules.
 
 ### Other keys
 
@@ -832,6 +833,9 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | `set-time:<epochMs>` | Clock | The system clock (`clock_settime`) and the RTC (`RTC_SET_TIME` on `/dev/rtc0`, in UTC). 2000 to 2099 only. | `ok` (an RTC failure is logged; the clock is set); `error:bad time '<x>'` |
 | `sync-time` | Clock | One NTP exchange: `D40time sync` (`ntpd -n -q`, 20 s at most), then the RTC from the clock. Answered when it ends; requests during a run share its answer. | `ok`; `error:no time server answered`; `error:D40time sync exited <n>` |
 | `reboot:safe` | SafeMode | `persist.thimsy.safe_mode_next=1`, then the reboot. | `ok`; `error:cannot write ...` |
+| `wifi:on`, `wifi:off` | Radios | `D30net start` or `stop` (W40-D14b, CU-W40-D14-7). Radios' jobs run one at a time in the order asked, output to `/run/thimsy/log/session-tools.log`; each is killed after 30 s. | `ok` when the script exits 0; `error:exit N`; `error:timed out`; `error:could not run` |
+| `wifi:apply:<iface>:<hex id>` | Radios | `wpa-action <iface> APPLY <id>`: the saved network's address, routes and DNS (NET-WIFI, CU-NET-WIFI-10). The interface is 1 to 15 of `[A-Za-z0-9_.-]` and must have `/sys/class/net/<iface>/wireless`; the id is 1 to 64 lower-case hex digits. | as above; `error:not a wireless interface`; `error:bad interface name`, `error:bad network id` at once |
+| `bt:on`, `bt:off` | Radios | `D35bluetooth start` or `stop` (D-Bus, bluetoothd, the agent). Nano then runs `bluetoothctl` itself; the bus lets group `nano` call `org.bluez` (`/etc/dbus-1/system.d/thimsy-nano.conf`, in the Bluetooth pack). | as above; `error:none` when the device has no Bluetooth (the script's 3) or the image no D35bluetooth (`bt:off` is then `ok`) |
 
 **Keys they watch.**
 
