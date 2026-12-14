@@ -155,6 +155,23 @@ inline PadCodes codesOf(int fd) {
     return storedCodes(fd);
 }
 
+// A captured key in the code space Nano's editors store and gammapad and thimsy-padd read their rules
+// in (NanoPadRemap.h): gammapad's virtual pad's own codes, where 307 is the left button and 308 the
+// top, crossed against gamepad.rst (NanoPadTransform.h's ruleFromStandard does the same for padd).
+// Custom Button Actions' "press a button" capture stores what it reads raw, before unswap. On Android
+// that is the virtual pad's code already (the XInput family: unchanged here). On Linux a thimsy-padd
+// device sends gamepad.rst codes (Thimsy Gamepad) or the pad's own family (a mirror), so the key is
+// turned into the virtual pad's code for its position: stored raw, a rule on the left button would
+// be read by padd as one on the top. Any other device (a keyboard, a raw node with gammapad off) is
+// left as read, as before.
+inline int ruleFromStandard(int code) { return code == BTN_NORTH ? BTN_WEST : code == BTN_WEST ? BTN_NORTH : code; }
+template <typename IsPad, typename Codes>
+inline int ruleCodeWith(int fd, int code, IsPad isPad, Codes codes) {
+    if (fd < 0 || !isPad(fd)) return code;
+    return ruleFromStandard(android::bmap::toStandard(codes(fd), code));
+}
+inline int ruleCode(int fd, int code) { return ruleCodeWith(fd, code, isGammapadPad, codesOf); }
+
 // unswap's work for a source whose pad check is isPad(fd) (an open device, or Linux's intercept tap,
 // which has no fd to ask and whose every batch is from a thimsy-padd device: unswapTagged), with ABXY
 // Swap read by swap() (swapOn; the host tests give their own, test/unit/NanoAbxy_test.cpp) and the

@@ -3373,7 +3373,12 @@ void NanoMenu::pollInput() {
                 (ev.type == EV_KEY || ev.type == EV_ABS)) {
                 ssReleaseTaken(ev);
                 gpCaptureEvent(fd, ev.type, ev.code, ev.value);
-                if (ev.type == EV_KEY) gpCaptureHandleKey(ev.code, ev.value);
+                // Stored in gammapad's code space (nanoabxy::ruleCode: the virtual pad's own code on
+                // Android, unchanged; a thimsy-padd device's turned into it). The menu feed's keys are
+                // gamepad.rst codes already (readTap).
+                if (ev.type == EV_KEY)
+                    gpCaptureHandleKey(fd == mMenuFeedFd ? nanoabxy::ruleFromStandard(ev.code)
+                                                         : nanoabxy::ruleCode(fd, ev.code), ev.value);
                 continue;
             }
             // The feed's buttons were read by each pad's print already (LinuxInputPolicy::readTap).

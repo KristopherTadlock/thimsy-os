@@ -128,6 +128,45 @@ TEST(Abxy, EveryFamilyReadsTheTopAndLeftButtonsAtTheirPositions) {
     EXPECT_EQ(storedCodes(raw), PadCodes::Standard);
 }
 
+// The action editor's capture stores gammapad's code space (NanoPadRemap.h: 307 the left button, 308
+// the top), which thimsy-padd reads its rules in (ButtonActions::ruleCode).
+TEST(Abxy, ACapturedKeyIsStoredInGammapadsCodeSpace) {
+    const auto pad = [](int) { return true; };
+    const auto notPad = [](int) { return false; };
+    // gammapad's virtual pad sends that space itself: every code is stored as read (Android).
+    const int virt = freshFd(980);
+    setCodes(virt, PadCodes::XInput);
+    for (int code = 0; code <= KEY_MAX; ++code) {
+        ASSERT_EQ(ruleCodeWith(virt, code, pad, storedCodes), code) << code;
+    }
+    // Thimsy Gamepad sends gamepad.rst codes: its left button (BTN_WEST, 308) is the space's 307 ("X
+    // (West)" in the editor's list), its top (BTN_NORTH, 307) the space's 308; nothing else moves.
+    const int thimsy = freshFd(981);
+    setCodes(thimsy, PadCodes::Standard);
+    EXPECT_EQ(ruleCodeWith(thimsy, BTN_WEST, pad, storedCodes), 307);
+    EXPECT_EQ(ruleCodeWith(thimsy, BTN_NORTH, pad, storedCodes), 308);
+    for (int code = 0; code <= KEY_MAX; ++code) {
+        if (code == BTN_WEST || code == BTN_NORTH) continue;
+        ASSERT_EQ(ruleCodeWith(thimsy, code, pad, storedCodes), code) << code;
+    }
+    // padd's mirror of an xpad pad keeps the pad's family: as the virtual pad. The first Xbox
+    // Bluetooth firmware's codes go to their positions (its X is 306, its Y 307, its LB 308).
+    const int legacy = freshFd(982);
+    setCodes(legacy, PadCodes::XboxBtLegacy);
+    EXPECT_EQ(ruleCodeWith(legacy, 306, pad, storedCodes), 307);
+    EXPECT_EQ(ruleCodeWith(legacy, 307, pad, storedCodes), 308);
+    EXPECT_EQ(ruleCodeWith(legacy, 308, pad, storedCodes), BTN_TL);
+    // A device that is no pad of gammapad's or padd's (a keyboard, a raw node with gammapad off on
+    // Android) is stored as read, whatever its family.
+    EXPECT_EQ(ruleCodeWith(thimsy, BTN_WEST, notPad, storedCodes), BTN_WEST);
+    EXPECT_EQ(ruleCodeWith(legacy, 306, notPad, storedCodes), 306);
+    EXPECT_EQ(ruleCodeWith(-1, BTN_WEST, pad, storedCodes), BTN_WEST);
+    // The menu feed's keys are gamepad.rst codes already.
+    EXPECT_EQ(nanoabxy::ruleFromStandard(BTN_WEST), 307);
+    EXPECT_EQ(nanoabxy::ruleFromStandard(BTN_NORTH), 308);
+    EXPECT_EQ(nanoabxy::ruleFromStandard(BTN_SOUTH), BTN_SOUTH);
+}
+
 TEST(Abxy, AReleaseTakesItsPressesCode) {
     const int fd = freshFd(940);
     decode(fd, tag(1), true, false);
