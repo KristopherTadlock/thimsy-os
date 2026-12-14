@@ -14,7 +14,8 @@
 # The patches are applied here from a version folder, so Buildroot's own sdl2
 # (another recipe, never selected with this one) never reads them.
 #
-# The tarballs' sha256 are GitHub's asset digests (thimsy-sdl2.hash).
+# The tarballs' sha256 are GitHub's asset digests, in a hash file per version
+# (2.32.10/ and 2.32.74/thimsy-sdl2.hash, DECISIONS.md CU-W40-A4-2).
 
 ifeq ($(BR2_PACKAGE_THIMSY_SDL2_COMPAT),y)
 THIMSY_SDL2_VERSION = 2.32.74

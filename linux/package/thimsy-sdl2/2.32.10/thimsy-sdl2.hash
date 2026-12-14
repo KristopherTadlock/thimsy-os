@@ -1,0 +1,8 @@
+# SDL 2 with Thimsy's patches (BR2_PACKAGE_THIMSY_SDL2_REAL). Each version the
+# recipe can pick has its own hash file, since both archives carry a
+# LICENSE.txt of their own (DECISIONS.md CU-W40-A4-2).
+# The tarball: GitHub's sha256 digest of the release asset (read from the
+# release's API entry, 2026-12-08; libsdl.org signs it, *.tar.gz.sig).
+sha256  5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165  SDL2-2.32.10.tar.gz
+# The licence file: hashed from the download on 2026-12-11 (linux/tools/pin_hashes.py).
+sha256  97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127  LICENSE.txt

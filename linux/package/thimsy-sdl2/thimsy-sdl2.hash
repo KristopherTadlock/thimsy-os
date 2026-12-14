@@ -1,9 +1,0 @@
-# The tarballs: GitHub's sha256 digests of the release assets (read from the
-# releases' API entries, 2026-12-08; libsdl.org signs them, *.tar.gz.sig).
-# SDL 2 with Thimsy's patches (BR2_PACKAGE_THIMSY_SDL2_REAL):
-sha256  5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165  SDL2-2.32.10.tar.gz
-# sdl2-compat on Thimsy's SDL3 (BR2_PACKAGE_THIMSY_SDL2_COMPAT):
-sha256  ec68abde77e2e459c8abc4f9587b8976b5d2a657b2bfda2fb3a079b0f8924588  sdl2-compat-2.32.74.tar.gz
-# TODO(G10): the licence files' hashes are filled in at the first download,
-# which is not allowed now:
-# sha256  <hash>  LICENSE.txt

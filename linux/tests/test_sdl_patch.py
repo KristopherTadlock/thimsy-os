@@ -305,11 +305,15 @@ class RecipeTest(unittest.TestCase):
         self.assertNotIn("CMAKE_INSTALL_LIBDIR", mk)
 
     def test_hashes(self):
-        for pkg, tarballs in (("thimsy-sdl2", ("SDL2-2.32.10.tar.gz", "sdl2-compat-2.32.74.tar.gz")),
-                              ("thimsy-sdl3", ("SDL3-3.4.22.tar.gz",))):
-            h = self.read(pkg, pkg + ".hash")
-            for t in tarballs:
-                self.assertRegex(h, r"(?m)^sha256  [0-9a-f]{64}  %s$" % re.escape(t))
+        """Each tarball and its LICENSE.txt are pinned; thimsy-sdl2 has a hash file per
+        version, since its two archives' licence texts differ (CU-W40-A4-2)."""
+        for hash_file, tarball in (("thimsy-sdl2/2.32.10/thimsy-sdl2.hash", "SDL2-2.32.10.tar.gz"),
+                                   ("thimsy-sdl2/2.32.74/thimsy-sdl2.hash", "sdl2-compat-2.32.74.tar.gz"),
+                                   ("thimsy-sdl3/thimsy-sdl3.hash", "SDL3-3.4.22.tar.gz")):
+            h = (LINUX / "package" / hash_file).read_text(encoding="utf-8")
+            for f in (tarball, "LICENSE.txt"):
+                self.assertRegex(h, r"(?m)^sha256  [0-9a-f]{64}  %s$" % re.escape(f), hash_file)
+        self.assertFalse((LINUX / "package" / "thimsy-sdl2" / "thimsy-sdl2.hash").exists())
 
 
 class FragmentTest(unittest.TestCase):

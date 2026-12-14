@@ -1,0 +1,8 @@
+# sdl2-compat on Thimsy's SDL3 (BR2_PACKAGE_THIMSY_SDL2_COMPAT). Each version
+# the recipe can pick has its own hash file, since both archives carry a
+# LICENSE.txt of their own (DECISIONS.md CU-W40-A4-2).
+# The tarball: GitHub's sha256 digest of the release asset (read from the
+# release's API entry, 2026-12-08; libsdl.org signs it, *.tar.gz.sig).
+sha256  ec68abde77e2e459c8abc4f9587b8976b5d2a657b2bfda2fb3a079b0f8924588  sdl2-compat-2.32.74.tar.gz
+# The licence file: hashed from the download on 2026-12-11 (linux/tools/pin_hashes.py).
+sha256  0164aec3168ca9606c1f6066e879b4e8c7f2e46a838391f284348ab0aa1eabf2  LICENSE.txt

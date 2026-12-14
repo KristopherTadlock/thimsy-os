@@ -1,6 +1,5 @@
 # The tarball: GitHub's sha256 digest of the release asset (read from the
 # release's API entry, 2026-12-08; SDL signs it, SDL3-3.4.22.tar.gz.sig).
 sha256  60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427  SDL3-3.4.22.tar.gz
-# TODO(G10): the licence file's hash is filled in at the first download, which
-# is not allowed now:
-# sha256  <hash>  LICENSE.txt
+# Hashed from the downloads on 2026-12-11 (linux/tools/pin_hashes.py).
+sha256  1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd  LICENSE.txt
