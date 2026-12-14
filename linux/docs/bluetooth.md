@@ -179,7 +179,8 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
 
 - The agent exports an MPRIS player (`org.mpris.MediaPlayer2.Player`) at
   `/org/thimsy/btagent/player` and registers it with `org.bluez.Media1.RegisterPlayer` on the
-  controller, after the agent registers and again when bluetoothd comes back.
+  controller, after the agent registers, again when bluetoothd comes back, and again when the
+  controller's own object goes and returns while bluetoothd stays (CU-REVIEW-20).
 - BlueZ's AVRCP target calls the player's `Play`, `Pause`, `Stop`, `Next` and `Previous` for the
   remote's buttons (`PlayPause` too); each becomes one command in `sys.gammaos.nano.media`, which
   Nano runs and clears. `Seek`, `SetPosition` and `OpenUri` are not supported. While Nano has
