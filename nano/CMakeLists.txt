@@ -29,7 +29,7 @@
 #                                 NANO_WITH_MEDIA (CU-IMG)
 #   nano_stubs           static   compat/stubs/src/*.cpp (B.4's layer-2 stubs; G4)
 #   nano_core            static   [core], minus the files a feature switch leaves out (cmake/features.cmake)
-#   nano_platform_linux  static   [linux] minus main_linux.cpp, ShellGate.cpp and rescue_main.cpp,
+#   nano_platform_linux  static   [linux] minus main_linux.cpp, ShellGate.cpp, rescue_main.cpp and padshell/,
 #                                 plus [drm]                                                     (G9)
 #   nano_shellgate       static   platform/linux/ShellGate.cpp (the --wrap targets, B.5)        (G9)
 #   nano_platform_host   static   [host] minus main_headless.cpp                                (G5)
@@ -37,6 +37,7 @@
 #   thimsy-nano          exe      main_linux.cpp, the generated [dropped-linux] stubs           (G9)
 #   nano_rescue          static   [rescue] (nano-rescue's shared core)                    (W40-D13a)
 #   thimsy-rescue        exe      platform/linux/rescue/rescue_main.cpp                   (W40-D13a)
+#   thimsy-pad-shell     exe      platform/linux/padshell/ (system() through the gate)     (W40-D5c)
 #   thimsy-nano-scrape   exe      [scrape]
 #   nano-headless        exe      main_headless.cpp, the generated stubs and GL stub            (G5)
 #   nano_unit_tests      custom   one program per test/unit/*_test.cpp (unit-closure.txt), CTest
@@ -165,6 +166,8 @@ set(NANO_STUBGEN_FROM ${NANO_SRC_dropped_linux} ${NANO_LEFT_OUT})
 set(NANO_LINUX_MAIN "platform/linux/main_linux.cpp")
 set(NANO_LINUX_SHELLGATE "platform/linux/ShellGate.cpp")
 set(NANO_LINUX_RESCUE_MAIN "platform/linux/rescue/rescue_main.cpp")
+set(NANO_LINUX_PADSHELL "platform/linux/padshell/PadShell.cpp")
+set(NANO_LINUX_PADSHELL_MAIN "platform/linux/padshell/pad_shell_main.cpp")
 set(NANO_LINUX_DRM_BUFFERS "platform/linux/display/DrmBuffersGbm.cpp")
 set(NANO_LINUX_EGL_WRAPS "platform/linux/display/EglWraps.cpp")
 set(NANO_LINUX_WRAPS_FILE "${NANO_DIR}/platform/linux/linker-wraps.txt")
@@ -446,7 +449,8 @@ if(NANO_BUILD_LINUX)
     nano_dep_standard(alsa REQUIRED)
 
     set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm})
-    list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" "${NANO_LINUX_RESCUE_MAIN}")
+    list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" "${NANO_LINUX_RESCUE_MAIN}"
+                           "${NANO_LINUX_PADSHELL}" "${NANO_LINUX_PADSHELL_MAIN}")
     list(TRANSFORM _plat PREPEND "${NANO_DIR}/")
     if(NANO_WITH_MEDIA)
         list(APPEND _plat ${NANO_COMPAT_MEDIA_SOURCES})
@@ -485,6 +489,20 @@ if(NANO_BUILD_LINUX)
     target_link_libraries(thimsy-rescue PRIVATE nano_rescue nano_flags)
     nano_link_group(thimsy-rescue nano_platform_linux nano_core)
     install(TARGETS thimsy-rescue RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+    # thimsy-pad-shell (PADD-ACTIONS, CU-W40-D5-10): Run Shell Command's program, which thimsy-session
+    # starts as an ordinary user. It is system() through the shell gate and nothing else, so it links
+    # the compat layer and the gate as the scraper does, not nano_core.
+    foreach(_f IN ITEMS "${NANO_LINUX_PADSHELL}" "${NANO_LINUX_PADSHELL_MAIN}")
+        if(NOT _f IN_LIST NANO_SRC_linux)
+            message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${_f} (W40-D5c)")
+        endif()
+    endforeach()
+    add_executable(thimsy-pad-shell "${NANO_DIR}/${NANO_LINUX_PADSHELL_MAIN}" "${NANO_DIR}/${NANO_LINUX_PADSHELL}")
+    target_include_directories(thimsy-pad-shell PRIVATE "${NANO_DIR}/platform/linux")
+    target_link_libraries(thimsy-pad-shell PRIVATE nano_compat nano_shellgate nano_flags)
+    nano_wrap(thimsy-pad-shell ${NANO_SHELL_WRAPS})
+    install(TARGETS thimsy-pad-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # --- the host: nano_platform_host, nano_glstub and nano-headless (G5) -------------------------------

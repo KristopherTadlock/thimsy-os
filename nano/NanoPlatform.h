@@ -728,9 +728,10 @@ enum class Cap {
     // Custom Button Actions' Launch Activity: an Android activity. The firmware only; Linux has no
     // activities (OQ-ACTIONS, DECISIONS.md CU-W40-D5-3).
     PadActionActivity,
-    // Custom Button Actions' Launch App and Run Shell Command. The firmware; on Linux once the
-    // session carries them out (a library entry or definition launched, a command run as the nano
-    // user under the shell gate: OQ-ACTIONS), not yet (CU-W40-D5-3).
+    // Custom Button Actions' Launch App and Run Shell Command. The firmware; Linux with thimsy-padd
+    // (OQ-ACTIONS): the home starts an emulator definition padd asks for (platform/seams/PadOpen.h,
+    // CU-W40-D5-9), and the session runs a command as an ordinary user under the shell gate
+    // (thimsy-pad-shell, CU-W40-D5-10).
     PadActionLaunch,
     // Gamepad Settings > Button Mapping > Per-App Actions: rules for the app in front. The firmware's
     // apps are Android packages; Linux's are the emulator definitions (Emulators::padActionApps),

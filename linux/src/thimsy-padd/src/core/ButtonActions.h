@@ -29,8 +29,10 @@
 //   them, Power, Sleep, Volume and Brightness, as it does on the device's own keys, CU-W40-D5-7);
 //   Set Property writes the key when it is one of Android's own gammaos keys
 //   (persist.gammaos. or sys.gammaos.), and refuses Thimsy's runtime keys and anything else; Launch
-//   App, Launch Activity and Run Shell Command are not carried out on Linux yet (Nano hides them:
-//   Cap::PadActionLaunch, Cap::PadActionActivity) and are only noted.
+//   App names an emulator definition, which the Router hands to the home Nano (kPadOpenKey) after
+//   closing a running game, and Run Shell Command goes to the session's PadShell module, which runs
+//   it as an ordinary user under the shell gate's rules (CU-W40-D5-9, -10); Launch Activity is
+//   Android's only (Nano hides it: Cap::PadActionActivity) and is only noted.
 #pragma once
 
 #include <cstdint>
@@ -52,6 +54,10 @@ struct ActionStep {
         PadTap,  // a press and release of gamepad button `code` (gammapad space: deviceCode turns it
                  // into the controller's codes) on the controller's own pad
         Set,     // the store: `key` = `value`
+        OpenApp, // Launch App: emulator definition `value`, started by the home Nano with no game,
+                 // after a running game has closed (CU-W40-D5-9)
+        Shell,   // Run Shell Command: `value`, run by the session as an ordinary user under the
+                 // shell gate's rules (CU-W40-D5-10)
         Note,    // nothing done; `value` says why (the log)
     };
     Kind kind = Kind::Note;

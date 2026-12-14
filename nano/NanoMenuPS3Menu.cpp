@@ -110,6 +110,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/BtPairing.h"     // the Bluetooth wizard's discoverable window and refusal (CU-MENU-A-4)
 #include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
+#include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
 
@@ -1444,7 +1445,7 @@ enum {
 // Custom Button Actions needs the pad daemon to carry them out (Cap::PadActions), Per-App Actions a
 // list of what can be in front (Cap::PerAppPadActions), and an action's Launch Activity, Launch App
 // and Run Shell Command their platform half (Cap::PadActionActivity, Cap::PadActionLaunch; C-4e,
-// C-4f, DECISIONS.md CU-W40-D5-3). gpAct, the action type list and the Quick Menu's builders leave
+// C-4f, DECISIONS.md CU-W40-D5-3, CU-W40-D5-9, CU-W40-D5-10). gpAct, the action type list and the Quick Menu's builders leave
 // out a row this answers false for.
 static bool ps3QuickActionAvailable(int qa) {
     const nanoplat::Platform& platform = nanoplat::get();
@@ -4973,10 +4974,27 @@ std::string NanoMenu::actButtonName(int code) {
 
 std::string NanoMenu::actionAppLabel(const std::string& pkg) {
     for (const auto& a : mAppEntries) if (a.packageName == pkg) return a.label.empty() ? pkg : a.label;
-    // A Per-App scope on Linux names an emulator definition (CU-W40-D5-6).
-    if (pkg == mActionScopePkg)
-        for (const auto& a : perAppActionApps()) if (a.id == pkg) return a.label;
+    // A Per-App scope, and Launch App's target, on Linux name an emulator definition (CU-W40-D5-6,
+    // CU-W40-D5-9). The firmware has no such list (nullopt): its apps are mAppEntries, read above.
+    if (std::optional<std::vector<nanoplat::PadActionApp>> apps = nanoplat::get().emulators->padActionApps())
+        for (const auto& a : *apps) if (a.id == pkg) return a.label;
     return pkg;
+}
+
+void NanoMenu::padOpenTick() {
+    // Launch App on Linux (CU-W40-D5-9): padd asked the home to start an app. Four times a second;
+    // only while the home could start it now, so a request that waits too long goes stale in the
+    // seam (kPadOpenFreshMs) and never starts something late. Always empty on the firmware.
+    const int64_t now = uptimeMillis();
+    if (now - mPadOpenPolledMs < 250) return;
+    mPadOpenPolledMs = now;
+    if (mOverlayMode || !isLaunchReady() || biosWorkerBusy() || mLaunchPending || mWaitForRelease
+            || mLaunchFadeStart != 0)
+        return;
+    if (std::optional<std::string> id = nanoseam::padopen::take()) {
+        ALOGI("NanoMenu: a button action launches %s", id->c_str());
+        launchInstalledApp(*id, false);
+    }
 }
 
 std::string NanoMenu::actionSummary(const std::string& spec) {
@@ -5102,20 +5120,21 @@ void NanoMenu::buildActionKeyList(Ps3Level& out) {
 }
 
 void NanoMenu::buildActionAppList(Ps3Level& out) {
-    if (mAppEntries.empty()) loadInstalledApps();
+    // The apps Per-App Actions lists: the installed packages on the firmware, the emulator
+    // definitions on Linux, which the home starts for the action (CU-W40-D5-9).
+    const std::vector<nanoplat::PadActionApp> apps = perAppActionApps();
     out.items.clear(); out.sel = 0; out.screenKind = 0; out.title = "Launch App";
     mActionListKind = 1;
     GLuint ic = iconTexForIcon(74), nm = nmapForIcon(74);
     actAddSearchRow(out, ic, nm);
     size_t searchRows = out.items.size();
-    for (const auto& a : mAppEntries) {
-        std::string label = a.label.empty() ? a.packageName : a.label;
-        if (!actionFilterMatch(label) && !actionFilterMatch(a.packageName)) continue;
-        Ps3Item it; it.kind = PS3_QUICK; it.a = QA_ACTION_SETAPP; it.value = a.packageName;
-        it.label = label; it.iconTex = ic; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it);
+    for (const auto& a : apps) {
+        if (!actionFilterMatch(a.label) && !actionFilterMatch(a.id)) continue;
+        Ps3Item it; it.kind = PS3_QUICK; it.a = QA_ACTION_SETAPP; it.value = a.id;
+        it.label = a.label; it.iconTex = ic; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it);
     }
     if (out.items.size() == searchRows) { Ps3Item it; it.kind = PS3_QUICK; it.a = QA_NOOP;
-        it.label = mAppEntries.empty() ? "No apps installed" : "No matches"; it.iconTex = ic; it.nmapTex = nm;
+        it.label = apps.empty() ? "No apps installed" : "No matches"; it.iconTex = ic; it.nmapTex = nm;
         it.iconR = it.iconG = it.iconB = 0.6f; out.items.push_back(it); }
     out.sel = mActionListFilter.empty() ? (int)searchRows : 0;
 }

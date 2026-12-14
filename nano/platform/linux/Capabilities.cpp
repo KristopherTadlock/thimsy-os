@@ -170,7 +170,7 @@ constexpr Rule kRules[] = {
     // The owner's Linux settings split (W40-C9): Linux's power is the Performance Mode profiles.
     {Cap::BatterySaver, never(), kNone, "no battery saver of its own (Performance Mode's profiles instead)"},
     {Cap::PadActionActivity, never(), kNone, "no Android activities (OQ-ACTIONS: the 'act' action stays hidden)"},
-    {Cap::PadActionLaunch, never(), kNone, "PADD-ACTIONS: the session's launch and shell half is not written (CU-W40-D5-3)"},
+    {Cap::PadActionLaunch, marker("pad-actions"), kNone, "PADD-ACTIONS: padd fires them; the home starts the app, the session's PadShell runs thimsy-pad-shell (CU-W40-D5-9, -10)"},
     {Cap::PerAppPadActions, marker("pad-actions"), kNone, "PADD-ACTIONS: the picker lists the emulator definitions (CU-W40-D5-6)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);

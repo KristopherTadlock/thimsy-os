@@ -90,7 +90,8 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
 }
 
 // W40-D5: thimsy-padd's marker shows Custom Button Actions and, since D5b, Per-App Actions, whose
-// picker lists the emulator definitions (CU-W40-D5-6).
+// picker lists the emulator definitions (CU-W40-D5-6), and since D5c Launch App and Run Shell
+// Command (CU-W40-D5-9, -10).
 TEST_F(CapabilityRulesTest, PadActionsMarker) {
     EXPECT_FALSE(nanolinux::caps::create()->has(Cap::PadActions));
     EXPECT_FALSE(nanolinux::caps::create()->has(Cap::PerAppPadActions));
@@ -98,7 +99,7 @@ TEST_F(CapabilityRulesTest, PadActionsMarker) {
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_TRUE(caps->has(Cap::PadActions));
     EXPECT_TRUE(caps->has(Cap::PerAppPadActions));
-    EXPECT_FALSE(caps->has(Cap::PadActionLaunch));     // the session's half, later
+    EXPECT_TRUE(caps->has(Cap::PadActionLaunch));      // the home and the session's PadShell
     EXPECT_FALSE(caps->has(Cap::PadActionActivity));   // Android activities
 }
 
@@ -190,7 +191,7 @@ TEST_F(CapabilityRulesTest, NeverAndDefines) {
     EXPECT_FALSE(caps->has(Cap::AppButtonMappings));
     EXPECT_FALSE(caps->has(Cap::BatterySaver));        // W40-C9: Android's alone
     EXPECT_FALSE(caps->has(Cap::PadActionActivity));   // W40-D5: Android activities
-    EXPECT_FALSE(caps->has(Cap::PadActionLaunch));     // W40-D5: the session's half, later
+    EXPECT_FALSE(caps->has(Cap::PadActionLaunch));     // W40-D5c: padd's marker (not touched here)
     EXPECT_TRUE(caps->has(Cap::FactoryReset));         // its marker
     EXPECT_FALSE(caps->has(Cap::Applications));        // a runtime key, not a marker
     // This test program is built without the feature defines.
