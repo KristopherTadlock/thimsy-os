@@ -70,6 +70,9 @@ PACKINS=$R/usr/share/thimsy/pack-ins
 SEED=$R/run/thimsy/firstboot.seed
 NANO_INDEX_DIR=$R/data/system/nano_scrape
 SCRAPE_RELOAD=sys.gammaos.nano.scrape_reload
+# Nano's user and group (users.table), by number, as S00base has them: the
+# index is Nano's file.
+NANO_ID=1000
 # The kernel's random GUIDs: a new one on every read.
 UUID_SRC=$R/proc/sys/kernel/random/uuid
 # The entries (E.6; gpt_check.py's INFO_INDEX and GAMES_INDEX).
@@ -466,9 +469,22 @@ seed_index() {
 		thimsy_warn $TAG "could not read the new drive's serial"
 		return 1
 	}
-	mkdir -p "$NANO_INDEX_DIR" && chmod 0700 "$NANO_INDEX_DIR" || return 1
+	# The folder and the index are nano's, with the modes Nano gives them:
+	# this runs as root, after S00base's nano_owner gave /data's tree to
+	# nano, and Nano (uid 1000) reads the index and writes it again. The
+	# index is nano's before it takes its name. /data/system is nano's, so
+	# a folder that is a link there is not followed, and the links
+	# themselves are what chown -h would change.
+	if [ -L "$NANO_INDEX_DIR" ]; then
+		thimsy_warn $TAG "${NANO_INDEX_DIR#"$R"} is a link: Nano's box art index is not written"
+		return 1
+	fi
+	mkdir -p "$NANO_INDEX_DIR" && "$CHOWN" -h "$NANO_ID:$NANO_ID" "$NANO_INDEX_DIR" &&
+		chmod 0700 "$NANO_INDEX_DIR" || return 1
+	rm -f "$_index.tmp"
 	sed "s|@GAMES@|/storage/$EXFAT_ID|g" "$PACKINS/nano-index.json" > "$_index.tmp" &&
-		chmod 0600 "$_index.tmp" && mv -f "$_index.tmp" "$_index" || {
+		chmod 0600 "$_index.tmp" && "$CHOWN" -h "$NANO_ID:$NANO_ID" "$_index.tmp" &&
+		mv -f "$_index.tmp" "$_index" || {
 		rm -f "$_index.tmp"
 		return 1
 	}

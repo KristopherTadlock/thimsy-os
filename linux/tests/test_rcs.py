@@ -3129,6 +3129,12 @@ class TestD60PackIns(D60Case):
         self.assertEqual(item["box"], "/storage/1234-ABCD/ES-DE/downloaded_media/nes/covers/New.png")
         self.assertEqual(os.stat(str(self.w.root / self.INDEX)).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(str(self.w.root / "data/system/nano_scrape")).st_mode & 0o777, 0o700)
+        # Nano's (uid 1000), which reads and rewrites it: the folder, and the index before it
+        # takes its name (review C3: both were root's, 0700 and 0600, so Nano could not open them).
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertEqual(chown, [["-h", "1000:1000", "/data/system/nano_scrape"],
+                                 ["-h", "1000:1000", "/" + self.INDEX + ".tmp"]])
+        self.assertFalse((self.w.root / (self.INDEX + ".tmp")).exists())
         props = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
         self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1234-ABCD"], props)
 
@@ -3152,6 +3158,19 @@ class TestD60PackIns(D60Case):
         self.w.write(self.INDEX, '{\n  "version": 2,\n  "items": []\n}\n')
         self.w.run(self.D60, "start")
         self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+
+    def test_an_index_folder_that_is_a_link_is_not_written_through(self) -> None:
+        # /data/system is nano's: root neither writes nor changes owners through a link there.
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        (self.w.root / "data/system").mkdir(parents=True)
+        os.symlink(str(elsewhere), str(self.w.root / "data/system/nano_scrape"))
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown"])
+        self.assertIn("/data/system/nano_scrape is a link", self.w.read("dev/kmsg"))
+        self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
 
     def test_a_mount_failure_still_makes_the_drive(self) -> None:
         self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "mount-exfat"})
