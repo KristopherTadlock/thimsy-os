@@ -533,11 +533,16 @@ void Session::launchJail(std::vector<std::string>* mask, std::vector<std::string
     *dirs = jailDirsFor(rootShared_, !mask->empty());
 }
 
-// A module's plug change (PlugWake): a doze ends with the screen on.
+// A module's plug change (PlugWake) or the request "wake" (Doze): a doze ends with the screen on.
+// A Power press under way belongs to this wake, as the press that resumed a suspended device does
+// (KeyMachine::noteResumed): Nano's home wakes its own sleep loop on Power's press and asks for
+// "wake" (sys.gammaos.nano.dowake) before the release comes, and the release's sleep would
+// otherwise doze the device again at once.
 void Session::wakeScreen(const std::string& why) {
     if (!dozing_) return;
     log("doze: " + why + " wakes the screen");
     wakeFromDoze();
+    keys_.noteResumed(monoNow());
 }
 
 // From a wake step before the backlight comes back: this wake stays dark, and the device sleeps

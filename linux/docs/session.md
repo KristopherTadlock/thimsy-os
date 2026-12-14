@@ -521,7 +521,9 @@ docked Cube up: the screen off and the game stopped, no suspend, so a controller
 this, `sys.thimsy.dock.idle` is `1`. Under a game, padd sends the request `wake` for a button or the
 d-pad (never a stick, at most once per 2 s), and the game gets none of that press; at the home, Nano's
 own sleep loop reads the buttons and wakes, and its `sys.gammaos.nano.dowake=1` is the same `wake`
-(its control keys' row). `wake` ends the doze with the screen on, as Power does. Pulling the TV or
+(its control keys' row). `wake` ends the doze with the screen on, as Power does; a Power press under
+way when it comes is that wake's press, as after a resume, so its release does not doze again (Nano's
+home wakes on Power's press and asks for `wake` before the release). Pulling the TV or
 the power while dozing lets the doze go and the sleep completes (the suspend). On battery or undocked
 nothing changes. nano-144 also wakes a sleeping Cube when a monitor is plugged in; here an undocked
 device suspends, and a TV's hot-plug is no wakeup source (Phase 0, TODO.md). `device.json`

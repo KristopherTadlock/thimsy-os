@@ -988,6 +988,43 @@ class DockedOutput(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class DockedDozeWake(SessionCase):
+    """Dock wake (DECISIONS.md CU-W40-D7-4): docked on outside power a sleep dozes. Power wakes it;
+    Nano's home wakes its own sleep loop on the same press and asks for "wake"
+    (sys.gammaos.nano.dowake, controlkeys.d/dock-wake.inc) before the release. That release must not
+    doze the device again. The test writes the display key DisplayRoute would."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/sys/class/power_supply/ac/type", "Mains\n")
+        r.write("/sys/class/power_supply/ac/online", "1\n")
+
+    def test_a_power_press_nano_already_woke_on_does_not_doze_again(self):
+        self.set_prop("sys.thimsy.display.hdmi", "1")
+        wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")   # as made: no suspend
+        time.sleep(1.2)   # past the time in which the press that began the doze is ignored
+        dozes = self.log().count("the screen is off and the device sleeps")
+
+        self.keys("event0", "KEY_POWER 1\n")
+        self.set_prop("sys.thimsy.session.request", "70:wake")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "70:ok", what="wake done")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.keys("event0", "KEY_POWER 0\n")
+        time.sleep(0.6)
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
+        self.assertEqual(self.prop("sys.thimsy.dock.idle"), "0")
+        self.assertEqual(self.log().count("the screen is off and the device sleeps"), dozes)
+
+        # The next Power press is a sleep again.
+        time.sleep(1.0)
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the next doze")
+
+
 class Leds(SessionCase):
     """The RGB stick LEDs (RGB-LED; modules/Leds.h, DECISIONS.md CU-RGB-LED): on a device whose
     device.json has a multicolor leds block, the Leds module marks effects 1-5 offered, shows Solid
