@@ -96,6 +96,38 @@ TEST_F(ShaderCompileTest, ASpawnWritesTheJobAndAsksTheSession) {
     EXPECT_EQ(io.jobId(), 5001u);
 }
 
+// Review round 2, S3: a job whose text cannot be built (jobText gives "" for a path of SB_PATH_MAX
+// bytes or more, one that is not absolute, or one with a newline) was written as an empty job file
+// and asked for all the same. The session refuses such a job and writes no result, so the menu showed
+// "compiling" until the 90 s without an answer ran out. It is not started now: no file, no request,
+// no wait, and the job before it keeps its id and its file.
+TEST_F(ShaderCompileTest, AJobWhoseTextCannotBeBuiltIsNotStarted) {
+    sc::SessionShadeIo io = make();
+    const std::string longPreset = "/" + std::string(SB_PATH_MAX, 'p') + ".slangp";
+    ASSERT_EQ(ls::jobText(job(longPreset), 1), "");
+    EXPECT_FALSE(io.spawn(job(longPreset)));
+    EXPECT_TRUE(requests_.empty());
+    EXPECT_EQ(access(paths_.jobFile.c_str(), F_OK), -1);
+    EXPECT_EQ(io.jobId(), 0u);
+    ts::CompileEnd end;
+    EXPECT_FALSE(io.pollEnd(&end));   // nothing is waited for
+    now_ += ts::kTimeoutMs + sc::kNoAnswerGraceMs + 1;
+    EXPECT_FALSE(io.pollEnd(&end));
+
+    // A root too long does the same, and a good job's file is left as it was.
+    ASSERT_TRUE(io.spawn(job("/p.slangp")));
+    const std::string written = compat_test::readFile(paths_.jobFile);
+    const unsigned long id = io.jobId();
+    ts::CompileJob bad = job("/p.slangp");
+    bad.roots.push_back("/" + std::string(SB_PATH_MAX, 'r'));
+    EXPECT_FALSE(io.spawn(bad));
+    EXPECT_FALSE(io.spawn(job("relative.slangp")));
+    EXPECT_FALSE(io.spawn(job("/a\nroot /etc")));
+    EXPECT_EQ(requests_.size(), 1u);
+    EXPECT_EQ(compat_test::readFile(paths_.jobFile), written);
+    EXPECT_EQ(io.jobId(), id);
+}
+
 // CLOCK_MONOTONIC in milliseconds has ten digits after 11.6 days of uptime, and the session reads
 // nine: the job written then must still be one the session takes, and its result still ends it.
 TEST_F(ShaderCompileTest, AJobAfterTwelveDaysOfUptimeIsStillOneTheSessionReads) {

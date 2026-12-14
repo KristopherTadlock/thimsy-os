@@ -68,7 +68,15 @@ SessionShadeIo::~SessionShadeIo() {
 bool SessionShadeIo::spawn(const ts::CompileJob& job) {
     // Within the nine digits the session reads, whatever the uptime (ShadeCompile.h jobId).
     const unsigned long id = ls::jobId(clock_(), id_);
-    if (!writeFile(paths_.jobFile, ls::jobText(job, id))) {
+    // No text: a path the job file cannot carry (not absolute, a newline, SB_PATH_MAX bytes or more).
+    // An empty job would be refused by the session with no result line, and the wait below would run
+    // its whole 90 s before the error showed.
+    const std::string text = ls::jobText(job, id);
+    if (text.empty()) {
+        ALOGW("shader compile: no job for %s: a path the job file cannot carry", job.preset.c_str());
+        return false;
+    }
+    if (!writeFile(paths_.jobFile, text)) {
         ALOGW("shader compile: cannot write %s (%s): is thimsy-session's ShaderCompile module up?",
               paths_.jobFile.c_str(), strerror(errno));
         return false;
