@@ -79,6 +79,7 @@ typedef struct {
 typedef struct {
     uint32_t id, type, type_id;
     int connected;
+    int no_modes; /* fk_connector_no_modes */
     int nmodes;
     drmModeModeInfo modes[MAX_CONN_MODES];
 } conn_t;
@@ -459,6 +460,14 @@ void fk_set_connector_connected(uint32_t id, int connected) {
     pthread_mutex_unlock(&s_lock);
 }
 
+void fk_connector_no_modes(uint32_t id, int on) {
+    conn_t* c;
+    pthread_mutex_lock(&s_lock);
+    c = conn_by_id(id);
+    if (c != NULL) c->no_modes = on;
+    pthread_mutex_unlock(&s_lock);
+}
+
 int fk_connector_probes(void) { return s_probes; }
 
 void fk_crtc_colour(uint32_t crtc_id, uint32_t gamma_size) {
@@ -743,8 +752,13 @@ static drmModeConnectorPtr get_connector(uint32_t id, int probe) {
         c->connector_type_id = k->type_id;
         c->connection = k->connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
         c->count_modes = k->connected ? k->nmodes : 0;
-        c->modes = (drmModeModeInfoPtr)calloc((size_t)(k->nmodes ? k->nmodes : 1), sizeof(drmModeModeInfo));
-        if (c->modes != NULL && k->nmodes) memcpy(c->modes, k->modes, sizeof(drmModeModeInfo) * (size_t)k->nmodes);
+        if (k->no_modes) { /* libdrm copies no array for a count of 0 */
+            c->count_modes = 0;
+            c->modes = NULL;
+        } else {
+            c->modes = (drmModeModeInfoPtr)calloc((size_t)(k->nmodes ? k->nmodes : 1), sizeof(drmModeModeInfo));
+            if (c->modes != NULL && k->nmodes) memcpy(c->modes, k->modes, sizeof(drmModeModeInfo) * (size_t)k->nmodes);
+        }
         c->encoders = (uint32_t*)calloc(1, sizeof(uint32_t));
         c->count_encoders = 0;
     }

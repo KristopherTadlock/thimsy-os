@@ -505,13 +505,15 @@ static int stack_ready_locked(int fd, const drmModeConnector* c) {
     return 1;
 }
 
-/* The top connector as the game reads it: one mode, the stacked one. The array stays libdrm's
- * (it has at least one entry), so drmModeFreeConnector frees it. */
+/* The top connector as the game reads it: one mode, the stacked one. The array stays libdrm's, so
+ * drmModeFreeConnector frees it. A read that lists no modes has no entry to hold the stacked one
+ * (libdrm gives a NULL array with a count of 0): it is left as the kernel gave it, and decides
+ * nothing about the stack, also once the stacked mode is made. */
 static drmModeConnectorPtr stack_connector(int fd, drmModeConnectorPtr c) {
     if (c == NULL || tp_g.forked) return c;
     pthread_mutex_lock(&tp_g.lock);
     if (s_stack.want && s_out.active && c->connector_id == s_out.id && c->connection != DRM_MODE_DISCONNECTED &&
-        stack_ready_locked(fd, c)) {
+        c->count_modes > 0 && c->modes != NULL && stack_ready_locked(fd, c)) {
         c->modes[0] = s_stack.tall;
         c->count_modes = 1;
     }

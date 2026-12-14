@@ -1177,6 +1177,16 @@ static void scenario_stack(void) {
     c = drmModeGetConnector(10, 72);
     CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED, "the lower panel's connector is hidden");
     drmModeFreeConnector(c);
+    /* A later read that lists no modes has no entry for the stacked one (review of #85, round 2: it
+     * was written into the read's first mode whatever the read held). */
+    fk_connector_no_modes(70, 1);
+    c = drmModeGetConnectorCurrent(10, 70);
+    CHECK(c != NULL && c->count_modes == 0 && c->modes == NULL, "a read with no modes is left as it is");
+    drmModeFreeConnector(c);
+    fk_connector_no_modes(70, 0);
+    c = drmModeGetConnectorCurrent(10, 70);
+    CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 960, "and the next read shows the stacked mode again");
+    drmModeFreeConnector(c);
     errno = 0;
     CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == -1 && errno == EOPNOTSUPP && !fk_cap_atomic(),
           "the atomic cap is refused: the stacked view is legacy");
