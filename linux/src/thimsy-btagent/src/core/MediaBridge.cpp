@@ -4,6 +4,11 @@
 // Bluetooth media buttons (MediaBridge.h).
 #include "core/MediaBridge.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <cstdlib>
 #include <utility>
 
@@ -49,6 +54,28 @@ int64_t secondsUs(const std::string& value) {
     return (int64_t)std::atol(value.c_str()) * 1000000;
 }
 
+std::string readMetaFile(const std::string& path) {
+    // O_NONBLOCK: a FIFO or a device opens at once (and is refused below) instead of waiting for
+    // its other end; O_NOFOLLOW: not through a link at the name.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) return "";
+    std::string out;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        out.resize(mediakeys::kMetaMaxBytes);
+        size_t n = 0;
+        while (n < out.size()) {
+            const ssize_t r = ::read(fd, &out[n], out.size() - n);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) break;
+            n += (size_t)r;
+        }
+        out.resize(n);
+    }
+    ::close(fd);
+    return out;
+}
+
 bool removalDropsPlayer(const std::string& adapter, const std::string& path,
                         const std::vector<std::string>& interfaces) {
     if (adapter.empty() || path != adapter) return false;
@@ -73,6 +100,16 @@ bool MediaBridge::method(const std::string& name) {
     return true;
 }
 
+PlayerState MediaBridge::stateNow() const {
+    PlayerState s = state_;
+    if (s.status == "Playing") {
+        const Ms since = now_() - positionAt_;
+        if (since > 0) s.positionUs += since * 1000;
+        if (s.lengthUs > 0 && s.positionUs > s.lengthUs) s.positionUs = s.lengthUs;
+    }
+    return s;
+}
+
 void MediaBridge::keysChanged() {
     const Ms now = now_();
     PlayerState next = state_;
@@ -86,6 +123,9 @@ void MediaBridge::keysChanged() {
         next.title.clear();
         next.artist.clear();
         next.album.clear();
+        // Nano's generation counts from 1 again in its next process (it exits at each game launch):
+        // the next track's number may be one read before, so none is remembered across this.
+        metaGen_.clear();
     } else if (gen != metaGen_) {
         metaGen_ = gen;
         PlayerState meta;

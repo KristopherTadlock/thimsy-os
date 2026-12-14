@@ -3,6 +3,12 @@
 //
 // Bluetooth media buttons (core/MediaBridge.h): a remote's buttons become Nano's commands, and
 // Nano's player keys become the MPRIS player BlueZ shows on the remote.
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -227,12 +233,113 @@ TEST(Media, UnloadingClearsThePlayer) {
     EXPECT_EQ(s.lengthUs, 0);
     EXPECT_TRUE(r.bridge.method("Play"));
     EXPECT_TRUE(r.keys.writes.empty());
-    // Loaded again with no new generation (Nano bumps it on every title or kind change): no read.
+    // Loaded again under the generation read before: the file is read again. (This expected no read,
+    // on the ground that Nano bumps the number on every title or kind change. It does, but only
+    // within one Nano process: see TheFirstTrackAfterAGameShowsItsTitle.)
     r.keys.values[mediakeys::kKind] = "radio";
     r.keys.values[mediakeys::kState] = "playing";
     r.bridge.keysChanged();
-    EXPECT_EQ(r.reads.size(), 1u);
+    EXPECT_EQ(r.reads.size(), 2u);
     EXPECT_EQ(r.bus.states.back().status, "Playing");
+}
+
+// Review round 2 (B1): Nano's generation counts from 1 again in every Nano process, and Nano exits
+// at each game launch. The bridge kept the last number it read while nothing was loaded, so the
+// first track after a game, carrying a number seen before, showed no title until the next change.
+TEST(Media, TheFirstTrackAfterAGameShowsItsTitle) {
+    Rig r;
+    // The first Nano: its start publishes "nothing loaded" as generation 1, a track is generation 2.
+    r.keys.values[mediakeys::kKind] = "none";
+    r.keys.values[mediakeys::kState] = "stopped";
+    r.keys.values[mediakeys::kMeta] = "1";
+    r.bridge.keysChanged();
+    r.play("2", "Before");
+    EXPECT_EQ(r.bridge.state().title, "Before");
+    // A game: that Nano exits; the next one starts with nothing loaded, generation 1 again.
+    r.now += 600000;
+    r.keys.values[mediakeys::kKind] = "none";
+    r.keys.values[mediakeys::kState] = "stopped";
+    r.keys.values[mediakeys::kPos] = "0";
+    r.keys.values[mediakeys::kMeta] = "1";
+    r.bridge.keysChanged();
+    EXPECT_EQ(r.bridge.state().title, "");
+    // Its first track is generation 2 again.
+    r.now += 5000;
+    r.play("2", "After");
+    EXPECT_EQ(r.bridge.state().title, "After");
+    EXPECT_TRUE(r.bus.changes.back().metadata);
+    EXPECT_EQ(r.bus.states.back().title, "After");
+}
+
+// Review round 2 (B2): what BlueZ asks for itself (the registration's properties, Get, GetAll) got
+// the position last sent; after a late registration the remote stayed behind by the delay.
+TEST(Media, ThePositionNowForWhatBlueZAsksItself) {
+    Rig r;
+    r.play("1", "Song");   // 200 s long, sent at position 0
+    for (int i = 1; i <= 60; i++) {
+        r.now += 1000;
+        r.keys.values[mediakeys::kPos] = std::to_string(i);
+        r.bridge.keysChanged();
+    }
+    EXPECT_EQ(r.bus.changes.size(), 1u);              // nothing sent meanwhile
+    EXPECT_EQ(r.bridge.state().positionUs, 0);        // as last sent
+    EXPECT_EQ(r.bridge.stateNow().positionUs, 60000000);
+    EXPECT_EQ(r.bridge.stateNow().title, "Song");
+    // Half a second on, between two of Nano's updates.
+    r.now += 500;
+    EXPECT_EQ(r.bridge.stateNow().positionUs, 60500000);
+    // Paused, it stands: the pause sent 61 s.
+    r.now += 500;
+    r.keys.values[mediakeys::kState] = "paused";
+    r.keys.values[mediakeys::kPos] = "61";
+    r.bridge.keysChanged();
+    r.now += 30000;
+    EXPECT_EQ(r.bridge.stateNow().positionUs, 61000000);
+    // Never past the track's length (Nano's keys not read yet at the track's end).
+    r.keys.values[mediakeys::kState] = "playing";
+    r.bridge.keysChanged();
+    r.now += 500000;
+    EXPECT_EQ(r.bridge.stateNow().positionUs, 200000000);
+    // Nothing loaded: 0, as state() has it.
+    Rig idle;
+    idle.now += 5000;
+    EXPECT_EQ(idle.bridge.stateNow().positionUs, 0);
+    EXPECT_EQ(idle.bridge.stateNow().status, "Stopped");
+}
+
+// Review round 2 (P7): the agent is root and the file's folder is user nano's. The reader was a
+// blocking stream: a FIFO at the name stopped the agent's one thread for good, and a link there made
+// root read another file.
+TEST(Media, TheMetaFileReaderTrustsNothingAtTheName) {
+    char tmpl[] = "/tmp/btagent-media-XXXXXX";
+    ASSERT_NE(mkdtemp(tmpl), nullptr);
+    const std::string dir = tmpl;
+    const std::string file = dir + "/meta.json", link = dir + "/link.json", fifo = dir + "/fifo.json";
+    const std::string big = dir + "/big.json", sub = dir + "/dir.json";
+    const std::string text = "{\"title\":\"Song\"}";
+    { std::ofstream(file, std::ios::binary) << text; }
+    EXPECT_EQ(readMetaFile(file), text);
+    EXPECT_EQ(readMetaFile(dir + "/none.json"), "");
+    // A link at the name is not followed, even to a file that could be read.
+    ASSERT_EQ(symlink(file.c_str(), link.c_str()), 0);
+    EXPECT_EQ(readMetaFile(link), "");
+    // A FIFO with no writer: the old reader's open never came back. This one returns at once.
+    ASSERT_EQ(mkfifo(fifo.c_str(), 0644), 0);
+    EXPECT_EQ(readMetaFile(fifo), "");
+    // A FIFO with a writer and data waiting is refused all the same.
+    const int wr = open(fifo.c_str(), O_RDWR | O_NONBLOCK);
+    ASSERT_GE(wr, 0);
+    ASSERT_EQ(write(wr, text.data(), text.size()), (ssize_t)text.size());
+    EXPECT_EQ(readMetaFile(fifo), "");
+    close(wr);
+    ASSERT_EQ(mkdir(sub.c_str(), 0755), 0);
+    EXPECT_EQ(readMetaFile(sub), "");
+    // At most kMetaMaxBytes of a large file.
+    { std::ofstream(big, std::ios::binary) << std::string(mediakeys::kMetaMaxBytes + 4096, 'x'); }
+    EXPECT_EQ(readMetaFile(big).size(), mediakeys::kMetaMaxBytes);
+    for (const std::string& p : {file, link, fifo, big}) unlink(p.c_str());
+    rmdir(sub.c_str());
+    rmdir(dir.c_str());
 }
 
 // Review of #72: a new generation whose file cannot be read kept the last track's title, artist and

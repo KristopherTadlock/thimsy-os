@@ -537,7 +537,8 @@ void DbusBus::registerPlayer() {
     dbus_message_iter_init_append(m, &it);
     const char* path = kPlayerPath;
     dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &path);
-    putProps(&it, media_->state(), nullptr);
+    // The position as it is now (stateNow), not as last sent: BlueZ counts on from what it gets.
+    putProps(&it, media_->stateNow(), nullptr);
     DBusError e;
     dbus_error_init(&e);
     DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
@@ -736,7 +737,7 @@ int DbusBus::onPlayerMessage(DBusMessage* msg) {
                 DBusMessageIter it;
                 dbus_message_iter_init_append(r, &it);
                 if (strcmp(which, kPlayerIface) == 0) {
-                    putProps(&it, media_->state(), nullptr);
+                    putProps(&it, media_->stateNow(), nullptr);
                 } else {
                     DBusMessageIter empty;
                     dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &empty);
@@ -752,7 +753,7 @@ int DbusBus::onPlayerMessage(DBusMessage* msg) {
             DBusMessage* r = dbus_message_new_method_return(msg);
             DBusMessageIter it;
             if (r) dbus_message_iter_init_append(r, &it);
-            if (r && strcmp(which, kPlayerIface) == 0 && putProp(&it, name, media_->state())) {
+            if (r && strcmp(which, kPlayerIface) == 0 && putProp(&it, name, media_->stateNow())) {
                 sendReply(r);
             } else {
                 if (r) dbus_message_unref(r);
