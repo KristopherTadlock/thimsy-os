@@ -56,6 +56,7 @@
 #include <string>
 #include <vector>
 
+#include "core/Accounts.h"
 #include "core/Module.h"
 
 namespace thimsy {
@@ -83,8 +84,8 @@ constexpr const char kLogFile[] = "/run/thimsy/log/syncthing.log";
 // Nano's user (OA-27). The daemon runs as it once Nano does: until OA-27's switch (Session.cpp's
 // kNanoRunsAsNano) Nano is root and so are the drives' files, so the daemon is uid 0 without any
 // capability instead (Syncthing.h's header comment).
-constexpr unsigned kNanoUid = 1000;
-constexpr unsigned kNanoGid = 1000;
+using session::kNanoGid;   // core/Accounts.h
+using session::kNanoUid;
 constexpr bool kRunAsNano = false;
 
 // The daemon's scheduling: below Nano and a game.

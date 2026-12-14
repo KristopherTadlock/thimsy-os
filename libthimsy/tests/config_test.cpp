@@ -123,6 +123,25 @@ TEST_F(StoreTest, ReadOnlyKeysAreSetOnceAndRefusedAfterBoot) {
     EXPECT_EQ(other->list("ro.").size(), 2u);
 }
 
+// OA-27 (nonroot_nano_plan.md 4.2): runtime keys are group-writable for Nano, secret ones only
+// group-readable; ro.* keys keep 0644 in the root-owned ro/.
+TEST_F(StoreTest, RuntimeKeyModes) {
+    EXPECT_EQ(thimsy::runKeyMode("sys.thimsy.game.pid"), 0660u);
+    EXPECT_EQ(thimsy::runKeyMode("sys.thimsy.wifi.psk"), 0640u);
+    const mode_t old = umask(022);
+    EXPECT_TRUE(store->set("sys.thimsy.a", "1"));
+    EXPECT_TRUE(store->set("sys.thimsy.token", "x"));
+    EXPECT_TRUE(store->set("ro.thimsy.m", "1"));
+    umask(old);
+    struct stat st;
+    ASSERT_EQ(stat((roots.runDir + "/sys.thimsy.a").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0660u);
+    ASSERT_EQ(stat((roots.runDir + "/sys.thimsy.token").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0640u);
+    ASSERT_EQ(stat((roots.runDir + "/ro/ro.thimsy.m").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0644u);
+}
+
 TEST_F(StoreTest, PersistRoundTripAndMode) {
     const mode_t old = umask(0);  // the file must be 0600 whatever the umask
     const std::string tricky = "line1\nline2\\x=y\r";

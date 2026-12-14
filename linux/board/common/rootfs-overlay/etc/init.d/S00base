@@ -16,6 +16,13 @@
 
 TAG=S00base
 MOUNTED=
+# Nano's user and group (users.table; OA-27, nonroot_nano_plan.md 4.2). By
+# number, as this runs before anything reads /etc/group.
+NANO_ID=1000
+# The version of the /storage ownership migration (nano_owner). Raised when
+# the trees must be given to nano again: L3, which starts Nano as nano, raises
+# it to 2 for the files a root Nano wrote meanwhile.
+OWNER_VERSION=1
 
 read_mounts() {
 	MOUNTED=' '
@@ -52,6 +59,28 @@ mount_base() {
 		"$MOUNT" -t tmpfs -o nosuid,nodev,mode=1777 tmpfs "$R/dev/shm"
 	is_mounted /dev/pts ||
 		"$MOUNT" -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts "$R/dev/pts"
+	run_dirs || thimsy_warn $TAG "/run/thimsy stays root's: a non-root Nano could not use it"
+}
+
+# /run/thimsy and the config store's run dir (OA-27; nonroot_nano_plan.md
+# 4.2). /run/thimsy is root:nano 1775: Nano's user binds the stage's and the
+# overlay's sockets there and makes the updater's folder; the sticky bit keeps
+# it from removing or renaming what root made. protected_regular and
+# protected_fifos at 2 keep a root O_CREAT in a group-writable sticky folder
+# from opening a file or FIFO that nano made there first. The store's run dir
+# is root:nano 2770, so a new key takes group nano (libthimsy runKeyMode);
+# its ro/ stays root 0755. thimsy-session sets these two again at its start.
+# The updater's folder is nano's, 0700.
+run_dirs() {
+	for _f in protected_regular protected_fifos; do
+		[ -e "$R/proc/sys/fs/$_f" ] && printf '%s' 2 > "$R/proc/sys/fs/$_f"
+	done
+	"$CHOWN" "0:$NANO_ID" "$R/run/thimsy" "$R/run/thimsy/props" || return 1
+	chmod 1775 "$R/run/thimsy" && chmod 2770 "$R/run/thimsy/props" || return 1
+	# Nano's Linux Updater prepares an update in /run/thimsy/update (0700).
+	mkdir -p "$R/run/thimsy/update" &&
+		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/update" &&
+		chmod 0700 "$R/run/thimsy/update"
 }
 
 # Charging while off (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN):
@@ -245,6 +274,43 @@ first_boot_tree() {
 	: > "$stamp"
 }
 
+# The /storage trees Nano writes become nano's (OA-27; nonroot_nano_plan.md
+# 4.2): its /data tree, RetroArch's configuration, the config store's persist
+# file and lock, Android's internal storage and the thimsy/ folder. ssh/ and
+# home/root stay root's. Once per OWNER_VERSION, recorded in .owner last, so a
+# power cut repeats it. The config folder itself is root:nano 1770 at every
+# boot, not nano's as the plan has it: the persist file is replaced by a
+# rename in it, which needs the folder writable, and the sticky bit keeps nano
+# from renaming root's ssh/ and home/ (whose keys bind_home trusts).
+nano_owner() {
+	[ -d "$THIMSY_CONFIG" ] || return 0
+	"$CHOWN" "0:$NANO_ID" "$THIMSY_CONFIG" && chmod 1770 "$THIMSY_CONFIG" || return 1
+	_stamp=$THIMSY_CONFIG/.owner
+	_v=
+	[ -r "$_stamp" ] && { read -r _v < "$_stamp" || :; }
+	[ "$_v" = "$OWNER_VERSION" ] && return 0
+	thimsy_log $TAG "giving Nano's trees on /storage to nano (version $OWNER_VERSION)"
+	# The persist file and its lock exist before S01props writes them, so
+	# they are nano's from the first boot: root's writes keep the owner
+	# (libthimsy's keepOwner), and nano opens the lock root would make 0600.
+	for _p in "$THIMSY_CONFIG/persist.props" "$THIMSY_CONFIG/persist.lock"; do
+		[ -e "$_p" ] || [ -L "$_p" ] || (umask 077 && : > "$_p") || return 1
+	done
+	set --
+	for _p in "$THIMSY_CONFIG/data" "$R/storage/.config/retroarch" \
+		"$THIMSY_CONFIG/persist.props" "$THIMSY_CONFIG/persist.lock" \
+		"$R/storage/emulated/0" "$R/storage/thimsy"; do
+		[ -e "$_p" ] || [ -L "$_p" ] || continue
+		if [ -L "$_p" ]; then
+			thimsy_warn $TAG "${_p#"$R"} is a link: not given to nano"
+			continue
+		fi
+		set -- "$@" "$_p"
+	done
+	[ $# -eq 0 ] || "$CHOWN" -Rh "$NANO_ID:$NANO_ID" "$@" || return 1
+	printf '%s\n' "$OWNER_VERSION" > "$_stamp"
+}
+
 # /root is an empty 0700 directory of the read-only root. Root's home is
 # bound over it from the data partition (ext4, so its modes hold; never the
 # games exFAT) only where something can log in as root: dev builds, and
@@ -307,6 +373,7 @@ start)
 	mount_info
 	factory_reset
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
+	nano_owner || thimsy_warn $TAG "Nano's trees on /storage stay root's"
 	bind_home || thimsy_warn $TAG "/root is not bound to /storage: root's home is read-only"
 	thimsy_mark s00-done
 	;;

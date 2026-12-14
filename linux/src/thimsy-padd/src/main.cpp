@@ -23,6 +23,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <grp.h>
 #include <linux/input.h>
 #include <signal.h>
 #include <string.h>
@@ -1117,7 +1118,14 @@ int Daemon::run() {
     }
     const char* stageEnv = getenv("THIMSY_STAGE_SOCK");
     if (stageEnv && *stageEnv && opt_.stageSock == kDefaultStageSock) opt_.stageSock = stageEnv;
-    tap_ = TapServer::create(opt_.tapPath, &err);
+    {
+        // Group nano (OA-27): Nano and the games' plane hook connect once they run as nano. No
+        // such group (a host run): the socket stays root's.
+        const struct group* gr = getgrnam("nano");
+        std::string warn;
+        tap_ = TapServer::create(opt_.tapPath, &err, gr ? gr->gr_gid : static_cast<gid_t>(-1), &warn);
+        if (!warn.empty()) say("%s", warn.c_str());
+    }
     if (tap_) add(tap_->listenFd(), tag(kTapListen));
     else say("no intercept tap: %s", err.c_str());
     watch_ = NodeWatch::create(opt_.devInputDir);

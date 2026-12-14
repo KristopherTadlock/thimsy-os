@@ -105,7 +105,7 @@ static void test_write_key(void) {
     snprintf(path, sizeof(path), "%s/%s", made, TB_DEFAULT_KEY);
     CHECK(tb_write_key(made, TB_DEFAULT_KEY, "1") == 0, "write");
     CHECK(read_text(path, text, sizeof(text)) == 1 && strcmp(text, "1") == 0, "the value alone, no newline");
-    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0644, "mode 0644");
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0660, "mode 0660");
     CHECK(tb_write_key(made, TB_DEFAULT_KEY, "") == 0 && stat(path, &st) != 0 && errno == ENOENT,
           "an empty value removes the key");
     CHECK(tb_write_key(made, TB_DEFAULT_KEY, NULL) == 0, "removing a key that is not there");

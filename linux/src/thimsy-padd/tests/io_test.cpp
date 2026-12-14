@@ -543,6 +543,22 @@ TEST(Io, ControlSeesAnotherWritersIntercept) {
     removeTree(d);
 }
 
+// OA-27: the tap socket takes the group padd is given (nano on a device), mode 0660.
+TEST(Io, TapSocketGroup) {
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err, warn;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err, getgid(), &warn);
+    ASSERT_NE(t, nullptr) << err;
+    EXPECT_EQ(warn, "");
+    struct stat st;
+    ASSERT_EQ(stat(path.c_str(), &st), 0);
+    EXPECT_EQ(st.st_gid, getgid());
+    EXPECT_EQ(st.st_mode & 0777, 0660u);
+    t.reset();
+    removeTree(d);
+}
+
 TEST(Io, TapSendsOnePacketPerBatch) {
     std::string d = scratch();
     std::string path = d + "/tap.sock";

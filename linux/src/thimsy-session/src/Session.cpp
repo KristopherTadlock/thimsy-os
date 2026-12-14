@@ -21,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "core/KeyMachine.h"
 #include "core/Module.h"
 #include "core/NanoJail.h"
+#include "core/NodePolicy.h"
 #include "core/PowerWatch.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
@@ -210,6 +212,9 @@ class Session : public Services {
     void linkHeartbeatDir();
     void killOrphanFsck();
     void checkNanoJail();
+    void ownRunDirs();
+    void applyNodePolicy();
+    bool applyNodePolicyTo(const std::string& devname, bool quiet);
     void addFd(int fd, Tag t);
     void delFd(int fd);
     void registerEvdev();
@@ -267,6 +272,9 @@ class Session : public Services {
     RequestFilter reqFilter_;
     Evdev evdev_;
     std::unique_ptr<UeventSource> uevents_;
+    // The device-node policy (core/NodePolicy.h): /etc/mdev.d's rules and the root's accounts.
+    std::vector<NodeRule> nodeRules_;
+    Accounts accounts_;
     std::unique_ptr<Mounter> mounter_;
 
     int epfd_ = -1;
@@ -274,6 +282,7 @@ class Session : public Services {
     int inofd_ = -1;
     std::set<int> evdevFds_;
     int paddPidfd_ = -1;
+    pid_t paddPid_ = 0;   // for gamePid's owner check
     int gamePidfd_ = -1;
     int gamePollPid_ = 0;
     int gameWatchPid_ = 0;   // the game Nano left running (WatchGame), until it ends
@@ -622,6 +631,74 @@ std::vector<std::string> Session::jailPlan() const {
     return plan;
 }
 
+// /run/thimsy and its config store, group nano (OA-27; nonroot_nano_plan.md 4.2, L1). S00base sets
+// them at boot; set again here for a session started on a /run made without it. /run/thimsy is
+// root:nano 1775: Nano's user binds the stage's and the overlay's sockets there and makes the
+// updater's folder, and the sticky bit keeps it from removing or renaming what root made (S00base
+// also sets fs.protected_regular and fs.protected_fifos to 2, so a root O_CREAT never opens a file
+// or FIFO nano made in it). The store's run dir is root:nano 2770: Nano is the store's other
+// writer, and new keys take group nano (libthimsy's runKeyMode). Not in a test root, whose user may
+// not own group 1000.
+void Session::ownRunDirs() {
+    if (!opts_.root.empty()) return;
+    gid_t nano = kNanoGid;
+    if (!accounts_.gid(kNanoName, &nano)) {
+        log("no group nano in /etc/group: /run/thimsy stays root's");
+        return;
+    }
+    struct Dir {
+        const char* path;
+        mode_t mode;
+    };
+    for (const Dir& d : {Dir{kRunDir, 01775}, Dir{kPropsDir, 02770}}) {
+        std::string err;
+        if (applyDir(d.path, 0, nano, d.mode, &err) == NodeResult::Failed) log(err);
+    }
+}
+
+// The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and the backlight's
+// brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano).
+void Session::applyNodePolicy() {
+    int set = 0;
+    for (const std::string& name : listDevNodes(P("/dev"))) set += applyNodePolicyTo(name, true) ? 1 : 0;
+    if (set > 0) log("node policy: " + std::to_string(set) + " nodes set");
+    const std::string bl = sysfs_.backlight();
+    gid_t nano = kNanoGid;
+    if (!bl.empty() && opts_.root.empty() && accounts_.gid(kNanoName, &nano)) {
+        std::string err;
+        if (applyFile(bl + "/brightness", 0, nano, 0664, &err) == NodeResult::Failed) log(err);
+    }
+}
+
+// One node (a path under /dev, as a uevent's DEVNAME gives it). True when its owner or mode changed;
+// logged unless quiet (the walk counts them instead).
+bool Session::applyNodePolicyTo(const std::string& devname, bool quiet) {
+    if (nodeRules_.empty() || devname.empty() || devname[0] == '/' || devname.find("..") != std::string::npos) {
+        return false;
+    }
+    std::string why;
+    std::optional<NodeAction> a = planNode(nodeRules_, devname, accounts_, &why);
+    if (!a) {
+        if (!why.empty()) log("node rules: " + why);
+        return false;
+    }
+    std::string err;
+    switch (applyNode(P("/dev"), *a, &err)) {
+        case NodeResult::Set:
+            if (!quiet) {
+                char mode[8];
+                snprintf(mode, sizeof mode, "%04o", static_cast<unsigned>(a->mode));
+                log("node " + devname + ": " + std::to_string(a->uid) + ":" + std::to_string(a->gid) + " " + mode);
+            }
+            return true;
+        case NodeResult::Failed:
+            log("node " + devname + ": " + err);
+            return false;
+        default:
+            return false;
+    }
+}
+
 // overlay.md 8.1 (D13c): Android's init makes /dev/nano (gammaos-nano.rc); here /dev is devtmpfs,
 // so the session links it to a folder on /run every boot. A /dev/nano that is something else is left
 // alone and logged: the overlay then has no heartbeat and only the CPU Quick Menu setting acts.
@@ -764,6 +841,8 @@ bool Session::init() {
     sigfd_ = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
 
     for (const char* d : {kRunDir, kPropsDir, kStateDir, kFsckDir, kLogDir, kMediaRwDir}) makeDirs(P(d));
+    accounts_ = readAccounts(opts_.root);
+    ownRunDirs();
     linkHeartbeatDir();
     logFd_ = open(P(std::string(kLogDir) + "/session.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     log("thimsy-session starting" + std::string(opts_.fakeHw ? " (fake hardware)" : "") +
@@ -783,6 +862,11 @@ bool Session::init() {
     keys_ = KeyMachine(keyConfig_);
     loadBootDisk();
     if (!family_.empty()) log("family " + family_);
+    {
+        std::vector<std::string> notes;
+        nodeRules_ = loadNodeRules(P(kNodeRulesDir), &notes);
+        for (const std::string& n : notes) log("node rules: " + n);
+    }
     store_->set(kKeyScrapeSvc, "stopped");   // this session runs no scraper yet
 
     epfd_ = epoll_create1(EPOLL_CLOEXEC);
@@ -815,7 +899,8 @@ bool Session::init() {
         mounter_ = makeCommandMounter(tool("mount"), tool("umount"), P(std::string(kLogDir) + "/mount.log"), childEnv());
     }
 
-    // Nano first: everything else can wait for it.
+    // Nano first: everything else can wait for it. Its nodes' groups before it opens them.
+    applyNodePolicy();
     killOrphanNano();
     killOrphanFsck();
     // Before Nano starts, so the staging point's own bind reaches no namespace of Nano's (W8-IDMAP-14).
@@ -826,6 +911,7 @@ bool Session::init() {
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
     bool paddAlive = padd > 1 && alive(padd);
+    if (paddAlive) paddPid_ = padd;
     runSup(sup_.start(monoNow(), deferredRan, paddAlive));
     if (paddAlive) {
         paddPidfd_ = pidfdOpen(padd);
@@ -845,8 +931,10 @@ bool Session::init() {
         SubsystemFilter filter(modules_.subsystems());
         filter.add("block");
         filter.add("input");
+        for (const std::string& sub : nodeSubsystems()) filter.add(sub);   // the node policy's adds
         uevents_->setFilter(filter);
         addFd(uevents_->fd(), kTagUevent);
+        applyNodePolicy();   // a node added between the first walk and the socket
     } else {
         log("no uevents: " + uerr);
     }
@@ -936,6 +1024,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 s.logFile = P(std::string(kLogDir) + "/padd.log");
                 pid_t pid = spawnChild(s, Role::Padd);
                 if (pid > 0) {
+                    paddPid_ = pid;
                     writeFileAtomic(P("/run/thimsy/padd.pid"), std::to_string(pid) + "\n", {0644, false});
                     log("thimsy-padd started (" + std::to_string(pid) + ")");
                 }
@@ -1149,6 +1238,10 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
 }
 
 void Session::handleUevent(const Uevent& ev) {
+    if (ev.action == "add" && !ev.devname.empty()) {
+        const std::vector<std::string>& subs = nodeSubsystems();
+        if (std::find(subs.begin(), subs.end(), ev.subsystem) != subs.end()) applyNodePolicyTo(ev.devname, false);
+    }
     if (ev.subsystem == "block") {
         std::string name = ev.devname.empty() ? baseName(ev.devpath) : baseName(ev.devname);
         if (ev.action == "remove") {
@@ -1172,9 +1265,17 @@ void Session::handleUevent(const Uevent& ev) {
 
 int Session::gamePid() const {
     int64_t v = 0;
-    if (!parseInt64(store_->get(kKeyGamePid), &v) || v <= 1) return 0;
+    if (!parseInt64(store_->get(kKeyGamePid), &v) || v <= 1 || v > INT32_MAX) return 0;
     pid_t pid = static_cast<pid_t>(v);
-    return alive(pid) ? pid : 0;
+    if (!alive(pid)) return 0;
+    // The owner check (OA-27): the games' user, and never the session, padd or Nano. Under a test
+    // root the fake processes are the test's own user's.
+    uid_t uid = 0;
+    const uid_t gameUid = opts_.root.empty() ? (kNanoRunsAsNano ? kNanoUid : 0) : geteuid();
+    if (!processUid(pid, &uid) || !gamePidAllowed(pid, uid, gameUid, getpid(), paddPid_, sup_.nanoPid())) {
+        return 0;
+    }
+    return pid;
 }
 
 // The game Nano left running has ended: its pid is no longer the game's (another process may get it

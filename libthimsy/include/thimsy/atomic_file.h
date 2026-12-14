@@ -16,6 +16,10 @@ namespace thimsy {
 struct AtomicWriteOptions {
     mode_t mode = 0644;  // applied with fchmod, so the umask does not widen or narrow it
     bool durable = true; // fsync the file and the directory; false for tmpfs (the run dir)
+    // When the target exists, the new file takes its owner and group (fchown before the rename), so
+    // root's write does not take a file away from its owner: the persist file is nano's (OA-27) and
+    // root's services write it too. A process that may not (not root) keeps its own.
+    bool keepOwner = false;
 };
 
 // Returns false and fills *err (if given) on failure; the target is then unchanged.

@@ -208,5 +208,12 @@ bool RequestFilter::accept(const Request& r) {
     return true;
 }
 
+bool gamePidAllowed(pid_t pid, uid_t pidUid, uid_t gameUid, pid_t self, pid_t padd, pid_t nano) {
+    if (pid <= 1 || pid == self) return false;
+    if (padd > 0 && pid == padd) return false;
+    if (nano > 0 && pid == nano) return false;
+    return pidUid == gameUid;
+}
+
 }  // namespace session
 }  // namespace thimsy

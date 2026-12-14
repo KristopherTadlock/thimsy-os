@@ -45,6 +45,7 @@
 #include <string>
 #include <vector>
 
+#include "core/Accounts.h"
 #include "thimsy/json.h"
 
 namespace thimsy {
@@ -105,8 +106,13 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
 
 // The volume id for a filesystem, or empty (no filesystem, no serial, an all-zero serial).
 std::string volumeIdFor(const FsInfo& fs);
-// mount(8)-style options per plan 7.3.
+// mount(8)-style options per plan 7.3. FAT and exFAT keep no owners, so their files are made to
+// look owned by Nano's user (OA-27; nonroot_nano_plan.md 4.2): uid and gid 1000, files 0644 and
+// folders 0755 (fatOwnerOptions). Nothing on the card changes, so Android sees the same card. Until
+// Nano runs as nano (L3) it is root and writes them anyway.
 std::string mountOptions(const std::string& fsType, bool readOnly);
+// "uid=1000,gid=1000,fmask=0022,dmask=0022".
+std::string fatOwnerOptions();
 // Whether a check runs before the mount.
 bool fsckNeeded(const FsInfo& fs, bool readOnly);
 // Whether the drive is mounted through the owner check (OA-29): ext2/3/4 (all probed as "ext4")

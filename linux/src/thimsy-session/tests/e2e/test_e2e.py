@@ -35,8 +35,10 @@ LINUX_HOME = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915"
 LINUX_RESERVED = "8DA63339-0007-60C0-C436-083AC8230908"
 LINUX_ROOT_ARM64 = "B921B045-1DF0-41C3-AF44-4C6F280D3FAE"
 
-VFAT_OPTS = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush"
-EXFAT_OPTS = "dirsync,noatime,nodev,nosuid,noexec"
+# OA-27: FAT's files look owned by nano (VolumePolicy fatOwnerOptions).
+FAT_OWNER = "uid=1000,gid=1000,fmask=0022,dmask=0022"
+VFAT_OPTS = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush," + FAT_OWNER
+EXFAT_OPTS = "dirsync,noatime,nodev,nosuid,noexec," + FAT_OWNER
 
 
 # --- images ---------------------------------------------------------------------------------------

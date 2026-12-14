@@ -47,6 +47,33 @@ TEST(AtomicFile, ModeIgnoresTheUmask) {
     EXPECT_EQ(st.st_mode & 0777, 0600u);
 }
 
+// OA-27: root's write keeps a file nano owns nano's; without keepOwner the writer owns it.
+TEST(AtomicFile, KeepOwner) {
+    if (geteuid() != 0) GTEST_SKIP();
+    ScratchDir d;
+    thimsy::AtomicWriteOptions o;
+    o.mode = 0600;
+    o.durable = false;
+    ASSERT_TRUE(thimsy::writeFileAtomic(d / "p", "1", o));
+    ASSERT_EQ(chown((d / "p").c_str(), 1000, 1000), 0);
+    o.keepOwner = true;
+    ASSERT_TRUE(thimsy::writeFileAtomic(d / "p", "2", o));
+    struct stat st;
+    ASSERT_EQ(stat((d / "p").c_str(), &st), 0);
+    EXPECT_EQ(st.st_uid, 1000u);
+    EXPECT_EQ(st.st_gid, 1000u);
+    EXPECT_EQ(st.st_mode & 0777, 0600u);
+    o.keepOwner = false;
+    ASSERT_TRUE(thimsy::writeFileAtomic(d / "p", "3", o));
+    ASSERT_EQ(stat((d / "p").c_str(), &st), 0);
+    EXPECT_EQ(st.st_uid, 0u);
+    // A new file: the writer's.
+    o.keepOwner = true;
+    ASSERT_TRUE(thimsy::writeFileAtomic(d / "n", "1", o));
+    ASSERT_EQ(stat((d / "n").c_str(), &st), 0);
+    EXPECT_EQ(st.st_uid, 0u);
+}
+
 TEST(AtomicFile, TempFileIsBesideTheTargetAndHidden) {
     ScratchDir d;
     thimsy::setAtomicWriteTestHook(recordTemp);

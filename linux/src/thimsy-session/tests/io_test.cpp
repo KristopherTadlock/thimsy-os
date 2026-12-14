@@ -290,4 +290,8 @@ TEST(Proc, SpawnWaitAndPidFiles) {
     EXPECT_TRUE(alive(getpid()));
     EXPECT_FALSE(alive(0));
     EXPECT_NE(cmdline(getpid()).find("io_test"), std::string::npos);
+    uid_t uid = 12345;
+    EXPECT_TRUE(processUid(getpid(), &uid));
+    EXPECT_EQ(uid, getuid());
+    EXPECT_FALSE(processUid(0, &uid));
 }

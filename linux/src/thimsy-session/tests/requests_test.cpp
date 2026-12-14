@@ -88,3 +88,18 @@ TEST(Requests, ARepeatedSequenceNumberIsDropped) {
     EXPECT_TRUE(f.accept(c));
     EXPECT_TRUE(f.accept(c));
 }
+
+// OA-27: the game pid Nano wrote is signalled only when it is the games' user's and none of the
+// session, padd and Nano.
+TEST(Requests, GamePidOwnerCheck) {
+    EXPECT_TRUE(gamePidAllowed(500, 1000, 1000, 10, 20, 30));
+    EXPECT_TRUE(gamePidAllowed(500, 0, 0, 10, 20, 30));   // before the switch: root's games
+    EXPECT_FALSE(gamePidAllowed(500, 0, 1000, 10, 20, 30));   // a root process, games are nano's
+    EXPECT_FALSE(gamePidAllowed(500, 1001, 1000, 10, 20, 30));
+    EXPECT_FALSE(gamePidAllowed(1, 0, 0, 10, 20, 30));
+    EXPECT_FALSE(gamePidAllowed(0, 0, 0, 10, 20, 30));
+    EXPECT_FALSE(gamePidAllowed(10, 0, 0, 10, 20, 30));   // the session
+    EXPECT_FALSE(gamePidAllowed(20, 0, 0, 10, 20, 30));   // padd
+    EXPECT_FALSE(gamePidAllowed(30, 0, 0, 10, 20, 30));   // Nano
+    EXPECT_TRUE(gamePidAllowed(20, 0, 0, 10, 0, 0));      // no padd or Nano known
+}

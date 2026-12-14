@@ -75,6 +75,11 @@ bool writeFileAtomic(const std::string& path, std::string_view data, const Atomi
     }
     bool ok = fchmod(fd, opts.mode) == 0;
     int e = ok ? 0 : errno;
+    struct stat old;
+    if (ok && opts.keepOwner && ::stat(path.c_str(), &old) == 0 && (old.st_uid != geteuid() || old.st_gid != getegid())) {
+        // Not an error when this process may not: the file is then its writer's, as without keepOwner.
+        (void)!fchown(fd, old.st_uid, old.st_gid);
+    }
     if (ok && !writeAll(fd, data.data(), data.size())) {
         ok = false;
         e = errno;

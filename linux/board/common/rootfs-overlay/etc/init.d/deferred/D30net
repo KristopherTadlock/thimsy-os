@@ -57,13 +57,25 @@ wifi_iface() {
 	return 1
 }
 
+# The control socket's group is nano (OA-27; nonroot_nano_plan.md 4.2), so
+# Nano's Wi-Fi screen reaches wpa_supplicant once it runs as user nano. A file
+# seeded before that names GROUP=0: that one line is rewritten, the rest kept.
+CTRL_OLD='ctrl_interface=DIR=/run/wpa_supplicant GROUP=0'
+CTRL_NEW='ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano'
 seed_conf() {
-	[ -e "$CONF" ] && return 0
+	if [ ! -e "$CONF" ]; then
+		(
+			umask 077
+			printf '%s\n' "$CTRL_NEW" 'update_config=1' > "$CONF"
+		)
+		return
+	fi
+	grep -qx "$CTRL_OLD" "$CONF" 2>/dev/null || return 0
 	(
 		umask 077
-		printf '%s\n' 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=0' \
-			'update_config=1' > "$CONF"
-	)
+		sed "s|^$CTRL_OLD\$|$CTRL_NEW|" "$CONF" > "$CONF.tmp" &&
+			mv -f "$CONF.tmp" "$CONF"
+	) || thimsy_warn $TAG "wpa_supplicant.conf keeps GROUP=0"
 }
 
 stop_pidfile() {

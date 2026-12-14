@@ -44,6 +44,7 @@
 #include <memory>
 #include <string>
 
+#include "core/Accounts.h"
 #include "core/Module.h"
 #include "shade/ShadeCompile.h"
 
@@ -56,9 +57,9 @@ namespace shadercompile {
 
 // The helper cgroup's name under /sys/fs/cgroup/thimsy.
 constexpr const char kCgroupName[] = "shaderc";
-// Nano's user (OA-27), as Syncthing's.
-constexpr uid_t kNanoUid = 1000;
-constexpr gid_t kNanoGid = 1000;
+// Nano's user (OA-27; core/Accounts.h), as Syncthing's.
+using session::kNanoGid;
+using session::kNanoUid;
 constexpr bool kRunAsNano = false;
 constexpr int kOomScoreAdj = 500;
 

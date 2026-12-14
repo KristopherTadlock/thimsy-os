@@ -68,7 +68,7 @@ int tb_write_key(const char* dir, const char* key, const char* value) {
         return 0;
     }
     len = strlen(value);
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
     if (fd < 0) return -errno;
     while (done < len) {
         ssize_t w = write(fd, value + done, len - done);
@@ -81,9 +81,10 @@ int tb_write_key(const char* dir, const char* key, const char* value) {
         }
         done += (size_t)w;
     }
-    /* The umask must not narrow it: the session and Nano read sys.* keys as other users. A failure
-     * leaves the open's mode, which the umask narrowed at most. */
-    if (fchmod(fd, 0644) < 0) {
+    /* libthimsy's runtime mode (runKeyMode, OA-27): the run dir is root:nano 2770, so the file takes
+     * group nano, which Nano runs in. The umask must not narrow it. A failure leaves the open's
+     * mode, which the umask narrowed at most. */
+    if (fchmod(fd, 0660) < 0) {
         errno = 0;
     }
     if (close(fd) < 0) {

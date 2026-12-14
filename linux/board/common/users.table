@@ -2,12 +2,23 @@
 # makeusers format: username uid group gid password home shell groups comment).
 # SPDX-License-Identifier: MIT
 #
-# None. Everything on Thimsy's root runs as root (IMPLEMENTATION B.5: Nano
-# runs as root and is fenced off the eMMC by thimsy-session's mount
-# namespace, not by a user), and every file in the root is owned by root:
-# post-image.d/10-erofs.sh writes each card's root with --all-root, which
-# is only right while this table adds no user. A service that should drop
-# privileges adds its user here and its files' owners in device.table, and
+# nano (uid and gid 1000): the user Nano and its games run as once OA-27's
+# switch is on (nonroot_nano_plan.md 4.2, phase L3; thimsy-session's
+# kNanoRunsAsNano and the launcher's kRunAsNano). Until then Nano runs as root
+# and is fenced off the eMMC by thimsy-session's mount namespace. Its
+# supplementary groups are the ones its device nodes are in (thimsy-session's
+# node policy, /etc/mdev.d/*.conf): video (DRM and V4L2), render, input and
+# audio. uinput is a group with no member: the launcher adds it to a port's
+# game only (OA-45). Buildroot's makeusers makes the groups that do not exist
+# (render, input and uinput get free gids). No login: the password is "*" and
+# the shell /bin/false.
+#
+# Every file in the root is still owned by root: post-image.d/10-erofs.sh
+# writes each card's root with --all-root, which stays right because nano
+# owns nothing on the read-only root. Everything Nano writes is on /storage
+# (ext4: S00base's nano_owner gives its trees to nano) or /run (tmpfs:
+# thimsy-session and S00base set the groups). A service whose files on the
+# root must belong to another user adds their owners in device.table, and
 # then 10-erofs.sh must stop passing --all-root.
 #
 # One package adds a user of its own: Buildroot's dbus recipe makes "dbus",
@@ -22,3 +33,5 @@
 # makedevs fails the build if it is gone. Without dbus-daemon nothing runs it
 # (guess at the recipe's user, modes and permissions line, from Buildroot
 # 2025.02).
+nano 1000 nano 1000 * - /bin/false video,render,input,audio Thimsy menu (Nano)
+- -1 uinput -1 * - - - uinput for ports (OA-45)
