@@ -72,7 +72,11 @@ mount_base() {
 # overlay's sockets there and makes the updater's folder; the sticky bit keeps
 # it from removing or renaming what root made. protected_regular and
 # protected_fifos at 2 keep a root O_CREAT in a group-writable sticky folder
-# from opening a file or FIFO that nano made there first. The store's run dir
+# from opening a file or FIFO that nano made there first: the kernel refuses
+# an O_CREAT open, root's too, of an existing file in such a folder unless the
+# file is the folder's owner's or the caller's (may_create_in_sticky). So a
+# file root and nano both open with O_CREAT in /run/thimsy or in the config
+# folder (1770, nano_owner) has to be root's: persist_files. The store's run dir
 # is root:nano 2770, so a new key takes group nano (libthimsy runKeyMode);
 # its ro/ stays root 0755. thimsy-session sets these two again at its start.
 # The updater's folder is nano's, 0700.
@@ -366,35 +370,64 @@ first_boot_tree() {
 	rm -f "$THIMSY_CONFIG/.tree-v1"
 }
 
+# The config store's two files (libthimsy), set right at every boot, before
+# anything runs as nano and before S01props writes the store.
+#
+# persist.lock is root's, group nano's, 0660, and made new each time. Root's
+# programs and Nano both take it (flock), and libthimsy used to open it with
+# O_CREAT: with protected_regular at 2 (run_dirs) the kernel refuses that open
+# to root when the file is nano's, since the config folder is sticky and
+# group-writable (1770) and nano is neither its owner nor the caller. Every
+# persist write by root failed then: S01props' defaults, the saved volume and
+# brightness, reboot:safe. A lock that is the folder owner's passes for both,
+# nano opens it through its group, and under the sticky bit nano cannot put
+# another file or a link in its place. Made new, so a lock an earlier image
+# gave to nano, and whatever nano left under the name, is gone.
+#
+# persist.props is nano's (root's writes keep the owner, libthimsy's
+# keepOwner). It is replaced by a rename, never opened with O_CREAT, so nano
+# owning it is right. A name there that is a link or not a regular file (nano
+# can put a FIFO there, which held a reader) holds no settings: it is removed,
+# and the file is made again as nano's, so the store works from this boot on.
+persist_files() {
+	_p=$THIMSY_CONFIG/persist.lock
+	rm -rf "$_p" && (umask 117 && : > "$_p") || return 1
+	_p=$THIMSY_CONFIG/persist.props
+	if [ -L "$_p" ] || { [ -e "$_p" ] && [ ! -f "$_p" ]; }; then
+		thimsy_warn $TAG "${_p#"$R"} is not a regular file: removed, the settings start from their defaults"
+		rm -rf "$_p" || return 1
+	fi
+	[ -e "$_p" ] && return 0
+	(umask 077 && : > "$_p") && "$CHOWN" -h "$NANO_ID:$NANO_ID" "$_p"
+}
+
 # The /storage trees Nano writes become nano's (OA-27; nonroot_nano_plan.md
 # 4.2): its /data tree, RetroArch's configuration, the config store's persist
-# file and lock, Android's internal storage and the thimsy/ folder, and the
+# file, Android's internal storage and the thimsy/ folder, and the
 # folders its games write with HOME=/storage (first_boot_tree: the standalone
 # emulators' config homes, .local, .cache and ports). ssh/ and
-# home/root stay root's. Once per OWNER_VERSION, recorded in .owner last, so a
+# home/root stay root's, and so does the store's lock (persist_files). Once
+# per OWNER_VERSION, recorded in .owner last, so a
 # power cut repeats it. The config folder itself is root:nano 1770 at every
 # boot, not nano's as the plan has it: the persist file is replaced by a
 # rename in it, which needs the folder writable, and the sticky bit keeps nano
 # from renaming root's ssh/ and home/ (whose keys bind_home trusts).
 nano_owner() {
 	[ -d "$THIMSY_CONFIG" ] || return 0
-	"$CHOWN" "0:$NANO_ID" "$THIMSY_CONFIG" && chmod 1770 "$THIMSY_CONFIG" || return 1
+	persist_files || return 1
+	# -h: the lock's own name, whatever it is. persist_files just made it.
+	"$CHOWN" -h "0:$NANO_ID" "$THIMSY_CONFIG" "$THIMSY_CONFIG/persist.lock" &&
+		chmod 1770 "$THIMSY_CONFIG" || return 1
 	_stamp=$THIMSY_CONFIG/.owner
 	_v=
 	[ -r "$_stamp" ] && { read -r _v < "$_stamp" || :; }
 	[ "$_v" = "$OWNER_VERSION" ] && return 0
 	thimsy_log $TAG "giving Nano's trees on /storage to nano (version $OWNER_VERSION)"
-	# The persist file and its lock exist before S01props writes them, so
-	# they are nano's from the first boot: root's writes keep the owner
-	# (libthimsy's keepOwner), and nano opens the lock root would make 0600.
-	for _p in "$THIMSY_CONFIG/persist.props" "$THIMSY_CONFIG/persist.lock"; do
-		[ -e "$_p" ] || [ -L "$_p" ] || (umask 077 && : > "$_p") || return 1
-	done
 	set --
 	# The config folders Nano writes (W40-D14b): saved networks (net), the
 	# BIOS manifests, user hotkeys, the display's modes, Syncthing's home.
 	for _p in "$THIMSY_CONFIG/data" "$R/storage/.config/retroarch" \
-		"$THIMSY_CONFIG/persist.props" "$THIMSY_CONFIG/persist.lock" \
+		"$THIMSY_CONFIG/persist.props" \
 		"$THIMSY_CONFIG/net" "$THIMSY_CONFIG/nano_bios" "$THIMSY_CONFIG/hotkeys" \
 		"$THIMSY_CONFIG/display" "$THIMSY_CONFIG/syncthing" \
 		"$R/storage/emulated/0" "$R/storage/thimsy" \

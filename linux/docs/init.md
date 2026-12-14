@@ -308,8 +308,7 @@ A later release that needs more bumps the stamp to `.tree-v3`.
 After the tree, `S00base` gives Nano's trees to `nano` (uid and gid 1000,
 `users.table`) once per version (`OWNER_VERSION`, recorded last in
 `/storage/.config/thimsy/.owner`, so a power cut repeats it): `data/`,
-`/storage/.config/retroarch`, the store's `persist.props` and `persist.lock`
-(made empty first if missing, so they are nano's from the first boot),
+`/storage/.config/retroarch`, the store's `persist.props`,
 `/storage/emulated/0` and `/storage/thimsy`, the config folders Nano
 writes (`net/`, `nano_bios/`, `hotkeys/`, `display/`, `syncthing/`, where they
 exist; W40-D14b), and the game folders of the tree above (the five config
@@ -322,8 +321,34 @@ replaces it by a rename in the sticky folder. `ssh/` and `home/root` stay root's
 boot `/storage/.config/thimsy` itself is root:nano 1770: the persist file is
 replaced by a rename in it, and the sticky bit keeps nano from renaming
 root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
-(`keepOwner`), so root's writes (S01props, the session) leave it nano's. Before
-L3 Nano was root and wrote files as root in these trees, so L3 (W40-D14c), which
+(`keepOwner`), so root's writes (S01props, the session) leave it nano's.
+
+**The store's two files** are made right at every boot (`persist_files`, round
+2 M1 and P1), before S01props and every other reader:
+
+- `persist.lock` is removed and made new, root:nano 0660. Both root (S01props,
+  the session, thimsy-prop) and nano (Nano) lock it, and the folder is sticky
+  and group-writable: with `fs.protected_regular=2` (set by this script) the
+  kernel refuses an `O_CREAT` open of a file there that is neither the
+  caller's nor the folder owner's, root's open included, so a lock that was
+  nano's stopped every write root made. A lock that is root's (the folder's
+  owner) is opened by both. libthimsy opens the lock as it is, without
+  `O_CREAT` and with `O_NOFOLLOW`, and makes it (`O_EXCL`) only when it is
+  missing, so the open never depends on that rule and never goes through a
+  link.
+- `persist.props` that is a link, a FIFO or anything but a regular file is
+  removed (logged; the settings start from their defaults), and a missing one
+  is made empty, nano's, 0600. Root reads this file at every boot: the scripts
+  with `thimsy_persist`, which reads nothing unless the name is a regular file
+  and no link, and libthimsy with `readRegularFile` (`O_NOFOLLOW`,
+  `O_NONBLOCK`, regular files only). So a name planted by a nano process
+  neither holds the boot nor makes root read another file. `thimsy_persist`
+  tests and then opens (the shell cannot do both in one step): at rcS nothing
+  runs as nano, but a deferred script or `wpa-action` that reads a switch
+  while a nano process swaps the name can still be held. While such a name is
+  there the store's writes fail (the read fails), until the next boot.
+
+Before L3 Nano was root and wrote files as root in these trees, so L3 (W40-D14c), which
 starts Nano as `nano`, raised `OWNER_VERSION` to 2 to give them to `nano` again.
 
 `run_dirs` also binds `/run/thimsy/props/ro` onto itself: `props/` is

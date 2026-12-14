@@ -950,9 +950,13 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = "/storage/.config/thimsy"
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertIn(["0:1000", cfg], chown)
+        # Review fix (round 2) for #58: the store's lock is root's with group nano, like the
+        # folder, at every boot, and is no longer one of the trees given to nano (this test had
+        # it nano's, 0600: root's O_CREAT open of it is refused on a device, see
+        # test_the_persist_lock_is_roots_and_made_new_at_every_boot).
+        self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
         self.assertIn(["-Rh", "1000:1000", cfg + "/data", "/storage/.config/retroarch",
-                       cfg + "/persist.props", cfg + "/persist.lock", "/storage/emulated/0",
+                       cfg + "/persist.props", "/storage/emulated/0",
                        "/storage/thimsy"] + self.GAME_TREES, chown)
         for c in chown:
             if c[0] == "0:0":
@@ -961,14 +965,110 @@ class TestS00Base(WorldCase):
                 self.assertFalse(a.startswith(cfg + "/ssh") or a.startswith(cfg + "/home"), c)
         self.assertEqual((self.w.root / cfg.lstrip("/")).stat().st_mode & 0o7777, 0o1770)
         self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "3\n")
-        for f in ("persist.props", "persist.lock"):
-            self.assertEqual((self.w.root / cfg.lstrip("/") / f).stat().st_mode & 0o777, 0o600, f)
+        if os.name != "nt":
+            self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.props").stat().st_mode & 0o777, 0o600)
+            self.assertEqual((self.w.root / cfg.lstrip("/") / "persist.lock").stat().st_mode & 0o777, 0o660)
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertIn(["0:1000", cfg], chown)
+        self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
         self.assertFalse([c for c in chown if c[0] == "-Rh"], chown)
+
+    # Review fix (round 2) for #58 (M1). With fs.protected_regular at 2 the kernel refuses an
+    # O_CREAT open, root's too, of a file in a sticky group-writable folder that is neither the
+    # folder owner's nor the caller's: the lock was nano's in the config folder (root:nano 1770),
+    # so every persist write by root failed on a device. It is root's now, group nano, 0660, and
+    # made new at every boot: a lock an earlier image gave to nano, or a link nano left under the
+    # name while it could, is gone, and what the link named is not touched.
+    @needs_links
+    def test_the_persist_lock_is_roots_and_made_new_at_every_boot(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        top = self.w.root / cfg.lstrip("/")
+        lock = top / "persist.lock"
+        for c in [c["args"] for c in self.w.calls() if c["tool"] == "chown"]:
+            if "1000:1000" in c[:2]:
+                self.assertNotIn(cfg + "/persist.lock", c, "the lock was given to nano")
+        cases = ("an older image's lock", "a link", "a folder")
+        for what in cases:
+            with self.subTest(what=what):
+                victim = self.w.root / "victim"
+                write_lf(victim, "keep\n")
+                os.chmod(str(victim), 0o600)
+                if lock.is_dir() and not lock.is_symlink():
+                    shutil.rmtree(str(lock))
+                elif os.path.lexists(str(lock)):
+                    lock.unlink()
+                if what == "a link":
+                    os.symlink(str(victim), str(lock))
+                elif what == "a folder":
+                    (lock / "inside").mkdir(parents=True)
+                else:
+                    write_lf(lock, "")
+                    os.chmod(str(lock), 0o600)
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.run(INITD + "/S00base", "start")
+                self.assertTrue(lock.is_file() and not lock.is_symlink(), what)
+                self.assertEqual(lock.stat().st_mode & 0o777, 0o660)
+                self.assertEqual(lock.read_bytes(), b"")
+                self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+                self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
+                chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+                self.assertIn(["-h", "0:1000", cfg, cfg + "/persist.lock"], chown)
+                self.assertEqual((top / ".owner").read_text(encoding="utf-8"), "3\n")
+
+    # Review fix (round 2) for #58 (P1). persist.props is nano's in a folder nano may write, and
+    # root's scripts read it: a FIFO under the name held the open (bind_home's read of the SSH
+    # switch, so the boot), and a link had root read another file. S00base removes such a name and
+    # makes the file again as nano's; the release build's read of the SSH switch then sees no value.
+    @needs_links
+    def test_a_persist_file_that_is_a_fifo_or_a_link_is_made_again(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        self.build_type("release")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        props = self.w.root / cfg.lstrip("/") / "persist.props"
+        elsewhere = self.w.root / "elsewhere.props"
+        for what in ("fifo", "link"):
+            with self.subTest(what=what):
+                write_lf(elsewhere, "persist.thimsy.ssh.enabled=1\n")
+                props.unlink()
+                if what == "fifo":
+                    os.mkfifo(str(props), 0o600)
+                else:
+                    os.symlink(str(elsewhere), str(props))
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.write("dev/kmsg", "")
+                self.w.run(INITD + "/S00base", "start")        # a blocked open would time out
+                self.assertTrue(props.is_file() and not props.is_symlink(), what)
+                self.assertEqual(props.read_bytes(), b"")
+                self.assertEqual(props.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(elsewhere.read_text(encoding="utf-8"), "persist.thimsy.ssh.enabled=1\n")
+                chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+                self.assertIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+                self.assertIn(cfg + "/persist.props is not a regular file", self.w.read("dev/kmsg"))
+                # The link's file says SSH is on: it was not read, so /root is not bound.
+                self.assertEqual(self.home_chowns(), [])
+
+    # A regular persist.props is left as it is, and nothing is chowned for it at a later boot.
+    def test_a_regular_persist_file_is_kept(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        self.w.write(cfg.lstrip("/") + "/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/persist.props"), "persist.thimsy.wifi.enabled=1\n")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertNotIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+        self.assertNotIn("is not a regular file", self.w.read("dev/kmsg"))
 
     def test_nano_owner_skips_a_link(self) -> None:
         self.w.mounted_root("179:19")
@@ -1331,6 +1431,47 @@ class TestJsonReaders(unittest.TestCase):
 
     def test_missing_key(self) -> None:
         self.assertEqual(self.read('{"format":1}', "release", "manifest_version"), ["<none>", "<none>"])
+
+
+@needs_sh
+class TestPersistReader(unittest.TestCase):
+    """lib.sh's thimsy_persist, which root's scripts read nano's persist.props with (review fix,
+    round 2, for #58): a regular file is read; a FIFO under the name is not opened (the open would
+    wait for a writer) and a link is not followed, and either reads as the default."""
+
+    def read(self, make: Any, key: str = "persist.thimsy.ssh.enabled") -> str:
+        assert SH is not None
+        tmp = Path(tempfile.mkdtemp(prefix="rcs-persist-"))
+        try:
+            cfg = tmp / "storage/.config/thimsy"
+            cfg.mkdir(parents=True)
+            make(tmp, cfg / "persist.props")
+            lib = LINUX / check_rcs.LIB
+            r = subprocess.run(SH + ["-c", '. "$1"; thimsy_persist "$2" dflt; printf "%s\\n" "$PERSIST_OUT"',
+                                     "sh", posix(lib), key],
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp)), stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=30)   # a blocked open would time out
+            self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
+            return r.stdout.decode().strip()
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+    def test_a_regular_file_is_read(self) -> None:
+        self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\npersist.thimsy.ssh.enabled=1\n")), "1")
+        self.assertEqual(self.read(lambda tmp, p: write_lf(p, "persist.a=0\n")), "dflt")
+        self.assertEqual(self.read(lambda tmp, p: None), "dflt")          # no file
+
+    def test_a_fifo_is_not_opened(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        self.assertEqual(self.read(lambda tmp, p: os.mkfifo(str(p), 0o600)), "dflt")
+
+    @needs_links
+    def test_a_link_is_not_followed(self) -> None:
+        def make(tmp: Path, p: Path) -> None:
+            write_lf(tmp / "elsewhere", "persist.thimsy.ssh.enabled=1\n")
+            os.symlink(str(tmp / "elsewhere"), str(p))
+        self.assertEqual(self.read(make), "dflt")
 
 
 class TestFirmwarePackStatic(unittest.TestCase):

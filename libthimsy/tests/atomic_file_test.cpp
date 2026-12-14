@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "thimsy/atomic_file.h"
 
+#include <errno.h>
 #include <gtest/gtest.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "test_util.h"
 
@@ -109,6 +111,53 @@ TEST(AtomicFile, FailsCleanlyWithoutTheDirectory) {
     std::string out = "keep";
     EXPECT_FALSE(thimsy::readFile(d / "missing/f", &out));
     EXPECT_EQ(out, "keep");
+}
+
+// Review fix (round 2) for #58: what root reads under a name nano may have made. Only a regular
+// file under that very name; a link is not followed, and a FIFO is neither waited on nor read.
+TEST(AtomicFile, ReadRegularFileReadsOnlyARegularFileUnderTheName) {
+    ScratchDir d;
+    ASSERT_TRUE(thimsy::writeFileAtomic(d / "plain", "text"));
+    std::string out = "keep";
+    EXPECT_TRUE(thimsy::readRegularFile(d / "plain", &out));
+    EXPECT_EQ(out, "text");
+
+    out = "keep";
+    errno = 0;
+    EXPECT_FALSE(thimsy::readRegularFile(d / "missing", &out));
+    EXPECT_EQ(errno, ENOENT);
+    EXPECT_EQ(out, "keep");
+
+    ASSERT_EQ(symlink((d / "plain").c_str(), (d / "link").c_str()), 0);
+    errno = 0;
+    EXPECT_FALSE(thimsy::readRegularFile(d / "link", &out));
+    EXPECT_EQ(errno, ELOOP);
+    EXPECT_EQ(out, "keep");
+    EXPECT_TRUE(thimsy::readFile(d / "link", &out));   // readFile still follows one
+    EXPECT_EQ(out, "text");
+
+    out = "keep";
+    ASSERT_EQ(mkdir((d / "folder").c_str(), 0700), 0);
+    errno = 0;
+    EXPECT_FALSE(thimsy::readRegularFile(d / "folder", &out));
+    EXPECT_EQ(errno, EINVAL);
+    EXPECT_EQ(out, "keep");
+}
+
+TEST(AtomicFile, ReadRegularFileDoesNotWaitOnAFifo) {
+    ScratchDir d;
+    const std::string fifo = d / "fifo";
+    ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
+    // In a child with an alarm: a blocking open of a FIFO nobody writes would never return.
+    const int status = thimsy_test::runInChild([&] {
+        alarm(20);
+        std::string out = "keep";
+        errno = 0;
+        if (thimsy::readRegularFile(fifo, &out)) return 3;
+        if (errno != EINVAL) return 4;
+        return out == "keep" ? 0 : 5;
+    });
+    EXPECT_TRUE(thimsy_test::exitedWith(status, 0)) << status;
 }
 
 TEST(AtomicFile, MakeDirs) {

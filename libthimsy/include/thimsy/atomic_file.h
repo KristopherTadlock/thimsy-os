@@ -29,6 +29,13 @@ bool writeFileAtomic(const std::string& path, std::string_view data,
 // Reads a whole file. Returns false if it can't be opened or read (errno is kept).
 bool readFile(const std::string& path, std::string* out);
 
+// Reads a whole file whose name another user may have made or replaced (the persist file and the
+// run keys: their folders are writable by nano, and root reads them too). Only a regular file under
+// that very name is read: a link there is not followed (O_NOFOLLOW, errno ELOOP), and a FIFO is
+// neither waited on (O_NONBLOCK) nor read, like anything else that is not a regular file (errno
+// EINVAL). Otherwise as readFile.
+bool readRegularFile(const std::string& path, std::string* out);
+
 // The temp name prefix writeFileAtomic uses for `path` (".<basename>.tmp."): callers that hold a
 // lock over the file may remove stale temp files left by a killed writer.
 std::string atomicTempPrefix(const std::string& path);
