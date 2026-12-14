@@ -27,10 +27,13 @@ namespace padd {
 // The virtual pad's identity (decision I13).
 constexpr const char* kPadName = "Thimsy Gamepad";
 constexpr const char* kKeysName = "Thimsy Keys";
+// Mouse Mode's pointer (core/MouseMode.h): nano-144's gammapad names its own "Thimsy Virtual Mouse".
+constexpr const char* kMouseName = "Thimsy Virtual Mouse";
 constexpr uint16_t kBusVirtual = 0x06;
 constexpr uint16_t kVendor = 0x5448;
 constexpr uint16_t kPadProduct = 0x0001;
 constexpr uint16_t kKeysProduct = 0x0002;
+constexpr uint16_t kMouseProduct = 0x0003;
 constexpr uint16_t kVersion = 1;
 
 // How an evdev node is recognised: every field given must equal the node's.

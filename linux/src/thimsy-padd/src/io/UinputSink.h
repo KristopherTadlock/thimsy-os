@@ -32,6 +32,7 @@ struct DeviceSetup {
     std::set<uint16_t> keys;
     std::map<uint16_t, AbsInfo> abs;  // each axis's value is its value at creation (its rest)
     std::set<uint16_t> props;         // INPUT_PROP_* (UI_SET_PROPBIT)
+    std::set<uint16_t> rels;          // REL_* (UI_SET_RELBIT): Thimsy Virtual Mouse
     bool msc = false;                 // EV_MSC MSC_SERIAL: the face-button source tag
     bool ff = false;                  // FF_RUMBLE and FF_GAIN (the built-in pad)
     std::set<uint16_t> ffBits;        // a mirror's FF_* bits, passed through; used instead of ff
@@ -49,6 +50,10 @@ DeviceSetup keysSetup(const Layout& l);
 // always stands, and a profile's key, an overlay's key request or an action's key always reaches the
 // game. With Power and Volume on it, the session reads it as it reads the device's own keys.
 DeviceSetup thimsyKeysSetup(const Layout& l);
+// Thimsy Virtual Mouse (core/MouseMode.h), made while Mouse Mode is on: the left, right and middle
+// buttons, REL_X and REL_Y, the wheel and the horizontal wheel; phys "thimsy-padd/mouse", so no
+// classifier takes it for a pad.
+DeviceSetup mouseSetup();
 // An external pad's mirror: its name, bus, vendor, product and version, keys, axes (ranges kept,
 // each at its rest value, core/Mirror.h), input properties and FF bits with its ff_effects_max,
 // the source tag when tag is not 0, and core/PadClass.h's mirrorPhys.

@@ -33,8 +33,34 @@ static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad i
 
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
 
+void Router::emitPad(std::vector<OutEvent> evs) {
+    mouse_.filter(&evs, now_);
+    if (!evs.empty()) host_->padEvents(evs);
+}
+
+void Router::updateMouse() {
+    if (mouse_.takeToggle(now_)) {
+        mouseWanted_ = !mouseWanted_;
+        host_->set(pp::kMouseActiveKey, mouseWanted_ ? "1" : "0");
+        host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
+    }
+    // A launch in front: the stage's pid, else the game's (followGame), as the hotkey router has it.
+    const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty();
+    if (on == mouse_.active()) return;
+    std::vector<OutEvent> out;
+    if (on) host_->mouseDevice(true);
+    mouse_.setActive(on, now_, &out);
+    if (!out.empty()) host_->padEvents(out);
+    if (!on) host_->mouseDevice(false);
+    host_->route(on ? "mouse mode on" : "mouse mode off");
+}
+
 KeyHook Router::hookFor(int controller) {
     return [this, controller](const std::vector<KeyEdge>& edges) {
+        // Mouse Mode's combo (Select + R1 held 2 s) on player 1's pad, before anything takes the keys.
+        if (controller == Chords::kBuiltIn) {
+            mouse_.comboKeys(edges, chords_.config().bindings && !hot_.launch().empty(), now_);
+        }
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
         std::vector<KeyEdge> rest;
@@ -53,10 +79,14 @@ bool Router::storeSwap() { return android::hkcombo::boolValue(host_->get(pp::kSw
 bool Router::stickClicks() const { return builtInKeys_.count(BTN_THUMBL) && builtInKeys_.count(BTN_THUMBR); }
 
 const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& caps) {
-    builtInKeys_ = computeLayout(spec_, caps).padKeys;
+    const Layout own = computeLayout(spec_, caps);
+    builtInKeys_ = own.padKeys;
     merger_.reset(new Merger(spec_, caps, /*mergeRoom=*/true));
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(hookFor(Chords::kBuiltIn));
+    // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
+    // has no right stick.
+    mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
     return merger_->layout();
 }
 
@@ -93,7 +123,7 @@ void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
     if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = kBuiltInPress;
     std::vector<OutEvent> out;
     merger_->process(e, &out);
-    if (!out.empty()) host_->padEvents(out);
+    if (!out.empty()) emitPad(out);
     runActions();
 }
 
@@ -105,7 +135,7 @@ void Router::syncSource(int source, const std::set<uint16_t>& keys, const std::m
     now_ = nowNs;
     std::vector<OutEvent> out;
     merger_->syncSource(source, keys, abs, &out);
-    if (!out.empty()) host_->padEvents(out);
+    if (!out.empty()) emitPad(out);
     runActions();
 }
 
@@ -114,7 +144,7 @@ void Router::dropSource(int source, int64_t nowNs) {
     now_ = nowNs;
     std::vector<OutEvent> out;
     merger_->dropSource(source, &out);
-    if (!out.empty()) host_->padEvents(out);
+    if (!out.empty()) emitPad(out);
     runActions();
 }
 
@@ -149,7 +179,7 @@ void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
             SourceEvent m = e;
             m.source = merger_->mergedSource();
             merger_->process(m, &out);
-            if (!out.empty()) host_->padEvents(out);
+            if (!out.empty()) emitPad(out);
         }
     } else if (p.core) {
         p.core->process(e, &out);
@@ -175,7 +205,7 @@ void Router::syncExternal(int id, const std::set<uint16_t>& keys, const std::map
     if (p.merged) {
         if (merger_ && merger_->hasMerged()) {
             merger_->syncSource(merger_->mergedSource(), keys, abs, &out);
-            if (!out.empty()) host_->padEvents(out);
+            if (!out.empty()) emitPad(out);
         }
     } else if (p.core) {
         p.core->sync(keys, abs, &out);
@@ -320,7 +350,7 @@ void Router::attachMergedNow(int id) {
     if (host_->padState(id, &keys, &abs)) {
         merger_->syncSource(merger_->mergedSource(), keys, abs, &out, /*adopt=*/true);
     }
-    if (!out.empty()) host_->padEvents(out);
+    if (!out.empty()) emitPad(out);
 }
 
 void Router::stopMerge(int id) {
@@ -337,7 +367,7 @@ void Router::stopMerge(int id) {
         chords_.keysGone(Chords::kBuiltIn, gone);
         buttons_.keysGone(Chords::kBuiltIn, gone);
         startSelect_.keysGone(Chords::kBuiltIn, gone);
-        if (!out.empty()) host_->padEvents(out);
+        if (!out.empty()) emitPad(out);
     }
     if (lastPressed_ == id) lastPressed_ = -1;
     host_->mergedChanged(id, false);
@@ -348,6 +378,8 @@ void Router::stopMerge(int id) {
 void Router::begin(int64_t nowNs) {
     now_ = nowNs;
     lastAssign_ = host_->get(pp::kAssignKey);  // an earlier padd's request: never acted on
+    // Mouse mode is off when padd starts (gammapad's main): a switch left on by an earlier padd goes.
+    if (mouseWanted(host_->get(pp::kMouseActiveKey))) host_->set(pp::kMouseActiveKey, "0");
     // The handles start at the seconds since boot (mod 1000) times 1000: a padd started again later
     // gives other handles than the one before, so an id Nano still holds from it names no pad.
     nextHandle_ = static_cast<int>((nowNs / 1000000000) % 1000) * 1000;
@@ -444,6 +476,15 @@ void Router::applySettings(int64_t nowNs) {
                                       stickClicks(), spec_.back, spec_.backFallback));
     chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
     chords_.setMenuShown(on);
+    // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
+    // setAllowed); the tile can still turn it on, and it then waits for Bindings.
+    mouse_.setConfig(mouseConfigFrom(get));
+    mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));
+    if (bindings_ && !chords_.config().bindings && mouseWanted_) {
+        mouseWanted_ = false;
+        host_->set(pp::kMouseActiveKey, "0");
+    }
+    bindings_ = chords_.config().bindings;
     startSelect_.setEnabled(StartSelect::enabledValue(host_->get(pp::kStartSelectLedKey)));
     // Custom Button Actions: the global rules and the running definition's (CU-W40-D5-2); never the
     // function button.
@@ -461,7 +502,7 @@ void Router::applySettings(int64_t nowNs) {
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
         merger_->setXform(xform, &out);
-        if (!out.empty()) host_->padEvents(out);
+        if (!out.empty()) emitPad(out);
     }
     for (auto& p : pads_) {
         if (!p.second.core) continue;
@@ -480,6 +521,11 @@ void Router::applySettings(int64_t nowNs) {
 
 void Router::tick(int64_t nowNs) {
     now_ = nowNs;
+    {
+        std::vector<OutEvent> out;
+        mouse_.tick(nowNs, &out);  // the pointer's step (Dev::Mouse only)
+        if (!out.empty()) host_->padEvents(out);
+    }
     checkGoHome();
     chords_.tick(nowNs, &actions_);
     hot_.tick(nowNs, &hotOut_);
@@ -506,7 +552,8 @@ bool Router::twoFingerTap(int64_t nowNs) {
 
 int64_t Router::nextDeadlineNs() const {
     int64_t next = -1;
-    for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), buttons_.nextDeadlineNs(), goHomeCheckAt_}) {
+    for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), buttons_.nextDeadlineNs(), goHomeCheckAt_,
+                       mouse_.nextDeadlineNs()}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
     return next;
@@ -577,7 +624,7 @@ void Router::setIntercept(bool on) {
     if (merger_) {
         std::vector<OutEvent> out;
         merger_->setIntercept(on, &out);
-        if (!out.empty()) host_->padEvents(out);
+        if (!out.empty()) emitPad(out);
     }
     for (auto& p : pads_) {
         if (!p.second.core) continue;
@@ -668,7 +715,7 @@ void Router::flushHotkeys() {
         switch (o.kind) {
             case HotkeyOut::Kind::Keys:
                 // Thimsy Keys (Dev::Keys): the game reads it itself; never the tap, never the menu.
-                host_->padEvents(o.keys);
+                emitPad(o.keys);
                 break;
             case HotkeyOut::Kind::Stage:
                 if (host_->stage(o.text)) break;
@@ -757,7 +804,7 @@ void Router::runActions() {
                 // on Thimsy Gamepad, which carries the built-in pad's Back (core/PadSpec.h).
                 if (a.key >= 0) {
                     const uint16_t code = static_cast<uint16_t>(a.key);
-                    host_->padEvents({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0},
+                    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0},
                                       OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
                 }
                 break;
@@ -780,6 +827,7 @@ void Router::runActions() {
     // Start+Select LED: only a change is written, and nothing while the setting is off.
     std::string startSelect;
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
+    updateMouse();
     host_->deadline(nextDeadlineNs());
 }
 
@@ -807,7 +855,7 @@ void Router::runButtonActions() {
                                                     OutEvent{Dev::Pad, EV_KEY, code, 0},
                                                     OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}};
                     if (controller == Chords::kBuiltIn) {
-                        host_->padEvents(tap);
+                        emitPad(tap);
                     } else {
                         host_->mirrorEvents(controller, tap);
                     }

@@ -80,6 +80,13 @@
 // ("1" Start and Select held together on one pad, "0" after). A "1" left by an earlier padd is
 // cleared when the pad stands.
 //
+// Mouse Mode (core/MouseMode.h; DECISIONS.md CU-PADD-MOUSE-1 to 6): every batch for Thimsy Gamepad
+// goes through it (emitPad). It is on while sys.gammaos.gamepad.mouse_active is on, Controller Bindings
+// is on, a launch is in front (the stage's pid, else the game's) and the pad stands; the host makes Thimsy Virtual Mouse when it turns on
+// and lets it go when it turns off. Select + R1 held 2 s on player 1's pad toggles the switch (with
+// Controller Bindings on and a game in front); Controller Bindings going off, and padd starting with
+// it on, write it "0", as gammapad does.
+//
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
 // and a launch is in front, each pad's event is asked of the dock wake before the merger or a mirror
 // sees it; a button asks the session's "wake" (sys.thimsy.session.request), at most once per 2 s, and
@@ -111,6 +118,7 @@
 #include "core/HotkeyRouter.h"
 #include "core/Merger.h"
 #include "core/Mirror.h"
+#include "core/MouseMode.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
 #include "core/Rumble.h"
@@ -183,6 +191,9 @@ class RouterHost {
         (void)out;
         return false;
     }
+    // Thimsy Virtual Mouse is made (on: before Mouse Mode's first event goes out) or goes (off: after
+    // its buttons are let go). core/MouseMode.h.
+    virtual void mouseDevice(bool on) { (void)on; }
     // The hotkey layer's next deadline (-1: none), after every call that may change it.
     virtual void deadline(int64_t atNs) { (void)atNs; }
     // Function + Select: flips the global shader's switch, keeping its type (core/Chords.h's
@@ -313,6 +324,7 @@ class Router {
     void tick(int64_t nowNs);
     int64_t nextDeadlineNs() const;
     bool intercept() const { return intercept_; }
+    const MouseMode& mouse() const { return mouse_; }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
     // Android's bmap_dev form of a player's pad: "vid:pid::name" (no descriptor on Linux); "" when
@@ -334,6 +346,10 @@ class Router {
     static constexpr int kBuiltInPress = -2;
 
     KeyHook hookFor(int controller);
+    // Thimsy Gamepad's events, through Mouse Mode (core/MouseMode.h), to the host.
+    void emitPad(std::vector<OutEvent> evs);
+    // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
+    void updateMouse();
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
@@ -393,6 +409,9 @@ class Router {
     Chords chords_;
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
     DockWake dockWake_;        // a button wakes a docked, sleeping device (CU-W40-D7-4)
+    MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
+    bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
+    bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.
     bool dockWakeTakes(int pad, const SourceEvent& e);
     static int dockPadBuiltIn(int source) { return -1 - source; }

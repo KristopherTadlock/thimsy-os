@@ -71,8 +71,8 @@ struct SourceEvent {
 };
 
 // Pad: the device itself (Thimsy Gamepad, or a Mirror's own device); Keys: Thimsy Keys; Tap: the
-// intercept tap.
-enum class Dev : uint8_t { Pad, Keys, Tap };
+// intercept tap; Mouse: Thimsy Virtual Mouse, while Mouse Mode is on (core/MouseMode.h).
+enum class Dev : uint8_t { Pad, Keys, Tap, Mouse };
 
 struct OutEvent {
     Dev dev = Dev::Pad;

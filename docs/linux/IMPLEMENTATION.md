@@ -606,7 +606,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `AirplaneMode` | define `NANO_FEATURE_AIRPLANE` | SEAM-SYS: persist.thimsy.airplane |
 | `WebBrowser` | marker `web-browser` | BROWSER |
 | `ScreenMap` | marker `screen-map` | SCREENMAP |
-| `MouseMode` | marker `mouse-mode` | PADD-MOUSE |
+| `MouseMode` | marker `mouse-mode` (installed by `thimsy-padd.mk`) | PADD-MOUSE: the Control Center's Mouse tile; padd answers the switch (CU-PADD-MOUSE-1) |
 | `CpuQuickMenu` | marker `cpu-quick-menu` | RESCUE |
 | `ChargingSounds` | marker `charging-sounds` | SESSION-POWER |
 | `LockSounds` | marker `lock-sounds` | SESSION-POWER, after the Cube check |

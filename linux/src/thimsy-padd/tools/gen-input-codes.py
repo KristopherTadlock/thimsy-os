@@ -6,7 +6,7 @@
     gen-input-codes.py [HEADER] > src/core/InputCodes.inc
 
 HEADER defaults to /usr/include/linux/input-event-codes.h. The table maps the names that
-device.json and the replay traces use (EV_, SYN_, KEY_ and BTN_, ABS_, MSC_, SW_) to their
+device.json and the replay traces use (EV_, SYN_, KEY_ and BTN_, ABS_, REL_, MSC_, SW_) to their
 numbers. Aliases (BTN_A for BTN_SOUTH, KEY_SCREENLOCK for KEY_COFFEE) are kept for reading;
 the canonical name of a number, used for printing, is the last plain number defined for it
 (BTN_SOUTH, not BTN_GAMEPAD). *_MAX and *_CNT are left out. The names and numbers are the
@@ -24,6 +24,7 @@ GROUPS = [
     ("kSynCodes", ("SYN_",)),
     ("kKeyCodes", ("KEY_", "BTN_")),
     ("kAbsCodes", ("ABS_",)),
+    ("kRelCodes", ("REL_",)),
     ("kMscCodes", ("MSC_",)),
     ("kSwCodes", ("SW_",)),
 ]

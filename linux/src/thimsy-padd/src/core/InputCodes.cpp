@@ -33,6 +33,7 @@ Table tableFor(int type) {
         case EV_SYN: return table(kSynCodes);
         case EV_KEY: return table(kKeyCodes);
         case EV_ABS: return table(kAbsCodes);
+        case EV_REL: return table(kRelCodes);
         case EV_MSC: return table(kMscCodes);
         case EV_SW: return table(kSwCodes);
         default: return Table{nullptr, 0};

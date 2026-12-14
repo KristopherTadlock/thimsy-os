@@ -1,0 +1,51 @@
+bind event2 -> gpio-keys-control
+bind event3 -> adc-keys-home
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=1
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+110 pad EV_ABS ABS_HAT0X 1
+110 pad EV_SYN SYN_REPORT 0
+120 pad EV_ABS ABS_HAT0X 0
+120 pad EV_SYN SYN_REPORT 0
+200 game on
+200 mouse device made
+200 route mouse mode on
+300 mouse EV_KEY BTN_LEFT 1
+300 mouse EV_SYN SYN_REPORT 0
+350 mouse EV_KEY BTN_LEFT 0
+350 mouse EV_SYN SYN_REPORT 0
+360 pad EV_MSC MSC_SERIAL 1
+360 pad EV_KEY BTN_NORTH 1
+360 pad EV_SYN SYN_REPORT 0
+370 pad EV_MSC MSC_SERIAL 1
+370 pad EV_KEY BTN_NORTH 0
+370 pad EV_SYN SYN_REPORT 0
+400 mouse EV_REL REL_X 6
+400 mouse EV_SYN SYN_REPORT 0
+416 mouse EV_REL REL_X 6
+416 mouse EV_SYN SYN_REPORT 0
+432 mouse EV_REL REL_X 6
+432 mouse EV_SYN SYN_REPORT 0
+448 mouse EV_REL REL_X 6
+448 mouse EV_SYN SYN_REPORT 0
+500 pad EV_KEY BTN_SELECT 1
+500 pad EV_SYN SYN_REPORT 0
+510 pad EV_KEY BTN_TR 1
+510 pad EV_SYN SYN_REPORT 0
+2510 set sys.gammaos.gamepad.mouse_active="0"
+2510 route Select + R1 held: mouse mode off
+2510 mouse device gone
+2510 route mouse mode off
+2600 pad EV_KEY BTN_TR 0
+2600 pad EV_SYN SYN_REPORT 0
+2610 pad EV_KEY BTN_SELECT 0
+2610 pad EV_SYN SYN_REPORT 0

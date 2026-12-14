@@ -27830,7 +27830,7 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..8cbf79fc5ea 100644
+index 4e5b500403f..b6fed851af2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 @@ -8,14 +8,24 @@
@@ -27856,7 +27856,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
 +#include "NanoMenuStrings.h"   // nanoGetLocale (the cache rebakes per language)
 +#include "NanoMenuUtils.h"     // setLaunchRomPath
 +#include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
-+#include "NanoPlatform.h"      // Cap::CpuProfiles gates the Performance tile
++#include "NanoPlatform.h"      // Cap::CpuProfiles and Cap::MouseMode gate two tiles
 +#include "platform/seams/Apps.h"         // the bottom app's stop (CU-W40-C1)
 +#include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
  #include <cutils/properties.h>
@@ -28101,7 +28101,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  constexpr float CC_TX0 = 180, CC_TY0 = 58, CC_TW = 106, CC_TH = 70, CC_GX = 114, CC_GY = 82;
  inline void ccTileXY(int i, float& x, float& y) { x = CC_TX0 + (i % 4) * CC_GX; y = CC_TY0 + (i / 4) * CC_GY; }
  enum { A_SLEEP, A_PERF, A_SPLITBRI, A_SHADER, A_EQ, A_MOUSE, A_SHOT, A_WIFI };
-@@ -380,13 +403,21 @@ int ccActState(int act, bool sleeping) {
+@@ -380,13 +403,25 @@ int ccActState(int act, bool sleeping) {
                           if (!strcmp(v, "max"))       return 2;
                           return 0;
          case A_SPLITBRI: return property_get_int32("persist.gammaos.multidisplay.split_brightness", 0) ? 1 : 0;
@@ -28115,16 +28115,20 @@ index 4e5b500403f..8cbf79fc5ea 100644
  }
 +// Whether a tile is shown. The Performance tile picks the CPU and GPU profile, so it shows only where
 +// the platform has the profiles (Cap::CpuProfiles, S-4; CU-DEVINFO): always on the firmware, on Linux
-+// once the family hook offers perf-max. A hidden tile leaves its slot empty and takes no tap. The
++// once the family hook offers perf-max. The Mouse tile turns Mouse Mode on, so it shows only where
++// something answers the switch (Cap::MouseMode): gammapad on the firmware, thimsy-padd's marker on
++// Linux (PADD-MOUSE; CU-PADD-MOUSE-1). A hidden tile leaves its slot empty and takes no tap. The
 +// answer is two atomic loads (no file or key is read), and the capability does not change while the
 +// Control Center runs, so the static cache needs no stamp for it.
 +bool ccTileShown(int act) {
-+    return act != A_PERF || nanoplat::get().has(nanoplat::Cap::CpuProfiles);
++    if (act == A_PERF)  return nanoplat::get().has(nanoplat::Cap::CpuProfiles);
++    if (act == A_MOUSE) return nanoplat::get().has(nanoplat::Cap::MouseMode);
++    return true;
 +}
  } // namespace
  
  // ---------------------------------------------------------------------------
-@@ -440,14 +471,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -440,14 +475,7 @@ void NanoMenu::renderCcPass(int pass) {
          drawText(s, X(x), Y(topY), TS(px), 0.95f, 0.97f, 1.0f, 1.0f);
      };
      // section header: tiny dim letter-spaced caps
@@ -28140,7 +28144,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  
      // ---- card: single flat rounded body. The thin top-edge highlight pass was dropped to halve
      // ---- the rounded-rect (SDF) draws per card and keep GPU load minimal. ----
-@@ -609,7 +633,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -609,7 +637,7 @@ void NanoMenu::renderCcPass(int pass) {
      if (dy) {
          snprintf(buf, sizeof(buf), "%02d:%02d", sCc.hh, sCc.mm);
          textR(buf, 632, 6, 15.0f, 0.92f, 0.94f, 1.0f, 1.0f);
@@ -28149,7 +28153,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
          textR(buf, 570, 8, 12.0f, 0.6f, 0.66f, 0.8f, 1.0f);
      }
  
-@@ -636,8 +660,8 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -636,8 +664,8 @@ void NanoMenu::renderCcPass(int pass) {
          if (st) {
              icoSun(px[0], 200, 8, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSun(px[1], 200, 6.5f, 0.55f, 0.6f, 0.72f, 1.0f);
@@ -28160,7 +28164,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
          }
      }
  
-@@ -651,6 +675,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -651,6 +679,7 @@ void NanoMenu::renderCcPass(int pass) {
          bool closeTile = !mCcBottomApp.empty();
          for (int i = 0; i < 8; i++) {
              const CcTileDef& t = CC_TILE[i];
@@ -28168,7 +28172,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
              int st = ccActState(t.act, mCcSleeping);   // 0 off, 1 on / perf=powersave, 2 perf=max
              bool isClose = (t.act == A_SHOT && closeTile);
              bool on = st > 0 || isClose;
-@@ -676,7 +701,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -676,7 +705,7 @@ void NanoMenu::renderCcPass(int pass) {
              const char* lbl = t.label;
              if (t.act == A_PERF)   lbl = (st == 2) ? "Max" : (st == 1) ? "Powersave" : "Stock";
              else if (isClose)      lbl = "Close App";
@@ -28177,7 +28181,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
          }
      }
  
-@@ -709,9 +734,9 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -709,9 +738,9 @@ void NanoMenu::renderCcPass(int pass) {
              icoSpeaker(px[0], 392, 9,   0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[1], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[2], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
@@ -28190,7 +28194,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
          }
      }
  
-@@ -763,7 +788,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -763,7 +792,7 @@ void NanoMenu::renderCcPass(int pass) {
              // The label sits on the bottom of the ring. In the arc's own colour it vanished once
              // the arc passed the half-way mark (reported), and baked into the static layer it was
              // painted over by the dynamic arc, so it is white and drawn after the arc every frame.
@@ -28199,7 +28203,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
          }
      }
  
-@@ -792,12 +817,30 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
+@@ -792,12 +821,30 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
      time_t t = time(nullptr);
      struct tm lt;
      if (localtime_r(&t, &lt)) { s.wday = lt.tm_wday % 7; s.mday = lt.tm_mday; }
@@ -28230,7 +28234,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  void NanoMenu::ccEnsureStaticCache() {
      CcStaticSig sig = ccStaticSignature();
      if (mCcStaticValid && mCcStaticFbo && mCcStaticTex && mCcStaticSig == sig) return;
-@@ -881,9 +924,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -881,9 +928,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard)
@@ -28241,7 +28245,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  
      ccEnsureAppList();
      const int   cols = 5, visRows = 4;
-@@ -963,9 +1004,7 @@ void NanoMenu::renderCcSettings() {
+@@ -963,9 +1008,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -28252,7 +28256,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +1015,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +1019,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -28274,7 +28278,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1040,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1044,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -28283,7 +28287,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1026,6 +1065,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1026,6 +1069,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
      }
  }
  
@@ -28298,7 +28302,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  // Launch a chosen app on the BOTTOM panel (its own display), hiding the CC so the app owns the screen.
  // A dual-stack app instead takes the full-screen both-panels path (Stage 3). Launching another bottom app
  // closes the current one first. All the shell work runs off the render thread.
-@@ -1043,8 +1090,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1043,8 +1094,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
          property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
          char topApp[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", topApp, "");
@@ -28310,7 +28314,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
          property_set("sys.gammaos.nano.app_launched", "1");
          ccSetFocusDisplay(-1);
          mCcPage = 0;
-@@ -1055,8 +1103,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1055,8 +1107,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
              // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
              property_set("sys.gammaos.nano.killing", "1");
              std::string c;
@@ -28321,7 +28325,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
              (void)system(c.c_str());
              for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
              property_set("sys.gammaos.nano.killing", "0");
-@@ -1086,13 +1134,15 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,13 +1138,15 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -28340,7 +28344,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
              property_set("sys.gammaos.nano.app_launched", "1");
              property_set("sys.gammaos.nano.cc.bottomapp", "");
              property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-@@ -1106,9 +1156,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1106,9 +1160,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
                  // dual-stack app cannot make the framework raise home in the gap before the new app
                  // registers. Cleared once the new app is the resolved foreground.
                  property_set("sys.gammaos.nano.killing", "1");
@@ -28352,7 +28356,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
                  char amc[160];
                  snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", td);
                  c += amc;
-@@ -1137,9 +1187,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1137,9 +1191,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
      std::string c;
@@ -28364,7 +28368,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
      char amc[160];
      snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", bd);
      c += amc;
-@@ -1176,8 +1226,9 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1176,8 +1230,9 @@ void NanoMenu::ccPollBottomAppExit() {
          // One dumpsys, two greps; exit 0 == still present, non-zero == gone this poll.
          std::string cmd =
              "D=$(dumpsys activity activities 2>/dev/null); "
@@ -28376,7 +28380,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
              "exit 1";
          int rc = system(cmd.c_str());
          // Drop the result if the launch instance changed while we were polling (app was torn down and/or
-@@ -1207,7 +1258,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1207,7 +1262,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      }
      if (stopApp) {
          std::string bp = mCcBottomApp;
@@ -28385,7 +28389,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
      }
      mCcBottomApp.clear();
      mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // any in-flight poll for this instance is now stale
-@@ -1218,7 +1269,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1218,7 +1273,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      // A finger may have been down/queued while the app owned the panel; flush any residual evdev events
      // and start the returning CC from a clean touch state so no stale edge fires a tile/slider back.
      ccDrainBottomTouch();
@@ -28393,7 +28397,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1230,16 +1280,37 @@ bool NanoMenu::ccDrainBottomTouch() {
+@@ -1230,16 +1284,37 @@ bool NanoMenu::ccDrainBottomTouch() {
      property_get("persist.gammaos.nano.cc.touchdev", dev, "gt9xx-0");
      int bfd = -1;
      for (const auto& kv : mInputFdNames) if (kv.second == dev) { bfd = kv.first; break; }
@@ -28432,7 +28436,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
  // Drain the TOP digitizer (gt9xx-1 by default; override persist.gammaos.nano.cc.topdev) and report a
  // touch-DOWN. Used only while a bottom app runs, to switch controller focus to the top app when the user
  // taps the top screen. nano and the framework each hold their own fd, so this peek does not steal the
-@@ -1257,6 +1328,7 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,6 +1332,7 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -28440,7 +28444,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
      return down;
  }
  
-@@ -1391,16 +1463,33 @@ void NanoMenu::ccPollTouch() {
+@@ -1391,16 +1467,33 @@ void NanoMenu::ccPollTouch() {
      }
      struct input_event ev;
      while (read(bfd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -28475,7 +28479,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
          }
      }
  }
-@@ -1449,26 +1538,26 @@ void NanoMenu::ccTouchFrame() {
+@@ -1449,26 +1542,26 @@ void NanoMenu::ccTouchFrame() {
          } else {
              sWokeThisTouch = false;
              // sliders live on the dashboard (page 0) only; on the app page a press starts a swipe/tap.
@@ -28506,7 +28510,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
                  && mCcPageOffset >= 0.999f * (float)mCcPage && mCcPageOffset <= (float)mCcPage + 0.001f) {
              if (mCcPage == 0) ccOnTap(mCcDownX, mCcDownY);
              else if (mCcPage == 1) {
-@@ -1525,6 +1614,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1618,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -28514,7 +28518,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1550,7 +1640,8 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1550,7 +1644,8 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SHADER: {
@@ -28524,7 +28528,7 @@ index 4e5b500403f..8cbf79fc5ea 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1591,10 +1682,28 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1591,10 +1686,28 @@ void NanoMenu::ccOnTap(float px, float py) {
                          shellCmd(cmd.c_str());
                      }
                      break;

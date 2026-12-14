@@ -23,7 +23,7 @@
 #include "NanoMenuStrings.h"   // nanoGetLocale (the cache rebakes per language)
 #include "NanoMenuUtils.h"     // setLaunchRomPath
 #include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
-#include "NanoPlatform.h"      // Cap::CpuProfiles gates the Performance tile
+#include "NanoPlatform.h"      // Cap::CpuProfiles and Cap::MouseMode gate two tiles
 #include "platform/seams/Apps.h"         // the bottom app's stop (CU-W40-C1)
 #include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
 #include <cutils/properties.h>
@@ -412,11 +412,15 @@ int ccActState(int act, bool sleeping) {
 }
 // Whether a tile is shown. The Performance tile picks the CPU and GPU profile, so it shows only where
 // the platform has the profiles (Cap::CpuProfiles, S-4; CU-DEVINFO): always on the firmware, on Linux
-// once the family hook offers perf-max. A hidden tile leaves its slot empty and takes no tap. The
+// once the family hook offers perf-max. The Mouse tile turns Mouse Mode on, so it shows only where
+// something answers the switch (Cap::MouseMode): gammapad on the firmware, thimsy-padd's marker on
+// Linux (PADD-MOUSE; CU-PADD-MOUSE-1). A hidden tile leaves its slot empty and takes no tap. The
 // answer is two atomic loads (no file or key is read), and the capability does not change while the
 // Control Center runs, so the static cache needs no stamp for it.
 bool ccTileShown(int act) {
-    return act != A_PERF || nanoplat::get().has(nanoplat::Cap::CpuProfiles);
+    if (act == A_PERF)  return nanoplat::get().has(nanoplat::Cap::CpuProfiles);
+    if (act == A_MOUSE) return nanoplat::get().has(nanoplat::Cap::MouseMode);
+    return true;
 }
 } // namespace
 
