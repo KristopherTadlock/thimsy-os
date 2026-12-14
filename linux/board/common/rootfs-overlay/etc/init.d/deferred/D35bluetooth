@@ -54,11 +54,18 @@
 #
 # One start or stop at a time: rcD's start at boot can still be waiting for
 # the controller when Nano's switch (its actions worker, or the PS3 wizard's
-# thread) runs this again. Each holds /run/thimsy/bluetooth.lock (flock on
+# thread) runs this again. Each holds /run/thimsy-bluetooth.lock (flock on
 # fd 9, which the daemons are started without), and start reads the switch
-# again once it holds it. A pidfile is trusted only while its process runs
-# and is that daemon (/proc/PID/comm): a daemon that died leaves its pidfile,
-# and pids are reused.
+# again once it holds it. The lock is in /run, root's own, with the pidfiles:
+# Nano's user may write /run/thimsy (OA-27), and a link it put there under
+# the lock's name would be opened as root. A pidfile is trusted only while
+# its process runs and is that daemon (/proc/PID/comm): a daemon that died
+# leaves its pidfile, and pids are reused.
+#
+# The pairings' folder is in the config folder, which Nano's user may write
+# too (the sticky bit keeps it from replacing what root made): it is used
+# only while it is a folder root owns and no link. One nano made first would
+# give it bluetoothd's link keys, and bluetoothd, as root, its files.
 #
 # Exit status: 0 when nothing was asked for or bluetoothd runs; 3 when it was
 # asked for and this device has no Bluetooth: device.json says none, the
@@ -76,7 +83,7 @@ BTD_PID=$R/run/bluetoothd.pid
 # recipe's paths).
 DBUS_SOCKET=$R/run/dbus/system_bus_socket
 STATE_DIR=$THIMSY_CONFIG/bluetooth
-LOCK=$R/run/thimsy/bluetooth.lock
+LOCK=$R/run/thimsy-bluetooth.lock
 # The pairing agent (not in lib.sh: only this script runs it).
 thimsy_tool BTAGENT thimsy-btagent
 AGENT_PID=$R/run/thimsy-btagent.pid
@@ -360,7 +367,11 @@ start)
 		thimsy_log $TAG "Bluetooth is on, but there is no controller"
 		exit 3
 	fi
-	mkdir -p "$STATE_DIR"
+	mkdir -p "$STATE_DIR" 2>/dev/null
+	if [ ! -d "$STATE_DIR" ] || [ -L "$STATE_DIR" ] || [ ! -O "$STATE_DIR" ]; then
+		thimsy_warn $TAG "${STATE_DIR#"$R"} is not root's own folder: Bluetooth not started"
+		exit 1
+	fi
 	chmod 0700 "$STATE_DIR"
 	if ! start_bus; then
 		thimsy_warn $TAG "the D-Bus system bus did not start"

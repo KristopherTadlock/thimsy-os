@@ -634,6 +634,62 @@ class TestS00Base(WorldCase):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
 
+    # Review fix for #58 to #60. Root's scripts write through these names after Nano runs, and
+    # nano may write /run/thimsy (1775) and /tmp: they are made here, as root's, so the sticky bit
+    # keeps nano from putting a link or a folder of its own under the name first.
+    def test_names_root_writes_later_are_made_before_nano_runs(self) -> None:
+        self.w.mounted_root("179:19")
+        (self.w.root / "tmp").mkdir(exist_ok=True)
+        os.symlink("../tmp/resolv.conf", str(self.w.root / "etc/resolv.conf"))
+        self.w.run(INITD + "/S00base", "start")
+        for d, mode in (("run/thimsy/net", 0o755), ("tmp/dbus", 0o755), ("run/thimsy/ssh", 0o700)):
+            self.assertTrue((self.w.root / d).is_dir(), d)
+            self.assertEqual((self.w.root / d).stat().st_mode & 0o7777, mode, d)
+        # D15swap's and D50ssh's locks, which they open with O_CREAT as root
+        for f in ("swap.lock", "ssh.lock"):
+            self.assertTrue((self.w.root / "run/thimsy" / f).is_file(), f)
+            self.assertIn("LOCK=$R/run/thimsy/" + f,
+                          (self.w.root / INITD / "deferred" / ("D15swap" if f[1] == "w" else "D50ssh")).read_text())
+        self.assertIn("RUN_DIR=$R/run/thimsy/ssh\n", (self.w.root / INITD / "deferred/D50ssh").read_text())
+        # /etc/resolv.conf's file in /tmp (Buildroot's link), which wpa-action writes through
+        self.assertEqual(self.w.read("tmp/resolv.conf"), "")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        for c in chown:
+            for a in c[1:]:
+                self.assertFalse(a.startswith(("/run/thimsy/net", "/run/thimsy/ssh", "/tmp"))
+                                 or a in ("/run/thimsy/swap.lock", "/run/thimsy/ssh.lock"), c)
+
+    def test_a_resolv_conf_that_is_a_file_is_left_alone(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.write("etc/resolv.conf", "nameserver 192.0.2.1\n")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read("etc/resolv.conf"), "nameserver 192.0.2.1\n")
+
+    # Review fix for #58 to #60 (C2). The log folder stays root's, and the logs Nano's user opens by
+    # name are nano's files in it: Nano's ring (log.cpp opens nano.log again and cuts it back) and
+    # the stage's game.log, overlay.log and rescue.log (Stage.cpp; the stage runs as nano).
+    def test_nanos_logs_are_nanos_files_in_roots_log_folder(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        log = self.w.root / "run/thimsy/log"
+        self.assertEqual(log.stat().st_mode & 0o7777, 0o755)
+        names = ["nano.log", "game.log", "overlay.log", "rescue.log"]
+        for n in names:
+            self.assertTrue((log / n).is_file(), n)
+            self.assertEqual((log / n).stat().st_mode & 0o777, 0o644, n)
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertIn(["1000:1000"] + ["/run/thimsy/log/" + n for n in names], chown)
+        for c in chown:   # the folder itself, and root's logs in it, are never given away
+            self.assertNotIn("/run/thimsy/log", c)
+            self.assertNotIn("/run/thimsy/log/boot.log", c)
+        stage = (LINUX / "src/thimsy-stage/src/Stage.cpp").read_text(encoding="utf-8")
+        for n in names[1:]:
+            self.assertIn('opts_.logDir + "/%s"' % n, stage)
+        self.assertIn('std::string logDir = "/run/thimsy/log";',
+                      (LINUX / "src/thimsy-stage/src/Stage.h").read_text(encoding="utf-8"))
+        self.assertIn('kLogFile = "/run/thimsy/log/nano.log";',
+                      (LINUX.parent / "nano/platform/linux/main_linux.cpp").read_text(encoding="utf-8"))
+
     # wbuf-6 (DECISIONS.md CU-W40-D8-5): the write buffer's idle size, nano-144's post-fs-data
     # values, which are NanoWriteBufferCap.h's kIdleCap and half of it.
     def test_write_buffer_is_set_before_storage(self) -> None:
@@ -738,7 +794,7 @@ class TestS00Base(WorldCase):
     # protected_* switches against files nano plants in them.
     def test_run_dirs_for_group_nano(self) -> None:
         self.w.mounted_root("179:19")
-        for f in ("protected_regular", "protected_fifos"):
+        for f in ("protected_regular", "protected_fifos", "protected_symlinks", "protected_hardlinks"):
             self.w.write("proc/sys/fs/" + f, "0\n")
         self.w.run(INITD + "/S00base", "start")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
@@ -753,6 +809,9 @@ class TestS00Base(WorldCase):
         self.assertEqual((self.w.root / "run/thimsy/osk").stat().st_mode & 0o7777, 0o700)
         for f in ("protected_regular", "protected_fifos"):
             self.assertEqual(self.w.read("proc/sys/fs/" + f), "2")
+        # The kernel leaves these two off; nothing else in the image turns them on.
+        for f in ("protected_symlinks", "protected_hardlinks"):
+            self.assertEqual(self.w.read("proc/sys/fs/" + f), "1")
 
     # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
     # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
@@ -2391,6 +2450,34 @@ class TestD35Bluetooth(WorldCase):
         self.w.run(self.D35, "stop")
         self.assertEqual(self.daemon_calls(), [])
 
+    # Review fix for #58 to #60: /run/thimsy is group nano's to write, so the lock is in /run,
+    # root's own. A link Nano's user put at the lock's old name is not opened (the open would make
+    # the file it names, as root).
+    @needs_links
+    def test_the_lock_is_not_in_the_folder_nano_may_write(self) -> None:
+        self.device("true", "1")
+        os.symlink(posix(self.w.root / "storage/made-by-root"),
+                   str(self.w.root / "run/thimsy/bluetooth.lock"))
+        self.w.run(self.D35, "start")
+        self.w.run(self.D35, "stop")
+        self.assertFalse((self.w.root / "storage/made-by-root").exists())
+        self.assertTrue((self.w.root / "run/thimsy-bluetooth.lock").is_file())
+
+    # The pairings' folder is in the config folder, which nano may write: a link there is not
+    # followed (bluetoothd would keep its link keys where it leads), and nothing starts.
+    @needs_links
+    def test_a_link_for_the_pairings_folder_starts_nothing(self) -> None:
+        self.device("true", "1")
+        other = self.w.root / "storage/elsewhere"
+        other.mkdir(parents=True)
+        os.chmod(str(other), 0o755)
+        os.symlink(posix(other), str(self.w.root / "storage/.config/thimsy/bluetooth"))
+        r = self.w.run(self.D35, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.daemon_calls(), [])
+        self.assertEqual(other.stat().st_mode & 0o777, 0o755)
+        self.assertIn("/storage/.config/thimsy/bluetooth is not root's own folder", self.w.boot_log())
+
     @unittest.skipUnless(os.name == "posix", "the shell's kill needs the processes' own pids")
     def test_stop_ends_bluetoothd_then_the_bus(self) -> None:
         # Two real processes stand in for the daemons, each noting its TERM; the fake /proc says
@@ -2453,7 +2540,7 @@ class TestD35Bluetooth(WorldCase):
         import fcntl
         (self.w.bin / "flock").unlink()  # the real flock(1)
         self.device("true", "1")
-        lock = self.w.root / "run/thimsy/bluetooth.lock"
+        lock = self.w.root / "run/thimsy-bluetooth.lock"   # in /run, root's own (not /run/thimsy)
         with open(str(lock), "a") as held:
             fcntl.flock(held.fileno(), fcntl.LOCK_EX)
             start = self.w.popen(self.D35, "start")

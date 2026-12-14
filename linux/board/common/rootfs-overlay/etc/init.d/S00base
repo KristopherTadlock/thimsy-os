@@ -56,12 +56,15 @@ mount_base() {
 	is_mounted /tmp ||
 		"$MOUNT" -t tmpfs -o nosuid,nodev,mode=1777 tmpfs "$R/tmp"
 	mkdir -p "$R/dev/pts" "$R/dev/shm" \
-		"$R/run/thimsy/props/ro" "$R/run/thimsy/log" "$R/run/thimsy/boot"
+		"$R/run/thimsy/props/ro" "$R/run/thimsy/log" "$R/run/thimsy/boot" \
+		"$R/run/thimsy/net" "$R/run/thimsy/ssh" "$R/tmp/dbus"
 	is_mounted /dev/shm ||
 		"$MOUNT" -t tmpfs -o nosuid,nodev,mode=1777 tmpfs "$R/dev/shm"
 	is_mounted /dev/pts ||
 		"$MOUNT" -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts "$R/dev/pts"
 	run_dirs || thimsy_warn $TAG "/run/thimsy stays root's: a non-root Nano could not use it"
+	nano_logs || thimsy_warn $TAG "Nano's logs stay root's: nano.log is not cut back"
+	root_names
 }
 
 # /run/thimsy and the config store's run dir (OA-27; nonroot_nano_plan.md
@@ -73,7 +76,16 @@ mount_base() {
 # is root:nano 2770, so a new key takes group nano (libthimsy runKeyMode);
 # its ro/ stays root 0755. thimsy-session sets these two again at its start.
 # The updater's folder is nano's, 0700.
+#
+# protected_symlinks and protected_hardlinks are 0 unless something sets them
+# (the kernel's default, and this image has no sysctl.conf): 1 keeps root
+# from following nano's link in /tmp or /dev/shm, and nano from linking a
+# file it cannot write into a tree of its own. Neither covers /run/thimsy:
+# root_names.
 run_dirs() {
+	for _f in protected_symlinks protected_hardlinks; do
+		[ -e "$R/proc/sys/fs/$_f" ] && printf '%s' 1 > "$R/proc/sys/fs/$_f"
+	done
 	for _f in protected_regular protected_fifos; do
 		[ -e "$R/proc/sys/fs/$_f" ] && printf '%s' 2 > "$R/proc/sys/fs/$_f"
 	done
@@ -96,6 +108,53 @@ run_dirs() {
 	mkdir -p "$R/run/thimsy/osk" &&
 		"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/osk" &&
 		chmod 0700 "$R/run/thimsy/osk"
+}
+
+# The log folder stays root's (0755): root's programs and scripts open their
+# logs there by name, and a name nano could plant there would be followed.
+# The four logs nano's programs open by name are made here instead, as nano's
+# files: Nano's ring (nano.log, which thimsy-session also opens as root for
+# Nano's stdout: the same file, and nano cannot put a link in its place) and
+# thimsy-stage's game.log, overlay.log and rescue.log (the stage runs as nano
+# since W40-D14c). Nano cuts its ring back by opening it again with O_TRUNC.
+# The rename that keeps the older half (nano.log.1) fails in root's folder:
+# keeping it needs a folder of nano's own, which thimsy-session, the stage
+# and Nano would have to name.
+nano_logs() {
+	set --
+	for _f in nano.log game.log overlay.log rescue.log; do
+		{ :; } >> "$R/run/thimsy/log/$_f" || return 1
+		set -- "$@" "$R/run/thimsy/log/$_f"
+	done
+	"$CHOWN" "$NANO_ID:$NANO_ID" "$@"
+}
+
+# The names root's scripts write through after Nano runs, in folders Nano's
+# user may write: /run/thimsy (group nano's, run_dirs) and /tmp. Root follows
+# a link nano planted in /run/thimsy (protected_symlinks covers only a sticky
+# folder anyone may write), and a folder nano made there first stays nano's.
+# So each is made now, as root's, before anything runs as nano, and the
+# sticky bit then keeps nano from replacing it:
+#   /run/thimsy/net   D30net and wpa-action: the lock, the settings applied,
+#                     the interface's MTU (made by mount_base, as the next two);
+#   /run/thimsy/ssh   D50ssh: the shadow file it binds over /etc/shadow (in a
+#                     folder of nano's, nano could put its own file there);
+#   /tmp/dbus         D35bluetooth: the bus's machine id;
+#   swap.lock, ssh.lock   D15swap's and D50ssh's locks, opened with O_CREAT;
+#   the file /etc/resolv.conf links to (Buildroot's skeleton: in /tmp), which
+#   wpa-action and udhcpc.script write the name servers through.
+# D35bluetooth's lock is in /run. D60firstboot's lock, probe and seed names
+# are made and removed as it runs, so they are not covered here.
+root_names() {
+	chmod 0700 "$R/run/thimsy/ssh"
+	for _f in swap.lock ssh.lock; do
+		{ :; } 2>/dev/null >> "$R/run/thimsy/$_f" ||
+			thimsy_warn $TAG "/run/thimsy/$_f was not made"
+	done
+	[ -L "$R/etc/resolv.conf" ] || return 0
+	[ -e "$R/etc/resolv.conf" ] && return 0
+	{ :; } 2>/dev/null >> "$R/etc/resolv.conf" ||
+		thimsy_warn $TAG "/etc/resolv.conf's file was not made"
 }
 
 # Charging while off (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN):

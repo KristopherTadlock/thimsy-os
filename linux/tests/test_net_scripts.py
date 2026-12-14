@@ -33,13 +33,15 @@ HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
 sys.path.insert(0, str(HERE))
 
-from test_rcs import INITD, SH, World, WorldCase, needs_sh, posix, write_lf  # noqa: E402
+from test_rcs import INITD, SH, World, WorldCase, needs_links, needs_sh, posix, write_lf  # noqa: E402
 
 D30 = INITD + "/deferred/D30net"
 ACTION = "usr/share/thimsy/net/wpa-action"
 DHCP_SCRIPT = "usr/share/thimsy/net/udhcpc.script"
 PERSIST = "storage/.config/thimsy/persist.props"
 NET_CONF = "storage/.config/thimsy/net"
+WPA_CONF = "storage/.config/thimsy/wifi/wpa_supplicant.conf"
+OLD_WPA_CONF = "storage/.config/thimsy/wpa_supplicant.conf"   # where the list was before wifi/
 HOME_HEX = "486f6d65"  # "Home"
 
 
@@ -121,25 +123,85 @@ class TestD30Net(NetCase):
         self.assertEqual(self.w.read("run/thimsy/net/mtu.wlan0").strip(), "1500")
 
     # OA-27: the control socket's group is nano, for Nano's user; an older file's GROUP=0 line is
-    # rewritten and nothing else changes.
+    # rewritten and nothing else changes. The list is in wifi/, root's own folder (0700): nano may
+    # write the config folder, where wpa_supplicant would write its temporary file by name.
     def test_new_conf_gives_the_socket_to_group_nano(self) -> None:
         self.props(**{"persist.thimsy.wifi.enabled": "1"})
         self.w.run(D30, "start")
-        conf = "storage/.config/thimsy/wpa_supplicant.conf"
-        self.assertEqual(self.w.read(conf),
+        self.assertEqual(self.w.read(WPA_CONF),
                          "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\nupdate_config=1\n")
-        self.assertEqual((self.w.root / conf).stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.w.root / WPA_CONF).stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.w.root / WPA_CONF).parent.stat().st_mode & 0o7777, 0o700)
+        self.assertFalse((self.w.root / OLD_WPA_CONF).exists())
+        a = self.args_of("wpa_supplicant")[0]
+        self.assertEqual(a[a.index("-c") + 1], "/" + WPA_CONF)
 
+    # The list the config folder itself held (before the review fix for #58 to #60) is moved into
+    # wifi/, and its GROUP=0 line rewritten there.
     def test_old_conf_group_0_becomes_nano(self) -> None:
         self.props(**{"persist.thimsy.wifi.enabled": "1"})
-        conf = "storage/.config/thimsy/wpa_supplicant.conf"
-        self.w.write(conf, "ctrl_interface=DIR=/run/wpa_supplicant GROUP=0\nupdate_config=1\n"
-                           "network={\n\tssid=\"home\"\n}\n")
-        (self.w.root / conf).chmod(0o600)
+        self.w.write(OLD_WPA_CONF, "ctrl_interface=DIR=/run/wpa_supplicant GROUP=0\nupdate_config=1\n"
+                                   "network={\n\tssid=\"home\"\n}\n")
+        (self.w.root / OLD_WPA_CONF).chmod(0o600)
         self.w.run(D30, "start")
-        self.assertEqual(self.w.read(conf), "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\n"
-                                            "update_config=1\nnetwork={\n\tssid=\"home\"\n}\n")
-        self.assertEqual((self.w.root / conf).stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.w.read(WPA_CONF), "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\n"
+                                                "update_config=1\nnetwork={\n\tssid=\"home\"\n}\n")
+        self.assertEqual((self.w.root / WPA_CONF).stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.w.root / OLD_WPA_CONF).exists())
+        self.assertFalse((self.w.root / (WPA_CONF + ".tmp")).exists())
+
+    # A list in wifi/ is kept: one at the old name (anyone in group nano may put one there) is not
+    # read again.
+    def test_a_list_in_wifi_is_not_replaced_by_the_old_name(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        kept = "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\nupdate_config=1\nnetwork={\n}\n"
+        self.w.write(WPA_CONF, kept)
+        self.w.write(OLD_WPA_CONF, "ctrl_interface=DIR=/tmp/other GROUP=0\n")
+        self.w.run(D30, "start")
+        self.assertEqual(self.w.read(WPA_CONF), kept)
+        self.assertTrue((self.w.root / OLD_WPA_CONF).exists())
+
+    # Review fix for #58 to #60: root follows no name Nano's user could have put in the config
+    # folder or in /run/thimsy. A link at the old name is not taken for the list, and nothing is
+    # written through it.
+    @needs_links
+    def test_a_link_at_the_old_name_is_not_followed(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        victim = "ctrl_interface=DIR=/run/wpa_supplicant GROUP=0\nsecret\n"
+        self.w.write("storage/victim", victim)
+        os.symlink(posix(self.w.root / "storage/victim"), str(self.w.root / OLD_WPA_CONF))
+        self.w.run(D30, "start")
+        self.assertEqual(self.w.read("storage/victim"), victim)
+        self.assertTrue(os.path.islink(self.w.root / OLD_WPA_CONF))
+        self.assertEqual(self.w.read(WPA_CONF),
+                         "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\nupdate_config=1\n")
+
+    @needs_links
+    def test_a_link_for_the_lists_folder_starts_nothing(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        (self.w.root / "storage/elsewhere").mkdir(parents=True)
+        os.symlink(posix(self.w.root / "storage/elsewhere"),
+                   str(self.w.root / "storage/.config/thimsy/wifi"))
+        r = self.w.run(D30, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(os.listdir(self.w.root / "storage/elsewhere"), [])
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
+        self.assertIn("/storage/.config/thimsy/wifi is not root's own folder", self.w.boot_log())
+
+    @needs_links
+    def test_a_link_for_the_run_folder_starts_nothing(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        (self.w.root / "storage/elsewhere").mkdir(parents=True)
+        os.symlink(posix(self.w.root / "storage/elsewhere"), str(self.w.root / "run/thimsy/net"))
+        r = self.w.run(D30, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(os.listdir(self.w.root / "storage/elsewhere"), [])
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
+        self.assertIn("/run/thimsy/net is not root's own folder", self.w.boot_log())
+        # stop removes nothing through the link either
+        self.w.write("storage/elsewhere/active", "ip=dhcp\n")
+        self.w.run(D30, "stop")
+        self.assertTrue((self.w.root / "storage/elsewhere/active").exists())
 
     def test_without_wpa_cli_plain_dhcp(self) -> None:
         self.props(**{"persist.thimsy.wifi.enabled": "1"})
@@ -261,6 +323,23 @@ class TestWpaAction(NetCase):
         active = self.w.read("run/thimsy/net/active")
         self.assertIn("ip=static\n", active)
         self.assertIn("id=%s\n" % HOME_HEX, active)
+
+    # Review fix for #58 to #60: /run/thimsy is group nano's to write, so a folder that is a link
+    # (one Nano's user put there before root made it) gets no lock and no settings, and nothing
+    # is applied.
+    @needs_links
+    def test_a_link_for_the_run_folder_is_not_written_through(self) -> None:
+        self.conf(HOME_HEX, ip="static", address="192.168.1.50")
+        net = self.w.root / "run/thimsy/net"
+        (net / "mtu.wlan0").unlink()
+        net.rmdir()
+        (self.w.root / "storage/elsewhere").mkdir(parents=True)
+        os.symlink(posix(self.w.root / "storage/elsewhere"), str(net))
+        r = self.w.run(ACTION, "wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX}, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(os.listdir(self.w.root / "storage/elsewhere"), [])
+        self.assertEqual(self.ip_calls(), [])
+        self.assertIn("/run/thimsy/net is not root's own folder", self.w.boot_log())
 
     def test_automatic_network_restarts_udhcpc(self) -> None:
         self.props(**{"persist.thimsy.net.proxy": ""})
