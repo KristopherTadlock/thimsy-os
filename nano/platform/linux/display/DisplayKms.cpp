@@ -156,7 +156,6 @@ class DrmKms : public Kms {
         }
         lookedUp_ = output_;
         android::drmEarlySplash(fd);
-        publishPanelMain();
         if (android::sDrmOutputConnector == 0) {
             nanolinux::monitormodes::output().panels();
         } else {
@@ -165,14 +164,14 @@ class DrmKms : public Kms {
     }
 
     // The panel the menu is on, when two are lit (CU-DUAL-PANEL-5): the session leases it to a game.
-    static void publishPanelMain() {
+    // Read from what the last drmEarlySplash lit, the take-back's included (drmReacquireForHome
+    // runs it again); LinuxDisplay publishes it after both.
+    std::string panelMain() const override {
         const int idx = android::sDrmPrimaryIdx;
         const bool valid = idx >= 0 && idx < (int)android::sDrmDisplays.size();
-        const std::string name =
-            valid ? panelMainConnector(android::sDrmFd, android::sDrmDisplays[idx].connId, android::sDrmDisplays.size(),
-                                       android::sDrmOutputConnector != 0, sysIoctl)
-                  : std::string();
-        if (property_set(kPanelMainConnectorKey, name.c_str()) != 0) ALOGW("could not write %s", kPanelMainConnectorKey);
+        return valid ? panelMainConnector(android::sDrmFd, android::sDrmDisplays[idx].connId,
+                                          android::sDrmDisplays.size(), android::sDrmOutputConnector != 0, sysIoctl)
+                     : std::string();
     }
 
     void useOutput(const std::string& connector) override {

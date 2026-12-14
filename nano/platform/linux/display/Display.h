@@ -109,6 +109,11 @@ class Kms {
     virtual void rememberInstallMatrix() = 0;    // drmRememberInstallMatrix
     virtual void stop() = 0;                     // drmStop
     virtual bool takeBack(int timeoutMs) = 0;    // drmReacquireForHome(the current EGL display, ...)
+    // The connector the menu is on when two or more panels are lit and no output, else ""
+    // (panelMainConnector). LinuxDisplay publishes it for the session after each earlySplash and each
+    // takeBack: both light the displays anew, so a dock or an undock during a game changes it. A Kms
+    // that lights no panels answers "".
+    virtual std::string panelMain() const { return std::string(); }
     // The output for the next earlySplash and every takeBack after it: a connector name
     // ("HDMI-A-1"), or "" for the panels (sDrmPlatformOutput, sDrmOutputConnector; DISP-OUT).
     virtual void useOutput(const std::string& connector) = 0;
