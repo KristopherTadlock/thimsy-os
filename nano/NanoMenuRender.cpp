@@ -6457,6 +6457,7 @@ void NanoMenu::render() {
     // GammaOS System Update (OTA): pump the check/download state machine + live download %
     // while the flow owns the shared dialog (NanoMenuOta.cpp). A handoff exits the process.
     if (mOtaFlowActive) otaFlowTick();
+    else if (!mBoardStopModel.empty()) boardStopTick();   // a card on the wrong device (Linux): say so, power off
     else otaResultNoticeTick();   // after a restart into an update (Linux): how it went, once
 
     // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/

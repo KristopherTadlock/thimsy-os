@@ -354,6 +354,12 @@ std::vector<StoragePlace> storagePlaces(const std::string& dataDir, const std::s
     return out;
 }
 
+std::string boardStopModel(const std::string& root) {
+    std::string model;
+    if (!readLine(root + "/run/thimsy/board-stop", &model)) return std::string();
+    return model;
+}
+
 }  // namespace deviceinfo
 }  // namespace nanolinux
 
@@ -388,6 +394,10 @@ int gpuTempC() {
 
 BatteryReading readBattery() {
     return nanolinux::deviceinfo::readBattery("");
+}
+
+std::string boardStopModel() {
+    return nanolinux::deviceinfo::boardStopModel("");
 }
 
 }  // namespace deviceinfo

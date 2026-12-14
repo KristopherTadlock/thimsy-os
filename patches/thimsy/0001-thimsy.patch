@@ -43716,7 +43716,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..128cdc382f2 100644
+index dcd7bbaf475..61d7839a396 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -43760,7 +43760,7 @@ index dcd7bbaf475..128cdc382f2 100644
  #include "DrasticRunner.h"
  #include <aidl/android/hardware/light/HwLightState.h>
  #include <aidl/android/hardware/light/LightType.h>
-@@ -84,13 +92,23 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -84,13 +92,24 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <android/hardware/light/2.0/ILight.h>
  
  #include "NanoMenu.h"
@@ -43778,13 +43778,14 @@ index dcd7bbaf475..128cdc382f2 100644
 +#include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 +#include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
 +#include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
++#include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
 +#include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
 +#include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
 +#include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
  
  extern int gEarlyDrmFd;
  
-@@ -135,7 +153,7 @@ NanoMenu::NanoMenu()
+@@ -135,7 +154,7 @@ NanoMenu::NanoMenu()
        mMenuScrollTop(0),
        mStickYTriggered(false),
        mStickXTriggered(false),
@@ -43793,16 +43794,19 @@ index dcd7bbaf475..128cdc382f2 100644
        mBrightness(128), mMaxBrightness(255),
        mShowBrightnessBar(false), mBrightnessBarTimer(0),
        mVolume(10), mMaxVolume(15),
-@@ -217,7 +235,7 @@ NanoMenu::NanoMenu()
+@@ -217,7 +236,10 @@ NanoMenu::NanoMenu()
      }
      // Load Quick Resume toggle from persistent property
      mQuickResumeEnabled = android::base::GetBoolProperty(
 -            "persist.gammaos.nano.quick_resume", false);   // default OFF (2026-09-28); Game Settings > Quick Resume
 +            "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
++    // A boot card on a device it was not made for (Linux's enforced board check, CU-W40-D16-2):
++    // nothing starts, Nano says so and powers off (boardStopTick). "" on Android and the host.
++    mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
  }
  
  void NanoMenu::initSurfaceFlingerPath() {
-@@ -240,18 +258,9 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -240,18 +262,9 @@ void NanoMenu::initSurfaceFlingerPath() {
          return;
      }
  
@@ -43824,7 +43828,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
      mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
      if (mDisplayToken == nullptr) {
-@@ -280,7 +289,8 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -280,7 +293,8 @@ void NanoMenu::initSurfaceFlingerPath() {
      SurfaceComposerClient::Transaction t;
      Rect forcedRes(0, 0, resolution.width, resolution.height);
      Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
@@ -43834,7 +43838,7 @@ index dcd7bbaf475..128cdc382f2 100644
      t.setLayer(control, 0x40000001);
      t.setLayerStack(control, chosenLayerStack);
      t.apply();
-@@ -290,7 +300,7 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -290,7 +304,7 @@ void NanoMenu::initSurfaceFlingerPath() {
      // for the full rationale (phase-bistable dequeue pacing under the SF client
      // composite).
      if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
@@ -43843,7 +43847,7 @@ index dcd7bbaf475..128cdc382f2 100644
      EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
      eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
      // Overlay: don't vsync-block in eglSwapBuffers. SurfaceFlinger latches on
-@@ -326,6 +336,10 @@ NanoMenu::~NanoMenu() {
+@@ -326,6 +340,10 @@ NanoMenu::~NanoMenu() {
      // codec first so the wedged worker unblocks and the join finishes), so this only turns a
      // spurious abort into a clean, if slightly slow, exit; it is never reset (we are exiting).
      mVidTeardownExempt.store(true, std::memory_order_relaxed);
@@ -43854,7 +43858,7 @@ index dcd7bbaf475..128cdc382f2 100644
      // Background workers that are only cleaned up "before the next operation" (a Wi-Fi
      // rescan detaches the previous scan thread, a net test joins the previous one, etc.)
      // are left JOINABLE for the rest of the session once used. This home instance exits
-@@ -432,12 +446,61 @@ static bool nanoForceSfPath() {
+@@ -432,12 +450,61 @@ static bool nanoForceSfPath() {
             strstr(platform, "sharkl") != nullptr;
  }
  
@@ -43916,7 +43920,7 @@ index dcd7bbaf475..128cdc382f2 100644
      // Release any stale "nano_music" kernel wakelock left behind by a previous nano
      // instance that died (LMK / watchdog / crash) while holding it for screen-off
      // playback. Named /sys/power/wake_lock entries persist past process death, and a
-@@ -456,7 +519,9 @@ status_t NanoMenu::readyToRun() {
+@@ -456,7 +523,9 @@ status_t NanoMenu::readyToRun() {
          wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
          if (wl >= 0) { ssize_t n = write(wl, "nano_ota", 8); (void)n; close(wl); }
          property_set("sys.gammaos.nano.ota_busy", "0");
@@ -43926,7 +43930,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
      // On non-Qualcomm SoCs, main() already grabbed DRM master early.
      // On Qualcomm, gEarlyDrmFd is -1 (grab deferred to after skip_nano).
-@@ -466,96 +531,13 @@ status_t NanoMenu::readyToRun() {
+@@ -466,96 +535,13 @@ status_t NanoMenu::readyToRun() {
          ALOGI("GammaOS Nano: using early DRM master fd=%d from main()", earlyDrmFd);
      }
  
@@ -44029,7 +44033,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
      // GammaOS: Detect drastic QR fast-path early so subsequent init
      // stages can skip heavy work (particle/fx/XMB shader compiles,
-@@ -574,35 +556,9 @@ status_t NanoMenu::readyToRun() {
+@@ -574,35 +560,9 @@ status_t NanoMenu::readyToRun() {
      //      qr_core distinguishes drastic QR from libretro QR (which
      //      stores a full core .so path).
      //
@@ -44068,7 +44072,7 @@ index dcd7bbaf475..128cdc382f2 100644
      {
          char smoke[PROPERTY_VALUE_MAX] = {};
          property_get("persist.gammaos.nano.drastic_smoke", smoke, "0");
-@@ -620,7 +576,7 @@ status_t NanoMenu::readyToRun() {
+@@ -620,7 +580,7 @@ status_t NanoMenu::readyToRun() {
          // the launch_app/launch_intent props: it runs at every boot and setting
          // launch_intent would make RootWindowContainer auto-launch an app on boot
          // (the user only wants quick-resume to launch, and only when they set it).
@@ -44077,7 +44081,7 @@ index dcd7bbaf475..128cdc382f2 100644
          if (sDrasticQrFastPath) {
              ALOGW("NanoMenu: drastic QR fast-path ACTIVE "
                    "(smoke=%d qr_primed=%d), skipping heavy init",
-@@ -635,39 +591,23 @@ status_t NanoMenu::readyToRun() {
+@@ -635,39 +595,23 @@ status_t NanoMenu::readyToRun() {
          }
      }
  
@@ -44134,7 +44138,7 @@ index dcd7bbaf475..128cdc382f2 100644
      tlog("drmEarlySplash done");
  
      // Diagnostic: write DRM splash result to file (logcat overflows)
-@@ -688,7 +628,7 @@ status_t NanoMenu::readyToRun() {
+@@ -688,7 +632,7 @@ status_t NanoMenu::readyToRun() {
      // so it can be running alongside us with the same z-layer.
      //
      // CRITICAL: only the HOME nano may do this. The resident OVERLAY process also
@@ -44143,7 +44147,7 @@ index dcd7bbaf475..128cdc382f2 100644
      // service.bootanim.exit and EXITS when it flips to 1 (it reads that as the
      // app-handoff signal). If the overlay set it, the home nano would exit into a
      // blank screen the moment the overlay service starts. The overlay is not the
-@@ -704,14 +644,10 @@ status_t NanoMenu::readyToRun() {
+@@ -704,14 +648,10 @@ status_t NanoMenu::readyToRun() {
          // rendering goes through AHB-backed FBOs flipped to DRM scanout.
          mDrmBootPath = true;
  
@@ -44162,7 +44166,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
          EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
          eglInitialize(display, nullptr, nullptr);
-@@ -831,7 +767,7 @@ status_t NanoMenu::readyToRun() {
+@@ -831,7 +771,7 @@ status_t NanoMenu::readyToRun() {
                  eglTerminate(display);
                  display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
                  eglInitialize(display, nullptr, nullptr);
@@ -44171,7 +44175,7 @@ index dcd7bbaf475..128cdc382f2 100644
              }
              if (config == nullptr) {
                  ALOGE("NanoMenu: EGL config still null after polling %dms, "
-@@ -892,7 +828,49 @@ status_t NanoMenu::readyToRun() {
+@@ -892,7 +832,49 @@ status_t NanoMenu::readyToRun() {
          initXmbSystems();
          loadXmbRecent();
          loadCollections();
@@ -44222,7 +44226,7 @@ index dcd7bbaf475..128cdc382f2 100644
      }
      openInputDevices();
      if (!sDrasticQrFastPath) {
-@@ -1051,6 +1029,33 @@ status_t NanoMenu::readyToRun() {
+@@ -1051,6 +1033,33 @@ status_t NanoMenu::readyToRun() {
      // Initialise Settings column items (WiFi + Bluetooth entries).
      initSettingsItems();
  
@@ -44256,7 +44260,7 @@ index dcd7bbaf475..128cdc382f2 100644
      // Deferred SF surface creation: on the non-DRM path, all GL init
      // was done on a headless pbuffer while SF was starting up. Now
      // create the real SF surface and switch EGL to it.
-@@ -1088,18 +1093,14 @@ status_t NanoMenu::readyToRun() {
+@@ -1088,18 +1097,14 @@ status_t NanoMenu::readyToRun() {
          }
          if (ids.empty()) { ALOGE("No displays found"); return NAME_NOT_FOUND; }
  
@@ -44283,7 +44287,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
          mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
          if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
-@@ -1116,42 +1117,60 @@ status_t NanoMenu::readyToRun() {
+@@ -1116,42 +1121,60 @@ status_t NanoMenu::readyToRun() {
              return NO_INIT;
  
          ui::Size resolution = displayMode.resolution;
@@ -44378,7 +44382,7 @@ index dcd7bbaf475..128cdc382f2 100644
              t.show(control);
              char dsActive[PROPERTY_VALUE_MAX] = {};
              property_get("sys.gammaos.dualstack.active", dsActive, "0");
-@@ -1159,29 +1178,10 @@ status_t NanoMenu::readyToRun() {
+@@ -1159,29 +1182,10 @@ status_t NanoMenu::readyToRun() {
                  property_set("sys.gammaos.dualstack.active", "0");
                  property_set("sys.gammaos.nano.clear_forced_size", "1");
              }
@@ -44411,7 +44415,7 @@ index dcd7bbaf475..128cdc382f2 100644
          EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
          EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
          eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
-@@ -1238,19 +1238,12 @@ void NanoMenu::perfHintReport() {
+@@ -1238,19 +1242,12 @@ void NanoMenu::perfHintReport() {
              (APerformanceHintSession*)mHintSession, workNs);
  }
  
@@ -44436,7 +44440,7 @@ index dcd7bbaf475..128cdc382f2 100644
  }
  
  // Re-apply the user's persisted performance mode (used on wake to restore whatever
-@@ -1261,6 +1254,15 @@ void NanoMenu::nanoRestorePerfClock() {
+@@ -1261,6 +1258,15 @@ void NanoMenu::nanoRestorePerfClock() {
      nanoApplyPerfClock(mode);
  }
  
@@ -44452,7 +44456,7 @@ index dcd7bbaf475..128cdc382f2 100644
  // drastic-nano parks the user's global performance mode in persist.gammaos.drastic.perf_restore
  // while a game with a per-game mode runs and restores it at exit. The home repeats the restore
  // whenever it takes over (a fresh start after session_done, a crashed or killed session, a
-@@ -1295,8 +1297,29 @@ void NanoMenu::mouseModeHomeGuard() {
+@@ -1295,8 +1301,29 @@ void NanoMenu::mouseModeHomeGuard() {
      ALOGI("NanoMenu: mouse mode switched off, the home is the foreground again");
  }
  
@@ -44482,7 +44486,7 @@ index dcd7bbaf475..128cdc382f2 100644
      drasticPerfRestoreCheck();
  
      // GammaOS: Real-time boost for the render thread.
-@@ -1464,38 +1487,15 @@ bool NanoMenu::threadLoop() {
+@@ -1464,38 +1491,15 @@ bool NanoMenu::threadLoop() {
  
      // readyToRun() sets service.bootanim.exit=1 to kill the vendor bootanim.
      // Reset it here so our own exit check (further below) doesn't immediately
@@ -44530,7 +44534,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
      // Initialize locale from system property
      nanoInitLocaleFromSystem();
-@@ -1538,10 +1538,9 @@ bool NanoMenu::threadLoop() {
+@@ -1538,10 +1542,9 @@ bool NanoMenu::threadLoop() {
          }
      }
  
@@ -44543,7 +44547,7 @@ index dcd7bbaf475..128cdc382f2 100644
      mXmbMode = android::base::GetBoolProperty(
              "persist.gammaos.nano.xmb_mode", false);
      // PS3 XMB layout (NanoMenuPS3Menu.cpp). Dev-gated during build-up; takes
-@@ -1549,11 +1548,11 @@ bool NanoMenu::threadLoop() {
+@@ -1549,11 +1552,11 @@ bool NanoMenu::threadLoop() {
      mPs3Xmb = android::base::GetBoolProperty(
              "persist.gammaos.nano.ps3xmb", true);   // default on when the prop is unset
      // DSi System Menu theme: an optional home theme that takes priority over the PS3
@@ -44558,7 +44562,7 @@ index dcd7bbaf475..128cdc382f2 100644
      // The separate persist.gammaos.nano.minima bool is still honoured as a fallback so a device already
      // toggled to Minima stays there across the enum migration.
      int homeTheme = android::base::GetIntProperty("persist.gammaos.nano.ndstheme", 0);
-@@ -1597,38 +1596,7 @@ bool NanoMenu::threadLoop() {
+@@ -1597,38 +1600,7 @@ bool NanoMenu::threadLoop() {
              "persist.gammaos.nano.ps3xmb.controlcenter", false);
      ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
            mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
@@ -44598,7 +44602,7 @@ index dcd7bbaf475..128cdc382f2 100644
      // Re-read wallpaper effect (constructor ran before persist props loaded)
      {
          char wallpaper[PROPERTY_VALUE_MAX] = {};
-@@ -1741,7 +1709,8 @@ bool NanoMenu::threadLoop() {
+@@ -1741,7 +1713,8 @@ bool NanoMenu::threadLoop() {
          // window) and hand off to the DrasticSf host activity, which renders the real
          // preview through SurfaceFlinger. This does not depend on the (persist, factory-
          // reset-clearable) backend/gate props being set. No effect on DRM-direct SoCs.
@@ -44608,7 +44612,7 @@ index dcd7bbaf475..128cdc382f2 100644
          bool splashHandoff = nanoForceSfPath() || (dnGate && (dnBackend == "sf" || dnBackend == "auto"));
          void maybeNanoScreenshot();   // defined in NanoMenuRender.cpp
          if (splashHandoff) {
-@@ -1782,7 +1751,7 @@ bool NanoMenu::threadLoop() {
+@@ -1782,7 +1755,7 @@ bool NanoMenu::threadLoop() {
              // caption). Mirrors the in-process DRM preview's dual-panel split.
              bool splashDual = (sDrmActive && sDrmZeroCopy && sAhbTargetSecondary.glFbo != 0);
              if (haveCore) {
@@ -44617,7 +44621,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  previewDs->initSurface(mWidth, mHeight, /*dualDisplay=*/splashDual);
                  previewDs->setRotationMatrix(sDrmRotMat);
              }
-@@ -1837,7 +1806,9 @@ bool NanoMenu::threadLoop() {
+@@ -1837,7 +1810,9 @@ bool NanoMenu::threadLoop() {
                      const bool isTouch = (itn != mInputFdNames.end()
                                            && itn->second == touchDev);
                      while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {
@@ -44627,7 +44631,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          if (isTouch) {
                              // Bottom digitizer -> DS touchscreen.
                              if (ie.type == EV_ABS) {
-@@ -1870,14 +1841,15 @@ bool NanoMenu::threadLoop() {
+@@ -1870,14 +1845,15 @@ bool NanoMenu::threadLoop() {
                              continue;
                          }
                          // Gamepad -> DS buttons (Nintendo face layout, same mapping as
@@ -44645,7 +44649,7 @@ index dcd7bbaf475..128cdc382f2 100644
                              case BTN_SOUTH:  bit(DrasticRunner::kDsBtnA);      break;
                              case BTN_EAST:   bit(DrasticRunner::kDsBtnB);      break;
                              case BTN_NORTH:  bit(DrasticRunner::kDsBtnX);      break;
-@@ -1909,6 +1881,7 @@ bool NanoMenu::threadLoop() {
+@@ -1909,6 +1885,7 @@ bool NanoMenu::threadLoop() {
                          }
                      }
                  }
@@ -44653,7 +44657,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  // Recompute the DS stylus position when a touch frame closed. Map the
                  // raw digitizer (its real ABS range) to DS coords 0..255 x 0..191,
                  // applying the CC's per-panel swap/flip calibration.
-@@ -1997,8 +1970,7 @@ bool NanoMenu::threadLoop() {
+@@ -1997,8 +1974,7 @@ bool NanoMenu::threadLoop() {
                      drawSplashOverlay();
                      // Pass 2: primary panel (top DS screen).
                      drmFrameBegin();
@@ -44663,7 +44667,7 @@ index dcd7bbaf475..128cdc382f2 100644
                      glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue QR backdrop, never pure black
                      glClear(GL_COLOR_BUFFER_BIT);
                      if (showingGame) previewDs->renderTopScreen(dsSat, dsGrad);
-@@ -2009,8 +1981,7 @@ bool NanoMenu::threadLoop() {
+@@ -2009,8 +1985,7 @@ bool NanoMenu::threadLoop() {
                      // sAhbTarget is only valid on the DRM zero-copy path; gate on sDrmZeroCopy
                      // so a force-SF self-rotate (sDrmGlRotation=true, no AHB) does not collapse
                      // the viewport to 0x0. See the note in NanoMenuRender.cpp render().
@@ -44673,7 +44677,7 @@ index dcd7bbaf475..128cdc382f2 100644
                      glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue behind the DS, never pure black on a miss
                      glClear(GL_COLOR_BUFFER_BIT);
                      if (showingGame) {
-@@ -2051,29 +2022,30 @@ bool NanoMenu::threadLoop() {
+@@ -2051,29 +2026,30 @@ bool NanoMenu::threadLoop() {
                  // normal SF launch (the mDrasticNanoPending block ~3352). It fires
                  // start_sf and the overlay stays up as the SF panel keeper; the exit
                  // flow drops DRM master and the DRM-boot-path waits for app_launched.
@@ -44715,7 +44719,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
              bool hasDualDisplay = (sDrmActive && sDrmZeroCopy &&
                                      sAhbTargetSecondary.glFbo != 0);
-@@ -2399,9 +2371,7 @@ bool NanoMenu::threadLoop() {
+@@ -2399,9 +2375,7 @@ bool NanoMenu::threadLoop() {
                          if (t >= 1.0f) {
                              ALOGI("drastic QR: fade-out complete, "
                                    "exiting preview");
@@ -44726,7 +44730,7 @@ index dcd7bbaf475..128cdc382f2 100644
                              mExitRequested = true;
                              break;
                          }
-@@ -2423,12 +2393,14 @@ bool NanoMenu::threadLoop() {
+@@ -2423,12 +2397,14 @@ bool NanoMenu::threadLoop() {
                  for (int fd : mInputFds) {
                      struct input_event ev;
                      while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -44742,7 +44746,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                  if (pressed && !backWasDown) {
                                      backPressStartMs =
                                              elapsedRealtime();
-@@ -2457,10 +2429,10 @@ bool NanoMenu::threadLoop() {
+@@ -2457,10 +2433,10 @@ bool NanoMenu::threadLoop() {
                                  if (pressed) dsBtnMask |=  mask;
                                  else         dsBtnMask &= ~mask;
                              };
@@ -44757,7 +44761,7 @@ index dcd7bbaf475..128cdc382f2 100644
                              case BTN_SOUTH:   bit(DrasticRunner::kDsBtnA);     break;
                              case BTN_EAST:    bit(DrasticRunner::kDsBtnB);     break;
                              case BTN_NORTH:   bit(DrasticRunner::kDsBtnX);     break;
-@@ -2497,6 +2469,7 @@ bool NanoMenu::threadLoop() {
+@@ -2497,6 +2473,7 @@ bool NanoMenu::threadLoop() {
                      }
                      if (qrCancelled) break;
                  }
@@ -44765,7 +44769,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  if (qrCancelled) break;
  
                  // Long-press BACK (3s) exits to XMB. Checked every
-@@ -3011,8 +2984,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3011,8 +2988,7 @@ if (sRingPrimedCount >= 2) {
                                  "sys.gammaos.drastic_nano.qr_resume", "1");
                              property_set(
                                  "sys.gammaos.drastic_nano.start", "1");
@@ -44775,7 +44779,7 @@ index dcd7bbaf475..128cdc382f2 100644
                              mExitRequested = true;
                              break;
                          }
-@@ -3064,15 +3036,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3064,15 +3040,11 @@ if (sRingPrimedCount >= 2) {
                                        "LAUNCHER", src);
                              }
                          }
@@ -44796,7 +44800,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          // mXmbSystems is empty under the fast path so
                          // we can't compute a precise return position;
                          // default to recently-played (sys=-1).
-@@ -3080,10 +3048,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3080,10 +3052,9 @@ if (sRingPrimedCount >= 2) {
                                  "sys.gammaos.nano.xmb_return_sys", "-1");
                          property_set(
                                  "sys.gammaos.nano.xmb_return_game", "0");
@@ -44810,7 +44814,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          // Fire both the direct do_launch trigger and
                          // the legacy nano_retroarch property. The
                          // direct trigger is the primary mechanism;
-@@ -3099,12 +3066,10 @@ if (sRingPrimedCount >= 2) {
+@@ -3099,12 +3070,10 @@ if (sRingPrimedCount >= 2) {
                          // it=1 when DraSticEmuActivity reports drawn.
                          property_set(
                                  "sys.gammaos.nano.app_drawn", "0");
@@ -44827,7 +44831,17 @@ index dcd7bbaf475..128cdc382f2 100644
                          nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                          // Hold off setting service.bootanim.nano_retroarch
                          // until drastic's game window is actually drawn.
-@@ -3284,6 +3249,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3246,7 +3215,8 @@ if (sRingPrimedCount >= 2) {
+     // libretro core inside the SF overlay process and fire a spurious
+     // handoff over the running game. Mirrors the drastic QR guard in
+     // readyToRun.
+-    if (mQuickResumeEnabled && !mOverlayMode) {
++    // Not on a device the card was not made for (CU-W40-D16-2): the resume stays armed for its own.
++    if (mQuickResumeEnabled && !mOverlayMode && mBoardStopModel.empty()) {
+         std::string qrPrepared = android::base::GetProperty(
+                 "persist.gammaos.nano.qr_prepared", "0");
+         if (qrPrepared == "1") {
+@@ -3284,6 +3254,11 @@ if (sRingPrimedCount >= 2) {
                  ALOGW("Quick Resume: qr_core=drastic reached libretro "
                        "branch unexpectedly (sDrasticQrFastPath=%d) -- "
                        "skipping libretro launch", sDrasticQrFastPath ? 1 : 0);
@@ -44839,7 +44853,7 @@ index dcd7bbaf475..128cdc382f2 100644
              } else if (!qrRom.empty() && !qrCore.empty()) {
                  // GammaOS: Ensure rotation uniforms are set for the QR screens.
                  // The QR path runs before render(), which uploads the matrix
-@@ -3515,10 +3485,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3515,10 +3490,9 @@ if (sRingPrimedCount >= 2) {
                              nativeLaunch = true;
  
                              // Set properties for RetroArch handoff
@@ -44853,7 +44867,7 @@ index dcd7bbaf475..128cdc382f2 100644
                              property_set("sys.gammaos.nano.cache_ready", "0");
                              property_set("sys.gammaos.nano.cache_op", "populate");
  
-@@ -3580,12 +3549,14 @@ if (sRingPrimedCount >= 2) {
+@@ -3580,12 +3554,14 @@ if (sRingPrimedCount >= 2) {
                                  for (int fd : mInputFds) {
                                      struct input_event ev;
                                      while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -44869,7 +44883,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                                  if (pressed && !backWasDown) {
                                                      backPressStartMs =
                                                              elapsedRealtime();
-@@ -3607,7 +3578,8 @@ if (sRingPrimedCount >= 2) {
+@@ -3607,7 +3583,8 @@ if (sRingPrimedCount >= 2) {
                                                  backWasDown = pressed;
                                                  continue;
                                              }
@@ -44879,7 +44893,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                              case BTN_A:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_A, pressed); break;
                                              case BTN_B:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_B, pressed); break;
                                              case BTN_X:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_X, pressed); break;
-@@ -3649,6 +3621,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3649,6 +3626,7 @@ if (sRingPrimedCount >= 2) {
                                      }
                                      if (qrCancelled) break;
                                  }
@@ -44887,7 +44901,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
                                  // Long-press BACK (3s) exits to XMB -- but only before the
                                  // handoff has fired. Once do_launch is out and RetroArch is
-@@ -3706,7 +3679,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3706,7 +3684,7 @@ if (sRingPrimedCount >= 2) {
                                      if (!handoffFired) {
                                          if (handoffStorageWaitMs == 0)
                                              handoffStorageWaitMs = elapsedRealtime();
@@ -44896,7 +44910,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                          // Bounded: after 30s of storage never
                                          // reporting ready, hand off anyway. The
                                          // relaunch monitor in SystemServer holds
-@@ -3732,6 +3705,14 @@ if (sRingPrimedCount >= 2) {
+@@ -3732,6 +3710,14 @@ if (sRingPrimedCount >= 2) {
                                              // bypass the slow init property-trigger chain.
                                              ALOGI("Quick Resume: handoff to RetroArch, "
                                                    "holding preview until app_drawn");
@@ -44911,7 +44925,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                              handoffFade = true;
                                              // Clear app_drawn so a stale =1 from a previous boot
                                              // cannot make us exit before RetroArch actually draws.
-@@ -3739,25 +3720,28 @@ if (sRingPrimedCount >= 2) {
+@@ -3739,25 +3725,28 @@ if (sRingPrimedCount >= 2) {
                                              // Mark handoff done so respawned NanoMenu instances
                                              // skip QR (sys prop: auto-clears on reboot, survives
                                              // respawn) and open the startHomeOnTaskDisplayArea gate.
@@ -44949,7 +44963,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                              // Snapshot state + SRAM NOW so RetroArch resumes from
                                              // the correct auto-state; the in-process core keeps
                                              // running (not shut down) so the preview stays live.
-@@ -3809,11 +3793,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3809,11 +3798,7 @@ if (sRingPrimedCount >= 2) {
                                  // Text overlay -- fades naturally as saturation
                                  // approaches 1.0 (textAlpha -> 0). Game is
                                  // always playable underneath.
@@ -44962,7 +44976,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                  glEnable(GL_BLEND);
                                  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                                  const char* msg = trDyn("Quick Resuming...");
-@@ -3892,10 +3872,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3892,10 +3877,9 @@ if (sRingPrimedCount >= 2) {
                      // Fallback: normal RetroArch APK launch (only if native
                      // didn't launch and user didn't cancel)
                      if (!nativeLaunch && !qrCancelled) {
@@ -44976,7 +44990,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          property_set("sys.gammaos.nano.cache_ready", "0");
                          property_set("sys.gammaos.nano.cache_op", "populate");
                          // Set return navigation to matching system/game
-@@ -3905,7 +3884,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3905,7 +3889,7 @@ if (sRingPrimedCount >= 2) {
                            snprintf(buf, sizeof(buf), "%d", returnGameIdx);
                            property_set("sys.gammaos.nano.xmb_return_game", buf);
                          }
@@ -44985,7 +44999,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
                          // Never exit frame-less. This branch used to set the
                          // launch props and quit immediately: the panel stayed
-@@ -3967,7 +3946,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3967,7 +3951,7 @@ if (sRingPrimedCount >= 2) {
                                      // conditions already true at entry) does not present
                                      // an undefined (black) SF window buffer.
                                      if (frame > 0 && bc[0] == '1'
@@ -44994,7 +45008,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                          break;
                                  }
                                  // Drain input; the splash is inert.
-@@ -3976,7 +3955,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3976,7 +3960,9 @@ if (sRingPrimedCount >= 2) {
                                      if (fd < 0) continue;
                                      while (read(fd, &iev, sizeof(iev)) ==
                                             (ssize_t)sizeof(iev)) { }
@@ -45004,7 +45018,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                  drmFrameBegin();
                                  // Dark-blue loading backdrop (matches the exit
                                  // "Loading..." splash) instead of pure black, so a
-@@ -3985,11 +3966,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3985,11 +3971,7 @@ if (sRingPrimedCount >= 2) {
                                  // even in the edge case where the text does not draw.
                                  glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                                  glClear(GL_COLOR_BUFFER_BIT);
@@ -45017,7 +45031,7 @@ index dcd7bbaf475..128cdc382f2 100644
                                  glEnable(GL_BLEND);
                                  glBlendFunc(GL_SRC_ALPHA,
                                              GL_ONE_MINUS_SRC_ALPHA);
-@@ -4026,12 +4003,17 @@ if (sRingPrimedCount >= 2) {
+@@ -4026,12 +4008,17 @@ if (sRingPrimedCount >= 2) {
                          // init action-queue latency, and the legacy
                          // nano_retroarch prop keeps its init side effects
                          // (bootanim exit).
@@ -45040,7 +45054,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          mExitRequested = true;
                      }
              } else {
-@@ -4045,6 +4027,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4045,6 +4032,7 @@ if (sRingPrimedCount >= 2) {
      bool stockClocksApplied = false;
      int64_t bootCompletedDetectedMs = 0;
      while (!exitPending() && !mExitRequested) {
@@ -45048,7 +45062,7 @@ index dcd7bbaf475..128cdc382f2 100644
          // Render-thread liveness for the watchdog. Bump the heartbeat once per loop
          // iteration (not only inside render()). EVERY intentional render-thread park
          // below - the overlay screen-off idle poll, the hidden-overlay prop-wait, the
-@@ -4057,7 +4040,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4057,7 +4045,11 @@ if (sRingPrimedCount >= 2) {
          // (This is the structural fix for the overlay audio dying ~8s into sleep:
          // the screen-off park at ~3455 used to skip render() and freeze the heartbeat.)
          mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -45060,7 +45074,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
          // GammaOS hardware-rotate (force-SF): SurfaceFlinger is pinned at ROTATION_0 for nano's
          // layer (DisplayRotation forces the angle from sys.gammaos.rotate.state whenever nano is
-@@ -4156,6 +4143,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4156,6 +4148,7 @@ if (sRingPrimedCount >= 2) {
                  // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                  // thrash. overlayGpuUnpark rebuilds it before the next raise.
                  if (!mOverlayGpuParked) overlayGpuPark();
@@ -45068,7 +45082,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  // KEY_ALL_APPLICATIONS: toggle the Control Center visible over ANY running app. Drained here
                  // (before the controlCenterActive() gate) so it works from every park sub-case, including a
                  // dual-stack app where the CC is otherwise inactive - toggling it on flips controlCenterActive()
-@@ -4340,7 +4328,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4340,7 +4333,10 @@ if (sRingPrimedCount >= 2) {
                          property_set("sys.gammaos.nano.cc.active", "1");
                      // Seed the idle timer on the activation edge so a freshly shown CC does not instantly
                      // auto-sleep. mCcActiveSeeded is cleared on teardown, so it re-arms per activation.
@@ -45080,7 +45094,7 @@ index dcd7bbaf475..128cdc382f2 100644
                      // System IME up on the bottom panel: on a dual-screen device the soft keyboard is pinned
                      // to display 0, exactly where the CC renders, so the CC occludes it. HIDE the CC and stop
                      // rendering it while the keyboard is shown so it appears and is touchable (drop_input is
-@@ -4392,6 +4383,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4392,6 +4388,7 @@ if (sRingPrimedCount >= 2) {
                      if (ccIdleMs > 0 && !mCcSleeping && mCcSleepDir >= 0 && (ccNowMs - mCcLastTouchMs) >= ccIdleMs) {
                          ccBeginSleep();
                      }
@@ -45088,7 +45102,7 @@ index dcd7bbaf475..128cdc382f2 100644
                      renderControlCenterFrame();
                      // Focus ring over the TOP app: here the CC pins the controller to the top, so a focus
                      // change fires a top-panel ring. The CC just rendered the bottom; present the ring on
-@@ -4444,6 +4436,9 @@ if (sRingPrimedCount >= 2) {
+@@ -4444,6 +4441,9 @@ if (sRingPrimedCount >= 2) {
                                                // summoned over). Reached only when a higher-priority gate in
                                                // controlCenterActive() (app_launched=0) trips, never mid-session.
                  hideControlCenterLayer();
@@ -45098,7 +45112,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  // Hidden overlay: block on the show_overlay trigger instead of
                  // spin-polling at 30Hz. A spin-poll wakes this thread 30x/sec
                  // even with nothing to do, and while a 3D game is foreground
-@@ -4486,11 +4481,32 @@ if (sRingPrimedCount >= 2) {
+@@ -4486,11 +4486,32 @@ if (sRingPrimedCount >= 2) {
                      static unsigned sParkOrientCounter = 0;
                      if ((sParkOrientCounter++ & 3u) == 0) orientationTick();
                  }
@@ -45132,7 +45146,7 @@ index dcd7bbaf475..128cdc382f2 100644
              overlayUpdateSurfaceSize();
          }
  
-@@ -4502,7 +4518,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4502,7 +4523,7 @@ if (sRingPrimedCount >= 2) {
          // Its own prop: sys.gammaos.nano.launch_rom is the quick-resume hand-off
          // nano itself sets for every libretro launch, and reading that here sent
          // every RetroArch game into drastic-nano.
@@ -45141,7 +45155,7 @@ index dcd7bbaf475..128cdc382f2 100644
              char lr[PROPERTY_VALUE_MAX] = {};
              property_get("sys.gammaos.nano.drastic_launch_rom", lr, "");
              if (lr[0]) {
-@@ -4555,8 +4571,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4555,8 +4576,11 @@ if (sRingPrimedCount >= 2) {
              // renders its SF layer. Opt-in via the backend property; the
              // dual-display RG DS and every DRM-direct default keep
              // backend=auto/drm and take the unchanged handshake below.
@@ -45154,7 +45168,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  ALOGW("drastic nano: SF mode -- launching DrasticSf via launch_app");
                  // Launch the DrasticSf host activity through the SAME path a
                  // normal app (e.g. the store) uses: set launch_app and let the
-@@ -4575,16 +4594,15 @@ if (sRingPrimedCount >= 2) {
+@@ -4575,16 +4599,15 @@ if (sRingPrimedCount >= 2) {
                  // ROM so RootWindowContainer does a plain generic LAUNCHER start
                  // of DrasticSf -- otherwise it relaunches stock DraStic from the
                  // stale intent file (the "original drastic launches" bug).
@@ -45180,7 +45194,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  mDrasticNanoPending = false;
                  // Drive the SAME graceful DRM->SurfaceFlinger handoff a normal app
                  // launch uses, but kick it off directly. A button-press launch sets
-@@ -4615,7 +4633,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4615,7 +4638,7 @@ if (sRingPrimedCount >= 2) {
              // fade->mExitRequested handoff never run, and the occlusion guard below is
              // not reached. A fixed 260ms here used to cut the DSi card lift short.
              if (mLaunchFadeStart == 0) mLaunchFadeStart = uptimeMillis();
@@ -45189,7 +45203,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  render();
                  mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
                  continue;
-@@ -4623,7 +4641,9 @@ if (sRingPrimedCount >= 2) {
+@@ -4623,7 +4646,9 @@ if (sRingPrimedCount >= 2) {
              // DSi theme: persist the carousel nav path so the fresh return process comes back
              // to the launched card (pollInput does this for every other launch; this path
              // exits below without ever reaching it).
@@ -45199,7 +45213,7 @@ index dcd7bbaf475..128cdc382f2 100644
              // Clear the stale stock-DraStic launch state the standalone XMB launch
              // path set (launch_app=com.dsemu.drastic + launch_intent=file). This
              // DRM-direct path runs the drastic-nano BINARY via start=1 and never uses
-@@ -4631,11 +4651,12 @@ if (sRingPrimedCount >= 2) {
+@@ -4631,11 +4656,12 @@ if (sRingPrimedCount >= 2) {
              // auto-launch STOCK DraStic in the background ("normal drastic runs on
              // wake"). Mirror the SF branch above. (RootWindowContainer also guards on
              // drastic_nano.session, so this is defense in depth.)
@@ -45217,7 +45231,7 @@ index dcd7bbaf475..128cdc382f2 100644
              // setDrasticNanoRomPath() already wrote the ROM file; pull the trigger.
              // Resident home: park in-process for the session and come back on
              // the same menu state (no cold start after the game).
-@@ -4731,6 +4752,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4731,6 +4757,11 @@ if (sRingPrimedCount >= 2) {
              if (!sAlPi) sAlPi = __system_property_find("sys.gammaos.nano.app_launched");
              if (sAlPi) { uint32_t s = __system_property_serial(sAlPi); if (s != sAlSer) { sAlSer = s; sAlVal = property_get_bool("sys.gammaos.nano.app_launched", false); } }
              else sAlVal = false;
@@ -45229,7 +45243,7 @@ index dcd7bbaf475..128cdc382f2 100644
              if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");
              if (sSoPi) { uint32_t s = __system_property_serial(sSoPi); if (s != sSoSer) { sSoSer = s; sSoVal = property_get_bool("sys.gammaos.nano.show_overlay", false); } }
              else sSoVal = false;
-@@ -4825,6 +4851,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4825,6 +4856,11 @@ if (sRingPrimedCount >= 2) {
                  // Parked (occluded by the foreground app): render() is skipped, so
                  // keep the watchdog heartbeat alive or it aborts this process after 8s.
                  mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -45241,7 +45255,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  // Occluded by a foreground app. If the music player was minimized into the
                  // background, free any Canyon/Globe visualizer GL now (a leave fade may have
                  // been interrupted mid-ramp before musicTick could free it), so the vis GL
-@@ -4835,12 +4866,19 @@ if (sRingPrimedCount >= 2) {
+@@ -4835,12 +4871,19 @@ if (sRingPrimedCount >= 2) {
                  // a foreground app). Idempotent.
                  videoHardFree();
                  scraperFreeBoxart();   // never let scraped cover textures linger behind an app
@@ -45262,7 +45276,7 @@ index dcd7bbaf475..128cdc382f2 100644
          checkInputHotplug();
          // Offer the "Run on primary screen" prompt when system_server has flagged a dual-screen
          // app. Self-guards to the home root with no other modal up and no app foreground.
-@@ -4863,8 +4901,19 @@ if (sRingPrimedCount >= 2) {
+@@ -4863,8 +4906,19 @@ if (sRingPrimedCount >= 2) {
              mLaunchPending = false;
              mShowLaunchBusy = false;
              mLaunchBusyTimer = 0;
@@ -45283,7 +45297,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
          // Adaptive framerate:
          //   60fps for DRM, XMB, or procedural effects (vsync-locked, no usleep)
-@@ -4908,10 +4957,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4908,10 +4962,10 @@ if (sRingPrimedCount >= 2) {
          bool ps3Settled = mPs3Xmb && !mPs3CatAnimActive
                         && mPs3ItemAnimStart < 0.0f && mPs3SubAnimStart < 0.0f
                         && mOverlayEnterStart < 0.0f
@@ -45296,7 +45310,7 @@ index dcd7bbaf475..128cdc382f2 100644
                         && !pspClockActive
                         && !ps3bg::themeFading();
          int frameTimeUs;
-@@ -4944,6 +4993,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4944,6 +4998,7 @@ if (sRingPrimedCount >= 2) {
          } else {
              frameTimeUs = 100000; // 10fps idle
          }
@@ -45304,7 +45318,7 @@ index dcd7bbaf475..128cdc382f2 100644
          // Measure real frame delta for animations
          {
              struct timespec ts;
-@@ -5046,15 +5096,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5046,15 +5101,14 @@ if (sRingPrimedCount >= 2) {
              // user's mode when it returns (the framework drives display standby for the
              // overlay, but not the CPU clocks). Also fully close the home audio: the DSi
              // menu_ambiance BGM must NOT keep playing behind a dark screen, and a merely
@@ -45324,7 +45338,7 @@ index dcd7bbaf475..128cdc382f2 100644
              }
              else if (!screenOff && sOvlPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sOvlPwrSave = false; }
              // The framework drives suspend for the overlay; release the BT bluesleep
-@@ -5079,13 +5128,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5079,13 +5133,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sOvlAudioWake = true;
                  }
@@ -45339,7 +45353,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track promptly)
                  continue;
              }
-@@ -5095,6 +5138,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5095,6 +5143,7 @@ if (sRingPrimedCount >= 2) {
                  sOvlAudioWake = false;
              }
              if (screenOff) {
@@ -45347,7 +45361,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  usleep(250000);   // 4Hz idle poll while the panel is off (no audio)
                  continue;
              }
-@@ -5119,17 +5163,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5119,17 +5168,14 @@ if (sRingPrimedCount >= 2) {
              static bool sSfPwrSave = false;
              if (screenOff && !sSfPwrSave) {
                  // Fully close nano's home audio behind the dark panel. Stopping the
@@ -45369,7 +45383,7 @@ index dcd7bbaf475..128cdc382f2 100644
              }
              else if (!screenOff && sSfPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sSfPwrSave = false; }
              // Release the BT bluesleep wakelock (BT off) on framework-driven screen-off
-@@ -5145,12 +5186,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5145,12 +5191,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sSfAudioWake = true;
                  }
@@ -45383,7 +45397,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track)
                  continue;
              }
-@@ -5162,10 +5198,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5162,10 +5203,14 @@ if (sRingPrimedCount >= 2) {
              if (screenOff) {
                  // The screen stays on during a system update: wake it again (see otaScreenOffTick).
                  if (mOtaFlowActive) otaScreenOffTick();
@@ -45398,7 +45412,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
          // GammaOS: DSi theme idle. The DSi home has no continuous animation once the
          // carousel has landed, yet the loop above paces it like the XMB wave (60 fps,
-@@ -5176,9 +5216,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5176,9 +5221,12 @@ if (sRingPrimedCount >= 2) {
          // identical frames. When nothing on either panel is in motion and there has
          // been no input for 1.5 s, skip the render and the present (the scanout keeps
          // the last frame), wait on the input fds so a press wakes the loop at once,
@@ -45414,7 +45428,7 @@ index dcd7bbaf475..128cdc382f2 100644
          bool ndsIdleSkip = false;
          {
              static int64_t sNdsLastDrawMs = 0;
-@@ -5204,53 +5247,113 @@ if (sRingPrimedCount >= 2) {
+@@ -5204,53 +5252,113 @@ if (sRingPrimedCount >= 2) {
              const bool esdeQuiet = mEsdeTheme && !mNdsTheme && !mMinimaTheme && !mEsdeWantsFastFrame
                  && !mPs3OptActive && !mPs3OptClosing;
              const bool ndsSettled = (ndsQuiet || minimaQuiet || esdeQuiet) && mPs3Xmb && !mOverlayMode && sNdsIdleRedrawMs > 0
@@ -45555,7 +45569,7 @@ index dcd7bbaf475..128cdc382f2 100644
              ndsSfxPreload(NDS_SFX_LAUNCH);
          }
  
-@@ -5315,7 +5418,11 @@ if (sRingPrimedCount >= 2) {
+@@ -5315,7 +5423,11 @@ if (sRingPrimedCount >= 2) {
              int64_t frameStartUs = mLastFrameNs / 1000LL;
              int64_t elapsedUs = nowUs - frameStartUs;
              int64_t remainUs = (int64_t)frameTimeUs - elapsedUs;
@@ -45568,7 +45582,7 @@ index dcd7bbaf475..128cdc382f2 100644
          }
  
          // Check every ~0.5s if an external trigger requested exit
-@@ -5324,13 +5431,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5324,13 +5436,13 @@ if (sRingPrimedCount >= 2) {
          if (++exitCheckCounter >= exitCheckInterval) {
              exitCheckCounter = 0;
              // Test hook: sys.gammaos.nano.direct_test=<wav> plays that file through the direct
@@ -45584,7 +45598,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  }
              }
              // GammaOS Nano orientation: publish the foreground-aware orientation
-@@ -5362,6 +5469,9 @@ if (sRingPrimedCount >= 2) {
+@@ -5362,6 +5474,9 @@ if (sRingPrimedCount >= 2) {
                      ALOGI("GammaOS Nano: storage is now accessible");
                  }
              }
@@ -45594,7 +45608,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
              // GammaOS Nano: the Display Settings brightness row writes nano's own backlight level
              // (persist.gammaos.nano.brightness), because nano drives the panel itself and only
-@@ -5406,7 +5516,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5406,7 +5521,7 @@ if (sRingPrimedCount >= 2) {
                      // skipped while the setup wizard runs (below), so applyBrightness ran here every
                      // tick for the whole wizard: each call forked a shell on the render thread that
                      // ran a Java `settings put` (measured 4 forks a second, 70 to 100 ms frames, the
@@ -45603,7 +45617,7 @@ index dcd7bbaf475..128cdc382f2 100644
                      // already asserted by the first call; a changed value re-asserts through it.
                      static int sBootAssertedValue = -1;
                      if (sBootAssertedValue != mBrightness) {
-@@ -5525,7 +5635,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5525,7 +5640,12 @@ if (sRingPrimedCount >= 2) {
                          // into view; otherwise keep the cursor where it was.
                          if (!mPs3Stack.empty() && mPs3Stack.back().title == "Applications") {
                              int keep = mPs3Stack.back().sel;
@@ -45616,7 +45630,7 @@ index dcd7bbaf475..128cdc382f2 100644
                              int n = (int)mPs3Stack.back().items.size();
                              int target = -1;
                              if (!newPkg.empty())
-@@ -5546,6 +5661,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5546,6 +5666,7 @@ if (sRingPrimedCount >= 2) {
                              else if (n <= 0) mPs3Stack.back().sel = 0;
                              else { if (keep < 0) keep = 0; if (keep > n - 1) keep = n - 1;
                                     mPs3Stack.back().sel = keep; }
@@ -45624,7 +45638,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          }
                          // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                          if (mMenuState == MENU_APPS) {
-@@ -5585,26 +5701,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5585,26 +5706,12 @@ if (sRingPrimedCount >= 2) {
              if (sDrmActive && sDrmZeroCopy && drmSuspendCycleDetected()) {
                  ALOGW("NanoMenu DRM: resumed from suspend, re-committing the modeset");
                  drmResumeRecommit();
@@ -45656,7 +45670,7 @@ index dcd7bbaf475..128cdc382f2 100644
              // GammaOS: Defensive recovery for the secondary (wallpaper-only)
              // displays. After exiting a DualStack app, DualStackController
              // tears down its forced tall size via clearForcedDisplaySize,
-@@ -5618,7 +5720,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5618,7 +5725,12 @@ if (sRingPrimedCount >= 2) {
              // secondary display states each ~0.5s and re-apply ROTATION_0
              // whenever the rotation drifts. Cheap: bounded by the number of
              // secondary displays (typically one).
@@ -45670,7 +45684,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  const sp<IBinder>& token = mSecondaryDisplayTokens[i];
                  if (token == nullptr) continue;
                  ui::DisplayState state;
-@@ -5680,6 +5787,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5680,6 +5792,7 @@ if (sRingPrimedCount >= 2) {
                      property_get("sys.boot_completed", val, "0");
                      if (!strcmp(val, "1")) {
                          mXmbBootCompleted = true;
@@ -45678,7 +45692,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          // During the first-run setup wizard the device is under heavy memory
                          // pressure (RetroArch/ROM extraction). Defer the initial ROM scan, which
                          // reads and caches every share, until setup finishes. finishSetupWizard()
-@@ -5701,6 +5809,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5701,6 +5814,7 @@ if (sRingPrimedCount >= 2) {
                              auto& sys = mXmbSystems[i];
                              auto& res = mBgScanResults[i];
                              if (!sys.enabled) continue;   // disabled systems are never scanned
@@ -45686,7 +45700,7 @@ index dcd7bbaf475..128cdc382f2 100644
                              // Guard: don't replace with fewer ROMs when storage
                              // is partially mounted. Two checks:
                              // 1. Path count: if fewer source dirs, storage not ready
-@@ -5830,6 +5939,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5830,6 +5944,13 @@ if (sRingPrimedCount >= 2) {
                  // the media drains below) because a scrape runs while the user is
                  // deep in the Settings submenu with the progress modal up.
                  scraperDrainResults();
@@ -45700,7 +45714,7 @@ index dcd7bbaf475..128cdc382f2 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5854,9 +5970,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5854,9 +5975,12 @@ if (sRingPrimedCount >= 2) {
                      // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                      // setup.sh extraction I/O). Already unreachable in setup because the initial
                      // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
@@ -45715,7 +45729,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          forceRescanAllSystems();
                      }
                  }
-@@ -5890,7 +6009,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +6014,7 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -45724,7 +45738,7 @@ index dcd7bbaf475..128cdc382f2 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5899,10 +6018,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5899,10 +6023,13 @@ if (sRingPrimedCount >= 2) {
                      // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                      // so all content is discovered/loaded then instead of during the memory-critical window.
                      // The reload waits out a running scan thread (it reads
@@ -45742,7 +45756,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          && systemsConfigStamp() != mSystemsCfgStamp) {
                          ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
                          {
-@@ -5934,8 +6056,9 @@ if (sRingPrimedCount >= 2) {
+@@ -5934,8 +6061,9 @@ if (sRingPrimedCount >= 2) {
                      // Mouse mode must not survive an app's exit or crash into the home.
                      mouseModeHomeGuard();
                      // A scan deferred because external storage was not mounted yet
@@ -45754,7 +45768,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          musicScanAsync();
                      if (mMusicLoaded && !mMusicScanRunning
                          && musicConfigStamp() != mMusicCfgStamp) {
-@@ -5944,7 +6067,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5944,7 +6072,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Photo library: same drain / pending-retry / external-reload as music.
                      photoDrainScanResults();
@@ -45763,7 +45777,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          photoScanAsync();
                      if (mPhotoLoaded && !mPhotoScanRunning
                          && photoConfigStamp() != mPhotoCfgStamp) {
-@@ -5953,7 +6076,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5953,7 +6081,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Video library: same drain / pending-retry / external-reload as music.
                      videoDrainScanResults();
@@ -45772,7 +45786,7 @@ index dcd7bbaf475..128cdc382f2 100644
                          videoScanAsync();
                      if (mVideoLoaded && !mVideoScanRunning
                          && videoConfigStamp() != mVideoCfgStamp) {
-@@ -5967,6 +6090,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5967,6 +6095,7 @@ if (sRingPrimedCount >= 2) {
                          mMusicCatsStale = false;
                          mPhotoCatsStale = false;
                          mVideoCatsStale = false;
@@ -45780,7 +45794,7 @@ index dcd7bbaf475..128cdc382f2 100644
                      }
                  }
              }
-@@ -5991,11 +6115,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +6120,13 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -45794,7 +45808,7 @@ index dcd7bbaf475..128cdc382f2 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +6130,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +6135,12 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -45813,7 +45827,7 @@ index dcd7bbaf475..128cdc382f2 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6067,13 +6192,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6067,13 +6197,11 @@ if (sRingPrimedCount >= 2) {
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
                      while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {}
@@ -45830,7 +45844,7 @@ index dcd7bbaf475..128cdc382f2 100644
                  glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                  glClear(GL_COLOR_BUFFER_BIT);
                  glEnable(GL_BLEND);
-@@ -6102,6 +6225,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6102,6 +6230,11 @@ if (sRingPrimedCount >= 2) {
          }
      }
  
@@ -45842,7 +45856,7 @@ index dcd7bbaf475..128cdc382f2 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6150,6 +6278,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6150,6 +6283,9 @@ if (sRingPrimedCount >= 2) {
      eglDestroySurface(mDisplay, mSurface);
      mFlingerSurface.clear();
      mFlingerSurfaceControl.clear();
@@ -45852,7 +45866,7 @@ index dcd7bbaf475..128cdc382f2 100644
      eglTerminate(mDisplay);
      eglReleaseThread();
      // Ensure the PSP live-app capture worker is fully out of its binder call before
-@@ -6157,7 +6288,141 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +6293,141 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
@@ -45995,7 +46009,7 @@ index dcd7bbaf475..128cdc382f2 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..b576632d9ce 100644
+index 88e7cae6699..3bda6502bd7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -47632,7 +47646,7 @@ index 88e7cae6699..b576632d9ce 100644
      // ---- PS3 Settings dialogs + Theme Settings (NanoMenuPS3Menu.cpp) ----
      // action='dialog' DATA leaves open either a side-panel chooser (Theme
      // Settings: Theme/Colour/Background/Font/Day-Night) or a fullscreen message
-@@ -2156,7 +2988,13 @@ private:
+@@ -2156,7 +2988,16 @@ private:
      bool otaInBrowse() const;               // true while the OTA package browser (list) is up (DSi list-style)
      bool otaInProgress() const;             // true on a non-interactive OTA progress screen (checking/downloading/reading/preparing) - suppress confirm buttons + footer hints
      bool otaInBrowseConfirm() const;        // true on the storage-media "Install this package?" confirm
@@ -47643,10 +47657,13 @@ index 88e7cae6699..b576632d9ce 100644
 +    int64_t     mOtaResultPollMs = 0;       // render thread only: the last look at the update's result
 +    int         mOtaResultPolls = 0;        // looks that found none (it stops looking after kOtaResultPolls)
 +    bool        mOtaResultDone = false;     // shown, or stopped looking
++    void boardStopTick();                   // per-frame: a card on the wrong device says so, then powers off
++    std::string mBoardStopModel;            // the device the card is for when this one must not run it ("" runs)
++    int64_t     mBoardStopOffAtMs = 0;      // render thread only: when the power-off starts (0: not shown yet)
      void otaScreenOffTick();                // screen off during an update: wake it again               // per-frame: hold the nano_ota wakelock while otaInProgress()
      bool        mOtaWakeLockHeld = false;   // render thread only
      void otaBrowseInit();                   // scan storage + show the themed *.zip chooser dialog
-@@ -2227,7 +3065,8 @@ private:
+@@ -2227,7 +3068,8 @@ private:
      void   xmbOptApplySub(const Ps3OptSub& sr);   // apply a chosen submenu row
      void   xmbOptAction(const std::string& act);
      void   renderXmbOpt();
@@ -47656,7 +47673,7 @@ index 88e7cae6699..b576632d9ce 100644
      // is audible while adjusting it (the FastMixer EQs the speaker mix). mEqPrevPcm
      // is interleaved int16 at mEqPrevRate/mEqPrevChans; the callback owns mEqPrevPos.
      // mEqPreviewWanted is the user's intent; mEqPreviewOn is the actual play state.
-@@ -2240,7 +3079,7 @@ private:
+@@ -2240,7 +3082,7 @@ private:
      std::atomic<bool> mEqPrevLoadStarted{false}; // a background PCM load is in flight/done
      std::mutex mEqPrevMutex;           // guards mEqPrevStream commit / teardown
      float  mEqPrevRetryT = 0.0f;       // mEffectTime of the last open attempt
@@ -47665,7 +47682,7 @@ index 88e7cae6699..b576632d9ce 100644
      std::vector<int16_t> mEqPrevPcm;
      volatile size_t mEqPrevPos = 0;
      int    mEqPrevRate  = 48000;
-@@ -2255,7 +3094,7 @@ private:
+@@ -2255,7 +3097,7 @@ private:
      void   warmEqPreview();        // preload the clip when entering GammaEQ (no playback)
      void   freeEqPcm();            // release the 25MB clip when leaving GammaEQ
  public:
@@ -47674,7 +47691,7 @@ index 88e7cae6699..b576632d9ce 100644
  private:
      // Render-thread watchdog: render() bumps mRenderHeartbeat every frame; a
      // background thread aborts (-> debuggerd tombstone with every thread's stack,
-@@ -2268,14 +3107,24 @@ private:
+@@ -2268,14 +3110,24 @@ private:
      // watchdog must skip its stall check or it would abort the whole process (which
      // also kills background music) on every power-button sleep.
      std::atomic<bool> mInDrmSleep{false};
@@ -47703,7 +47720,7 @@ index 88e7cae6699..b576632d9ce 100644
      // True while opening a video on the render thread. NanoVideo::open() (and track
      // Async video open (no UI freeze on warmup). The blocking open work (extractor build,
      // codec create/configure/start, NanoHls network) runs on mVidOpenThread OFF the render
-@@ -2296,6 +3145,7 @@ private:
+@@ -2296,6 +3148,7 @@ private:
      struct VidPending { bool isStream = false; std::string file; std::string url; int w = 0, h = 0;
                          int resumeChoice = -1; double resumeSec = 0.0; int vidIdx = 0; };
      VidPending mVidPending;                         // params captured at vidBeginOpen, applied on adopt
@@ -47711,7 +47728,7 @@ index 88e7cae6699..b576632d9ce 100644
      void   vidBeginOpen(const VidPending& p);       // render: GL alloc + spawn the open worker
      bool   vidOpenTitleRun();                       // worker: blocking title open (reads mVidPending)
      bool   vidOpenStreamRun();                      // worker: blocking IPTV stream open
-@@ -2427,9 +3277,28 @@ private:
+@@ -2427,9 +3280,28 @@ private:
      std::atomic<bool> mEsdeBgVideoOpenDone{false};
      std::atomic<bool> mEsdeBgVideoOpenOk{false};
      bool   mEsdeBgVideoAdopted = false;
@@ -47742,7 +47759,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Live hover preview in the Video Wallpaper picker: decode the currently-focused video and draw it
      // into its grid cell. Only ONE decoder runs at a time (the single HW decoder), so the tick stops the
      // video wallpaper while previewing and lets wpVideoTick re-adopt it on leaving the picker. Mirrors
-@@ -2463,14 +3332,12 @@ private:
+@@ -2463,14 +3335,12 @@ private:
      void   openWallpaperPicker(int target);       // Theme Settings -> the Photos album grid in wallpaper-pick mode
      void   wallpaperApplyPick(const std::string& file);  // write the chosen file to the target prop + reload + live
      void   clearWallpaper();                      // clear the active theme's wallpaper (both screens) + wave back on
@@ -47761,7 +47778,7 @@ index 88e7cae6699..b576632d9ce 100644
      void   boxartApplyPick(const std::string& srcFile);  // copy the picked image into the cover cache + refresh
      void   resetBoxart(const std::string& romPath);      // remove a game's custom cover from the cache + manifest
      // Date and Time settings (functional). Date Format / Time Format are nano-
-@@ -2486,9 +3353,9 @@ private:
+@@ -2486,9 +3356,9 @@ private:
      // a minute (or format) boundary, so rebuild the snprintf set only when the key
      // changes. measureText stays live (cheap, keeps the right-anchor correct under
      // resize/orientation with no extra invalidation).
@@ -47773,7 +47790,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Last-drawn XMB clock/status bar rect (device px), captured by drawPs3Clock so the confirmation
      // toast (drawPhotoBanner) can render as a matching open-right bar directly below it. mPs3ClockBarT
      // is mEffectTime of the capture (staleness guard; the toast only mirrors a fresh clock bar).
-@@ -2527,15 +3394,16 @@ private:
+@@ -2527,15 +3397,16 @@ private:
                        float r, float g, float b, float a, int align);  // align 0 left,1 centre,2 right
      void   ps3DlgOption(const char* label, float cxDev, float baselineDev,
                          bool sel, bool leftAlign, float ap, float baseScale,
@@ -47795,7 +47812,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Draw one themed face-button badge centred on (gcx,yDev): a letter (A/B/X/Y)
      // in the default theme, or a PlayStation glyph (cross/ring/square/triangle)
      // in the PlayStation theme. role: 0 = Confirm, 1 = Cancel, 2 = Square,
-@@ -2580,14 +3448,6 @@ private:
+@@ -2580,14 +3451,6 @@ private:
      // Early-returns when a is tiny, so dark wallpapers (low mPs3ShadowAlpha) skip it.
      void   drawTextStroke(const char* s, float x, float y, float scale, float a);
      void   drawIconStroke(unsigned int tex, float x, float y, float w, float h, float a);
@@ -47810,7 +47827,7 @@ index 88e7cae6699..b576632d9ce 100644
      std::vector<Ps3Cat> mPs3Cats;
      std::vector<Ps3Level> mPs3Stack;   // empty = at category top level
      int mPs3CatIdx = -1;
-@@ -2616,7 +3476,7 @@ private:
+@@ -2616,7 +3479,7 @@ private:
      float mPs3AnimItem = 0.0f;
      float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
      float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
@@ -47819,7 +47836,7 @@ index 88e7cae6699..b576632d9ce 100644
      float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
      float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
      int   mPs3SubDir = 0;            // +1 entering, -1 exiting
-@@ -2670,8 +3530,9 @@ private:
+@@ -2670,8 +3533,9 @@ private:
      // rotation, so the user can exit the clock but keep the device rotated. Released short, it
      // springs back. Tracks the touch-down point + peak travel, the live drag, and the smoothed
      // spring/fling follower that is added to mPspLensCy so the clock moves as one rigid body.
@@ -47830,7 +47847,7 @@ index 88e7cae6699..b576632d9ce 100644
      float mPspSwipeOffset = 0.0f;     // smoothed follower actually added to the clock Y (spring/fling)
      float mPspSwipeVel = 0.0f;        // px/frame velocity for the spring + fling
      bool  mPspSwipeDragging = false;  // finger down and driving the drag
-@@ -2808,19 +3669,113 @@ private:
+@@ -2808,19 +3672,113 @@ private:
      // Quick Menu (nano legacy global actions): the Power submenu builder, the
      // performance-mode side-panel chooser, and the kill-apps backend.
      void buildQuickPowerSubmenu(Ps3Level& out);
@@ -47951,7 +47968,7 @@ index 88e7cae6699..b576632d9ce 100644
      void gpAct (Ps3Level& out, const char* label, int qa, int icon, const char* val);
      void buildGpControllers(Ps3Level& out);
      void buildGpSticks(Ps3Level& out);
-@@ -2829,6 +3784,75 @@ private:
+@@ -2829,6 +3787,75 @@ private:
      void buildGpRumble(Ps3Level& out);
      void buildGpMapping(Ps3Level& out);
      void buildGpTouch(Ps3Level& out);
@@ -48027,7 +48044,7 @@ index 88e7cae6699..b576632d9ce 100644
      void gamepadTestOpen();                          // enter the live controller test screen
      void gamepadCalibOpen();                         // enter the analog calibration wizard
      void gpCaptureEvent(int fd, int type, int code, int value); // mirror a raw event -> maps
-@@ -2839,7 +3863,7 @@ private:
+@@ -2839,7 +3866,7 @@ private:
      void gpDialogHeader(const char* title, int iconIdx, float ap); // icon + title + top/bottom dividers
      float gpAxisNorm(int absCode);                   // latest axis value normalised to [-1,1]
      // Full-screen HSV colour picker (all themes) - see the mCp* state block above.
@@ -48036,7 +48053,7 @@ index 88e7cae6699..b576632d9ce 100644
      void renderColorPicker();                        // draw the Hue/Brightness field + preview + hints
      bool colorPickerHandleKey(int code, int value);  // confirm / cancel / saturation / hold-exit (press edges)
      void colorPickerTick();                          // per-frame cursor move from held d-pad / stick / hat
-@@ -2885,6 +3909,11 @@ private:
+@@ -2885,6 +3912,11 @@ private:
      void buildActionAppList(Ps3Level& out);       // pick an app to launch
      void buildActionActivityList(Ps3Level& out);  // pick an activity to launch
      void buildActionPerAppMenu(Ps3Level& out);    // pick an app for per-app scope
@@ -48048,7 +48065,7 @@ index 88e7cae6699..b576632d9ce 100644
      void actionCaptureOpen(int purpose);          // full-screen live "press a button" capture
      void renderGamepadCapture();                  // draw the capture prompt screen
      void renderGamepadCaptureNds(float rx, float ry, float rw, float rh);  // DSi-themed capture chrome
-@@ -2898,7 +3927,7 @@ private:
+@@ -2898,7 +3930,7 @@ private:
      void actRemove(int code);
      std::string actionSummary(const std::string& spec);   // human label for a "type=arg"
      std::string actButtonName(int code);                  // human name for a source/target code
@@ -48057,7 +48074,7 @@ index 88e7cae6699..b576632d9ce 100644
      int  mActionScopePa = -1;        // per-app profile index, -1 = global scope
      std::string mActionScopePkg;     // package for per-app scope ("" = global)
      int  mActionEditCode = 0;        // source code being edited
-@@ -2945,17 +3974,87 @@ private:
+@@ -2945,17 +3977,87 @@ private:
      long   mShaderMetaDeadlineMs = 0;         // poll .shader_param_meta until this uptime (after a preset/type change)
      std::string mShaderOptKey;                // discrete-option chooser: the prop key being edited
      std::vector<std::pair<std::string,std::string>> mShaderOptVals;  // (value,label) for the open opt chooser
@@ -48147,7 +48164,7 @@ index 88e7cae6699..b576632d9ce 100644
      void openShaderOptChooser(const std::string& spec); // discrete-option chooser (key|opts|title)
      std::string shaderOptCurrentLabel(const std::string& spec); // display label of a shader-opt row's current value
      void openShaderParamSlider(int idx);             // live slider for mShaderParams[idx]
-@@ -2965,11 +4064,11 @@ private:
+@@ -2965,11 +4067,11 @@ private:
      void writeShaderParams();                         // rewrite .shader_params from mShaderParams (custom)
      std::string shaderCurType();                      // active shader type ("" when disabled)
      bool isCustomShaderType(const std::string& t);    // true for custom/custom-vk/custom-gl
@@ -48161,7 +48178,7 @@ index 88e7cae6699..b576632d9ce 100644
      void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
      void buildRecentSubmenu(Ps3Level& out);
      void buildAppSubmenu(Ps3Level& out);
-@@ -2999,6 +4098,8 @@ private:
+@@ -2999,6 +4101,8 @@ private:
      bool resetSystemToBuiltinDefaults(int sysIdx);  // restore a built-in's config from kXmbSystemDefs
      int mGsEditIdx = -1;   // mXmbSystems index currently open in the editor (for chooser/OSK writeback)
      int mGsRemoveSrcIdx = -1;  // scan-source index awaiting a remove-confirm (dialog theme key 45)
@@ -48170,7 +48187,7 @@ index 88e7cae6699..b576632d9ce 100644
      float mGsTintOrigR = 1.0f, mGsTintOrigG = 1.0f, mGsTintOrigB = 1.0f;  // exact tint at chooser open (cancel restore)
      int  ps3TopScreenKind() const { return mPs3Stack.empty() ? 0 : mPs3Stack.back().screenKind; }
  
-@@ -3038,26 +4139,101 @@ private:
+@@ -3038,26 +4142,101 @@ private:
      void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
      void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
      void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
@@ -48273,7 +48290,7 @@ index 88e7cae6699..b576632d9ce 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3073,6 +4249,93 @@ private:
+@@ -3073,6 +4252,93 @@ private:
      std::vector<std::string> mountedShareNames() const;
      void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
      void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
@@ -48367,7 +48384,7 @@ index 88e7cae6699..b576632d9ce 100644
      void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
      void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
      void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
-@@ -3081,8 +4344,17 @@ private:
+@@ -3081,8 +4347,17 @@ private:
      void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
      void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
      void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -48385,7 +48402,7 @@ index 88e7cae6699..b576632d9ce 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +4378,32 @@ private:
+@@ -3106,8 +4381,32 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -48419,7 +48436,7 @@ index 88e7cae6699..b576632d9ce 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3251,7 +4547,7 @@ private:
+@@ -3251,7 +4550,7 @@ private:
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
      };
@@ -48428,7 +48445,7 @@ index 88e7cae6699..b576632d9ce 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3303,13 +4599,28 @@ private:
+@@ -3303,13 +4602,28 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -48458,7 +48475,7 @@ index 88e7cae6699..b576632d9ce 100644
      void saveScrapeIndex();
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
-@@ -3332,9 +4643,212 @@ private:
+@@ -3332,9 +4646,212 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -48673,7 +48690,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4906,126 @@ private:
+@@ -3392,38 +4909,126 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -48828,7 +48845,7 @@ index 88e7cae6699..b576632d9ce 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3431,10 +5033,28 @@ private:
+@@ -3431,10 +5036,28 @@ private:
      bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
@@ -48858,7 +48875,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +5064,16 @@ private:
+@@ -3444,11 +5067,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -48875,7 +48892,7 @@ index 88e7cae6699..b576632d9ce 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +5082,11 @@ private:
+@@ -3457,8 +5085,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -48888,7 +48905,7 @@ index 88e7cae6699..b576632d9ce 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +5171,19 @@ private:
+@@ -3543,36 +5174,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -48931,7 +48948,7 @@ index 88e7cae6699..b576632d9ce 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +5280,7 @@ private:
+@@ -3669,6 +5283,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -48939,7 +48956,7 @@ index 88e7cae6699..b576632d9ce 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +5520,8 @@ private:
+@@ -3908,6 +5523,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -48948,7 +48965,7 @@ index 88e7cae6699..b576632d9ce 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +5595,6 @@ private:
+@@ -3981,7 +5598,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -48956,7 +48973,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5615,13 @@ private:
+@@ -4002,11 +5618,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -48973,7 +48990,7 @@ index 88e7cae6699..b576632d9ce 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5668,7 @@ private:
+@@ -4053,6 +5671,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -48981,7 +48998,7 @@ index 88e7cae6699..b576632d9ce 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5727,7 @@ private:
+@@ -4111,6 +5730,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -48989,7 +49006,7 @@ index 88e7cae6699..b576632d9ce 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5776,6 @@ private:
+@@ -4159,10 +5779,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -49000,7 +49017,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4418,7 +6031,7 @@ private:
+@@ -4418,7 +6034,7 @@ private:
      // is freed on close so an idle launcher holds no search state. Reuses the OSK for
      // the query and each section's existing open/launch path to activate a result.
      struct GSearchResult {
@@ -49009,7 +49026,7 @@ index 88e7cae6699..b576632d9ce 100644
          std::string label;        // primary display text
          std::string sub;          // secondary text (system / artist+album / date / codec)
          int kind = 0;             // dispatch kind (PS3_ROM / PS3_RECENT / PS3_APP / PS3_MUSIC_TRACK / PS3_VIDEO_FILE / PS3_PHOTO)
-@@ -4431,7 +6044,31 @@ private:
+@@ -4431,7 +6047,31 @@ private:
      int mGSearchSel = 0;          // selected result index (into mGSearchResults)
      int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
      float mGSearchAnim = 0.0f;    // open ease
@@ -49042,7 +49059,7 @@ index 88e7cae6699..b576632d9ce 100644
      void gsearchBuild(const std::string& q);  // run the search, populate results
      void gsearchClose();
      void gsearchMove(int dir);    // up/down through results
-@@ -4441,6 +6078,7 @@ private:
+@@ -4441,6 +6081,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -49050,7 +49067,7 @@ index 88e7cae6699..b576632d9ce 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +6145,6 @@ private:
+@@ -4507,7 +6148,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -49058,7 +49075,7 @@ index 88e7cae6699..b576632d9ce 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +6384,7 @@ private:
+@@ -4747,6 +6387,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -49066,7 +49083,7 @@ index 88e7cae6699..b576632d9ce 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +6428,9 @@ private:
+@@ -4790,8 +6431,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -49077,7 +49094,7 @@ index 88e7cae6699..b576632d9ce 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +6443,8 @@ private:
+@@ -4804,7 +6446,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -49087,7 +49104,7 @@ index 88e7cae6699..b576632d9ce 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +6555,9 @@ private:
+@@ -4915,6 +6558,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -49097,7 +49114,7 @@ index 88e7cae6699..b576632d9ce 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +6578,14 @@ private:
+@@ -4935,11 +6581,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -49112,7 +49129,7 @@ index 88e7cae6699..b576632d9ce 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4976,11 +6622,24 @@ private:
+@@ -4976,11 +6625,24 @@ private:
      int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
      bool mWifiManageConnected = false;
      std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
@@ -49139,7 +49156,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Internet Connection Test (Network Settings dialog): an async thread runs the
      // connectivity checks and publishes progressive result text here; renderPs3Dialog
      // copies it into the dialog body each frame while mPs3NetTestLive is set.
-@@ -4998,7 +6657,6 @@ private:
+@@ -4998,7 +6660,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -49147,7 +49164,7 @@ index 88e7cae6699..b576632d9ce 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +6666,8 @@ private:
+@@ -5008,6 +6669,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -49156,7 +49173,7 @@ index 88e7cae6699..b576632d9ce 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6689,7 @@ private:
+@@ -5029,8 +6692,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -49166,7 +49183,7 @@ index 88e7cae6699..b576632d9ce 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5039,6 +6698,12 @@ private:
+@@ -5039,6 +6701,12 @@ private:
      void startDateTimeWizard(int mode);   // 0 = Set via Internet, 1 = Set Manually (reuses net-wizard UI)
      void wizEnter(int id, int dir);       // push/go to a screen
      void wizConfirm();                    // X / Enter
@@ -49179,7 +49196,7 @@ index 88e7cae6699..b576632d9ce 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5053,7 +6718,6 @@ private:
+@@ -5053,7 +6721,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -49187,7 +49204,7 @@ index 88e7cae6699..b576632d9ce 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6750,7 @@ private:
+@@ -5086,6 +6753,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -49195,7 +49212,7 @@ index 88e7cae6699..b576632d9ce 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5124,6 +6789,8 @@ private:
+@@ -5124,6 +6792,8 @@ private:
      bool mSettingsValuesDirty;
      mutable std::mutex mSettingsValueMutex;
      std::unordered_map<int, std::string> mSettingsValueCache;
@@ -49204,7 +49221,7 @@ index 88e7cae6699..b576632d9ce 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5168,6 +6835,7 @@ private:
+@@ -5168,6 +6838,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -49212,7 +49229,7 @@ index 88e7cae6699..b576632d9ce 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6844,90 @@ private:
+@@ -5176,35 +6847,90 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -49319,7 +49336,7 @@ index 88e7cae6699..b576632d9ce 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6952,11 @@ private:
+@@ -5229,7 +6955,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -49331,7 +49348,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +6966,9 @@ private:
+@@ -5239,7 +6969,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -49342,7 +49359,7 @@ index 88e7cae6699..b576632d9ce 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5400,6 +7129,35 @@ private:
+@@ -5400,6 +7132,35 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -49378,7 +49395,7 @@ index 88e7cae6699..b576632d9ce 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +7183,164 @@ private:
+@@ -5425,6 +7186,164 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -62081,10 +62098,10 @@ index 621d1c1c9e8..8a1a784ea9b 100644
          // status + dumpsys bluetooth_manager); forking this large process and the
          // children loading the binder stack off the compressed image is the bulk of
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
-index 3f568ae08a5..e4e018f7e78 100644
+index 3f568ae08a5..a7769815247 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
-@@ -36,14 +36,23 @@
+@@ -36,14 +36,24 @@
  // All worker<->UI state is guarded by mOtaMutex, and a generation counter (mOtaGen, bumped
  // under the lock on every spawn/cancel) ensures a stale worker from a cancelled-then-
  // re-entered flow publishes nothing (mOtaProgress is advisory only).
@@ -62099,6 +62116,7 @@ index 3f568ae08a5..e4e018f7e78 100644
  #include "NanoMenu.h"
  #include "NanoOtaCheck.h"
 +#include "platform/seams/Updater.h"
++#include "platform/seams/DeviceInfo.h"
  #include "NanoJson.h"
  #include "NanoMenuDrm.h"
 +#include "NanoI18n.h"
@@ -62108,7 +62126,7 @@ index 3f568ae08a5..e4e018f7e78 100644
  #include <thread>
  #include <vector>
  #include <string>
-@@ -64,6 +73,22 @@
+@@ -64,6 +74,22 @@
  
  namespace android {
  
@@ -62131,15 +62149,20 @@ index 3f568ae08a5..e4e018f7e78 100644
  namespace {
  
  // mOtaStage values.
-@@ -77,6 +102,7 @@ enum {
+@@ -77,8 +103,12 @@ enum {
      OTA_BROWSE_PEEK,    // reading the selected package's manifest (info dialog)
      OTA_BROWSE_CONFIRM, // confirm install of the selected package (Cancel/Install)
      OTA_PREPARING,      // flasher is pre-staging in the background; nano shows "Preparing... %"
 +    OTA_RESTARTING,     // the platform installs at the next boot: nano restarts the device (Linux)
++    OTA_BOARD_STOP,     // the card is for another device: nano says so and powers off (boardStopTick)
  };
  
++constexpr int64_t kBoardStopShowMs = 10000;   // how long "This card is for ..." stays up before the power-off
++
  std::string humanSize(uint64_t bytes) {
-@@ -93,6 +119,45 @@ std::string humanSize(uint64_t bytes) {
+     char buf[32];
+     double b = static_cast<double>(bytes);
+@@ -93,6 +123,45 @@ std::string humanSize(uint64_t bytes) {
      return buf;
  }
  
@@ -62185,7 +62208,7 @@ index 3f568ae08a5..e4e018f7e78 100644
  } // namespace
  
  // Open / reconfigure the shared PS3 dialog (mPs3Dlg*) as a plain dynamic dialog so it
-@@ -103,7 +168,7 @@ void NanoMenu::otaSetDialog(const char* title, const std::string& body,
+@@ -103,7 +172,7 @@ void NanoMenu::otaSetDialog(const char* title, const std::string& body,
      const bool wasActive = mPs3DlgActive;
      mPs3DlgOptions.clear();
      mPs3DlgSwatch.clear();
@@ -62194,14 +62217,14 @@ index 3f568ae08a5..e4e018f7e78 100644
      mPs3DlgType = type;
      mPs3DlgThemeKey = 0;
      mPs3DlgBinding = nullptr;
-@@ -142,8 +207,20 @@ bool NanoMenu::otaInBrowseConfirm() const {
+@@ -142,8 +211,20 @@ bool NanoMenu::otaInBrowseConfirm() const {
  
  bool NanoMenu::otaInProgress() const {
      return mOtaFlowActive &&
 -           (mOtaStage == OTA_CHECKING || mOtaStage == OTA_DOWNLOADING ||
 -            mOtaStage == OTA_BROWSE_PEEK || mOtaStage == OTA_PREPARING);
 +           (mOtaStage == OTA_CHECKING || mOtaStage == OTA_DOWNLOADING || mOtaStage == OTA_PREPARING ||
-+            mOtaStage == OTA_RESTARTING);
++            mOtaStage == OTA_RESTARTING || mOtaStage == OTA_BOARD_STOP);
 +}
 +
 +// The copy of a storage-media package can take minutes, so unlike the steps above it can be
@@ -62217,7 +62240,7 @@ index 3f568ae08a5..e4e018f7e78 100644
  }
  
  // Keep the device awake while an update is being checked, downloaded, read or prepared. The menu
-@@ -153,13 +230,21 @@ bool NanoMenu::otaInProgress() const {
+@@ -153,13 +234,21 @@ bool NanoMenu::otaInProgress() const {
  // staging. A named wakelock outlives the process, so it is dropped at the handoff and at startup.
  // Runs every menu frame from idleSleepTick, before any of its early returns.
  void NanoMenu::otaSleepGuardTick() {
@@ -62245,7 +62268,7 @@ index 3f568ae08a5..e4e018f7e78 100644
          ALOGE("NanoMenu: could not hold the nano_ota wakelock (errno %d)", errno);
      } else {
          ALOGI("NanoMenu: OTA %s - %s the nano_ota wakelock",
-@@ -168,10 +253,6 @@ void NanoMenu::otaSleepGuardTick() {
+@@ -168,10 +257,6 @@ void NanoMenu::otaSleepGuardTick() {
      // Remember the wanted state even on a failed hold so this does not retry every frame; the
      // menu-side sleep guards still apply.
      mOtaWakeLockHeld = want;
@@ -62256,7 +62279,7 @@ index 3f568ae08a5..e4e018f7e78 100644
  }
  
  // Called from the parked screen-off loop. The screen must not go off while an update is being
-@@ -181,6 +262,11 @@ void NanoMenu::otaSleepGuardTick() {
+@@ -181,6 +266,11 @@ void NanoMenu::otaSleepGuardTick() {
  // runs the steps that hand over to the flasher. Asks init to wake the screen (KEYCODE_WAKEUP),
  // at most every 2 s; the loop resumes when sys.screen.state flips back on.
  void NanoMenu::otaScreenOffTick() {
@@ -62268,7 +62291,7 @@ index 3f568ae08a5..e4e018f7e78 100644
      if (!otaInProgress()) return;
      static int64_t sLastWakeMs = 0;
      const int64_t now = android::uptimeMillis();
-@@ -190,6 +276,45 @@ void NanoMenu::otaScreenOffTick() {
+@@ -190,6 +280,76 @@ void NanoMenu::otaScreenOffTick() {
      property_set("sys.gammaos.nano.dowake", "1");
  }
  
@@ -62311,10 +62334,41 @@ index 3f568ae08a5..e4e018f7e78 100644
 +    mOtaResultDone = true;
 +}
 +
++// A boot card on a device it was not made for (W40-D16b, CU-W40-D16-2). Linux's S04board found the
++// device does not match the card and the card's family enforces the board check (a Linux card boots
++// only on a perfect device match, owner 2026-11-29), so nothing may start: Quick Resume was skipped
++// (threadLoop), and once the boot screen is gone this dialog takes the screen with no buttons, as
++// the update's Restarting dialog does (otaInProgress: B, the power short press, the lid and the idle
++// sleep are refused; a power hold still opens the power menu). It counts down kBoardStopShowMs, then
++// powers off through the menu's own path. The seam says "" on Android and the host, so this never
++// shows there.
++void NanoMenu::boardStopTick() {
++    if (mBoardStopModel.empty() || mOverlayMode) return;
++    const int64_t now = android::uptimeMillis();
++    if (mBoardStopOffAtMs == 0) {
++        if (mBootScreenActive) return;   // over the home, never under the boot screen
++        if (mPs3DlgActive) closePs3Dialog(false);
++        mBoardStopOffAtMs = now + kBoardStopShowMs;
++        ALOGW("NanoMenu: this card is for %s, not this device: powering off", mBoardStopModel.c_str());
++        mOtaFlowActive = true;
++        mOtaStage = OTA_BOARD_STOP;
++    } else if (now >= mBoardStopOffAtMs) {
++        mBoardStopModel.clear();   // once: the power-off blocks this thread until the device is off
++        prepareShutdown("shutdown");
++        return;
++    }
++    const int secs = (int)((mBoardStopOffAtMs - now + 999) / 1000);
++    char body[512];
++    snprintf(body, sizeof(body), trDyn("This card is for %s and can't start on this device.\nPowering off in %d s."),
++             mBoardStopModel.c_str(), secs);
++    if (!mPs3DlgActive || mPs3DlgBody != body)
++        otaSetDialog("Wrong Device", body, std::vector<std::string>(), /*info*/0, 0);
++}
++
  // End the flow and dismiss the dialog. Bumps mOtaGen so any in-flight worker abandons.
  void NanoMenu::otaEndFlow() {
      {
-@@ -197,6 +322,11 @@ void NanoMenu::otaEndFlow() {
+@@ -197,6 +357,11 @@ void NanoMenu::otaEndFlow() {
          ++mOtaGen;
          mOtaWorkerDone = false;
      }
@@ -62326,7 +62380,7 @@ index 3f568ae08a5..e4e018f7e78 100644
      mOtaFlowActive = false;
      mPs3DlgActive = false;
      mPs3DlgBlurValid = false;
-@@ -213,15 +343,19 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
+@@ -213,15 +378,19 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
      struct Cand { std::string path, label; uint64_t size; long mtime; };
      std::vector<Cand> cands;
      std::set<std::string> seen;
@@ -62351,7 +62405,7 @@ index 3f568ae08a5..e4e018f7e78 100644
              struct stat st;
              if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
              std::string key = name + "|" + std::to_string((long long)st.st_size);
-@@ -239,17 +373,12 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
+@@ -239,17 +408,12 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
      for (auto& c : cands) out.push_back(OtaFileEntry{ c.path, c.label, c.size });
  }
  
@@ -62373,7 +62427,7 @@ index 3f568ae08a5..e4e018f7e78 100644
      if (!fp) return false;
      std::string json;
      char buf[4096];
-@@ -258,7 +387,7 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+@@ -258,7 +422,7 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
          json.append(buf, n);
          if (json.size() > 65536) break;   // manifests are tiny; cap the read
      }
@@ -62382,7 +62436,7 @@ index 3f568ae08a5..e4e018f7e78 100644
      njson::Value root;
      if (!njson::parse(json, &root) || !root.isObject()) return false;
      ver = root.getString("version");
-@@ -269,7 +398,8 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+@@ -269,7 +433,8 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
              std::string nm = p.getString("name");
              std::string ty = p.getString("type");
              const njson::Value* sz = p.find("size");
@@ -62392,7 +62446,7 @@ index 3f568ae08a5..e4e018f7e78 100644
              if (nm.empty()) continue;
              if (!parts.empty()) parts += "\n";
              parts += nm;
-@@ -302,11 +432,13 @@ void NanoMenu::otaBrowseInit() {
+@@ -302,11 +467,13 @@ void NanoMenu::otaBrowseInit() {
          mOtaBrowseFiles = std::move(files);
          mOtaWorkerOk = true;
          mOtaWorkerDone = true;
@@ -62406,7 +62460,7 @@ index 3f568ae08a5..e4e018f7e78 100644
      mOtaStage = OTA_BROWSE;
      std::vector<std::string> opts;
      opts.reserve(mOtaBrowseFiles.size());
-@@ -314,9 +446,13 @@ void NanoMenu::otaBrowseShowList() {
+@@ -314,9 +481,13 @@ void NanoMenu::otaBrowseShowList() {
      otaSetDialog("System Update", "Select an update package.", opts, /*chooser*/1, 0);
  }
  
@@ -62421,7 +62475,7 @@ index 3f568ae08a5..e4e018f7e78 100644
      std::string zip = mOtaSelectedZip;
      uint32_t myGen;
      {
-@@ -325,18 +461,45 @@ void NanoMenu::otaBrowseSelect() {
+@@ -325,18 +496,45 @@ void NanoMenu::otaBrowseSelect() {
          mOtaWorkerDone = false;
          mOtaPeekVersion.clear();
          mOtaPeekParts.clear();
@@ -62477,7 +62531,7 @@ index 3f568ae08a5..e4e018f7e78 100644
      }).detach();
  }
  
-@@ -352,20 +515,22 @@ void NanoMenu::otaBrowseConfirm() {
+@@ -352,20 +550,22 @@ void NanoMenu::otaBrowseConfirm() {
      // Keep the confirm body short: the DSi message box only fits ~4 lines before it marquee-scrolls
      // (which crowds the title). The "do not turn off the power" warning lives on the flasher's own
      // FLASHING screen, so it is not repeated here.
@@ -62506,7 +62560,7 @@ index 3f568ae08a5..e4e018f7e78 100644
          otaBrowseInit();
          return;
      }
-@@ -386,7 +551,7 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -386,7 +586,7 @@ void NanoMenu::startOtaFlow(bool internet) {
  
      std::thread([this, myGen]() {
          nano::OtaUpdateInfo info;
@@ -62515,7 +62569,7 @@ index 3f568ae08a5..e4e018f7e78 100644
          std::lock_guard<std::mutex> lk(mOtaMutex);
          if (myGen != mOtaGen) return;   // superseded or cancelled: publish nothing
          mOtaAvail = info.available;
-@@ -395,9 +560,10 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -395,9 +595,10 @@ void NanoMenu::startOtaFlow(bool internet) {
          mOtaFilename = info.filename;
          mOtaSize = info.size;
          mOtaCurrentVer = info.currentVersion;
@@ -62527,7 +62581,19 @@ index 3f568ae08a5..e4e018f7e78 100644
      }).detach();
  }
  
-@@ -431,20 +597,23 @@ void NanoMenu::otaFlowTick() {
+@@ -411,6 +612,11 @@ void NanoMenu::otaFlowTick() {
+         return;
+     }
+ 
++    if (mOtaStage == OTA_BOARD_STOP) {
++        boardStopTick();
++        return;
++    }
++
+     if (mOtaStage == OTA_CHECKING) {
+         bool done = false, ok = false, avail = false;
+         std::string ver, cur, err;
+@@ -431,20 +637,23 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok) {
              mOtaStage = OTA_ERROR;
@@ -62558,7 +62624,7 @@ index 3f568ae08a5..e4e018f7e78 100644
              otaSetDialog("System Update", b,
                           std::vector<std::string>{"Cancel", "Install"}, /*confirm*/3, 0);
          }
-@@ -453,10 +622,7 @@ void NanoMenu::otaFlowTick() {
+@@ -453,10 +662,7 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_DOWNLOADING) {
          const int pct = mOtaProgress.load();
@@ -62570,7 +62636,7 @@ index 3f568ae08a5..e4e018f7e78 100644
          mDisplayDirty = true;
          bool done = false, ok = false;
          std::string err;
-@@ -471,10 +637,10 @@ void NanoMenu::otaFlowTick() {
+@@ -471,10 +677,10 @@ void NanoMenu::otaFlowTick() {
          }
          if (!done) return;
          if (ok) {
@@ -62583,7 +62649,7 @@ index 3f568ae08a5..e4e018f7e78 100644
              if (!err.empty()) b += "\n" + err;
              otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
          }
-@@ -491,9 +657,7 @@ void NanoMenu::otaFlowTick() {
+@@ -491,9 +697,7 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok || mOtaBrowseFiles.empty()) {
              mOtaStage = OTA_ERROR;
@@ -62594,7 +62660,7 @@ index 3f568ae08a5..e4e018f7e78 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          } else {
              otaBrowseShowList();   // publish the discovered *.zip list as the chooser dialog
-@@ -503,21 +667,26 @@ void NanoMenu::otaFlowTick() {
+@@ -503,21 +707,26 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_BROWSE_PEEK) {
          bool done = false, ok = false;
@@ -62625,7 +62691,7 @@ index 3f568ae08a5..e4e018f7e78 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          }
          return;
-@@ -526,25 +695,39 @@ void NanoMenu::otaFlowTick() {
+@@ -526,25 +735,39 @@ void NanoMenu::otaFlowTick() {
      if (mOtaStage == OTA_PREPARING) {
          // The flasher is staging in the background; keep the panel on "Preparing... X%" (real
          // progress) until it signals it is ready to take the panel, then release DRM + exit.
@@ -62675,7 +62741,7 @@ index 3f568ae08a5..e4e018f7e78 100644
          mDisplayDirty = true;
          return;
      }
-@@ -574,17 +757,17 @@ bool NanoMenu::otaDialogAccept() {
+@@ -574,17 +797,17 @@ bool NanoMenu::otaDialogAccept() {
                      info.filename = mOtaFilename;
                      info.size = mOtaSize;
                  }
@@ -62697,7 +62763,7 @@ index 3f568ae08a5..e4e018f7e78 100644
                  }).detach();
              } else {   // "Cancel"
                  otaEndFlow();
-@@ -598,15 +781,17 @@ bool NanoMenu::otaDialogAccept() {
+@@ -598,15 +821,17 @@ bool NanoMenu::otaDialogAccept() {
              }
              return true;
          case OTA_BROWSE_CONFIRM:
@@ -62718,7 +62784,7 @@ index 3f568ae08a5..e4e018f7e78 100644
          default:
              // A worker is running; swallow the accept (there is nothing to confirm).
              return true;
-@@ -618,22 +803,15 @@ bool NanoMenu::otaDialogAccept() {
+@@ -618,22 +843,15 @@ bool NanoMenu::otaDialogAccept() {
  // progress (sys.gammaos.ota.stageprog) so the panel is NEVER black. When the flasher signals it is
  // staged + ready to take the panel (sys.gammaos.ota.staged=1), the OTA_PREPARING tick releases DRM
  // (drmStop, mirroring the app-launch handoff) and exits, and the flasher takes over with its own
@@ -81304,7 +81370,7 @@ index 92188cbb3b8..200a33be0ea 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..957726b6c81 100644
+index b0e278f3bc0..1bd1b04c70e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,6 +32,8 @@
@@ -83602,7 +83668,7 @@ index b0e278f3bc0..957726b6c81 100644
      static bool sFirstFrame = true;
      if (sFirstFrame) {
          sFirstFrame = false;
-@@ -5593,16 +6430,34 @@ void NanoMenu::render() {
+@@ -5593,16 +6430,35 @@ void NanoMenu::render() {
      // Perf probe (dual-screen SetupWizard): per-frame render() start time. Logged (throttled) only
      // while the wizard runs, so we can see nano's per-frame CPU cost while setup.sh provisions.
      const int64_t sSetupRenderT0 = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -83633,11 +83699,12 @@ index b0e278f3bc0..957726b6c81 100644
      // GammaOS System Update (OTA): pump the check/download state machine + live download %
      // while the flow owns the shared dialog (NanoMenuOta.cpp). A handoff exits the process.
      if (mOtaFlowActive) otaFlowTick();
++    else if (!mBoardStopModel.empty()) boardStopTick();   // a card on the wrong device (Linux): say so, power off
 +    else otaResultNoticeTick();   // after a restart into an update (Linux): how it went, once
  
      // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/
      // names.json and bump sys.gammaos.nano.scrape_reload; pick that up without a restart.
-@@ -5614,7 +6469,11 @@ void NanoMenu::render() {
+@@ -5614,7 +6470,11 @@ void NanoMenu::render() {
  
      // Allow at most one glyph-atlas recycle per frame (see ensureGlyph): the
      // first overflow rewinds the atlas, later overflows in the same frame fall
@@ -83650,7 +83717,7 @@ index b0e278f3bc0..957726b6c81 100644
      mGlyphAtlasReset = false;
  
      // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text
-@@ -5639,9 +6498,8 @@ void NanoMenu::render() {
+@@ -5639,9 +6499,8 @@ void NanoMenu::render() {
      // provisioning script needs the SoC. Skip the animated wallpaper on the primary (plain black
      // behind the setup UI) and skip all wallpaper/backdrop rendering on the secondary panel, while
      // still drawing the interactive touch overlays (net wizard / global search / OSK) so Wi-Fi/BT
@@ -83662,7 +83729,7 @@ index b0e278f3bc0..957726b6c81 100644
      // The INSTALLING step is where setup.sh provisions (the CPU-critical phase; no user interaction,
      // no OSK). There, additionally skip the secondary panel entirely and throttle the render loop to
      // ~10fps (see the end of render()). nano's render thread runs SCHED_FIFO (RT), so a 60fps loop
-@@ -5658,7 +6516,7 @@ void NanoMenu::render() {
+@@ -5658,7 +6517,7 @@ void NanoMenu::render() {
      // page-flip drain that paces the frame waited on it every frame and the wizard ran at
      // 26 to 30 fps even when the render itself fit a vblank. With the secondary skipped the
      // frame is gated by the top panel alone; the bottom panel simply keeps its last (black)
@@ -83671,7 +83738,7 @@ index b0e278f3bc0..957726b6c81 100644
      // secondary render pass below: nothing is drawn there during setup anyway.
      static int sSetupSecondaryBlackFrames = 0;
      if (setupBlankDual) { if (sSetupSecondaryBlackFrames < 64) sSetupSecondaryBlackFrames++; }
-@@ -5715,13 +6573,13 @@ void NanoMenu::render() {
+@@ -5715,13 +6574,13 @@ void NanoMenu::render() {
      // Half Resolution (Theme Settings): three INDEPENDENT per-subsystem toggles - wave wallpaper, glass
      // icons, and the PSP clock - each renders ONLY its subsystem at half res and sharp-linear upscales it.
      // Shared scope: the TRUE PS3 XMB home only - not DSi/Minima (mPs3Xmb is shared by all three home
@@ -83688,7 +83755,7 @@ index b0e278f3bc0..957726b6c81 100644
                             !(mVidActive || mVidEnterT > 0.001f) &&
                             !(mOverlayMode && !mOverlayWallpaper);
      mWaveHalfActive  = mPs3HalfResWave  && halfScope;
-@@ -5771,7 +6629,7 @@ void NanoMenu::render() {
+@@ -5771,7 +6630,7 @@ void NanoMenu::render() {
          float textScale = fminf((float)vpW / 1080.0f, (float)vpH / 720.0f);
          if (textScale < 0.5f) textScale = 0.5f;
          float loadScale = 2.5f * textScale;
@@ -83697,7 +83764,7 @@ index b0e278f3bc0..957726b6c81 100644
          float msgW = measureText(msg, loadScale);
          float msgX = ((float)vpW - msgW) / 2.0f;
          float msgY = (float)vpH * 0.78f;
-@@ -5815,33 +6673,14 @@ void NanoMenu::render() {
+@@ -5815,33 +6674,14 @@ void NanoMenu::render() {
                    : (mNdsStackMode == 1 || (mNdsStackMode == 0 && ndsTallSingle));
      }
  
@@ -83734,7 +83801,7 @@ index b0e278f3bc0..957726b6c81 100644
      }
  
      // GammaOS: Secondary display pass — wallpaper only, no menu/icons/text.
-@@ -5861,6 +6700,7 @@ void NanoMenu::render() {
+@@ -5861,6 +6701,7 @@ void NanoMenu::render() {
          glClearColor(0.0f, 0.0f, 0.0f, nanoSecondaryClearAlpha(mOverlayMode, mOverlayWallpaper));
          glClear(GL_COLOR_BUFFER_BIT);
          mRenderingPanel = 1;   // this whole pass targets the BOTTOM panel: pick the bottom wallpaper
@@ -83742,7 +83809,7 @@ index b0e278f3bc0..957726b6c81 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -5875,22 +6715,7 @@ void NanoMenu::render() {
+@@ -5875,22 +6716,7 @@ void NanoMenu::render() {
              // on rotated single-display devices (RK3576 1080x1920).
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -83766,7 +83833,7 @@ index b0e278f3bc0..957726b6c81 100644
              // DSi theme dual-panel: the carousel (bottom DS screen) renders onto the
              // secondary panel. A live secondary always shows DSi content (never the PS3 wave),
              // independent of the primary's stacking mode. The NDS draw helpers project via
-@@ -5917,8 +6742,9 @@ void NanoMenu::render() {
+@@ -5917,8 +6743,9 @@ void NanoMenu::render() {
              // DSi theme), so the results never appeared - draw them here on the secondary panel.
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -83777,7 +83844,7 @@ index b0e278f3bc0..957726b6c81 100644
              // Minima dual-panel: the interactive list is on the PRIMARY (top) panel; the secondary
              // (bottom) panel wears the Minima backdrop + big clock, not the XMB wave. The setup
              // wizard / global search / OSK still draw on this touch panel.
-@@ -5929,7 +6755,7 @@ void NanoMenu::render() {
+@@ -5929,7 +6756,7 @@ void NanoMenu::render() {
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();
              mWidth = sw; mHeight = sh;
@@ -83786,7 +83853,7 @@ index b0e278f3bc0..957726b6c81 100644
              // ES-DE dual-panel: a plain themed backdrop on the bottom for now (the
              // interactive views stay on the primary). Remap to the secondary AHB dims.
              int sw = mWidth, sh = mHeight;
-@@ -5942,11 +6768,10 @@ void NanoMenu::render() {
+@@ -5942,11 +6769,10 @@ void NanoMenu::render() {
          } else {
              glEnable(GL_BLEND);
              glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -83800,7 +83867,7 @@ index b0e278f3bc0..957726b6c81 100644
              // ring rotates, so we write the CURRENT slot every frame (fresh or cached) - no stale slot.
              // While the OSK is up on this panel, DISABLE the 30fps cache: the cached-frame blit alternates
              // with fresh frames and re-presents a snapshot taken BEFORE the keyboard, so the OSK backdrop
-@@ -5959,17 +6784,8 @@ void NanoMenu::render() {
+@@ -5959,17 +6785,8 @@ void NanoMenu::render() {
                  bottomClockCacheBlit();   // re-present the cached wave+clock (skips renderEffect + clock)
              } else {
                  renderEffect();
@@ -83820,7 +83887,7 @@ index b0e278f3bc0..957726b6c81 100644
                  if (bottomClock) {
                      int sw = mWidth, sh = mHeight;
                      mWidth = sAhbTargetSecondary.w; mHeight = sAhbTargetSecondary.h;
-@@ -5991,7 +6807,14 @@ void NanoMenu::render() {
+@@ -5991,7 +6808,14 @@ void NanoMenu::render() {
              }
              glDisable(GL_BLEND);
          }
@@ -83835,7 +83902,7 @@ index b0e278f3bc0..957726b6c81 100644
          maybeNanoScreenshotSecondary();   // debug capture of the DRM bottom (AHB) panel
      }
  
-@@ -6011,12 +6834,9 @@ void NanoMenu::render() {
+@@ -6011,12 +6835,9 @@ void NanoMenu::render() {
      // sDrmGlRotation alone would collapse the viewport to glViewport(0,0,0,0) - every
      // primitive clipped away while glClear still paints (the "wallpaper blanks to blue /
      // overlay icons vanish but scrim stays" rotation bug). Require sDrmZeroCopy so the
@@ -83851,7 +83918,7 @@ index b0e278f3bc0..957726b6c81 100644
      uploadRotationMatrices();
      // Overlay: show the FULL PS3 WALLPAPER (opaque) ONLY in launcher/no-app state
      // (mOverlayWallpaper). When there is a LIVE APP behind us (the in-game overlay),
-@@ -6024,7 +6844,8 @@ void NanoMenu::render() {
+@@ -6024,7 +6845,8 @@ void NanoMenu::render() {
      // always sees the dimmed running app, never the wallpaper (user request). The
      // scrim is dark but the live app stays visible (persist.gammaos.nano.overlay.dim
      // default 0.90 = 90% black, 10% app showing through - user request).
@@ -83861,7 +83928,7 @@ index b0e278f3bc0..957726b6c81 100644
      if (mOverlayMode && !ovWallpaper) {
          // In-game XMB top level: clear to a BLACK scrim baked into the alpha
          // channel (0,0,0, dim). SurfaceFlinger shows the LIVE app at (1-dim)
-@@ -6054,6 +6875,10 @@ void NanoMenu::render() {
+@@ -6054,6 +6876,10 @@ void NanoMenu::render() {
              // and the clock's own backdrop-blur darken (ramps with clockReveal) fades the game
              // gently into the scrim as the disc drops in (user: no black on summon).
              ovScrim = 0.0f;
@@ -83872,7 +83939,7 @@ index b0e278f3bc0..957726b6c81 100644
          } else if (mPs3Xmb && mPspClockEnabled && mPspClockReveal > 0.0f) {
              float clkReveal = (mPspClockReveal - 0.3f) / 0.7f;
              if (clkReveal < 0.0f) clkReveal = 0.0f;
-@@ -6101,7 +6926,7 @@ void NanoMenu::render() {
+@@ -6101,7 +6927,7 @@ void NanoMenu::render() {
              if (mPs3Xmb && mCurrentEffect != 22) {
                  ps3::layoutComputeNative(mWidth, mHeight);
                  ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
@@ -83881,7 +83948,7 @@ index b0e278f3bc0..957726b6c81 100644
              }
          } else {
              // Scrim over a live app: render the wave OFFSCREEN only (never
-@@ -6115,10 +6940,10 @@ void NanoMenu::render() {
+@@ -6115,10 +6941,10 @@ void NanoMenu::render() {
              static int sOvWave = -1;
              if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
              bool mpWavesVis = (mMpActive && mMpVis == 0);
@@ -83894,7 +83961,7 @@ index b0e278f3bc0..957726b6c81 100644
              }
          }
          // Standard chrome blend (separate-alpha in overlay so opaque white chrome
-@@ -6130,11 +6955,11 @@ void NanoMenu::render() {
+@@ -6130,11 +6956,11 @@ void NanoMenu::render() {
          // ES-DE has no wave) - and a theme with no background element should show the dark clear, not
          // a wave. Skipping renderEffect() there avoids loading the 85-keyframe wave (~21 MB) and its
          // cold-GPU render-thread stall for a wallpaper that cannot be seen. Keep it on any frame that
@@ -83908,7 +83975,7 @@ index b0e278f3bc0..957726b6c81 100644
                                    && mPs3Stack.empty()
                                    && (mEsdeMenuActive || mEsdeMenuClosing
                                        || (!ndsInModal() && !mOskActive));
-@@ -6168,7 +6993,7 @@ void NanoMenu::render() {
+@@ -6168,7 +6994,7 @@ void NanoMenu::render() {
          if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual) {
              ps3::layoutComputeNative(mWidth, mHeight);
              ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
@@ -83917,7 +83984,7 @@ index b0e278f3bc0..957726b6c81 100644
          }
      }
  
-@@ -6181,31 +7006,39 @@ void NanoMenu::render() {
+@@ -6181,31 +7007,39 @@ void NanoMenu::render() {
      // overlays), so the OSK/IME must render on the PRIMARY instead of the (now blank) bottom panel -
      // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
      // primary for the whole of setup.
@@ -83971,7 +84038,7 @@ index b0e278f3bc0..957726b6c81 100644
          // a media player, or the in-game scrim overlay); stopped otherwise.
          // Also silence the home BGM the instant a launch begins (the home launch fade, or an
          // overlay launch) so it does not bleed into the game/app (user: stop the bgm when we
-@@ -6214,7 +7047,7 @@ void NanoMenu::render() {
+@@ -6214,7 +7048,7 @@ void NanoMenu::render() {
          // app_launched is the LIVE "a nano app is running" signal; mOverlayWallpaper is only
          // re-evaluated on overlay show, so after a launch FROM the overlay it stays stale-true
          // and the ambiance would keep playing over the game. Gate on app_launched directly.
@@ -83980,7 +84047,7 @@ index b0e278f3bc0..957726b6c81 100644
                          && !(mOverlayMode && !mOverlayWallpaper)
                          && mLaunchFadeStart == 0 && !mOverlayLaunchPending
                          && !property_get_bool("sys.gammaos.nano.app_launched", false)
-@@ -6224,28 +7057,17 @@ void NanoMenu::render() {
+@@ -6224,28 +7058,17 @@ void NanoMenu::render() {
                          && property_get_bool("persist.gammaos.nano.nds.ambiance", true));
          // PS3 XMB theme: hold card0 open through the pre-boot-complete window so nav SFX are audible
          // in the early menu (self-gates to !mNdsTheme; the DSi hold is ndsAmbianceTick above). Runs
@@ -84013,7 +84080,7 @@ index b0e278f3bc0..957726b6c81 100644
              // GammaOS: PSP Go slide clock summoned (slide-close) in a non-XMB theme. Render via the
              // XMB path for the summon's duration so drawPspClock (inside renderPs3Xmb, which also
              // fills the wave FBO/workTex + rotation the clock's glass samples) runs; the full-screen
-@@ -6263,12 +7085,12 @@ void NanoMenu::render() {
+@@ -6263,12 +7086,12 @@ void NanoMenu::render() {
              // used) - see drawPspClockThemeBackdrop.
              drawPspClockThemeBackdrop();
              renderPs3Xmb();
@@ -84028,7 +84095,7 @@ index b0e278f3bc0..957726b6c81 100644
              // On a true dual-panel device (RG DS) the DSi TOP screen fills the primary
              // panel and the carousel renders onto the secondary panel via the secondary
              // passes (DRM AHB above / SF EGL below). Detect a live secondary render target.
-@@ -6279,6 +7101,7 @@ void NanoMenu::render() {
+@@ -6279,6 +7102,7 @@ void NanoMenu::render() {
              appInfoTick();   // App Information submenu: renderPs3Xmb (which normally ticks it) is
                               // skipped in this theme, so drive the async framework fill here too -
                               // otherwise an app's Information hangs forever on "Loading...".
@@ -84036,7 +84103,7 @@ index b0e278f3bc0..957726b6c81 100644
              fbTick();        // File Explorer / folder browser: adopt a directory listing the worker
                               // finished (same reason as appInfoTick - without this the browser is
                               // stuck on "Loading..." forever in the DSi theme).
-@@ -6302,10 +7125,10 @@ void NanoMenu::render() {
+@@ -6302,10 +7126,10 @@ void NanoMenu::render() {
                  if (mPs3WizActive) renderNetWizard();
                  if (mGSearchActive) renderGlobalSearch();
              }
@@ -84049,7 +84116,7 @@ index b0e278f3bc0..957726b6c81 100644
              // Minima home + its own modals. The option menu / list+slider choosers render as a Minima
              // side panel; confirm/message dialogs as a Minima dialog. Other modals (tz/lang pickers,
              // net wizard, global search, game info / boxart page, photo grid) still use the XMB chrome
-@@ -6332,12 +7155,13 @@ void NanoMenu::render() {
+@@ -6332,12 +7156,13 @@ void NanoMenu::render() {
              // OSK is on the bottom (oskOnSecondary true) so the top keeps the old behaviour.
              const bool minOtherModal = ndsInModal() && !minSidePanel && !minInfoPage && !minDialog
                                         && !minSearch && (!mOskActive || (mPs3WizActive && !oskOnSecondary))
@@ -84064,7 +84131,7 @@ index b0e278f3bc0..957726b6c81 100644
                  fbTick();    // File Explorer / folder browser: adopt a finished directory listing
                               // (renderPs3Xmb, which normally ticks this, is skipped for the Minima
                               // home - without it the browser is stuck on "Loading..." forever).
-@@ -6352,10 +7176,10 @@ void NanoMenu::render() {
+@@ -6352,10 +7177,10 @@ void NanoMenu::render() {
                  else if (minDialog)  renderMinimaDialog(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                  else if (minSearch)  renderGlobalSearch();   // Minima-styled results overlay (see renderGlobalSearch)
              }
@@ -84077,7 +84144,7 @@ index b0e278f3bc0..957726b6c81 100644
              // ES-DE theme engine home (renderEsde). renderPs3Xmb is skipped for the home,
              // so pump the shared per-frame lifecycle ticks here exactly as DSi/Minima do,
              // or App Info / File Explorer / bulk-add would hang on "Loading...". Modals
-@@ -6365,10 +7189,12 @@ void NanoMenu::render() {
+@@ -6365,10 +7190,12 @@ void NanoMenu::render() {
                  esdeDlTick();            // join a finished downloader worker
                  scraperArtTick();
                  appInfoTick();
@@ -84090,7 +84157,7 @@ index b0e278f3bc0..957726b6c81 100644
                  renderEsde();
                  renderEsdeMenu();
              } else {
-@@ -6377,19 +7203,26 @@ void NanoMenu::render() {
+@@ -6377,19 +7204,26 @@ void NanoMenu::render() {
                  // unskinned modals above - fall back to the shared XMB chrome to draw them. Without
                  // this the quick menu opened but rendered nothing over the ES-DE home.
                  const bool esdeNativeMenu = !mPs3Stack.empty();
@@ -84120,7 +84187,7 @@ index b0e278f3bc0..957726b6c81 100644
                  }
              }
          } else {
-@@ -6402,41 +7235,19 @@ void NanoMenu::render() {
+@@ -6402,41 +7236,19 @@ void NanoMenu::render() {
          else if (mGpCalibActive) renderGamepadCalib();
          else if (mGpCaptureActive) renderGamepadCapture();
          else if (mCpActive) renderColorPicker();
@@ -84170,7 +84237,7 @@ index b0e278f3bc0..957726b6c81 100644
      } else if (mXmbMode) {
          renderXmb();
          if (mMenuState == MENU_WIFI) renderWifiScreen();
-@@ -6707,6 +7518,17 @@ void NanoMenu::render() {
+@@ -6707,6 +7519,17 @@ void NanoMenu::render() {
      }
      } // close drasticActive-else wrapper
  
@@ -84188,7 +84255,7 @@ index b0e278f3bc0..957726b6c81 100644
      // Mouse cursor overlay: drawn last (over the XMB, dialogs, OSK and scrims) while blend is
      // still enabled and before the screenshot capture, so it sits on top of everything and is
      // captured in the sys.gammaos.nano.shot PPM. Self-hides after a few idle seconds.
-@@ -6921,24 +7743,42 @@ if (sRingPrimedCount >= 2) {
+@@ -6921,24 +7744,42 @@ if (sRingPrimedCount >= 2) {
          // Scrim mode (a live app behind us) is deliberately left translucent so the
          // dimmed app keeps showing through. The surface never changes between the two,
          // so the switch is seamless and the overlay stays warm/instant.
@@ -84236,7 +84303,7 @@ index b0e278f3bc0..957726b6c81 100644
          // Restart path (returning from game): readyToRun() saw boot
          // already complete and skipped DRM splash, so the drmStop()
          // branch above never runs. Set up secondary EGL surfaces here
-@@ -6989,8 +7829,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6989,8 +7830,11 @@ if (sRingPrimedCount >= 2) {
      // instant the overlay is dismissed (show_overlay=0, also forced by overlayHide) so the opaque
      // RGBX surface never covers the running game's bottom screen. Toggle only on change.
      if (mOverlayMode && !mSecondaryWallpaperControls.empty()) {
@@ -84250,7 +84317,7 @@ index b0e278f3bc0..957726b6c81 100644
              SurfaceComposerClient::Transaction t;
              for (const auto& sc : mSecondaryWallpaperControls) {
                  if (wantShown) t.show(sc); else t.hide(sc);
-@@ -7010,7 +7853,7 @@ if (sRingPrimedCount >= 2) {
+@@ -7010,7 +7854,7 @@ if (sRingPrimedCount >= 2) {
      // it self-adjusts: identity (1x) on a normal 640x480 canvas, 2x under a 640x960 dualstack canvas,
      // and reverts automatically when dualstack ends. Re-issue the transaction only when the logical
      // height changes; poll cheaply (~every 15 frames) since the tall size only toggles on app changes.
@@ -84259,7 +84326,7 @@ index b0e278f3bc0..957726b6c81 100644
          static int sDsCoverCtr = 0;
          if ((sDsCoverCtr++ % 15) == 0) {
              for (size_t i = 0; i < mSecondaryWallpaperControls.size()
-@@ -7055,12 +7898,32 @@ if (sRingPrimedCount >= 2) {
+@@ -7055,12 +7899,32 @@ if (sRingPrimedCount >= 2) {
      // GammaOS: Render wallpaper (or bottom DS screen when drastic QR
      // is active) to secondary display(s). Switch to each secondary
      // EGL surface, render, swap.
@@ -84295,7 +84362,7 @@ index b0e278f3bc0..957726b6c81 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -7072,15 +7935,16 @@ if (sRingPrimedCount >= 2) {
+@@ -7072,15 +7936,16 @@ if (sRingPrimedCount >= 2) {
              drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -84321,7 +84388,7 @@ index b0e278f3bc0..957726b6c81 100644
              // DSi theme dual-panel: a live secondary always shows the carousel (never the PS3
              // wave), independent of the primary's stacking mode (same resolution as primary).
              // During first-run setup, show the DSi setup backdrop instead of the home carousel
-@@ -7090,7 +7954,8 @@ if (sRingPrimedCount >= 2) {
+@@ -7090,7 +7955,8 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();       // WiFi/BT setup wizard on the bottom panel
              if (i == 0 && mGSearchActive) renderGlobalSearch();   // global search results on the bottom panel
              if (i == 0) renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -84331,7 +84398,7 @@ index b0e278f3bc0..957726b6c81 100644
              // Minima live secondary (the RG DS bottom): the category + boxart panel, NOT the PS3 wave.
              // This is the pass that runs in overlay mode and after returning from an app (the DRM
              // secondary above is skipped once HWC owns the display), so it fixes the bottom showing
-@@ -7099,31 +7964,57 @@ if (sRingPrimedCount >= 2) {
+@@ -7099,31 +7965,57 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();
              if (i == 0 && mGSearchActive) renderGlobalSearch();
              if (i == 0) renderOsk();
@@ -139766,10 +139833,10 @@ index 00000000000..8b7920f88b6
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
 new file mode 100644
-index 00000000000..d5c13b3e884
+index 00000000000..1a5c143369c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,176 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -139937,6 +140004,11 @@ index 00000000000..d5c13b3e884
 +        fclose(f);
 +    }
 +    return b;
++}
++
++// Android's own boot loader and system are the device's: nothing to stop (CU-W40-D16-2).
++std::string boardStopModel() {
++    return std::string();
 +}
 +
 +}  // namespace deviceinfo
@@ -145626,10 +145698,10 @@ index 00000000000..70237da3271
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 new file mode 100644
-index 00000000000..b0993fb1864
+index 00000000000..d34d7d373f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,115 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -145736,6 +145808,12 @@ index 00000000000..b0993fb1864
 +    bool charging = false;        // charging, or full
 +};
 +BatteryReading readBattery();
++
++// The device a boot card was made for, when this device must not run it (Linux's board check,
++// enforced for the card's family: linux/docs/init.md "S04board", CU-W40-D16-2): its model, as
++// "Anbernic RG ARC-D". "" when the card may run here, which is always the case on the firmware and
++// the host. Read once by Nano at start, never per frame: a few bytes of one file.
++std::string boardStopModel();
 +
 +}  // namespace deviceinfo
 +}  // namespace nanoseam
@@ -166488,7 +166566,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..ad5d443253b 100644
+index 41460c4134e..da0bb189b77 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -166862,7 +166940,7 @@ index 41460c4134e..ad5d443253b 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1942,2076 @@
+@@ -1899,5 +1942,2078 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -168938,14 +169016,16 @@ index 41460c4134e..ad5d443253b 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "تعذّر بدء التحديث إلى Thimsy %s. لم يتغيّر النظام.",
 + "The update could not start. The system was not changed.": "تعذّر بدء التحديث. لم يتغيّر النظام.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "المكان الذي يحتفظ فيه DraStic بملفات حفظ DS وحالات الحفظ. الافتراضي هو مجلد DraStic الخاص على بطاقة النظام؛ اختر أي مجلد على البطاقة أو وسائط قابلة للإزالة أو مشاركة شبكية وستقرأ ألعاب DS وتكتب هناك. لا تُنقل الملفات الموجودة. يسري عند تشغيل اللعبة التالي. اختر «استخدام المجلد الافتراضي» لإعادة الضبط.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "يمكنك هنا إضافة قواعد بيانات خدع DS الخاصة بك (ملفات usrcheat.dat) لـ DraStic. الافتراضي هو مجلد cheats داخل مجلد بيانات DraStic. يسري عند تشغيل اللعبة التالي. اختر «استخدام المجلد الافتراضي» لإعادة الضبط."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "يمكنك هنا إضافة قواعد بيانات خدع DS الخاصة بك (ملفات usrcheat.dat) لـ DraStic. الافتراضي هو مجلد cheats داخل مجلد بيانات DraStic. يسري عند تشغيل اللعبة التالي. اختر «استخدام المجلد الافتراضي» لإعادة الضبط.",
++ "Wrong Device": "جهاز غير صحيح",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "هذه البطاقة مخصصة لـ %s ولا يمكن تشغيلها على هذا الجهاز.\nإيقاف التشغيل خلال %d ث."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..2b2024d27d0
+index 00000000000..7fcf3d2bd03
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4017 @@
+@@ -0,0 +1,4019 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -172961,10 +173041,12 @@ index 00000000000..2b2024d27d0
 + "The update to Thimsy %s could not start. The system was not changed.": "Opdateringen til Thimsy %s kunne ikke starte. Systemet blev ikke ændret.",
 + "The update could not start. The system was not changed.": "Opdateringen kunne ikke starte. Systemet blev ikke ændret.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor DraStic gemmer dine DS-gemte data og gemte tilstande. Standard er DraStics egen mappe på systemkortet; vælg en vilkårlig mappe på kortet, flytbare medier eller en netværksdeling, så læser og skriver DS-spil dér. Eksisterende filer flyttes ikke. Gælder fra næste spilstart. Vælg Brug standardmappe for at nulstille.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan tilføje dine egne DS-cheatdatabaser (usrcheat.dat-filer) til DraStic. Standard er cheatmappen inde i DraStic-datamappen. Gælder fra næste spilstart. Vælg Brug standardmappe for at nulstille."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan tilføje dine egne DS-cheatdatabaser (usrcheat.dat-filer) til DraStic. Standard er cheatmappen inde i DraStic-datamappen. Gælder fra næste spilstart. Vælg Brug standardmappe for at nulstille.",
++ "Wrong Device": "Forkert enhed",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Dette kort er til %s og kan ikke starte på denne enhed.\nSlukker om %d s."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..c8325236ebb 100644
+index 807f860d69d..01eeace6e3a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -173338,7 +173420,7 @@ index 807f860d69d..c8325236ebb 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -175416,14 +175498,16 @@ index 807f860d69d..c8325236ebb 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Das Update auf Thimsy %s konnte nicht starten. Das System wurde nicht verändert.",
 + "The update could not start. The system was not changed.": "Das Update konnte nicht starten. Das System wurde nicht verändert.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Wo DraStic Ihre DS-Spielstände und gespeicherten Zustände ablegt. Standard ist DraStics eigener Ordner auf der Systemkarte; wählen Sie einen beliebigen Ordner auf der Karte, einem Wechselmedium oder einer Netzwerkfreigabe, und DS-Spiele lesen und schreiben dort. Vorhandene Dateien werden nicht verschoben. Gilt ab dem nächsten Spielstart. Wählen Sie Standardordner verwenden, um zurückzusetzen.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Wo Sie Ihre eigenen DS-Cheat-Datenbanken (usrcheat.dat-Dateien) für DraStic hinzufügen können. Standard ist der Cheat-Ordner im DraStic-Datenordner. Gilt ab dem nächsten Spielstart. Wählen Sie Standardordner verwenden, um zurückzusetzen."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Wo Sie Ihre eigenen DS-Cheat-Datenbanken (usrcheat.dat-Dateien) für DraStic hinzufügen können. Standard ist der Cheat-Ordner im DraStic-Datenordner. Gilt ab dem nächsten Spielstart. Wählen Sie Standardordner verwenden, um zurückzusetzen.",
++ "Wrong Device": "Falsches Gerät",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Diese Karte ist für %s und kann auf diesem Gerät nicht starten.\nAusschalten in %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..412cc5df4e7
+index 00000000000..edcdbe66c30
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4017 @@
+@@ -0,0 +1,4019 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -179439,10 +179523,12 @@ index 00000000000..412cc5df4e7
 + "The update to Thimsy %s could not start. The system was not changed.": "Η ενημέρωση στο Thimsy %s δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε.",
 + "The update could not start. The system was not changed.": "Η ενημέρωση δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Πού κρατά το DraStic τις αποθηκεύσεις και τις αποθηκευμένες καταστάσεις DS. Η προεπιλογή είναι ο δικός φάκελος του DraStic στην κάρτα συστήματος· επιλέξτε οποιονδήποτε φάκελο στην κάρτα, αφαιρούμενο μέσο ή κοινόχρηστο δίσκο δικτύου και τα παιχνίδια DS θα διαβάζουν και θα γράφουν εκεί. Τα υπάρχοντα αρχεία δεν μετακινούνται. Ισχύει από την επόμενη εκκίνηση παιχνιδιού. Επιλέξτε Χρήση προεπιλεγμένου φακέλου για επαναφορά.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Πού μπορείτε να προσθέσετε τις δικές σας βάσεις cheat DS (αρχεία usrcheat.dat) για το DraStic. Η προεπιλογή είναι ο φάκελος cheat μέσα στον φάκελο δεδομένων DraStic. Ισχύει από την επόμενη εκκίνηση παιχνιδιού. Επιλέξτε Χρήση προεπιλεγμένου φακέλου για επαναφορά."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Πού μπορείτε να προσθέσετε τις δικές σας βάσεις cheat DS (αρχεία usrcheat.dat) για το DraStic. Η προεπιλογή είναι ο φάκελος cheat μέσα στον φάκελο δεδομένων DraStic. Ισχύει από την επόμενη εκκίνηση παιχνιδιού. Επιλέξτε Χρήση προεπιλεγμένου φακέλου για επαναφορά.",
++ "Wrong Device": "Λάθος συσκευή",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Αυτή η κάρτα είναι για %s και δεν μπορεί να ξεκινήσει σε αυτή τη συσκευή.\nΑπενεργοποίηση σε %d δ."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..0496124d606 100644
+index 8735fdbe40f..cbb08de49d7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -179816,7 +179902,7 @@ index 8735fdbe40f..0496124d606 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1954,2064 @@
+@@ -1911,5 +1954,2066 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -181880,14 +181966,16 @@ index 8735fdbe40f..0496124d606 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "La actualización a Thimsy %s no pudo iniciarse. El sistema no se ha modificado.",
 + "The update could not start. The system was not changed.": "La actualización no pudo iniciarse. El sistema no se ha modificado.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Dónde guarda DraStic tus partidas guardadas y estados guardados de DS. Predeterminado es la carpeta propia de DraStic en la tarjeta del sistema; elige cualquier carpeta de la tarjeta, un medio extraíble o un recurso compartido de red y los juegos de DS leerán y escribirán allí. Los archivos existentes no se mueven. Se aplica en el próximo inicio de un juego. Elige Usar carpeta predeterminada para restablecer.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Dónde puedes añadir tus propias bases de datos de trampas de DS (archivos usrcheat.dat) para DraStic. Predeterminado es la carpeta de trampas dentro de la carpeta de datos de DraStic. Se aplica en el próximo inicio de un juego. Elige Usar carpeta predeterminada para restablecer."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Dónde puedes añadir tus propias bases de datos de trampas de DS (archivos usrcheat.dat) para DraStic. Predeterminado es la carpeta de trampas dentro de la carpeta de datos de DraStic. Se aplica en el próximo inicio de un juego. Elige Usar carpeta predeterminada para restablecer.",
++ "Wrong Device": "Dispositivo incorrecto",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Esta tarjeta es para %s y no puede iniciarse en este dispositivo.\nApagando en %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..16e86bc8377
+index 00000000000..89d656a2cae
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4017 @@
+@@ -0,0 +1,4019 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -185903,10 +185991,12 @@ index 00000000000..16e86bc8377
 + "The update to Thimsy %s could not start. The system was not changed.": "Päivitys versioon Thimsy %s ei käynnistynyt. Järjestelmää ei muutettu.",
 + "The update could not start. The system was not changed.": "Päivitys ei käynnistynyt. Järjestelmää ei muutettu.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Minne DraStic tallentaa DS-tallennuksesi ja tallennustilasi. Oletus on DraSticin oma kansio järjestelmäkortilla; valitse mikä tahansa kansio kortilla, irrotettavalla medialla tai verkkojaossa, ja DS-pelit lukevat ja kirjoittavat siellä. Olemassa olevia tiedostoja ei siirretä. Tulee voimaan seuraavassa pelin käynnistyksessä. Valitse Käytä oletuskansiota palauttaaksesi oletuksen.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Minne voit lisätä omia DS-huijaustietokantojasi (usrcheat.dat-tiedostoja) DraSticille. Oletus on DraSticin tietokansion sisällä oleva huijauskansio. Tulee voimaan seuraavassa pelin käynnistyksessä. Valitse Käytä oletuskansiota palauttaaksesi oletuksen."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Minne voit lisätä omia DS-huijaustietokantojasi (usrcheat.dat-tiedostoja) DraSticille. Oletus on DraSticin tietokansion sisällä oleva huijauskansio. Tulee voimaan seuraavassa pelin käynnistyksessä. Valitse Käytä oletuskansiota palauttaaksesi oletuksen.",
++ "Wrong Device": "Väärä laite",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Tämä kortti on laitteelle %s eikä voi käynnistyä tällä laitteella.\nSammutus %d s kuluttua."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..03a9b49a9e8 100644
+index 0ced4d0cba7..87d44360168 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -186282,7 +186372,7 @@ index 0ced4d0cba7..03a9b49a9e8 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -188360,14 +188450,16 @@ index 0ced4d0cba7..03a9b49a9e8 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "La mise à jour vers Thimsy %s n'a pas pu démarrer. Le système n'a pas été modifié.",
 + "The update could not start. The system was not changed.": "La mise à jour n'a pas pu démarrer. Le système n'a pas été modifié.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Où DraStic conserve vos sauvegardes et sauvegardes d'état DS. Par défaut, c'est le dossier de DraStic sur la carte système ; choisissez n'importe quel dossier de la carte, d'un support amovible ou d'un partage réseau, et les jeux DS y liront et y écriront. Les fichiers existants ne sont pas déplacés. S'applique au prochain lancement d'un jeu. Choisissez Utiliser le dossier par défaut pour réinitialiser.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Où vous pouvez ajouter vos propres bases de codes DS (fichiers usrcheat.dat) pour DraStic. Par défaut, c'est le dossier des codes dans le dossier de données DraStic. S'applique au prochain lancement d'un jeu. Choisissez Utiliser le dossier par défaut pour réinitialiser."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Où vous pouvez ajouter vos propres bases de codes DS (fichiers usrcheat.dat) pour DraStic. Par défaut, c'est le dossier des codes dans le dossier de données DraStic. S'applique au prochain lancement d'un jeu. Choisissez Utiliser le dossier par défaut pour réinitialiser.",
++ "Wrong Device": "Mauvais appareil",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Cette carte est destinée à %s et ne peut pas démarrer sur cet appareil.\nExtinction dans %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..babe512f60c
+index 00000000000..1845c0f8168
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4017 @@
+@@ -0,0 +1,4019 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -192383,10 +192475,12 @@ index 00000000000..babe512f60c
 + "The update to Thimsy %s could not start. The system was not changed.": "העדכון ל-Thimsy %s לא הצליח להתחיל. המערכת לא שונתה.",
 + "The update could not start. The system was not changed.": "העדכון לא הצליח להתחיל. המערכת לא שונתה.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "היכן DraStic שומר את השמירות והמצבים השמורים של DS שלך. ברירת המחדל היא התיקייה של DraStic בכרטיס המערכת; בחר כל תיקייה בכרטיס, במדיה נתיקה או בשיתוף רשת ומשחקי DS יקראו ויכתבו שם. קבצים קיימים לא מועברים. חל מהפעלת המשחק הבאה. בחר \"השתמש בתיקיית ברירת המחדל\" לאיפוס.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "היכן אפשר להוסיף מסדי צ'יטים משלך ל-DS (קובצי usrcheat.dat) עבור DraStic. ברירת המחדל היא תיקיית הצ'יטים בתוך תיקיית הנתונים של DraStic. חל מהפעלת המשחק הבאה. בחר \"השתמש בתיקיית ברירת המחדל\" לאיפוס."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "היכן אפשר להוסיף מסדי צ'יטים משלך ל-DS (קובצי usrcheat.dat) עבור DraStic. ברירת המחדל היא תיקיית הצ'יטים בתוך תיקיית הנתונים של DraStic. חל מהפעלת המשחק הבאה. בחר \"השתמש בתיקיית ברירת המחדל\" לאיפוס.",
++ "Wrong Device": "מכשיר שגוי",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "הכרטיס הזה מיועד ל-%s ואינו יכול לפעול במכשיר הזה.\nכיבוי בעוד %d ש׳."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..acbd7ab636b 100644
+index fabc43cd0d8..b759218d100 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -192760,7 +192854,7 @@ index fabc43cd0d8..acbd7ab636b 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1947,2071 @@
+@@ -1904,5 +1947,2073 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -194831,10 +194925,12 @@ index fabc43cd0d8..acbd7ab636b 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Impossibile avviare l'aggiornamento a Thimsy %s. Il sistema non è stato modificato.",
 + "The update could not start. The system was not changed.": "Impossibile avviare l'aggiornamento. Il sistema non è stato modificato.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Dove DraStic conserva i salvataggi e gli stati salvati DS. Predefinito è la cartella di DraStic sulla scheda di sistema; scegli una cartella qualsiasi sulla scheda, su supporti rimovibili o su una condivisione di rete e i giochi DS leggeranno e scriveranno lì. I file esistenti non vengono spostati. Vale dal prossimo avvio di un gioco. Scegli Usa cartella predefinita per ripristinare.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Dove puoi aggiungere i tuoi database di cheat DS (file usrcheat.dat) per DraStic. Predefinito è la cartella cheat dentro la cartella dati DraStic. Vale dal prossimo avvio di un gioco. Scegli Usa cartella predefinita per ripristinare."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Dove puoi aggiungere i tuoi database di cheat DS (file usrcheat.dat) per DraStic. Predefinito è la cartella cheat dentro la cartella dati DraStic. Vale dal prossimo avvio di un gioco. Scegli Usa cartella predefinita per ripristinare.",
++ "Wrong Device": "Dispositivo errato",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Questa scheda è per %s e non può avviarsi su questo dispositivo.\nSpegnimento tra %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..eb9d7bd0bb2 100644
+index 727476b8ab2..4ada07c8ed3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -195208,7 +195304,7 @@ index 727476b8ab2..eb9d7bd0bb2 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -197286,10 +197382,12 @@ index 727476b8ab2..eb9d7bd0bb2 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s への更新を開始できませんでした。システムは変更されていません。",
 + "The update could not start. The system was not changed.": "更新を開始できませんでした。システムは変更されていません。",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic が DS のセーブとステートを保存する場所。デフォルトはシステムカード上の DraStic 専用フォルダーです。カード、リムーバブルメディア、ネットワーク共有の任意のフォルダーを選ぶと、DS ゲームはそこで読み書きします。既存のファイルは移動されません。次回のゲーム起動から反映されます。「デフォルトフォルダーを使用」を選ぶとリセットします。",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic 用の独自の DS チートデータベース (usrcheat.dat ファイル) を追加できる場所。デフォルトは DraStic データフォルダー内のチートフォルダーです。次回のゲーム起動から反映されます。「デフォルトフォルダーを使用」を選ぶとリセットします。"
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic 用の独自の DS チートデータベース (usrcheat.dat ファイル) を追加できる場所。デフォルトは DraStic データフォルダー内のチートフォルダーです。次回のゲーム起動から反映されます。「デフォルトフォルダーを使用」を選ぶとリセットします。",
++ "Wrong Device": "デバイスが違います",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "このカードは %s 用のため、このデバイスでは起動できません。\n%d 秒後に電源を切ります。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..db109b395a5 100644
+index 88e9a1716f1..f7aba498617 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -197663,7 +197761,7 @@ index 88e9a1716f1..db109b395a5 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -199741,14 +199839,16 @@ index 88e9a1716f1..db109b395a5 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s(으)로의 업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다.",
 + "The update could not start. The system was not changed.": "업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic이 DS 저장 데이터와 상태 저장을 보관하는 위치입니다. 기본값은 시스템 카드에 있는 DraStic 자체 폴더이며, 카드, 이동식 미디어 또는 네트워크 공유의 아무 폴더나 선택하면 DS 게임이 그곳에서 읽고 씁니다. 기존 파일은 이동하지 않습니다. 다음 게임 실행부터 적용됩니다. \"기본 폴더 사용\"을 선택하면 초기화합니다.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic용 DS 치트 데이터베이스(usrcheat.dat 파일)를 직접 추가할 수 있는 위치입니다. 기본값은 DraStic 데이터 폴더 안의 치트 폴더입니다. 다음 게임 실행부터 적용됩니다. \"기본 폴더 사용\"을 선택하면 초기화합니다."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic용 DS 치트 데이터베이스(usrcheat.dat 파일)를 직접 추가할 수 있는 위치입니다. 기본값은 DraStic 데이터 폴더 안의 치트 폴더입니다. 다음 게임 실행부터 적용됩니다. \"기본 폴더 사용\"을 선택하면 초기화합니다.",
++ "Wrong Device": "잘못된 기기",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "이 카드는 %s용이므로 이 기기에서 시작할 수 없습니다.\n%d초 후 전원이 꺼집니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..77765b9e5a4
+index 00000000000..36dc9e84feb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4017 @@
+@@ -0,0 +1,4019 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -203764,10 +203864,12 @@ index 00000000000..77765b9e5a4
 + "The update to Thimsy %s could not start. The system was not changed.": "Oppdateringen til Thimsy %s kunne ikke starte. Systemet ble ikke endret.",
 + "The update could not start. The system was not changed.": "Oppdateringen kunne ikke starte. Systemet ble ikke endret.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor DraStic lagrer DS-lagringene og de lagrede tilstandene dine. Standard er DraStics egen mappe på systemkortet; velg en hvilken som helst mappe på kortet, flyttbart medium eller en nettverksressurs, så leser og skriver DS-spill der. Eksisterende filer flyttes ikke. Gjelder fra neste spillstart. Velg Bruk standardmappe for å tilbakestille.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan legge til dine egne DS-cheatdatabaser (usrcheat.dat-filer) for DraStic. Standard er cheat-mappen inni DraStic-datamappen. Gjelder fra neste spillstart. Velg Bruk standardmappe for å tilbakestille."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan legge til dine egne DS-cheatdatabaser (usrcheat.dat-filer) for DraStic. Standard er cheat-mappen inni DraStic-datamappen. Gjelder fra neste spillstart. Velg Bruk standardmappe for å tilbakestille.",
++ "Wrong Device": "Feil enhet",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Dette kortet er for %s og kan ikke starte på denne enheten.\nSlår av om %d s."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..9478650c6b2 100644
+index 4b29a41811b..5c3f38d2579 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -204141,7 +204243,7 @@ index 4b29a41811b..9478650c6b2 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -206219,10 +206321,12 @@ index 4b29a41811b..9478650c6b2 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "De update naar Thimsy %s kon niet starten. Het systeem is niet gewijzigd.",
 + "The update could not start. The system was not changed.": "De update kon niet starten. Het systeem is niet gewijzigd.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Waar DraStic je DS-saves en savestates bewaart. Standaard is de eigen map van DraStic op de systeemkaart; kies een willekeurige map op de kaart, verwijderbare media of een netwerkshare en DS-games lezen en schrijven daar. Bestaande bestanden worden niet verplaatst. Geldt vanaf de volgende game-start. Kies Standaardmap gebruiken om te herstellen.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Waar je je eigen DS-cheatdatabases (usrcheat.dat-bestanden) voor DraStic kunt toevoegen. Standaard is de cheatmap in de DraStic-gegevensmap. Geldt vanaf de volgende game-start. Kies Standaardmap gebruiken om te herstellen."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Waar je je eigen DS-cheatdatabases (usrcheat.dat-bestanden) voor DraStic kunt toevoegen. Standaard is de cheatmap in de DraStic-gegevensmap. Geldt vanaf de volgende game-start. Kies Standaardmap gebruiken om te herstellen.",
++ "Wrong Device": "Verkeerd apparaat",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Deze kaart is voor %s en kan niet starten op dit apparaat.\nUitschakelen over %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..dc1d249b19f 100644
+index 15afaff1086..dbe8f972c0d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -206600,7 +206704,7 @@ index 15afaff1086..dc1d249b19f 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -208678,10 +208782,12 @@ index 15afaff1086..dc1d249b19f 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji do Thimsy %s. System nie został zmieniony.",
 + "The update could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji. System nie został zmieniony.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Gdzie DraStic przechowuje zapisy i zapisane stany DS. Domyślnie jest to własny folder DraStic na karcie systemowej; wybierz dowolny folder na karcie, nośniku wymiennym lub zasobie sieciowym, a gry DS będą tam czytać i zapisywać. Istniejące pliki nie są przenoszone. Działa od następnego uruchomienia gry. Wybierz Użyj folderu domyślnego, aby zresetować.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Tu możesz dodać własne bazy cheatów DS (pliki usrcheat.dat) dla DraStic. Domyślnie jest to folder cheats w folderze danych DraStic. Działa od następnego uruchomienia gry. Wybierz Użyj folderu domyślnego, aby zresetować."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Tu możesz dodać własne bazy cheatów DS (pliki usrcheat.dat) dla DraStic. Domyślnie jest to folder cheats w folderze danych DraStic. Działa od następnego uruchomienia gry. Wybierz Użyj folderu domyślnego, aby zresetować.",
++ "Wrong Device": "Nieprawidłowe urządzenie",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Ta karta jest przeznaczona dla %s i nie może uruchomić się na tym urządzeniu.\nWyłączanie za %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..82df34a6982 100644
+index 319c4a507b1..0a68c4968da 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -209055,7 +209161,7 @@ index 319c4a507b1..82df34a6982 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -211133,10 +211239,12 @@ index 319c4a507b1..82df34a6982 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Não foi possível iniciar a atualização para o Thimsy %s. O sistema não foi alterado.",
 + "The update could not start. The system was not changed.": "Não foi possível iniciar a atualização. O sistema não foi alterado.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Onde o DraStic guarda seus saves e estados salvos de DS. O padrão é a pasta do próprio DraStic no cartão do sistema; escolha qualquer pasta no cartão, em mídia removível ou em um compartilhamento de rede e os jogos de DS vão ler e gravar lá. Os arquivos existentes não são movidos. Vale a partir da próxima inicialização de jogo. Escolha Usar pasta padrão para restaurar.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Onde você pode adicionar seus próprios bancos de dados de trapaças do DS (arquivos usrcheat.dat) para o DraStic. O padrão é a pasta de trapaças dentro da pasta de dados do DraStic. Vale a partir da próxima inicialização de jogo. Escolha Usar pasta padrão para restaurar."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Onde você pode adicionar seus próprios bancos de dados de trapaças do DS (arquivos usrcheat.dat) para o DraStic. O padrão é a pasta de trapaças dentro da pasta de dados do DraStic. Vale a partir da próxima inicialização de jogo. Escolha Usar pasta padrão para restaurar.",
++ "Wrong Device": "Dispositivo errado",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Este cartão é para %s e não pode iniciar neste dispositivo.\nDesligando em %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..a94b2be0793 100644
+index 82805fed7da..eead4ca3016 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -211510,7 +211618,7 @@ index 82805fed7da..a94b2be0793 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -213588,14 +213696,16 @@ index 82805fed7da..a94b2be0793 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Не удалось запустить обновление до Thimsy %s. Система не изменена.",
 + "The update could not start. The system was not changed.": "Не удалось запустить обновление. Система не изменена.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Где DraStic хранит ваши сохранения и сохранённые состояния DS. По умолчанию — собственная папка DraStic на системной карте; выберите любую папку на карте, съёмном носителе или сетевом ресурсе, и DS-игры будут читать и записывать данные там. Существующие файлы не перемещаются. Применяется со следующего запуска игры. Выберите «Использовать папку по умолчанию» для сброса.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Здесь можно добавить свои базы кодов DS (файлы usrcheat.dat) для DraStic. По умолчанию — папка cheats внутри папки данных DraStic. Применяется со следующего запуска игры. Выберите «Использовать папку по умолчанию» для сброса."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Здесь можно добавить свои базы кодов DS (файлы usrcheat.dat) для DraStic. По умолчанию — папка cheats внутри папки данных DraStic. Применяется со следующего запуска игры. Выберите «Использовать папку по умолчанию» для сброса.",
++ "Wrong Device": "Не то устройство",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Эта карта предназначена для %s и не может запуститься на этом устройстве.\nВыключение через %d с."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..b495380783c
+index 00000000000..4141829f1bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4017 @@
+@@ -0,0 +1,4019 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -217611,14 +217721,16 @@ index 00000000000..b495380783c
 + "The update to Thimsy %s could not start. The system was not changed.": "Uppdateringen till Thimsy %s kunde inte starta. Systemet ändrades inte.",
 + "The update could not start. The system was not changed.": "Uppdateringen kunde inte starta. Systemet ändrades inte.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Var DraStic sparar dina DS-sparfiler och sparade lägen. Standard är DraStics egen mapp på systemkortet; välj valfri mapp på kortet, flyttbart media eller en nätverksresurs så läser och skriver DS-spel där. Befintliga filer flyttas inte. Gäller från nästa spelstart. Välj Använd standardmapp för att återställa.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Här kan du lägga till dina egna DS-fuskdatabaser (usrcheat.dat-filer) för DraStic. Standard är fuskmappen i DraStic-datamappen. Gäller från nästa spelstart. Välj Använd standardmapp för att återställa."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Här kan du lägga till dina egna DS-fuskdatabaser (usrcheat.dat-filer) för DraStic. Standard är fuskmappen i DraStic-datamappen. Gäller från nästa spelstart. Välj Använd standardmapp för att återställa.",
++ "Wrong Device": "Fel enhet",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Det här kortet är för %s och kan inte starta på den här enheten.\nStänger av om %d s."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..ed07d9b244c
+index 00000000000..560dad382a8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4017 @@
+@@ -0,0 +1,4019 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -221634,10 +221746,12 @@ index 00000000000..ed07d9b244c
 + "The update to Thimsy %s could not start. The system was not changed.": "การอัปเดตเป็น Thimsy %s เริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
 + "The update could not start. The system was not changed.": "การอัปเดตเริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "ที่ที่ DraStic เก็บเซฟและเซฟสเตต DS ของคุณ ค่าเริ่มต้นคือโฟลเดอร์ของ DraStic เองบนการ์ดระบบ เลือกโฟลเดอร์ใดก็ได้บนการ์ด สื่อที่ถอดได้ หรือแชร์เครือข่าย แล้วเกม DS จะอ่านและเขียนที่นั่น ไฟล์ที่มีอยู่จะไม่ถูกย้าย มีผลตั้งแต่การเปิดเกมครั้งหน้า เลือกใช้โฟลเดอร์เริ่มต้นเพื่อรีเซ็ต",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "ที่ที่คุณเพิ่มฐานข้อมูลสูตรโกง DS ของคุณเองสำหรับ DraStic ได้ (ไฟล์ usrcheat.dat) ค่าเริ่มต้นคือโฟลเดอร์สูตรโกงภายในโฟลเดอร์ข้อมูล DraStic มีผลตั้งแต่การเปิดเกมครั้งหน้า เลือกใช้โฟลเดอร์เริ่มต้นเพื่อรีเซ็ต"
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "ที่ที่คุณเพิ่มฐานข้อมูลสูตรโกง DS ของคุณเองสำหรับ DraStic ได้ (ไฟล์ usrcheat.dat) ค่าเริ่มต้นคือโฟลเดอร์สูตรโกงภายในโฟลเดอร์ข้อมูล DraStic มีผลตั้งแต่การเปิดเกมครั้งหน้า เลือกใช้โฟลเดอร์เริ่มต้นเพื่อรีเซ็ต",
++ "Wrong Device": "อุปกรณ์ไม่ถูกต้อง",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "การ์ดนี้สำหรับ %s และเริ่มทำงานบนอุปกรณ์นี้ไม่ได้\nจะปิดเครื่องใน %d วินาที"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..02e1a4aceb7 100644
+index 858e735ad3e..9d45dcc9387 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -222011,7 +222125,7 @@ index 858e735ad3e..02e1a4aceb7 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1897,5 +1940,2078 @@
+@@ -1897,5 +1940,2080 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -224089,10 +224203,12 @@ index 858e735ad3e..02e1a4aceb7 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s güncellemesi başlatılamadı. Sistem değiştirilmedi.",
 + "The update could not start. The system was not changed.": "Güncelleme başlatılamadı. Sistem değiştirilmedi.",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic'in DS kayıtlarınızı ve kayıt durumlarınızı tuttuğu yer. Varsayılan, sistem kartındaki DraStic'in kendi klasörüdür; kartta, çıkarılabilir ortamda veya bir ağ paylaşımında herhangi bir klasör seçin, DS oyunları orada okuyup yazar. Mevcut dosyalar taşınmaz. Sonraki oyun başlatmada geçerli olur. Sıfırlamak için Varsayılan Klasörü Kullan'ı seçin.",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic için kendi DS hile veritabanlarınızı (usrcheat.dat dosyaları) ekleyebileceğiniz yer. Varsayılan, DraStic veri klasöründeki cheats klasörüdür. Sonraki oyun başlatmada geçerli olur. Sıfırlamak için Varsayılan Klasörü Kullan'ı seçin."
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic için kendi DS hile veritabanlarınızı (usrcheat.dat dosyaları) ekleyebileceğiniz yer. Varsayılan, DraStic veri klasöründeki cheats klasörüdür. Sonraki oyun başlatmada geçerli olur. Sıfırlamak için Varsayılan Klasörü Kullan'ı seçin.",
++ "Wrong Device": "Yanlış cihaz",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "Bu kart %s içindir ve bu cihazda başlatılamaz.\n%d sn içinde kapanıyor."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..57df1949f1c 100644
+index cfdda019e0b..da9463823f3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -224467,7 +224583,7 @@ index cfdda019e0b..57df1949f1c 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1913,5 +1956,2062 @@
+@@ -1913,5 +1956,2064 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -226529,10 +226645,12 @@ index cfdda019e0b..57df1949f1c 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "无法开始更新到 Thimsy %s。系统未被更改。",
 + "The update could not start. The system was not changed.": "无法开始更新。系统未被更改。",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic存放DS存档和即时存档的位置。默认为系统卡上DraStic自己的文件夹；可选择卡上、可移动介质或网络共享上的任意文件夹，DS游戏会在该处读写。已有文件不会被移动。下次启动游戏时生效。选择“使用默认文件夹”可重置。",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此为DraStic添加自己的DS金手指数据库(usrcheat.dat文件)。默认为DraStic数据文件夹内的cheats文件夹。下次启动游戏时生效。选择“使用默认文件夹”可重置。"
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此为DraStic添加自己的DS金手指数据库(usrcheat.dat文件)。默认为DraStic数据文件夹内的cheats文件夹。下次启动游戏时生效。选择“使用默认文件夹”可重置。",
++ "Wrong Device": "设备不符",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "此卡用于 %s，无法在此设备上启动。\n%d 秒后关机。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..7e26b1a6318 100644
+index dfca5685285..911e0e9ddcb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -226907,7 +227025,7 @@ index dfca5685285..7e26b1a6318 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1913,5 +1956,2062 @@
+@@ -1913,5 +1956,2064 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -228969,7 +229087,9 @@ index dfca5685285..7e26b1a6318 100644
 + "The update to Thimsy %s could not start. The system was not changed.": "無法開始更新至 Thimsy %s。系統未被變更。",
 + "The update could not start. The system was not changed.": "無法開始更新。系統未被變更。",
 + "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic 存放 DS 存檔和即時存檔的位置。預設為系統卡上 DraStic 自己的資料夾；可選擇卡上、卸除式媒體或網路共用上的任意資料夾，DS 遊戲會在該處讀寫。既有檔案不會被移動。下次啟動遊戲時生效。選擇「使用預設資料夾」可重設。",
-+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此為 DraStic 新增自己的 DS 秘技資料庫（usrcheat.dat 檔案）。預設為 DraStic 資料目錄內的 cheats 資料夾。下次啟動遊戲時生效。選擇「使用預設資料夾」可重設。"
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此為 DraStic 新增自己的 DS 秘技資料庫（usrcheat.dat 檔案）。預設為 DraStic 資料目錄內的 cheats 資料夾。下次啟動遊戲時生效。選擇「使用預設資料夾」可重設。",
++ "Wrong Device": "裝置不符",
++ "This card is for %s and can't start on this device.\nPowering off in %d s.": "此卡用於 %s，無法在此裝置上啟動。\n%d 秒後關機。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644

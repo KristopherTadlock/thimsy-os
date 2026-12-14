@@ -65,5 +65,9 @@ BatteryReading readBattery() {
     return BatteryReading();
 }
 
+std::string boardStopModel() {
+    return std::string();
+}
+
 }  // namespace deviceinfo
 }  // namespace nanoseam

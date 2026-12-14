@@ -47,6 +47,7 @@
 #include "NanoMenu.h"
 #include "NanoOtaCheck.h"
 #include "platform/seams/Updater.h"
+#include "platform/seams/DeviceInfo.h"
 #include "NanoJson.h"
 #include "NanoMenuDrm.h"
 #include "NanoI18n.h"
@@ -103,7 +104,10 @@ enum {
     OTA_BROWSE_CONFIRM, // confirm install of the selected package (Cancel/Install)
     OTA_PREPARING,      // flasher is pre-staging in the background; nano shows "Preparing... %"
     OTA_RESTARTING,     // the platform installs at the next boot: nano restarts the device (Linux)
+    OTA_BOARD_STOP,     // the card is for another device: nano says so and powers off (boardStopTick)
 };
+
+constexpr int64_t kBoardStopShowMs = 10000;   // how long "This card is for ..." stays up before the power-off
 
 std::string humanSize(uint64_t bytes) {
     char buf[32];
@@ -208,7 +212,7 @@ bool NanoMenu::otaInBrowseConfirm() const {
 bool NanoMenu::otaInProgress() const {
     return mOtaFlowActive &&
            (mOtaStage == OTA_CHECKING || mOtaStage == OTA_DOWNLOADING || mOtaStage == OTA_PREPARING ||
-            mOtaStage == OTA_RESTARTING);
+            mOtaStage == OTA_RESTARTING || mOtaStage == OTA_BOARD_STOP);
 }
 
 // The copy of a storage-media package can take minutes, so unlike the steps above it can be
@@ -313,6 +317,37 @@ void NanoMenu::otaResultNoticeTick() {
     otaSetDialog("System Update", body, std::vector<std::string>{"OK"}, 0, 0);
     nanoseam::updateResultShown();
     mOtaResultDone = true;
+}
+
+// A boot card on a device it was not made for (W40-D16b, CU-W40-D16-2). Linux's S04board found the
+// device does not match the card and the card's family enforces the board check (a Linux card boots
+// only on a perfect device match, owner 2026-11-29), so nothing may start: Quick Resume was skipped
+// (threadLoop), and once the boot screen is gone this dialog takes the screen with no buttons, as
+// the update's Restarting dialog does (otaInProgress: B, the power short press, the lid and the idle
+// sleep are refused; a power hold still opens the power menu). It counts down kBoardStopShowMs, then
+// powers off through the menu's own path. The seam says "" on Android and the host, so this never
+// shows there.
+void NanoMenu::boardStopTick() {
+    if (mBoardStopModel.empty() || mOverlayMode) return;
+    const int64_t now = android::uptimeMillis();
+    if (mBoardStopOffAtMs == 0) {
+        if (mBootScreenActive) return;   // over the home, never under the boot screen
+        if (mPs3DlgActive) closePs3Dialog(false);
+        mBoardStopOffAtMs = now + kBoardStopShowMs;
+        ALOGW("NanoMenu: this card is for %s, not this device: powering off", mBoardStopModel.c_str());
+        mOtaFlowActive = true;
+        mOtaStage = OTA_BOARD_STOP;
+    } else if (now >= mBoardStopOffAtMs) {
+        mBoardStopModel.clear();   // once: the power-off blocks this thread until the device is off
+        prepareShutdown("shutdown");
+        return;
+    }
+    const int secs = (int)((mBoardStopOffAtMs - now + 999) / 1000);
+    char body[512];
+    snprintf(body, sizeof(body), trDyn("This card is for %s and can't start on this device.\nPowering off in %d s."),
+             mBoardStopModel.c_str(), secs);
+    if (!mPs3DlgActive || mPs3DlgBody != body)
+        otaSetDialog("Wrong Device", body, std::vector<std::string>(), /*info*/0, 0);
 }
 
 // End the flow and dismiss the dialog. Bumps mOtaGen so any in-flight worker abandons.
@@ -574,6 +609,11 @@ void NanoMenu::otaFlowTick() {
     // The user dismissed the dialog (B / Back closed it) -> end the flow (invalidates workers).
     if (!mPs3DlgActive) {
         otaEndFlow();
+        return;
+    }
+
+    if (mOtaStage == OTA_BOARD_STOP) {
+        boardStopTick();
         return;
     }
 
