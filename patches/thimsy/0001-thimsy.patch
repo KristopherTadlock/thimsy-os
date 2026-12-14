@@ -74520,10 +74520,10 @@ index b0e278f3bc0..18bfee7adee 100644
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..d5a50273343
+index 00000000000..a5a3f3668f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,411 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -74875,7 +74875,16 @@ index 00000000000..d5a50273343
 +                env.grant = [](const std::string& pkg, const nanoromseed::Folder& f) {
 +                    return sdUriGrant(pkg.c_str(), f.volume, f.rel);
 +                };
-+                env.fileOf = [](const std::string&) {
++                env.fileOf = [](const std::string& pkg) {
++                    if (pkg == nanoromseed::kFlycastPkg) {
++                        // Flycast's emu.cfg is in its home folder (home_directory, on the card when the emulator
++                        // files are kept there), reached through the raw mount as RetroArch's config is. A file
++                        // that is not there yet is waited for, never made: Flycast writes it when it closes.
++                        std::string prefs;
++                        const std::string home = flycastHomeAt(std::string(), &prefs);
++                        return home.empty() ? std::string()
++                                            : nanora::raRawPath(home + "/" + nanoromseed::kFlycastCfgName);
++                    }
 +                    char dir[PROPERTY_VALUE_MAX] = {};
 +                    property_get(nanora::kRaDirProp, dir, "");
 +                    return nanora::raRawPath(nanora::raLaunchConfigNow(dir, nullptr));
@@ -91018,10 +91027,10 @@ index 00000000000..c3ba7c3b619
 +}  // namespace nanoreturnplace
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..9ec82bff48f
+index 00000000000..e3a00d4a316
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,960 @@
+@@ -0,0 +1,1015 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -91566,6 +91575,59 @@ index 00000000000..9ec82bff48f
 +    return Result::kMerged;
 +}
 +
++Result mergeFlycast(std::string* text, const std::vector<std::string>& values, std::string* why) {
++    std::string joined;
++    for (const auto& v : values) {
++        if (v.empty() || v.find(';') != std::string::npos || v.find('"') != std::string::npos) continue;
++        joined += (joined.empty() ? "" : ";") + v;
++    }
++    if (joined.empty()) return Result::kUnchanged;
++    Lines l = splitLines(*text);
++    int config = -1, configs = 0;
++    for (size_t i = 0; i < l.v.size(); i++) {
++        const std::string t = trim(noCr(l.v[i]));
++        if (!t.empty() && t[0] == '[' && strcasecmp(t.c_str(), "[config]") == 0) {
++            configs++;
++            config = (int)i;
++        }
++    }
++    if (configs > 1) {
++        *why = "more than one [config] section";
++        return Result::kSkip;
++    }
++    const std::string line = "Dreamcast.ContentPath = " + joined;
++    if (config < 0) {
++        l.v.push_back(withEol(l, "[config]"));
++        l.v.push_back(withEol(l, line));
++        l.finalNewline = true;
++        *text = joinLines(l);
++        return Result::kMerged;
++    }
++    size_t end = l.v.size(), at = (size_t)-1, lastBody = (size_t)-1;
++    std::string current;
++    for (size_t i = (size_t)config + 1; i < l.v.size(); i++) {
++        const std::string t = trim(noCr(l.v[i]));
++        if (!t.empty() && t[0] == '[') { end = i; break; }
++        if (!t.empty() && t[0] != '#' && t[0] != ';') lastBody = i;
++        std::string v;
++        if (keyValue(t, "Dreamcast.ContentPath", &v)) {
++            at = i;   // the last one counts
++            current = v;
++        }
++    }
++    if (at != (size_t)-1) {
++        if (current.size() >= 2 && current.front() == '"' && current.back() == '"') current = trim(current.substr(1, current.size() - 2));
++        if (!current.empty()) return Result::kUnchanged;   // the player's folders, one or several
++        l.v[at] = withEol(l, line);
++    } else {
++        const size_t pos = std::min(lastBody != (size_t)-1 ? lastBody + 1 : (size_t)config + 1, end);
++        l.v.insert(l.v.begin() + (long)pos, withEol(l, line));
++        if (pos == l.v.size() - 1) l.finalNewline = true;
++    }
++    *text = joinLines(l);
++    return Result::kMerged;
++}
++
 +Result mergeAzahar(std::string* text, const std::vector<std::string>& values, std::string* why) {
 +    if (values.empty()) return Result::kUnchanged;
 +    std::string t = *text;
@@ -91775,6 +91837,8 @@ index 00000000000..9ec82bff48f
 +         mergeSeedless},
 +        {"com.joeysretro.joey64", "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb",
 +         true, false, true, mergeJoey64},
++        // Flycast's emu.cfg is in its home folder, which the device finds (fileOf); plain paths, no grant.
++        {kFlycastPkg, "", false, true, false, mergeFlycast},
 +    };
 +    return kWriters;
 +}
@@ -91984,10 +92048,10 @@ index 00000000000..9ec82bff48f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
 new file mode 100644
-index 00000000000..c8ead8984f3
+index 00000000000..be8037aa24d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,191 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -92027,6 +92091,8 @@ index 00000000000..c8ead8984f3
 +namespace nanoromseed {
 +
 +inline constexpr const char* kRetroarchPkg = "com.retroarch.aarch64";
++inline constexpr const char* kFlycastPkg = "com.flycast.emulator";
++inline constexpr const char* kFlycastCfgName = "emu.cfg";   // in Flycast's home folder
 +
 +// A folder on user storage: the volume ("primary" or a card's uuid) and the path below its root.
 +struct Folder {
@@ -92111,6 +92177,10 @@ index 00000000000..c8ead8984f3
 +Result mergeRetroarch(std::string* text, const std::vector<std::string>& values, std::string* why);
 +// Azahar's game_path (one tree URI), only while it is empty: values[0].
 +Result mergeAzahar(std::string* text, const std::vector<std::string>& values, std::string* why);
++// Flycast's emu.cfg, [config] Dreamcast.ContentPath (its game folders, split by ';'), only while it is empty or
++// missing: the folders joined with ';' (plain paths). One that holds a ';' or a quote is not listed.
++// Every other line, and a path the player set, stays. No [config] section: one is added at the end.
++Result mergeFlycast(std::string* text, const std::vector<std::string>& values, std::string* why);
 +// WatermelonDS's rom_search_dirs (a key of upstream melonDS-android) and SeedlessDS's folders (key not
 +// checked against its source: edited only when the file already has it): a <set> of <string> tree URIs.
 +Result mergeWatermelon(std::string* text, const std::vector<std::string>& values, std::string* why);
@@ -92145,7 +92215,7 @@ index 00000000000..c8ead8984f3
 +    // A copy of the file before Nano's first edit of it (kept once); false = no copy, no edit.
 +    std::function<bool(const std::string& pkg, const std::string& path, const std::string& text)> backup;
 +    std::function<bool(const std::string& pkg, const Folder&)> grant;   // answered "ok"
-+    // The file of a writer whose file is "" (RetroArch's config): "" when there is none.
++    // The file of a writer whose file is "" (RetroArch's config, Flycast's emu.cfg): "" when there is none.
 +    std::function<std::string(const std::string& pkg)> fileOf;
 +    // Nano's own record (outside the emulator's files) of the folders it offered an emulator, as
 +    // sameFolderKey keys. A folder in it is not added again, so one the user removed stays removed.
@@ -221962,10 +222032,10 @@ index 00000000000..9fa9454c144
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..ec9e759634d
+index 00000000000..c64e5361a0b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,765 @@
+@@ -0,0 +1,907 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -222245,6 +222315,73 @@ index 00000000000..ec9e759634d
 +                     Result::kMerged));
 +}
 +
++// romlib52 follow-up (flycastlib52): Flycast's game folder, [config] Dreamcast.ContentPath of emu.cfg, is
++// filled only while it is empty or missing; the player's folders (one or several) stay.
++TEST(RomSeedFlycast, ContentPathOnlyWhileEmpty) {
++    const std::string dc = "/storage/1A2B-3C4D/Roms/Sega Dreamcast";
++    const std::string line = "Dreamcast.ContentPath = " + dc + "\n";
++    // As Flycast writes it on the Cube: the key there and empty ("key = ", a trailing space).
++    std::string out = merged(mergeFlycast, "[config]\nDreamcast.BiosPath = \nDreamcast.ContentPath = \nDreamcast.SavePath = \n[input]\na = 1\n",
++                             {dc}, Result::kMerged);
++    EXPECT_EQ("[config]\nDreamcast.BiosPath = \n" + line + "Dreamcast.SavePath = \n[input]\na = 1\n", out);
++    merged(mergeFlycast, out, {dc}, Result::kUnchanged);   // again: nothing changes
++    // No spaces round the "=", a quoted empty value, and a key of another case.
++    EXPECT_EQ("[config]\n" + line,
++              merged(mergeFlycast, "[config]\nDreamcast.ContentPath=\n", {dc}, Result::kMerged));
++    EXPECT_EQ("[config]\n" + line, merged(mergeFlycast, "[config]\nDreamcast.ContentPath = \"\"\n", {dc}, Result::kMerged));
++    EXPECT_EQ("[config]\n" + line, merged(mergeFlycast, "[config]\ndreamcast.contentpath = \n", {dc}, Result::kMerged));
++    // Several folders are joined with ';'.
++    const std::string two = "/storage/emulated/0/Roms/dc";
++    EXPECT_EQ("[config]\nDreamcast.ContentPath = " + two + ";" + dc + "\n",
++              merged(mergeFlycast, "[config]\nDreamcast.ContentPath = \n", {two, dc}, Result::kMerged));
++}
++
++TEST(RomSeedFlycast, ThePlayersFoldersAreNeverTouched) {
++    const std::string dc = "/storage/1A2B-3C4D/Roms/Sega Dreamcast";
++    for (const char* mine : {"[config]\nDreamcast.ContentPath = /sdcard/Games\n",
++                             "[config]\nDreamcast.ContentPath = /sdcard/Games;/sdcard/More\n",
++                             "[config]\nDreamcast.ContentPath = \"/sdcard/A;B;C\"\n",
++                             "[config]\nDreamcast.ContentPath = /storage/1A2B-3C4D/Roms/Sega Dreamcast\n",   // Nano's own already
++                             "[config]\nDreamcast.ContentPath = \n\nDreamcast.ContentPath = /mine\n"})   // the last line counts
++        merged(mergeFlycast, mine, {dc}, Result::kUnchanged);
++    // Another section's ContentPath-like key is not the setting.
++    EXPECT_EQ("[other]\nDreamcast.ContentPath = /x\n[config]\nDreamcast.ContentPath = " + dc + "\n",
++              merged(mergeFlycast, "[other]\nDreamcast.ContentPath = /x\n[config]\nDreamcast.ContentPath = \n", {dc}, Result::kMerged));
++}
++
++TEST(RomSeedFlycast, KeyOrSectionMissingAndLineEnds) {
++    const std::string dc = "/storage/emulated/0/Roms/Sega Dreamcast";
++    const std::string line = "Dreamcast.ContentPath = " + dc;
++    // Key missing: added at the end of [config], before the next section; comments and blank lines after the
++    // last setting stay after it.
++    EXPECT_EQ("[config]\nrend.Resolution = 480\n" + line + "\n\n[input]\nx = 1\n",
++              merged(mergeFlycast, "[config]\nrend.Resolution = 480\n\n[input]\nx = 1\n", {dc}, Result::kMerged));
++    EXPECT_EQ("[config]\n" + line + "\n[input]\nx = 1\n",
++              merged(mergeFlycast, "[config]\n[input]\nx = 1\n", {dc}, Result::kMerged));
++    EXPECT_EQ("[config]\na = 1\n" + line + "\n", merged(mergeFlycast, "[config]\na = 1", {dc}, Result::kMerged));   // no final newline
++    EXPECT_EQ("[config]\na = 1\n" + line + "\n", merged(mergeFlycast, "[config]\na = 1\n", {dc}, Result::kMerged));
++    // No [config] section (or an empty file): one is added at the end, the rest as it was.
++    EXPECT_EQ("[input]\nx = 1\n[config]\n" + line + "\n", merged(mergeFlycast, "[input]\nx = 1\n", {dc}, Result::kMerged));
++    EXPECT_EQ("[config]\n" + line + "\n", merged(mergeFlycast, "", {dc}, Result::kMerged));
++    // CRLF: every new line ends as the file's do.
++    EXPECT_EQ("[config]\r\nDreamcast.ContentPath = " + dc + "\r\nb = 2\r\n",
++              merged(mergeFlycast, "[config]\r\nDreamcast.ContentPath = \r\nb = 2\r\n", {dc}, Result::kMerged));
++    EXPECT_EQ("[config]\r\na = 1\r\n" + line + "\r\n", merged(mergeFlycast, "[config]\r\na = 1\r\n", {dc}, Result::kMerged));
++    // A section header in any case and with spaces round it.
++    merged(mergeFlycast, "  [CONFIG]  \nDreamcast.ContentPath = /mine\n", {dc}, Result::kUnchanged);
++    // Two [config] sections: left alone, with a reason.
++    std::string why, t = "[config]\na = 1\n[config]\nb = 2\n";
++    EXPECT_EQ((int)Result::kSkip, (int)mergeFlycast(&t, {dc}, &why));
++    EXPECT_FALSE(why.empty());
++    EXPECT_EQ("[config]\na = 1\n[config]\nb = 2\n", t);
++    // A folder that cannot be listed (';' splits the list, a quote starts a quoted one) is not offered.
++    merged(mergeFlycast, "[config]\nDreamcast.ContentPath = \n", {"/sdcard/a;b"}, Result::kUnchanged);
++    merged(mergeFlycast, "[config]\nDreamcast.ContentPath = \n", {"/sdcard/a\"b"}, Result::kUnchanged);
++    merged(mergeFlycast, "[config]\nDreamcast.ContentPath = \n", {}, Result::kUnchanged);
++    EXPECT_EQ("[config]\nDreamcast.ContentPath = " + dc + "\n",
++              merged(mergeFlycast, "[config]\nDreamcast.ContentPath = \n", {"/sdcard/a;b", dc}, Result::kMerged));
++}
++
 +TEST(RomSeedAzahar, GameFolderOnlyWhileEmpty) {
 +    std::string out = merged(mergeAzahar, prefsWith("    <int name=\"a\" value=\"1\" />\n"), {kGc}, Result::kMerged);
 +    EXPECT_NE(std::string::npos, out.find("<string name=\"game_path\">" + kGc + "</string>"));
@@ -222468,7 +222605,8 @@ index 00000000000..ec9e759634d
 +        const std::string p = w.pkg;
 +        EXPECT_EQ(p == "com.armsx2" || p == "org.dolphinemu.dolphinemu" || p == "org.azahar_emu.azahar" || p == "me.magnum.melondualds" || p == "com.seedlessds.app" || p == "com.joeysretro.joey64",
 +                  w.needsGrant) << p;
-+        EXPECT_EQ(p != kRetroarchPkg, w.uri) << p;
++        EXPECT_EQ(p != kRetroarchPkg && p != kFlycastPkg, w.uri) << p;   // those two take plain paths
++        if (p == kFlycastPkg) EXPECT_STREQ("", w.file) << p;               // emu.cfg is in Flycast's home folder: fileOf
 +    }
 +}
 +
@@ -222730,6 +222868,80 @@ index 00000000000..ec9e759634d
 +    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
 +    EXPECT_EQ("rgui_browser_directory = \"/storage/emulated/0/Roms\"\n", d.files[d.raCfg]);
 +    EXPECT_TRUE(d.granted.empty());   // a path: nothing to give
++}
++
++TEST(RomSeedSync, FlycastGetsItsContentPathFromItsOwnEmuCfg) {
++    Disk d;
++    d.record = true;
++    d.installed = {kFlycastPkg};
++    const std::string card = "1A2B-3C4D";
++    std::vector<Seed> seeds = {{kFlycastPkg, {F("primary", "Roms/Sega Dreamcast"), F(card, "Roms/Sega Dreamcast")}}};
++    std::vector<Report> r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);   // its home folder is not known
++    EXPECT_FALSE(allSettled(r));
++    d.raCfg = "/mnt/media_rw/" + card + "/emulator_config/flycast/emu.cfg";
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);   // never opened: no emu.cfg, and none is made
++    EXPECT_EQ("no settings file yet", r[0].note);
++    EXPECT_TRUE(d.files.empty());
++    const std::string orig = "[config]\nDreamcast.BoxartPath = \nDreamcast.ContentPath = \n";
++    d.files[d.raCfg] = orig;
++    d.running = {kFlycastPkg};   // it writes its settings back when it closes: not while it runs
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ(orig, d.files[d.raCfg]);
++    d.running.clear();
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    // Internal storage first, the card after; plain paths, nothing to grant.
++    EXPECT_EQ("[config]\nDreamcast.BoxartPath = \nDreamcast.ContentPath = /storage/emulated/0/Roms/Sega Dreamcast;/storage/" + card
++                  + "/Roms/Sega Dreamcast\n",
++              d.files[d.raCfg]);
++    EXPECT_TRUE(d.granted.empty());
++    EXPECT_EQ(orig, d.backups[kFlycastPkg]);
++    // Again: nothing changes.
++    const std::string after = d.files[d.raCfg];
++    d.backups.clear();
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(after, d.files[d.raCfg]);
++    EXPECT_TRUE(d.backups.empty());
++    // The player empties the list on purpose: what Nano offered is not offered again.
++    d.files[d.raCfg] = orig;
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(orig, d.files[d.raCfg]);
++}
++
++TEST(RomSeedSync, FlycastWithAFolderOfTheirsIsLeftAlone) {
++    Disk d;
++    d.installed = {kFlycastPkg};
++    d.raCfg = "/data/media/0/Android/data/com.flycast.emulator/files/emu.cfg";
++    const std::string mine = "[config]\nDreamcast.ContentPath = /sdcard/Games;/sdcard/More\n";
++    d.files[d.raCfg] = mine;
++    const std::vector<Seed> seeds = {{kFlycastPkg, {F("primary", "Roms/Sega Dreamcast")}}};
++    const std::vector<Report> r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(mine, d.files[d.raCfg]);
++    EXPECT_TRUE(d.backups.empty());
++}
++
++TEST(RomSeedPlan, FlycastPlaysEverySystemAssignedToIt) {
++    auto mounted = [](const std::string&) { return true; };
++    auto exists = [](const std::string&) { return true; };
++    // Only the systems Nano gives to Flycast (a system whose player is a RetroArch core is not Flycast's).
++    const std::vector<Seed> seeds =
++        plan("", {{"dreamcast", kFlycastPkg, {"/storage/1A2B-3C4D/Roms/Sega Dreamcast"}},
++                  {"naomi", kFlycastPkg, {"/storage/emulated/0/Roms/Sega Naomi"}},
++                  {"atomiswave", kRetroarchPkg, {"/storage/emulated/0/Roms/Atomiswave"}}},
++             mounted, exists);
++    const Seed* fly = nullptr;
++    for (const auto& s : seeds)
++        if (s.pkg == kFlycastPkg) fly = &s;
++    ASSERT_TRUE(fly != nullptr);
++    ASSERT_EQ(2u, fly->folders.size());
++    EXPECT_EQ("primary", fly->folders[0].volume);   // internal first
++    EXPECT_EQ("Roms/Sega Dreamcast", fly->folders[1].rel);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644

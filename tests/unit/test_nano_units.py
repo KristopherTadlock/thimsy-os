@@ -378,7 +378,11 @@ class HostTests(util.TestCase):
                      "RomSeedPlan.MakesTheSystemsFolderOnAFreshInstall", "RomSeedJoey64.AddsToTheSetAndKeepsEveryOtherSetting",
                      "RomSeedJoey64.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.Joey64GetsItsNewFolderAndTheGrant",
                      "RomSeedFolders.VolumeOfAPath", "RomSeedPlan.MakesTheFolderOnlyWhereTheRomsAreKept",
-                     "RomSeedPlan.MakesNoInternalFolderForALibraryOfferedElsewhere"):
+                     "RomSeedPlan.MakesNoInternalFolderForALibraryOfferedElsewhere",
+                     "RomSeedFlycast.ContentPathOnlyWhileEmpty", "RomSeedFlycast.ThePlayersFoldersAreNeverTouched",
+                     "RomSeedFlycast.KeyOrSectionMissingAndLineEnds",
+                     "RomSeedSync.FlycastGetsItsContentPathFromItsOwnEmuCfg",
+                     "RomSeedSync.FlycastWithAFolderOfTheirsIsLeftAlone", "RomSeedPlan.FlycastPlaysEverySystemAssignedToIt"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_sdadopt(self):
