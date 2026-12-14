@@ -153,6 +153,9 @@ struct ChordConfig {
     Phys quitButton = Phys::kCount;  // persist.gammaos.hotkeys.quit (Quit Game Button, off by default)
     bool quitHold = true;            // persist.gammaos.hotkeys.quithold (Hold to Quit)
     Phys buttonMap = Phys::South;    // persist.gammaos.hotkeys.buttonmap
+    // persist.gammaos.hotkeys.disc (the Disc Swap Button): by position before ABXY Swap, like the
+    // Button Map Button, but a hotkey: the profile's disc_next (nano-144's nanoIsDiscButton).
+    Phys disc = Phys::West;
     // The hotkey combo in effect (hkcombo::resolve); not enabled: off.
     android::hkcombo::Combo combo = android::hkcombo::startSelect();
     bool bindings = true;         // sys.gammaos.bindings.enabled (Controller Bindings)
@@ -198,7 +201,7 @@ struct ChordAction {
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
     int controller = 0;   // the controller that made the chord (Chords::kBuiltIn or a player)
-    std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind
+    std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind, disc_next
     int key = -1;         // Back: the code to send on the controller's pad
     bool down = false;    // Function: held now
     bool quitSent = false;  // GoHome: the long press of the same hold already sent Quit
@@ -285,6 +288,8 @@ class Chords {
     bool comboOtherHeld(int controller, uint16_t code) const;
     // The position games see a key at: after ABXY Swap.
     Phys seenAs(uint16_t code) const;
+    // The Disc Swap Button (cfg_.disc), by position before ABXY Swap.
+    bool isDiscButton(uint16_t code) const;
     bool isHotkeyButton(uint16_t code) const;
     void runHotkey(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     // One key edge through hkcombo::step; returns whether to keep it from the game (a hotkey ran).

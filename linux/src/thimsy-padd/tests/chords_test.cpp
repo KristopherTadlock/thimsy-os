@@ -158,6 +158,53 @@ TEST_F(ChordsTest, TheButtonMapIsByPositionAndHotkeysAsGamesSeeThem) {
     EXPECT_EQ(actions, (Strings{"summon 3 -1", "hotkey save_state -1"}));
 }
 
+// The Disc Swap Button (W40-D5b; nano-144's HOTKEYS.md, Disc swap): the function button + the left
+// button runs the profile's disc_next, by position, so ABXY Swap never moves it.
+TEST_F(ChordsTest, TheDiscSwapButtonIsAHotkeyByPosition) {
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(kPad, BTN_WEST, true, 100));
+    key(kPad, BTN_WEST, false, 150);
+    key(kPad, BTN_MODE, false, 200);
+    ChordConfig c = chords.config();
+    c.swap = true;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 300);
+    key(kPad, BTN_WEST, true, 400);   // still the left button under the swap
+    key(kPad, BTN_WEST, false, 450);
+    key(kPad, BTN_NORTH, true, 500);  // the top button, which games see as the left: no disc
+    key(kPad, BTN_NORTH, false, 550);
+    key(kPad, BTN_MODE, false, 600);
+    EXPECT_EQ(actions, (Strings{"hotkey disc_next -1", "hotkey disc_next -1"}));
+}
+
+TEST_F(ChordsTest, TheDiscSwapButtonOffOrHotkeysOff) {
+    ChordConfig c = chords.config();
+    c.disc = Phys::kCount;  // Off (NONE)
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(kPad, BTN_WEST, true, 100));  // withheld as any chord, but nothing runs
+    key(kPad, BTN_WEST, false, 150);
+    key(kPad, BTN_MODE, false, 200);
+    c.disc = Phys::West;
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 300);
+    key(kPad, BTN_WEST, true, 400);
+    key(kPad, BTN_WEST, false, 450);
+    key(kPad, BTN_MODE, false, 500);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, TheDiscSwapButtonThroughTheCombo) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 50);
+    EXPECT_TRUE(key(kPad, BTN_WEST, true, 100));  // a hotkey button with the combo: kept from the game
+    key(kPad, BTN_WEST, false, 150);
+    key(kPad, BTN_SELECT, false, 300);
+    key(kPad, BTN_START, false, 310);
+    EXPECT_EQ(actions, Strings{"hotkey disc_next -1"});
+}
+
 TEST_F(ChordsTest, UniversalHotkeysOff) {
     ChordConfig c = chords.config();
     c.hotkeysEnabled = false;
@@ -434,6 +481,7 @@ TEST(ChordConfig, EachStoreKeyReachesItsSetting) {
     p["persist.gammaos.hotkeys.quit"] = "BUTTON_THUMBL";
     p["persist.gammaos.hotkeys.quithold"] = "false";
     p["persist.gammaos.hotkeys.buttonmap"] = "FACE_WEST";
+    p["persist.gammaos.hotkeys.disc"] = "NONE";
     p["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBR+BUTTON_THUMBL";
     p["sys.gammaos.bindings.enabled"] = "0";
     p["persist.gammaos.gamepad.abxy_swap"] = "1";
@@ -447,6 +495,7 @@ TEST(ChordConfig, EachStoreKeyReachesItsSetting) {
     EXPECT_EQ(c.quitButton, Phys::L3);
     EXPECT_FALSE(c.quitHold);
     EXPECT_EQ(c.buttonMap, Phys::West);
+    EXPECT_EQ(c.disc, Phys::kCount);  // Off
     EXPECT_EQ(c.combo.value(), "BUTTON_THUMBL+BUTTON_THUMBR");
     EXPECT_FALSE(c.bindings);
     EXPECT_TRUE(c.swap);
@@ -467,7 +516,9 @@ TEST(ChordConfig, YIsTheTopButton) {
     std::map<std::string, std::string> p = {{"persist.gammaos.hotkeys.save", "KEYCODE_BUTTON_Y"},
                                             {"persist.gammaos.hotkeys.load", "BUTTON_X"},
                                             {"persist.gammaos.hotkeys.rewind", "DPAD_UP"},
-                                            {"persist.gammaos.hotkeys.fastforward", "bogus"}};
+                                            {"persist.gammaos.hotkeys.fastforward", "bogus"},
+                                            // Nano keeps the Disc Swap Button off a hotkey's button.
+                                            {"persist.gammaos.hotkeys.disc", "NONE"}};
     auto prop = [&](const std::string& k) {
         auto it = p.find(k);
         return it == p.end() ? std::string() : it->second;

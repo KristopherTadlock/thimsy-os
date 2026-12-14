@@ -378,6 +378,7 @@ TEST(SharedCases, Chords) {
         value("rewind", thimsy::padd::kHotkeyRewindKey);
         value("quit", thimsy::padd::kHotkeyQuitKey);
         value("buttonmap", thimsy::padd::kHotkeyButtonMapKey);
+        value("disc", thimsy::padd::kHotkeyDiscKey);
         p[thimsy::padd::kOverlayPathKey] = "a";  // Android's world: Nano's menu over every game
         auto prop = [&](const std::string& k) {
             auto it = p.find(k);
