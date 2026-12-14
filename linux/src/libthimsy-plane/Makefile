@@ -97,9 +97,10 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(SH
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -lm -o $@
 
+# menu_test runs a writer thread against tp_sample_read (the shared samples' seqlock).
 $(O)/test/menu_test: $(SRC)/tests/menu_test.c $(MENU_CORE:%=$(O)/asan/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -lpthread -o $@
 
 # Nano's keyboard: the bridge's client (core and shell) over a temporary store; libc only.
 $(O)/test/osk_test: $(SRC)/tests/osk_test.c $(O)/asan/core/osk.o $(O)/asan/shell/osk.o | guard
