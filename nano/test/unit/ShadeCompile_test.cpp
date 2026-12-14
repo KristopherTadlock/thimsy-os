@@ -469,3 +469,114 @@ TEST(ShadeCompile, TurningTheShaderOffClearsWhatWasPublished) {
     EXPECT_EQ(io.props[kCompileKey], "");
     EXPECT_EQ(io.spawned.size(), 1u);
 }
+
+// ---- Linux: the contract with thimsy-session ---------------------------------------------------
+
+namespace ls = thimsy::shade::linuxsession;
+
+TEST(ShadeCompileLinux, TheJobFileCarriesOnlyNanosChoicesAndRoundTrips) {
+    CompileJob j;
+    j.preset = "/data/media/0/GammaShader/crt guest/crt.slangp";  // a space is fine: the value is the rest of the line
+    j.roots = {"/data/media/0/GammaShader", "/usr/share/retroarch/shaders"};
+    j.builtinDir = "/usr/share/thimsy/shaders/builtin";
+    j.panelW = 1920;
+    j.panelH = 1152;
+    j.cacheDir = "/elsewhere";  // never in the file: the session decides it
+    j.memoryMb = 4096;
+    const std::string t = ls::jobText(j, 7);
+    EXPECT_EQ(t,
+              "id 7\npreset /data/media/0/GammaShader/crt guest/crt.slangp\nroot /data/media/0/GammaShader\n"
+              "root /usr/share/retroarch/shaders\nbuiltin-dir /usr/share/thimsy/shaders/builtin\npanel 1920x1152\n");
+    CompileJob back;
+    unsigned long id = 0;
+    std::string why;
+    ASSERT_TRUE(ls::jobParse(t, &back, &id, &why)) << why;
+    EXPECT_EQ(id, 7u);
+    EXPECT_EQ(back.preset, j.preset);
+    EXPECT_EQ(back.roots, j.roots);
+    EXPECT_EQ(back.builtinDir, j.builtinDir);
+    EXPECT_EQ(back.panelW, 1920);
+    EXPECT_EQ(back.panelH, 1152);
+    // A relative or multi-line path is never written.
+    j.preset = "crt.slangp";
+    EXPECT_EQ(ls::jobText(j, 1), "");
+    j.preset = "/a\nroot /etc";
+    EXPECT_EQ(ls::jobText(j, 1), "");
+}
+
+TEST(ShadeCompileLinux, TheSessionRefusesAJobItCannotVouchFor) {
+    const char* bad[] = {
+        "",                                          // no id
+        "id 1\n",                                    // no preset
+        "id x\npreset /p\n",                         // bad id
+        "id 1\npreset p\n",                          // relative
+        "id 1\npreset /p\ncache /tmp\n",             // the cache is the session's
+        "id 1\npreset /p\nmax-mem 9000\n",           // so are the limits
+        "id 1\npreset /p\npreset /q\n",              // twice
+        "id 1\npreset /p\npanel 0x720\n",
+        "id 1\npreset /p\npanel 1280\n",
+        "id 1\npreset /p\nroot etc\n",
+    };
+    for (const char* t : bad) {
+        CompileJob j;
+        unsigned long id = 0;
+        std::string why;
+        EXPECT_FALSE(ls::jobParse(t, &j, &id, &why)) << t;
+        EXPECT_FALSE(why.empty()) << t;
+    }
+    std::string many = "id 1\npreset /p\n";
+    for (size_t i = 0; i <= ls::kMaxRoots; i++) many += "root /r" + std::to_string(i) + "\n";
+    CompileJob j;
+    unsigned long id = 0;
+    std::string why;
+    EXPECT_FALSE(ls::jobParse(many, &j, &id, &why));
+    EXPECT_EQ(why, "too many roots");
+}
+
+TEST(ShadeCompileLinux, TheSessionFixesTheCacheTheFilesAndTheLimits) {
+    CompileJob n;
+    n.preset = "/p.slangp";
+    n.roots = {"/r"};
+    n.cacheDir = "/tmp/evil";
+    n.memoryMb = 4096;
+    n.timeoutMs = 999999;
+    const CompileJob j = ls::linuxJob(n, "/usr/bin/thimsy-shaderc", 1024ULL << 20);
+    EXPECT_EQ(j.preset, "/p.slangp");
+    EXPECT_EQ(j.roots, n.roots);
+    EXPECT_EQ(j.cacheDir, "/storage/.cache/thimsy/shaders");
+    EXPECT_EQ(j.metaPath, "/data/media/0/GammaShader/.shader_param_meta");
+    EXPECT_EQ(j.statusPath, "/run/thimsy/shaderc/status");
+    EXPECT_EQ(j.memoryMb, 128);
+    EXPECT_EQ(j.timeoutMs, kTimeoutMs);
+    EXPECT_EQ(j.nice, kNice);
+}
+
+TEST(ShadeCompileLinux, TheResultRoundTrips) {
+    const struct {
+        Ended how;
+        int code;
+        const char* text;
+    } cases[] = {{Ended::Exited, 2, "5 exited 2"},
+                 {Ended::Signalled, 11, "5 signalled 11"},
+                 {Ended::TimedOut, 0, "5 timed_out 0"},
+                 {Ended::OutOfMemory, 0, "5 out_of_memory 0"},
+                 {Ended::NotStarted, 0, "5 not_started 0"}};
+    for (const auto& c : cases) {
+        CompileEnd e;
+        e.how = c.how;
+        e.code = c.code;
+        EXPECT_EQ(ls::resultValue(5, e), c.text);
+        CompileEnd back;
+        unsigned long id = 0;
+        ASSERT_TRUE(ls::resultParse(c.text, &id, &back)) << c.text;
+        EXPECT_EQ(id, 5u);
+        EXPECT_EQ(back.how, c.how);
+        EXPECT_EQ(back.code, c.code);
+    }
+    // The store keeps 91 bytes at most.
+    EXPECT_LE(ls::resultValue(999999999, {Ended::OutOfMemory, 0, ""}).size(), 91u);
+    CompileEnd e;
+    unsigned long id = 0;
+    for (const char* bad : {"", "5", "5 exited", "x exited 0", "5 exploded 0", "5 exited -1"})
+        EXPECT_FALSE(ls::resultParse(bad, &id, &e)) << bad;
+}

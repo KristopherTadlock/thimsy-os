@@ -28,12 +28,15 @@ PYTHON ?= python3
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 LIBTHIMSY ?= $(abspath $(SRC)/../../../libthimsy)
+# Nano's shared shader-compile contract (nano/shade/ShadeCompile.h and the headers it includes;
+# modules/ShaderCompile.h), included as "shade/ShadeCompile.h".
+NANO ?= $(abspath $(SRC)/../../../nano)
 CXX ?= g++
 
 STD := -std=c++17
 WARN := -Wall -Wextra -Werror
 GEN := $(O)/gen
-INC := -I$(SRC)/src -I$(LIBTHIMSY)/include -I$(GEN)
+INC := -I$(SRC)/src -I$(LIBTHIMSY)/include -I$(NANO) -I$(GEN)
 REL_FLAGS := -O2 -g
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 LIBS := -pthread
@@ -43,7 +46,7 @@ LIB_NAMES := atomic_file config json uevent watch
 MODULE_NAMES := $(sort $(basename $(notdir $(filter-out %/ModuleList.cpp,$(wildcard $(SRC)/src/modules/*.cpp)))))
 CORE_NAMES := core/InputCodes core/KeyMachine core/SleepPlan core/VolumePolicy core/Supervisor core/Requests \
 	core/NanoJail core/GpuEnv core/AudioRoute core/Module core/PowerWatch core/LedEffects io/Sysfs io/Blkid io/Mounter io/Idmap io/Proc \
-	io/Netlink io/Evdev io/Cgroup modules/ModuleList $(MODULE_NAMES:%=modules/%)
+	io/Netlink io/Evdev io/Cgroup io/Privileges modules/ModuleList $(MODULE_NAMES:%=modules/%)
 APP_NAMES := Session main
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 # SHARES: the Shares module's pure planner and its system calls (core/ShareMounts.h, io/ShareIo.h).

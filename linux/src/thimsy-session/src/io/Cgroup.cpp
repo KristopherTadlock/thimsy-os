@@ -261,6 +261,81 @@ std::vector<int> CgroupTree::launches() const {
     return out;
 }
 
+bool CgroupTree::makeHelper(const std::string& name, unsigned long long memoryMax, bool* limited,
+                            std::string* err) {
+    *limited = false;
+    if (name.empty() || name.find('/') != std::string::npos || launchNumberOf(name) > 0) {
+        if (err) *err = "bad helper cgroup name " + name;
+        return false;
+    }
+    if (!makeBase(err)) return false;
+    const std::string dir = helperDir(name);
+    struct stat st;
+    if (stat(dir.c_str(), &st) == 0) {
+        std::string why;
+        if (!removeDir(dir, &why)) {
+            if (err) *err = why;
+            return false;
+        }
+    }
+    std::string controllers;
+    readFile(mount_ + "/cgroup.controllers", &controllers);
+    std::istringstream words(controllers);
+    std::string w;
+    bool memory = false;
+    while (words >> w) memory = memory || w == "memory";
+    if (memory && !fake_) {
+        // Either may hold +memory already; a second write of it is accepted.
+        memory = writeText(mount_ + "/cgroup.subtree_control", "+memory", nullptr) &&
+                 writeText(base() + "/cgroup.subtree_control", "+memory", nullptr);
+    }
+    if (mkdir(dir.c_str(), 0755) != 0) {
+        if (err) *err = errnoText(("mkdir " + dir).c_str());
+        return false;
+    }
+    if (fake_) {
+        AtomicWriteOptions o;
+        o.durable = false;
+        if (!makeFakeFiles(dir, err) || !writeFileAtomic(dir + "/memory.events", "oom_kill 0\n", o, err) ||
+            !writeFileAtomic(dir + "/memory.max", "max\n", o, err)) {
+            removeFakeDir(dir);
+            return false;
+        }
+    }
+    if (memory) {
+        *limited = writeText(dir + "/memory.max", std::to_string(memoryMax), nullptr);
+        if (!fake_) writeText(dir + "/memory.swap.max", "0", nullptr);   // absent without swap
+    }
+    return true;
+}
+
+long CgroupTree::oomKills(const std::string& dir) const {
+    std::string text;
+    if (!readFile(dir + "/memory.events", &text)) return -1;
+    std::istringstream in(text);
+    std::string key;
+    long value = 0;
+    while (in >> key >> value) {
+        if (key == "oom_kill") return value;
+    }
+    return -1;
+}
+
+bool CgroupTree::removeDir(const std::string& dir, std::string* err) const {
+    if (fake_) {
+        removeFakeDir(dir);
+    } else if (rmdir(dir.c_str()) != 0 && errno != ENOENT) {
+        if (err) *err = errnoText(("rmdir " + dir).c_str());
+        return false;
+    }
+    struct stat st;
+    if (stat(dir.c_str(), &st) == 0) {
+        if (err) *err = "cannot remove " + dir;
+        return false;
+    }
+    return true;
+}
+
 bool CgroupTree::joinSelf(const char* procsPath) {
     int fd = open(procsPath, O_WRONLY | O_TRUNC | O_CLOEXEC);
     if (fd < 0) return false;

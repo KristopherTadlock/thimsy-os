@@ -9,6 +9,10 @@
 # Buildroot's staging directory, where libthimsy's recipe installs it); the repository's
 # ../../../libthimsy when this is a checkout.
 #
+# Nano's shared shader-compile contract (shade/ShadeCompile.h and the headers it includes, header
+# only; modules/ShaderCompile.h) comes from THIMSY_NANO_DIR, by default the repository's
+# ../../../nano; Buildroot's recipe unpacks those from the nano tarball and points it there.
+#
 # Installs the binary as /usr/libexec/thimsy/session, the path inittab respawns.
 cmake_minimum_required(VERSION 3.16)
 project(thimsy-session VERSION 0.1.0 LANGUAGES CXX)
@@ -19,6 +23,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(THIMSY_BUILD_TESTS "Build thimsy-session's unit tests (CTest)" OFF)
 set(THIMSY_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "libthimsy's source tree (empty: the installed package)")
+set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
+    "Where Nano's shared headers are (shade/ShadeCompile.h and the others)")
+foreach(_h shade/ShadeCompile.h shade/GlobalShaderModel.h shade/GlobalShaderParams.inc shade/ShadeBundle.h)
+    if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
+        message(FATAL_ERROR "thimsy-session: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
+    endif()
+endforeach()
 
 find_package(Threads REQUIRED)
 
@@ -76,6 +87,7 @@ set(_core_sources
     src/io/Netlink.cpp
     src/io/Evdev.cpp
     src/io/Cgroup.cpp
+    src/io/Privileges.cpp
     src/modules/ModuleList.cpp
     ${_module_sources}
 )
@@ -84,7 +96,7 @@ list(APPEND _core_sources src/core/ShareMounts.cpp src/io/ShareIo.cpp)
 
 # A static library: Session.cpp's makeModules() call pulls ModuleList.o, which pulls every module.
 add_library(thimsy_session_core STATIC ${_core_sources})
-target_include_directories(thimsy_session_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${_generated_dir})
+target_include_directories(thimsy_session_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${THIMSY_NANO_DIR} ${_generated_dir})
 target_compile_options(thimsy_session_core PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(thimsy_session_core PUBLIC ${_thimsy_lib} Threads::Threads)
 

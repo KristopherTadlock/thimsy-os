@@ -1058,5 +1058,6 @@ sys.system_server.start_count
 sys.thimsy.safe_mode
 sys.thimsy.shader.bundle
 sys.thimsy.shader.compile
+sys.thimsy.shaderc.result
 sys.user.0.ce_available
 vendor.audio-hal

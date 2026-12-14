@@ -5,10 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
-#include <grp.h>
-#include <linux/capability.h>
 #include <linux/loop.h>
-#include <linux/securebits.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdio.h>
@@ -16,9 +13,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
-#include <sys/prctl.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -26,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "io/Privileges.h"
 #include "io/Proc.h"
 
 namespace thimsy {
@@ -297,38 +293,16 @@ int chownToNano(const char* path, const struct stat*, int, struct FTW*) {
     return 0;
 }
 
-// Nano's user (kRunAsNano), its home given to it first; else uid 0 without any capability.
-bool dropPrivileges(std::string* err) {
+// Nano's user (kRunAsNano), its home given to it first; else uid 0 without any capability
+// (io/Privileges.h).
+bool dropToNano(std::string* err) {
     if (kRunAsNano) {
         struct stat st;
         if (stat(kHome, &st) == 0 && (st.st_uid != kNanoUid || st.st_gid != kNanoGid)) {
             nftw(kHome, chownToNano, 16, FTW_PHYS);
         }
-        if (setgroups(0, nullptr) != 0) return fail(err, "setgroups");
-        if (setresgid(kNanoGid, kNanoGid, kNanoGid) != 0) return fail(err, "setresgid");
-        if (setresuid(kNanoUid, kNanoUid, kNanoUid) != 0) return fail(err, "setresuid");
-    } else {
-        // Root that execs gains no capability, and cannot get one back.
-        const unsigned long bits = SECBIT_NOROOT | SECBIT_NOROOT_LOCKED | SECBIT_NO_SETUID_FIXUP |
-                                   SECBIT_NO_SETUID_FIXUP_LOCKED | SECBIT_KEEP_CAPS_LOCKED;
-        if (prctl(PR_SET_SECUREBITS, bits, 0, 0, 0) != 0) return fail(err, "securebits");
-        for (unsigned long cap = 0; cap < 64; cap++) {
-            if (prctl(PR_CAPBSET_DROP, cap, 0, 0, 0) != 0) {
-                if (errno == EINVAL) break;   // past the kernel's last capability
-                return fail(err, "drop capability " + std::to_string(cap));
-            }
-        }
-        struct __user_cap_header_struct hdr;
-        memset(&hdr, 0, sizeof hdr);
-        hdr.version = _LINUX_CAPABILITY_VERSION_3;
-        hdr.pid = 0;
-        struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3];
-        memset(data, 0, sizeof data);
-        if (syscall(SYS_capset, &hdr, data) != 0) return fail(err, "capset");
-        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
     }
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return fail(err, "no_new_privs");
-    return true;
+    return dropPrivileges(kRunAsNano, kNanoUid, kNanoGid, err);
 }
 
 // ---- The system side -------------------------------------------------------------------------
@@ -364,7 +338,7 @@ class SystemSyncthingIo : public SyncthingIo {
             s.argv = daemonArgs(std::string(kPackMount) + kBinaryInPack, home);
             s.preExec = [](std::string* err) -> bool {
                 std::string why;
-                if (!enterSandbox(&why) || !dropPrivileges(&why)) {
+                if (!enterSandbox(&why) || !dropToNano(&why)) {
                     childSay(why);
                     *err = why;
                     return false;   // the child exits 126

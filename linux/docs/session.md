@@ -1079,6 +1079,71 @@ the documented paths and keys and shares no code with Nano (I5).
   pack file under the root still decides whether it starts. The E2E's `Syncthing` and
   `SyncthingWithoutPack` run it.
 
+## Shader compiles
+
+Custom `.slangp` and `.glslp` presets (SHADER-CUSTOM, W40-D6b; slang design 4.10; DECISIONS.md
+CU-W40-D6-2). Nano's shared launch policy (`nano/shade/ShadeCompile.h`, CU-W40-D6-1) decides when to
+compile and what the result means, on every build; the `ShaderCompile` module
+(`src/modules/ShaderCompile.{h,cpp}`) is only the Linux spawn behind it. The job file and the result
+are in the `linuxsession` part of that same header, which both sides include (the session under MIT:
+the header is Apache-2.0 OR MIT, I5), so the paths and formats are written once. Built and tested in
+the cloud (`tests/shader_compile_test.cpp`), not on a device.
+
+**The request.** Nano writes `/run/thimsy/shaderc/job` and sends `shaderc`:
+
+```
+id 7
+preset /data/media/0/RetroArch/shaders/crt/crt-geom.slangp
+root /data/media/0/RetroArch/shaders
+builtin-dir /usr/share/thimsy/shaders/builtin
+panel 640x480
+```
+
+Only what Nano chooses is in it: an unknown or repeated line, a relative path, more than 16 roots or
+a bad panel refuses the job (`error:<why>`). The session adds the rest itself (`linuxJob`): the cache
+`/storage/.cache/thimsy/shaders`, `GammaShader/.shader_param_meta`, the status file
+`/run/thimsy/shaderc/status`, and every limit, so a job cannot point shaderc at another cache or lift
+a limit. The answer is `ok` once it has started (or is queued).
+
+**The result.** `sys.thimsy.shaderc.result` = `<id> <how> <code>`, `how` one of `exited`,
+`signalled`, `timed_out`, `out_of_memory`, `not_started`. Nano waits for its own id; the module
+clears the key at start, so an old result is never read as new. shaderc's stderr is in
+`/run/thimsy/shaderc/stderr`, which Nano reads for `.shader_error`; the session reads neither it nor
+the status file.
+
+| End | `how` |
+|---|---|
+| shaderc exited (0, 1, 2 or 64) | `exited` with the code |
+| Killed at 60 s | `timed_out` |
+| The cgroup's `memory.events` `oom_kill` went up, or the RSS watch killed it | `out_of_memory` |
+| Another signal | `signalled` with the signal |
+| 126 or 127 (the sandbox or the exec failed), or the spawn failed | `not_started` |
+
+**One at a time.** A job while one runs replaces it: the running one is killed (its result is still
+published under its own id, which Nano no longer waits for) and the new one starts when it has gone.
+A third before that drops the second, published as `not_started`. Nano's launcher sends one at a
+time; this covers a Nano restarted mid-compile.
+
+**The limits** (4.10):
+
+- Its own cgroup, `/sys/fs/cgroup/thimsy/shaderc`, beside the launches (`io/Cgroup.h`'s
+  `makeHelper`), with `memory.max` 256 MiB (128 MiB on a device with 1.5 GiB of RAM or less) and
+  `memory.swap.max` 0. The session writes `+memory` to the root's and `thimsy/`'s
+  `cgroup.subtree_control` for it. Removed when the compile has gone.
+- Without the memory controller (or without the cgroup), its RSS (`/proc/<pid>/status` `VmRSS`) is
+  looked at every second and it is killed past the same limit. shaderc's own `--max-mem`
+  (`RLIMIT_DATA`) is there in both cases.
+- Killed after 60 s (`cgroup.kill`, its processes and its process group).
+- nice 10, idle I/O, `oom_score_adj` 500, and `SCHED_IDLE` whenever a game runs (at the start, then
+  every second, every thread).
+- As Nano's user, as Syncthing (`io/Privileges.h`, shared by both): uid 0 with every capability
+  dropped, `SECBIT_NOROOT` and `no_new_privs` until OA-27's switch, then nano (1000:1000), with
+  `/run/thimsy/shaderc` given to nano. The child joins the cgroup as root, then drops, then opens the
+  stderr file (with `O_NOFOLLOW`, as Nano's user), so a link left in the folder gains nothing.
+
+Nothing per frame: the module's 1 s timer runs only while a compile runs. Fake hardware runs the tool
+directory's `thimsy-shaderc` as the session's user, without joining the cgroup or dropping privileges.
+
 ## Files
 
 | Path | What |

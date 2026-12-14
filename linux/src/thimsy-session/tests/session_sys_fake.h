@@ -92,7 +92,7 @@ class FakeServices : public Services {
     void kmsg(const std::string& msg) override { logs.push_back("kmsg " + msg); }
     void request(const std::string& body) override { requests.push_back(body); }
     void answer(const Request& r, const std::string& result) override { answers.push_back(doneValue(r, result)); }
-    int gamePgid() const override { return 0; }
+    int gamePgid() const override { return gamePgidValue; }
     bool nanoRunning() const override { return true; }
     void dozeReasonsChanged() override {}
     Env gameEnvironment(const GameInfo&) override { return Env(); }
@@ -144,6 +144,7 @@ class FakeServices : public Services {
 
     Ms clock = 10000;
     bool failSpawn = false;
+    int gamePgidValue = 0;   // a game's process group while one runs
     pid_t nextPid = 700;
     std::vector<SpawnSpec> spawned;
     std::vector<pid_t> pids;
