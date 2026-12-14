@@ -115,6 +115,15 @@ struct Writer {
 const std::vector<Writer>& writers();
 inline constexpr size_t kMaxFileSize = 16u << 20;
 
+// RetroArch's settings file that its writer edits, from the platform's RetroArch files
+// (nanoplat::RetroArchFiles): the retroarch.cfg the next launch passes (launchConfig; "" names the
+// default config), where Nano reaches it (raw; unset: as it is). "" while RetroArch's settings folder
+// is not there (ready false): the seed waits, as for a file not made yet. The firmware's files give
+// the path NanoMenuRomSeed.cpp read before (raRawPath of raLaunchConfigNow); Linux's give
+// /storage/.config/retroarch/retroarch.cfg (C2).
+std::string retroarchSeedFile(bool ready, const std::string& defaultConfig, const std::string& launchConfig,
+                              const std::function<std::string(const std::string&)>& raw);
+
 // On the device: sdReadPrefs / sdReadFile, sdWriteAppFile / raEditFile, sdUriGrant, packageRunning
 // (NanoMenuRomSeed.cpp).
 struct Env {

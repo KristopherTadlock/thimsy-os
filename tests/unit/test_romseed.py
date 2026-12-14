@@ -82,8 +82,13 @@ class RomSeedGlue(util.TestCase):
         self.assertIn('std::string(appdef::kBackupRoot) + "/emulator-seed/" + pkg', glue)
         self.assertIn("sdadopt::keepName(", glue)
         self.assertIn("O_CREAT | O_EXCL", glue)
-        # RetroArch's own config, as launches pass it, as root reaches it.
-        self.assertIn("nanora::raRawPath(nanora::raLaunchConfigNow(dir, nullptr))", glue)
+        # RetroArch's own config, as launches pass it, as root reaches it: the platform's Launcher
+        # files (C2), which on the firmware are raRawPath of raLaunchConfigNow, as read here before.
+        self.assertIn("nanoplat::get().launcher->retroarchFiles()", glue)
+        self.assertIn("nanoromseed::retroarchSeedFile(f.ready, f.defaultConfig, f.launchConfig, f.raw)", glue)
+        firmware, = shipped(self, "platform/firmware/Launcher.cpp")
+        self.assertIn("f.launchConfig = nanora::raLaunchConfigNow(raDir, nullptr);", firmware)
+        self.assertIn("f.raw = [](const std::string& p) { return nanora::raRawPath(p); };", firmware)
         # A record outside the emulator's files, so a folder the user removed is not added back.
         self.assertIn("env.offered = offeredOf;", glue)
         self.assertIn("env.noteOffered = noteOffered;", glue)

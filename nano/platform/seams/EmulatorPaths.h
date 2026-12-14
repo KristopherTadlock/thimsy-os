@@ -85,13 +85,15 @@ std::string biosManifestDir();
 
 // ---- ROM folder seeding (romseed, NanoRomSeed.h; C1 and C2) ----
 // Whether the emulator `package` is installed for seeding: the firmware's app data folder
-// (/data/data/<package>) is a folder, as NanoMenuRomSeed.cpp read it before the seam. Linux: false,
-// so nothing is seeded until C2 says how a definition counts (TODO.md, C2). The host: false.
+// (/data/data/<package>) is a folder, as NanoMenuRomSeed.cpp read it before the seam. Linux: the
+// emulator definition `package` names can run here (nanolinux::romSeedInstalledFor, C2), so
+// RetroArch is seeded and Android's apps never are. The host: false.
 bool romSeedInstalled(const std::string& package);
 // The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
 // gives it); "" when this platform names none. The firmware's: the Android files the writer table
 // named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's and SeedlessDS's), "" for
-// RetroArch (the menu finds its config) and for any other package. Linux and the host: "" (C2).
+// RetroArch (the menu finds its config through Launcher::retroarchFiles) and for any other package.
+// Linux and the host: "" (C2: of the writers, only RetroArch's has a Linux emulator).
 std::string romSeedSettingsFile(const std::string& package);
 
 // ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----

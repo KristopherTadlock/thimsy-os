@@ -608,3 +608,19 @@ TEST(RomSeedSync, RetroarchUsesPlainPathsAndItsOwnConfig) {
     EXPECT_EQ("rgui_browser_directory = \"/storage/emulated/0/Roms\"\n", d.files[d.raCfg]);
     EXPECT_TRUE(d.granted.empty());   // a path: nothing to give
 }
+
+TEST(RomSeedRetroarchFile, TheLaunchConfigAsRootReachesIt) {
+    const auto raw = [](const std::string& p) { return "/raw" + p; };
+    // The firmware's: the launch config (raLaunchConfigNow) through raRawPath.
+    EXPECT_EQ("/raw/storage/emulated/0/RetroArch/retroarch.cfg",
+              retroarchSeedFile(true, "/default/retroarch.cfg", "/storage/emulated/0/RetroArch/retroarch.cfg", raw));
+    // Linux's: one retroarch.cfg, paths as they are.
+    EXPECT_EQ("/storage/.config/retroarch/retroarch.cfg",
+              retroarchSeedFile(true, "/storage/.config/retroarch/retroarch.cfg",
+                                "/storage/.config/retroarch/retroarch.cfg", nullptr));
+    // No launch config: the default one.
+    EXPECT_EQ("/raw/default/retroarch.cfg", retroarchSeedFile(true, "/default/retroarch.cfg", "", raw));
+    // RetroArch's settings folder is not there: nothing named, so the seed waits.
+    EXPECT_EQ("", retroarchSeedFile(false, "/default/retroarch.cfg", "/x/retroarch.cfg", raw));
+    EXPECT_EQ("", retroarchSeedFile(true, "", "", raw));
+}

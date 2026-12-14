@@ -99,6 +99,12 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<android::nanoe
                    android::nanobios::Layout* layout);
 // The manifest's folder on Linux.
 extern const char kBiosManifestDir[];
+// romseed's "installed" on Linux (the EmulatorPaths seam's romSeedInstalled, C2): the definition
+// `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses. Only
+// RetroArch has both a Linux definition and a romseed writer today.
+bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                         const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
+                         const std::string& package);
 
 // One entry of an image definition's "defaults" list (CU-CORES-1; the schema's `defaults`, a key
 // NanoEmuDefs does not read): the image's default emulator for `system`, which is the core `core`

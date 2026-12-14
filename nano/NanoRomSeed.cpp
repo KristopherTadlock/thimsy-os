@@ -632,6 +632,14 @@ const std::vector<Writer>& writers() {
     return kWriters;
 }
 
+std::string retroarchSeedFile(bool ready, const std::string& defaultConfig, const std::string& launchConfig,
+                              const std::function<std::string(const std::string&)>& raw) {
+    if (!ready) return std::string();
+    const std::string& cfg = launchConfig.empty() ? defaultConfig : launchConfig;
+    if (cfg.empty()) return std::string();
+    return raw ? raw(cfg) : cfg;
+}
+
 bool hasWriter(const std::string& pkg) {
     for (const auto& w : writers())
         if (pkg == w.pkg) return true;
