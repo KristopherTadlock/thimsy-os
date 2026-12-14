@@ -1054,7 +1054,24 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
         cfgLine(&out, p + "_device_reservation_type", dev.empty() ? "0" : "1");
         cfgLine(&out, p + "_reserved_device", dev);
     }
+    // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
+    cfgLine(&out, "stdin_cmd_enable", "true");
+    cfgLine(&out, "video_driver", "gl");
+    const int rotation = launchRotation(facts);
+    cfgLine(&out, "video_rotation", std::to_string(rotation / 90));
+    if (rotation != 0) {
+        // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3).
+        cfgLine(&out, "menu_enable_widgets", "false");
+        cfgLine(&out, "video_font_enable", "false");
+        cfgLine(&out, "input_overlay_enable", "false");
+    }
     return out;
+}
+
+int launchRotation(const GameFacts& facts) {
+    if (facts.docked && !facts.output.empty()) return 0;   // a monitor is never turned
+    const int r = facts.panelRotation;
+    return r == 90 || r == 180 || r == 270 ? r : 0;
 }
 
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
@@ -1096,13 +1113,8 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     njson::Value env = njson::Value::makeObject();
     for (const EnvVar& e : mergeVariables(plan.env, variables)) env.set(e.first) = njson::Value::makeString(e.second);
     v.set("env") = env;
-    if (facts.docked && !facts.output.empty()) {
-        v.set("output") = njson::Value::makeString(facts.output);
-        v.set("rotation") = njson::Value::makeNumber(0);   // a monitor is never turned
-    } else {
-        const int r = facts.panelRotation;
-        v.set("rotation") = njson::Value::makeNumber(r == 90 || r == 180 || r == 270 ? r : 0);
-    }
+    if (facts.docked && !facts.output.empty()) v.set("output") = njson::Value::makeString(facts.output);
+    v.set("rotation") = njson::Value::makeNumber(launchRotation(facts));
     v.set("hook") = njson::Value::makeString(plan.hook);
     v.set("display") = njson::Value::makeString(plan.display);
     if (!plan.cwd.empty()) v.set("cwd") = njson::Value::makeString(plan.cwd);

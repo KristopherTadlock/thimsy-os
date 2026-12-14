@@ -307,7 +307,11 @@ std::string reservedDevice(const std::string& playerValue);
 // profile and the shipped set, prepareAutoconfig), system_directory at the BIOS folder (when
 // known), and each of the kPlayers ports pinned: its joypad index, and its device reserved as
 // preferred when padd publishes one (else no reservation). Values are quoted; a '"' or control
-// character in a pad's name is dropped.
+// character in a pad's name is dropped. Also the keys the image's RetroArch relies on (W40-D2b,
+// DECISIONS.md CU-W40-D2-4): stdin_cmd_enable (the stage's QUIT and the hotkey router's
+// retroarch_cmd), video_driver gl (glcore waits on RA-3), video_rotation from launchRotation (degrees
+// / 90, as the hook reads THIMSY_PANEL_ROTATION), and on a turned picture RetroArch's widgets, OSD
+// messages and input overlay off, since they draw unturned (overlay.md 3.3).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
 
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
@@ -325,6 +329,8 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 // values win. Docked: output is the connector and rotation 0; else no output (the stage's default
 // connector) and the panel's rotation.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
+// launch.json's rotation: 0 while docked, else the panel's (90, 180 or 270; anything else is 0).
+int launchRotation(const GameFacts& facts);
 
 // ---- Running emulators and RetroArch's files ----
 
