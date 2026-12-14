@@ -166,6 +166,12 @@ void LinuxActions::setRescueActive(bool on) {
     // it, so it is told on stage.sock too. A stage that cannot be reached has nothing to restart.
     mOpt.stageVerb(on ? "rescue-active 1" : "rescue-active 0");
 }
+void LinuxActions::clearSummon(bool overlayToo) {
+    // padd's summon keys stay set until someone clears them (the store keeps the last value). The
+    // overlay clears them at its own show and hide, which a raise left to this menu never runs.
+    mOpt.setProp(kQsSummonKey, "0");
+    if (overlayToo) mOpt.setProp(kShowOverlayKey, "0");
+}
 void LinuxActions::log(const std::string& line) { mOpt.log(line); }
 
 int64_t MonoClock::nowMs() {
