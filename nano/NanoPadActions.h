@@ -1,0 +1,227 @@
+// Custom Button Actions (Gamepad Settings > Button Mapping > Custom Button Actions and Per-App
+// Actions; docs/linux/controls.md 11.11; FEATURE-GAPS C-4e, C-4f): the rules Nano's editor writes and
+// the pad daemon carries out, header only and plain C++, so Nano's editor (NanoMenuPS3Menu.cpp's
+// actLoadRules) and thimsy-padd on Linux read one model of the keys. gammapad reads the same keys on
+// Android; it can take this header in place of its own reader after the AOSP job (Android TODO.md).
+//
+// The keys (Android's names, unchanged): a scope's prefix is persist.gammaos.gamepad. for the global
+// rules, or persist.gammaos.gamepad.pa<N>_ for the app or emulator in persist.gammaos.gamepad.pa<N>_pkg
+// (at most kMaxScopes, persist.gammaos.gamepad.pa_count of them). Under a prefix: act_count, then for
+// each rule i below it (at most kMaxRules) act<i>_code (an evdev key code; a rule with none is
+// skipped), act<i>_hold (the long press's time in ms), act<i>_s and act<i>_l (the short and the long
+// press's actions). An action is "<type>=<arg>" (parseAction); "" is no action.
+//
+// When an action fires (Presses): a rule with no long action fires its short one at the press; a rule
+// with a long action fires the short one at a release before its hold time, and the long one when the
+// button has been held that long (its release then does nothing). A hold of 0 or less is 500 ms, the
+// editor's default. The rules for the app or emulator in front take a button's place over the global
+// rule for that button (effectiveRules).
+#pragma once
+
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace android {
+namespace padactions {
+
+inline constexpr const char* kGlobalPrefix = "persist.gammaos.gamepad.";
+inline constexpr const char* kScopeCountKey = "persist.gammaos.gamepad.pa_count";
+inline constexpr int kMaxRules = 64;
+inline constexpr int kMaxScopes = 20;
+inline constexpr int kDefaultHoldMs = 500;
+
+// The key that holds a scope's app or emulator (persist.gammaos.gamepad.pa<N>_pkg).
+inline std::string scopeKey(int scope) { return std::string(kGlobalPrefix) + "pa" + std::to_string(scope) + "_pkg"; }
+// A scope's prefix: the global one for scope < 0.
+inline std::string scopePrefix(int scope) {
+    return scope < 0 ? std::string(kGlobalPrefix) : std::string(kGlobalPrefix) + "pa" + std::to_string(scope) + "_";
+}
+inline std::string countKey(const std::string& prefix) { return prefix + "act_count"; }
+// field: "code", "hold", "s" or "l".
+inline std::string ruleKey(const std::string& prefix, int i, const char* field) {
+    return prefix + "act" + std::to_string(i) + "_" + field;
+}
+
+struct Rule {
+    int code = 0;
+    int hold = 0;   // ms; <= 0 means kDefaultHoldMs when it fires
+    std::string s;  // the short press's action
+    std::string l;  // the long press's action
+    bool operator==(const Rule& o) const { return code == o.code && hold == o.hold && s == o.s && l == o.l; }
+};
+
+using Getter = std::function<std::string(const std::string& key)>;
+
+// A decimal number at the front of v, as atoi reads it (0 for none).
+inline int number(const std::string& v) { return std::atoi(v.c_str()); }
+
+// The rules under prefix, in their order, as the editor stores them: a rule whose code is not a
+// positive number is skipped.
+inline std::vector<Rule> loadRules(const Getter& get, const std::string& prefix) {
+    std::vector<Rule> out;
+    const int n = number(get(countKey(prefix)));
+    for (int i = 0; i < n && i < kMaxRules; i++) {
+        Rule r;
+        r.code = number(get(ruleKey(prefix, i, "code")));
+        if (r.code <= 0) continue;
+        r.hold = number(get(ruleKey(prefix, i, "hold")));
+        r.s = get(ruleKey(prefix, i, "s"));
+        r.l = get(ruleKey(prefix, i, "l"));
+        out.push_back(r);
+    }
+    return out;
+}
+
+// The scope whose app or emulator is pkg, or -1 (pkg empty, or no scope names it).
+inline int scopeFor(const Getter& get, const std::string& pkg) {
+    if (pkg.empty()) return -1;
+    const int n = number(get(kScopeCountKey));
+    for (int i = 0; i < n && i < kMaxScopes; i++) {
+        if (get(scopeKey(i)) == pkg) return i;
+    }
+    return -1;
+}
+
+// The rules that act while pkg is in front ("" for none), by button: the global rules, each replaced
+// by pkg's own rule for the same button. A rule with neither action is left out.
+inline std::map<int, Rule> effectiveRules(const Getter& get, const std::string& pkg) {
+    std::map<int, Rule> out;
+    for (const Rule& r : loadRules(get, kGlobalPrefix)) {
+        if (!r.s.empty() || !r.l.empty()) out[r.code] = r;
+    }
+    const int scope = scopeFor(get, pkg);
+    if (scope >= 0) {
+        for (const Rule& r : loadRules(get, scopePrefix(scope))) {
+            if (!r.s.empty() || !r.l.empty()) out[r.code] = r;
+        }
+    }
+    return out;
+}
+
+// An action's type, from the text before its '='.
+enum class Type { None, Key, App, Activity, Prop, Shell, DpadSwap, Unknown };
+
+struct Action {
+    Type type = Type::None;
+    std::string arg;    // after the first '='
+    int key = 0;        // Key: the evdev code (0 when arg is not a positive number)
+    std::string name;   // Prop: the key before the second '='
+    std::string value;  // Prop: what follows it
+};
+
+inline Action parseAction(const std::string& spec) {
+    Action a;
+    if (spec.empty()) return a;
+    const size_t eq = spec.find('=');
+    const std::string type = eq == std::string::npos ? spec : spec.substr(0, eq);
+    a.arg = eq == std::string::npos ? std::string() : spec.substr(eq + 1);
+    if (type == "key") {
+        a.type = Type::Key;
+        a.key = number(a.arg) > 0 ? number(a.arg) : 0;
+    } else if (type == "app") {
+        a.type = Type::App;
+    } else if (type == "act") {
+        a.type = Type::Activity;
+    } else if (type == "prop") {
+        a.type = Type::Prop;
+        const size_t e2 = a.arg.find('=');
+        a.name = e2 == std::string::npos ? a.arg : a.arg.substr(0, e2);
+        a.value = e2 == std::string::npos ? std::string() : a.arg.substr(e2 + 1);
+    } else if (type == "sh") {
+        a.type = Type::Shell;
+    } else if (type == "dpadswap") {
+        a.type = Type::DpadSwap;
+    } else {
+        a.type = Type::Unknown;
+    }
+    return a;
+}
+
+// What a press of a button with a rule does, over time. The caller feeds each press and release of a
+// button that has a rule, and calls tick at nextDeadline(); every call gives the actions that fire, in
+// order. A button's press while it is already down is ignored, and so is a release of a button not
+// seen pressed. Rules are given by button (effectiveRules); a press keeps the rule it started with.
+class Presses {
+ public:
+    struct Fired {
+        int code = 0;
+        bool longPress = false;
+        std::string spec;
+        bool operator==(const Fired& o) const { return code == o.code && longPress == o.longPress && spec == o.spec; }
+    };
+
+    void setRules(std::map<int, Rule> rules) { rules_ = std::move(rules); }
+    const std::map<int, Rule>& rules() const { return rules_; }
+    bool hasRule(int code) const { return rules_.count(code) != 0; }
+
+    std::vector<Fired> press(int code, int64_t nowMs) {
+        std::vector<Fired> out;
+        auto it = rules_.find(code);
+        if (it == rules_.end() || held_.count(code)) return out;
+        Held h;
+        h.rule = it->second;
+        h.downMs = nowMs;
+        if (h.rule.l.empty()) {
+            h.done = true;  // no long action: the short one fires now
+            if (!h.rule.s.empty()) out.push_back(Fired{code, false, h.rule.s});
+        }
+        held_[code] = h;
+        return out;
+    }
+
+    std::vector<Fired> release(int code, int64_t nowMs) {
+        std::vector<Fired> out = tick(nowMs);
+        auto it = held_.find(code);
+        if (it == held_.end()) return out;
+        if (!it->second.done && !it->second.rule.s.empty()) out.push_back(Fired{code, false, it->second.rule.s});
+        held_.erase(it);
+        return out;
+    }
+
+    std::vector<Fired> tick(int64_t nowMs) {
+        std::vector<Fired> out;
+        for (auto& [code, h] : held_) {
+            if (!h.done && nowMs - h.downMs >= holdMs(h.rule)) {
+                h.done = true;
+                out.push_back(Fired{code, true, h.rule.l});
+            }
+        }
+        return out;
+    }
+
+    // The next time a held button's long action is due, or -1.
+    int64_t nextDeadline() const {
+        int64_t at = -1;
+        for (const auto& [code, h] : held_) {
+            (void)code;
+            if (h.done) continue;
+            const int64_t due = h.downMs + holdMs(h.rule);
+            if (at < 0 || due < at) at = due;
+        }
+        return at;
+    }
+
+    // Every held button forgotten, nothing fired (the pad went, or the menu took the pad).
+    void clear() { held_.clear(); }
+    // One held button forgotten, nothing fired (it went without a release).
+    void forget(int code) { held_.erase(code); }
+    bool held(int code) const { return held_.count(code) != 0; }
+
+    static int64_t holdMs(const Rule& r) { return r.hold > 0 ? r.hold : kDefaultHoldMs; }
+
+ private:
+    struct Held {
+        Rule rule;
+        int64_t downMs = 0;
+        bool done = false;  // its action has fired (or it has none left to fire)
+    };
+    std::map<int, Rule> rules_;
+    std::map<int, Held> held_;
+};
+
+}  // namespace padactions
+}  // namespace android

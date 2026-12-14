@@ -168,6 +168,9 @@ constexpr Rule kRules[] = {
     {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
     // The owner's Linux settings split (W40-C9): Linux's power is the Performance Mode profiles.
     {Cap::BatterySaver, never(), kNone, "no battery saver of its own (Performance Mode's profiles instead)"},
+    {Cap::PadActionActivity, never(), kNone, "no Android activities (OQ-ACTIONS: the 'act' action stays hidden)"},
+    {Cap::PadActionLaunch, never(), kNone, "PADD-ACTIONS: the session's launch and shell half is not written (CU-W40-D5-3)"},
+    {Cap::PerAppPadActions, never(), kNone, "PADD-ACTIONS: the picker does not list emulator definitions yet (CU-W40-D5-2)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");

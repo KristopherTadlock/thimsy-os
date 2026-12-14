@@ -100,6 +100,7 @@
 #include <vector>
 
 #include "NanoPadMerge.h"
+#include "core/ButtonActions.h"
 #include "core/Chords.h"
 #include "core/HotkeyRouter.h"
 #include "core/Merger.h"
@@ -343,6 +344,8 @@ class Router {
     // The router's output to the host: keys on Thimsy Keys, stage verbs (quit-game when no stage
     // takes a close), the session's quit-game, notes.
     void flushHotkeys();
+    // The button actions that fired (and came due), carried out: taps, store writes, notes.
+    void runButtonActions();
     void publishPlayers(bool clear = false);
     // Asks the host to light every pad whose player is not the one its LEDs show.
     void showPlayers();
@@ -382,6 +385,10 @@ class Router {
     Chords chords_;
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
     std::vector<ChordAction> actions_;
+    // Custom Button Actions (core/ButtonActions.h; CU-W40-D5-1) and what fired in the call in progress,
+    // by controller.
+    ButtonActions buttons_;
+    std::vector<std::pair<int, ButtonActions::Fired>> fired_;
     int64_t now_ = 0;  // the time of the call in progress, for the key hooks
     int32_t summonSeq_ = 0;
     bool intercept_ = false;

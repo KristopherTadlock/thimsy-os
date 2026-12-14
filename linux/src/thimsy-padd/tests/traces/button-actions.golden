@@ -1,0 +1,52 @@
+bind event2 -> gpio-keys-control
+bind event3 -> adc-keys-home
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=1
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+100 route button action 310 short: key=60
+100 keys EV_KEY KEY_F2 1
+100 keys EV_SYN SYN_REPORT 0
+200 keys EV_KEY KEY_F2 0
+200 keys EV_SYN SYN_REPORT 0
+200 pad EV_MSC MSC_SERIAL 1
+200 pad EV_KEY BTN_EAST 1
+200 pad EV_SYN SYN_REPORT 0
+220 pad EV_MSC MSC_SERIAL 1
+220 pad EV_KEY BTN_EAST 0
+220 pad EV_SYN SYN_REPORT 0
+400 route button action 311 short: key=304
+400 pad EV_KEY BTN_SOUTH 1
+400 pad EV_SYN SYN_REPORT 0
+400 pad EV_KEY BTN_SOUTH 0
+400 pad EV_SYN SYN_REPORT 0
+800 route button action 311 long: dpadswap=
+800 set persist.gammaos.gamepad.analog_to_dpad="1"
+800 set persist.gammaos.gamepad.dpad_to_analog="1"
+1000 route button action 317 short: prop=sys.thimsy.padd.intercept=1
+1000 route button action: set property refused (not a gammaos key): sys.thimsy.padd.intercept
+1020 route button action 312 short: key=115
+1020 route button action: key 115 is not on Thimsy Keys yet (CU-W40-D5-1)
+1200 route button action 311 short: prop=persist.gammaos.gamepad.invert_left=1
+1200 set persist.gammaos.gamepad.invert_left="1"
+1300 intercept on
+1300 set sys.thimsy.padd.intercept="1"
+1400 tap EV_KEY BTN_TL 1
+1400 tap EV_SYN SYN_REPORT 0
+1410 tap EV_KEY BTN_TL 0
+1410 tap EV_SYN SYN_REPORT 0
+1500 intercept off
+1500 set sys.thimsy.padd.intercept="0"
+1600 route button action 310 short: key=60
+1600 keys EV_KEY KEY_F2 1
+1600 keys EV_SYN SYN_REPORT 0
+1700 keys EV_KEY KEY_F2 0
+1700 keys EV_SYN SYN_REPORT 0

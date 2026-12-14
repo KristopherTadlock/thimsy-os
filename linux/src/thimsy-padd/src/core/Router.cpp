@@ -35,8 +35,14 @@ Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(h
 
 KeyHook Router::hookFor(int controller) {
     return [this, controller](const std::vector<KeyEdge>& edges) {
-        startSelect_.keys(controller, edges);  // published after the call (runActions)
-        return chords_.keys(controller, edges, now_, &actions_);
+        // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
+        // the rest go to the Start+Select tracker and the hotkey layer as they came.
+        std::vector<KeyEdge> rest;
+        std::set<uint16_t> keep = buttons_.keys(controller, edges, now_, &fired_, &rest);
+        startSelect_.keys(controller, rest);  // published after the call (runActions)
+        const std::set<uint16_t> chordKeep = chords_.keys(controller, rest, now_, &actions_);
+        keep.insert(chordKeep.begin(), chordKeep.end());
+        return keep;
     };
 }
 
@@ -248,6 +254,7 @@ void Router::startMirror(int id, int player) {
     // Its code family (OA-76 Q10): its swap and tag by position, and the hotkey layer's positions.
     const PadCodes codes = padCodesOf(p.info);
     chords_.setControllerCodes(player, codes);
+    buttons_.setControllerCodes(player, codes);
     p.core.reset(new Mirror(p.caps, faceTagForExternal(p.info), codes));
     p.core->setKeyHook(hookFor(player));
     std::vector<OutEvent> none;  // nothing is held yet: no output
@@ -272,6 +279,7 @@ void Router::stopMirror(int id) {
     // The hotkey layer forgets the pad first: the releases drop() reports through the key hook are
     // a removal, not the player letting go (a function button held when the pad went is no tap).
     chords_.controllerGone(player);
+    buttons_.controllerGone(player);
     std::vector<OutEvent> out;
     p.core->drop(&out);  // the game sees every held button let go before the mirror goes
     if (!out.empty()) host_->mirrorEvents(player, out);
@@ -315,6 +323,7 @@ void Router::stopMerge(int id) {
         std::set<uint16_t> gone;
         merger_->detachMerged(&out, &gone);
         chords_.keysGone(Chords::kBuiltIn, gone);
+        buttons_.keysGone(Chords::kBuiltIn, gone);
         startSelect_.keysGone(Chords::kBuiltIn, gone);
         if (!out.empty()) host_->padEvents(out);
     }
@@ -424,6 +433,15 @@ void Router::applySettings(int64_t nowNs) {
     chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
     chords_.setMenuShown(on);
     startSelect_.setEnabled(StartSelect::enabledValue(host_->get(pp::kStartSelectLedKey)));
+    // Custom Button Actions: the global rules and the running definition's (CU-W40-D5-2); never the
+    // function button.
+    buttons_.readRules(get, host_->get(pp::kGameDefinitionKey));
+    {
+        std::set<uint16_t> exempt;
+        if (chords_.config().hotkey > 0) exempt.insert(static_cast<uint16_t>(chords_.config().hotkey));
+        buttons_.setExempt(exempt);
+    }
+    buttons_.setIntercept(on);
     followGame();
     if (merger_) {
         std::vector<OutEvent> out;
@@ -476,7 +494,7 @@ bool Router::twoFingerTap(int64_t nowNs) {
 
 int64_t Router::nextDeadlineNs() const {
     int64_t next = -1;
-    for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), goHomeCheckAt_}) {
+    for (int64_t at : {chords_.nextDeadlineNs(), hot_.nextDeadlineNs(), buttons_.nextDeadlineNs(), goHomeCheckAt_}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
     return next;
@@ -540,6 +558,7 @@ void Router::checkGoHome() {
 void Router::setIntercept(bool on) {
     if (on == intercept_) return;
     intercept_ = on;
+    buttons_.setIntercept(on);  // a press under way is forgotten; new ones are the menu's
     host_->interceptChanged(on);
     // Every held output let go and every axis centred, in one batch per device (Q4's pass rule: held
     // buttons released within one frame); the inputs held now are suppressed until released.
@@ -737,11 +756,54 @@ void Router::runActions() {
                 break;
         }
     }
+    runButtonActions();
     flushHotkeys();
     // Start+Select LED: only a change is written, and nothing while the setting is off.
     std::string startSelect;
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
     host_->deadline(nextDeadlineNs());
+}
+
+void Router::runButtonActions() {
+    buttons_.tick(now_, &fired_);
+    std::vector<std::pair<int, ButtonActions::Fired>> fired;
+    fired.swap(fired_);
+    const ButtonActions::Getter get = [this](const std::string& k) { return host_->get(k); };
+    for (const auto& [controller, f] : fired) {
+        host_->route("button action " + std::to_string(f.code) + (f.longPress ? " long: " : " short: ") + f.spec);
+        for (const ActionStep& s : ButtonActions::plan(controller, f.spec, get)) {
+            switch (s.kind) {
+                case ActionStep::Kind::KeyTap:
+                    // A keyboard key, on Thimsy Keys, as the hotkey router taps its keys. Thimsy Keys
+                    // has no system or media keys yet (Volume, Power, Back, Home...): those are noted
+                    // (CU-W40-D5-1; TODO.md W40-D5b).
+                    if (!hot_.tapKey(s.code, now_, &hotOut_)) {
+                        host_->route("button action: key " + std::to_string(s.code) +
+                                     " is not on Thimsy Keys yet (CU-W40-D5-1)");
+                    }
+                    break;
+                case ActionStep::Kind::PadTap: {
+                    const uint16_t code = buttons_.deviceCode(controller, s.code);
+                    const std::vector<OutEvent> tap{OutEvent{Dev::Pad, EV_KEY, code, 1},
+                                                    OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0},
+                                                    OutEvent{Dev::Pad, EV_KEY, code, 0},
+                                                    OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}};
+                    if (controller == Chords::kBuiltIn) {
+                        host_->padEvents(tap);
+                    } else {
+                        host_->mirrorEvents(controller, tap);
+                    }
+                    break;
+                }
+                case ActionStep::Kind::Set:
+                    host_->set(s.key, s.value);
+                    break;
+                case ActionStep::Kind::Note:
+                    host_->route("button action: " + s.value);
+                    break;
+            }
+        }
+    }
 }
 
 void Router::publishPlayers(bool clear) {

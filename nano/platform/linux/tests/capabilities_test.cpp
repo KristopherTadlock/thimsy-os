@@ -157,6 +157,9 @@ TEST_F(CapabilityRulesTest, NeverAndDefines) {
     EXPECT_FALSE(caps->has(Cap::Notifications));       // Never: no marker turns it on
     EXPECT_FALSE(caps->has(Cap::AppButtonMappings));
     EXPECT_FALSE(caps->has(Cap::BatterySaver));        // W40-C9: Android's alone
+    EXPECT_FALSE(caps->has(Cap::PadActionActivity));   // W40-D5: Android activities
+    EXPECT_FALSE(caps->has(Cap::PadActionLaunch));     // W40-D5: the session's half, later
+    EXPECT_FALSE(caps->has(Cap::PerAppPadActions));    // W40-D5: the picker lists packages
     EXPECT_TRUE(caps->has(Cap::FactoryReset));         // its marker
     EXPECT_FALSE(caps->has(Cap::Applications));        // a runtime key, not a marker
     // This test program is built without the feature defines.

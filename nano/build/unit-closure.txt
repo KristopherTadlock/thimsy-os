@@ -53,6 +53,7 @@ NanoOtaVersion_test	-	-
 NanoOverlayPause_test	-	-
 NanoOverlayRaise_test	-	-
 NanoOwnedFiles_test	NanoJson.cpp NanoOwnedFiles.cpp	-
+NanoPadActions_test	-	-
 NanoPadLights_test	NanoJson.cpp	-
 NanoPadMerge_test	NanoJson.cpp	-
 NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	openssl/evp.h openssl/sha.h zlib.h

@@ -725,6 +725,17 @@ enum class Cap {
     // battery saver. The firmware only; Linux hides it (the owner's Linux settings split of
     // 2026-12-11, W40-C9): its power is the Performance Mode profiles.
     BatterySaver,
+    // Custom Button Actions' Launch Activity: an Android activity. The firmware only; Linux has no
+    // activities (OQ-ACTIONS, DECISIONS.md CU-W40-D5-3).
+    PadActionActivity,
+    // Custom Button Actions' Launch App and Run Shell Command. The firmware; on Linux once the
+    // session carries them out (a library entry or definition launched, a command run as the nano
+    // user under the shell gate: OQ-ACTIONS), not yet (CU-W40-D5-3).
+    PadActionLaunch,
+    // Gamepad Settings > Button Mapping > Per-App Actions: rules for the app in front. The firmware;
+    // on Linux once its picker lists emulator definitions, which padd already keys the rules by
+    // (sys.thimsy.game.definition; CU-W40-D5-2).
+    PerAppPadActions,
     Count                // not a capability: how many there are
 };
 
