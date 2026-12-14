@@ -8,6 +8,7 @@ display's id from the other screen (the built-in screen's 720x720), and never ag
 build cannot run. There is no Dual Screen on Linux, so nothing to match there.
 """
 import os
+import re
 
 from tests import util
 from tests.unit import test_dual_screen as dual
@@ -101,22 +102,22 @@ class HoldTheGame(dual.Sections):
         self.assertNotIn("mSwapHoldUntilMs", ask)
         self.assertNotIn("kSwapAfterRevertMs", ask)
         answer = dual.function(mm, "void NanoMenu::mainScreenAnswer(bool keep) {")
-        self.assertIn("nanoscreen::swapHoldAfterAnswer(nowMs, true, mSwapTryDoneMs)", answer)
+        self.assertIn("nanoscreen::swapHoldAfterAnswer(nowMs, true, mSwapTryDoneMs, mSwapSettleMs.load())", answer)
         # Keep shortens the hold also when the resume already waits out the hold (the menu came down, or a
         # touch-only re-raise suspended nothing): mSwapFroze is false there, the waiting resume is not.
         self.assertLess(answer.index("if (swapHoldInForce())"),
-                        answer.index("nanoscreen::swapHoldAfterAnswer(nowMs, true, mSwapTryDoneMs)"))
+                        answer.index("nanoscreen::swapHoldAfterAnswer(nowMs, true, mSwapTryDoneMs, mSwapSettleMs.load())"))
         inforce = dual.function(self.left(OVERLAY), "bool NanoMenu::swapHoldInForce() {")
         self.assertIn("std::lock_guard<std::mutex> lk(mSwapResumeMutex);", inforce)
         self.assertIn("return mSwapFroze || mSwapResumePending;", inforce)
         revert = dual.function(mm, "void NanoMenu::mainScreenRevert() {")
-        self.assertIn("nanoscreen::swapHoldAfterAnswer((long)android::uptimeMillis(), false, mSwapTryDoneMs)", revert)
+        self.assertIn("nanoscreen::swapHoldAfterAnswer((long)android::uptimeMillis(), false, mSwapTryDoneMs, mSwapSettleMs.load())", revert)
         # Revert and B hold the game again (6 s from the answer, not from the countdown's end): a game that
         # is running is frozen, one held already (or its resume waiting) only has its hold moved.
         self.assertIn("swapRefreeze(nanoscreen::swapHoldAfterAnswer(", revert)
         tick = dual.function(mm, "void NanoMenu::mainScreenTick() {")
         elsewhere = tick[tick.index("if (mMainTrialOpen && main != \"panel\") {"):]
-        self.assertIn("swapRefreeze(nanoscreen::swapHoldAfterAnswer(now, false, mSwapTryDoneMs), \"the trial ended elsewhere\");",
+        self.assertIn("swapRefreeze(nanoscreen::swapHoldAfterAnswer(now, false, mSwapTryDoneMs, mSwapSettleMs.load()), \"the trial ended elsewhere\");",
                       elsewhere)
         # A trial left open while the overlay was down is closed, not taken for one that ended elsewhere.
         self.assertIn("if (mMainTrialOpen && nanoscreen::mainTrialOver(now, mMainTrialEndMs)) {", tick)
@@ -129,7 +130,7 @@ class HoldTheGame(dual.Sections):
         self.assertIn("if (mSwapRefreezeAtMs.load() == 0) {", keep_fail)
         self.assertLess(keep_fail.index("if (mSwapRefreezeAtMs.load() == 0) {"), keep_fail.index("swapRefreeze("))
         self.assertIn("(long)mSwapRevertHoldMs.load()", keep_fail)
-        self.assertIn("nanoscreen::swapHoldAfterAnswer(now, false, mSwapTryDoneMs)", keep_fail)
+        self.assertIn("nanoscreen::swapHoldAfterAnswer(now, false, mSwapTryDoneMs, mSwapSettleMs.load())", keep_fail)
         # A refusal gives the game back at once.
         self.assertIn("swapRefused();   // refused: nothing changed, the game runs again", result)
 
@@ -187,9 +188,9 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         call = dual.function(self.left(MONITOR_MODE), "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
         guard = call[call.index("if (call == MSC_TRY && mSwapHoldUntilMs.load() > 0) {"):]
         # The three times come from one answer, in the worker that gets it (the overlay may be down).
-        self.assertIn("mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAtTryResult(ok, secs, doneMs, kTrialSecs));", guard)
+        self.assertIn("mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));", guard)
         self.assertIn("mSwapRevertHoldMs.store((int64_t)nanoscreen::swapRevertHoldAtTryResult(ok, secs, doneMs, kTrialSecs));", guard)
-        self.assertIn("swapArmRefreeze(nanoscreen::swapRefreezeAtTryResult(ok, secs, doneMs, kTrialSecs));", guard)
+        self.assertIn("swapArmRefreeze(nanoscreen::swapRefreezeAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));", guard)
         self.assertIn("mSwapTryDoneMs = doneMs;", guard)
 
     def test_the_game_runs_while_the_prompt_is_open(self):
@@ -339,3 +340,75 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         readme = doc("README.md")
         self.assertNotIn("it stays held\n  while Keep This Main Screen? is open", readme)
         self.assertIn("then it runs again through the Keep This Main Screen? countdown", readme.replace("\n  ", " "))
+
+
+class SettleWaitIsMeasurable(dual.Sections):
+    """hold52: the settle wait is a guess at a safe limit; persist.gammaos.nano.swap_settle_ms lets the Cube measure it."""
+
+    def test_the_property_is_read_once_when_the_swap_is_asked_for(self):
+        mm = self.left(MONITOR_MODE)
+        chosen = dual.function(mm, "void NanoMenu::mainScreenChosen(int sel) {")
+        self.assertIn("property_get(nanoscreen::kSwapSettleProp, v, \"\");", chosen)
+        self.assertIn("mSwapSettleMs.store(nanoscreen::swapSettleMs(v));", chosen)
+        self.assertLess(chosen.index("swapSettleMs(v)"), chosen.index("swapFreezeGame();"))
+        self.assertLess(chosen.index("swapFreezeGame();"), chosen.index("mainScreenCall(MSC_TRY"))
+        # Not anywhere else (never per frame).
+        self.assertEqual(mm.count("property_get(nanoscreen::kSwapSettleProp"), 1)
+        for rel in ("NanoMenuOverlay.cpp", "NanoMenuRender.cpp", "NanoMenu.cpp"):
+            self.assertNotIn("kSwapSettleProp", self.left(NANO + rel), rel)
+        header = self.left(NANO + "NanoScreenChoice.h")
+        self.assertIn('"persist.gammaos.nano.swap_settle_ms"', header)
+        self.assertIn("inline constexpr long kSwapSettleMinMs = 500;", header)
+        self.assertIn("v > kSwapAfterTryMs ? kSwapAfterTryMs : v", header)
+
+    def test_every_settle_hold_takes_the_value_read_for_this_swap(self):
+        # The constant is the default and the upper end of the clamp only: nothing else uses it.
+        for rel in ("NanoMenuMonitorMode.cpp", "NanoMenuOverlay.cpp", "NanoMenu.cpp"):
+            self.assertNotIn("kSwapAfterTryMs", self.left(NANO + rel).replace("kSwapAfterTryMs));", ""), rel)
+        header = self.left(NANO + "NanoScreenChoice.h")
+        body = header[header.index("inline constexpr long swapHoldAfterAnswer("):]
+        for fn in ("swapHoldAfterAnswer(long nowMs, bool keep, long tryAnsweredMs, long settleMs)",
+                   "swapRefreezeAtTryResult(bool ok, int trialSecs, long doneMs, int trialCapSecs, long settleMs)",
+                   "swapHoldAtTryResult(bool ok, int trialSecs, long doneMs, int trialCapSecs, long settleMs)"):
+            self.assertIn(fn, header)
+        self.assertNotIn("+ kSwapAfterTryMs", body)
+        mm = self.left(MONITOR_MODE)
+        self.assertNotIn("kSwapAfterTryMs", mm)
+        # The Keep path, the try-result path and the no-trial path all use the member.
+        call = dual.function(mm, "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
+        self.assertIn("const long settleMs = mSwapSettleMs.load();", call)
+        result = dual.function(mm, "void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long doneMs) {")
+        self.assertIn("mSwapHoldUntilMs.store((int64_t)(doneMs + mSwapSettleMs.load()));", result)
+        calls = re.findall(r"swapHoldAfterAnswer\(([^;]*);", mm)
+        self.assertEqual(len(calls), 5)
+        for c in calls:
+            self.assertIn("mSwapSettleMs.load()", c)
+
+    def test_the_timing_is_logged_once_per_swap(self):
+        mm = self.left(MONITOR_MODE)
+        call = dual.function(mm, "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
+        self.assertIn("system_server answered the swap %ld ms after it was asked (ok %d), settle wait %ld ms", call)
+        self.assertIn("main screen: settle wait %ld ms for this swap", mm)
+        ov = self.left(OVERLAY)
+        later = dual.function(ov, "void NanoMenu::swapResumeLater(const nanosuspend::Target& t) {")
+        self.assertIn("runs again, %ld ms after the answer (settle wait %ld ms); display 0 settled %ld ms after the answer", later)
+        self.assertIn("mDisplaySizeChangedMs.store((long)uptimeMillis());", ov)
+        # In the resume thread and the one-time size change: no per-frame logging added.
+        resize = dual.function(ov, "bool NanoMenu::resizeFlingerSurface(int lw, int lh) {")
+        self.assertEqual(resize.count("mDisplaySizeChangedMs.store("), 1)
+
+    def test_the_test_and_the_evidence_are_recorded(self):
+        def doc(name):
+            return util.slurp(os.path.join(util.ROOT, name), text=True)
+        todo = doc("TODO.md")
+        section = todo[todo.index("### A game over a main screen swap"):todo.index("### Review fixes for build 51")]
+        self.assertIn("Find the safe settle limit", section)
+        for value in ("3000", "2000", "1500", "1000"):
+            self.assertIn(value, section)
+        self.assertIn("persist.gammaos.nano.swap_settle_ms", section)
+        self.assertIn("PPSSPP 1.20.4 draws a too-large cropped picture", section)
+        self.assertIn("runVulkanRenderLoop: Already running", section)
+        od = doc("OWNER_DECISIONS_45.md")
+        self.assertIn("### dualcrash52-6:", od)
+        self.assertIn("### dualcrash52-7:", od)
+        self.assertIn("Source Crop `0 0 720 720`", od)

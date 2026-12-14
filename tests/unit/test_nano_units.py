@@ -1243,7 +1243,18 @@ class UsbDockWiring(util.TestCase):
                       "                                           !mMtpStall.copyDevs(look.files).empty());\n", mtp)
         self.assertIn("    if (devsKnown) return false;", mtp)
         self.assertIn("        f.dev = st.st_dev;\n", mtp)
-        self.assertIn("    return writebuf::storageBusy(mWbufBusy, devs, nowMs);\n", mtp)
+        self.assertIn("    return writebuf::storageBusy(shared.busy, devs, nowMs);\n", mtp)
+        # nano-wbuf is detached and outlives the process's static teardown (the build 51 tombstone: "pthread_mutex_lock
+        # called on a destroyed mutex" in writeBufferLoop, wbufexit52): the mutex it locks is a heap object that is
+        # never freed, not a NanoMenu member or a static object, and the thread holds no other lock.
+        self.assertIn("    static WbufShared* const shared = new WbufShared;   // leaked on purpose\n", mtp)
+        self.assertIn("    WbufShared& shared = wbufShared();", loop)
+        self.assertEqual(loop.count("std::lock_guard<std::mutex>"), 1)
+        self.assertIn("std::lock_guard<std::mutex> g(shared.lock);", loop)
+        self.assertNotIn("mWbufLock", mtp)
+        self.assertNotIn("mWbufBusy", mtp)
+        self.assertNotIn("mWbufLock", SdAdoptWiring.added(patch, "NanoMenu.h"))
+        self.assertNotIn("static std::mutex", loop)
         # Only the copy's own storage: the watched files' devices, not those of files written lately.
         self.assertIn("    const std::vector<uint64_t> devs = mMtpStall.copyDevs(files);\n", mtp)
         # Writes in flight apart from reads, from each device's inflight file.
