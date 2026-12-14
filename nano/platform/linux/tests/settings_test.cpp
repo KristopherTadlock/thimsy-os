@@ -415,7 +415,7 @@ TEST(LinuxCapabilities, ClaimsNothingLinuxDoesNotImplement) {
     }
     EXPECT_TRUE(caps->has(nanoplat::Cap::ShaderStatusEveryCustomType));
     EXPECT_FALSE(caps->has(nanoplat::Cap::GlobalShaders));
-    EXPECT_FALSE(caps->has(nanoplat::Cap::CustomShaders));   // SH3
+    EXPECT_FALSE(caps->has(nanoplat::Cap::CustomShaders));   // no thimsy-shaderc (CU-W40-D6-3)
     EXPECT_FALSE(caps->has(nanoplat::Cap::FactoryReset));
     EXPECT_FALSE(caps->has(nanoplat::Cap::RebootRecovery));
     EXPECT_FALSE(caps->has(nanoplat::Cap::OtaUpdate));   // OA-16

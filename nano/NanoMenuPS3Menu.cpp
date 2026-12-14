@@ -44,6 +44,7 @@
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
+#include "NanoShadeCompile.h" // custom presets: the compile driver's status and its start (W40-D6c)
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
@@ -110,6 +111,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
+#include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
 
 namespace android {
 
@@ -11026,6 +11028,17 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
         if (preset.empty()) return std::string("None");
         std::string base = preset.substr(preset.find_last_of('/') + 1);
         const gs_type curType = gsCurType();
+        // Where Nano launches the compile, its status comes first while it is not ok (slang design
+        // 10): "Preparing..." while shaderc runs, a failure with the first line of .shader_error.
+        if (gs_type_is_custom(curType) && nanoshade::running()) {
+            const thimsy::shade::ShadeShown shown = nanoshade::shown();
+            const char* reason = gs_status_reason(gs_status_parse(shown.compile.c_str()));
+            if (reason) {
+                std::string v = base + "  " + trDyn(reason);
+                if (!shown.errorLine.empty()) v += ": " + shown.errorLine;
+                return v;
+            }
+        }
         if (curType == GS_TYPE_CUSTOM_GL ||
             (gs_type_is_custom(curType) && nanoplat::get().has(nanoplat::Cap::ShaderStatusEveryCustomType))) {
             char st[PROPERTY_VALUE_MAX] = {};
@@ -11924,19 +11937,25 @@ const int kNumShaderTypes = GS_MENU_COUNT;
 const char* kShaderMetaDir  = "/data/media/0/GammaShader";
 const char* kShaderMetaPath = "/data/media/0/GammaShader/" GS_PARAM_META_FILE;
 const char* kShaderValsPath = "/data/media/0/GammaShader/" GS_PARAM_VALUES_FILE;
-// Roots the custom-preset browser starts from. nano runs as root so it can read all
-// of these (including the RetroArch app-private library); SurfaceFlinger then loads
-// the chosen preset from the same path directly (it holds DAC_READ_SEARCH). The
-// canonical /data/data path is used for RetroArch so SF never has to chase the
-// /data/user/0 symlink. raConfig: the RetroArch Folder's config folder when that folder has
-// been moved (Move Emulator Files), path otherwise.
-struct GsRoot { const char* path; const char* label; bool raConfig; };
+// Roots the custom-preset browser starts from; each one's folder is the platform's
+// (platform/seams/ShaderCompile.h: Android's GammaShader, RetroArch's app-private shaders and
+// its internal-storage config, which nano reads as root and SurfaceFlinger loads in place; Linux's
+// GammaShader, RetroArch's own shader folder and its config folder). raConfig: the RetroArch
+// Folder's config folder when that folder has been moved (Move Emulator Files), the platform's
+// otherwise. The same roots are the shader compiler's --root list where Nano launches it.
+using GsRootKind = nanoseam::shadercompile::Root;
+struct GsRoot { GsRootKind kind; const char* label; bool raConfig; };
 const GsRoot kShaderRoots[] = {
-    {"/data/media/0/GammaShader",                      "Global Shaders",    false},
-    {"/data/data/com.retroarch.aarch64/shaders",       "RetroArch Shaders", false},
-    {"/data/media/0/RetroArch/config",                 "RetroArch Presets", true},
+    {GsRootKind::GammaShader,      "Global Shaders",    false},
+    {GsRootKind::RetroArchShaders, "RetroArch Shaders", false},
+    {GsRootKind::RetroArchPresets, "RetroArch Presets", true},
 };
 const int kNumShaderRoots = (int)(sizeof(kShaderRoots) / sizeof(kShaderRoots[0]));
+
+std::string gsRootPath(const GsRoot& r, const std::string& raDir) {
+    if (r.raConfig && !raDir.empty()) return raDir + "/config";
+    return nanoseam::shadercompile::rootPath(r.kind);
+}
 
 // An option chooser row's spec, "key|v1:l1,v2:l2,...|title", from one of the shared lists.
 std::string gsOptSpec(const char* key, const gs_option* opts, int n, const char* title) {
@@ -12458,6 +12477,17 @@ void NanoMenu::shaderMetaTick() {
             sSeen = target;
         }
     }
+    // Where Nano launches the compile, a preset's parameters land when its compile ends, which can
+    // be long after the 4 s a change arms: look again for 4 s after each end.
+    if (nanoshade::running()) {
+        static unsigned long sEndsSeen = 0;
+        const unsigned long ends = nanoshade::ends();
+        if (ends != sEndsSeen) {
+            sEndsSeen = ends;
+            mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
+            mDisplayDirty = true;
+        }
+    }
     if (mShaderMetaDeadlineMs == 0) return;
     if ((long)android::uptimeMillis() > mShaderMetaDeadlineMs) { mShaderMetaDeadlineMs = 0; return; }
     struct stat st;
@@ -12470,6 +12500,23 @@ void NanoMenu::shaderMetaTick() {
     }
 }
 
+// Where Nano launches the custom-preset compile (Linux), the driver's thread, with the browser's
+// roots that exist as shaderc's --root list (nanoshade::start does nothing elsewhere). Called from
+// the loop's half-second checks once storage is up; acts once per process.
+void NanoMenu::shaderCompileStart() {
+    static bool sStarted = false;
+    if (sStarted) return;
+    sStarted = true;
+    const std::string raDir = retroarchDirRaw();
+    std::vector<std::string> roots;
+    for (int i = 0; i < kNumShaderRoots; i++) {
+        const std::string root = gsRootPath(kShaderRoots[i], raDir);
+        struct stat st;
+        if (!root.empty() && stat(root.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) roots.push_back(root);
+    }
+    nanoshade::start(roots);
+}
+
 // Open the custom-preset browser at the RetroArch subfolder that matches the active
 // shader type (shaders_glsl for GLSL, shaders_slang for Vulkan/.slangp). The parent
 // levels are pushed first so Back still walks up to RetroArch Shaders, the roots list
@@ -12478,11 +12525,8 @@ void NanoMenu::shaderMetaTick() {
 void NanoMenu::shaderOpenBrowserDefault() {
     // Roots level first (Back target: GammaShader + the other roots).
     { Ps3Level lvl; buildShaderBrowser(std::string(), lvl); mPs3Stack.push_back(lvl); }
-    // Find the RetroArch shaders root among the browser roots.
-    std::string raRoot;
-    for (int i = 0; i < kNumShaderRoots; i++)
-        if (strstr(kShaderRoots[i].path, "com.retroarch") && strstr(kShaderRoots[i].path, "shaders"))
-            { raRoot = kShaderRoots[i].path; break; }
+    // The RetroArch shaders root among the browser roots.
+    const std::string raRoot = nanoseam::shadercompile::rootPath(GsRootKind::RetroArchShaders);
     struct stat st;
     if (raRoot.empty() || stat(raRoot.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
     { Ps3Level lvl; buildShaderBrowser(raRoot, lvl); mPs3Stack.push_back(lvl); }
@@ -12509,8 +12553,7 @@ void NanoMenu::buildShaderBrowser(const std::string& path, Ps3Level& out) {
         out.title = "Custom Shader";
         const std::string raDir = retroarchDirRaw();
         for (int i = 0; i < kNumShaderRoots; i++) {
-            const std::string root = kShaderRoots[i].raConfig && !raDir.empty()
-                                   ? raDir + "/config" : std::string(kShaderRoots[i].path);
+            const std::string root = gsRootPath(kShaderRoots[i], raDir);
             struct stat st;
             if (stat(root.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
                 row(kShaderRoots[i].label, QA_SHADER_BROWSE, root, 22);
@@ -12569,6 +12612,7 @@ void NanoMenu::shaderSelectPreset(const std::string& path) {
     unlink(kShaderValsPath);
     mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
     mShaderParams.clear();
+    nanoshade::nudge();   // where Nano launches the compile: look the preset up now
     // Stay in the file browser so the user can try shaders back to back: the chosen
     // preset applies live (SurfaceFlinger reloads on the prop change) and the browser
     // row marks the active one (see resolvePs3ItemValue). No stack pop, no menu close.

@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "Η λίστα παιχνιδιών άλλαξε. Επιλέξτε ξανά το παιχνίδι.",
  "The game did not start": "Το παιχνίδι δεν ξεκίνησε",
  "The app did not start": "Η εφαρμογή δεν ξεκίνησε",
- "It was stopped. You can try again.": "Διακόπηκε. Μπορείτε να δοκιμάσετε ξανά."
+ "It was stopped. You can try again.": "Διακόπηκε. Μπορείτε να δοκιμάσετε ξανά.",
+ "Incompatible (this device)": "Μη συμβατό (αυτή η συσκευή)",
+ "Native pixels not available on this GPU": "Τα εγγενή pixel δεν είναι διαθέσιμα σε αυτή τη GPU"
 }

@@ -126,8 +126,9 @@ constexpr Rule kRules[] = {
     {Cap::GlobalShaders, shaders(), kNone, "SHADER-PKG: libthimsy-plane and the built-in bundles"},
     // The runner publishes sys.gammaos.shader.status for every custom type.
     {Cap::ShaderStatusEveryCustomType, always(), kNone, "the one runner publishes the status for every type"},
-    // No custom preset runs until thimsy-shaderc and the session's compile runner ship (SH3).
-    {Cap::CustomShaders, marker("custom-shaders"), kNone, "SHADER-CUSTOM: thimsy-shaderc (SH3, OA-82 Q3)"},
+    // A custom preset is compiled by thimsy-shaderc, which the session runs for Nano (W40-D6), and
+    // its bundle drawn by the runner Global Shaders needs: the package's marker and the runner both.
+    {Cap::CustomShaders, shaders(), marker("custom-shaders"), "SHADER-CUSTOM: thimsy-shaderc and the runner (SH3, CU-W40-D6-3)"},
     // The catch-up's capabilities.
     {Cap::Applications, runtimeKey("sys.thimsy.apps.listed"), kNone, "APPS: the list is not empty"},
     {Cap::Fan, deviceFlag("fan"), kNone, "SESSION-SYS: device.json's fan block (not the importer's fans)"},

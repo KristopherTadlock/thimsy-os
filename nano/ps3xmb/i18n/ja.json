@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "ゲームリストが変わりました。もう一度ゲームを選択してください。",
  "The game did not start": "ゲームを起動できませんでした",
  "The app did not start": "アプリを起動できませんでした",
- "It was stopped. You can try again.": "停止しました。もう一度お試しください。"
+ "It was stopped. You can try again.": "停止しました。もう一度お試しください。",
+ "Incompatible (this device)": "互換性なし (このデバイス)",
+ "Native pixels not available on this GPU": "このGPUではネイティブピクセルを使用できません"
 }

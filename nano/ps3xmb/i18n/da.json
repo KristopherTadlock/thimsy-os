@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "Spillisten er ændret. Vælg spillet igen.",
  "The game did not start": "Spillet startede ikke",
  "The app did not start": "Appen startede ikke",
- "It was stopped. You can try again.": "Den blev stoppet. Du kan prøve igen."
+ "It was stopped. You can try again.": "Den blev stoppet. Du kan prøve igen.",
+ "Incompatible (this device)": "Inkompatibel (denne enhed)",
+ "Native pixels not available on this GPU": "Oprindelige pixels er ikke tilgængelige på denne GPU"
 }

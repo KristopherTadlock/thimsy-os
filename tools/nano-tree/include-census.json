@@ -1229,12 +1229,14 @@
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
     "nano:NanoSettingRows.h",
+    "nano:NanoShadeCompile.h",
     "nano:NanoTextWrap.h",
     "nano:NanoVideo.h",
     "nano:platform/seams/BtPairing.h",
     "nano:platform/seams/Clock.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/Radios.h",
+    "nano:platform/seams/ShaderCompile.h",
     "nano:shade/GlobalShaderModel.h",
     "nano:stb_image.h",
     "shim:compat/include/cutils/properties.h",
@@ -1844,6 +1846,20 @@
   "NanoSdMove.h": {
    "includes": [
     "nano:NanoAppFiles.h"
+   ]
+  },
+  "NanoShadeCompile.cpp": {
+   "includes": [
+    "nano:NanoFrameFlag.h",
+    "nano:NanoPlatform.h",
+    "nano:NanoShadeCompile.h",
+    "nano:platform/seams/ShaderCompile.h",
+    "shim:compat/include/utils/Log.h"
+   ]
+  },
+  "NanoShadeCompile.h": {
+   "includes": [
+    "nano:shade/ShadeCompile.h"
    ]
   },
   "NanoShareConfig.cpp": {
@@ -2465,6 +2481,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/ShaderCompile.cpp": {
+   "includes": [
+    "nano:platform/seams/ShaderCompile.h"
+   ]
+  },
   "platform/firmware/ShareSecrets.cpp": {
    "includes": [
     "nano:platform/seams/ShareSecrets.h",
@@ -2847,6 +2868,12 @@
   "platform/host/Pdf.cpp": {
    "includes": [
     "nano:platform/seams/Pdf.h"
+   ]
+  },
+  "platform/host/ShaderCompile.cpp": {
+   "includes": [
+    "nano:platform/linux/ShaderCompileFiles.h",
+    "nano:platform/seams/ShaderCompile.h"
    ]
   },
   "platform/host/ShareSecrets.cpp": {
@@ -3267,6 +3294,26 @@
   "platform/linux/Settings.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/ShaderCompile.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/ControlKeys.h",
+    "nano:platform/linux/ShaderCompileIo.h",
+    "nano:platform/seams/ShaderCompile.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/ShaderCompileFiles.h": {
+   "includes": [
+    "nano:shade/ShadeCompile.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/ShaderCompileIo.h": {
+   "includes": [
+    "nano:platform/linux/ShaderCompileFiles.h"
    ]
   },
   "platform/linux/ShareSecrets.cpp": {
@@ -4051,6 +4098,14 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/shader_compile_test.cpp": {
+   "includes": [
+    "missing:ShaderCompileIo.h",
+    "missing:compat_test_util.h",
+    "nano:shade/ShadeCompile.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/shares_test.cpp": {
    "includes": [
     "missing:Settings.h",
@@ -4097,6 +4152,11 @@
    "includes": [
     "android:media/YuvLayout.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/seams/ShaderCompile.h": {
+   "includes": [
+    "nano:shade/ShadeCompile.h"
    ]
   },
   "platform/seams/Updater.h": {
@@ -7867,6 +7927,12 @@
     ]
    }
   },
+  "NanoShadeCompile.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "NanoShareConfig.cpp": {
    "modules": [
     "gammaos-nano"
@@ -8348,6 +8414,12 @@
    "needs": {}
   },
   "platform/firmware/Settings.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/ShaderCompile.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -9291,6 +9363,7 @@
    "NanoSyncthing.cpp": "",
    "NanoMenuSyncthing.cpp": "",
    "NanoMenuPS3Menu.cpp": "",
+   "NanoShadeCompile.cpp": "",
    "NanoMenuMinima.cpp": "",
    "NanoEsdeTheme.cpp": "",
    "NanoEsdeSystemName.cpp": "",
@@ -9419,6 +9492,7 @@
    "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Radios.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SyncthingPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

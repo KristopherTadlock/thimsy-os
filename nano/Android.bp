@@ -84,6 +84,7 @@ cc_binary {
         "NanoSyncthing.cpp",        // Syncthing REST client + model
         "NanoMenuSyncthing.cpp",    // Syncthing screens (Settings > Syncthing)
         "NanoMenuPS3Menu.cpp",
+        "NanoShadeCompile.cpp",     // custom global shaders' compile driver (does nothing on Android; W40-D6c)
         "NanoMenuMinima.cpp",
         "NanoEsdeTheme.cpp",
         "NanoEsdeSystemName.cpp",   // ES-DE system names (host-tested)

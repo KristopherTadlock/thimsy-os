@@ -13,9 +13,9 @@
 # nothing untracked reaches the image; the local site is this folder, and the
 # version is the commit, so each commit builds again.
 #
-# Nothing starts it yet: the launch policy and the session's request come with
-# SHADER-CUSTOM, which also adds the feature marker Cap::CustomShaders reads
-# (after SHADE-CHAIN's runner reads <target>:<key>, W37-shade-1, OA-82 Q3).
+# Nano's launch policy (nano/shade/ShadeCompile.h) asks thimsy-session for each
+# compile, and the session's ShaderCompile module runs it under the limits
+# (SHADER-CUSTOM, docs/linux/DECISIONS.md CU-W40-D6-1 to 3).
 THIMSY_SHADERC_VERSION = $(or $(THIMSY_GIT_SHA),dev)
 THIMSY_SHADERC_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-shaderc
 THIMSY_SHADERC_SITE_METHOD = local
@@ -42,5 +42,14 @@ define THIMSY_SHADERC_NANO_UNPACK
 		$(addprefix nano-$(THIMSY_GIT_SHA)/,$(THIMSY_SHADERC_NANO_FILES))
 endef
 THIMSY_SHADERC_POST_RSYNC_HOOKS += THIMSY_SHADERC_NANO_UNPACK
+
+# The feature marker Nano's Linux capabilities read (nano/platform/linux/
+# Capabilities.h: /usr/share/thimsy/features/<name>): Cap::CustomShaders, with
+# the shader runner, offers the Custom shader types and their rows (W40-D6c).
+define THIMSY_SHADERC_INSTALL_MARKER
+	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/custom-shaders
+endef
+THIMSY_SHADERC_POST_INSTALL_TARGET_HOOKS += THIMSY_SHADERC_INSTALL_MARKER
 
 $(eval $(cmake-package))

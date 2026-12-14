@@ -588,7 +588,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `ManualViewer` | define `NANO_FEATURE_PDF` | PDF: NANO_WITH_PDF |
 | `GlobalShaders` | shaders shipped | SHADER-PKG: libthimsy-plane and the built-in bundles |
 | `ShaderStatusEveryCustomType` | always | the one runner publishes the status for every type |
-| `CustomShaders` | marker `custom-shaders` | SHADER-CUSTOM: thimsy-shaderc (SH3, OA-82 Q3) |
+| `CustomShaders` | the shader runner (as `GlobalShaders`) and marker `custom-shaders` | SHADER-CUSTOM: thimsy-shaderc and the runner (SH3, CU-W40-D6-3) |
 | `Applications` | runtime key `sys.thimsy.apps.listed` | APPS: the list is not empty |
 | `Fan` | device flag `ro.thimsy.device.fan` | SESSION-SYS: device.json's `fan` block (not the importer's `fans`) |
 | `Leds` | device flag `ro.thimsy.device.leds` | RGB-LED: device.json's RGB `leds` block, which thimsy-session's Leds module drives |

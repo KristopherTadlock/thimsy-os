@@ -4056,6 +4056,7 @@ private:
     std::string shaderTypeLabel();                    // friendly label of the active shader for the menu row
     void shaderRebuildOpenLevel();                    // rebuild the open GammaShader/Params level in place (keep cursor)
     void shaderMetaTick();                            // per-frame: pick up custom .shader_param_meta once SF publishes it
+    void shaderCompileStart();                        // the custom-preset compile driver, where Nano launches it (W40-D6c)
     void quickKillApps(bool includeForeground, overlaypause::Release release = overlaypause::Release::kNone);   // release: the game's pause, let go after the sweep
     void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
     void buildRecentSubmenu(Ps3Level& out);

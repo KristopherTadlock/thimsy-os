@@ -80,6 +80,15 @@ class FakeIo : public ShadeIo {
         spawned.push_back(job);
         return true;
     }
+    std::vector<CompileEnd> ends;  // what pollEnd reports, one a call
+    int polls = 0;
+    bool pollEnd(CompileEnd* out) override {
+        polls++;
+        if (ends.empty()) return false;
+        *out = ends.front();
+        ends.erase(ends.begin());
+        return true;
+    }
 };
 
 std::string indexPath(const std::string& preset) {
@@ -579,4 +588,132 @@ TEST(ShadeCompileLinux, TheResultRoundTrips) {
     unsigned long id = 0;
     for (const char* bad : {"", "5", "5 exited", "x exited 0", "5 exploded 0", "5 exited -1"})
         EXPECT_FALSE(ls::resultParse(bad, &id, &e)) << bad;
+}
+
+// ---- The driver: moments by observation (W40-D6c) -----------------------------------------------
+
+namespace {
+ShadeKeys keys(const char* enable, const char* type, const char* preset = "", const char* target = "") {
+    ShadeKeys k;
+    k.enable = enable;
+    k.type = type;
+    k.preset = preset;
+    k.target = target;
+    return k;
+}
+}  // namespace
+
+TEST(ShadeCompileDriver, TheMomentIsReadFromTwoReadings) {
+    Moment m = Moment::Boot;
+    const ShadeKeys off = keys("0", "custom-vk", "/a.slangp");
+    const ShadeKeys builtin = keys("1", "crt");
+    const ShadeKeys vk = keys("1", "custom-vk", "/a.slangp");
+    // The first reading: Boot with a custom type on, else clear what an earlier Nano published.
+    ASSERT_TRUE(momentBetween(nullptr, vk, &m));
+    EXPECT_EQ(m, Moment::Boot);
+    ASSERT_TRUE(momentBetween(nullptr, off, &m));
+    EXPECT_EQ(m, Moment::TypeDisabled);
+    // Off stays off, whatever else changes; a built-in type is not custom.
+    EXPECT_FALSE(momentBetween(&off, keys("0", "custom-gl", "/b.glslp"), &m));
+    EXPECT_FALSE(momentBetween(&off, builtin, &m));
+    ASSERT_TRUE(momentBetween(&vk, builtin, &m));
+    EXPECT_EQ(m, Moment::TypeDisabled);
+    ASSERT_TRUE(momentBetween(&vk, off, &m));
+    EXPECT_EQ(m, Moment::TypeDisabled);
+    ASSERT_TRUE(momentBetween(&off, vk, &m));
+    EXPECT_EQ(m, Moment::TypeEnabled);
+    // Another custom type looks the bundle up again.
+    ASSERT_TRUE(momentBetween(&vk, keys("1", "custom-gl", "/a.slangp"), &m));
+    EXPECT_EQ(m, Moment::TypeEnabled);
+    // A new preset, with or without its target cleared, is one PresetPicked.
+    ASSERT_TRUE(momentBetween(&vk, keys("1", "custom-vk", "/b.slangp"), &m));
+    EXPECT_EQ(m, Moment::PresetPicked);
+    const ShadeKeys whole = keys("1", "custom-vk", "/a.slangp", "composition");
+    ASSERT_TRUE(momentBetween(&whole, keys("1", "custom-vk", "/b.slangp"), &m));
+    EXPECT_EQ(m, Moment::PresetPicked);
+    // The target alone: Apply To.
+    ASSERT_TRUE(momentBetween(&vk, whole, &m));
+    EXPECT_EQ(m, Moment::TargetChanged);
+    EXPECT_FALSE(momentBetween(&vk, vk, &m));
+}
+
+TEST(ShadeCompileDriver, BootReusesThenANewPresetCompilesAndItsEndIsCollected) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    ShadeDriver d(io, config());
+    EXPECT_TRUE(d.tick());  // Boot: the cached bundle
+    EXPECT_TRUE(io.spawned.empty());
+    EXPECT_EQ(d.shown().compile, "ok");
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_FALSE(d.tick());  // nothing changed
+    EXPECT_EQ(io.polls, 0);  // and nothing runs, so no end is looked for
+    // A preset with no bundle: compiling, the previous bundle kept meanwhile (4.10).
+    const std::string other = "/user/GammaShader/crt/other.slangp";
+    io.put(other, "shaders = 2\n");
+    io.props[kPresetKey] = other;
+    EXPECT_TRUE(d.tick());
+    ASSERT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(io.spawned[0].preset, other);
+    EXPECT_EQ(d.shown().compile, "compiling");
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_FALSE(d.tick());  // still running
+    EXPECT_EQ(io.polls, 1);
+    // shaderc ends: the next tick collects it once.
+    io.put(kStatus, "ok\n");
+    io.put(indexPath(other), std::string(kKeyB) + "\n");
+    io.put(std::string(kCache) + "/" + kKeyB + "/manifest", manifest("composition", "preset"));
+    io.ends.push_back(exited(0));
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(d.ends(), 1u);
+    EXPECT_EQ(d.shown().compile, "ok");
+    EXPECT_EQ(io.props[kBundleKey], std::string("composition:") + kKeyB);
+    EXPECT_FALSE(d.launcher().running());
+    // Apply To: the same key again, with Whole Screen's target, and no compile.
+    io.props[kMenuTargetKey] = "surface";
+    d.tick();
+    EXPECT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
+    // Turned off: nothing published.
+    io.props["persist.gammaos.shader.enable"] = "0";
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(io.props[kBundleKey], "");
+    EXPECT_EQ(d.shown().compile, "");
+}
+
+TEST(ShadeCompileDriver, AFailureShowsTheFirstLineOfTheError) {
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    ShadeDriver d(io, config());
+    d.tick();
+    ASSERT_EQ(io.spawned.size(), 1u);
+    io.put(kStatus, "parse_fail\ncrt.slangp:3: unknown key\nmore\n");
+    io.ends.push_back(exited(1));
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(d.shown().compile, "parse_fail");
+    EXPECT_EQ(d.shown().errorLine, "crt.slangp:3: unknown key");
+    EXPECT_EQ(d.ends(), 1u);
+    // A process that died says why first.
+    io.props[kPresetKey] = "";
+    d.tick();
+    io.props[kPresetKey] = kPreset;
+    d.tick();
+    ASSERT_EQ(io.spawned.size(), 2u);
+    CompileEnd oom;
+    oom.how = Ended::OutOfMemory;
+    io.ends.push_back(oom);
+    EXPECT_TRUE(d.tick());
+    EXPECT_EQ(d.shown().compile, "compile_fail");
+    EXPECT_EQ(d.shown().errorLine.compare(0, 13, "out of memory"), 0);
+}
+
+TEST(ShadeCompileDriver, TheErrorLineIsCutWholeCharacters) {
+    EXPECT_EQ(firstLine("abc  \r\ndef", 50), "abc");
+    EXPECT_EQ(firstLine("", 50), "");
+    EXPECT_EQ(firstLine("abcdef", 4), "abcd");
+    // "é" is two bytes: a cut through it drops it; one after it keeps it.
+    EXPECT_EQ(firstLine("ab\xC3\xA9xyz", 3), "ab");
+    EXPECT_EQ(firstLine("ab\xC3\xA9xyz", 4), "ab\xC3\xA9");
+    EXPECT_EQ(firstLine("a\xE2\x82\xAC", 3), "a");  // the euro sign, three bytes
 }
