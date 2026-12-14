@@ -7030,6 +7030,11 @@ void NanoMenu::render() {
     mOskOnSecondary = oskOnSecondary;   // the touch dispatch keeps oskTouchFrame for it
 
     if (mSetupWizardActive) {
+        // The setup follows the screen as the home does. On Android the loop's followDisplay0 moves it
+        // (every state); where the platform holds the output (Linux: the session's named output and
+        // the monitor's held mode, the MonitorModes seam) that is this tick, which did not run here,
+        // so a monitor plugged in or out during setup left it on the old screen.
+        monitorOutputTick();
         renderSetupWizard();
         if (!oskOnSecondary) renderOsk();   // dual-screen: keyboard on the bottom (secondary pass)
     } else if (mPromptStandalone) {
