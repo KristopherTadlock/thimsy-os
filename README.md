@@ -803,14 +803,17 @@ It also changes Nano:
   `sys.gammaos.shader.crop.record=on` records what the detection sees, for
   replay on a PC (`tools/pixel_grid/grid_pull.sh`). Only the game is filtered, with no extra frame copy;
   menus, overlays and touch controls drawn as their own layers, and the
-  emulator's own launcher, settings and pause screens, stay as they are. The
+  emulator's own launcher, settings and pause screens, stay as they are
+  (except in RetroArch and Joey64, below). The
   filter follows the emulator's game view (an Android SurfaceView); an
   emulator that draws its game straight into its window is left alone unless
   `persist.gammaos.shader.4x3.window.<package>` is set to `1`. To leave an
   app alone, add it to `persist.gammaos.shader.4x3.exclude`
   (comma-separated). RetroArch and Joey64 are filtered too: they draw their game into
-  their window, so they count as set for that property (Joey64's game stays the
-  one layer that is filtered), and RetroArch's own menu is scaled with the game. Use RetroArch's 4:3 or Core Provided aspect ratio with the
+  their window, so they count as set for that property: while one of them is
+  the launched app its opaque, largest window is filtered, usually the game,
+  but also Joey64's library or a full-screen settings or pause screen of its
+  own, and RetroArch's own menu is scaled with the game. Use RetroArch's 4:3 or Core Provided aspect ratio with the
   global shader, not one of the presets below, or the game is cropped twice.
   RetroArch also has the same shader
   as a Vulkan slang preset, `rg_cube_4_3_cropped.slangp`, in its shader list

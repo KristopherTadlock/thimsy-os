@@ -193,3 +193,22 @@ class YabaSanshiro2Plays(util.TestCase):
                 (f"{gammaos}/NanoCardGroups.java", "CARD_EMULATORS = List.of(")):
             added = [l for l in patch_section(rel).splitlines() if l.startswith("+")]
             self.assertTrue(any(Y2_PACKAGE in l for l in added), rel)
+
+    def test_a_choice_saved_before_the_fix_is_brought_up_to_date_where_it_is_read(self):
+        """review52: a system, a game or a Recently Played row saved with YabaSanshiro 2 on build 51 kept
+        FileNameUri; each is rewritten to FileNameEx as it is read (nanolaunch::migrateYaba2Intent,
+        host-tested in NanoAppLaunch_test.cpp), the ES-DE game list's before its catalog match."""
+        nano = "frameworks/base/cmds/gammaos-nano/"
+
+        def added(rel):
+            return "\n".join(l[1:] for l in patch_section(nano + rel).splitlines()
+                             if l.startswith("+") and not l.startswith("+++"))
+
+        xmb = added("NanoMenuXmb.cpp")
+        self.assertIn("    nanolaunch::migrateYaba2Intent(&sys.launchIntent);", xmb)   # jsonToSystem: config, card, bundled
+        self.assertIn("nanolaunch::migrateYaba2Intent(&e.launchIntent);", xmb)        # Recently Played
+        self.assertIn("nanolaunch::migrateYaba2Intent(&am);", added("NanoMenuPS3EmuCatalog.cpp"))
+        esde = added("NanoEsdeStore.cpp")
+        self.assertLess(esde.index("nanolaunch::migrateYaba2Intent(&am);"),
+                        esde.index("if (mEmuCatalog[i].amArgs == am) cat = i;"))
+        self.assertIn("bool migrateYaba2Intent(std::string* t);", added("NanoLaunch.h"))

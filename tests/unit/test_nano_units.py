@@ -376,7 +376,9 @@ class HostTests(util.TestCase):
                      "RomSeedSync.AnEmulatorThatRunsIsLeftAndTriedAgain", "RomSeedSync.NothingIsWrittenWhenAStepFails",
                      "RomSeedSync.NotInstalledNoFileAndBadFiles",
                      "RomSeedPlan.MakesTheSystemsFolderOnAFreshInstall", "RomSeedJoey64.AddsToTheSetAndKeepsEveryOtherSetting",
-                     "RomSeedJoey64.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.Joey64GetsItsNewFolderAndTheGrant"):
+                     "RomSeedJoey64.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.Joey64GetsItsNewFolderAndTheGrant",
+                     "RomSeedFolders.VolumeOfAPath", "RomSeedPlan.MakesTheFolderOnlyWhereTheRomsAreKept",
+                     "RomSeedPlan.MakesNoInternalFolderForALibraryOfferedElsewhere"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_sdadopt(self):
@@ -447,9 +449,11 @@ class HostTests(util.TestCase):
         launcher activity."""
         proc = self.build_and_run_plain("applaunch")
         for name in ("NanoPlainApp.FlycastIsOpenedByTheComponentItsGamesUse", "NanoPlainApp.OtherAppsKeepTheLauncherLookup",
-                     "NanoPlainApp.TheShellCommandNamesTheComponentWithoutALookup"):
+                     "NanoPlainApp.TheShellCommandNamesTheComponentWithoutALookup",
+                     # review52: a YabaSanshiro 2 choice saved before build 52 takes FileNameEx where it is read.
+                     "NanoYaba2Intent.AnOldFreeAppChoiceTakesFileNameEx", "NanoYaba2Intent.TheProAppAndOtherEmulatorsStay"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
-        self.assertRegex(proc.stdout, r"\n3 tests, 0 failed\n$")
+        self.assertRegex(proc.stdout, r"\n5 tests, 0 failed\n$")
 
     def test_launch_disk_spelling(self):
         """Item dolfix (all of test/unit/NanoLaunchDisk_test.cpp, with NanoLaunch.cpp as the patch

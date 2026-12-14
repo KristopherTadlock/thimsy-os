@@ -179,6 +179,34 @@ public final class AppControlCheck {
                     && NanoAppSuspendPolicy.RECHECK_DELAYS_MS[0] < NanoAppSuspendPolicy.RECHECK_DELAYS_MS[1],
                     "two checks, the second later");
         });
+        run("a_player_that_played_and_then_paused_itself_is_left_paused", () -> {
+            // review52 round 2: the app handled Nano's start (reported STARTED), then paused its own
+            // player (it went to the background) within 1.5 s: neither the recheck nor the next suspend
+            // treats it as a lost start.
+            final NanoAppSuspendPolicy.StartedPlayers s = new NanoAppSuspendPolicy.StartedPlayers();
+            s.started(new int[] {7}, 1000);
+            expect(s.startAgain(7, NanoAppSuspendPolicy.PLAYER_PAUSED), "paused, no STARTED yet: the start was lost");
+            s.reached(7);
+            expect(!s.startAgain(7, NanoAppSuspendPolicy.PLAYER_PAUSED), "played, then paused itself");
+            expect(!s.playing(7, NanoAppSuspendPolicy.PLAYER_PAUSED, 1200), "the next suspend leaves it paused");
+            expect(s.playing(7, NanoAppSuspendPolicy.PLAYER_STARTED, 1200), "still playing: paused by a suspend");
+            // The next start Nano sends clears it: a PAUSED after that is a lost start again.
+            s.started(new int[] {7}, 2000);
+            expect(s.startAgain(7, NanoAppSuspendPolicy.PLAYER_PAUSED), "a new start, not reached yet");
+            expect(s.playing(7, NanoAppSuspendPolicy.PLAYER_PAUSED, 2200), "a new start, not reported yet");
+            // A STARTED report for a player Nano never started is not kept.
+            s.reached(8);
+            s.started(new int[] {8}, 3000);
+            expect(s.startAgain(8, NanoAppSuspendPolicy.PLAYER_PAUSED), "no report before the start");
+            s.reached(9);
+            expect(s.startAgain(9, NanoAppSuspendPolicy.PLAYER_PAUSED), "never started by Nano: not kept");
+            // A released player forgets it.
+            s.started(new int[] {10}, 4000);
+            s.reached(10);
+            s.released(10);
+            s.started(new int[] {10}, 4100);
+            expect(s.startAgain(10, NanoAppSuspendPolicy.PLAYER_PAUSED), "released: its report is forgotten");
+        });
         run("a_check_of_an_earlier_resume_is_dropped_by_a_suspend_that_began_since", () -> {
             final NanoAppSuspendPolicy.ResumeChecks c = new NanoAppSuspendPolicy.ResumeChecks();
             final NanoAppSuspendPolicy.PausedPlayers held = new NanoAppSuspendPolicy.PausedPlayers();

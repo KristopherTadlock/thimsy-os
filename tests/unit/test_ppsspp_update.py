@@ -21,7 +21,7 @@ class PpssppUpdate(util.TestCase):
         self.assertEqual(url, "https://www.ppsspp.org/files/2_0/ppsspp.apk")
         self.assertEqual(file, "ppsspp_2.0.apk")
         self.assertEqual(old, "ppsspp_*.apk")
-        self.assertRegex(sha, r"^([0-9a-f]{64}|PENDING)$")
+        self.assertEqual(sha, "a7595823673b1808c497876a27f814ac9344f564f6bd33dfe9edc2280aa0dba8")
 
     def test_pending_hash_stops_before_download(self):
         _, text = ppsspp_entry()
@@ -38,3 +38,20 @@ class PpssppUpdate(util.TestCase):
         self.assertEqual(rules[0]["values"], {"ExternalDisplay": 1})
         # A card with no ppsspp.ini yet gets one, so a fresh install is covered too.
         self.assertEqual(rules[0]["template"], "[Graphics]\n")
+        # A Dual Screen default, not a hotkey: provisioned with Universal Hotkeys Off too (NanoHotkeys.cpp
+        # provision). The controls.ini hotkey binds stay with the hotkey switch.
+        self.assertIs(rules[0].get("always"), True)
+        binds = [r for r in profile["provision"] if r["file"].endswith("/PSP/SYSTEM/controls.ini")]
+        self.assertTrue(binds)
+        self.assertFalse(any(r.get("always") for r in binds))
+
+    def test_always_rules_run_with_hotkeys_off(self):
+        from tests.unit import test_screen_arrangement as arrangement
+        src = arrangement.new_file(util.slurp(arrangement.PATCH, text=True),
+                                   "frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp")
+        body = src[src.index("void provision(const std::string& skipPkg) {"):src.index("void arcadeRemap(")]
+        # No return before the rules with hotkeys off: only the rules not marked "always" are skipped.
+        self.assertIn('const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);', body)
+        self.assertIn('if (!hotkeysOn && !rule.getBool("always")) continue;', body)
+        self.assertLess(body.index("const bool hotkeysOn"), body.index("provisionFile(real, rule);"))
+        self.assertEqual(body.count("return;"), 2)   # a run already waiting, and a lock that could not be taken

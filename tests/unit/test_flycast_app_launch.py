@@ -68,3 +68,20 @@ class FlycastAppLaunch(util.TestCase):
         # The overlay path (overlayLaunchPackage) returns before the home's, so it has its own use above.
         self.assertLess(body.index("overlayLaunchPackage(pkg)"), body.index("plainAppIntentTabbed"))
 
+    def test_search_and_options_menu_open_the_app_through_the_home_launch(self):
+        """review52 round 2: a search result and the Triangle options menu's launch of an app go through
+        launchInstalledApp at the home (so Flycast is opened by its component), not their own launch_app
+        lines that leave the framework to look up the package's launcher."""
+        search = shipped(f"{NANO}/NanoMenuSearch.cpp")
+        app = search[search.index("        case PS3_APP: {"):]
+        app = app[:app.index("        case PS3_MUSIC_TRACK:")]
+        self.assertIn("launchInstalledApp(r.payload, true);", app)
+        self.assertNotIn('"sys.gammaos.nano.launch_app"', app)
+        self.assertLess(app.index("overlayLaunchPackage(r.payload)"), app.index("launchInstalledApp(r.payload, true);"))
+        menu = shipped(f"{NANO}/NanoMenuPS3Menu.cpp")
+        opt = menu[menu.index("if (mPs3OptCtxKind == PS3_APP || mPs3OptCtxKind == PS3_LAUNCH_PKG) {"):]
+        opt = opt[:opt.index("\n        }\n")]
+        self.assertIn("launchInstalledApp(mPs3OptCtxPayload, true);", opt)
+        self.assertNotIn('"sys.gammaos.nano.launch_app"', opt)
+        self.assertLess(opt.index("overlayLaunchPackage(mPs3OptCtxPayload)"), opt.index("launchInstalledApp(mPs3OptCtxPayload, true);"))
+
