@@ -71,7 +71,7 @@ inline std::vector<uint8_t> makeZip(const std::vector<ZipMember>& members) {
 inline bool writeFile(const std::string& path, const void* data, size_t n) {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) return false;
-    const bool ok = fwrite(data, 1, n, f) == n;
+    const bool ok = n == 0 || fwrite(data, 1, n, f) == n;  // an empty member: no data pointer
     return fclose(f) == 0 && ok;
 }
 inline bool writeFile(const std::string& path, const std::vector<uint8_t>& d) { return writeFile(path, d.data(), d.size()); }

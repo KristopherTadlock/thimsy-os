@@ -37,6 +37,10 @@ PATCH = arrangement.PATCH
 GTEST_LIBTHIMSY = os.path.join(util.ROOT, "libthimsy", "testing")
 GTEST = (GTEST_LIBTHIMSY if os.path.isfile(os.path.join(GTEST_LIBTHIMSY, "gtest", "gtest.h"))
          else os.path.join(util.TESTS, "fixtures", "nano_gtest"))
+# A test built against the stand-in: GCC 13 warns -Wdangling-else at `if (c) EXPECT_EQ(...);` even
+# though the stand-in's macros open with the switch that closes the else (GTEST_STANDIN_ELSE_BLOCKER_),
+# as nano/test/host/Makefile's GCC_SUPPRESS knows. Clang does not warn.
+TEST_WARN = ["-Wno-dangling-else"]
 # The overlay's game launch, and the launch queued behind a move: with the arcade remap's core and ROM
 # and a multi-disc game's disc index file, run once the game under the overlay is closed.
 LAUNCH_GAME_CALL = ("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string(),\n"
@@ -93,7 +97,8 @@ READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.c
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
 READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
-                   "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
+                   "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadStandard.h", "NanoSystemsHeal.h",
+                   "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
@@ -192,7 +197,7 @@ class HostTests(util.TestCase):
                 self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-c", files[1],
                                         "-o", exe + ".o"], timeout=300))
                 objs.append(exe + ".o")
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", work,
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN + ["-I", GTEST, "-I", work,
                                     files[-1]] + objs + ["-o", exe], timeout=300))
             proc = self.assertOk(util.run([exe]))
             self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
@@ -253,7 +258,7 @@ class HostTests(util.TestCase):
                 objs.append(obj)
             exe = os.path.join(work, name)
             extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + extra
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN + extra
                                    + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
                                    + libs + ["-pthread", "-o", exe], timeout=300))
@@ -910,7 +915,10 @@ class HostTests(util.TestCase):
         self.assertIn("[  FAILED  ] A.Expects\n", proc.stdout)
         self.assertIn("[  FAILED  ] A.Traced\n", proc.stdout)
         self.assertIn("4 tests, 3 failed", proc.stdout)
-        self.assertEqual(proc.stderr.count("  trace: "), 1)   # the failed check's, while its trace lasts
+        # The failed check's trace, while it lasts: libthimsy's stand-in prints GoogleTest's own
+        # "Google Test trace:" block, the old one in tests/fixtures a "  trace: " line.
+        trace = "Google Test trace:\n" if GTEST == GTEST_LIBTHIMSY else "  trace: "
+        self.assertEqual(proc.stderr.count(trace), 1)
         self.assertIn(": 1\n", proc.stderr)
         self.assertIn("one", proc.stderr)
         self.assertNotIn("!(false)", proc.stderr)   # the ASSERT returned before it

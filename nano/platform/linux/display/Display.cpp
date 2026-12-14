@@ -200,6 +200,7 @@ class LinuxDisplay : public nanoplat::Display {
         if (overlayMode) {
             if (earlyDrmFd >= 0) ::close(earlyDrmFd);
             ALOGI("startScanout: the overlay process leaves the card to the game");
+            overlay_ = true;
             return -1;
         }
         // No SurfaceFlinger: the home's screen is always Nano's.
@@ -229,6 +230,11 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
     bool releaseForChild() override {
+        if (overlay_) {
+            // The overlay process never held the card, so there is nothing to give the child.
+            ALOGI("releaseForChild: the overlay process holds no panel");
+            return false;
+        }
         if (released_) {
             ALOGW("releaseForChild: the panel is already released");
             return false;
@@ -564,6 +570,7 @@ class LinuxDisplay : public nanoplat::Display {
     double floor_ = -2;       // the PWM floor; -2 not read yet
     std::string colourFileText_;  // what the colour file holds
     bool released_ = false;
+    bool overlay_ = false;     // startScanout ran in overlay mode: the game holds the card
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
     bool chosen_ = false;
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set

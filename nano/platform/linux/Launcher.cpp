@@ -221,7 +221,11 @@ nanoplat::LaunchRequest requestFrom(const std::function<std::string(const char*)
     r.package = value("launch_app");
     r.core = value("launch_core");
     r.rom = value("launch_rom");
-    if (r.rom.empty()) r.rom = value("launch_game");
+    // launch_game names the ROM of a launch that writes no launch_rom (a standalone's), never a
+    // launch of its own: Android's framework keeps it after the launch for Recently Played and never
+    // reads it to start one. With no app to start (RetroArch alone, the keys the last launch cleared)
+    // a leftover launch_game is not this launch's ROM.
+    if (r.rom.empty() && !r.package.empty()) r.rom = value("launch_game");
     r.system = value("launch_system");
     r.intent = value("launch_intent");
     r.trigger = trigger;

@@ -30,6 +30,7 @@
 #include "NanoHotkeyCombo.h"
 #include "NanoJson.h"
 #include "NanoPackageMatch.h"
+#include "NanoPadMerge.h"
 #include "NanoPadStandard.h"
 #include "NanoSystemsHeal.h"
 
@@ -1313,6 +1314,9 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
     g.pid = num("persist.gammaos.gamepad.device_pid", 0x0b13);
     const std::string n = prop("persist.gammaos.gamepad.device_name");
     if (!n.empty()) g.name = n;
+    // Merge Controllers is the External Controllers sub-section's one key now (OA-77 F3); the older
+    // persist.gammaos.gamepad.merge stays retired.
+    g.merge = padmerge::mergeOn(prop);
     g.hideSource = num("persist.gammaos.gamepad.hide_source", 1) != 0;
     return g;
 }
