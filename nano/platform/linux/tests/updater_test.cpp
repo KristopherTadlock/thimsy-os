@@ -181,3 +181,35 @@ TEST_F(UpdaterLinuxTest, ThePreparingScreenFollowsTheSession) {
         EXPECT_NE("The updater stopped unexpectedly.", reasonText(r)) << r;
     }
 }
+
+// W40-D15d (CU-W40-D15-4): the notice after the restart into an update, once a boot.
+TEST_F(UpdaterLinuxTest, TheResultAfterTheRestartIsShownOnce) {
+    using nanoseam::UpdateResult;
+    std::string v = "x";
+    EXPECT_EQ(UpdateResult::None, parseResult("", &v));
+    EXPECT_EQ(UpdateResult::None, parseResult("none", &v));
+    EXPECT_EQ(UpdateResult::Installed, parseResult("installed:0.2.0", &v));
+    EXPECT_EQ("0.2.0", v);
+    EXPECT_EQ(UpdateResult::RolledBack, parseResult("rolled-back:0.3.0-rc1", &v));
+    EXPECT_EQ("0.3.0-rc1", v);
+    EXPECT_EQ(UpdateResult::Installed, parseResult("installed:", &v));
+    EXPECT_EQ("", v) << "no version: the sentence without one";
+    EXPECT_EQ(UpdateResult::Installed, parseResult("installed:0.2 beta", &v));
+    EXPECT_EQ("", v) << "a space is not a version";
+    EXPECT_EQ(UpdateResult::Installed, parseResult("installed:" + std::string(33, '1'), &v));
+    EXPECT_EQ("", v) << "longer than 32";
+    // Marked as shown, it is not shown again; another result is.
+    const std::string d = dir_ / "notice";
+    mkdir(d.c_str(), 0700);
+    EXPECT_FALSE(resultNoticed(d, "installed:0.2.0"));
+    markResultNoticed(d, "installed:0.2.0");
+    EXPECT_TRUE(resultNoticed(d, "installed:0.2.0"));
+    EXPECT_FALSE(resultNoticed(d, "rolled-back:0.2.0"));
+    EXPECT_FALSE(resultNoticed(d, ""));
+    // The seam reads the session's key.
+    property_set(kResultKey, "rolled-back:0.2.0");
+    EXPECT_EQ(UpdateResult::RolledBack, nanoseam::updateResult(&v));
+    EXPECT_EQ("0.2.0", v);
+    property_set(kResultKey, "");
+    EXPECT_EQ(UpdateResult::None, nanoseam::updateResult(&v));
+}

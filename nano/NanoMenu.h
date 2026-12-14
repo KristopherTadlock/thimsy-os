@@ -2991,6 +2991,10 @@ private:
     bool otaCopying() const;                // copying a storage-media package to the private folder
     void otaCancelCopy();                   // stop that copy (ends the flow); no-op otherwise
     void otaSleepGuardTick();
+    void otaResultNoticeTick();             // per-frame: after a restart into an update, say once how it went
+    int64_t     mOtaResultPollMs = 0;       // render thread only: the last look at the update's result
+    int         mOtaResultPolls = 0;        // looks that found none (it stops looking after kOtaResultPolls)
+    bool        mOtaResultDone = false;     // shown, or stopped looking
     void otaScreenOffTick();                // screen off during an update: wake it again               // per-frame: hold the nano_ota wakelock while otaInProgress()
     bool        mOtaWakeLockHeld = false;   // render thread only
     void otaBrowseInit();                   // scan storage + show the themed *.zip chooser dialog

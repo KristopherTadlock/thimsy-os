@@ -86,6 +86,11 @@ three more GPT entries while it waits for its trial:
    failed trial, or one that was never booted, is cleared (entries 7 to 9 and the record) and
    `sys.thimsy.update.result=rolled-back:<version>`. A trial written in this same boot (the record
    carries the kernel's `boot_id`) is left for the reboot.
+8. **The notice.** Nano looks at `sys.thimsy.update.result` every 3 s for its first 5 minutes and,
+   once the home has no dialog up, shows System Update's result dialog: "Thimsy <version> is
+   installed." or "The update to Thimsy <version> could not start. The system was not changed."
+   It writes the value to `/run/thimsy/update/noticed`, so a return from a game does not show it
+   again; `/run` is empty at the next boot (W40-D15d, DECISIONS.md CU-W40-D15-4).
 
 A power cut at any point leaves a card that boots, except during the copy of a changed U-Boot at
 commit (U1, CU-UPDATER-3): before the record is written nothing points at the new halves; after it, U-Boot either tries them or falls back; commit changes the GPT in one

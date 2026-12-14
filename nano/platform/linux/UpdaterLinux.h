@@ -40,6 +40,9 @@ constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
 constexpr const char* kPackageKey = "sys.gammaos.ota.package";
 constexpr const char* kPrestageKey = "sys.gammaos.ota.prestage";
+constexpr const char* kResultKey = "sys.thimsy.update.result";
+// In kPackageDir (nano's, on /run, so it goes at the next boot): the result whose notice was shown.
+constexpr const char* kNoticedFile = "noticed";
 // How long "queued" may stay before Nano says the session never took the update.
 constexpr long long kQueuedTimeoutMs = 20000;
 
@@ -71,6 +74,13 @@ nanoseam::UpdateStageState stageState(const std::string& state, const std::strin
 
 // The sentence for one of thimsy-update's reasons (linux/docs/update.md, "Reasons").
 std::string reasonText(const std::string& reason);
+
+// sys.thimsy.update.result's value as the seam's result: "installed:<version>" or
+// "rolled-back:<version>". A version that is not 1 to 32 printable characters is left out ("").
+nanoseam::UpdateResult parseResult(const std::string& value, std::string* version);
+// Whether dir's noticed file holds value (its notice was shown this boot), and writing it there.
+bool resultNoticed(const std::string& dir, const std::string& value);
+void markResultNoticed(const std::string& dir, const std::string& value);
 
 }  // namespace updater
 }  // namespace nanolinux
