@@ -333,6 +333,26 @@ class KeyboardTest(unittest.TestCase):
             self.assertLess(dev.index("if (!thimsy_osk_available()) {"),
                             dev.index("device->ShowScreenKeyboard"), name)
 
+    def test_sdl2_text_events_stay_on_by_default(self):
+        """SDL2's SDL_VideoInit calls SDL_StartTextInput itself only when the device has no screen
+        keyboard, so a device that offers Nano's turns the text events on: a game written for a
+        desktop still gets SDL_TEXTINPUT from a hardware keyboard without asking. (SDL3 has no such
+        default: its text input is per window and always asked for.)"""
+        osk = self.osk("sdl2")
+        self.assertIn('#include "SDL_events.h"', osk)
+        dev = osk[osk.index("void KMSDRM_Thimsy_OskDevice("):]
+        dev = dev[:dev.index("\n}\n")]
+        for event in ("SDL_TEXTINPUT", "SDL_TEXTEDITING"):
+            call = "(void)SDL_EventState(%s, SDL_ENABLE);" % event
+            self.assertIn(call, dev)
+            # Only with the keyboard's entry points: without the hook the device is upstream's, and
+            # SDL_VideoInit starts text input as it always did.
+            self.assertLess(dev.index("if (!thimsy_osk_available()) {"), dev.index(call))
+            self.assertLess(dev.index("device->HasScreenKeyboardSupport ="), dev.index(call))
+        # The keyboard itself is still shown only by SDL's own call for the game's SDL_StartTextInput.
+        self.assertEqual(osk.count("thimsy_osk_show(THIMSY_OSK_TEXT);"), 1)
+        self.assertNotIn("SDL_EventState", self.osk("sdl3"))
+
     def test_commit_is_text_then_return(self):
         for name in SERIES:
             osk = self.osk(name)

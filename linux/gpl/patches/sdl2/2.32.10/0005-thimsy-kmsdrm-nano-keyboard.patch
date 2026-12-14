@@ -1,5 +1,5 @@
 SPDX-License-Identifier: Zlib
-Thimsy-Provenance: written for Thimsy (step W40-later-keyboard, 2026-12-13; docs/linux/DECISIONS.md CU-KEYBOARD; nano-144's keyboard bridge, NanoMenuOverlay.cpp); compiled on the build host, not yet run on a device
+Thimsy-Provenance: written for Thimsy (step W40-later-keyboard, 2026-12-13; docs/linux/DECISIONS.md CU-KEYBOARD; nano-144's keyboard bridge, NanoMenuOverlay.cpp); compiled on the build host, not yet run on a device; the text events' default (review round 1, 2026-12-14) written against SDL 2.32's SDL_VideoInit from memory, not yet compiled
 From: Thimsy <thimsy@users.noreply.github.com>
 Subject: [PATCH 5/6] kmsdrm: Nano's keyboard as the screen keyboard
 
@@ -9,12 +9,18 @@ nano-144 keyboard bridge). What the user commits arrives as text input
 followed by Return; a cancel sends nothing. Without the hook, or under
 THIMSY_HOOK=none, the driver has no screen keyboard, as upstream.
 
+SDL_VideoInit starts text input by default only on a device without a
+screen keyboard, so the driver turns the text events on itself when it
+offers Nano's: a game written for a desktop still gets SDL_TEXTINPUT
+from a hardware keyboard without calling SDL_StartTextInput, and Nano's
+keyboard shows at the game's own SDL_StartTextInput.
+
 ---
 diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_osk.c
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,215 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -45,6 +51,7 @@ new file mode 100644
 +
 +#include <dlfcn.h>
 +
++#include "SDL_events.h"
 +#include "SDL_log.h"
 +#include "SDL_timer.h"
 +#include "../SDL_sysvideo.h"
@@ -219,6 +226,13 @@ new file mode 100644
 +    device->ShowScreenKeyboard = KMSDRM_Thimsy_ShowScreenKeyboard;
 +    device->HideScreenKeyboard = KMSDRM_Thimsy_HideScreenKeyboard;
 +    device->IsScreenKeyboardShown = KMSDRM_Thimsy_IsScreenKeyboardShown;
++    /* SDL_VideoInit starts text input by default only on a device with no screen keyboard, so with
++       these entry points a game written for a desktop, which never calls SDL_StartTextInput, would
++       get no SDL_TEXTINPUT from a hardware keyboard. The text events stay on by default, as on
++       upstream's KMSDRM (all that SDL_VideoInit's own SDL_StartTextInput does there: no window
++       yet, so nothing is shown). Nano's keyboard shows at the game's own SDL_StartTextInput. */
++    (void)SDL_EventState(SDL_TEXTINPUT, SDL_ENABLE);
++    (void)SDL_EventState(SDL_TEXTEDITING, SDL_ENABLE);
 +}
 +
 +#endif /* SDL_VIDEO_DRIVER_KMSDRM && SDL_THIMSY */
