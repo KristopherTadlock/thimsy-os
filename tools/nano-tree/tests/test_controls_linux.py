@@ -22,6 +22,7 @@ cannot:
   holds it, an unplug moves nobody else); a reassignment moves the pad and swaps with the one that had
   the number, within 1 (merge on) or 2 (merge off) to 8; merge off moves only player 1's pad, merge on
   only the one that joins; and each step's changes turn the players before into the players after.
+- rumble under the menu (Q3, CU-W40-D17-1): padd's intercept change stops no effect, as nano-144.
 
 Fork-only: it never gates an Android build. Run with
 
@@ -469,6 +470,20 @@ class MergeControllers(unittest.TestCase):
             on = {"1": True, "true": True, "on": True, "yes": True, "y": True,
                   "0": False, "false": False, "off": False, "no": False, "n": False}.get(c["value"], True)
             self.assertEqual(c["want"], on, c)
+
+
+class RumbleUnderTheMenu(unittest.TestCase):
+    """Q3 (W40-D17, DECISIONS.md CU-W40-D17-1): nano-144's gammapad stops no effect when the Quick
+    Menu opens, so padd's intercept change leaves rumble playing."""
+
+    def test_intercept_stops_no_rumble(self):
+        with open(os.path.join(PADD, "main.cpp"), encoding="utf-8") as f:
+            text = f.read()
+        start = text.index("void interceptChanged(bool on) override {")
+        end = text.index("\n    }\n", start)
+        body = re.sub(r"//[^\n]*", "", text[start:end])
+        for call in ("stopAll", "ffStop", "ffErase", "rumble", "Rumble"):
+            self.assertNotIn(call, body, f"interceptChanged calls {call}")
 
 
 class Helpers(unittest.TestCase):

@@ -393,10 +393,6 @@ bool EvdevSource::ffWrite(uint16_t code, int32_t value) {
     return write(fd_, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
 }
 
-void EvdevSource::ffStopAll() {
-    for (const auto& m : ffIds_) ffWrite(static_cast<uint16_t>(m.second), 0);
-}
-
 void EvdevSource::ffEraseAll() {
     for (const auto& m : ffIds_) {
         ffWrite(static_cast<uint16_t>(m.second), 0);

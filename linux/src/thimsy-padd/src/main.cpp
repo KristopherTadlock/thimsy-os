@@ -268,9 +268,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void chord(const ChordAction& a, int player) override;
     void interceptChanged(bool on) override {
         say("intercept %s (%zu leases)", on ? "on" : "off", router_.leases());
-        // The game is paused under the menu: its rumble would run on unattended (controls.md P-38,
-        // question Q3).
-        if (on) stopAllRumble();
+        // Rumble is left as it plays (controls.md P-38, Q3; DECISIONS.md CU-W40-D17-1): nano-144's
+        // gammapad stops nothing when the Quick Menu opens, and Linux follows it.
         // Keyboards are the menu's while it is shown (overlay.md 5.4), the game's again after.
         if (on) grabKeyboards();
         else releaseKeyboards();
@@ -338,7 +337,6 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void vibrate(const std::vector<VibCommand>& cmds);
     void rearmRumble() { armTimer(rumbleTimer_, rumble_.nextDeadlineNs()); }
     void applyControl();
-    void stopAllRumble();
     void shaderWorker();
     // Ends the shader worker once the flips queued before it are written.
     void stopShaderWorker();
@@ -891,15 +889,6 @@ void Daemon::vibrate(const std::vector<VibCommand>& cmds) {
         rumbleLast_ = to;
     }
     rearmRumble();
-}
-
-void Daemon::stopAllRumble() {
-    std::vector<VibCommand> c;
-    rumble_.stopAll(nowNs(), &c);
-    vibrate(c);
-    for (auto& m : mirrors_) {
-        if (m) m->src->ffStopAll();
-    }
 }
 
 // Every setting the controls follow, read again on any change (Control's fd): the router applies

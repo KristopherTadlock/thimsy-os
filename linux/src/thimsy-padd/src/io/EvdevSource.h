@@ -112,8 +112,6 @@ class EvdevSource {
     bool ffPlay(int mirrorId, int count);
     // FF_GAIN or FF_AUTOCENTER, written through.
     bool ffWrite(uint16_t code, int32_t value);
-    // Stops every effect the mirror uploaded (intercept on); they stay uploaded.
-    void ffStopAll();
     // Stops and erases every effect on the node: the mirror's (its mirror goes while the pad stays:
     // merged, reassigned) and rumble()'s own (the pad leaves the merge for a mirror of its own).
     void ffEraseAll();
