@@ -118,6 +118,9 @@ class HoldTheGame(dual.Sections):
         elsewhere = tick[tick.index("if (mMainTrialOpen && main != \"panel\") {"):]
         self.assertIn("swapRefreeze(nanoscreen::swapHoldAfterAnswer(now, false, mSwapTryDoneMs), \"the trial ended elsewhere\");",
                       elsewhere)
+        # A trial left open while the overlay was down is closed, not taken for one that ended elsewhere.
+        self.assertIn("if (mMainTrialOpen && nanoscreen::mainTrialOver(now, mMainTrialEndMs)) {", tick)
+        self.assertLess(tick.index("nanoscreen::mainTrialOver("), tick.index("if (mMainTrialOpen && main != \"panel\") {"))
         result = dual.function(mm, "void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long doneMs) {")
         self.assertIn("if (ok) mSwapTryDoneMs = doneMs;", result)
         # A failed Keep holds the game again before system_server's swap back (the timer was taken back at
@@ -226,6 +229,15 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         # A game that is gone (closed, ended with another app in front) is not suspended again.
         self.assertIn("if (swapTargetGone(t)) {", fn)
         self.assertLess(fn.index("if (swapTargetGone(t)) {"), fn.index("held = mSwapResumePending"))
+        # A running game is frozen again only while a swap back may still come: a late call (a revert, or a
+        # trial found ended elsewhere long after it) leaves it running and forgets it.
+        self.assertIn("if (!nanoscreen::swapSuspendWanted((long)uptimeMillis(), (long)mSwapRevertHoldMs.load())) {", fn)
+        self.assertIn("is not held again, no swap back is pending", fn)
+        guard = fn.index("swapSuspendWanted(")
+        self.assertLess(fn.index("} else {", fn.index("mSwapFroze = true;")), guard)
+        self.assertLess(guard, fn.index("swapForgetTarget();", guard))
+        self.assertLess(fn.index("swapForgetTarget();", guard), fn.index("nanoappctl::Client::get().suspend(t);"))
+        self.assertLess(guard, fn.index("nanoappctl::Client::get().suspend(t);"))
         # A menu that pauses the game has it suspended: not a second time, only marked held.
         self.assertIn("if (nanoappctl::Client::get().suspended(t)) {", fn)
         self.assertLess(fn.index("if (nanoappctl::Client::get().suspended(t)) {"), fn.index("nanoappctl::Client::get().suspend(t);"))

@@ -818,14 +818,19 @@ class HostTests(util.TestCase):
                       proc.stdout)
 
     def test_a_game_is_held_while_the_main_screen_changes(self):
-        """Item dualcrash52: a running game is suspended as the main screen swap is asked for and waits
-        for the screens to settle before it runs: Keep waits for the swap's own settling, a revert for
-        its late swap back, never longer than the hold's cap, and a menu that pauses a game keeps the
-        pause."""
+        """Item dualcrash52, hold52 (owner decision 2026-12-14): a running game is suspended as the main
+        screen swap is asked for and the hold ends at the settling (kSwapAfterTryMs after the answer,
+        as Keep does); the game then runs through the countdown and is held again kSwapRefreezeLeadMs
+        before the prompt ends and before Nano's revert (swapRefreezeAtTryResult,
+        swapRevertHoldAtTryResult, swapPromptEndMs), a revert holds for its late swap back, never
+        longer than the hold's cap, a game that runs is held again only while a swap back may still come
+        (swapSuspendWanted), and a menu that pauses a game keeps the pause."""
         proc = self.build_and_run("screenchoice")
         for name in ("AGameIsHeldWhileTheScreensChangeAndOnlyThen",
                      "KeepWaitsOnlyForTheSwapsOwnSettlingAndARevertForTheLateSwapBack",
                      "TheHoldIsSetWhereTheSwapIsAnsweredNotWhereTheOverlayDraws",
+                     "TheGameIsHeldStillAgainBeforeThePromptEndsAndTheSwapBack",
+                     "ARunningGameIsHeldAgainOnlyWhileASwapBackMayStillComeAndALeftOpenTrialIsClosed",
                      "WhenTheHoldEndsAMenuThatPausesTheGameKeepsThePause"):
             self.assertIn("[       OK ] ScreenChoice." + name + "\n", proc.stdout)
 
