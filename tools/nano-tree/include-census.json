@@ -3434,6 +3434,7 @@
     "libthimsy:thimsy/kms.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/linux/display/Display.h",
+    "nano:platform/linux/display/DrmBuffersGbm.h",
     "nano:platform/linux/display/SecondScreen.h",
     "nano:platform/seams/SecondScreen.h",
     "shim:compat/include/cutils/properties.h",
@@ -3713,8 +3714,15 @@
     "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
     "nano:NanoMenuDrmBuffers.h",
+    "nano:platform/linux/display/DrmBuffersGbm.h",
     "shim:compat/include/log/log.h",
     "stub:compat/stubs/include/android/hardware_buffer.h"
+   ]
+  },
+  "platform/linux/display/DrmBuffersGbm.h": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:NanoMenuDrm.h"
    ]
   },
   "platform/linux/display/EglWraps.cpp": {

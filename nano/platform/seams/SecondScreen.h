@@ -23,8 +23,8 @@
 //     does on Android from DisplayManager's displays;
 //   - NanoMenuRender.cpp's setupSecondaryEglSurfaces makes the second screen's surface (create) in
 //     place of a SurfaceFlinger layer, and releaseSecondarySurfaces lets it go (release);
-//   - render()'s panel pass draws into it (bind) and shows the frame (present) where it called
-//     eglMakeCurrent's target and eglSwapBuffers alone.
+//   - render()'s panel pass, and its main pass while the UI is on the second screen (owns), draw into
+//     it (bind) and show the frame (present) where they called eglSwapBuffers alone.
 //
 // The implementations:
 //   - Android (platform/firmware/SecondScreen.cpp): none. SurfaceFlinger gives the second screen
@@ -32,8 +32,10 @@
 //     reports a change, and bind() and present() leave the surface to EGL. No behaviour change.
 //   - Linux (platform/linux/SecondScreenSeam.cpp, display/SecondScreen.h): the home lights the second
 //     screen itself, on a CRTC of the card it holds that the main screen does not use, with buffers
-//     of its own (DECISIONS.md CU-DUAL-9 to CU-DUAL-11). thimsy-session names the second screen
-//     (sys.thimsy.display.second) while Dual Screen is arranged, and the main one as the output.
+//     of its own (DECISIONS.md CU-DUAL-9 to CU-DUAL-11); the overlay process lights it on the
+//     second screen's lease (CU-DUAL-12), and render()'s main pass draws the UI there (bind, present)
+//     when nano-144's uiToPanel has made the seam's surface the UI's. thimsy-session names the second
+//     screen (sys.thimsy.display.second) while Dual Screen is arranged, and the main one as the output.
 //   - Host (platform/host/SecondScreen.cpp): none, as Android.
 //
 // Every function is called on Nano's render thread with its EGL context current. No per-frame cost

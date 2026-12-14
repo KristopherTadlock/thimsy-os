@@ -21,7 +21,10 @@
 #include "SecondScreen.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include <functional>
 
 #include <log/log.h>
 
@@ -88,6 +91,34 @@ bool isMonitor(const std::string& connector) {
         if (connector.compare(0, strlen(p), p) == 0) return false;
     }
     return true;
+}
+
+Want homeWant(const std::string& second, bool shown, bool onOutput, unsigned splashes) {
+    Want w;
+    // Never the screen the home shows now: while the session moves the main screen (Main Screen,
+    // DisplayRoute's output) the two can name the same kind for a moment.
+    w.on = !second.empty() && shown && isMonitor(second) != onOutput;
+    w.id = w.on ? (std::hash<std::string>()(second) ^ (splashes * 0x9E3779B97F4A7C15ull)) | 1u : 0;
+    w.mainIsMonitor = onOutput;
+    return w;
+}
+
+Want overlayWant(const std::string& second, bool leased, const std::string& mainNow) {
+    Want w;
+    const bool arranged = mainNow == "monitor" || mainNow == "panel";
+    w.on = !second.empty() && leased && arranged;
+    w.id = w.on ? std::hash<std::string>()(second) | 1u : 0;
+    w.mainIsMonitor = mainNow == "monitor";
+    return w;
+}
+
+int parseLeaseFd(const char* text) {
+    if (!text || !*text) return -1;
+    char* end = nullptr;
+    errno = 0;
+    const long n = strtol(text, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || n < 0 || n > 1023) return -1;
+    return static_cast<int>(n);
 }
 
 int pickMode(const std::vector<thimsy::kms::Mode>& modes, bool monitor) {

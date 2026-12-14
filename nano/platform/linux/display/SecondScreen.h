@@ -108,6 +108,27 @@ int panelTurn(const std::string& rotationSource, const std::string& panelOrienta
 // connected, has no CRTC left or no mode. The turn is the caller's (panelTurn) and left 0.
 bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, Plan* out, std::string* why);
 
+// What poll() says (the seam's State): whether Dual Screen's second screen is lit here, an id that
+// changes when it must be made again, and whether the main screen is a monitor.
+struct Want {
+    bool on = false;
+    uint64_t id = 0;
+    bool mainIsMonitor = false;
+};
+
+// The home (CU-DUAL-11): the second screen the session names, while the home is shown and on the
+// other kind of screen (onOutput: the home is on the listed output, a monitor); made again after
+// each splash.
+Want homeWant(const std::string& second, bool shown, bool onOutput, unsigned splashes);
+
+// The overlay process (CU-DUAL-12): the second screen while it holds that screen's lease and the
+// session has arranged Dual Screen (mainNow, sys.gammaos.display.main_now: "monitor" or "panel").
+Want overlayWant(const std::string& second, bool leased, const std::string& mainNow);
+
+// The lease descriptor thimsy-stage names (kms::kLeaseFdEnv): -1 when the text is not a number
+// between 0 and 1023.
+int parseLeaseFd(const char* text);
+
 // The three buffers of a lit second screen (above).
 class FlipChain {
  public:

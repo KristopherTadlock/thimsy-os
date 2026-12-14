@@ -316,6 +316,7 @@ class LinuxDisplay : public nanoplat::Display {
         h.shown = !overlay_ && !released_ && scannedOut_ && kms_->active();
         h.onOutput = onOutput_;
         h.splashes = splashes_;
+        h.overlay = overlay_;
         return h;
     }
 

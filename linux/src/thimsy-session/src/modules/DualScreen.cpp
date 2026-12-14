@@ -30,9 +30,10 @@ enum Timer { kTimerSettle = 1 };
 // A hotplug's settle time when device.json gives none (DisplayRoute's, core/DisplayRoute.h).
 constexpr int kMaxSettleMs = 10000;
 
-// Nano draws its home on two screens: DUAL-1b2 turns this on. Until then the module probes and
-// publishes leases but never arranges the screens as Dual Screen (CU-DUAL-2).
-constexpr bool kNanoTwoScreens = false;
+// Nano draws on two screens: at the home (DUAL-1b2, CU-DUAL-9) and in the overlay over a game, on
+// the second screen's lease (DUAL-1b3, CU-DUAL-12). With it on, Cap::DualScreen follows the card and
+// device.json (CU-DUAL-6, CU-DUAL-13).
+constexpr bool kNanoTwoScreens = true;
 
 class DualScreenModule : public Module {
  public:
