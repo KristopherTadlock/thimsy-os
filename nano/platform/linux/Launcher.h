@@ -72,8 +72,8 @@
 //   default and the launch config, its folder's config/ for "default", paths as they are (no FUSE),
 //   ready while the config's folder is there (retroarchFilesFor).
 //
-// nanoExitsOnLaunch() stays false, as linuxplatform_test pins it and NanoPlatform.h describes it;
-// nothing reads it. The resident contract (startQueued(), pollChild(), waitForChild()) is kept for
+// nanoExitsOnLaunch() is true, as the firmware's: Nano exits after every launch (above), and
+// linuxplatform_test pins it; nothing reads it. The resident contract (startQueued(), pollChild(), waitForChild()) is kept for
 // the fork's tests; overlay.md 3.1 rejected a resident home, and every launch is handed over.
 #pragma once
 

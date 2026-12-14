@@ -69,9 +69,11 @@ class Display {
     // held, or -1; sDrmActive (NanoMenuDrm.h) tells whether the panel is Nano's.
     virtual int startScanout(int earlyDrmFd, bool overlayMode, bool (*forceSfPath)()) = 0;
 
-    // The hand-off to a child process that becomes DRM master itself (a game), and back, for a
-    // platform where Nano keeps running while the child runs (Linux). The firmware's home exits on
-    // a launch instead, so its versions do nothing and return false.
+    // The hand-off to a child process that becomes DRM master itself (a game), and back. Only
+    // Linux's launch test switch uses it (THIMSY_LAUNCH_FORK=1, where Nano forks the game itself);
+    // by then threadLoop's exit path has usually stopped the display, so releaseForChild returns
+    // false. Linux's default launch hands over to thimsy-session and Nano exits, and the
+    // firmware's home exits on a launch, so the firmware's versions do nothing and return false.
     // releaseForChild: finishes the GPU's work, waits for the flip in flight, disables Nano's
     // overlay planes, frees the scanout ring and drops master; false when the panel was not Nano's.
     // reacquire: takes master back (retrying while the child's file is still being closed),
@@ -88,10 +90,11 @@ class Display {
     // The firmware's is the system property nanodisplay::kPanelNoticeProp, which system_server's
     // screen arrangement applies; the home and the overlay acting as the home read the same property
     // back, so neither undoes the other's ask, and an ask left by a Nano that stopped is seen and
-    // cleared. Linux's keeps the ask in the process: Nano's KMS display drives only the built-in panel
-    // today (no monitor output until Linux docking is designed), so the panel already shows the
-    // notice and nothing else changes; once Nano drives a monitor, its ask lights the panel's
-    // connector beside it. The host's keeps the ask and records each one.
+    // cleared. Linux's keeps the ask in the process and in sys.thimsy.display.panel_notice, which a
+    // Nano started again reads back: Nano draws one screen at a time there, so while the ask stands
+    // and the device is docked, thimsy-session starts Nano again on the panel, and on the monitor
+    // once it is given back (DECISIONS.md CU-DISP-OUT-8, -11). The host's keeps the ask and records
+    // each one.
     virtual bool panelAskedForNotice() = 0;
     virtual void askPanelForNotice(bool want) = 0;
 };
@@ -140,11 +143,11 @@ class Launcher {
  public:
     virtual ~Launcher() = default;
 
-    // Whether a launched game runs only once Nano has exited: the firmware's true (Android starts
-    // the activity, and the panel is freed, as the home exits); Linux's false (Nano hands the panel
-    // to the child). The value states the intended contract, not today's behaviour: nothing reads
-    // it yet, Nano's launch sites still exit after a launch on every platform, and until threadLoop
-    // polls the child the Linux launcher holds the game until Nano's menu has ended.
+    // Whether a launched game runs only once Nano has exited: true on both platforms. The
+    // firmware's home exits as Android starts the activity; Linux's Nano hands the launch to
+    // thimsy-session and exits (REV4-1; overlay.md 3.1 rejected a resident home), and even its
+    // fork test switch starts the game as Nano leaves. Nothing reads it yet; Nano's launch sites
+    // exit after a launch on every platform. The host's fake is scripted.
     virtual bool nanoExitsOnLaunch() const = 0;
 
     // commitLaunch(): one call site's handshake writes, in its order, on the calling thread.

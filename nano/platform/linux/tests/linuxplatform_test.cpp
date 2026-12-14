@@ -114,9 +114,10 @@ TEST(LinuxPlatform, HasEveryService) {
     // With no display found, the hand-off has nothing to release.
     EXPECT_EQ(p->display->startScanout(-1, false, nullptr), -1);
     EXPECT_FALSE(p->display->releaseForChild());
-    // The launcher (G7-launch-b): Nano stays; nothing is running until a launch.
+    // The launcher (G7-launch-b): Nano exits after a launch, as the firmware's; nothing is
+    // running until a launch.
     ASSERT_TRUE(p->launcher != nullptr);
-    EXPECT_FALSE(p->launcher->nanoExitsOnLaunch());
+    EXPECT_TRUE(p->launcher->nanoExitsOnLaunch());
     EXPECT_TRUE(dynamic_cast<nanolinux::launcher::LinuxLauncher*>(p->launcher.get()) != nullptr);
     EXPECT_FALSE(p->launcher->childRunning());
     EXPECT_FALSE(p->launcher->pollChild().has_value());

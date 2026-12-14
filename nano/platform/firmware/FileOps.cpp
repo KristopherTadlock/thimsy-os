@@ -23,7 +23,7 @@
 // Each runs by fork and execv (no shell), its stdout and stderr appended to Options::diagLog (the
 // installer passes its /data/local/tmp/esde_dl.log), and the call returns whether it exited 0. Nano's
 // own process creates nothing here, so the files get the programs' SELinux contexts as before. The
-// installer moves onto this file in wave 3 (ESDE-THEMES); until then nothing calls it.
+// theme installer (NanoEsdeThemeDownload.h, from NanoMenuEsdeMenu.cpp) calls it since ESDE-THEMES.
 
 #define LOG_TAG "GammaOSNano"
 

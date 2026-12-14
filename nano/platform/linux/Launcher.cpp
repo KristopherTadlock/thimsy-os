@@ -394,8 +394,8 @@ class LinuxLauncherImpl : public LinuxLauncher {
     LinuxLauncherImpl(nanoplat::Display* display, Options options, Start start)
         : display_(display), options_(std::move(options)), start_(start) {}
 
-    // NanoPlatform.h's description of Linux (Launcher.h): nothing reads it.
-    bool nanoExitsOnLaunch() const override { return false; }
+    // Nano exits after every launch, handed over or forked (Launcher.h; REV4-1): nothing reads it.
+    bool nanoExitsOnLaunch() const override { return true; }
 
     Start start() const override { return start_; }
 
