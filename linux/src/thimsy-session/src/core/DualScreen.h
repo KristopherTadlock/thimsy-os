@@ -65,6 +65,9 @@ constexpr int kMainTrialSeconds = 15;
 // which the overlay lights on its lease over a game.
 constexpr const char kKeyDisplayPanelMain[] = "sys.thimsy.display.panel_main";
 constexpr const char kKeyDisplayPanelSecond[] = "sys.thimsy.display.panel_second";
+// "1" while it has (DUAL-PANEL-b3, CU-DUAL-PANEL-7): Nano's Cap::ControlCenter, the Control Center the
+// overlay draws on the bottom panel over a game.
+constexpr const char kKeyDisplayPanelsSplit[] = "sys.thimsy.display.panels_split";
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
 

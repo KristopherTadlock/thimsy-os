@@ -5672,10 +5672,11 @@ void NanoMenu::setupSecondaryEglSurfaces() {
     if (panelsOff()) return;   // one screen at a time: the panels are off for the monitor
     if (mDisplay == EGL_NO_DISPLAY) return;
     // A platform that lights the second screen itself (the second screen seam; Linux, CU-DUAL-9): its
-    // surface in place of SurfaceFlinger's layer, made only while Dual Screen is on (setDualPanel).
+    // surface in place of SurfaceFlinger's layer, made only while Dual Screen is on (setDualPanel) or the
+    // overlay holds a two-panel device's bottom panel (setBuiltInPanelSecond).
     if (nanoseam::secondscreen::available()) {
         nanoseam::secondscreen::Created made;
-        if (!mDualPanel ||
+        if (!(mDualPanel || mBuiltInPanelSecond) ||   // or a two-panel device's bottom one (CU-DUAL-PANEL-7)
             !nanoseam::secondscreen::create(mDisplay, nanoContextConfig(mDisplay, mContext), mContext, &made))
             return;
         mSecondaryEglSurfaces.push_back((EGLSurface)made.eglSurface);
@@ -6000,6 +6001,7 @@ void NanoMenu::renderBottomFocusRing() {
     if (mSecondaryEglSurfaces.empty() || mTargetMonitor) return;   // the panels are off for a monitor
     eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[0], mSecondaryEglSurfaces[0], mContext);
     glViewport(0, 0, mWidth, mHeight);
+    nanoseam::secondscreen::bind(mSecondaryEglSurfaces[0]);   // Linux: the bottom panel's own buffer (CU-DUAL-PANEL-7)
     {
         const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
         const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
@@ -6008,7 +6010,8 @@ void NanoMenu::renderBottomFocusRing() {
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     drawFocusRing(ccRingT());
-    eglSwapBuffers(mDisplay, mSecondaryEglSurfaces[0]);
+    if (!nanoseam::secondscreen::present(mDisplay, mSecondaryEglSurfaces[0]))
+        eglSwapBuffers(mDisplay, mSecondaryEglSurfaces[0]);
     // Reveal AFTER the transparent ring frame is queued (deferred, like the top path): otherwise the
     // secondary's last opaque dashboard buffer (from before the bottom app hid it) would flash over the
     // app for one frame on show.
@@ -6081,6 +6084,8 @@ void NanoMenu::renderControlCenterFrame() {
     }
     eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[0], mSecondaryEglSurfaces[0], mContext);
     glViewport(0, 0, mWidth, mHeight);   // secondary is the same resolution as the primary
+    nanoseam::secondscreen::bind(mSecondaryEglSurfaces[0]);   // Linux: the bottom panel's own buffer (CU-DUAL-PANEL-7)
+    mCcPanelLit = true;
     // Upload the (overlay = identity) panel rotation to the draw programs so drawText/quads land
     // right on the secondary (render()'s uploadRotationMatrices lambda is out of scope here).
     {
@@ -6163,7 +6168,8 @@ void NanoMenu::renderControlCenterFrame() {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    eglSwapBuffers(mDisplay, mSecondaryEglSurfaces[0]);
+    if (!nanoseam::secondscreen::present(mDisplay, mSecondaryEglSurfaces[0]))
+        eglSwapBuffers(mDisplay, mSecondaryEglSurfaces[0]);
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);   // restore the primary current
 }
 
@@ -6176,6 +6182,22 @@ void NanoMenu::hideControlCenterLayer() {
         t.apply();
         mNdsSecondaryShown = false;
     }
+    // A platform that lights the bottom panel itself (the second screen seam, CU-DUAL-PANEL-7) has no
+    // layer to hide: the panel is the overlay's alone, so it goes black, as a hidden layer leaves it.
+    if (mCcPanelLit && !mSecondaryEglSurfaces.empty() &&
+        nanoseam::secondscreen::owns(mSecondaryEglSurfaces[0])) {
+        EGLSurface prevDraw = eglGetCurrentSurface(EGL_DRAW);
+        EGLSurface prevRead = eglGetCurrentSurface(EGL_READ);
+        EGLContext prevCtx  = eglGetCurrentContext();
+        if (eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[0], mSecondaryEglSurfaces[0], mContext) == EGL_TRUE) {
+            nanoseam::secondscreen::bind(mSecondaryEglSurfaces[0]);
+            glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            nanoseam::secondscreen::present(mDisplay, mSecondaryEglSurfaces[0]);
+            eglMakeCurrent(mDisplay, prevDraw, prevRead, prevCtx);
+        }
+    }
+    mCcPanelLit = false;
     // Free the static-layer cache so a later CC activation re-bakes at the then-current size/state and we
     // do not leak an FBO + full-panel RGBA8 texture while hidden. This runs from the park loop's NOT-showing
     // branch with the PRIMARY surface current, but the GL objects live on the shared mContext, so make a

@@ -594,8 +594,10 @@ class PanelModuleTest : public DualModuleTest {
 TEST_F(PanelModuleTest, NanosMenuPanelGoesToTheGameTheOtherToTheOverlay) {
     start();
     EXPECT_EQ(key(kKeyDisplayPanelSecond), "");   // until Nano names its menu's panel
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "0");
     set(kKeyDisplayPanelMain, "DSI-2");
     EXPECT_EQ(key(kKeyDisplayPanelSecond), "DSI-1");
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "1");   // Cap::ControlCenter (CU-DUAL-PANEL-7)
     EXPECT_EQ(key(kKeyDisplayDual), "0");          // not Dual Screen
     EXPECT_EQ(key(kKeyDisplaySecond), "");
     launch();
@@ -617,6 +619,7 @@ TEST_F(PanelModuleTest, OnePanelLeftIsOneScreen) {
     svc.write("/sys/class/drm/card0-DSI-1/status", "disconnected\n");
     hotplug();
     EXPECT_EQ(key(kKeyDisplayPanelSecond), "");
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "0");
     launch();
     EXPECT_TRUE(holder->fds.empty());
 }

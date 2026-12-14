@@ -157,6 +157,15 @@ std::string backlightName(bool bottom) {
     return v;
 }
 
+// The bottom panel's digitizer (the dashboard's touches) and the top one's (a tap there hands the
+// controller back to the top app): gt9xx-0 and gt9xx-1 on the RG DS.
+std::string touchName(bool bottom) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    if (bottom) property_get("persist.gammaos.nano.cc.touchdev", v, "gt9xx-0");
+    else        property_get("persist.gammaos.nano.cc.topdev",   v, "gt9xx-1");
+    return v;
+}
+
 bool canScreenshot() { return true; }
 
 // Capture the CONTENT panel (the launched app on the other screen), NOT the CC's own panel (see

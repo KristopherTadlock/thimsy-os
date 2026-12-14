@@ -114,6 +114,7 @@ struct Want {
     bool on = false;
     uint64_t id = 0;
     bool mainIsMonitor = false;
+    bool builtInPanel = false;   // the device's other panel (panelWant), not Dual Screen's second screen
 };
 
 // The home (CU-DUAL-11): the second screen the session names, while the home is shown and on the
@@ -124,6 +125,11 @@ Want homeWant(const std::string& second, bool shown, bool onOutput, unsigned spl
 // The overlay process (CU-DUAL-12): the second screen while it holds that screen's lease and the
 // session has arranged Dual Screen (mainNow, sys.gammaos.display.main_now: "monitor" or "panel").
 Want overlayWant(const std::string& second, bool leased, const std::string& mainNow);
+
+// The overlay process on a two-panel device (DUAL-PANEL-b3, CU-DUAL-PANEL-7): the bottom panel the
+// session names (sys.thimsy.display.panel_second) while the overlay holds its lease, for the Control
+// Center; never the main screen a monitor.
+Want panelWant(const std::string& panelSecond, bool leased);
 
 // The lease descriptor thimsy-stage names (kms::kLeaseFdEnv): -1 when the text is not a number
 // between 0 and 1023.

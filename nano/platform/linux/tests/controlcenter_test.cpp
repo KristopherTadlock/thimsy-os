@@ -85,6 +85,8 @@ TEST_F(LinuxControlCenter, NoVolumePerPanelAndNoScreenshot) {
 TEST_F(LinuxControlCenter, NoBacklightsWithoutTheDevicesNames) {
     EXPECT_EQ(cc::backlightName(false), "");
     EXPECT_EQ(cc::backlightName(true), "");
+    EXPECT_EQ(cc::touchName(false), "");
+    EXPECT_EQ(cc::touchName(true), "");
 }
 
 // ro. keys are written once, as thimsy-prop does at boot, so each layout has its own store.
@@ -108,6 +110,15 @@ TEST_F(LinuxControlCenter, ANameThatWouldLeaveTheFolderIsNone) {
     property_set("ro.thimsy.device.panels.backlight.1", ".hidden");
     EXPECT_EQ(cc::backlightName(false), "");
     EXPECT_EQ(cc::backlightName(true), "");
+}
+
+// DUAL-PANEL-b3 (CU-DUAL-PANEL-7): the touch screens are chosen as the backlights are.
+TEST_F(LinuxControlCenter, TheTouchScreensFollowTheMainPanel) {
+    property_set("ro.thimsy.device.panels.main", "1");
+    property_set("ro.thimsy.device.panels.touch.0", "Goodix Capacitive TouchScreen");
+    property_set("ro.thimsy.device.panels.touch.1", "gt9xx top");
+    EXPECT_EQ(cc::touchName(false), "gt9xx top");
+    EXPECT_EQ(cc::touchName(true), "Goodix Capacitive TouchScreen");
 }
 
 }  // namespace

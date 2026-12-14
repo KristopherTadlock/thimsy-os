@@ -105,6 +105,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
+#include "platform/seams/ControlCenter.h"   // the bottom panel's digitizer (CU-DUAL-PANEL-7)
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
 #include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
@@ -1781,8 +1782,7 @@ bool NanoMenu::threadLoop() {
             // The bottom-panel digitizer (RG DS: gt9xx-0) is the DS touchscreen; reuse
             // the Control Center's device name + axis calibration so the touch lines up
             // with what already works on this panel.
-            char touchDev[PROPERTY_VALUE_MAX] = {};
-            property_get("persist.gammaos.nano.cc.touchdev", touchDev, "gt9xx-0");
+            const std::string touchDev = nanoseam::controlcenter::touchName(true);   // CU-DUAL-PANEL-7
             const bool tsSwap  = android::base::GetBoolProperty("persist.gammaos.nano.cc.touch_swap",  false);
             const bool tsFlipX = android::base::GetBoolProperty("persist.gammaos.nano.cc.touch_flipx", false);
             const bool tsFlipY = android::base::GetBoolProperty("persist.gammaos.nano.cc.touch_flipy", false);
@@ -1809,7 +1809,7 @@ bool NanoMenu::threadLoop() {
                 for (int fd : mInputFds) {
                     auto itn = mInputFdNames.find(fd);
                     const bool isTouch = (itn != mInputFdNames.end()
-                                          && itn->second == touchDev);
+                                          && !touchDev.empty() && itn->second == touchDev);
                     while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {
                         nanoabxy::unswap(fd, drain_ev);
                         const struct input_event& ie = drain_ev;
@@ -4150,6 +4150,10 @@ if (sRingPrimedCount >= 2) {
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
                 bannerParkedTick();   // an app's toast or a notice over the app, layer only (NanoMenuRender.cpp)
+                // A platform that lights a two-panel device's bottom panel itself (Linux's overlay on its lease,
+                // CU-DUAL-PANEL-7): whether the overlay holds it now, which render()'s dualPanelTick asks
+                // only while the overlay draws. Android's poll never reports a change.
+                secondScreenTick();
                 // KEY_ALL_APPLICATIONS: toggle the Control Center visible over ANY running app. Drained here
                 // (before the controlCenterActive() gate) so it works from every park sub-case, including a
                 // dual-stack app where the CC is otherwise inactive - toggling it on flips controlCenterActive()

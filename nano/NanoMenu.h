@@ -1185,6 +1185,12 @@ private:
     bool mDualPanel = false;
     uint64_t mDualPanelId = 0;     // its physical display id
     bool mMonitorSecond = false;   // dual screen with the panel as main screen: the monitor is the second (followDisplay0)
+    // A platform that lights a two-panel device's bottom panel through the second screen seam (Linux's
+    // overlay on its lease, CU-DUAL-PANEL-7): the Control Center's surface there, as SurfaceFlinger's
+    // bottom display gives it on the RG DS. Not Dual Screen: mDualPanel stays off.
+    bool mBuiltInPanelSecond = false;
+    uint64_t mBuiltInPanelId = 0;
+    bool mCcPanelLit = false;   // the Control Center drew a frame there since it was last hidden
     // Dual screen with the built-in screen as the main screen (swaproles49): the monitor is the second
     // screen and takes its surfaces (mDualPanel is on, mTargetMonitor off). The roles are the usual ones
     // (NanoScreenRoles.h), but a monitor has no touchscreen: only a mouse operates it.
@@ -1213,6 +1219,8 @@ private:
     bool panelUiWanted() const;
     bool panelUiRaw(bool* overGame) const;
     void uiToPanel(bool on);
+    void secondScreenTick();   // the second screen seam's poll, for dualPanelTick and the parked overlay
+    void setBuiltInPanelSecond(bool on, uint64_t id);
     void dualPanelTick();
     void releaseSecondarySurfaces();
     void resizeMainSurface(int w, int h);

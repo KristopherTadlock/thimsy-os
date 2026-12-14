@@ -248,12 +248,10 @@ persist.gammaos.nano.cc.cache
 persist.gammaos.nano.cc.doubletapwake
 persist.gammaos.nano.cc.keydev
 persist.gammaos.nano.cc.sleeptimeout
-persist.gammaos.nano.cc.topdev
 persist.gammaos.nano.cc.topdisplay
 persist.gammaos.nano.cc.touch_flipx
 persist.gammaos.nano.cc.touch_flipy
 persist.gammaos.nano.cc.touch_swap
-persist.gammaos.nano.cc.touchdev
 persist.gammaos.nano.clock12
 persist.gammaos.nano.ctrl_screen
 persist.gammaos.nano.datetime.date_format

@@ -270,6 +270,7 @@ class DualScreenModule : public Module {
         if (force || p != panelsPublished_) {
             if (panels_ > 1 && (p.active != panelsPublished_.active || force)) ctx.log(p.why);
             ctx.store().set(kKeyDisplayPanelSecond, p.active ? p.secondOutput : "");
+            ctx.store().set(kKeyDisplayPanelsSplit, p.active ? "1" : "0");
             panelsPublished_ = p;
         }
         if (force || a != published_) {

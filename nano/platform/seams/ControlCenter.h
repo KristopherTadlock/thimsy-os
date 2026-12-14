@@ -33,13 +33,18 @@
 //   come from device.json's panels.backlight, by video port (thimsy-prop writes
 //   ro.thimsy.device.panels.backlight.<port>): the main panel's (panels.main) is the top one, the
 //   other's the bottom; "" when the device names none.
+// - The panels' touch screens: the evdev names the bottom panel's dashboard reads touches from, and
+//   the top one's taps that hand the controller back (DUAL-PANEL-b3, CU-DUAL-PANEL-7). The firmware's
+//   are persist.gammaos.nano.cc.touchdev and cc.topdev (gt9xx-0 and gt9xx-1 on the RG DS). Linux's
+//   come from device.json's panels.touch, by video port (ro.thimsy.device.panels.touch.<port>), the
+//   main panel's the top one as for the backlights; "" when the device names none.
 // - A screenshot of the panel the app or game is on: the firmware's `screencap` of the content
 //   display into /sdcard/Pictures/Screenshots. Linux has none yet, so the tile does not show.
 //
 // readVolume, readPanelVolumes, setVolume, setPanelVolumes and screenshot may fork a shell and wait
 // on a binder call on the firmware: a worker thread, or debounced (the Control Center sends a
-// slider's value at most every 90 ms and once on release). backlightName and canScreenshot read a
-// key at most and are for any thread.
+// slider's value at most every 90 ms and once on release). backlightName, touchName and
+// canScreenshot read a key at most and are for any thread.
 #pragma once
 
 #include <string>
@@ -71,6 +76,10 @@ void setPanelVolumes(int bottom, int top);
 // The sysfs name (under /sys/class/backlight) of the bottom or top panel's backlight; "" when the
 // platform does not know it.
 std::string backlightName(bool bottom);
+
+// The evdev name (EVIOCGNAME) of the bottom or top panel's touch screen; "" when the platform does
+// not know it.
+std::string touchName(bool bottom);
 
 // Whether screenshot() can take one here.
 bool canScreenshot();

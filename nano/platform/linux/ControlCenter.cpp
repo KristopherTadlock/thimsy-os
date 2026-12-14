@@ -26,6 +26,8 @@
 // - The backlights: device.json's panels.backlight, by video port (ro.thimsy.device.panels.backlight.<port>);
 //   the main panel (ro.thimsy.device.panels.main, 0 without it) is the top one, the first other port
 //   named the bottom one. A name with a '/' or a leading '.' is not a backlight's and reads as "".
+// - The touch screens (DUAL-PANEL-b3, CU-DUAL-PANEL-7): device.json's panels.touch, by video port
+//   (ro.thimsy.device.panels.touch.<port>), each an evdev name, chosen as the backlights are.
 // - No screenshot yet.
 
 #include "platform/seams/ControlCenter.h"
@@ -44,6 +46,7 @@ constexpr const char kVolumeKey[] = "persist.gammaos.nano.volume";
 constexpr const char kVolmaxKey[] = "persist.gammaos.nano.volmax";
 constexpr const char kMainKey[] = "ro.thimsy.device.panels.main";
 constexpr const char kBacklightPrefix[] = "ro.thimsy.device.panels.backlight.";
+constexpr const char kTouchPrefix[] = "ro.thimsy.device.panels.touch.";
 
 bool readInt(const char* key, int* out) {
     char v[PROPERTY_VALUE_MAX] = {};
@@ -55,12 +58,31 @@ bool readInt(const char* key, int* out) {
     return true;
 }
 
-std::string backlightOf(int port) {
+std::string nameOf(const char* prefix, int port) {
     char v[PROPERTY_VALUE_MAX] = {};
-    property_get((std::string(kBacklightPrefix) + std::to_string(port)).c_str(), v, "");
-    const std::string name = v;
+    property_get((std::string(prefix) + std::to_string(port)).c_str(), v, "");
+    return v;
+}
+
+std::string backlightOf(int port) {
+    const std::string name = nameOf(kBacklightPrefix, port);
     if (name.empty() || name[0] == '.' || name.find('/') != std::string::npos) return "";
     return name;
+}
+
+std::string touchOf(int port) { return nameOf(kTouchPrefix, port); }
+
+// The top panel's (the main one's) name, or the first other port's that has one for the bottom.
+std::string panelName(bool bottom, std::string (*of)(int)) {
+    int main = 0;
+    if (!readInt(kMainKey, &main) || main > 3) main = 0;
+    if (!bottom) return of(main);
+    for (int port = 0; port <= 3; ++port) {
+        if (port == main) continue;
+        const std::string name = of(port);
+        if (!name.empty()) return name;
+    }
+    return "";
 }
 
 }  // namespace
@@ -87,17 +109,9 @@ bool readPanelVolumes(int /*master*/, int /*max*/, int* /*bottom*/, int* /*top*/
 
 void setPanelVolumes(int /*bottom*/, int /*top*/) {}
 
-std::string backlightName(bool bottom) {
-    int main = 0;
-    if (!readInt(kMainKey, &main) || main > 3) main = 0;
-    if (!bottom) return backlightOf(main);
-    for (int port = 0; port <= 3; ++port) {
-        if (port == main) continue;
-        const std::string name = backlightOf(port);
-        if (!name.empty()) return name;
-    }
-    return "";
-}
+std::string backlightName(bool bottom) { return panelName(bottom, backlightOf); }
+
+std::string touchName(bool bottom) { return panelName(bottom, touchOf); }
 
 bool canScreenshot() { return false; }
 

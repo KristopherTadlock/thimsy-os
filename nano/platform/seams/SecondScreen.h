@@ -36,6 +36,8 @@
 //     second screen's lease (CU-DUAL-12), and render()'s main pass draws the UI there (bind, present)
 //     when nano-144's uiToPanel has made the seam's surface the UI's. thimsy-session names the second
 //     screen (sys.thimsy.display.second) while Dual Screen is arranged, and the main one as the output.
+//     On a two-panel device the overlay lights the bottom panel on its lease the same way, as the
+//     built-in panel (State::builtInPanel), for the Control Center (CU-DUAL-PANEL-7).
 //   - Host (platform/host/SecondScreen.cpp): none, as Android.
 //
 // Every function is called on Nano's render thread with its EGL context current. No per-frame cost
@@ -55,6 +57,10 @@ struct State {
     bool mainIsMonitor = false;  // the main screen is a monitor (the panel is the second): NanoMenu's
                                  // mTargetMonitor, so secondIsMonitor() and the panel pass's choices
                                  // follow nano-144's rules for each arrangement
+    bool builtInPanel = false;   // the second screen is the device's other built-in panel (a two-panel
+                                 // device's bottom one, DUAL-PANEL-b3), not Dual Screen's: the overlay
+                                 // draws the Control Center there as nano-144 does on the RG DS's own
+                                 // bottom display, and Dual Screen stays off (CU-DUAL-PANEL-7)
 };
 
 // Whether this platform gives Nano its second screen through this seam. Android and the host: false.
