@@ -14170,7 +14170,9 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         }
         nanotouch::turnBack(mTouchDevRot, nx, ny);   // the inverse rotation of the mounting
     } else if (!mOskTouchSwap && !mOskTouchFlipX && !mOskTouchFlipY) {
-        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), nx, ny);   // the platform's mounting
+        // The platform's mounting; the home's own turn (Screen Orientation, Linux) is told apart so
+        // a mounting given by flags still follows it. 0 on the firmware and for the overlay's canvas.
+        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
     }
     nanotouch::calibrate(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a
