@@ -848,6 +848,19 @@ void Router::emitTo(int controller, const std::vector<OutEvent>& evs) {
     }
 }
 
+bool Router::playerHolds(int controller, uint16_t code) const {
+    if (controller == Chords::kBuiltIn) return merger_ && merger_->shown(EV_KEY, code) == 1;
+    const PadRec* p = mirrorRec(controller);
+    return p && p->core && p->core->shown(EV_KEY, code) == 1;
+}
+
+void Router::tapUp(int controller, uint16_t code) {
+    // The device has one state per key: a release here would let go for the game a button the
+    // player is holding, and the merger, which has it down, would never press it again.
+    if (playerHolds(controller, code)) return;
+    emitTo(controller, {OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+}
+
 void Router::padTap(int controller, uint16_t code) {
     // The same button tapped again before its release: let go first, so the game sees a second press.
     for (auto it = padTaps_.begin(); it != padTaps_.end();) {
@@ -855,7 +868,7 @@ void Router::padTap(int controller, uint16_t code) {
             ++it;
             continue;
         }
-        emitTo(controller, {OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+        tapUp(controller, code);
         it = padTaps_.erase(it);
     }
     emitTo(controller, {OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
@@ -868,8 +881,7 @@ void Router::releasePadTaps(bool all, int controller) {
             ++it;
             continue;
         }
-        emitTo(it->controller,
-               {OutEvent{Dev::Pad, EV_KEY, it->code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+        tapUp(it->controller, it->code);
         it = padTaps_.erase(it);
     }
 }

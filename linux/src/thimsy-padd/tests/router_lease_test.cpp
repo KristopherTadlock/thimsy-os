@@ -598,6 +598,53 @@ TEST(RouterButtonActions, TappedAgainWhileDownItIsLetGoFirst) {
     EXPECT_EQ(padCalls(a.host), kAUp);
 }
 
+// The device has one state per key. A tap's release must not let go, for the game, a button the
+// player holds themselves: the merger has it down and would never press it again.
+TEST(RouterButtonActions, ATapsReleaseLeavesAButtonThePlayerHolds) {
+    // R1 taps A (kR1TapsA). The ARC's bottom button (A's position, BTN_SOUTH on the pad) is the
+    // source's BTN_EAST.
+    const uint16_t bottom = BTN_EAST;
+    const std::vector<std::string> none;
+    {
+        Arc a(kR1TapsA);  // held before the tap
+        a.key(a.buttons, bottom, 1, 50);
+        a.key(a.buttons, BTN_TR, 1, 100);
+        a.key(a.buttons, BTN_TR, 0, 110);
+        a.host.padBatches.clear();
+        a.router->tick(200 * kMs);  // the tap's time: the player still holds A
+        EXPECT_EQ(padCalls(a.host), none);
+        EXPECT_EQ(a.router->nextDeadlineNs(), -1);  // the tap is over all the same
+        a.key(a.buttons, bottom, 0, 300);  // A goes up when the player lets go
+        EXPECT_EQ(padCalls(a.host), (std::vector<std::string>{"pad MSC_SERIAL 1", "pad BTN_SOUTH 0", "pad SYN_REPORT 0"}));
+    }
+    {
+        Arc a(kR1TapsA);  // pressed during the tap
+        a.key(a.buttons, BTN_TR, 1, 100);
+        a.key(a.buttons, bottom, 1, 150);
+        a.host.padBatches.clear();
+        a.router->tick(200 * kMs);
+        EXPECT_EQ(padCalls(a.host), none);
+    }
+    {
+        Arc a(kR1TapsA);  // held, and tapped twice: the second tap's "let go first" is no release either
+        a.key(a.buttons, bottom, 1, 50);
+        a.key(a.buttons, BTN_TR, 1, 100);
+        a.key(a.buttons, BTN_TR, 0, 110);
+        a.host.padBatches.clear();
+        a.key(a.buttons, BTN_TR, 1, 150);
+        EXPECT_EQ(padCalls(a.host), kADown);  // only the press, which the held button already shows
+    }
+    {
+        Arc a(kR1TapsA);  // pressed and let go within the tap: the tap's own release still comes
+        a.key(a.buttons, BTN_TR, 1, 100);
+        a.key(a.buttons, bottom, 1, 120);
+        a.key(a.buttons, bottom, 0, 140);
+        a.host.padBatches.clear();
+        a.router->tick(200 * kMs);
+        EXPECT_EQ(padCalls(a.host), kAUp);
+    }
+}
+
 TEST(RouterButtonActions, TheMenuTakingThePadLetsATappedButtonGo) {
     Arc a(kR1TapsA);
     a.router->tapConnected(7, 50 * kMs);

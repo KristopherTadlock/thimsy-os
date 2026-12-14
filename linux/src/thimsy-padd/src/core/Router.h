@@ -373,7 +373,13 @@ class Router {
     // and its release in one batch is one a game that reads the pad's state once a frame never sees.
     // releasePadTaps lets go the taps that came due (all: every one; controller: only that one's):
     // every one before the menu takes the pad, a mirror's before it goes.
+    // A tap's release (tapUp) is not sent while the player holds that button themselves
+    // (playerHolds: the controller's merger or mirror shows it down): the device has one state per
+    // key, so the release would let the held button go for the game. The button then goes up when
+    // the player lets go.
     void emitTo(int controller, const std::vector<OutEvent>& evs);
+    bool playerHolds(int controller, uint16_t code) const;
+    void tapUp(int controller, uint16_t code);
     void padTap(int controller, uint16_t code);
     void releasePadTaps(bool all, int controller = -1);
     // A Launch App action (CU-W40-D5-9).
