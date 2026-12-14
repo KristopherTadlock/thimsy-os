@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright (C) 2026 The Thimsy OS Project
+//
+// The launch policy of thimsy-shaderc (docs/linux/slang-global-shaders.md 4.10, OA-73): when a
+// custom preset is compiled, how a cached bundle is found without hashing (the index and the deps
+// check, 4.9), the limits a compile runs under, and how shaderc's exit and status file become the
+// published properties and the files Nano shows (4.11, 10). Written once, here, beside
+// GlobalShaderModel.h, and run by Nano on every build that can compile. Only the spawning and the
+// sandbox differ, behind ShadeIo::spawn (nanoplat's spawnShaderCompiler: on Linux a request to
+// thimsy-session, SHADER-CUSTOM; on Android the init service, phase SA1).
+//
+//   the moments    a preset picked, a custom type enabled, boot with one already set (each looks the
+//                  bundle up, and reuses it or compiles), and an Apply To change (republishes the same
+//                  key with the new effective target, and compiles nothing, 9.7)
+//   the lookup     <cache>/index/<sb_path_name(preset)> names the key; the bundle is reused when its
+//                  manifest is there and every deps line still matches the file's size, mtime and
+//                  ctime. A file whose mtime is within kCoarseNs of the deps file's own mtime is
+//                  unproven (FAT keeps mtime to 2 s, as git's index treats racy entries): compiled
+//                  again, and a rerun whose hash matches only rewrites deps.
+//   one at a time  a moment while a compile runs is kept, and acted on when it ends; a result for a
+//                  preset that is no longer the one on is not published.
+//   the result     ok: the bundle's key with the effective target; a failure: no bundle. The
+//                  status file's message lines (or why the process died, and its stderr) go to
+//                  GammaShader/.shader_error, whose first line Nano's Custom Shader row shows.
+//
+// shaderc is the cache's only writer: it keeps the index, stamps use and evicts (CU-SHADERC-6). This
+// policy only reads the cache. On a reuse it copies the bundle's param_meta and target into
+// GammaShader, as shaderc would have, so the Parameters rows belong to the preset that is on.
+//
+// C++17, header-only, no global state and no platform headers: every file, property and process
+// goes through ShadeIo, so the tests drive it with a fake (nano/test/unit/ShadeCompile_test.cpp).
+// Only Nano includes it; the runners read the published values (libthimsy-shade's settings.c).
+#ifndef THIMSY_SHADE_COMPILE_H
+#define THIMSY_SHADE_COMPILE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "GlobalShaderModel.h"
+#include "ShadeBundle.h"
+
+namespace thimsy {
+namespace shade {
+
+// ---- The keys and files (4.11, 6.3) ------------------------------------------------------------
+
+constexpr const char kPresetKey[] = "persist.gammaos.shader.custom.preset";
+constexpr const char kMenuTargetKey[] = "persist.gammaos.shader.custom.target";
+constexpr const char kBundleKey[] = "sys.thimsy.shader.bundle";
+constexpr const char kCompileKey[] = "sys.thimsy.shader.compile";
+constexpr const char kTargetNowKey[] = "sys.gammaos.shader.custom.target_now";
+constexpr const char kErrorFile[] = ".shader_error";
+
+// ---- The limits (4.10) -------------------------------------------------------------------------
+
+constexpr int kTimeoutMs = 60000;                         // wall time, then killed
+constexpr int kNice = 10;                                 // and SCHED_IDLE while a game runs
+constexpr long long kCoarseNs = 2000000000LL;             // FAT's mtime resolution (4.9)
+constexpr size_t kErrorTextMax = 4096;                    // .shader_error, as the status file
+constexpr size_t kStderrTailMax = 2048;                   // what a dead process leaves in it
+constexpr unsigned long long kBigRamBytes = 1536ULL << 20;  // above 1.5 GiB: the larger limit
+
+// memory.max (Linux) or memcg.limit_in_bytes (Android) for one compile: 256 MB on a device with more
+// than 1.5 GiB of RAM, else 128 MB (4.10's guesses, measured in check SL-8). 0 RAM (unknown): 128.
+inline int memoryLimitMb(unsigned long long ramBytes) { return ramBytes > kBigRamBytes ? 256 : 128; }
+
+// ---- The seam ----------------------------------------------------------------------------------
+
+struct FileStat {
+    long long size = 0;
+    long long mtimeNs = 0;
+    long long ctimeNs = 0;
+};
+
+// One compile, as the spawner runs it (shadercArgs). The spawner applies the limits itself; the
+// arguments only name the work.
+struct CompileJob {
+    std::string binary;          // thimsy-shaderc
+    std::string preset;          // canonical
+    std::string cacheDir;
+    std::string metaPath;        // GammaShader/.shader_param_meta (shaderc writes .shader_target beside it)
+    std::string statusPath;
+    std::vector<std::string> roots;
+    std::string builtinDir;      // "" when the image has no built-in bundles
+    int panelW = 0, panelH = 0;  // 0: not passed
+    int memoryMb = 128;
+    int timeoutMs = kTimeoutMs;
+    int nice = kNice;
+};
+
+// How a spawned compile ended (the spawner's report).
+enum class Ended {
+    Exited,       // code is the exit status
+    Signalled,    // a crash (code is the signal)
+    TimedOut,     // killed at timeoutMs
+    OutOfMemory,  // killed by the memory limit
+    NotStarted,   // the spawner could not run it (no binary, the session refused)
+};
+
+struct CompileEnd {
+    Ended how = Ended::Exited;
+    int code = 0;
+    std::string stderrTail;  // the last kStderrTailMax bytes, for a process that died
+};
+
+class ShadeIo {
+ public:
+    virtual ~ShadeIo() = default;
+    // false when the file cannot be read.
+    virtual bool readFile(const std::string& path, std::string* out) = 0;
+    virtual bool statFile(const std::string& path, FileStat* out) = 0;
+    // Atomic (a temporary name, then rename). false on an I/O error.
+    virtual bool writeFile(const std::string& path, const std::string& data) = 0;
+    virtual void removeFile(const std::string& path) = 0;
+    // realpath(3); "" when the path does not resolve.
+    virtual std::string canonical(const std::string& path) = 0;
+    virtual std::string getProperty(const char* key) = 0;
+    virtual void setProperty(const char* key, const std::string& value) = 0;
+    // Starts the compile; its end comes back through ShadeLauncher::ended. false: not started (the
+    // launcher then treats it as Ended::NotStarted at once).
+    virtual bool spawn(const CompileJob& job) = 0;
+};
+
+// Where things are on this build, and what the device is.
+struct ShadeConfig {
+    std::string binary = "/usr/bin/thimsy-shaderc";
+    std::string cacheDir;                 // Linux /storage/.cache/thimsy/shaders; Android /data/misc/thimsy/shaders
+    std::string userDir;                  // GammaShader
+    std::string statusPath;               // where shaderc writes its status file
+    std::vector<std::string> roots;       // the preset browser's roots that exist on this build
+    std::string builtinDir;
+    int panelW = 0, panelH = 0;
+    unsigned long long ramBytes = 0;
+};
+
+// ---- Pure parts, tested one by one -------------------------------------------------------------
+
+enum class Need { Reuse, Compile, NoPreset };
+
+struct Lookup {
+    Need need = Need::NoPreset;
+    std::string key;  // with Reuse
+    std::string why;  // with Compile, for the log: "no index", "changed: <path>", ...
+};
+
+// shaderc's argument list, without the binary (4.2): --preset, --cache, --meta, --status, each
+// --root, then --builtin-dir and --panel when set, and --max-mem (shaderc's own refusal; the
+// spawner's cgroup is the real limit).
+inline std::vector<std::string> shadercArgs(const CompileJob& j) {
+    std::vector<std::string> a = {"--preset", j.preset, "--cache", j.cacheDir, "--meta", j.metaPath};
+    if (!j.statusPath.empty()) {
+        a.push_back("--status");
+        a.push_back(j.statusPath);
+    }
+    for (const std::string& r : j.roots) {
+        a.push_back("--root");
+        a.push_back(r);
+    }
+    if (!j.builtinDir.empty()) {
+        a.push_back("--builtin-dir");
+        a.push_back(j.builtinDir);
+    }
+    if (j.panelW > 0 && j.panelH > 0) {
+        a.push_back("--panel");
+        a.push_back(std::to_string(j.panelW) + "x" + std::to_string(j.panelH));
+    }
+    a.push_back("--max-mem");
+    a.push_back(std::to_string(j.memoryMb));
+    return a;
+}
+
+inline std::string joinPath_(const std::string& dir, const std::string& name) {
+    if (dir.empty()) return name;
+    return dir.back() == '/' ? dir + name : dir + "/" + name;
+}
+
+// The key the index names for a canonical preset path; "" when there is none or it is not a key.
+inline std::string indexKey(ShadeIo& io, const std::string& cacheDir, const std::string& presetCanonical) {
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(presetCanonical.c_str(), name);
+    std::string text;
+    if (!io.readFile(joinPath_(joinPath_(cacheDir, "index"), name), &text)) return "";
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.pop_back();
+    return sb_is_key_(text.c_str(), text.size()) ? text : "";
+}
+
+// Whether the cached bundle for presetCanonical can be used as it is (4.9).
+inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string& presetCanonical) {
+    Lookup l;
+    if (presetCanonical.empty()) return l;
+    l.need = Need::Compile;
+    const std::string key = indexKey(io, cacheDir, presetCanonical);
+    if (key.empty()) {
+        l.why = "no index";
+        return l;
+    }
+    const std::string dir = joinPath_(cacheDir, key);
+    FileStat st;
+    if (!io.statFile(joinPath_(dir, "manifest"), &st)) {
+        l.why = "no bundle " + key;
+        return l;
+    }
+    FileStat depsSt;
+    std::string deps;
+    if (!io.statFile(joinPath_(dir, "deps"), &depsSt) || !io.readFile(joinPath_(dir, "deps"), &deps)) {
+        l.why = "no deps";
+        return l;
+    }
+    size_t pos = 0;
+    int bad = 0, lines = 0;
+    sb_dep d;
+    while (sb_dep_next(deps.data(), deps.size(), &pos, &d, &bad)) {
+        lines++;
+        FileStat now;
+        if (!io.statFile(d.path, &now)) {
+            l.why = std::string("gone: ") + d.path;
+            return l;
+        }
+        if (now.size != d.size || now.mtimeNs != d.mtime_ns || now.ctimeNs != d.ctime_ns) {
+            l.why = std::string("changed: ") + d.path;
+            return l;
+        }
+        if (d.mtime_ns + kCoarseNs > depsSt.mtimeNs) {
+            l.why = std::string("unproven: ") + d.path;
+            return l;
+        }
+    }
+    if (bad || lines == 0) {
+        l.why = "bad deps";
+        return l;
+    }
+    l.need = Need::Reuse;
+    l.key = key;
+    l.why.clear();
+    return l;
+}
+
+// The preset's own target from a manifest's target and target-from lines (5.2). false when either
+// is missing or bad.
+inline bool manifestTarget(const std::string& manifest, gs_target_resolved* out) {
+    bool haveTarget = false, haveFrom = false;
+    gs_target_resolved r;
+    r.target = GS_TARGET_SURFACE;
+    r.origin = GS_ORIGIN_DEFAULT;
+    size_t s = 0;
+    while (s < manifest.size()) {
+        size_t e = manifest.find('\n', s);
+        if (e == std::string::npos) e = manifest.size();
+        std::string line = manifest.substr(s, e - s);
+        s = e + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.compare(0, 7, "target ") == 0) {
+            haveTarget = gs_target_parse_strict(line.c_str() + 7, line.size() - 7, &r.target) != 0;
+        } else if (line.compare(0, 12, "target-from ") == 0) {
+            haveFrom = gs_target_origin_parse(line.c_str() + 12, line.size() - 12, &r.origin) != 0 &&
+                       r.origin != GS_ORIGIN_MENU;
+        }
+    }
+    if (!haveTarget || !haveFrom) return false;
+    *out = r;
+    return true;
+}
+
+// What the Custom Shader row and the runners are told after a compile (4.11, 10).
+struct Outcome {
+    gs_status status = GS_STATUS_COMPILE_FAIL;  // ok, parse_fail or compile_fail
+    std::string errorText;                      // GammaShader/.shader_error ("" removes it)
+};
+
+inline void capText_(std::string* t, size_t max) {
+    if (t->size() <= max) return;
+    size_t cut = max > 0 ? t->rfind('\n', max - 1) : std::string::npos;
+    t->resize(cut == std::string::npos || cut == 0 ? max : cut + 1);
+}
+
+// From how shaderc ended and its status file (empty when it wrote none). A clean exit whose status
+// file is missing or disagrees is compile_fail: the policy never publishes a bundle it cannot vouch
+// for. A process that died is compile_fail with the reason first ("timed out", "out of memory",
+// "crashed", "could not start"), then its stderr.
+inline Outcome interpret(const CompileEnd& end, const std::string& statusText) {
+    Outcome o;
+    std::string first, rest;
+    const size_t nl = statusText.find('\n');
+    first = statusText.substr(0, nl);
+    if (!first.empty() && first.back() == '\r') first.pop_back();
+    rest = nl == std::string::npos ? std::string() : statusText.substr(nl + 1);
+    const char* reason = nullptr;
+    switch (end.how) {
+        case Ended::TimedOut: reason = "timed out"; break;
+        case Ended::OutOfMemory: reason = "out of memory"; break;
+        case Ended::Signalled: reason = "crashed"; break;
+        case Ended::NotStarted: reason = "could not start the shader compiler"; break;
+        case Ended::Exited: break;
+    }
+    if (reason == nullptr) {
+        const gs_status said = statusText.empty() ? GS_STATUS_OTHER : gs_status_parse(first.c_str());
+        const gs_status byCode = end.code == 0   ? GS_STATUS_OK
+                                 : end.code == 1 ? GS_STATUS_PARSE_FAIL
+                                 : end.code == 2 ? GS_STATUS_COMPILE_FAIL
+                                                 : GS_STATUS_OTHER;
+        if (byCode != GS_STATUS_OTHER && said == byCode && (first == "ok" || first == "parse_fail" || first == "compile_fail")) {
+            o.status = byCode;
+            o.errorText = rest;
+        } else if (end.code == 64) {
+            o.status = GS_STATUS_COMPILE_FAIL;
+            o.errorText = "the shader compiler refused its arguments\n" + end.stderrTail;
+        } else {
+            o.status = GS_STATUS_COMPILE_FAIL;
+            o.errorText = "the shader compiler ended with " + std::to_string(end.code) + " and no matching status\n" + rest;
+        }
+    } else {
+        o.status = GS_STATUS_COMPILE_FAIL;
+        o.errorText = std::string(reason) + "\n";
+        std::string tail = end.stderrTail;
+        if (tail.size() > kStderrTailMax) tail = tail.substr(tail.size() - kStderrTailMax);
+        o.errorText += tail;
+        if (!o.errorText.empty() && o.errorText.back() != '\n') o.errorText += '\n';
+    }
+    capText_(&o.errorText, kErrorTextMax);
+    return o;
+}
+
+// The effective target from the menu's choice (persist.gammaos.shader.custom.target) and the
+// bundle's own target.
+inline gs_target_resolved effectiveTarget(const std::string& menuText, gs_target_resolved own) {
+    return gs_target_resolve_own(gs_custom_target_parse(menuText.c_str()), own);
+}
+
+// ---- The launcher: the moments, one compile at a time ------------------------------------------
+
+enum class Moment {
+    PresetPicked,   // Nano wrote a new persist.gammaos.shader.custom.preset
+    TypeEnabled,    // a custom type was turned on (a deps mismatch is found here)
+    Boot,           // Nano started with a custom type on
+    TargetChanged,  // the Apply To row: republish, never compile (9.7)
+    TypeDisabled,   // the shader is off or built-in: nothing is published for a custom preset
+};
+
+class ShadeLauncher {
+ public:
+    ShadeLauncher(ShadeIo& io, ShadeConfig cfg) : io_(io), cfg_(std::move(cfg)) {}
+
+    // Acts on a moment. customOn: the type that is on is a custom one (gs_type_is_custom).
+    void moment(Moment m, bool customOn) {
+        if (m == Moment::TypeDisabled || !customOn) {
+            pending_ = false;
+            if (!running_) clearPublished();
+            return;
+        }
+        if (m == Moment::TargetChanged) {
+            republish();
+            return;
+        }
+        if (running_) {  // acted on when the compile ends
+            pending_ = true;
+            return;
+        }
+        start();
+    }
+
+    // The spawned compile ended (the spawner's report, on Nano's loop).
+    void ended(const CompileEnd& end) {
+        if (!running_) return;
+        running_ = false;
+        std::string statusText;
+        if (end.how == Ended::Exited) io_.readFile(job_.statusPath, &statusText);
+        if (!customOn_()) {  // turned off meanwhile
+            pending_ = false;
+            clearPublished();
+            return;
+        }
+        if (pending_ || currentPreset() != job_.preset) {  // a moment came meanwhile: look again
+            pending_ = false;
+            start();
+            return;
+        }
+        const Outcome o = interpret(end, statusText);
+        writeError(o.errorText);
+        if (o.status == GS_STATUS_OK) {
+            const std::string key = indexKey(io_, cfg_.cacheDir, job_.preset);
+            if (!key.empty() && publishKey(key)) {
+                io_.setProperty(kCompileKey, "ok");
+                return;
+            }
+            writeError("the shader compiler finished without a bundle\n");
+            io_.setProperty(kBundleKey, "");
+            io_.setProperty(kCompileKey, "compile_fail");
+            return;
+        }
+        io_.setProperty(kBundleKey, "");
+        char text[32];
+        gs_status_format(o.status, 0, 0, text, sizeof(text));
+        io_.setProperty(kCompileKey, text);
+    }
+
+    bool running() const { return running_; }
+    const CompileJob& job() const { return job_; }
+    // Why the last lookup compiled ("" after a reuse), for the log.
+    const std::string& lastWhy() const { return lastWhy_; }
+
+ private:
+    std::string currentPreset() { return io_.canonical(io_.getProperty(kPresetKey)); }
+    bool customOn_() {
+        return gs_type_is_custom(gs_current_type(io_.getProperty("persist.gammaos.shader.enable").c_str(),
+                                                 io_.getProperty("persist.gammaos.shader.type").c_str())) != 0;
+    }
+    std::string userFile(const char* name) const { return joinPath_(cfg_.userDir, name); }
+
+    void writeError(const std::string& text) {
+        if (text.empty()) io_.removeFile(userFile(kErrorFile));
+        else io_.writeFile(userFile(kErrorFile), text);
+    }
+
+    void clearPublished() {
+        io_.setProperty(kBundleKey, "");
+        io_.setProperty(kCompileKey, "");
+    }
+
+    void start() {
+        const std::string raw = io_.getProperty(kPresetKey);
+        const std::string preset = io_.canonical(raw);
+        if (preset.empty()) {
+            clearPublished();
+            writeError(raw.empty() ? std::string() : "the preset is gone: " + raw + "\n");
+            if (!raw.empty()) io_.setProperty(kCompileKey, "parse_fail");
+            return;
+        }
+        const Lookup l = lookup(io_, cfg_.cacheDir, preset);
+        lastWhy_ = l.why;
+        if (l.need == Need::Reuse) {
+            reuse(l.key);
+            return;
+        }
+        job_ = CompileJob();
+        job_.binary = cfg_.binary;
+        job_.preset = preset;
+        job_.cacheDir = cfg_.cacheDir;
+        job_.metaPath = userFile(GS_PARAM_META_FILE);
+        job_.statusPath = cfg_.statusPath;
+        job_.roots = cfg_.roots;
+        job_.builtinDir = cfg_.builtinDir;
+        job_.panelW = cfg_.panelW;
+        job_.panelH = cfg_.panelH;
+        job_.memoryMb = memoryLimitMb(cfg_.ramBytes);
+        if (!job_.statusPath.empty()) io_.removeFile(job_.statusPath);
+        io_.setProperty(kCompileKey, "compiling");
+        running_ = true;
+        if (!io_.spawn(job_)) {
+            CompileEnd e;
+            e.how = Ended::NotStarted;
+            ended(e);
+        }
+    }
+
+    // A cached bundle: what shaderc would have written to GammaShader, then the key.
+    void reuse(const std::string& key) {
+        const std::string dir = joinPath_(cfg_.cacheDir, key);
+        std::string meta;
+        if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) io_.writeFile(userFile(GS_PARAM_META_FILE), meta);
+        std::string manifest;
+        gs_target_resolved own;
+        if (io_.readFile(joinPath_(dir, "manifest"), &manifest) && manifestTarget(manifest, &own)) {
+            char line[64];
+            gs_shader_target_format(own, line, sizeof(line));
+            io_.writeFile(userFile(GS_TARGET_FILE), line);
+        }
+        if (publishKey(key)) {
+            writeError("");
+            io_.setProperty(kCompileKey, "ok");
+        } else {
+            writeError("the cached bundle has no target\n");
+            io_.setProperty(kBundleKey, "");
+            io_.setProperty(kCompileKey, "compile_fail");
+        }
+    }
+
+    // <effective target>:<key> and target_now, from the bundle's own target. false when the
+    // manifest cannot say it.
+    bool publishKey(const std::string& key) {
+        std::string manifest;
+        gs_target_resolved own;
+        if (!io_.readFile(joinPath_(joinPath_(cfg_.cacheDir, key), "manifest"), &manifest) || !manifestTarget(manifest, &own))
+            return false;
+        const gs_target_resolved eff = effectiveTarget(io_.getProperty(kMenuTargetKey), own);
+        char value[96];
+        if (sb_published_format(eff.target, key.c_str(), value, sizeof(value)) < 0) return false;
+        io_.setProperty(kBundleKey, value);
+        io_.setProperty(kTargetNowKey, gs_target_name(eff.target));
+        return true;
+    }
+
+    // Apply To: the published key again, with the new effective target. Nothing when none is
+    // published (a compile that ends publishes with the target as it is then).
+    void republish() {
+        gs_target_choice t;
+        char key[SB_KEY_HEX + 1];
+        const std::string cur = io_.getProperty(kBundleKey);
+        if (!sb_published_parse(cur.c_str(), &t, key)) return;
+        publishKey(key);
+    }
+
+    ShadeIo& io_;
+    ShadeConfig cfg_;
+    CompileJob job_;
+    bool running_ = false;
+    bool pending_ = false;
+    std::string lastWhy_;
+};
+
+}  // namespace shade
+}  // namespace thimsy
+
+#endif  // THIMSY_SHADE_COMPILE_H

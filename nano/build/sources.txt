@@ -488,3 +488,4 @@ test/unit/NanoUsbGuard_test.cpp
 test/unit/NanoUtf8Case_test.cpp
 test/unit/NanoWifiResult_test.cpp
 test/unit/NanoWriteBuffer_test.cpp
+test/unit/ShadeCompile_test.cpp
