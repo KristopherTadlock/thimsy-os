@@ -1,8 +1,8 @@
 # Builds and runs the fork's host tests on Ubuntu (docs/linux, W40-A3): tests/run.sh quick, nano,
 # linux and cxx, with the libraries the http, overlay, media, archive, PDF and image tests need
 # (libcurl, EGL and GLES, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
-# tinyxml2 and the image libraries), and Nano's Linux program through CMake with the image's
-# feature switches. Nothing here needs the ARC-D.
+# tinyxml2, FreeType and the image libraries), and Nano's Linux program through CMake with the
+# image's feature switches. Nothing here needs the ARC-D.
 name: Host tests
 
 on:
@@ -11,7 +11,12 @@ on:
   # Pull requests into linux-next only: a stack of pull requests runs once, at its bottom.
   pull_request:
     branches: [linux-next]
+    # Everything the four test modes read: besides the sources, the quick tests check mods/,
+    # scripts/, installer/ (its catalog and logo), the container's files and the top-level
+    # documents, and the linux tests check docs/.
     paths: ["nano/**", "libthimsy/**", "linux/**", "tests/**", "tools/**", "patches/**",
+            "mods/**", "scripts/**", "docs/**", "installer/**", ".devcontainer/**", "compose.yaml",
+            "*.md", "NOTICE", ".gitignore", ".gitattributes",
             ".github/workflows/host-tests.yml"]
   workflow_dispatch:
 
@@ -39,7 +44,7 @@ jobs:
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             build-essential cmake pkg-config python3 util-linux \
-            libssl-dev zlib1g-dev libpng-dev \
+            libssl-dev zlib1g-dev libpng-dev libfreetype-dev \
             libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
             libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
@@ -62,7 +67,8 @@ jobs:
         run: tests/run.sh linux
 
       # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
-      # cxx runs the whole unit set (check-unit) here.
+      # cxx runs the whole unit set (check-unit) here; if the guard's memory or load check held it
+      # back, the mode would fail under GITHUB_ACTIONS instead of running check-unit-0 in its place.
       - name: C++ suites
         run: tests/run.sh cxx
 
