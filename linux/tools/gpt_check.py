@@ -38,7 +38,12 @@ What it checks in an image:
     unique. With --release and --device, a written image's GUIDs are the ones
     pinned for that release and device (pinned_guid(), name-based, so a
     rebuild is byte-identical); a card that has booted carries none of the
-    image's name-based GUIDs any more (D60firstboot makes them random).
+    image's name-based GUIDs any more (D60firstboot makes them random);
+  - an updated card (linux/docs/update.md, thimsy-update): with --mode card,
+    uboot, boot and root may each name either half of their pair, and while a
+    trial waits entries 7 to 9 (uboot_next, boot_next, root_next) name the
+    other halves. A written image always names the first halves and has no
+    entries 7 to 9.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 usage error or the input
 could not be read. --json prints the findings and the parsed table as JSON.
@@ -117,6 +122,17 @@ IMAGE_TAIL_MIB = 1
 GAMES_GAP_MIB = 2
 assert (GAMES_GAP_MIB - IMAGE_TAIL_MIB) * MIB >= MIB
 TILED_REGIONS = ("uboot", "boot", "root")   # each followed by an equal spare
+# An updated card (linux/docs/update.md, thimsy-update's Updater.h): each region
+# names the half it boots from, the other half is spare, and while a trial waits
+# entries 7 to 9 name the new halves, with the active entries' types. Each is
+# optional (uboot_next only when U-Boot changed); none is a type vold mounts.
+THIMSY_NEXT: List[Tuple[int, str, str, str]] = [
+    (7, "uboot_next", "uboot", GUID_LINUX_RESERVED),
+    (8, "boot_next", "boot", GUID_LINUX_RESERVED),
+    (9, "root_next", "root", GUID_ROOT_ARM64),
+]
+NEXT_NAMES = {name: (index, region, guid) for index, name, region, guid in THIMSY_NEXT}
+assert [r for _, _, r, _ in THIMSY_NEXT] == list(TILED_REGIONS)
 
 
 def info_mib_allowed(mib: int) -> bool:
@@ -258,9 +274,17 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
     sniffed: each vold-mounted entry's filesystem was read (an image), not
     unknown (a genimage.cfg). info_mib: the layout's info size in MiB (the
     board's CARD_INFO_MIB), else any size the rule allows."""
+    # An updated card's trial entries (7 to 9) lie in the regions' spare halves,
+    # out of disk order; check_next() checks them. Elsewhere they are ordinary
+    # entries, so a written image that has them fails on its entry count.
+    nexts: List[Part] = []
+    if mode == "card" and thimsy:
+        nexts = [p for p in parts if p.name in NEXT_NAMES]
+        parts = [p for p in parts if p.name not in NEXT_NAMES]
+
     # Names: unique, non-empty.
     seen: Dict[str, int] = {}
-    for p in parts:
+    for p in parts + nexts:
         if not p.name:
             rep.error("%s has no name" % p.label())
         elif p.name in seen:
@@ -282,7 +306,7 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
     # of the usable area (games, grown at first boot) may end unaligned.
     align = MIB // ss if MIB % ss == 0 else None
     if align:
-        for p in parts:
+        for p in parts + nexts:
             if p.first_lba % align:
                 rep.error("%s starts at LBA %d, not on a 1 MiB boundary"
                           % (p.label(), p.first_lba))
@@ -317,7 +341,9 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
 
     if thimsy:
         check_thimsy_layout(parts, ss, rep, mode=mode, info_mib=info_mib)
-    check_vold(parts, rep, mode=mode, thimsy=thimsy, sniffed=sniffed)
+        if nexts:
+            check_next(parts, nexts, ss, rep)
+    check_vold(parts + nexts, rep, mode=mode, thimsy=thimsy, sniffed=sniffed)
 
 
 def align_up(lba: int, ss: int) -> int:
@@ -370,20 +396,36 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
             rep.error("%s is typed %s (%s), expected %s"
                       % (p.label(), p.type_guid, type_name(p.type_guid),
                          " or ".join("%s (%s)" % (g, type_name(g)) for g in ok)))
-    # Tiling: uboot at LBA 16384, each updatable region followed by a spare of
-    # its own size, data right behind root's spare (FlipBase's gptslot rule).
+    # Tiling: uboot's pair at LBA 16384, each updatable region a pair of equal
+    # halves, data right behind root's pair (FlipBase's gptslot rule). A written
+    # image names each pair's first half; an updated card may name either.
     by = {p.name: p for p in parts}
-    base = LAYOUT_BASE_LBA * 512 // ss
-    if "uboot" in by and by["uboot"].first_lba != base:
-        rep.error("uboot starts at LBA %d; the SPL needs LBA %d"
-                  % (by["uboot"].first_lba, base))
-    order = list(TILED_REGIONS) + ["data"]
-    for a, b in zip(order, order[1:]):
-        if a in by and b in by:
-            want_start = by[a].first_lba + 2 * by[a].sectors
-            if by[b].first_lba != want_start:
-                rep.error("%s starts at LBA %d; behind %s and its equal spare it must "
-                          "start at LBA %d" % (b, by[b].first_lba, a, want_start))
+    pairs = region_pairs(by, ss)
+    for name, (pair, size) in pairs.items():
+        p = by[name]
+        halves = [pair] if mode == "image" else [pair, pair + size]
+        if p.first_lba in halves:
+            if p.first_lba != pair and name == "uboot":
+                rep.warn("uboot names the second half of its pair (LBA %d): the card boots "
+                         "only if the SPL follows the uboot entry (linux/docs/update.md, "
+                         "check U1); thimsy-update never moves it while kSplFollowsUbootEntry "
+                         "is false" % p.first_lba)
+            continue
+        if name == "uboot":
+            rep.error("uboot starts at LBA %d; the SPL needs LBA %d"
+                      % (p.first_lba, pair))
+        else:
+            prev = TILED_REGIONS[TILED_REGIONS.index(name) - 1]
+            rep.error("%s starts at LBA %d; behind %s and its equal spare it must start at "
+                      "LBA %d%s" % (name, p.first_lba, prev, pair,
+                                    "" if mode == "image" else " (or %d, the pair's second "
+                                    "half, on an updated card)" % (pair + size)))
+    if pairs and "root" in pairs and "data" in by:
+        pair, size = pairs["root"]
+        want_start = pair + 2 * size
+        if by["data"].first_lba != want_start:
+            rep.error("data starts at LBA %d; behind root and its equal spare it must "
+                      "start at LBA %d" % (by["data"].first_lba, want_start))
     # info (OA-2): right behind data, so the tail rules count from its end; its
     # size the layout's (--info-mib) or one the rule allows (DEVICE-CATALOG 6.5).
     info = by.get(THIMSY_INFO[0])
@@ -403,6 +445,55 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                           "DEVICE-CATALOG.md 6.1)" % (size, info_mib))
         elif size % MIB or not info_mib_allowed(size // MIB):
             rep.error("info is %d bytes; it must be %s" % (size, INFO_RULE))
+
+
+def region_pairs(by: Dict[str, Part], ss: int) -> Dict[str, Tuple[int, int]]:
+    """Each tiled region's pair: (its first half's LBA, one half's sectors).
+    The pairs follow one another from LBA 16384, each as long as two of its
+    region; it stops at the first region the table lacks."""
+    out: Dict[str, Tuple[int, int]] = {}
+    pair = LAYOUT_BASE_LBA * 512 // ss
+    for name in TILED_REGIONS:
+        p = by.get(name)
+        if p is None or p.sectors <= 0:
+            break
+        out[name] = (pair, p.sectors)
+        pair += 2 * p.sectors
+    return out
+
+
+def check_next(parts: List[Part], nexts: List[Part], ss: int, rep: Report) -> None:
+    """An updated card's trial (linux/docs/update.md, steps 3 to 7): entries 7 to
+    9 name the spare halves the new U-Boot, boot.img and root were written to.
+    Each sits in its own slot with the active entry's type and exactly covers
+    the half its region does not boot from."""
+    by = {p.name: p for p in parts}
+    pairs = region_pairs(by, ss)
+    for p in nexts:
+        index, region, guid = NEXT_NAMES[p.name]
+        if p.index is not None and p.index != index:
+            rep.error("%s is in table slot %d; thimsy-update puts it at entry %d"
+                      % (p.label(), p.index, index))
+        if p.type_guid != guid:
+            rep.error("%s is typed %s (%s); it takes %s's type, %s (%s)"
+                      % (p.label(), p.type_guid, type_name(p.type_guid), region, guid,
+                         type_name(guid)))
+        if region not in pairs:
+            rep.error("%s has no %s entry to pair with" % (p.label(), region))
+            continue
+        pair, size = pairs[region]
+        active = by[region].first_lba
+        spare = pair + size if active == pair else pair
+        if p.first_lba != spare or p.sectors != size:
+            rep.error("%s is LBA %d-%d; it must be %s's spare half, LBA %d-%d"
+                      % (p.label(), p.first_lba, p.last_lba, region, spare, spare + size - 1))
+    # The trial's entries overlap nothing, each other included.
+    for i, a in enumerate(nexts):
+        for b in parts + nexts[i + 1:]:
+            if a.first_lba <= b.last_lba and b.first_lba <= a.last_lba:
+                rep.error("%s (LBA %d-%d) overlaps %s (LBA %d-%d)"
+                          % (a.label(), a.first_lba, a.last_lba, b.label(), b.first_lba,
+                             b.last_lba))
 
 
 def check_vold(parts: List[Part], rep: Report, *, mode: str, thimsy: bool = True,
@@ -975,7 +1066,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--mode", choices=("image", "card"), default="image",
                     help="image: a written image, info the only vold-mounted entry "
                          "(default); card: a card that has booted, games instead once "
-                         "formatted")
+                         "formatted, and after an update either half of each pair and "
+                         "a waiting trial's entries 7 to 9")
     ap.add_argument("--family", choices=sorted(FAMILIES) + ["none"],
                     help="the SoC family (idbloader rules); from the path if omitted")
     ap.add_argument("--layout", choices=("thimsy", "none"), default="thimsy",
