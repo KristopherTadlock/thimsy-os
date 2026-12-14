@@ -972,6 +972,8 @@ static bool ps3FeatureRowAvailable(const char* name) {
     if (!strcmp(name, "Android Settings")) return platform.has(nanoplat::Cap::SystemSettingsApp);
     if (!strcmp(name, "Restore Default Settings")) return platform.has(nanoplat::Cap::FactoryReset);
     if (!strcmp(name, "Applications")) return platform.has(nanoplat::Cap::Applications);
+    // Kiosk Mode makes Start open Applications, so it is there only where Applications is (W40-D10).
+    if (!strcmp(name, "Kiosk Mode")) return platform.has(nanoplat::Cap::Applications);
     if (!strcmp(name, "External Display")) return platform.has(nanoplat::Cap::ExternalDisplay);
     if (!strcmp(name, "Dual Screen Mode")) return platform.has(nanoplat::Cap::DualScreen);
     if (!strcmp(name, "Mirror Mode")) return platform.has(nanoplat::Cap::MirrorMode);
@@ -2037,6 +2039,7 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
         fnText("Start opens Applications instead of the ES-DE menu, and Select does nothing in a game list. "
                "Turning it on also turns %s Button Opens Quick Menu back on.");
     const bool kiosk = kioskMode();
+    const bool kioskRow = ps3FeatureRowAvailable("Kiosk Mode");   // W40-D10: only with Applications
     if (kiosk) quickLeafItem(out, "Kiosk Mode (ON)", "Kiosk Mode", 5, "kiosk", kioskDesc.c_str());
     out.push_back(quickActionItem("Power", QA_POWER_SUBMENU, 54));
     // Resume Audio Player: only while music plays in the background (musicTick rebuilds the
@@ -2059,7 +2062,7 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     out.push_back(quickActionItem("Display",    QA_DISPLAY_MENU,    73));
     out.push_back(quickActionItem("Device",     QA_DEVICE_MENU,     81));
     out.push_back(quickActionItem("Controller", QA_CONTROLLER_MENU,  5));
-    if (!kiosk) quickLeafItem(out, "Kiosk Mode", nullptr, 5, "kiosk", kioskDesc.c_str());
+    if (!kiosk && kioskRow) quickLeafItem(out, "Kiosk Mode", nullptr, 5, "kiosk", kioskDesc.c_str());
     // Seed the cached Performance Mode row value from the persisted governor prop.
     { char pm[PROPERTY_VALUE_MAX]; property_get("persist.gammaos.performance_mode", pm, "stock");
       mPs3PerfModeLabel = !strcmp(pm, "max") ? "Max Performance"
@@ -2548,6 +2551,7 @@ void NanoMenu::toggleQuickMenu() {
 // global search, the ES-DE menu and overlays and the Wi-Fi / Bluetooth screens close; the setup,
 // the keyboard and the media players keep it from opening.
 void NanoMenu::openApplicationsView() {
+    if (!nanoplat::get().has(nanoplat::Cap::Applications)) return;   // no Applications here (E-21, W40-D10)
     if (mSetupWizardActive || mPs3WizActive || mPs3TzActive || mPs3LangActive || mOskActive
         || mVidActive || mMpActive || mPvActive || mPhotoMultiActive || mScrapeProgActive
         || ps3TopScreenKind() == PHOTO_GRID || mPspClockOn || mPspClockReveal > 0.0f) return;
@@ -2707,6 +2711,8 @@ void NanoMenu::openGameOptions(int sysIdx, int romIdx) {
 }
 
 bool NanoMenu::kioskMode() {
+    // Kiosk Mode's Start opens Applications, so without them it is off (W40-D10, E-21).
+    if (!nanoplat::get().has(nanoplat::Cap::Applications)) return false;
     return devkeys::kioskInEffect(property_get_bool("persist.gammaos.nano.kiosk", false),
                                   functionOpensQuickMenu());
 }

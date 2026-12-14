@@ -809,6 +809,25 @@ struct PadActionApp {
     std::string label;  // its name in the picker
 };
 
+// One row of the Applications list (W40-D10, CU-W40-D10-1).
+struct ListedApp {
+    std::string package;  // what launchInstalledApp starts: an Android package, or Linux's "emu:<id>"
+    std::string label;    // its name in the list
+};
+
+// A system the platform's own software adds to Nano's list (W40-D10, CU-W40-D10-2): Linux's PortMaster
+// ports, the PortMaster playlist, as the firmware's build adds Android Games (nano-systems.txt). Nano
+// adds it once, on this device only (deviceOnly), when no system has its folder name; the user may
+// change it afterwards like any other system.
+struct PlatformSystem {
+    std::string romDir;     // its folder name and id ("ports")
+    std::string name;       // shown in Nano ("PortMaster")
+    std::string shortName;  // the short name ("PM")
+    std::string folder;     // the one folder its games are in, scanned without subfolders ("/roms/ports")
+    std::string package;    // the emulator that starts them ("emu:portmaster")
+    std::string exts;       // accepted extensions, comma-separated, with dots (".sh")
+};
+
 class Emulators {
  public:
     virtual ~Emulators() = default;
@@ -833,6 +852,15 @@ class Emulators {
     // packages, which gammapad matches the app in front by); Linux's are the emulator definitions
     // that can run here, by id, which padd matches the running launch by (sys.thimsy.game.definition).
     virtual std::optional<std::vector<PadActionApp>> padActionApps() = 0;
+    // The Applications list (W40-D10, CU-W40-D10-1): nullopt where Nano lists the installed apps itself
+    // (the firmware: loadInstalledApps' Android packages); Linux's are the emulator definitions of kind
+    // "app" that can run here (installed, shown on this device), by "emu:<id>", which the launcher
+    // starts with no game, sorted by name. Linux publishes whether it is empty as
+    // sys.thimsy.apps.listed (Cap::Applications).
+    virtual std::optional<std::vector<ListedApp>> applications() = 0;
+    // The systems the platform adds (PlatformSystem): none on the firmware, whose build lists Android
+    // Games itself; on Linux the PortMaster playlist while a port definition can run here.
+    virtual std::vector<PlatformSystem> platformSystems() = 0;
 };
 // --- end Emulators -------------------------------------------------------------------------------
 // --- GamePause (W28-android-pause, W35) ----------------------------------------------------------

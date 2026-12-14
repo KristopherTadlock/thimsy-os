@@ -1,0 +1,33 @@
+config BR2_PACKAGE_THIMSY_PORTMASTER
+	bool "thimsy-portmaster"
+	depends on BR2_aarch64
+	depends on BR2_USE_MMU # bash
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 (SDL-PATCH)
+	depends on BR2_INSTALL_LIBSTDCPP # gptokeyb, 7zip
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_BASH
+	select BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON3_SSL
+	select BR2_PACKAGE_PYTHON3_ZLIB
+	select BR2_PACKAGE_PYTHON3_XZ
+	select BR2_PACKAGE_PYTHON3_PYEXPAT
+	select BR2_PACKAGE_CA_CERTIFICATES
+	select BR2_PACKAGE_7ZIP
+	select BR2_PACKAGE_THIMSY_GPTOKEYB
+	select BR2_PACKAGE_THIMSY_GPTOKEYB2
+	select BR2_PACKAGE_THIMSY_SDL2_TTF
+	select BR2_PACKAGE_THIMSY_SDL2_IMAGE
+	select BR2_PACKAGE_THIMSY_SDL2_MIXER
+	help
+	  PortMaster, the browser and installer of game ports, at a
+	  pinned release (2026.06.23-0015), with its copyleft tools
+	  built from source in their own packages: started from
+	  Nano's Applications, its ports shown as the PortMaster
+	  playlist (docs/linux/DECISIONS.md CU-W40-D10-1 to -5). MIT,
+	  with the permissive licences of its parts.
+
+	  https://portmaster.games/
+
+comment "thimsy-portmaster needs an aarch64 target with C++, threads and thimsy-sdl2"
+	depends on !BR2_aarch64 || !BR2_USE_MMU || !BR2_INSTALL_LIBSTDCPP || \
+		!BR2_TOOLCHAIN_HAS_THREADS || !BR2_PACKAGE_THIMSY_SDL2

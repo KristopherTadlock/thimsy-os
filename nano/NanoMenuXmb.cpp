@@ -353,6 +353,7 @@ void NanoMenu::initXmbSystems() {
     }
     seedEmuDefaults();   // OA-38: once, on the first run
     if (seeded) systemsWithoutEmuOff();   // OA-55 Q15
+    platformSystemsAdd();   // W40-D10: the platform's own playlists (Linux's PortMaster), once each
     if (!mGameEmusLoaded) loadGameEmulators();   // decides the one-time label import (OA-55 Q5)
 
     for (auto& sys : mXmbSystems) {
@@ -917,6 +918,11 @@ bool NanoMenu::loadSystemsConfig() {
     // Kept once this process has healed: a save from the other process may predate its heal.
     if (root.getBool("healed")) mSystemsHealDone = true;
     if (root.getInt("healVersion") >= 2) mSplitHealDone = true;
+    // W40-D10: the platform's systems added once (platformSystemsAdd); kept as "healed" is.
+    if (const njson::Value* added = root.find("platformAdded"); added && added->isArray())
+        for (const njson::Value& v : added->arr)
+            if (v.isString() && !v.str.empty() && mPlatformSystemsAdded.size() < 256)
+                mPlatformSystemsAdded.insert(v.str);
     ALOGD("NanoMenu: loaded %zu systems from nano_systems.json", mXmbSystems.size());
     mSystemsCfgStamp = systemsConfigStamp();
     return true;
@@ -1030,6 +1036,56 @@ void NanoMenu::systemsWithoutEmuOff() {
     if (changed) saveSystemsConfig(true);
 }
 
+// W40-D10 (CU-W40-D10-2): the systems the platform brings (nanoplat::Emulators::platformSystems;
+// Linux's PortMaster playlist, Nano's counterpart of Android Games) are added to this device's systems
+// once each: nano_systems.json's "platformAdded" remembers the folders added, so a system the user
+// deletes stays deleted. Each is this device's own (deviceOnly, OA-56), so a card's systems list never
+// gets it, and it launches through the platform's package with the game's path, as a standalone
+// emulator does. The firmware has none, so Android is unchanged.
+void NanoMenu::platformSystemsAdd() {
+    const std::vector<nanoplat::PlatformSystem> wanted = nanoplat::get().emulators->platformSystems();
+    if (wanted.empty()) return;
+    auto lowerOf = [](std::string v) {
+        for (char& c : v) c = (char)tolower((unsigned char)c);
+        return v;
+    };
+    bool remember = false;
+    for (const nanoplat::PlatformSystem& p : wanted) {
+        if (p.romDir.empty() || p.package.empty() || mPlatformSystemsAdded.count(p.romDir)) continue;
+        if (mPlatformSystemsAdded.size() >= 256) break;
+        mPlatformSystemsAdded.insert(p.romDir);
+        remember = true;
+        bool have = false;
+        for (const auto& x : mXmbSystems)
+            if (lowerOf(x.id) == lowerOf(p.romDir) || lowerOf(x.romDir) == lowerOf(p.romDir)) have = true;
+        if (have) continue;   // the user's own system of that folder stays as it is
+        XmbSystem s;
+        s.builtin = false;
+        s.enabled = true;
+        s.deviceOnly = true;
+        s.id = p.romDir;
+        s.romDir = p.romDir;
+        s.name = p.name.empty() ? p.romDir : p.name;
+        s.shortname = p.shortName.empty() ? s.name : p.shortName;
+        int maxOrd = -1;
+        for (const auto& x : mXmbSystems) maxOrd = std::max(maxOrd, x.order);
+        s.order = maxOrd + 1;
+        s.launchType = XLT_CUSTOM_PACKAGE;
+        s.launchPkg = s.packageName = p.package;
+        s.acceptExts = p.exts;
+        if (!p.folder.empty()) {
+            ScanSource src;
+            src.type = 0;
+            src.value = p.folder;
+            src.subfolders = 0;   // a port is a script in the folder itself; its data folder is beside it
+            s.scanSources.push_back(src);
+        }
+        ALOGI("NanoMenu: the platform's %s system added (%s)", s.id.c_str(), s.name.c_str());
+        mXmbSystems.push_back(std::move(s));
+    }
+    if (remember) saveSystemsConfig(true);   // the systems and the record together
+}
+
 void NanoMenu::saveSystemsConfig(bool quiet) {
     if (mEsdeSystemsAdopted) {   // the card's systems wait to be loaded: these would replace them
         ALOGW("NanoMenu: systems not saved; the ES-DE folder's are being loaded");
@@ -1056,6 +1112,11 @@ bool NanoMenu::writeSystemsConfig(const std::vector<XmbSystem>& list, const std:
     root.set("systems") = std::move(systems);
     if (mSystemsHealDone) root.set("healed") = njson::Value::makeBool(true);
     if (mSplitHealDone) root.set("healVersion") = njson::Value::makeNumber(2);
+    if (!mPlatformSystemsAdded.empty()) {
+        njson::Value added = njson::Value::makeArray();
+        for (const std::string& id : mPlatformSystemsAdded) added.arr.push_back(njson::Value::makeString(id));
+        root.set("platformAdded") = std::move(added);
+    }
     std::string text = njson::serialize(root, true);
 
     // Atomic write: temp file, fsync, rename over the target; re-own root:root

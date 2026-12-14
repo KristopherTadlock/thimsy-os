@@ -40,6 +40,7 @@
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
+#include "NanoPlatform.h"       // Emulators::applications: a platform's own app list (W40-D10)
 
 namespace android {
 
@@ -308,6 +309,20 @@ void NanoMenu::loadRecentPlaylist() {
 void NanoMenu::loadInstalledApps() {
     mAppEntries.clear();
     mAppsLoaded = false;
+
+    // W40-D10 (CU-W40-D10-1): a platform that lists its own applications (Linux: the emulator
+    // definitions of kind app, PortMaster's browser first among them) gives the list; Android's
+    // package list below is the firmware's (applications() is nullopt there).
+    if (auto listed = nanoplat::get().emulators->applications()) {
+        for (const auto& a : *listed) {
+            AppEntry app;
+            app.packageName = a.package;
+            app.label = a.label;
+            mAppEntries.push_back(std::move(app));
+        }
+        mAppsLoaded = true;
+        return;
+    }
 
     // "Show all apps" mode: list every launchable app (like the normal launcher),
     // including pre-installed system apps such as the Camera, sourced from the

@@ -141,6 +141,7 @@ class DefinitionsTest : public ::testing::Test {
         mkdirs(root + nanolinux::kUserDefinitionsDir);
         mkdirs(root + "/usr/bin");
         mkdirs(root + "/usr/share/drastic");
+        mkdirs(root + "/usr/share/thimsy/portmaster");   // W40-D10's start and run-port
     }
     void define(const std::string& folder, const std::string& name, const char* text) {
         writeText(root + folder + "/" + name + ".json", text);
@@ -203,6 +204,58 @@ TEST_F(EmulatorsTest, PerAppActionsWithNoDefinitionsIsAnEmptyList) {
     std::optional<std::vector<nanoplat::PadActionApp>> apps = emus->padActionApps();
     ASSERT_TRUE(apps.has_value());   // Linux lists its own, never Android's packages
     EXPECT_TRUE(apps->empty());
+}
+
+// W40-D10 (CU-W40-D10-1, -2): Applications lists the definitions of kind app that run here, and each
+// port definition that runs here brings the PortMaster playlist.
+const char kPortsDef[] = R"({"schema": 1, "id": "portmaster", "name": "PortMaster", "kind": "port",
+  "systems": ["ports"], "extensions": [".sh"],
+  "launch": {"linux": [{"id": "port", "argv": ["/usr/share/thimsy/portmaster/run-port", "{file.path}"]}]}})";
+const char kPortsGuiDef[] = R"({"schema": 1, "id": "portmaster-gui", "name": "PortMaster", "kind": "app",
+  "launch": {"linux": [{"id": "gui", "argv": ["/usr/share/thimsy/portmaster/start"]}]}})";
+const char kToolDef[] = R"({"schema": 1, "id": "a-tool", "name": "a Tool", "kind": "app",
+  "packages": ["org.example.tool"], "devices": {"families": ["rk3326"]},
+  "launch": {"linux": [{"id": "tool", "argv": ["/usr/bin/a-tool"]}]}})";
+
+TEST_F(DefinitionsTest, ApplicationsListsTheAppDefinitionsThatRunHere) {
+    define(emudefs::kImageDir, "ppsspp", kPpssppDef);
+    define(emudefs::kImageDir, "portmaster", kPortsDef);
+    define(emudefs::kImageDir, "portmaster-gui", kPortsGuiDef);
+    define(emudefs::kImageDir, "a-tool", kToolDef);
+    install("/usr/bin/ppsspp");   // an emulator, not an application
+    install("/usr/bin/a-tool");
+    std::optional<std::vector<nanoplat::ListedApp>> apps = make({"rk3566", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    EXPECT_TRUE(apps->empty());   // PortMaster's start is not installed; a-tool is rk3326's only
+    install("/usr/share/thimsy/portmaster/start");
+    apps = make({"rk3326", 1024})->applications();
+    ASSERT_TRUE(apps.has_value());
+    std::vector<std::string> got;
+    for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
+    // By name, case ignored; a definition that stands for a package by it, else by "emu:<id>".
+    EXPECT_EQ(got, (std::vector<std::string>{"org.example.tool=a Tool", "emu:portmaster-gui=PortMaster"}));
+}
+
+TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
+    define(emudefs::kImageDir, "portmaster", kPortsDef);
+    EXPECT_TRUE(make({"rk3566", 1024})->platformSystems().empty());   // run-port is not installed
+    install("/usr/share/thimsy/portmaster/run-port");
+    std::vector<nanoplat::PlatformSystem> systems = make({"rk3566", 1024})->platformSystems();
+    ASSERT_EQ(systems.size(), 1u);
+    EXPECT_EQ(systems[0].romDir, "ports");
+    EXPECT_EQ(systems[0].name, "PortMaster");
+    EXPECT_EQ(systems[0].folder, "/roms/ports");
+    EXPECT_EQ(systems[0].package, "emu:portmaster");
+    EXPECT_EQ(systems[0].exts, ".sh");
+    // Safe mode (S-26b) sets ports aside, and the playlist with them.
+    EXPECT_TRUE(make({"rk3566", 1024}, true)->platformSystems().empty());
+}
+
+TEST_F(EmulatorsTest, NoAppDefinitionsListsNoApplications) {
+    std::optional<std::vector<nanoplat::ListedApp>> apps = emus->applications();
+    ASSERT_TRUE(apps.has_value());   // Linux lists its own, never Android's packages
+    EXPECT_TRUE(apps->empty());
+    EXPECT_TRUE(emus->platformSystems().empty());
 }
 
 TEST_F(DefinitionsTest, SafeModeSetsTheUsersDefinitionsAside) {

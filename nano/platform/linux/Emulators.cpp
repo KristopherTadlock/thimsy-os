@@ -195,6 +195,14 @@ class LinuxEmulators : public nanoplat::Emulators {
         return padActionAppsFor(defs(), facts_, root_);
     }
 
+    std::optional<std::vector<nanoplat::ListedApp>> applications() override {
+        return applicationsFor(defs(), facts_, root_);
+    }
+
+    std::vector<nanoplat::PlatformSystem> platformSystems() override {
+        return platformSystemsFor(defs(), facts_, root_);
+    }
+
  private:
     const std::vector<emudefs::Definition>& defs() const {
         return options_.defs ? own_.defs : emulatorDefinitions().defs;
@@ -417,6 +425,54 @@ std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<emudefs::
         return lower(a.label) < lower(b.label);
     });
     return out;
+}
+
+namespace {
+bool runnableHere(const emudefs::Definition& def, const emudefs::DeviceFacts& facts, const std::string& root) {
+    return emudefs::installed(def, root) && emudefs::visibleOn(def, facts);
+}
+}  // namespace
+
+std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<emudefs::Definition>& defs,
+                                                 const emudefs::DeviceFacts& facts, const std::string& root) {
+    std::vector<nanoplat::ListedApp> out;
+    for (const emudefs::Definition& def : defs) {
+        if (def.kind != emudefs::Kind::App || !runnableHere(def, facts, root)) continue;
+        out.push_back({def.packages.empty() ? "emu:" + def.id : def.packages[0], def.name.empty() ? def.id : def.name});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const nanoplat::ListedApp& a, const nanoplat::ListedApp& b) {
+        return lower(a.label) < lower(b.label);
+    });
+    return out;
+}
+
+std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<emudefs::Definition>& defs,
+                                                         const emudefs::DeviceFacts& facts, const std::string& root) {
+    std::vector<nanoplat::PlatformSystem> out;
+    for (const emudefs::Definition& def : defs) {
+        if (def.kind != emudefs::Kind::Port || !runnableHere(def, facts, root)) continue;
+        bool taken = false;
+        for (const auto& p : out) taken = taken || p.romDir == "ports";
+        if (taken) continue;   // one ports playlist: the first port definition's
+        nanoplat::PlatformSystem p;
+        p.romDir = "ports";
+        p.name = def.name.empty() ? def.id : def.name;
+        p.shortName = "PM";
+        p.folder = "/roms/ports";
+        p.package = "emu:" + def.id;
+        for (const std::string& e : def.extensions) p.exts += (p.exts.empty() ? "" : ",") + e;
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+const char kAppsListedKey[] = "sys.thimsy.apps.listed";
+
+void publishAppsListed(nanoplat::Emulators& emulators) {
+    const auto apps = emulators.applications();
+    const bool listed = apps && !apps->empty();
+    property_set(kAppsListedKey, listed ? "1" : "0");
+    ALOGI("applications: %zu listed", apps ? apps->size() : (size_t)0);
 }
 
 const char kUserDefinitionsDir[] = "/storage/.config/thimsy/emulators";

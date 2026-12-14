@@ -1,0 +1,39 @@
+################################################################################
+#
+# thimsy-gptokeyb2
+#
+################################################################################
+
+# gptokeyb2 and its libinterpose (W40-D10, CU-W40-D10-3), built from source so
+# the image ships the GPL-2.0 programs with their source instead of the copies
+# in PortMaster.zip, which thimsy-portmaster removes. The tag is the newest
+# before PortMaster 2026.06.23-0015; its GPTK2_VERSION is "2.00.03", the
+# version the zip's copy reports (read 2026-12-12). A git site: GitHub's archive
+# URLs are not reachable from the build's network here.
+THIMSY_GPTOKEYB2_VERSION = 2026.02.28-2309
+THIMSY_GPTOKEYB2_SITE = https://github.com/PortsMaster/gptokeyb2.git
+THIMSY_GPTOKEYB2_SITE_METHOD = git
+THIMSY_GPTOKEYB2_LICENSE = GPL-2.0, BSD-3-Clause (inih)
+THIMSY_GPTOKEYB2_LICENSE_FILES = LICENSE.txt LICENSE-inih.txt
+THIMSY_GPTOKEYB2_DEPENDENCIES = thimsy-sdl2 libevdev
+THIMSY_GPTOKEYB2_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release
+
+# Its CMakeLists.txt adds -Werror, and glibc's fortified write() fails it on
+# two unread return values (warn_unused_result; built on 2026-12-12 with
+# GCC 13). The warnings stay; they no longer stop the build.
+define THIMSY_GPTOKEYB2_NO_WERROR
+	$(SED) 's/ -Werror)/)/' $(@D)/CMakeLists.txt
+endef
+THIMSY_GPTOKEYB2_POST_PATCH_HOOKS += THIMSY_GPTOKEYB2_NO_WERROR
+
+# No install rule upstream. PortMaster's control.txt starts $controlfolder/
+# gptokeyb2 with LD_PRELOAD=$controlfolder/libinterpose.<arch>.so, which
+# thimsy-portmaster's prepare step links here.
+define THIMSY_GPTOKEYB2_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(@D)/buildroot-build/gptokeyb2 \
+		$(TARGET_DIR)/usr/lib/thimsy/portmaster/gptokeyb2
+	$(INSTALL) -D -m 0755 $(@D)/buildroot-build/lib/libinterpose.so \
+		$(TARGET_DIR)/usr/lib/thimsy/portmaster/libinterpose.so
+endef
+
+$(eval $(cmake-package))

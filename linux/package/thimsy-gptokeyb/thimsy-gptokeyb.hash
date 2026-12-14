@@ -1,0 +1,3 @@
+# TODO(G10): the hashes are filled in at the first download (pin_hashes.py).
+# sha256  <hash>  thimsy-gptokeyb-5b1284e1502548d476aa38e5979b0a8f48cb7b94-git4.tar.gz
+# sha256  <hash>  LICENSE.md

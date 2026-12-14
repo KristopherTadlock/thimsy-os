@@ -1,0 +1,9 @@
+# PortMaster (W40-D10; FEATURE-GAPS E-21; docs/linux/DECISIONS.md CU-W40-D10-1
+# to -5), every tier: OA-22 replaces Android Games with PortMaster's ports.
+# thimsy-portmaster puts the pinned release in the root with its copyleft tools
+# built from source (gptokeyb, gptokeyb2, 7-Zip) and the SDL2 add-ons its GUI
+# loads, and selects them. Nano lists PortMaster in Applications
+# (Cap::Applications turns true) and its ports as the PortMaster playlist. Ports
+# mount their runtimes' squashfs images through a loop device:
+# board/<family>/linux.d/portmaster.fragment.
+BR2_PACKAGE_THIMSY_PORTMASTER=y

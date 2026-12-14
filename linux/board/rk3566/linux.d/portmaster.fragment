@@ -1,0 +1,16 @@
+# PortMaster (W40-D10, CU-W40-D10-5): ports mount the runtimes PortMaster
+# installs (Mono, Godot and others: squashfs images in PortMaster/libs/)
+# through a loop device, as root, from their scripts. Built in, so nothing has
+# to be loaded first; the loop driver is syncthing.fragment's already. Which
+# compression the runtimes use is not known here, so the four common ones are
+# built in (checked on the device, TODO.md W40-D10).
+# SPDX-License-Identifier: MIT
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_FILE_CACHE=y
+CONFIG_SQUASHFS_DECOMP_MULTI_PERCPU=y
+CONFIG_SQUASHFS_XATTR=y
+CONFIG_SQUASHFS_ZLIB=y
+CONFIG_SQUASHFS_LZ4=y
+CONFIG_SQUASHFS_XZ=y
+CONFIG_SQUASHFS_ZSTD=y
+CONFIG_BLK_DEV_LOOP=y

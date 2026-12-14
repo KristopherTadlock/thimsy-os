@@ -71,7 +71,7 @@ class SchemaTest(unittest.TestCase):
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
             "bsnes", "doublecherrygb", "drastic", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
-            "mupen64plus", "portmaster", "ppsspp", "retroarch", "scummvm", "swanstation"])
+            "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "swanstation"])
 
     def test_each_matches_the_schema(self):
         for name, d in self.defs.items():

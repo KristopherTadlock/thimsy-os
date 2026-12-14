@@ -1,0 +1,14 @@
+config BR2_PACKAGE_THIMSY_GPTOKEYB2
+	bool "thimsy-gptokeyb2"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 (SDL-PATCH)
+	select BR2_PACKAGE_LIBEVDEV
+	help
+	  gptokeyb2 and libinterpose, PortMaster's newer pad mapper,
+	  built from source for thimsy-portmaster
+	  (docs/linux/DECISIONS.md CU-W40-D10-3). GPL-2.0.
+
+	  https://github.com/PortsMaster/gptokeyb2
+
+comment "thimsy-gptokeyb2 needs a toolchain w/ threads and thimsy-sdl2"
+	depends on !BR2_TOOLCHAIN_HAS_THREADS || !BR2_PACKAGE_THIMSY_SDL2

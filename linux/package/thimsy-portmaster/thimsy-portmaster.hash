@@ -1,0 +1,11 @@
+# From ROCKNIX's projects/ROCKNIX/packages/apps/portmaster/package.mk (PKG_SHA256
+# of the same release, 2026.06.23-0015), read 2026-12-12, not downloaded here:
+# checked at the first download (G10).
+sha256  772f2d56fc1abfbf79a3404ca78f240776c81c5a5b92786a0a748ae554339b7b  PortMaster.zip
+# TODO(G10): the licence files' hashes are filled in at the first download.
+# sha256  <hash>  PortMaster/licenses/LICENSE-port_gui.txt
+# sha256  <hash>  PortMaster/licenses/LICENSE-astcenc.txt
+# sha256  <hash>  PortMaster/licenses/LICENSE-innoextract.txt
+# sha256  <hash>  PortMaster/licenses/LICENSE-xdelta3.txt
+# sha256  <hash>  PortMaster/licenses/LICENSE-love.txt
+# sha256  <hash>  PortMaster/licenses/LICENSE-luajit.txt

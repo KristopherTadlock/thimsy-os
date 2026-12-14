@@ -80,6 +80,7 @@
 
 #include "ControlKeys.h"
 #include "GamePause.h"
+#include "Emulators.h"   // publishAppsListed (W40-D10)
 #include "Launcher.h"
 #include "NanoBootSequence.h"
 #include "NanoMenu.h"
@@ -204,6 +205,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     nanoplat::install(std::move(platform));
+    // W40-D10: Cap::Applications is the runtime key, so both processes publish what they list.
+    nanolinux::publishAppsListed(*nanoplat::get().emulators);
     if (overlayMode) return runOverlayInstance();
     nanolinux::controlkeys::setLaunchHandler(nanolinux::launcher::launchFromHandshake);  // G7-launch-b
 

@@ -1,0 +1,62 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# PortMaster's control folder on Thimsy (W40-D10, docs/linux/DECISIONS.md
+# CU-W40-D10-3, -4). Sourced by start and run-port; `prepare` makes the folder
+# ready:
+# - /roms/ports/PortMaster (the image links /roms/ports to /storage/ports) gets
+#   the image's PortMaster, copied over it when the image's release is not the
+#   one copied there last (.thimsy-pin), so the files the ports and PortMaster
+#   add there (libs/, config/, themes) stay;
+# - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
+#   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
+#   at every start: the copies in PortMaster.zip are not in the image, and a
+#   PortMaster the user updated from its own menu brings them back.
+# The paths can be moved for the tests: THIMSY_PORTMASTER_SHARE,
+# THIMSY_PORTMASTER_TOOLS, THIMSY_PORTS_DIR, THIMSY_7ZZ.
+
+PM_SHARE="${THIMSY_PORTMASTER_SHARE:-/usr/share/thimsy/portmaster}"
+PM_TOOLS="${THIMSY_PORTMASTER_TOOLS:-/usr/lib/thimsy/portmaster}"
+PM_PORTS="${THIMSY_PORTS_DIR:-/roms/ports}"
+PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7zz}"
+PM_CONTROL="$PM_PORTS/PortMaster"
+
+pm_log() { echo "portmaster: $*" >&2; }
+
+prepare() {
+	local src="$PM_SHARE/PortMaster" want have
+	if [ ! -f "$src/.thimsy-pin" ]; then
+		pm_log "the image has no PortMaster in $src"
+		return 1
+	fi
+	want="$(cat "$src/.thimsy-pin")"
+	# /roms/ports is a link to /storage/ports, which a new card lacks.
+	[ -L "$PM_PORTS" ] && mkdir -p "$(readlink "$PM_PORTS")"
+	mkdir -p "$PM_CONTROL" || { pm_log "cannot make $PM_CONTROL"; return 1; }
+	have="$(cat "$PM_CONTROL/.thimsy-pin" 2>/dev/null)"
+	if [ "$have" != "$want" ]; then
+		pm_log "copying PortMaster $want to $PM_CONTROL (was: ${have:-none})"
+		# The links the last start made go first, so the copy never writes
+		# through one; they are made again below. tar, not cp: BusyBox's cp
+		# has no way to merge into a folder.
+		rm -f "$PM_CONTROL/gptokeyb" "$PM_CONTROL/gptokeyb2" \
+			"$PM_CONTROL/libinterpose.aarch64.so" "$PM_CONTROL/7zzs.aarch64"
+		(cd "$src" && tar cf - .) | (cd "$PM_CONTROL" && tar xf -) || { pm_log "the copy failed"; return 1; }
+	fi
+	local pair link target
+	for pair in \
+		"gptokeyb:$PM_TOOLS/gptokeyb" \
+		"gptokeyb2:$PM_TOOLS/gptokeyb2" \
+		"libinterpose.aarch64.so:$PM_TOOLS/libinterpose.so" \
+		"7zzs.aarch64:$PM_7ZZ"; do
+		link="${pair%%:*}"
+		target="${pair#*:}"
+		if [ -e "$target" ]; then
+			ln -sfn "$target" "$PM_CONTROL/$link" || return 1
+		else
+			pm_log "$target is not in the image; $link is left out"
+			rm -f "$PM_CONTROL/$link"
+		fi
+	done
+	return 0
+}

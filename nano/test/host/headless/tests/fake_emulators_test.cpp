@@ -87,6 +87,8 @@ TEST(FakeEmulators, NothingListedNothingRuns) {
     EXPECT_TRUE(e->imageDefaults().empty());
     EXPECT_FALSE(e->shippedLabelPicks());
     EXPECT_FALSE(e->padActionApps().has_value());   // the firmware's answer: Nano lists the apps
+    EXPECT_FALSE(e->applications().has_value());    // the same for Applications (W40-D10)
+    EXPECT_TRUE(e->platformSystems().empty());
 }
 
 TEST(FakeEmulators, PerAppActionsAppsAsListed) {
@@ -97,6 +99,19 @@ TEST(FakeEmulators, PerAppActionsAppsAsListed) {
     ASSERT_EQ(apps->size(), 1u);
     EXPECT_EQ((*apps)[0].id, "ppsspp");
     EXPECT_EQ((*apps)[0].label, "PPSSPP");
+}
+
+TEST(FakeEmulators, ApplicationsAndPlatformSystemsAsListed) {
+    FakeEmulatorsConfig cfg;
+    cfg.applications = std::vector<nanoplat::ListedApp>{{"emu:portmaster-gui", "PortMaster"}};
+    cfg.platformSystems = {{"ports", "PortMaster", "PM", "/roms/ports", "emu:portmaster", ".sh"}};
+    std::unique_ptr<nanoplat::Emulators> e = makeFakeEmulators(cfg);
+    std::optional<std::vector<nanoplat::ListedApp>> apps = e->applications();
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 1u);
+    EXPECT_EQ((*apps)[0].package, "emu:portmaster-gui");
+    ASSERT_EQ(e->platformSystems().size(), 1u);
+    EXPECT_EQ(e->platformSystems()[0].folder, "/roms/ports");
 }
 
 }  // namespace

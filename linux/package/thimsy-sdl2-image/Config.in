@@ -1,0 +1,12 @@
+config BR2_PACKAGE_THIMSY_SDL2_IMAGE
+	bool "thimsy-sdl2-image"
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 (SDL-PATCH)
+	help
+	  SDL2_image built against Thimsy's SDL2: PNG, JPEG, GIF, BMP and other images through
+	  stb_image, with no other library, for PortMaster's GUI
+	  (docs/linux/DECISIONS.md CU-W40-D10-5). Zlib.
+
+	  https://github.com/libsdl-org/SDL_image
+
+comment "thimsy-sdl2-image needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2
