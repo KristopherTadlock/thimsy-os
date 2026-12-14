@@ -29,8 +29,16 @@ echo "make $*" >> "$CXX_LOG"
 exit 0
 """
 
-# What the mode runs besides the guard and make; flock is left out, so the copy never waits for
-# (or takes) the machine's /tmp/thimsy-cxx.lock.
+PKG_CONFIG = """#!/bin/sh
+# Stand-in for pkg-config --exists: finds the modules named in HAVE_PKGS.
+for m in $HAVE_PKGS; do
+  [ "$m" = "$2" ] && exit 0
+done
+exit 1
+"""
+
+# What the mode runs besides the guard, make and pkg-config; flock is left out, so the copy never
+# waits for (or takes) the machine's /tmp/thimsy-cxx.lock.
 TOOLS = ("bash", "sh", "dirname", "uname", "cksum", "cut", "nice")
 
 
@@ -47,14 +55,15 @@ class RunCxx(util.TestCase):
                 self.skipTest(f"{tool} isn't on PATH")
             os.symlink(found, os.path.join(self.bin, tool))
         self.write("bin/make", MAKE, mode=0o755)
+        self.write("bin/pkg-config", PKG_CONFIG, mode=0o755)
         self.write("root/linux/tools/build_guard.sh", GUARD)
         shutil.copy(os.path.join(util.TESTS, "run.sh"), self.write("root/tests/run.sh", ""))
         self.log = self.path("log")
 
-    def cxx(self, refuse="", github=""):
+    def cxx(self, refuse="", github="", pkgs=""):
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "cxx"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
-                             "REFUSE": refuse, "GITHUB_ACTIONS": github})
+                             "REFUSE": refuse, "GITHUB_ACTIONS": github, "HAVE_PKGS": pkgs})
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
@@ -79,6 +88,16 @@ class RunCxx(util.TestCase):
             makefile = os.path.join(src, name, "Makefile")
             if os.path.isfile(makefile) and "\ncheck:" in util.slurp(makefile, text=True):
                 self.guard_of(log, f"-C linux/src/{name} check")
+
+    def test_the_agents_program_builds_only_where_libdbus_is(self):
+        proc, log = self.cxx()
+        self.assertOk(proc)
+        self.assertIn("=== thimsy-btagent-program: skipped: no libdbus-1 development files", proc.stdout)
+        self.assertFalse([line for line in log if "linux/src/thimsy-btagent all" in line], log)
+        proc, log = self.cxx(pkgs="dbus-1")
+        self.assertOk(proc)
+        self.assertNotIn("skipped", proc.stdout)
+        self.assertEqual(self.guard_of(log, "-C linux/src/thimsy-btagent all"), "guard thimsy-padd")
 
     def test_a_refused_suite_fails_the_mode(self):
         proc, log = self.cxx(refuse="thimsy-session")

@@ -11,7 +11,8 @@
 #           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
-#           thimsy-btagent, thimsy-pdf-render, thimsy-charge, thimsy-sharefs, thimsy-stage,
+#           thimsy-btagent (and its program, where pkg-config finds dbus-1; skipped and said so
+#           elsewhere), thimsy-pdf-render, thimsy-charge, thimsy-sharefs, thimsy-stage,
 #           libthimsy-shade (check: the grid, the core and the crop; not check-gl), libthimsy-plane
 #           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
 #           Makefile skips where pkg-config finds none of their headers). The stubs, headless and
@@ -134,6 +135,13 @@ case "$mode" in
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     suite thimsy-btagent thimsy-padd -C linux/src/thimsy-btagent check O="$out/thimsy-btagent"
+    # Its check builds the cores' tests only, which need no libdbus. The program itself, with
+    # io/DbusBus.cpp, builds where pkg-config finds libdbus-1's development files (as on CI).
+    if pkg-config --exists dbus-1 2>/dev/null; then
+      suite thimsy-btagent-program thimsy-padd -C linux/src/thimsy-btagent all O="$out/thimsy-btagent"
+    else
+      echo "=== thimsy-btagent-program: skipped: no libdbus-1 development files (pkg-config dbus-1)"
+    fi
     # thimsy-pdf-render (CU-PDF): render_test only where poppler-cpp's development files are.
     suite thimsy-pdf-render thimsy-padd -C linux/src/thimsy-pdf-render check O="$out/thimsy-pdf-render"
     # thimsy-charge (CU-CHARGE-SCREEN): the charge screen's core, about thimsy-btagent's size.
