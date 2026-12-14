@@ -94,6 +94,16 @@ static int set_ok(int first, int n) {
     return (first == 0 || first == TP_MENU_LINEAR_SET) && n >= 1 && n <= TP_MENU_SET_SIZE;
 }
 
+/* One line's words: 0 for no line, a line too long, or more than one line. */
+static int line_words(const char* line, size_t len, words* ws) {
+    if (line == NULL) return 0;
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == '\0')) len--;
+    if (len == 0 || len >= TP_PROTO_LINE_MAX) return 0;
+    if (memchr(line, '\n', len) != NULL || memchr(line, '\0', len) != NULL) return 0; /* one line only */
+    split(line, len, ws);
+    return ws->count > 0;
+}
+
 int tp_proto_parse(const char* line, size_t len, tp_msg* m) {
     words ws;
     uint64_t v;
@@ -102,10 +112,7 @@ int tp_proto_parse(const char* line, size_t len, tp_msg* m) {
     m->idx = -1;
     if (line == NULL) return 0;
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == '\0')) len--;
-    if (len == 0 || len >= TP_PROTO_LINE_MAX) return 0;
-    if (memchr(line, '\n', len) != NULL || memchr(line, '\0', len) != NULL) return 0; /* one line only */
-    split(line, len, &ws);
-    if (ws.count == 0) return 0;
+    if (!line_words(line, len, &ws)) return 0;
     if (word_is(&ws, 0, "buffers")) {
         if (ws.count != 9 || !word_int(&ws, 1, TP_MENU_BUFS, &m->first) || !word_int(&ws, 2, TP_MENU_SET_SIZE, &m->n) ||
             !set_ok(m->first, m->n) || !word_u32(&ws, 3, &m->format) || !word_u64(&ws, 4, &m->modifier) ||
@@ -258,3 +265,37 @@ void tp_proto_verb(const char* line, char* out, size_t cap) {
     }
     out[i] = '\0';
 }
+
+/* ---- rescue.sock ---------------------------------------------------------------------------------- */
+
+int tp_rescue_parse(const char* line, size_t len, tp_rmsg* m) {
+    words ws;
+    memset(m, 0, sizeof(*m));
+    m->kind = TP_RMSG_UNKNOWN;
+    m->idx = -1;
+    if (!line_words(line, len, &ws)) return 0;
+    if (word_is(&ws, 0, "alloc") && ws.count == 1) {
+        m->kind = TP_RMSG_ALLOC;
+    } else if (word_is(&ws, 0, "frame")) {
+        if (ws.count != 2 || !word_int(&ws, 1, TP_RESCUE_BUFS - 1, &m->idx)) return 0;
+        m->kind = TP_RMSG_FRAME;
+    } else if (word_is(&ws, 0, "show") && ws.count == 1) {
+        m->kind = TP_RMSG_SHOW;
+    } else if (word_is(&ws, 0, "hide") && ws.count == 1) {
+        m->kind = TP_RMSG_HIDE;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+int tp_rescue_hello(char* out, size_t cap, uint32_t w, uint32_t h, int rot) {
+    if (rot != 90 && rot != 180 && rot != 270) rot = 0;
+    return snprintf(out, cap, "hello %u %u %d\n", (unsigned)w, (unsigned)h, rot);
+}
+
+int tp_rescue_buffers(char* out, size_t cap, uint32_t w, uint32_t h, uint32_t stride) {
+    return snprintf(out, cap, "buffers %u %u %u\n", (unsigned)w, (unsigned)h, (unsigned)stride);
+}
+
+int tp_rescue_presented(char* out, size_t cap, int idx) { return snprintf(out, cap, "presented %d\n", idx); }

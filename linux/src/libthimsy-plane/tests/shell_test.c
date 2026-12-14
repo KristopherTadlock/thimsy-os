@@ -130,12 +130,13 @@ static int s_got_fds[4];
 static int s_got_nfds;
 static char s_skipped[8192];
 
-static void ov_listen(overlay* o) {
+/* Serves s_dir/file and names it to the hook in env: the overlay's socket, or the rescue's. */
+static void sock_listen(overlay* o, const char* file, const char* env) {
     struct sockaddr_un addr;
     char path[600];
     o->fd = -1;
-    snprintf(path, sizeof(path), "%s/overlay.sock", s_dir);
-    setenv("THIMSY_OVERLAY_SOCK", path, 1);
+    snprintf(path, sizeof(path), "%s/%s", s_dir, file);
+    setenv(env, path, 1);
     o->listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
@@ -144,6 +145,8 @@ static void ov_listen(overlay* o) {
     if (o->listen_fd < 0 || bind(o->listen_fd, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(o->listen_fd, 4) != 0)
         fprintf(stderr, "cannot serve %s: %s\n", path, strerror(errno));
 }
+
+static void ov_listen(overlay* o) { sock_listen(o, "overlay.sock", "THIMSY_OVERLAY_SOCK"); }
 
 static int ov_accept(overlay* o, int timeout_ms) {
     struct pollfd p;
@@ -1594,6 +1597,165 @@ static void scenario_turn_landscape(void) {
     no_violations();
 }
 
+/* ---- The CPU Quick Menu (rescue.sock, W40-D13b) ----------------------------------------------- */
+
+/* thimsy-rescue's side of a link: the hook's hello at the mode's size, then its two buffers for the
+ * rescue's alloc. */
+static int rescue_connect(overlay* r, uint32_t w, uint32_t h) {
+    char want[64];
+    if (!ov_accept(r, 3000)) return 0;
+    snprintf(want, sizeof(want), "hello %u %u 0", w, h);
+    if (!ov_expect(r, want, 1000)) return 0;
+    ov_send(r, "alloc");
+    snprintf(want, sizeof(want), "buffers %u %u %u", w, h, w * 4);
+    return ov_expect(r, want, 1000) && s_got_nfds == 2;
+}
+
+/* The fb of the nth framebuffer added whose log line holds needle (from the log's start); 0 none. */
+static uint32_t added_fb(const char* needle, int nth) {
+    int i, k = 0;
+    for (i = 0; i < fk_log_lines(); i++) {
+        const char* l = fk_log_line(i);
+        unsigned v = 0;
+        if (strncmp(l, "addfb ", 6) != 0 || strstr(l, needle) == NULL) continue;
+        if (k++ == nth && sscanf(l, "addfb fb=%u", &v) == 1) return v;
+    }
+    return 0;
+}
+
+/* H700, path (a): the overlay's menu is up and paused when the overlay stops answering. The CPU
+ * menu takes the plane, the gate holds through the overlay's silence and its death, and Resume
+ * gives the game back. */
+static void scenario_rescue_a(void) {
+    overlay o, r;
+    game g;
+    uint32_t fb0, fb1;
+    int f, mark;
+    dev_h700();
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "the overlay connects");
+    CHECK(rescue_connect(&r, 640, 480), "the rescue: hello at the mode's size, then two buffers: '%s' (%d fds)", s_got,
+          s_got_nfds);
+    fb0 = added_fb("fmt=XB24", 0);
+    fb1 = added_fb("fmt=XB24", 1);
+    CHECK(fb0 && fb1 && added_fb("fmt=XB24", 2) == 0, "two linear XBGR8888 framebuffers:\n%s", fk_log());
+    game_run(&g, EVENT);
+    sleep_ms(50);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "the overlay's menu is up");
+    sleep_ms(900); /* the overlay is silent: thimsy-rescue's watchdog shows its menu */
+    f = frames(&g);
+    mark = fk_log_lines();
+    ov_send(&r, "frame 0");
+    ov_send(&r, "show");
+    CHECK(ov_expect(&r, "presented 0", 1000), "presented 0");
+    CHECK(fk_plane_fb(31) == fb0 && log_find("atomic", mark, "flags=0x0 ", "31.FB_ID=") >= 0,
+          "the CPU menu's buffer on the plane by a solo commit:\n%s", fk_log());
+    CHECK(log_find("test", mark, "31.FB_ID=", NULL) >= 0, "tested first: another format on the plane");
+    sleep_ms(1800);
+    CHECK(frames(&g) <= f + 1 && fk_plane_fb(31) == fb0,
+          "2.7 s without the overlay's heartbeat: the CPU menu stays up, the game held (%d -> %d)", f, frames(&g));
+    ov_send(&r, "frame 1");
+    CHECK(ov_expect(&r, "presented 1", 1000) && fk_plane_fb(31) == fb1, "the next frame");
+    close(o.fd); /* the stage stops the hung overlay */
+    o.fd = -1;
+    sleep_ms(150);
+    CHECK(fk_plane_fb(31) == fb1 && frames(&g) <= f + 1, "the overlay's loss leaves the CPU menu up");
+    ov_send(&r, "hide");
+    sleep_ms(250);
+    CHECK(frames(&g) > f + 2, "Resume: the game goes (%d -> %d)", f, frames(&g));
+    CHECK(fk_plane_fb(31) == 0, "the CPU menu's buffer comes down");
+    game_stop(&g);
+    no_violations();
+}
+
+/* S922X, path (d): the CPU menu's frame replaces the game's on the primary (XBGR8888 is its own
+ * opaque frame), and at Resume the game's frame goes back before the game moves. */
+static void scenario_rescue_d(void) {
+    overlay o, r;
+    game g;
+    uint32_t fb0;
+    int mark, put_back, swap;
+    char want[48], fbg0[32], fbg1[32];
+    dev_s922x();
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    CHECK(connect_game(&o, &g, 480, 854) && ov_expect(&o, "path c ", 1000), "the overlay connects: (c)");
+    CHECK(rescue_connect(&r, 480, 854), "the rescue's buffers: '%s'", s_got);
+    fb0 = added_fb("fmt=XB24", 0);
+    game_run(&g, EVENT);
+    sleep_ms(50);
+    mark = fk_log_lines();
+    ov_send(&r, "frame 0");
+    ov_send(&r, "show");
+    CHECK(ov_expect(&r, "presented 0", 1000), "presented 0");
+    snprintf(want, sizeof(want), "30.FB_ID=%u ", fb0);
+    CHECK(log_find("atomic", mark, "flags=0x0 ", want) >= 0, "the CPU menu's own framebuffer on the primary:\n%s",
+          fk_log());
+    CHECK(log_find("addfb", mark, "fmt=XR24", NULL) < 0, "no second, opaque framebuffer for it");
+    sleep_ms(50);
+    mark = fk_log_lines();
+    ov_send(&r, "hide");
+    sleep_ms(200);
+    snprintf(fbg0, sizeof(fbg0), "30.FB_ID=%u ", g.fbs[0]);
+    snprintf(fbg1, sizeof(fbg1), "30.FB_ID=%u ", g.fbs[1]);
+    put_back = log_find("atomic", mark, "flags=0x0 ", "30.FB_ID=");
+    CHECK(put_back >= 0 && (strstr(fk_log_line(put_back), fbg0) || strstr(fk_log_line(put_back), fbg1)),
+          "the game's own frame goes back: '%s'", put_back >= 0 ? fk_log_line(put_back) : "");
+    swap = fk_log_index("swap", mark);
+    CHECK(swap > put_back, "the game moves only after the put-back (put-back %d, swap %d)", put_back, swap);
+    game_stop(&g);
+    no_violations();
+}
+
+/* No overlay at all (the stage stopped it): the CPU menu alone; then a new mode while it is hidden
+ * starts the link again at the new size, and the old buffers are freed. */
+static void scenario_rescue_modeset(void) {
+    overlay r;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70, fb0, fb1;
+    char line[128], rm[32];
+    int fds[4], nfds, n, f, i;
+    dev_h700();
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    game_start(&g, 640, 480);
+    game_flip(&g, 1, EVENT);
+    CHECK(rescue_connect(&r, 640, 480), "the rescue connects without an overlay: '%s'", s_got);
+    fb0 = added_fb("fmt=XB24", 0);
+    fb1 = added_fb("fmt=XB24", 1);
+    game_run(&g, EVENT);
+    sleep_ms(50);
+    ov_send(&r, "frame 0");
+    ov_send(&r, "show");
+    CHECK(ov_expect(&r, "presented 0", 1000) && fk_plane_fb(31) == fb0, "the CPU menu up:\n%s", fk_log());
+    sleep_ms(50);
+    f = frames(&g);
+    sleep_ms(150);
+    CHECK(frames(&g) <= f + 1, "the game held");
+    ov_send(&r, "hide");
+    sleep_ms(200);
+    CHECK(frames(&g) > f + 2 && fk_plane_fb(31) == 0, "Resume");
+    game_stop(&g);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 800;
+    mode.vdisplay = 600;
+    mode.vrefresh = 60;
+    drmModeSetCrtc(g.fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode);
+    for (i = 0; i < 40 && (n = ov_recv(&r, line, sizeof(line), fds, &nfds, 50)) != 0; i++) {
+    }
+    CHECK(i < 40, "the hook hangs the link up at the new mode");
+    close(r.fd);
+    r.fd = -1;
+    CHECK(rescue_connect(&r, 800, 600), "and connects again with a hello at 800x600: '%s'", s_got);
+    snprintf(rm, sizeof(rm), "fb=%u", fb0);
+    CHECK(log_find("rmfb", 0, rm, NULL) >= 0, "the old buffers are freed");
+    snprintf(rm, sizeof(rm), "fb=%u", fb1);
+    CHECK(log_find("rmfb", 0, rm, NULL) >= 0, "both of them");
+    no_violations();
+}
+
 typedef struct {
     const char* name;
     void (*run)(void);
@@ -1614,6 +1776,8 @@ static const scenario kScenarios[] = {
     {"target", scenario_target},
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
     {"turn_landscape", scenario_turn_landscape},
+    {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},
+    {"rescue_modeset", scenario_rescue_modeset},
 };
 
 int main(int argc, char** argv) {

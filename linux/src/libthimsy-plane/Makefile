@@ -42,7 +42,7 @@ SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
 CORE_NAMES := core/fbtable core/shadestate core/turn core/menu core/menu_proto core/menu_plane
-SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link shell/grid_worker shell/menu_kms shell/menu_quad
+SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/seqpacket shell/overlay_link shell/rescue_link shell/grid_worker shell/menu_kms shell/menu_quad
 MENU_CORE := core/menu core/menu_proto core/menu_plane
 FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl
 SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl

@@ -14,6 +14,14 @@
  * completed (EBUSY), so the next commit accepted on the CRTC, the game's or the hook's, proves the
  * previous one complete; the hook's own commits are blocking, so they complete when they return.
  * No drmHandleEvent interposer is needed, and 2A.2's list stays the whole list (CU-PLANE-MENU-3).
+ *
+ * The CPU Quick Menu (RESCUE, overlay.md 8.1; W40-D13b). thimsy-rescue's two buffers are two more
+ * slots beside the overlay's six, and its frames go through the same plans and commits. While it
+ * is shown it owns the menu: its frames replace the overlay's on every path but (c) (the GPU may be
+ * wedged, and (c) draws with it; under the gate (c) is never picked), the gate holds the game
+ * (nano-144's CPU menu always suspends the app), and the overlay's watchdog sleeps, since a stuck
+ * overlay is why it is up. The overlay's `show`, `hide` and `pause` meanwhile are kept and applied
+ * at the rescue's `hide`; its frames are released at once.
  */
 #ifndef THIMSY_PLANE_MENU_H
 #define THIMSY_PLANE_MENU_H
@@ -41,6 +49,9 @@ tp_menu_path tp_menu_forced_path(const char* env_value);
 #define TP_MENU_SILENT_PERIODS 2                     /* game periods before the hook commits alone */
 #define TP_MENU_PUTBACK_TRIES 3                      /* (d)'s refused put-backs before it counts as done */
 #define TP_MENU_REASON_MAX 128
+
+#define TP_MENU_RESCUE_FIRST TP_MENU_BUFS                 /* thimsy-rescue's buffers' first slot */
+#define TP_MENU_SLOTS (TP_MENU_BUFS + TP_RESCUE_BUFS)     /* the overlay's six, then the rescue's two */
 
 /* What the shell found. */
 typedef struct {
@@ -76,7 +87,8 @@ typedef enum {
     TP_EV_FROZEN, /* path (d) under the gate: send the paused game's frame */
     TP_EV_USE,    /* idx: the set Nano draws into now */
     TP_EV_GATE,   /* the gate opened or closed: the shell wakes or blocks the game */
-    TP_EV_LINEAR  /* path (d) or a menu on the primary needs VOP2's linear set made */
+    TP_EV_LINEAR,   /* path (d) or a menu on the primary needs VOP2's linear set made */
+    TP_EV_PRESENTED /* idx: thimsy-rescue's buffer (0 or 1) is on screen (rescue.sock's `presented`) */
 } tp_menu_ev_kind;
 
 typedef struct {
@@ -111,7 +123,7 @@ typedef struct {
     tp_menu_facts facts;
     int refusals, demoted;
 
-    tp_buf_state buf[TP_MENU_BUFS];
+    tp_buf_state buf[TP_MENU_SLOTS];
     int active_first;  /* 0, or TP_MENU_LINEAR_SET */
     int ready;         /* the newest finished frame not yet put out; -1 */
     int plane;         /* the buffer the last accepted commit put on screen; -1: the menu is down */
@@ -134,6 +146,12 @@ typedef struct {
 
     int connected;
     int64_t alive_ns;  /* the overlay's last line */
+
+    /* The CPU Quick Menu (see the top). */
+    int rescue_connected;
+    int rescue;        /* between the rescue's `show` and `hide` */
+    int rescue_ready;  /* the rescue's newest frame painted before its `show`; -1 */
+    int ov_shown, ov_pause; /* the overlay's show and pause asked while the rescue is up */
     int64_t frame_period_ns;
     int64_t last_game_ns; /* the game's last flip or commit; 0: none yet */
 
@@ -220,6 +238,21 @@ void tp_menu_frozen_changed(tp_menu* m);
  * 1 when the watchdog fired (the menu then goes down as at a loss, but the connection stays).
  * *next_ns gets the next time anything here is due, or 0. */
 int tp_menu_tick(tp_menu* m, int64_t now, int64_t* next_ns);
+
+/* The CPU Quick Menu's link (rescue.sock). made and dropped are its two buffers (slots
+ * TP_MENU_RESCUE_FIRST and the next); drop them only while neither is on screen. frame is the
+ * rescue's index, 0 or 1. show raises the CPU menu over the overlay's (the gate holds the game);
+ * hide, and a lost link, take it down and give the screen and the gate back to what the overlay
+ * asked meanwhile. */
+void tp_menu_rescue_connected(tp_menu* m);
+void tp_menu_rescue_lost(tp_menu* m, int64_t now);
+void tp_menu_rescue_made(tp_menu* m);
+void tp_menu_rescue_dropped(tp_menu* m);
+void tp_menu_rescue_frame(tp_menu* m, int idx);
+void tp_menu_rescue_show(tp_menu* m, int64_t now);
+void tp_menu_rescue_hide(tp_menu* m, int64_t now);
+/* 1 while a rescue buffer is on screen or in a commit not yet known complete. */
+int tp_menu_rescue_on_screen(const tp_menu* m);
 
 /* Takes the queued events, oldest first; returns how many were copied (at most cap). */
 int tp_menu_take_events(tp_menu* m, tp_menu_ev* out, int cap);

@@ -8,7 +8,9 @@
  * commit while the menu changes, the menu added to an atomic game's own commit, the hook's blocking
  * solo commits with no event, path (b)'s drmModeSetPlane and its vblank, path (d)'s takeover of the
  * primary and its put-back, the frozen frame, the mode set, the pause gate, and the core's events
- * sent as overlay.sock lines. The decisions are core/menu.c's; this file only carries them out.
+ * sent as overlay.sock lines; and the CPU Quick Menu's two XBGR8888 dumb buffers for thimsy-rescue,
+ * with its lines on rescue.sock (overlay.md 8.1, W40-D13b). The decisions are core/menu.c's; this
+ * file only carries them out.
  *
  * Nothing here runs per frame while the menu is hidden: the interposers call in only while
  * tp_menu_live(), an atomic flag, is set (Z6).
@@ -130,7 +132,7 @@ static void free_buf(int idx) {
     if (b->fb_id == 0 && b->handle == 0) return;
     tp_menu_quad_drop_locked(idx);
     if (fd_ok()) {
-        if (b->fb_opaque && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, b->fb_opaque);
+        if (b->fb_opaque && b->fb_opaque != b->fb_id && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, b->fb_opaque);
         if (b->fb_id && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, b->fb_id);
         if (b->handle && b->dumb) {
             struct drm_mode_destroy_dumb dd;
@@ -155,8 +157,9 @@ static void drop_set(int first) {
     tp_menu_set_dropped(M, first);
 }
 
-/* A linear ARGB8888 dumb buffer of w x h on the game's fd (overlay.md 2A.3: needs no master). */
-static int make_dumb(int idx, uint32_t w, uint32_t h) {
+/* A linear 32-bit dumb buffer of w x h on the game's fd (overlay.md 2A.3: needs no master), with a
+ * framebuffer in format: the overlay's ARGB8888, or the CPU menu's XBGR8888 (its RGBX bytes). */
+static int make_dumb(int idx, uint32_t w, uint32_t h, uint32_t format) {
     tp_menu_buf* b = &MK->bufs[idx];
     struct drm_mode_create_dumb cd;
     uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
@@ -171,12 +174,12 @@ static int make_dumb(int idx, uint32_t w, uint32_t h) {
     b->w = w;
     b->h = h;
     b->pitch = cd.pitch;
-    b->format = DRM_FORMAT_ARGB8888;
+    b->format = format;
     b->modifier = DRM_FORMAT_MOD_LINEAR;
     handles[0] = cd.handle;
     pitches[0] = cd.pitch;
     if (tp_real.drmModeAddFB2 == NULL ||
-        tp_real.drmModeAddFB2(tp_g.drm_fd, w, h, DRM_FORMAT_ARGB8888, handles, pitches, offsets, &b->fb_id, 0) != 0) {
+        tp_real.drmModeAddFB2(tp_g.drm_fd, w, h, format, handles, pitches, offsets, &b->fb_id, 0) != 0) {
         b->fb_id = 0;
         free_buf(idx);
         return 0;
@@ -184,7 +187,8 @@ static int make_dumb(int idx, uint32_t w, uint32_t h) {
     return 1;
 }
 
-/* Path (d) puts the buffer on the primary as an opaque frame: XRGB8888 on the same memory. */
+/* Path (d) puts the buffer on the primary as an opaque frame: XRGB8888 on the same memory. The CPU
+ * menu's XBGR8888 has no alpha: its own framebuffer is the opaque one. */
 static int ensure_opaque(int idx) {
     tp_menu_buf* b = &MK->bufs[idx];
     uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
@@ -192,6 +196,10 @@ static int ensure_opaque(int idx) {
     int r;
     if (b->fb_opaque) return 1;
     if (b->handle == 0) return 0;
+    if (b->format != DRM_FORMAT_ARGB8888 && b->modifier == DRM_FORMAT_MOD_LINEAR) {
+        b->fb_opaque = b->fb_id;
+        return b->fb_opaque != 0;
+    }
     handles[0] = b->handle;
     pitches[0] = b->pitch;
     mods[0] = b->modifier;
@@ -219,7 +227,7 @@ static int make_dumb_set(int first, tp_alpha_form alpha) {
     int i, ok = 1;
     if (!fd_ok() || MK->mode_w == 0 || MK->mode_h == 0) return 0;
     for (i = 0; i < TP_MENU_SET_SIZE && ok; i++) {
-        ok = make_dumb(first + i, MK->mode_w, MK->mode_h);
+        ok = make_dumb(first + i, MK->mode_w, MK->mode_h, DRM_FORMAT_ARGB8888);
         if (ok) fds[i] = export_fd(MK->bufs[first + i].handle);
         if (fds[i] < 0) ok = 0;
     }
@@ -295,6 +303,49 @@ static void take_nano_buffers(const tp_msg* m, const int* fds, int nfds) {
     tp_menu_set_made(M, 0, m->n);
 }
 
+/* The CPU menu's two buffers (W40-D13b): XBGR8888 dumb buffers at the mode's size, sent to
+ * thimsy-rescue as its answer to `alloc`. Never made over ones still on screen. */
+static void free_rescue(void) {
+    int i;
+    for (i = TP_MENU_RESCUE_FIRST; i < TP_MENU_SLOTS; i++) free_buf(i);
+    tp_menu_rescue_dropped(M);
+}
+
+static int rescue_made(void) { return MK->bufs[TP_MENU_RESCUE_FIRST].fb_id != 0; }
+
+/* The rescue's link was told the mode at its `hello`: another size starts it again. */
+static void rescue_check_mode(void) {
+    if (!M->rescue_connected || MK->rescue_hang_up) return;
+    if (MK->rescue_w == MK->mode_w && MK->rescue_h == MK->mode_h) return;
+    MK->rescue_hang_up = 1;
+    wake_thread();
+}
+
+static void make_rescue_set(void) {
+    char line[TP_PROTO_LINE_MAX];
+    int fds[TP_RESCUE_BUFS], i, ok = 1;
+    if (!fd_ok() || MK->mode_w == 0 || MK->mode_h == 0 || tp_menu_rescue_on_screen(M)) return;
+    for (i = 0; i < TP_RESCUE_BUFS; i++) fds[i] = -1;
+    for (i = 0; i < TP_RESCUE_BUFS && ok; i++) {
+        ok = make_dumb(TP_MENU_RESCUE_FIRST + i, MK->mode_w, MK->mode_h, TP_RESCUE_FORMAT);
+        if (ok) fds[i] = export_fd(MK->bufs[TP_MENU_RESCUE_FIRST + i].handle);
+        if (fds[i] < 0) ok = 0;
+    }
+    if (ok) {
+        const tp_menu_buf* b = &MK->bufs[TP_MENU_RESCUE_FIRST];
+        tp_rescue_buffers(line, sizeof(line), b->w, b->h, b->pitch);
+        ok = tp_rescue_send(line, fds, TP_RESCUE_BUFS);
+    }
+    for (i = 0; i < TP_RESCUE_BUFS; i++)
+        if (fds[i] >= 0) close(fds[i]);
+    if (!ok) {
+        free_rescue();
+        tp_log("could not make or send the CPU menu's buffers");
+        return;
+    }
+    tp_menu_rescue_made(M);
+}
+
 /* ---- Reading the planes ----------------------------------------------------------------------- */
 
 typedef struct {
@@ -352,7 +403,7 @@ static int crtc_index_of(uint32_t crtc_id) {
 static int is_ours(uint32_t fb) {
     int i;
     if (fb == 0) return 0;
-    for (i = 0; i < TP_MENU_BUFS; i++)
+    for (i = 0; i < TP_MENU_SLOTS; i++)
         if (MK->bufs[i].fb_id == fb || MK->bufs[i].fb_opaque == fb) return 1;
     return 0;
 }
@@ -889,6 +940,7 @@ void tp_menu_drain_locked(void) {
         for (i = 0; i < n; i++) {
             switch (e[i].kind) {
                 case TP_EV_RELEASE:
+                    if (e[i].idx >= TP_MENU_BUFS) break; /* the core sends none for the rescue's */
                     tp_proto_release(line, sizeof(line), e[i].idx);
                     tp_overlay_send(line);
                     break;
@@ -911,6 +963,10 @@ void tp_menu_drain_locked(void) {
                 case TP_EV_LINEAR:
                     if (MK->bufs[TP_MENU_LINEAR_SET].fb_id == 0) make_dumb_set(TP_MENU_LINEAR_SET, TP_ALPHA_PREMULT);
                     break;
+                case TP_EV_PRESENTED:
+                    tp_rescue_presented(line, sizeof(line), e[i].idx);
+                    tp_rescue_send(line, NULL, 0);
+                    break;
             }
         }
     }
@@ -922,14 +978,20 @@ void tp_menu_drain_locked(void) {
 void tp_menu_attach_locked(void) {
     if (tp_g.attached || tp_g.drm_fd < 0 || tp_g.forked) return;
     tp_g.attached = 1;
-    if (tp_overlay_wanted()) wake_thread();
+    if (tp_overlay_wanted() || tp_rescue_wanted()) wake_thread();
 }
 
-void tp_menu_on_connect_locked(int64_t now) {
+/* What either link (overlay.sock, rescue.sock) reads at connect: the process name (the atomic cap)
+ * and the forced path. */
+static void link_up(void) {
     char comm[17];
     memset(comm, 0, sizeof(comm));
     if (prctl(PR_GET_NAME, comm, 0, 0, 0) == 0) MK->x_name = comm[0] == 'X';
     MK->forced = tp_menu_forced_path(getenv("THIMSY_MENU_PATH"));
+}
+
+void tp_menu_on_connect_locked(int64_t now) {
+    link_up();
     tp_menu_connected(M, now);
     s_last_path[0] = '\0'; /* a new overlay hears the path again */
     if (!tp_g.attached || !fd_ok()) return;
@@ -974,6 +1036,59 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
     tp_menu_drain_locked();
 }
 
+/* ---- The CPU Quick Menu's link (rescue.sock, W40-D13b) ---------------------------------------- */
+
+int tp_menu_rescue_may_connect_locked(void) {
+    if (!tp_g.attached || !fd_ok() || rescue_made() || MK->rescue_hang_up) return 0;
+    if (MK->mode_w == 0) read_mode();
+    return MK->mode_w != 0 && MK->mode_h != 0;
+}
+
+int tp_menu_rescue_wants_hang_up_locked(void) {
+    const int v = MK->rescue_hang_up;
+    MK->rescue_hang_up = 0;
+    return v;
+}
+
+void tp_menu_rescue_on_connect_locked(int64_t now) {
+    char line[TP_PROTO_LINE_MAX];
+    (void)now;
+    link_up();
+    if (!MK->probed) pre_probe();
+    tp_menu_rescue_connected(M);
+    /* The buffer's size in panel pixels (the mode) and the turn from the menu's picture to the panel. */
+    MK->rescue_w = MK->mode_w;
+    MK->rescue_h = MK->mode_h;
+    tp_rescue_hello(line, sizeof(line), MK->mode_w, MK->mode_h, tp_g.panel_rotation);
+    tp_rescue_send(line, NULL, 0);
+}
+
+void tp_menu_rescue_on_lost_locked(int64_t now) {
+    tp_menu_rescue_lost(M, now);
+    tp_menu_drain_locked(); /* its buffers go once off screen (tp_menu_thread_locked) */
+}
+
+void tp_menu_rescue_on_message_locked(const tp_rmsg* m, int* fds, int nfds, int64_t now) {
+    int i;
+    for (i = 0; i < nfds; i++) close(fds[i]); /* the rescue sends no fds */
+    if (!M->rescue_connected) return;
+    switch (m->kind) {
+        case TP_RMSG_ALLOC:
+            if (!rescue_made()) make_rescue_set();
+            break;
+        case TP_RMSG_FRAME: tp_menu_rescue_frame(M, m->idx); break;
+        case TP_RMSG_SHOW:
+            summon_prepare();
+            rescue_check_mode(); /* a mode changed unseen: the link starts again, and shows again */
+            if (!MK->rescue_hang_up) tp_menu_rescue_show(M, now);
+            break;
+        case TP_RMSG_HIDE: tp_menu_rescue_hide(M, now); break;
+        case TP_RMSG_UNKNOWN:
+        default: break;
+    }
+    tp_menu_drain_locked();
+}
+
 /* ---- The hook's thread ------------------------------------------------------------------------ */
 
 int64_t tp_menu_thread_locked(int64_t now) {
@@ -997,6 +1112,11 @@ int64_t tp_menu_thread_locked(int64_t now) {
             tp_menu_tick(M, now, &next);
             tp_menu_drain_locked();
         }
+    }
+    /* The rescue's link went away: its buffers go once the plane no longer shows them. */
+    if (!M->rescue_connected && rescue_made() && !tp_menu_rescue_on_screen(M)) {
+        free_rescue();
+        tp_menu_drain_locked();
     }
     if (MK->drop_nano_set && !tp_menu_busy(M)) {
         MK->drop_nano_set = 0;
@@ -1124,6 +1244,12 @@ void tp_menu_before_modeset_locked(void) {
     tp_menu_drain_locked();
 }
 
+void tp_menu_mode_changed_locked(void) {
+    if (!M->rescue_connected || !fd_ok()) return;
+    read_mode();
+    rescue_check_mode();
+}
+
 void tp_menu_after_modeset_locked(void) {
     if (!MK->set0_sent || !fd_ok()) return;
     if (read_mode()) {
@@ -1131,6 +1257,7 @@ void tp_menu_after_modeset_locked(void) {
         drop_set(0);
         send_set0();
     }
+    rescue_check_mode();
     MK->primary_rect_saved = 0;
     tp_menu_new_config(M);
     tp_menu_drain_locked();
@@ -1167,8 +1294,12 @@ int tp_menu_reshade_locked(uint32_t fb) {
 void tp_menu_teardown_locked(const char* why) {
     int i;
     tp_menu_quad_forget_locked();
-    for (i = 0; i < TP_MENU_BUFS; i++) free_buf(i); /* the device is still valid here */
+    for (i = 0; i < TP_MENU_SLOTS; i++) free_buf(i); /* the device is still valid here */
     tp_menu_display_gone(M);
+    if (M->rescue_connected) {
+        MK->rescue_hang_up = 1; /* the next attach starts the rescue's link again */
+        wake_thread();
+    }
     MK->probed = 0;
     MK->caps_atomic = MK->caps_universal = -1;
     MK->game_atomic = 0;

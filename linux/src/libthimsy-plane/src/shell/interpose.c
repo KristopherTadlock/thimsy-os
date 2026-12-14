@@ -1206,7 +1206,10 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
         /* The colour (D-3): given at the first mode set on this CRTC; a comparison after that. */
         if (mode != NULL) colour_after_setcrtc_locked(fd, crtc_id);
     }
-    if (r == 0 && mode_changed) tp_shade_mode_changed_locked();
+    if (r == 0 && mode_changed) {
+        tp_shade_mode_changed_locked();
+        tp_menu_mode_changed_locked();
+    }
     if (live) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();
@@ -1593,6 +1596,7 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
         if (modeset && mode_blob != 0 && mode_blob != s_mode_blob) {
             s_mode_blob = mode_blob;
             tp_shade_mode_changed_locked();
+            tp_menu_mode_changed_locked();
         }
     }
     if (tp_menu_live()) {

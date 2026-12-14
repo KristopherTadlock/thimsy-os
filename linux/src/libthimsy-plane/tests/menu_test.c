@@ -5,7 +5,8 @@
  * lines, the plane picker against each family's planes (4.3, the docked ARC with PLANE-DISPLAY), and the menu's state machine on an
  * injected clock: the path picker and its demotion, the release bookkeeping, `shown` and `hidden`,
  * the gate, the solo-commit timer, path (d)'s put-back before the gate lifts (and its time limit),
- * the mode set, path (c), and the heartbeat watchdog. No libdrm, EGL or GL.
+ * the mode set, path (c), and the heartbeat watchdog; rescue.sock's lines and the CPU Quick Menu over
+ * the overlay's (W40-D13b). No libdrm, EGL or GL.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,6 +104,30 @@ static void test_proto(void) {
     CHECK(parse("shader ok ", &m) && m.kind == TP_MSG_SHADER && strcmp(m.text, "ok") == 0, "shader: '%s'", m.text);
     tp_proto_verb("shader passes:12 too big\n", line, sizeof(line));
     CHECK(strcmp(line, "shader") == 0, "verb");
+}
+
+static int rparse(const char* s, tp_rmsg* m) { return tp_rescue_parse(s, strlen(s), m); }
+
+static void test_rescue_proto(void) {
+    tp_rmsg m;
+    char line[TP_PROTO_LINE_MAX];
+    CHECK(rparse("alloc\n", &m) && m.kind == TP_RMSG_ALLOC, "alloc");
+    CHECK(rparse("frame 1", &m) && m.kind == TP_RMSG_FRAME && m.idx == 1, "frame 1");
+    CHECK(rparse("frame 0", &m) && m.idx == 0, "frame 0");
+    CHECK(!rparse("frame 2", &m) && m.kind == TP_RMSG_UNKNOWN, "two buffers: no frame 2");
+    CHECK(!rparse("frame", &m) && !rparse("frame -1", &m), "frame needs its index");
+    CHECK(rparse("show", &m) && m.kind == TP_RMSG_SHOW && rparse("hide\n", &m) && m.kind == TP_RMSG_HIDE, "show, hide");
+    CHECK(!rparse("alloc 2", &m) && !rparse("show now", &m), "no extra words");
+    CHECK(!rparse("pause on", &m) && !rparse("", &m), "overlay.sock's lines are not rescue.sock's");
+    CHECK(tp_rescue_parse("show\nhide", 9, &m) == 0, "one line per message");
+    tp_rescue_hello(line, sizeof(line), 480, 854, 90);
+    CHECK(strcmp(line, "hello 480 854 90\n") == 0, "hello: '%s'", line);
+    tp_rescue_hello(line, sizeof(line), 640, 480, 45);
+    CHECK(strcmp(line, "hello 640 480 0\n") == 0, "a turn that is not a right angle is 0: '%s'", line);
+    tp_rescue_buffers(line, sizeof(line), 640, 480, 2560);
+    CHECK(strcmp(line, "buffers 640 480 2560\n") == 0, "buffers: '%s'", line);
+    tp_rescue_presented(line, sizeof(line), 1);
+    CHECK(strcmp(line, "presented 1\n") == 0, "presented: '%s'", line);
 }
 
 /* ---- The plane picker -------------------------------------------------------------------------- */
@@ -345,8 +370,10 @@ static const char* events(tp_menu* m) {
             case TP_EV_USE: name = "use"; break;
             case TP_EV_GATE: name = "gate"; break;
             case TP_EV_LINEAR: name = "linear"; break;
+            case TP_EV_PRESENTED: name = "presented"; break;
         }
-        if (e[i].kind == TP_EV_RELEASE || e[i].kind == TP_EV_USE || e[i].kind == TP_EV_GATE)
+        if (e[i].kind == TP_EV_RELEASE || e[i].kind == TP_EV_USE || e[i].kind == TP_EV_GATE ||
+            e[i].kind == TP_EV_PRESENTED)
             len += (size_t)snprintf(out + len, sizeof(out) - len, "%s%s:%d", len ? " " : "", name, e[i].idx);
         else
             len += (size_t)snprintf(out + len, sizeof(out) - len, "%s%s", len ? " " : "", name);
@@ -715,8 +742,154 @@ static void test_display_gone(void) {
     CHECK(strcmp(events(&m), "shown") == 0, "shown again for the new device");
 }
 
+/* ---- The CPU Quick Menu (W40-D13b) -------------------------------------------------------------- */
+
+static int rescue_slot(int i) { return TP_MENU_RESCUE_FIRST + i; }
+
+/* The overlay's menu is up and paused, then the overlay stops: the CPU menu takes the screen. */
+static void test_rescue_over_overlay(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 100 * MS, next = 0;
+    start(&m, &f, t);
+    tp_menu_pause(&m, 1, t);
+    tp_menu_frame(&m, 0, t);
+    tp_menu_show(&m, t);
+    tp_menu_plan_solo(&m, t, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, t);
+    tp_menu_frame(&m, 1, t + 10 * MS); /* a frame the overlay finished, not yet put out */
+    events(&m);
+    tp_menu_rescue_connected(&m);
+    tp_menu_rescue_made(&m);
+    tp_menu_rescue_frame(&m, 0); /* its first frame comes before its show */
+    CHECK(m.ready == 1, "a rescue frame before its show leaves the overlay's alone");
+    tp_menu_rescue_show(&m, t + 900 * MS);
+    CHECK(strcmp(events(&m), "release:1") == 0, "the overlay's waiting frame goes back: '%s'", events(&m));
+    CHECK(m.rescue && m.ready == rescue_slot(0) && tp_menu_gate(&m), "the rescue's frame is next, the gate holds");
+    tp_menu_plan_solo(&m, t + 900 * MS, &p);
+    CHECK(p.touch && p.mech == TP_MECH_PLANE && p.idx == rescue_slot(0) && p.test_first,
+          "a solo commit of the rescue's buffer, tested first (another format)");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 901 * MS);
+    {
+        const char* ev = events(&m);
+        CHECK(strcmp(ev, "presented:0 release:0") == 0, "the overlay's buffer back, `presented 0`, no `shown`: '%s'", ev);
+    }
+    /* The overlay is silent: its watchdog sleeps under the CPU menu. */
+    CHECK(!tp_menu_tick(&m, t + 5000 * MS, &next) && tp_menu_gate(&m) && m.plane == rescue_slot(0),
+          "no heartbeat for 5 s: the CPU menu stays up");
+    /* What the overlay says meanwhile is kept. */
+    tp_menu_frame(&m, 2, t + 5000 * MS);
+    CHECK(strcmp(events(&m), "release:2") == 0, "an overlay frame goes back at once");
+    tp_menu_show(&m, t + 5000 * MS);
+    tp_menu_hide(&m, t + 5001 * MS);
+    CHECK(strcmp(events(&m), "hidden") == 0 && m.rescue && m.plane == rescue_slot(0),
+          "the overlay's hide is answered; the CPU menu stays");
+    /* Painted again: buffer 1, then buffer 0. */
+    tp_menu_rescue_frame(&m, 1);
+    tp_menu_plan_solo(&m, t + 5010 * MS, &p);
+    CHECK(p.touch && p.idx == rescue_slot(1) && !p.test_first, "the next frame, configuration tested");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 5011 * MS);
+    CHECK(strcmp(events(&m), "presented:1") == 0, "no `release` for the rescue's buffer: '%s'", events(&m));
+    CHECK(m.buf[rescue_slot(0)] == TP_BUF_FREE, "buffer 0 is free to paint");
+    /* The stage kills the stuck overlay: the CPU menu stays. */
+    tp_menu_lost(&m);
+    CHECK(m.rescue && tp_menu_gate(&m) && strcmp(events(&m), "") == 0, "the overlay's loss leaves the CPU menu up");
+    /* Resume: the CPU menu goes down, the gate lifts and the plane comes down at the game's flip. */
+    tp_menu_rescue_hide(&m, t + 6000 * MS);
+    CHECK(!m.rescue && !tp_menu_gate(&m) && strcmp(events(&m), "gate:0") == 0, "hide lifts the gate");
+    game_commit(&m, t + 6005 * MS, &p);
+    CHECK(p.touch && p.idx == -1, "the game's flip takes the rescue's buffer down");
+    game_commit(&m, t + 6022 * MS, &p);
+    CHECK(strcmp(events(&m), "") == 0 && m.plane < 0 && !tp_menu_busy(&m), "pass-through again, no line for the overlay");
+}
+
+/* With the overlay healthy (System Settings > CPU Quick Menu): the CPU menu alone, then its link
+ * closes while it is up. The overlay's pause asked meanwhile holds after. */
+static void test_rescue_alone_and_lost(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 0;
+    start(&m, &f, t);
+    tp_menu_rescue_show(&m, t);
+    CHECK(!m.rescue && !tp_menu_gate(&m), "no show without the rescue's link");
+    tp_menu_rescue_connected(&m);
+    tp_menu_rescue_made(&m);
+    tp_menu_rescue_show(&m, t);
+    CHECK(m.rescue && tp_menu_gate(&m) && strcmp(events(&m), "gate:1") == 0, "the gate holds the game");
+    tp_menu_plan_solo(&m, t, &p);
+    CHECK(!p.touch, "nothing painted yet");
+    tp_menu_rescue_frame(&m, 0);
+    tp_menu_plan_solo(&m, t + 1 * MS, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 1 * MS);
+    CHECK(strcmp(events(&m), "presented:0") == 0, "presented");
+    tp_menu_pause(&m, 1, t + 2 * MS); /* the overlay pauses too (it is healthy) */
+    tp_menu_rescue_lost(&m, t + 3 * MS);
+    CHECK(!m.rescue && tp_menu_gate(&m) && m.pause_on, "a lost link: the overlay's pause still holds");
+    tp_menu_plan_solo(&m, t + 3 * MS, &p);
+    CHECK(p.touch && p.idx == -1, "the rescue's buffer comes down at once");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 4 * MS);
+    CHECK(!tp_menu_rescue_on_screen(&m), "nothing of the rescue's on screen: its buffers can go");
+    tp_menu_rescue_dropped(&m);
+    CHECK(m.buf[rescue_slot(0)] == TP_BUF_ABSENT && m.buf[rescue_slot(1)] == TP_BUF_ABSENT, "dropped");
+    tp_menu_rescue_frame(&m, 0);
+    CHECK(m.rescue_ready < 0, "no frame without buffers");
+    tp_menu_pause(&m, 0, t + 5 * MS);
+    CHECK(!tp_menu_gate(&m), "the overlay's pause off lifts it");
+}
+
+/* S922X: no spare plane, so the CPU menu replaces the game's frame on the primary, and the game's
+ * frame goes back before the gate lifts. No `frozen` line: the overlay does not draw. */
+static void test_rescue_path_d(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 0;
+    f.menu_plane = 0;
+    start(&m, &f, t);
+    CHECK(m.path == TP_MP_C, "(c) with the gate off");
+    tp_menu_rescue_connected(&m);
+    tp_menu_rescue_made(&m);
+    tp_menu_rescue_frame(&m, 0);
+    tp_menu_rescue_show(&m, t);
+    CHECK(m.path == TP_MP_D && strcmp(events(&m), "path gate:1") == 0, "gated: (d), no frozen frame: '%s'", events(&m));
+    CHECK(tp_menu_quad_idx(&m) == -1, "never drawn with GL");
+    tp_menu_plan_solo(&m, t, &p);
+    CHECK(p.touch && p.mech == TP_MECH_PRIMARY && p.idx == rescue_slot(0), "the rescue's frame on the primary");
+    tp_menu_committed(&m, &p, 1, 1, 0, t);
+    CHECK(strcmp(events(&m), "presented:0") == 0, "presented");
+    tp_menu_rescue_hide(&m, t + 10 * MS);
+    CHECK(tp_menu_gate(&m), "the gate holds through the put-back");
+    tp_menu_plan_solo(&m, t + 10 * MS, &p);
+    CHECK(p.touch && p.put_back && p.idx == -1 && p.mech == TP_MECH_PRIMARY, "the put-back");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 11 * MS);
+    CHECK(strcmp(events(&m), "path gate:0") == 0 && !tp_menu_gate(&m), "then the gate lifts: '%s'", events(&m));
+}
+
+/* The rescue paints into the buffer on screen (it paints its two in turn and does not wait): the
+ * plane scans it out as it is, so it hears `presented` at once. */
+static void test_rescue_painted_in_place(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_rescue_connected(&m);
+    tp_menu_rescue_made(&m);
+    tp_menu_rescue_show(&m, 0);
+    tp_menu_rescue_frame(&m, 1);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    events(&m);
+    tp_menu_rescue_frame(&m, 1);
+    CHECK(strcmp(events(&m), "presented:1") == 0, "painted in place: presented at once");
+    tp_menu_plan_solo(&m, 0, &p);
+    CHECK(!p.touch, "nothing to commit");
+}
+
 int main(void) {
     test_proto();
+    test_rescue_proto();
     test_planes();
     test_planes_docked();
     test_in_formats();
@@ -733,6 +906,10 @@ int main(void) {
     test_gate_needs_a_path();
     test_inflight_settles();
     test_display_gone();
+    test_rescue_over_overlay();
+    test_rescue_alone_and_lost();
+    test_rescue_path_d();
+    test_rescue_painted_in_place();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

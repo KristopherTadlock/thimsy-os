@@ -23,7 +23,7 @@ shows is never the menu's (the docked ARC's Cluster0 on VP0); and the hook sends
 | Part | Files | What |
 |---|---|---|
 | Core (pure, host-tested) | `src/core/fbtable.*`, `src/core/shadestate.*` | the game's framebuffers by id (ids are reused, so a stale import is never served); the shader path per launch (S1, S2, none), when a flip is shaded, the re-shade while the game is paused, the 10 s free, the `shader` line for overlay.sock |
-| Core: the menu | `src/core/menu.*`, `src/core/menu_plane.*`, `src/core/menu_proto.*` | the path picker (a: a plane over the game; b: RK3326's cursor plane; c: a quad in the game's last pass; d: Nano's frame on the primary, then the game's put back) with its demotion counter (3 refusals of the menu plane); the menu plane picked from the planes' own data; the release bookkeeping, `shown` and `hidden`, the gate, the solo-commit timer, (d)'s put-back time limit and the heartbeat watchdog on an injected clock; every overlay.sock line |
+| Core: the menu | `src/core/menu.*`, `src/core/menu_plane.*`, `src/core/menu_proto.*` | the path picker (a: a plane over the game; b: RK3326's cursor plane; c: a quad in the game's last pass; d: Nano's frame on the primary, then the game's put back) with its demotion counter (3 refusals of the menu plane); the menu plane picked from the planes' own data; the release bookkeeping, `shown` and `hidden`, the gate, the solo-commit timer, (d)'s put-back time limit and the heartbeat watchdog on an injected clock; the CPU Quick Menu's two buffers as two more slots, its hand-over with the overlay's menu; every overlay.sock and rescue.sock line |
 | Real functions | `src/shell/real.c` | `RTLD_NEXT` lookups, and `dlsym` itself so libraries loaded with `dlopen` reach the hook |
 | Interposers | `src/shell/interpose.c` | the display extras: `drmModeGetResources`, `drmModeGetConnector` and `drmModeGetConnectorCurrent` (the output filter), the colour and Refresh Rate Lock at `drmModeSetCrtc` and at an atomic modeset commit (its `MODE_ID` too); `drmModePageFlip`, `drmModeSetCrtc`, `drmModeAtomicCommit` (with `drmModeAtomicAddProperty` and `drmModeAtomicFree` to find the primary plane's `FB_ID`), `eglSwapBuffers`; record-only `gbm_create_device`, `gbm_device_destroy`, `eglTerminate`, `drmModeAddFB`, `drmModeAddFB2`, `drmModeAddFB2WithModifiers`, `drmModeRmFB`, `drmModeCloseFB`. The gate waits at the top of the swap and the flips |
 | The shader pass | `src/shell/shade_pass.c` | the hook's surfaceless GLES context on the game's display, framebuffer import by dma-buf, three scanout buffers on the game's GBM device (or dumb buffers), path S1 at the flip, path S2 at the swap with the game's GL state saved and restored |
@@ -31,7 +31,9 @@ shows is never the menu's (the docked ARC's Cluster0 on VP0); and the hook sends
 | Path (c) | `src/shell/menu_quad.c` | one blended quad of the menu buffer in the game's context at its swap (after S2), or in S1's scanout buffer after the shader, with every GL state it touches put back |
 | The hook's thread | `src/shell/hook.c` | inotify on the store and on the colour file (applied again on a change), the `target` line, compiles in a shared context, the re-shade while paused (an atomic solo commit where the cap is set), freeing; the overlay's connect (once a second while it is absent), its lines, the watchdog and the solo commits |
 | The pixel grid's worker | `src/shell/grid_worker.c` | a second thread at normal priority that runs the shared tracker on the profiles path S1 reads back, and hands the locks back; the flip never waits for it |
-| overlay.sock | `src/shell/overlay_link.c` | the client: connects from the hook's thread, checks the server's uid, sends and receives lines with their dma-buf fds, and re-sends the last `shader`, `grid`, `target` and `path` lines after every connect |
+| overlay.sock | `src/shell/overlay_link.c` | the client: connects from the hook's thread, sends and receives lines with their dma-buf fds, and re-sends the last `shader`, `grid`, `target` and `path` lines after every connect |
+| rescue.sock | `src/shell/rescue_link.c` | the CPU Quick Menu's client (`thimsy-rescue`, `docs/linux/overlay.md` 8.1): connects from the hook's thread when `THIMSY_RESCUE_SOCK` is set, once the game has attached; hangs up at a new mode so the rescue asks for new buffers |
+| The links' transport | `src/shell/seqpacket.c` | both clients' connect (the server's uid checked), send and receive, never blocking |
 
 **Hidden costs nothing new.** With the shader off and the menu hidden, every interposer is a
 pass-through: a call, three flag checks (the shader, the gate, the menu's live flag; atomic loads)
@@ -58,6 +60,21 @@ one definition is `src/core/menu_proto.h`; both ends follow it.
 | overlay → hook | `heartbeat` | every 500 ms while shown or while `pause on` holds; any line counts |
 | hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | how the menu reaches the screen; Nano renders (a), (b) in the buffers' alpha, (c) premultiplied, (d) opaque |
 | hook → overlay | `frozen <format> <modifier> <w> <h> <pitch> <offset>` + 1 fd | path (d)'s paused frame (shaded when a shader is on) |
+
+## rescue.sock
+
+The CPU Quick Menu's link (W40-D13). The same transport; the hook is the client again and
+`thimsy-rescue` serves it (`nano/platform/linux/rescue/RescueSocket.h` is its side). The lines are in
+`src/core/menu_proto.h` too.
+
+| Direction | Line | Meaning |
+|---|---|---|
+| hook → rescue | `hello <w> <h> <rot>` | at connect: the buffers' size (the game's mode) and the turn from the picture to the panel |
+| rescue → hook | `alloc` | make the two buffers |
+| hook → rescue | `buffers <w> <h> <stride>` + 2 fds | two linear XBGR8888 dumb buffers |
+| rescue → hook | `frame <idx>` | buffer idx (0 or 1) is painted |
+| hook → rescue | `presented <idx>` | the commit that showed it returned |
+| rescue → hook | `show`, `hide` | the CPU menu over the game, under the gate, or the game again |
 | hook → overlay | `shader <status> <reason>` | the global shader's state: `sys.gammaos.shader.status`, `sys.thimsy.shader.reason` |
 | hook → overlay | `grid <state>` | the pixel grid's locks (`pg_format_state`'s text) while `crop.debug` is on: `sys.gammaos.shader.crop.state`. Sent by the grid's worker at each lock change (PLANE-DISPLAY) |
 | hook → overlay | `target <surface\|composition>` | a custom preset's resolved target: `sys.gammaos.shader.custom.target_now`. Sent by the hook's thread while a custom type is chosen, when it changes (PLANE-DISPLAY; the menu's Apply To, else surface until the hook reads a bundle's own target) |

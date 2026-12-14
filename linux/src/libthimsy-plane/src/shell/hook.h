@@ -15,6 +15,7 @@
 
 #include <pthread.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -102,8 +103,10 @@ typedef struct {
 
 typedef struct {
     uint32_t handle;    /* GEM handle on the game's fd: a dumb buffer, or Nano's buffer imported */
-    uint32_t fb_id;     /* the menu's framebuffer: ARGB8888 linear, or Nano's format and modifier */
-    uint32_t fb_opaque; /* XRGB8888 on the same handle, for path (d); made when first needed */
+    uint32_t fb_id;     /* the menu's framebuffer: ARGB8888 linear, Nano's format and modifier, or
+                         * the CPU menu's XBGR8888 linear (slots TP_MENU_RESCUE_FIRST on) */
+    uint32_t fb_opaque; /* XRGB8888 on the same handle, for path (d); made when first needed. A
+                         * format with no alpha is its own opaque frame: fb_opaque == fb_id */
     int dumb;           /* the hook made it: DESTROY_DUMB, else GEM_CLOSE */
     uint32_t w, h, pitch, format;
     uint64_t modifier;
@@ -136,7 +139,7 @@ typedef struct {
     tp_plane_props on_props;
     uint64_t primary_rect[8]; /* the primary's SRC_X..CRTC_H before (d) took it over */
     int primary_rect_saved;
-    tp_menu_buf bufs[TP_MENU_BUFS];
+    tp_menu_buf bufs[TP_MENU_SLOTS]; /* the overlay's six, then thimsy-rescue's two */
     tp_alpha_form alpha;   /* the form set 0 was announced in */
     int set0_nano;         /* set 0 is Nano's (Cluster0's AFBC), asked for with `alloc` */
     int drop_nano_set;     /* the overlay went away: drop Nano's set once the menu is down */
@@ -145,6 +148,8 @@ typedef struct {
     tp_menu_plan vblank_plan;
     int64_t solo_retry_ns; /* a refused solo commit is not retried before this */
     tp_menu_path forced;   /* THIMSY_MENU_PATH, read once */
+    int rescue_hang_up;    /* the mode changed or the display went: rescue.sock reconnects (a new hello) */
+    uint32_t rescue_w, rescue_h; /* the mode told in rescue.sock's `hello` */
 } tp_menu_kms;
 
 /* An FB_ID (or rotation) a game set in an atomic request, waiting for its commit. */
@@ -384,6 +389,47 @@ void tp_overlay_read(int64_t now);
 /* The next time tp_overlay_try_connect wants to run (1 for now), or 0 (connected, or no overlay). */
 int64_t tp_overlay_next_try(void);
 
+/* ---- The links' transport (seqpacket.c) ------------------------------------------------------- */
+
+/* A non-blocking SOCK_SEQPACKET client on path; the server must be this user's or root's. -1 when
+ * it is not there or is refused. name is the socket's, for the log. */
+int tp_seq_connect(const char* path, const char* name);
+
+/* Sends one line with n fds (SCM_RIGHTS; the caller keeps its fds). Never blocks: a full queue or a
+ * gone peer drops the line (logged). 1 when sent. */
+int tp_seq_send(int fd, const char* line, const int* fds, int n, const char* name);
+
+/* Receives one packet: > 0 its length (*cut when it or its fds were cut short; fds received go to
+ * fds, at most TP_PROTO_MAX_FDS, the caller's to close); 0 the peer closed or the socket failed;
+ * -1 nothing waiting. */
+ssize_t tp_seq_recv(int fd, char* buf, size_t cap, int* fds, int* nfds, int* cut);
+
+/* ---- rescue.sock (rescue_link.c; overlay.md 8.1, W40-D13b) ------------------------------------- */
+
+/* THIMSY_RESCUE_SOCK is set (the stage sets it when thimsy-rescue runs): this game's CPU Quick Menu
+ * is served there. */
+int tp_rescue_wanted(void);
+
+/* The socket's fd for the hook thread's poll, or -1 while not connected. */
+int tp_rescue_fd(void);
+
+/* The next time tp_rescue_try_connect wants to run (1 for now), or 0 (connected, or no rescue). */
+int64_t tp_rescue_next_try(void);
+
+/* Sends a line (and n fds) to thimsy-rescue if connected. Never blocks. 1 when sent. */
+int tp_rescue_send(const char* line, const int* fds, int n);
+
+/* The hook's thread, once tp_menu_rescue_may_connect_locked: connects (at most once a second) and
+ * calls tp_menu_rescue_on_connect_locked under tp_g.lock, which sends `hello`. 1 when connected. */
+int tp_rescue_try_connect(int64_t now);
+
+/* The hook's thread, when the socket is readable or hung up: each message goes to
+ * tp_menu_rescue_on_message_locked; a close to tp_menu_rescue_on_lost_locked. */
+void tp_rescue_read(int64_t now);
+
+/* The hook's thread: closes the link (tp_menu_rescue_on_lost_locked follows) so it reconnects. */
+void tp_rescue_hang_up(int64_t now);
+
 /* ---- The menu plane (menu_kms.c) --------------------------------------------------------------- */
 
 /* 1 while the menu needs the interposers: shown, on screen, being taken down, or gated (an atomic
@@ -409,6 +455,15 @@ void tp_menu_on_connect_locked(int64_t now);
 void tp_menu_on_lost_locked(void);
 void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now);
 
+/* The CPU Quick Menu's link (W40-D13b), tp_g.lock held, on the hook's thread. may_connect: the game
+ * has attached, its mode is known and the rescue's last buffers are gone. wants_hang_up: the mode
+ * changed or the display went, so the link starts again with a new `hello`. */
+int tp_menu_rescue_may_connect_locked(void);
+int tp_menu_rescue_wants_hang_up_locked(void);
+void tp_menu_rescue_on_connect_locked(int64_t now);
+void tp_menu_rescue_on_lost_locked(int64_t now);
+void tp_menu_rescue_on_message_locked(const tp_rmsg* m, int* fds, int nfds, int64_t now);
+
 /* The hook's thread, tp_g.lock held: the watchdog and the solo commits. Returns the next time it is
  * due, 0 for none. Then, without the lock, tp_menu_thread_unlocked runs path (b)'s vblank wait. */
 int64_t tp_menu_thread_locked(int64_t now);
@@ -424,6 +479,9 @@ uint32_t tp_menu_flip_flags(uint32_t flags); /* DRM_MODE_PAGE_FLIP_ASYNC dropped
 void tp_menu_game_commit_locked(int ok);
 void tp_menu_before_modeset_locked(void);
 void tp_menu_after_modeset_locked(void);
+/* The game set a new mode (set-CRTC, or a new MODE_ID), the menu up or not: rescue.sock, if
+ * connected at another size, starts again with a new `hello` (its buffers are the mode's size). */
+void tp_menu_mode_changed_locked(void);
 
 /* The hook's thread, tp_g.lock held: a re-shade under the gate produced fb. 1 when the menu module
  * showed it by an atomic solo commit, or (path (d), Nano's frame on the primary) made it the frozen
