@@ -1,0 +1,7 @@
+# Bluetooth audio (AUDIO-BT; DECISIONS.md CU-AUDIO-BT, CU-W40-D16-1): the loopback
+# sound card, as board/rk3566/linux.d/bt-audio.fragment. A module, loaded only
+# when Bluetooth starts; the test disk has no Bluetooth, so it stays unloaded
+# unless a test loads it by hand. kernel-critical.d/bt-audio.conf has it for
+# every family.
+# SPDX-License-Identifier: MIT
+CONFIG_SND_ALOOP=m

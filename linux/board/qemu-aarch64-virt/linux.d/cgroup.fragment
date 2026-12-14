@@ -1,0 +1,6 @@
+# Launch cgroups (SESSION-LAUNCH; DECISIONS.md CU-SESSION-LAUNCH, CU-W40-D16-1): the
+# test disk's kernel states what board/rk3566/linux.d/cgroup.fragment does, so
+# thimsy-session's launches get cgroup.kill and the v2 freezer here too.
+# kernel-critical.d/cgroup.conf has it for every family.
+# SPDX-License-Identifier: MIT
+CONFIG_CGROUPS=y
