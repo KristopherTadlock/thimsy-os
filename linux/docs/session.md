@@ -402,7 +402,8 @@ code in libthimsy's `thimsy/kms.h`):
 - **Probes** whether the kernel makes leases (`sys.thimsy.display.leases`: `1`, `0`, unset while not
   tried): at its start when Nano is not running, else at the first launch, once Nano has let go of
   the card. It takes master of `/dev/dri/card0`, leases the first connected connector, revokes it
-  and drops master. A card another program holds (`EBUSY`) is tried again later.
+  and drops master. A card another program holds (`EBUSY`), or one that cannot be opened yet (its
+  node not made when the session starts), is no answer: it is tried again at the first launch.
 - **Publishes** `sys.thimsy.display.dual` (`Cap::DualScreen`: External Display's Dual Screen choice)
   when leases work, `device.json` lists an output, and Nano can draw its home on two screens
   (DUAL-1b2 and DUAL-1b3, CU-DUAL-13). While
@@ -446,7 +447,9 @@ code in libthimsy's `thimsy/kms.h`):
   game's `THIMSY_OUTPUT` is the main screen's connector (`panel` when the panel is the main screen).
   The game opens `/dev/dri/card0` as usual and the plane hook's `open()` hands it the lease
   (libthimsy-plane, `thimsy_plane_open_card`). A game without the hook, or a Wayland one, gets no
-  lease and runs as on one screen.
+  lease and runs as on one screen; so does a launch whose hook will not run by `ShaderPreload`'s
+  rule (safe mode, or no hook copy installed for the game's ABI), which would otherwise find the
+  session master of the card and show nothing.
 - **At the launch's end** (`onLaunchEnded`), and when the session stops, it revokes both leases,
   drops master and closes the card, before Nano is started again.
 

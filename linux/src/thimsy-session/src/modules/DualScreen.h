@@ -5,7 +5,8 @@
 // leases for Dual Screen with a monitor.
 //   - It probes whether leases work on the card (sys.thimsy.display.leases): at its start when Nano
 //     is not running, else at the first launch, once Nano has let go of the card. The probe takes
-//     the card's master, leases one output and revokes it, then drops master.
+//     the card's master, leases one output and revokes it, then drops master. A card that another
+//     holds or that cannot be opened yet is no answer: the key stays unset and the launch tries.
 //   - It publishes Cap::DualScreen (sys.thimsy.display.dual) and, while the screens are arranged as
 //     Dual Screen, sys.gammaos.display.main_now.
 //   - At a launch arranged so (Module::launchFds), for a KMS game that takes the plane hook (whose
@@ -14,7 +15,8 @@
 //     screen's for the overlay (thimsy-stage passes it on). It stays master, the lessor, until the
 //     launch ends (onLaunchEnded): then it revokes both and drops master, before Nano is started
 //     again and takes the card back. A game without the hook, or a Wayland one, runs as it would on
-//     one screen (the card as it is, no leases).
+//     one screen (the card as it is, no leases); so does a launch whose hook will not run, by
+//     ShaderPreload's own rule (safe mode, or no hook copy installed for the game's ABI).
 // Its io is injectable (the card's open and ioctl), so the tests run it on testing/fake_kms.h.
 #pragma once
 
