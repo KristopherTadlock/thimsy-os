@@ -277,11 +277,13 @@ bool readProcFile(const char* path, char* buf, size_t size) {
     return got > 0;
 }
 
-// MTP's threads in the host process (usbguard::isMtpThread; the threads of the other work there are
-// skipped after their name), with their counts from /proc/<pid>/task/<tid>/io, and whether one of
-// them waits on storage (state D: a write the card has not taken yet, a FUSE request). False when the
-// task list is unreadable.
-bool mtpThreads(int pid, std::vector<usbguard::ThreadIo>& out, bool* waiting) {
+// MTP's threads in the host process (usbguard::isMtpThread, or the platform responder's
+// usbguard::isResponderThread; the threads of the other work there are skipped after their name),
+// with their counts from /proc/<pid>/task/<tid>/io, and whether one of them waits on storage
+// (state D: a write the card has not taken yet, a FUSE request). False when the task list is
+// unreadable.
+bool mtpThreads(int pid, std::vector<usbguard::ThreadIo>& out, bool* waiting,
+                bool (*counts)(const char*) = usbguard::isMtpThread) {
     out.clear();
     *waiting = false;
     char p[96];
@@ -294,7 +296,7 @@ bool mtpThreads(int pid, std::vector<usbguard::ThreadIo>& out, bool* waiting) {
         snprintf(p, sizeof p, "/proc/%d/task/%s/comm", pid, e->d_name);
         if (!readProcFile(p, buf, sizeof buf)) continue;
         buf[strcspn(buf, "\n")] = 0;
-        if (!usbguard::isMtpThread(buf)) continue;
+        if (!counts(buf)) continue;
         usbguard::ThreadIo t;
         t.tid = atoi(e->d_name);
         t.comm = buf;
@@ -1249,6 +1251,10 @@ void NanoMenu::mtpActivityTick() {
     const int64_t now = mtpNowMs();
     if (now - mMtpLookMs < 1000) return;
     mMtpLookMs = now;
+    if (!nanoseam::usbtransfer::nanoSetsGadget()) {   // the platform runs the responder (Linux)
+        mtpResponderLook(now);
+        return;
+    }
     const bool up = udcStateIs({"configured"}) && mtpFunctionLinked();
     if (up) mMtpLookUpMs = now;
     // The host is kept while the link is down for a moment, so a link back at the next look is
@@ -1322,6 +1328,36 @@ void NanoMenu::mtpActivityTick() {
     if (inUse) writeSmallFile("/sys/power/wake_lock", "nano_mtp 60000000000");
     // A computer writing to storage: Nano's card scans wait (mtpWritingNow).
     const bool writing = mMtpWriting.update(up, pid, mMtpCount.written(), mMtpStall.watching(), now);
+    mtpShowUse(inUse, writing);
+}
+
+// The transfer watch where the platform runs the MTP responder itself (Linux's umtprd, which
+// thimsy-session starts; nanoseam::usbtransfer::responderPid; OA-81, mtp_plan.md 4.6): the same
+// rule and keys as Android's, on the responder's data thread (usbguard::isResponderThread). Up is
+// the session's connected state, the host is the session's responder, so nothing is searched for
+// in /proc. No wakelock (Linux's idle sleep is Nano's own timer, which reads mtp_active through
+// nanoplat::Power) and no stuck-transfer reset (Linux's session starts a fresh responder when one
+// ends; a responder that stops moving data without ending is not reset).
+void NanoMenu::mtpResponderLook(int64_t now) {
+    const int pid = nanoseam::usbtransfer::responderPid();
+    const bool up = pid > 0;
+    std::vector<usbguard::ThreadIo> threads;
+    bool waiting = false;
+    const bool read = up && mtpThreads(pid, threads, &waiting, usbguard::isResponderThread);
+    if (pid != mMtpLookPid) {
+        if (pid > 0) ALOGI("usb: mtp responder is pid %d (the session's)", pid);
+        mMtpLookPid = pid;
+    }
+    mResponderCount.update(pid, read, threads);
+    const bool active = mMtpActivity.update(up, pid, mResponderCount.moved(), now);
+    const bool writing = mMtpWriting.update(up, pid, mResponderCount.written(), false, now);
+    mtpShowUse(usbguard::mtpInUse(active, false), writing);
+}
+
+// What the transfer watch found, in Android's keys: sys.gammaos.nano.mtp_writing (a computer writing
+// to storage: card scans wait) and sys.gammaos.nano.mtp_active (files moving: the idle sleep waits);
+// when that changes, Android's wakelock is let go and the screen-off clocks follow.
+void NanoMenu::mtpShowUse(bool inUse, bool writing) {
     if (mMtpWritingShown < 0 || writing != (mMtpWritingShown == 1)) {
         if (mMtpWritingShown >= 0 || writing)
             ALOGI("usb: mtp %s", writing ? "writing to storage: card scans wait" : "writes done: card scans may run");
@@ -1333,6 +1369,7 @@ void NanoMenu::mtpActivityTick() {
     const bool first = mMtpActiveShown < 0;
     mMtpActiveShown = inUse ? 1 : 0;
     property_set("sys.gammaos.nano.mtp_active", inUse ? "1" : "0");
+    // Linux's watch takes no wakelock, so there the write finds no such lock and changes nothing.
     if (!inUse) writeSmallFile("/sys/power/wake_unlock", "nano_mtp");
     if (first && !inUse) return;   // nothing was held
     ALOGI("usb: mtp %s", inUse ? "transfer: staying awake" : "idle: sleep allowed again");

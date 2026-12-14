@@ -4978,6 +4978,9 @@ private:
     usbguard::Watchdog mUsbWatch;          // the MTP watchdog's checks in a row
     void mtpActivityTick();                // MTP in use: wakelock, screen timeout, clocks (on the USB-C thread)
     usbguard::MtpCount mMtpCount;          // MTP's own threads' bytes (not the other work's in the same process)
+    usbguard::MtpCount mResponderCount{usbguard::isResponderThread};   // the platform's responder's (Linux's umtprd)
+    void mtpResponderLook(int64_t now);    // the transfer watch on the platform's responder (OA-81)
+    void mtpShowUse(bool inUse, bool writing);   // mtp_active and mtp_writing, from either watch
     usbguard::Activity mMtpActivity;
     int64_t mMtpLookMs = 0;                // pacing of mtpActivityTick
     usbguard::HostSearch mMtpHostSearch;   // when it looks for the MTP host in /proc

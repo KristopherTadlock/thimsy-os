@@ -103,6 +103,14 @@ private:
 // of the AIO handle goes through kernel AIO, which no count shows. Only these threads count.
 bool isMtpThread(const char* comm);
 
+// A platform that runs its own MTP responder (Linux's umtprd, which thimsy-session starts;
+// mtp_plan.md 4.6, OA-81): umtprd 1.8.1 moves all of a transfer's data on its "io_thread"
+// (usb_gadget.c starts it, umtprd.c names it), which reads and writes both the USB endpoints and
+// the files, as MtpUsbRd and the AsyncIO worker do together on Android. Its main thread answers
+// ep0, "msgqueue_thread" takes the session's mount: and unmount: messages and "inotify_thread"
+// watches the folders: a few bytes, no data.
+bool isResponderThread(const char* comm);
+
 // One look at a thread of the MTP host: its id, name (/proc/<pid>/task/<tid>/comm) and counts
 // (rchar and wchar of its io file).
 struct ThreadIo {
@@ -111,18 +119,21 @@ struct ThreadIo {
     int64_t rchar = 0, wchar = 0;
 };
 
-// MTP's own byte counts, from its threads (isMtpThread; others are left out). A thread's counts go
-// with it (the AsyncIO worker ends with each file), so each look adds what each thread moved since
-// the look before, and the totals only grow. A new host, or a look that could not read the threads,
-// starts them again.
+// MTP's own byte counts, from its threads (isMtpThread, or the platform responder's
+// isResponderThread; others are left out). A thread's counts go with it (the AsyncIO worker ends
+// with each file), so each look adds what each thread moved since the look before, and the totals
+// only grow. A new host, or a look that could not read the threads, starts them again.
 class MtpCount {
 public:
+    // counts: which threads are MTP's.
+    explicit MtpCount(bool (*counts)(const char*) = isMtpThread) : counts_(counts) {}
     // pid: the MTP host (0 not found); read: its threads were read; threads: what they showed.
     void update(int pid, bool read, const std::vector<ThreadIo>& threads);
     int64_t moved() const { return moved_; }       // reads and writes (rchar + wchar), -1 unknown
     int64_t written() const { return written_; }   // writes (wchar), -1 unknown
 
 private:
+    bool (*counts_)(const char*);
     int pid_ = 0;
     std::vector<ThreadIo> last_;
     int64_t moved_ = -1, written_ = -1;

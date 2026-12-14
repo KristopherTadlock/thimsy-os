@@ -15,7 +15,8 @@
  */
 
 // The firmware's UsbTransfer (platform/seams/UsbTransfer.h): Nano sets the gadget up itself, as
-// before (NanoMenuMtp.cpp's usbModeTick).
+// before (NanoMenuMtp.cpp's usbModeTick), and finds Android's MTP host itself for the transfer
+// watch (mtpFindHost), so responderPid is never called and answers 0.
 
 #include "platform/seams/UsbTransfer.h"
 
@@ -25,6 +26,8 @@ namespace usbtransfer {
 bool nanoSetsGadget() { return true; }
 
 void ensureOn() {}
+
+int responderPid() { return 0; }
 
 }  // namespace usbtransfer
 }  // namespace nanoseam

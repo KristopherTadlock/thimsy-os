@@ -605,6 +605,27 @@ class TestS00Base(WorldCase):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
 
+    # wbuf-6 (DECISIONS.md CU-W40-D8-5): the write buffer's idle size, nano-144's post-fs-data
+    # values, which are NanoWriteBuffer.h's kIdleCap and half of it.
+    def test_write_buffer_is_set_before_storage(self) -> None:
+        self.w.mounted_root("179:19")
+        for f in ("dirty_bytes", "dirty_background_bytes"):
+            self.w.write("proc/sys/vm/" + f, "0\n")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read("proc/sys/vm/dirty_bytes"), "33554432")
+        self.assertEqual(self.w.read("proc/sys/vm/dirty_background_bytes"), "16777216")
+        header = (LINUX.parent / "nano/NanoWriteBuffer.h").read_text()
+        self.assertIn("constexpr int64_t kIdleCap = 32 * kMiB;", header)
+        rc = (LINUX.parent / "nano/gammaos-nano.rc").read_text()
+        self.assertIn("on post-fs-data\n    write /proc/sys/vm/dirty_bytes 33554432\n"
+                      "    write /proc/sys/vm/dirty_background_bytes 16777216\n", rc)
+
+    def test_no_write_buffer_files_is_a_warning(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertIn("the write buffer stays the kernel's", self.w.boot_log())
+        self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
+
     # CHARGE-SCREEN (DECISIONS.md CU-CHARGE-SCREEN-2): boot.cmd's thimsy.boot_reason=charger becomes
     # the run key the session's Charge module reads, with no newline (the store's own form).
     def test_charger_boot_reason_is_recorded(self) -> None:

@@ -3491,6 +3491,7 @@
    "includes": [
     "nano:platform/linux/SysSeams.h",
     "nano:platform/seams/UsbTransfer.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },

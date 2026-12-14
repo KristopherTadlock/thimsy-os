@@ -71,3 +71,23 @@ TEST_F(LinuxUsbTransfer, TheRequestIsWrittenToTheSessionKey) {
     ASSERT_NE(w.find(':'), std::string::npos);
     EXPECT_EQ(w.substr(w.find(':') + 1), "usb:transfer:on");
 }
+
+// The transfer watch's responder (OA-81, mtp_plan.md 4.6): the session's umtprd, only while the
+// session says a computer is connected.
+TEST_F(LinuxUsbTransfer, TheResponderIsTheSessionsWhileConnected) {
+    EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 0);   // nothing published
+    property_set("sys.thimsy.usb.responder", "4242");
+    property_set("sys.thimsy.usb.state", "connecting");
+    EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 0);   // not configured yet: nothing moves
+    property_set("sys.thimsy.usb.state", "connected");
+    EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 4242);
+    property_set("sys.thimsy.usb.responder", "");
+    EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 0);   // the responder ended
+    for (const char* bad : {"-5", "0", "42x", "x", "99999999999"}) {
+        property_set("sys.thimsy.usb.responder", bad);
+        EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 0) << bad;
+    }
+    property_set("sys.thimsy.usb.responder", "4242");
+    property_set("sys.thimsy.usb.state", "unplugged");
+    EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 0);   // a pid left behind is not measured
+}

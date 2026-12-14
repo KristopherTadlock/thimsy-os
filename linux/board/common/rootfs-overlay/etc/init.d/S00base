@@ -252,6 +252,20 @@ first_boot_tree() {
 # binds it when SSH is turned on after boot). A release build with SSH off
 # has no root login at all, so it keeps the empty read-only /root and
 # nothing on the card can plant keys or a profile there.
+# The kernel's write buffer (mtp_plan.md 4.8, wbuf-6; DECISIONS.md CU-W40-D8-5):
+# 32 MB before writes wait and 16 MB before it writes back, instead of the
+# kernel's 20 % and 10 % of RAM, as nano-144's gammaos-nano.rc sets them at
+# post-fs-data. A computer's copy to a slow card filled the big buffer, and
+# every other write to the card (a save) waited behind it. Set before the data
+# partition and the games drive take writes; the Nano that holds the USB-C lock
+# scales it while something is written and sets these again when writing ends
+# (nano/NanoWriteBuffer.h kIdleCap, NanoMenuMtp.cpp writeBufferLoop). Writing
+# the *_bytes files sets the *_ratio ones to 0. Builtins only.
+write_buffer() {
+	printf '%s' 33554432 > "$R/proc/sys/vm/dirty_bytes" &&
+		printf '%s' 16777216 > "$R/proc/sys/vm/dirty_background_bytes"
+}
+
 # The modes and owner are set again at every boot, not only by the first-boot
 # tree, and a home that is a link is not followed: dropbear refuses keys that
 # others can write, and the card can be edited on a PC.
@@ -288,6 +302,7 @@ start)
 	mount_base
 	thimsy_mark s00-mounts
 	boot_reason || thimsy_warn $TAG "the boot reason was not recorded"
+	write_buffer 2>/dev/null || thimsy_warn $TAG "the write buffer stays the kernel's"
 	mount_storage
 	mount_info
 	factory_reset

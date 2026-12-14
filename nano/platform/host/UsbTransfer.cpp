@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-// The host's UsbTransfer (platform/seams/UsbTransfer.h): no gadget, as Linux; ensureOn is recorded.
+// The host's UsbTransfer (platform/seams/UsbTransfer.h): no gadget, as Linux; ensureOn is recorded,
+// and no responder runs.
 
 #include "FakeSys.h"
 #include "platform/seams/UsbTransfer.h"
@@ -27,6 +28,8 @@ bool nanoSetsGadget() { return false; }
 void ensureOn() {
     nanohost::recordSys("usb transfer on");
 }
+
+int responderPid() { return 0; }
 
 }  // namespace usbtransfer
 }  // namespace nanoseam
