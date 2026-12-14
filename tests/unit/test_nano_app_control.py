@@ -40,6 +40,7 @@ CHECKS = ("apps_may_be_suspended", "never_suspended", "only_root_may_ask", "sync
           "terminate_ends_it_too", "app_has_focus", "a_late_suspend_never_refreezes_after_its_resume",
           "an_old_resume_never_thaws_a_newer_suspend", "a_close_always_goes_ahead_and_supersedes_older_requests",
           "a_start_not_reported_yet_still_counts_as_playing", "a_player_still_paused_after_its_resume_is_started_again",
+          "a_player_that_played_and_then_paused_itself_is_left_paused",
           "a_check_of_an_earlier_resume_is_dropped_by_a_suspend_that_began_since")
 
 

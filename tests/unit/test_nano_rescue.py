@@ -234,10 +234,40 @@ class NoAppLeft(dual.Sections):
         self.assertIn("} else if (fg.empty()) {\n            gone = overlayFgPublished();", tick)
         # While fg_pkg names the app, fg_live decides and its pid is noted; once another package is in
         # front (an app kept behind whose task is the top one now), the noted process decides.
-        self.assertIn("if (const int pid = overlayFgLivePid()) mRaiseFocusPid = pid;\n            gone = overlayFgGone();", tick)
-        self.assertIn("gone = mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0;", tick)
-        # The noted pid never outlives the focus it was for.
-        self.assertEqual(overlay.count("mRaiseFocus = nanofocus::Focus();"), overlay.count("mRaiseFocusPid = 0;"))
+        # The pid is taken only when two reads in a row give it (fg_live and fg_pkg are two writes: one read
+        # can pair this app with the next app's pid); the raise's own read is only the first of the two.
+        self.assertIn("const int pid = overlayFgLivePid();\n"
+                      "            if (pid != 0 && pid == mRaiseFocusPidSeen) mRaiseFocusPid = pid;\n"
+                      "            mRaiseFocusPidSeen = pid;\n"
+                      "            gone = overlayFgGone();", tick)
+        show_read = overlay[overlay.index("mRaiseFocus = overlayResolveFocus(launcherRaise, &mRaiseNativePid);"):]
+        show_read = show_read[:show_read.index("mRaiseSuspended = false;")]
+        self.assertIn("mRaiseFocusPid = 0;", show_read)
+        self.assertIn("mRaiseFocusPidSeen = (!mRaiseFocus.pkg.empty() &&", show_read)
+        self.assertNotIn("mRaiseFocusPid = (", show_read)
+        # An app that finished (its process may stay cached) while an app kept behind it is in front:
+        # system_server names it in fg_prev_gone once it has no task left; else its noted process decides.
+        self.assertIn('gone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "") == mRaiseFocus.pkg ||\n'
+                      "                   (mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0);", tick)
+        self.assertIn('SystemProperties.set("sys.gammaos.gamepad.fg_prev_gone", gone);', bridge)
+        publish = bridge[bridge.index("private void publishForegroundPackage(String pkg, ActivityManager.RunningTaskInfo top) {"):]
+        # Written before fg_pkg, so a reader of fg_pkg then fg_prev_gone sees the value for the change it read.
+        self.assertLess(publish.index("publishPrevGone(mLastFgPkg, pkg);"),
+                        publish.index('SystemProperties.set("sys.gammaos.gamepad.fg_pkg", pkg);'))
+        prev = bridge[bridge.index("private void publishPrevGone(String old, String now) {"):]
+        prev = prev[:prev.index("\n    }\n")]
+        # Still a task: "" (a value from an earlier exit never ends a later focus), and watched until it goes.
+        self.assertIn("if (hasTask(old)) {\n                mPrevPkg = old;\n                gone = \"\";", prev)
+        self.assertIn('if (now.equals(gone)) gone = "";', prev)
+        # Looked at again on each update (the poll every second) while it still has a task.
+        self.assertIn("if (!mPrevPkg.isEmpty() && !hasTask(mPrevPkg)) {\n                setPrevGone(mPrevPkg);", bridge)
+        has = bridge[bridge.index("private static boolean hasTask(String pkg) {"):]
+        has = has[:has.index("\n    }\n")]
+        self.assertIn("Display.INVALID_DISPLAY", has)
+        self.assertIn("return true;\n        }", has)   # not known: not gone
+        # The noted pid never outlives the focus it was for (and the raise starts it again).
+        self.assertEqual(overlay.count("mRaiseFocus = nanofocus::Focus();"), overlay.count("mRaiseFocusPidSeen = 0;"))
+        self.assertEqual(overlay.count("mRaiseFocus = nanofocus::Focus();") + 1, overlay.count("mRaiseFocusPid = 0;"))
         # What the raise suspended is resumed while the focus still names it, then the focus ends.
         self.assertLess(tick.index("overlayPauseApp(false);"), tick.index("mRaiseFocus = nanofocus::Focus();"))
         self.assertEqual(overlay.count('property_set("sys.gammaos.nano.left_pkg", '), 3)

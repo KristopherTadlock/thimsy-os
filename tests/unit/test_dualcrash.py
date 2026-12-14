@@ -54,11 +54,16 @@ class SecondSurface(dual.Sections):
 class HoldTheGame(dual.Sections):
     def test_a_game_is_suspended_before_the_swap_is_asked_for(self):
         chosen = dual.function(self.left(MONITOR_MODE), "void NanoMenu::mainScreenChosen(int sel) {")
-        self.assertIn("if (!game.empty()) swapFreezeGame();", chosen)
+        # Any app with focus on the main screen, also one Nano cannot name (an emulator opened from
+        # Applications running a game from its own list); swapFreezeGame itself skips the home and the wallpaper.
+        self.assertIn("    swapFreezeGame();", chosen)
+        self.assertNotIn("if (!game.empty()) swapFreezeGame();", chosen)
         self.assertLess(chosen.index("swapFreezeGame();"), chosen.index("mainScreenCall(MSC_TRY"))
         self.assertIn("if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();", chosen)
-        # Only a game: the pick over the home, a refused DS player and an unnamed game never reach it.
+        # A refused DS player and an unnamed ROM game never reach it.
         self.assertLess(chosen.index("Close the game to change the main screen"), chosen.index("swapFreezeGame();"))
+        freeze = dual.function(self.left(OVERLAY), "void NanoMenu::swapFreezeGame() {")
+        self.assertIn("if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return;", freeze)
 
     def test_the_resume_waits_for_the_screens_to_settle(self):
         pause = dual.function(self.left(OVERLAY), "void NanoMenu::overlayPauseApp(bool pause) {")
@@ -91,6 +96,11 @@ class HoldTheGame(dual.Sections):
         self.assertIn("return mSwapFroze || mSwapResumePending;", inforce)
         revert = dual.function(mm, "void NanoMenu::mainScreenRevert() {")
         self.assertIn("nanoscreen::swapHoldAfterAnswer((long)android::uptimeMillis(), false, mSwapTryDoneMs)", revert)
+        # Revert and B shorten a waiting resume's hold too (6 s from the answer, not from the countdown's end).
+        self.assertLess(revert.index("if (swapHoldInForce())"), revert.index("swapHoldAfterAnswer("))
+        tick = dual.function(mm, "void NanoMenu::mainScreenTick() {")
+        elsewhere = tick[tick.index("if (mMainTrialOpen && main != \"panel\") {"):]
+        self.assertLess(elsewhere.index("if (swapHoldInForce())"), elsewhere.index("swapHoldAfterAnswer("))
         result = dual.function(mm, "void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long doneMs) {")
         self.assertIn("if (ok) mSwapTryDoneMs = doneMs;", result)
         # A failed Keep holds a waiting resume too, until system_server's swap back has settled.

@@ -110,7 +110,13 @@ class RomSeedGlue(util.TestCase):
         # The rule itself is host-tested in NanoRomSeed_test.cpp (MakesTheFolderOnlyWhereTheRomsAreKept).
         self.assertIn("std::set<std::string> done = offeredOf(sf.pkg);\n"
                       "                        done.insert(made.begin(), made.end());", glue)
-        self.assertIn("sf.makeDir = nanoromseed::makeDirFor(req.romsRoot, req.configuredRoot, s.romDir, mounted, done);", glue)
+        # review52 round 3: with the system's folder names (minus those the user removed), so a folder offered
+        # or made before on any volume, a card that is out included, stops the make (with no ES-DE the
+        # configured root is internal). Host-tested in MakesNoInternalFolderForALibraryOfferedElsewhere.
+        self.assertIn("sf.makeDir = nanoromseed::makeDirFor(req.romsRoot, req.configuredRoot, s.romDir, mounted, done,\n"
+                      "                                                             aliases);", glue)
+        self.assertIn("for (const auto& a : nanosys::romFolderAliases(s.romDir)) {", glue)
+        self.assertIn("for (const auto& d : s.disabledDefaultFolders) if (d == la) off = true;", glue)
         self.assertIn('req.configuredRoot = esdeSettingsGet("ROMDirectory");', glue)
         # Recorded only when Nano's mkdir made the folder.
         self.assertIn("if (mkdir(p.c_str(), 0775) == 0) noteMade(p);", glue)
