@@ -1,0 +1,9 @@
+config BR2_PACKAGE_THIMSY_PACKINS
+	bool "thimsy-packins"
+	help
+	  The pack-in games for Linux (FEATURE-GAPS E-25, CU-W40-D9b-1):
+	  mods/bundled-roms.txt's games with their ES-DE game lists, art
+	  and Nano's box art index, built by scripts/bundled_roms.py into
+	  /usr/share/thimsy/pack-ins/. The first boot (D60firstboot) copies
+	  them onto the new games drive. Each game keeps its own license
+	  beside it.

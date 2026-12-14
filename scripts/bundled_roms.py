@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
 """Rebuilds the GammaOS ROM pack (roms.tar.xz) from mods/bundled-roms.txt.
 
-  bundled_roms.py LIST IN_TAR OUT_TAR CACHE_DIR LICENSES_DIR LOCAL_DIR [MEDIA_LIST [nano]]
+  bundled_roms.py [--root=PREFIX] [--device-root=PATH] LIST IN_TAR OUT_TAR CACHE_DIR LICENSES_DIR LOCAL_DIR [MEDIA_LIST [nano]]
 
 OUT_TAR is xz-compressed when its name ends in .xz, and a plain tar otherwise.
+
+The Android build rebuilds GammaOS's pack with the defaults. The Linux build
+(linux/build.sh, W40-D9b) passes IN_TAR "-", no pack: the pack's folders and
+systeminfo files are not there, and the "upstream" games, whose only source is
+that pack, are left out with their media (named in the output). Folders get
+mode 0755 and files 0644, owned by root. --root is where ROMs/ and ES-DE/ go in
+the archive ("sdcard/" by default; "" puts them at its top) and --device-root
+where Nano finds them, as its box art index names them ("/data/media/0/" by
+default; Linux passes "@GAMES@/", which the first boot replaces with the games
+drive's folder).
 
 Keeps the pack's folders and systeminfo files, keeps only the "upstream" games
 the list names, adds each "add" game after checking its sha256, copies each
@@ -22,6 +32,8 @@ lists them too, for its other themes.
 Downloaded files are cached in CACHE_DIR by sha256.
 """
 
+import contextlib
+import copy
 import hashlib
 import io
 import json
@@ -162,7 +174,7 @@ def image_ext(target, data):
     sys.exit(f"{target}: not a PNG or JPEG image")
 
 
-def media_files(media, cache, art_dir, nano):
+def media_files(media, cache, art_dir, nano, esde=ESDE, device_roms=DEVICE_ROMS, device_esde=DEVICE_ESDE):
     """Returns {tar path: data} for the ES-DE game lists and media, and Nano's index."""
     files, lists, index = {}, {}, []
     for game, info in sorted(media.items()):
@@ -180,13 +192,13 @@ def media_files(media, cache, art_dir, nano):
                 data = fetch(f"{game} {kind}", info[kind], cache)
             ext = image_ext(f"{game} {kind}", data)
             for name in names:
-                files[f"{ESDE}downloaded_media/{system}/{folder}/{name}{ext}"] = data
-            paths[kind] = f"{DEVICE_ESDE}downloaded_media/{system}/{folder}/{names[0]}{ext}"
+                files[f"{esde}downloaded_media/{system}/{folder}/{name}{ext}"] = data
+            paths[kind] = f"{device_esde}downloaded_media/{system}/{folder}/{names[0]}{ext}"
         released = info.get("released", "")
         if released and not re.fullmatch(r"\d{4}(-\d{2}-\d{2})?", released):
             sys.exit(f"{game}: released must be YYYY or YYYY-MM-DD")
         lists.setdefault(system, []).append((rel, info))
-        entry = {"rom": DEVICE_ROMS + game, "scraper": "pack-in", "when": 0}
+        entry = {"rom": device_roms + game, "scraper": "pack-in", "when": 0}
         for key, field in (("cover", "box"), ("screenshot", "fan")):
             if key in paths:
                 entry[field] = paths[key]
@@ -211,7 +223,7 @@ def media_files(media, cache, art_dir, nano):
                     lines.append(f"\t\t<{tag}>{escape(value)}</{tag}>")
             lines.append("\t</game>")
         lines.append("</gameList>")
-        files[f"{ESDE}gamelists/{system}/gamelist.xml"] = ("\n".join(lines) + "\n").encode()
+        files[f"{esde}gamelists/{system}/gamelist.xml"] = ("\n".join(lines) + "\n").encode()
     if nano:
         text = json.dumps({"version": 2, "items": index}, indent=2, ensure_ascii=False) + "\n"
         files[f"{NANO_SCRAPE}/index.json"] = text.encode()
@@ -227,14 +239,43 @@ def license_for(target, licenses, folder=False):
     sys.exit(f"{target}: no license file in {licenses}")
 
 
+def options(argv):
+    """The --root= and --device-root= options, then the positional arguments."""
+    root, device_root, rest = "sdcard/", "/data/media/0/", []
+    for arg in argv:
+        if arg.startswith("--root="):
+            root = arg[len("--root="):]
+        elif arg.startswith("--device-root="):
+            device_root = arg[len("--device-root="):]
+        else:
+            rest.append(arg)
+    for name, value in (("--root", root), ("--device-root", device_root)):
+        if value and not value.endswith("/"):
+            sys.exit(f"{name} must end in / (or be empty for --root)")
+    if not device_root:
+        sys.exit("--device-root must not be empty")
+    if len(rest) < 6:
+        sys.exit(__doc__)
+    return root, device_root, rest
+
+
 def main():
-    list_path, in_tar, out_tar, cache, licenses, local = sys.argv[1:7]
-    media_path = sys.argv[7] if len(sys.argv) > 7 else None
-    nano = sys.argv[8:9] == ["nano"]
+    root, device_root, args = options(sys.argv[1:])
+    list_path, in_tar, out_tar, cache, licenses, local = args[:6]
+    media_path = args[6] if len(args) > 6 else None
+    nano = args[7:8] == ["nano"]
+    roms, esde = root + "ROMs/", root + "ES-DE/"
+    no_pack = in_tar == "-"
     os.makedirs(cache, exist_ok=True)
     base = "nano" if nano else "1.2"
     entries = [e for e in parse(list_path) if e[2].get("base", base) == base]
     upstream = {target for kind, target, _ in entries if kind == "upstream"}
+    left_out = []
+    if no_pack:
+        # Their only source is the pack: left out, with their media.
+        left_out = sorted(upstream)
+        entries = [e for e in entries if e[0] != "upstream"]
+        upstream = set()
 
     files = {}
     folders = [target for kind, target, _ in entries if kind == "folder"]
@@ -253,18 +294,41 @@ def main():
     if media_path:
         games = {target for kind, target, _ in entries} | upstream
         art_dir = os.path.join(os.path.dirname(media_path), "pack-in-art")
-        extra = media_files(parse_media(media_path, games), cache, art_dir, nano)
+        media = parse_media(media_path, games | set(left_out))
+        media = {game: info for game, info in media.items() if game not in left_out}
+        extra = media_files(media, cache, art_dir, nano, esde,
+                            device_root + "ROMs/", device_root + "ES-DE/")
 
     kept, removed = set(), []
     if out_tar.endswith(".xz"):
         sink = lzma.open(out_tar, "wb", preset=9 | lzma.PRESET_EXTREME)
     else:
         sink = open(out_tar, "wb")
-    with tarfile.open(in_tar) as src, sink:
+    if no_pack:
+        # No pack to copy folders and files from: root's, 0755 and 0644.
+        epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
+        templates = []
+        for name, typ, mode in ((roms.rstrip("/"), tarfile.DIRTYPE, 0o755), (roms + "file", tarfile.REGTYPE, 0o644)):
+            info = tarfile.TarInfo(name)
+            info.type, info.mode, info.uid, info.gid, info.uname, info.gname, info.mtime = \
+                typ, mode, 0, 0, "root", "root", epoch
+            templates.append(info)
+    src_ctx = contextlib.nullcontext([]) if no_pack else tarfile.open(in_tar)
+    with src_ctx as src, sink:
         with tarfile.open(fileobj=sink, mode="w", format=tarfile.GNU_FORMAT) as out:
             dirs, file_template = {}, None
+            if no_pack:
+                # The folders above ROMs/ (sdcard/ for Android's layout) first.
+                for depth in range(1, roms.count("/")):
+                    info = copy.copy(templates[0])
+                    info.name = "/".join(roms.split("/")[:depth])
+                    out.addfile(info)
+                    dirs[info.name] = info
+                out.addfile(templates[0])
+                dirs[templates[0].name] = templates[0]
+                file_template = templates[1]
             for info in src:
-                rel = info.name[len(ROMS):] if info.name.startswith(ROMS) else None
+                rel = info.name[len(roms):] if info.name.startswith(roms) else None
                 if info.isdir():
                     out.addfile(info)
                     dirs[info.name.rstrip("/")] = info
@@ -279,10 +343,11 @@ def main():
             if missing:
                 sys.exit(f"upstream games not in the pack: {', '.join(sorted(missing))}")
 
-            dir_template = dirs[ROMS.rstrip("/")]
+            dir_template = dirs[roms.rstrip("/")]
+            top = root.count("/") + 1    # the depth of ROMs/ and ES-DE/ themselves
             for rel, data in sorted(files.items()) + [(folder + "/", None) for folder in folders]:
-                parts = (ROMS + rel).split("/")
-                for depth in range(2, len(parts)):
+                parts = (roms + rel).split("/")
+                for depth in range(top, len(parts)):
                     folder = "/".join(parts[:depth])
                     if folder not in dirs:
                         info = tarfile.TarInfo(folder)
@@ -292,7 +357,7 @@ def main():
                         dirs[folder] = info
                 if data is None:
                     continue
-                info = tarfile.TarInfo(ROMS + rel)
+                info = tarfile.TarInfo(roms + rel)
                 for attr in ("mode", "uid", "gid", "uname", "gname", "mtime"):
                     setattr(info, attr, getattr(file_template, attr))
                 info.size = len(data)
@@ -303,7 +368,7 @@ def main():
             for path, data in sorted(extra.items()):
                 nano_file = path.startswith(NANO_SCRAPE + "/")
                 parts = path.split("/")
-                for depth in range(2, len(parts)):
+                for depth in range(1 if nano_file else top, len(parts)):
                     folder = "/".join(parts[:depth])
                     if folder in dirs or (nano_file and folder != NANO_SCRAPE):
                         continue
@@ -325,10 +390,12 @@ def main():
     games = [target for _, target, _ in entries]
     print(f"bundled {len(games)} game files ({len(upstream)} from upstream), "
           f"removed {len(removed)} upstream files"
-          + (f", added art and details for {len(parse_media(media_path, set(games) | upstream))} games"
+          + (f", added art and details for {len(media)} games"
              if media_path else ""))
     for rel in removed:
         print(f"  removed {rel}")
+    for game in left_out:
+        print(f"  left out {game}: its only source is GammaOS's pack")
 
 
 if __name__ == "__main__":

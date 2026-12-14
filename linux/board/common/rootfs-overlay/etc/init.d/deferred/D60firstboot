@@ -22,7 +22,10 @@
 #      the image's end (sfdisk --relocate gpt-bak-std);
 #   1. creates entry 6 over the free space from GAP_MIB after the last
 #      entry, typed Linux reserved and named "games";
-#   2. makes exFAT on it (label THIMSY);
+#   2. makes exFAT on it (label THIMSY) and copies the pack-in games onto
+#      it (FEATURE-GAPS E-25, CU-W40-D9b-1): /usr/share/thimsy/pack-ins'
+#      ROMs/ and ES-DE/, and Nano's box art index for them, naming the
+#      drive's folder (/storage/<its serial>), when Nano has none yet;
 #   3. retypes it Microsoft basic data;
 #   4. retypes entry 5, info, Linux reserved: games is now the card's one
 #      entry vold mounts, as the plan wants (8.2), and info's FAT stays as
@@ -61,6 +64,12 @@ BASICDATA=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 LOG=$R/run/thimsy/log/firstboot.log
 LOCK=$R/run/thimsy/firstboot.lock
 PROBE=$R/run/thimsy/firstboot.probe
+# The pack-in games (thimsy-packins), and where the new drive is mounted to
+# copy them; Nano's box art index and the key that tells Nano to read it again.
+PACKINS=$R/usr/share/thimsy/pack-ins
+SEED=$R/run/thimsy/firstboot.seed
+NANO_INDEX_DIR=$R/data/system/nano_scrape
+SCRAPE_RELOAD=sys.gammaos.nano.scrape_reload
 # The kernel's random GUIDs: a new one on every read.
 UUID_SRC=$R/proc/sys/kernel/random/uuid
 # The entries (E.6; gpt_check.py's INFO_INDEX and GAMES_INDEX).
@@ -131,6 +140,7 @@ parse_entry() {
 	if [ "$_n" = "$GAMES_N" ]; then
 		thimsy_lower_hex "$_type"
 		GE=1
+		GE_START=$_start
 		GE_TYPE=$LOWER_OUT
 		GE_NAME=$_name
 	elif [ "$_n" = "$INFO_N" ]; then
@@ -145,7 +155,7 @@ parse_entry() {
 # (GE_*) and entry 5 (IE_*) from the disk.
 read_table() {
 	LABEL= DISK_ID= LAST_LBA= SSZ=512 MAX_END=0 USED= PINNED=
-	GE= GE_TYPE= GE_NAME= IE_TYPE= IE_NAME=
+	GE= GE_START= GE_TYPE= GE_NAME= IE_TYPE= IE_NAME=
 	_dump=$("$SFDISK" --dump "$DISK_DEV" 2>> "$LOG") || return 1
 	while IFS= read -r _l; do
 		case $_l in
@@ -390,6 +400,75 @@ announce() {
 	{ echo change > "$R/sys/class/block/$1/uevent"; } 2>/dev/null || :
 }
 
+# exfat_id: EXFAT_ID, the new drive's volume id as thimsy-session names its
+# folder (/storage/<id>; VolumePolicy volumeIdFor, Blkid's serial4x4): the
+# boot sector's VolumeSerialNumber (byte 100) as XXXX-XXXX, upper case.
+exfat_id() {
+	EXFAT_ID=
+	read_disk $((GE_START * SSZ)) 1 || return 1
+	le 100 4 || return 1
+	rm -f "$PROBE"
+	[ "$LE_OUT" -ne 0 ] || return 1
+	EXFAT_ID=$(printf '%04X-%04X' $((LE_OUT >> 16)) $((LE_OUT & 65535)))
+}
+
+# seed_packins PART: the pack-in games onto the exFAT just made on PART, while
+# entry 6 is still Linux reserved: nothing mounts it or scans it yet, and a
+# power cut leaves it reserved, so the next boot formats and copies again.
+# Android unpacks its ROM pack at the first boot the same way (mods/30-bundled-
+# roms.sh); Linux's library is the games drive (I44), so they go there, ES-DE's
+# lists and art in its ES-DE folder (CU-ESDE-STORE-2). Nano's index is written
+# only when it has none or an empty one, the drive's folder in place of
+# @GAMES@, and Nano is told to read it again, as Android's setup step does.
+# Returns 1 when the games could not be copied (the drive is still used).
+seed_packins() {
+	[ -d "$PACKINS/ROMs" ] || return 0
+	thimsy_log $TAG "copying the pack-in games onto $1"
+	mkdir -p "$SEED" || return 1
+	"$MOUNT" -t exfat "$R/dev/$1" "$SEED" >> "$LOG" 2>&1 || {
+		thimsy_warn $TAG "could not mount $1 to copy the pack-in games"
+		return 1
+	}
+	_ok=1
+	for _d in ROMs ES-DE; do
+		[ -d "$PACKINS/$_d" ] || continue
+		cp -r "$PACKINS/$_d" "$SEED/" >> "$LOG" 2>&1 || _ok=
+	done
+	"$SYNC"
+	"$UMOUNT" "$SEED" >> "$LOG" 2>&1 || thimsy_warn $TAG "could not unmount $SEED"
+	rmdir "$SEED" 2>/dev/null || :
+	if [ -z "$_ok" ]; then
+		thimsy_warn $TAG "some pack-in games could not be copied onto $1"
+		return 1
+	fi
+	seed_index || thimsy_warn $TAG "Nano's box art index for the pack-in games was not written"
+	return 0
+}
+
+# seed_index: Nano's box art index for the pack-in games (nano-index.json),
+# @GAMES@ replaced by the new drive's folder, unless Nano already has one.
+seed_index() {
+	[ -f "$PACKINS/nano-index.json" ] || return 0
+	_index=$NANO_INDEX_DIR/index.json
+	if [ -s "$_index" ] && ! grep -q '"items": *\[ *\]' "$_index"; then
+		thimsy_log $TAG "Nano has a box art index already: the pack-in games' art stays in ES-DE's lists"
+		return 0
+	fi
+	exfat_id || {
+		thimsy_warn $TAG "could not read the new drive's serial"
+		return 1
+	}
+	mkdir -p "$NANO_INDEX_DIR" && chmod 0700 "$NANO_INDEX_DIR" || return 1
+	sed "s|@GAMES@|/storage/$EXFAT_ID|g" "$PACKINS/nano-index.json" > "$_index.tmp" &&
+		chmod 0600 "$_index.tmp" && mv -f "$_index.tmp" "$_index" || {
+		rm -f "$_index.tmp"
+		return 1
+	}
+	"$PROP" set "$SCRAPE_RELOAD" "pack-ins-$EXFAT_ID" >> "$LOG" 2>&1 ||
+		thimsy_warn $TAG "could not set $SCRAPE_RELOAD"
+	thimsy_log $TAG "Nano's box art index lists the pack-in games on /storage/$EXFAT_ID"
+}
+
 # Steps 2 and 3.
 format_and_retype() {
 	thimsy_partname "$BOOT_DISK" "$GAMES_N"
@@ -409,6 +488,7 @@ format_and_retype() {
 		return 1
 	}
 	"$SYNC" || return 1
+	seed_packins "$part" || thimsy_warn $TAG "the games drive on $part is used without all of the pack-in games"
 	thimsy_log $TAG "retyping entry $GAMES_N basic data"
 	"$SFDISK" --part-type "$DISK_DEV" "$GAMES_N" "$BASICDATA" >> "$LOG" 2>&1 || {
 		thimsy_warn $TAG "retyping entry $GAMES_N failed"

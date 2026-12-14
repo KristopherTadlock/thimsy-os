@@ -463,7 +463,17 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    `--force` because the disk is in use (root and `/storage` are mounted):
    sfdisk refuses otherwise, and with `--force` it still adds the entry to
    the kernel's table (BLKPG);
-2. `mkfs.exfat -L THIMSY` on it, then `sync`;
+2. `mkfs.exfat -L THIMSY` on it, then `sync`; then, when the image has the
+   pack-in games (`/usr/share/thimsy/pack-ins`, package `thimsy-packins`;
+   CU-W40-D9b-1), mounts the new exFAT at `/run/thimsy/firstboot.seed`,
+   copies `ROMs/` and `ES-DE/` onto it, `sync`, unmounts it, and, when
+   Nano has no box art index or an empty one, writes
+   `/data/system/nano_scrape/index.json` (0600, its folder 0700) from
+   `nano-index.json` with `@GAMES@` replaced by `/storage/<the exFAT's
+   serial>` (byte 100 of its boot sector as `XXXX-XXXX`, the folder
+   thimsy-session mounts it at) and sets `sys.gammaos.nano.scrape_reload`.
+   The entry is still Linux reserved, so nothing else mounts or scans it
+   meanwhile. A failed mount or copy is logged and the steps go on;
 3. `sfdisk --part-type <disk> 6 EBD0A0A2-B9E5-4433-87C0-68B6B72699C7` (basic
    data), `sync`, and `change` into the partition's `uevent` so the session
    looks at it again;
@@ -478,7 +488,7 @@ The state is read from the GPT (`sfdisk --dump`) on every run:
 |---|---|
 | missing, a THIMSY exFAT at the start | step 0, then re-adoption (below), then step 4 |
 | missing | steps 0 to 4 |
-| Linux reserved, named `games` | ours, not finished: steps 2 to 4 (formatting again is safe: nothing can be on it) |
+| Linux reserved, named `games` | ours, not finished: steps 2 to 4 (formatting again is safe: nothing but a cut pack-in copy can be on it) |
 | basic data, named `games` | step 4 if entry 5 is still `info` and basic data, else done |
 | anything else | the user's: left alone, and `info` too |
 
@@ -491,7 +501,10 @@ backup first, then the primary entries, then the primary header); U-Boot
 then reads the backup, and the kernel does too because the command line has
 `gpt` (tools/fit.py, run-qemu.sh). D60 ignores TERM while it holds `/run/thimsy/firstboot.lock`,
 and rcK waits up to 10 s for the lock before it signals everyone, so a
-shutdown never cuts the write (review finding device-safety-1).
+shutdown never cuts the write (review finding device-safety-1). The pack-in
+copy runs under the lock too and can take longer than 10 s; a shutdown that
+cuts it leaves entry 6 Linux reserved, so the next boot formats and copies
+again.
 
 ### The GPT GUIDs (OA-9)
 
