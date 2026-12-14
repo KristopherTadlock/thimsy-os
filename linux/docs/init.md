@@ -331,7 +331,9 @@ Information reads on both builds (S-7, CU-REG-BUILD-10): `ro.thimsy.version`
 (`THIMSY_OS_VERSION`, else the tag's version without its `v`, else
 `0.0.0-dev`), `ro.thimsy.release` (`THIMSY_RELEASE`, such as `test 48`,
 only when given, Android's rule) and `ro.thimsy.commit` (7 hex digits,
-`-dirty` with uncommitted changes, as `mods/05-version.sh`).
+`-dirty` with uncommitted changes, as `mods/05-version.sh`). `linux/build.sh`'s
+`version` step prints what System Information will show from them, and a
+`--publish` build takes HEAD's own `v` tag as the version (CU-W40-D15-7).
 
 `thimsy-prop boot` also writes two facts of the running system, after
 `build.props` and before `device.json`, so `device.json`'s `props` cannot

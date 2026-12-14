@@ -1219,7 +1219,7 @@ The catch-up's wave 1 registry for the session (`linux-catchup-plan-v2`): `src/c
 
 The catch-up plan's wave 1 package REG-BUILD (DECISIONS.md CU-REG-BUILD-1 to 11). Later packages add files, never edit the shared ones: Buildroot selects in `linux/configs/fragments/features/<name>.fragment` (only `hw-<family>.fragment` and `bluetooth.fragment` besides, one package per wave each); kernel options in `linux/board/<family>/linux.d/<name>.fragment` and critical ones in `linux/tools/thimsy-import/kernel-critical.d/<name>.conf`; device.json blocks in `linux/schema/device.d/<block>.schema.json`; padd settings in `libthimsy/include/thimsy/padd_settings.d/<name>.inc`; Nano's dependencies in `linux/package/thimsy-nano/deps.d/<name>.mk`; ALSA in `/etc/alsa/conf.d/NN-<name>.conf`; padd sources and tests by wildcard. `package/Config.in` is generated: run `python3 linux/tools/defconfig.py` after adding a package directory.
 
-- [ ] Release builds: `linux/build.sh` with `THIMSY_RELEASE` ("test 48") and a tag; System Information then shows "Thimsy <tag version> test 48" and "Commit <7 hex>" as on Android (PARITY.md section 3).
+- [x] Release builds: `linux/build.sh` with `THIMSY_RELEASE` ("test 48") and a tag; System Information then shows "Thimsy <tag version> test 48" and "Commit <7 hex>" as on Android (PARITY.md section 3). `--publish` takes HEAD's own `v` tag, and every run says what System Information will show (W40-D15g, DECISIONS.md CU-W40-D15-7).
 
 ### System seams (SEAM-SYS, wave 2 of linux-catchup-plan-v2, 2026-12-08): written, uncompiled
 

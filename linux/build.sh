@@ -50,7 +50,10 @@
 #   spaces; empty leaves it out.
 # THIMSY_OS_VERSION overrides ro.thimsy.version (default: the newest Linux
 #   release tag, v and a digit, git describe reaches, without its v; with no
-#   such tag, 0.0.0-dev; 20-build-props.sh).
+#   such tag, 0.0.0-dev; 20-build-props.sh). A --publish build takes HEAD's
+#   own tag, which must be v and a digit, and refuses an override that differs.
+# Both a dry run and a build say what System Information will show (the
+#   "version" step: "Thimsy 0.1.0 test 48" and "Commit 4bf96ed").
 # THIMSY_SS_CREDS names the ScreenScraper developer credentials file (default
 #   <repo>/keys/screenscraper_dev.local.txt, gitignored; an ext4 clone has no
 #   keys/, so name the Windows checkout's file): when it exists, Nano gets the
@@ -150,6 +153,19 @@ fi
 step() {
   if [ "$dry" = 1 ]; then printf '%s: %s\n' "$1" "$2"; else say "$1: $2"; fi
 }
+# version_step: what System Information will show (NanoSysInfo.h's rule:
+# "Thimsy " + ro.thimsy.version, then ro.thimsy.release; "Commit " +
+# ro.thimsy.commit), from the values the container gets (W40-D15g).
+version_step() {
+  if [ -n "$OS_VERSION" ]; then
+    vshow="$OS_VERSION"
+    vnote="ro.thimsy.version=$OS_VERSION"
+  else
+    vshow="0.0.0-dev"
+    vnote="no v tag; 20-build-props.sh makes ro.thimsy.version from \"$VERSION\", 0.0.0-dev unless it starts with a digit"
+  fi
+  step version "System Information shows \"Thimsy $vshow${RELEASE:+ $RELEASE}\"${COMMIT:+ and \"Commit $COMMIT\"} ($vnote${RELEASE:+, ro.thimsy.release=$RELEASE}${COMMIT:+, ro.thimsy.commit=$COMMIT})"
+}
 # check TEXT: a refusal that a dry run reports and continues past.
 check() {
   if [ "$dry" = 1 ]; then printf 'check: would refuse: %s\n' "$1"; else die 4 "refused: $1"; fi
@@ -181,8 +197,10 @@ DIRTY=0
 [ -z "$(git -C "$REPO" status --porcelain 2>/dev/null)" ] || DIRTY=1
 if [ "$publish" = 1 ]; then
   [ "$DIRTY" = 0 ] || check "--publish needs a clean tree (git status shows changes)"
-  TAG="$(git -C "$REPO" describe --exact-match --tags HEAD 2>/dev/null)" ||
-    check "--publish needs HEAD to carry a release tag"
+  # A release is tagged v and a digit ("v0.1.0"); its version, without the v,
+  # is what System Information shows ("Thimsy 0.1.0 test 48", W40-D15g).
+  TAG="$(git -C "$REPO" describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null)" ||
+    check "--publish needs HEAD to carry a release tag, v and a digit (v0.1.0)"
   # Buildroot never removes what an earlier build put in an output tree, so a
   # public build starts from an empty one (security-2, build-integration-3).
   clean=1
@@ -219,6 +237,12 @@ OS_VERSION="${THIMSY_OS_VERSION:-}"
 # without its v. The stock firmware's tag v.1.0.0-ANBERNICRGCUBE never matches.
 # With no such tag OS_VERSION stays empty and 20-build-props.sh writes
 # 0.0.0-dev (CU-REG-BUILD-10).
+if [ -n "$TAG" ]; then
+  # A public build shows its own tag's version, never an override.
+  [ -z "$OS_VERSION" ] || [ "$OS_VERSION" = "${TAG#v}" ] ||
+    check "--publish: THIMSY_OS_VERSION=$OS_VERSION differs from HEAD's tag $TAG"
+  OS_VERSION="${TAG#v}"
+fi
 if [ -z "$OS_VERSION" ]; then
   OS_VERSION="$(git -C "$REPO" describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null | sed 's/^v//')"
 fi
@@ -259,6 +283,8 @@ if [ "$guarded" = 0 ]; then
     exec sh "$HERE/tools/build_guard.sh" ${force:+"$force"} -- sh "$HERE/build.sh" --guarded "$@"
   fi
 fi
+# What the build will call itself: printed in a dry run, logged by the guarded run.
+version_step
 
 # run CMD...: run it, or print it in a dry run.
 run() {
