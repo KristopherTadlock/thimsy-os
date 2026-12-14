@@ -102,7 +102,7 @@
           "options": {"type": "object", "propertyNames": {"type": "string", "pattern": "^[A-Za-z0-9_]{1,128}$"}, "additionalProperties": {"type": "string", "pattern": "^[^\\u0000-\\u001f\"]*$"}}
         }
       },
-      "description": "A core definition's option values for the devices named (CU-CORES-4), written into RetroArch's options file for the core only where the user has not set them (PROVISION's ifUnset rule)."
+      "description": "A core definition's option values for the devices named (CU-CORES-4), written into RetroArch's options file for the core only where the user has not set them (the provisioning's ifUnset rule, CU-W40-D2-6): Linux's reader takes an image definition's list only, names each core by its info file's corename, and applies an entry's devices block only where the facts it names are known and match."
     },
     "notes": {"type": "array", "items": {"type": "string"}, "description": "Free text for readers: guesses to check, sources. Ignored by Nano."}
   },

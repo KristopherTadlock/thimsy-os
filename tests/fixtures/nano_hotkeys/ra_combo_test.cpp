@@ -3,7 +3,9 @@
 // folder for RetroArch's configs and the lock. provision and raComboSync are NanoHotkeys.cpp's
 // provisionWith and raComboSyncWith with the firmware's Host, as NanoHotkeysRun.cpp builds it from
 // nanoplat (platform/firmware/Launcher.cpp's retroarchFiles; W37-arcade), here over the stubs; no
-// emulator runs (a test names the app that runs as provision's skipPkg).
+// emulator runs (a test names the app that runs as provision's skipPkg). CoreOptions: W40-D2d's core
+// options (Host::coreOptions, Linux's from the definitions' core_options), written ifUnset by the
+// same provisioning run.
 
 #include <gtest/gtest.h>
 
@@ -218,4 +220,68 @@ TEST(RaMenuCombo, NoStickClicksKeepsItWhereRetroArchShipsIt) {
     devkeys::testMap().stickClicks = true;
     nanohotkeys::raComboSync();
     EXPECT_EQ(slurp(def), config("7"));
+}
+
+// W40-D2d: a Host whose platform sets Beetle PSX HW's renderer, its default config in def (the
+// config folder <root>/config).
+namespace {
+
+nanohotkeys::Host coreOptionsHost(const std::string& def, const std::string& cfgDir) {
+    nanohotkeys::Host h = nanohotkeys::nanoHost();
+    h.lock = nanora::kRaConfigLock;
+    h.running = [] { return std::set<std::string>(); };
+    h.files = [def, cfgDir] {
+        nanohotkeys::RaFiles f;
+        f.defaultCfg = def;
+        f.defaultCfgDir = cfgDir;
+        f.raw = [](const std::string& p) { return p; };
+        return f;
+    };
+    h.coreOptions = [] {
+        return std::vector<nanora::CoreOptions>{{"Beetle PSX HW", {{"beetle_psx_hw_renderer", "software"}}}};
+    };
+    return h;
+}
+
+}  // namespace
+
+// No options file yet (the core never ran): its folder and file are made with the value, before
+// RetroArch's first run writes the core's own default there.
+TEST(CoreOptions, AMissingFileIsMadeWithTheValue) {
+    std::string def, card;
+    setUp(&def, &card);
+    const std::string dir = def.substr(0, def.rfind("/def/")) + "/config";
+    nanohotkeys::provisionWith(coreOptionsHost(def, dir), "");
+    EXPECT_EQ(slurp(dir + "/Beetle PSX HW/Beetle PSX HW.opt"), "beetle_psx_hw_renderer = \"software\"\n");
+    nanohotkeys::provisionWith(coreOptionsHost(def, dir), "");   // the second run changes nothing
+    EXPECT_EQ(slurp(dir + "/Beetle PSX HW/Beetle PSX HW.opt"), "beetle_psx_hw_renderer = \"software\"\n");
+}
+
+// The player's value stays (ifUnset); a file without the key gets it after the others.
+TEST(CoreOptions, TheUsersValueStays) {
+    std::string def, card;
+    setUp(&def, &card);
+    const std::string dir = def.substr(0, def.rfind("/def/")) + "/config";
+    ASSERT_EQ(mkdir(dir.c_str(), 0771), 0);
+    ASSERT_EQ(mkdir((dir + "/Beetle PSX HW").c_str(), 0771), 0);
+    const std::string opt = dir + "/Beetle PSX HW/Beetle PSX HW.opt";
+    spit(opt, "beetle_psx_hw_renderer = \"hardware_gl\"\nbeetle_psx_hw_bios_skip = \"enabled\"\n");
+    nanohotkeys::provisionWith(coreOptionsHost(def, dir), "");
+    EXPECT_EQ(slurp(opt), "beetle_psx_hw_renderer = \"hardware_gl\"\nbeetle_psx_hw_bios_skip = \"enabled\"\n");
+    spit(opt, "beetle_psx_hw_bios_skip = \"enabled\"\n");
+    nanohotkeys::provisionWith(coreOptionsHost(def, dir), "");
+    EXPECT_EQ(slurp(opt), "beetle_psx_hw_bios_skip = \"enabled\"\nbeetle_psx_hw_renderer = \"software\"\n");
+}
+
+// Not while RetroArch runs (it writes the file when the core closes); with Universal Hotkeys off too.
+TEST(CoreOptions, NotWhileRetroArchRunsButWithHotkeysOff) {
+    std::string def, card;
+    setUp(&def, &card);
+    const std::string dir = def.substr(0, def.rfind("/def/")) + "/config";
+    const std::string opt = dir + "/Beetle PSX HW/Beetle PSX HW.opt";
+    nanohotkeys::provisionWith(coreOptionsHost(def, dir), "com.retroarch.aarch64");
+    EXPECT_EQ(slurp(opt), "");
+    testProperties()["persist.gammaos.hotkeys.enable"] = "false";
+    nanohotkeys::provisionWith(coreOptionsHost(def, dir), "");
+    EXPECT_EQ(slurp(opt), "beetle_psx_hw_renderer = \"software\"\n");
 }

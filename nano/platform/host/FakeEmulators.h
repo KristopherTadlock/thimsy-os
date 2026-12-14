@@ -33,6 +33,7 @@ struct FakeEmulatorsConfig {
     std::vector<std::string> cores;                  // "<core>_libretro_android.so" that can run
     std::vector<std::string> apps;                   // packages that can run
     std::vector<nanoplat::SystemEmulator> defaults;  // imageDefaults(), as listed
+    std::vector<nanoplat::CoreOptions> coreOptions;  // coreOptions(), as listed
 };
 
 std::unique_ptr<nanoplat::Emulators> makeFakeEmulators(FakeEmulatorsConfig config);

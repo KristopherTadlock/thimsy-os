@@ -542,6 +542,50 @@ void mameProfilesOnce(const std::set<std::string>& skip, const RaFiles& ra, cons
     if (r == nanora::MameMigrated::kFailed) ALOGW("hotkeys: MAME's button profiles: a MAME.opt could not be written; tried again");
 }
 
+// W40-D2d (CU-CORES-4): the platform's core options for this device, written into the options file
+// RetroArch reads for each core (nanora::coreOptFiles: the default config's folder and the launch
+// config's) under the ifUnset rule, so a value the player picked, or RetroArch's record of one, stays.
+// The core's folder and file are made when missing, which is the point: RetroArch writes every option
+// into the file when the core first closes, so a value set only after that run would never be unset.
+// Not while RetroArch runs (it writes the file back when it closes); with hotkeys off too, as these
+// are not hotkeys. The lock is held.
+void coreOptionsIfUnset(const std::set<std::string>& skip, const RaFiles& ra,
+                        const std::vector<nanora::CoreOptions>& sets) {
+    if (sets.empty() || skip.count("com.retroarch.aarch64")) return;
+    for (const nanora::CoreOptions& set : sets) {
+        if (set.options.empty()) continue;
+        njson::Value rule;
+        rule.set("format").type = njson::Type::String;
+        rule.set("format").str = "retroarch_cfg";
+        rule.set("mode").type = njson::Type::String;
+        rule.set("mode").str = "ifUnset";
+        std::string start;   // a new file: the options themselves, so the rule has nothing left to add
+        njson::Value& values = rule.set("values");
+        values.type = njson::Type::Object;
+        for (const auto& kv : set.options) {
+            njson::Value& v = values.set(kv.first);
+            v.type = njson::Type::String;
+            v.str = kv.second;
+            start += kv.first + " = \"" + kv.second + "\"\n";
+        }
+        rule.set("template").type = njson::Type::String;
+        rule.set("template").str = start;
+        const std::vector<std::string> files =
+            nanora::coreOptFiles({ra.raw(ra.defaultCfg), ra.raw(ra.launchCfg)}, ra.defaultCfgDir, set.library, ra.raw);
+        for (const std::string& opt : files) {
+            // The config folder, then the core's own folder in it, each as RetroArch would make it.
+            const std::string dir = opt.substr(0, opt.rfind('/'));
+            const std::string parent = dir.substr(0, dir.rfind('/'));
+            const bool global = opt.size() > 27 && opt.compare(opt.size() - 27, 27, "/retroarch-core-options.cfg") == 0;
+            if ((!global && nanora::raMakeDirLike(parent) != 0) || nanora::raMakeDirLike(dir) != 0) {
+                ALOGW("hotkeys: %s: the core options' folder cannot be made", opt.c_str());
+                continue;
+            }
+            provisionFile(opt, rule);
+        }
+    }
+}
+
 }  // namespace
 
 std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
@@ -608,6 +652,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     if (ra.ready) {
         raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
         mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
+        if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
     }
     if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) {
         close(lock);

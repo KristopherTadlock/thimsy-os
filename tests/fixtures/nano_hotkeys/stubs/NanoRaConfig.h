@@ -2,12 +2,19 @@
 // RetroArch's default config folder and the lock elsewhere, and names the config RetroArch's
 // launches pass in the test.ra_launch_config property (unset: the default one). D1's MAME migration
 // (arcade_controls_plan.md §6.3) has its own host test (test_nano_units.py mameprofiles): here it
-// finds no file and does nothing.
+// finds no file and does nothing. W40-D2d's core options file is the one in the default config
+// folder (the real choice, from the config's own folder settings, is NanoRaConfig_test's), and its
+// folders are made as plain folders.
 #pragma once
 
+#include <sys/stat.h>
+
+#include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <cutils/properties.h>
@@ -33,5 +40,26 @@ struct MameMigration {
 };
 enum class MameMigrated : uint8_t { kDone, kAlreadyDone, kRetroArchRuns, kNoFile, kFailed };
 inline MameMigrated migrateMameProfiles(const MameMigration&, std::vector<std::string>*) { return MameMigrated::kNoFile; }
+
+struct CoreOptions {
+    std::string library;
+    std::vector<std::pair<std::string, std::string>> options;
+};
+inline std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, const std::string& defaultDir,
+                                             const std::string& library,
+                                             const std::function<std::string(const std::string&)>& raw) {
+    std::vector<std::string> out;
+    for (const std::string& c : configs) {
+        if (c.empty()) continue;
+        const std::string opt = (raw ? raw(defaultDir) : defaultDir) + "/" + library + "/" + library + ".opt";
+        if (std::find(out.begin(), out.end(), opt) == out.end()) out.push_back(opt);
+    }
+    return out;
+}
+inline int raMakeDirLike(const std::string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0) return S_ISDIR(st.st_mode) ? 0 : ENOTDIR;
+    return mkdir(path.c_str(), 0771) == 0 ? 0 : errno;
+}
 }  // namespace nanora
 }  // namespace android

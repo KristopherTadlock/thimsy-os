@@ -30774,10 +30774,10 @@ index 00000000000..64c45a796d2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..8fc8bdb2708
+index 00000000000..236668bca5d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,818 @@
+@@ -0,0 +1,825 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31532,8 +31532,7 @@ index 00000000000..8fc8bdb2708
 +    return ok ? name : std::string();
 +}
 +
-+std::vector<std::string> parseCoreInfoExtensions(const std::string& infoText) {
-+    std::vector<std::string> out;
++bool coreInfoValue(const std::string& infoText, const std::string& key, std::string* value) {
 +    size_t pos = 0;
 +    while (pos < infoText.size()) {
 +        size_t end = infoText.find('\n', pos);
@@ -31543,32 +31542,40 @@ index 00000000000..8fc8bdb2708
 +        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
 +        size_t b = 0;
 +        while (b < line.size() && (line[b] == ' ' || line[b] == '\t')) b++;
-+        if (line.compare(b, 20, "supported_extensions") != 0) continue;
-+        size_t eq = line.find('=', b + 20);
++        if (line.compare(b, key.size(), key) != 0) continue;
++        size_t eq = line.find('=', b + key.size());
 +        if (eq == std::string::npos) continue;
 +        bool onlySpace = true;
-+        for (size_t i = b + 20; i < eq; i++) onlySpace = onlySpace && (line[i] == ' ' || line[i] == '\t');
++        for (size_t i = b + key.size(); i < eq; i++) onlySpace = onlySpace && (line[i] == ' ' || line[i] == '\t');
 +        if (!onlySpace) continue;   // supported_extensions_foo = ...
 +        std::string v = line.substr(eq + 1);
 +        size_t vb = 0;
 +        while (vb < v.size() && (v[vb] == ' ' || v[vb] == '\t')) vb++;
 +        v = v.substr(vb);
 +        if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
-+        std::set<std::string> seen;
-+        size_t p = 0;
-+        while (p <= v.size()) {
-+            size_t bar = v.find('|', p);
-+            if (bar == std::string::npos) bar = v.size();
-+            std::string e = lower(v.substr(p, bar - p));
-+            while (!e.empty() && e.back() == ' ') e.pop_back();
-+            while (!e.empty() && e.front() == ' ') e.erase(0, 1);
-+            if (!e.empty()) {
-+                if (e[0] != '.') e = "." + e;
-+                if (validExtension(e) && seen.insert(e).second) out.push_back(e);
-+            }
-+            p = bar + 1;
++        *value = v;
++        return true;
++    }
++    return false;
++}
++
++std::vector<std::string> parseCoreInfoExtensions(const std::string& infoText) {
++    std::vector<std::string> out;
++    std::string v;
++    if (!coreInfoValue(infoText, "supported_extensions", &v)) return out;
++    std::set<std::string> seen;
++    size_t p = 0;
++    while (p <= v.size()) {
++        size_t bar = v.find('|', p);
++        if (bar == std::string::npos) bar = v.size();
++        std::string e = lower(v.substr(p, bar - p));
++        while (!e.empty() && e.back() == ' ') e.pop_back();
++        while (!e.empty() && e.front() == ' ') e.erase(0, 1);
++        if (!e.empty()) {
++            if (e[0] != '.') e = "." + e;
++            if (validExtension(e) && seen.insert(e).second) out.push_back(e);
 +        }
-+        break;
++        p = bar + 1;
 +    }
 +    return out;
 +}
@@ -31598,10 +31605,10 @@ index 00000000000..8fc8bdb2708
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..36fa21a74ce
+index 00000000000..edc7ae15ba1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,209 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31792,6 +31799,9 @@ index 00000000000..36fa21a74ce
 +// "/data/.../snes9x_libretro_android.so" -> "snes9x"; "" when it names none.
 +std::string coreFromPath(const std::string& coreSo);
 +
++// A libretro core info file's value for `key` (its first `key = "value"` line, quotes taken off):
++// false when it has none.
++bool coreInfoValue(const std::string& infoText, const std::string& key, std::string* value);
 +// A libretro core info file's supported_extensions ("bin|cue|m3u") as ".bin", ".cue", ".m3u".
 +std::vector<std::string> parseCoreInfoExtensions(const std::string& infoText);
 +// The file types a definition opens: a RetroArch definition's for `core` from its info file (under
@@ -40255,10 +40265,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..ea3d6194c63
+index 00000000000..bad232fcc71
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,792 @@
+@@ -0,0 +1,837 @@
 +#include "NanoHotkeys.h"
 +#include "NanoArcadeRemap.h"
 +#include "NanoButtonMapArcade.h"
@@ -40803,6 +40813,50 @@ index 00000000000..ea3d6194c63
 +    if (r == nanora::MameMigrated::kFailed) ALOGW("hotkeys: MAME's button profiles: a MAME.opt could not be written; tried again");
 +}
 +
++// W40-D2d (CU-CORES-4): the platform's core options for this device, written into the options file
++// RetroArch reads for each core (nanora::coreOptFiles: the default config's folder and the launch
++// config's) under the ifUnset rule, so a value the player picked, or RetroArch's record of one, stays.
++// The core's folder and file are made when missing, which is the point: RetroArch writes every option
++// into the file when the core first closes, so a value set only after that run would never be unset.
++// Not while RetroArch runs (it writes the file back when it closes); with hotkeys off too, as these
++// are not hotkeys. The lock is held.
++void coreOptionsIfUnset(const std::set<std::string>& skip, const RaFiles& ra,
++                        const std::vector<nanora::CoreOptions>& sets) {
++    if (sets.empty() || skip.count("com.retroarch.aarch64")) return;
++    for (const nanora::CoreOptions& set : sets) {
++        if (set.options.empty()) continue;
++        njson::Value rule;
++        rule.set("format").type = njson::Type::String;
++        rule.set("format").str = "retroarch_cfg";
++        rule.set("mode").type = njson::Type::String;
++        rule.set("mode").str = "ifUnset";
++        std::string start;   // a new file: the options themselves, so the rule has nothing left to add
++        njson::Value& values = rule.set("values");
++        values.type = njson::Type::Object;
++        for (const auto& kv : set.options) {
++            njson::Value& v = values.set(kv.first);
++            v.type = njson::Type::String;
++            v.str = kv.second;
++            start += kv.first + " = \"" + kv.second + "\"\n";
++        }
++        rule.set("template").type = njson::Type::String;
++        rule.set("template").str = start;
++        const std::vector<std::string> files =
++            nanora::coreOptFiles({ra.raw(ra.defaultCfg), ra.raw(ra.launchCfg)}, ra.defaultCfgDir, set.library, ra.raw);
++        for (const std::string& opt : files) {
++            // The config folder, then the core's own folder in it, each as RetroArch would make it.
++            const std::string dir = opt.substr(0, opt.rfind('/'));
++            const std::string parent = dir.substr(0, dir.rfind('/'));
++            const bool global = opt.size() > 27 && opt.compare(opt.size() - 27, 27, "/retroarch-core-options.cfg") == 0;
++            if ((!global && nanora::raMakeDirLike(parent) != 0) || nanora::raMakeDirLike(dir) != 0) {
++                ALOGW("hotkeys: %s: the core options' folder cannot be made", opt.c_str());
++                continue;
++            }
++            provisionFile(opt, rule);
++        }
++    }
++}
++
 +}  // namespace
 +
 +std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
@@ -40869,6 +40923,7 @@ index 00000000000..ea3d6194c63
 +    if (ra.ready) {
 +        raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
 +        mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
++        if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
 +    }
 +    if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) {
 +        close(lock);
@@ -41053,10 +41108,10 @@ index 00000000000..ea3d6194c63
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..ec6f4f5af7f
+index 00000000000..71ee96288a5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,117 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -41068,6 +41123,7 @@ index 00000000000..ec6f4f5af7f
 +#include <vector>
 +
 +#include "NanoJson.h"
++#include "NanoRaConfig.h"
 +
 +namespace android {
 +namespace nanohotkeys {
@@ -41112,6 +41168,9 @@ index 00000000000..ec6f4f5af7f
 +    std::string choicesFile;              // Game Options > Arcade Layout (nanoarcade::kChoicesFile)
 +    std::string sidecar;                  // the ownership sidecar (nanoowned::kOwnedFile)
 +    std::vector<std::string> profileDirs; // the hotkey profiles' folders (loadProfilesFrom)
++    // The core options this platform sets for this device (W40-D2d, CU-CORES-4: Linux's from the
++    // emulator definitions' core_options), written ifUnset by provision. Unset: none (Android).
++    std::function<std::vector<nanora::CoreOptions>()> coreOptions;
 +};
 +// A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 +// on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
@@ -41120,8 +41179,8 @@ index 00000000000..ec6f4f5af7f
 +
 +// Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,
 +// which may write its settings back when it exits) and of the emulators that run. Only edits files
-+// that already exist. Runs raComboSync first, with Universal Hotkeys on or off, and D1's MAME
-+// profiles, while RetroArch's settings folder is there. provision() is provisionWith the platform's
++// that already exist. Runs raComboSync first, with Universal Hotkeys on or off, D1's MAME profiles
++// and the platform's core options (Host::coreOptions), while RetroArch's settings folder is there. provision() is provisionWith the platform's
 +// Host (NanoHotkeysRun.cpp).
 +void provision(const std::string& skipPkg);
 +void provisionWith(const Host& host, const std::string& skipPkg);
@@ -41172,10 +41231,10 @@ index 00000000000..ec6f4f5af7f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 new file mode 100644
-index 00000000000..3f3f5ee2799
+index 00000000000..e2da43c528a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,69 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41194,7 +41253,7 @@ index 00000000000..3f3f5ee2799
 +
 +// provision, arcadeRemap and raComboSync (NanoHotkeys.h) with the platform's part of their Host: the
 +// emulators that run and RetroArch's files (nanoplat::Launcher::runningEmulators and retroarchFiles,
-+// W37-arcade). NanoHotkeys.cpp is built into the unit tests, which have no platform and may not name
++// W37-arcade), and the core options the image sets (nanoplat::Emulators::coreOptions, W40-D2d). NanoHotkeys.cpp is built into the unit tests, which have no platform and may not name
 +// nanoplat (docs/linux/IMPLEMENTATION.md B.6), so it takes them as a parameter; this file is built
 +// only into Nano's own binaries, which install the platform before any of these runs. On the
 +// firmware the values are the ones NanoHotkeys.cpp read itself before (the /proc scan, Android's
@@ -41221,6 +41280,12 @@ index 00000000000..3f3f5ee2799
 +        f.launchCfg = p.launchConfig;
 +        f.raw = p.raw;
 +        return f;
++    };
++    h.coreOptions = [] {
++        std::vector<nanora::CoreOptions> out;
++        for (const nanoplat::CoreOptions& c : nanoplat::get().emulators->coreOptions())
++            out.push_back({c.library, c.options});
++        return out;
 +    };
 +    return h;
 +}
@@ -102172,10 +102237,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..6cfa2cbe367
+index 00000000000..f52b981f79d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,958 @@
+@@ -0,0 +1,970 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -102220,6 +102285,7 @@ index 00000000000..6cfa2cbe367
 +#include <functional>  // Audio (G7-audio)
 +#include <vector>      // Volumes (G7-volumes)
 +#include <set>         // Launcher::runningEmulators (W37-arcade)
++#include <utility>     // Emulators::coreOptions (W40-D2d)
 +
 +#include "NanoWifiResult.h"  // Network::wifiNetState (nano-144 wifipw48)
 +#include "NanoTouchMount.h"  // InputPolicy::digitizerMount (W40-C10)
@@ -102960,6 +103026,14 @@ index 00000000000..6cfa2cbe367
 +    std::string intent;   // the app's am start template ({file.uri} and the rest); "" for a core
 +};
 +
++// One core's option values for this device (W40-D2d, CU-CORES-4), which the hotkey provisioning
++// writes into RetroArch's options file for the core only where the key is unset (NanoHotkeys.h
++// Host::coreOptions, nanora::CoreOptions).
++struct CoreOptions {
++    std::string library;   // the core's library_name, which names its options folder and file
++    std::vector<std::pair<std::string, std::string>> options;   // key, value
++};
++
 +class Emulators {
 + public:
 +    virtual ~Emulators() = default;
@@ -102976,6 +103050,9 @@ index 00000000000..6cfa2cbe367
 +    // first start of a build with per-device picks imports them once (OA-55 Q5). False where no
 +    // build has shipped (Linux, the host).
 +    virtual bool shippedLabelPicks() = 0;
++    // The core options this device's image sets, each core once (W40-D2d): Linux's from the image
++    // definitions' core_options (CU-CORES-4); none on the firmware, whose cores keep their defaults.
++    virtual std::vector<CoreOptions> coreOptions() = 0;
 +};
 +// --- end Emulators -------------------------------------------------------------------------------
 +// --- GamePause (W28-android-pause, W35) ----------------------------------------------------------
@@ -104010,10 +104087,10 @@ index 00000000000..abbc3c71759
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..a845e2237ee
+index 00000000000..9de5b23a3f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,713 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -104617,9 +104694,11 @@ index 00000000000..a845e2237ee
 +    return mameOptFor(cfgText, defaultDir, nullptr);
 +}
 +
-+std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
-+                       const std::function<std::string(const std::string&)>& raw) {
-+    std::string dir;
++namespace {
++
++// The value of `key` in a retroarch.cfg's text ("" when it has none), the last line naming it.
++std::string cfgValueOf(const std::string& cfgText, const std::string& want) {
++    std::string value;
 +    for (size_t pos = 0; pos < cfgText.size();) {
 +        size_t eol = cfgText.find('\n', pos);
 +        if (eol == std::string::npos) eol = cfgText.size();
@@ -104628,11 +104707,60 @@ index 00000000000..a845e2237ee
 +        while (!l.empty() && l.back() == '\r') l.pop_back();
 +        std::string key;
 +        size_t q1 = 0, q2 = 0;
-+        if (cfgLine(l, &key, &q1, &q2) && key == "rgui_config_directory") dir = l.substr(q1 + 1, q2 - q1 - 1);
++        if (cfgLine(l, &key, &q1, &q2) && key == want) value = l.substr(q1 + 1, q2 - q1 - 1);
 +    }
++    return value;
++}
++
++// A name RetroArch uses as a folder and file name under its config folder: no '/', no control
++// character, not "." or "..".
++bool safeFileName(const std::string& n) {
++    if (n.empty() || n.size() > 128 || n == "." || n == "..") return false;
++    for (unsigned char c : n)
++        if (c == '/' || c < 0x20 || c == 0x7f) return false;
++    return true;
++}
++
++}  // namespace
++
++std::string raConfigDirFor(const std::string& cfgText, const std::string& defaultDir,
++                           const std::function<std::string(const std::string&)>& raw) {
++    std::string dir = cfgValueOf(cfgText, "rgui_config_directory");
 +    if (dir.empty() || dir == "default") dir = defaultDir;
 +    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-+    return (raw ? raw(dir) : raRawPath(dir)) + "/MAME/MAME.opt";
++    return raw ? raw(dir) : raRawPath(dir);
++}
++
++std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
++                       const std::function<std::string(const std::string&)>& raw) {
++    return raConfigDirFor(cfgText, defaultDir, raw) + "/MAME/MAME.opt";
++}
++
++std::string coreOptFor(const std::string& cfgText, const std::string& defaultDir, const std::string& library,
++                       const std::function<std::string(const std::string&)>& raw) {
++    if (!safeFileName(library)) return std::string();
++    const std::string dir = raConfigDirFor(cfgText, defaultDir, raw);
++    if (cfgValueOf(cfgText, "global_core_options") == "true") return dir + "/retroarch-core-options.cfg";
++    return dir + "/" + library + "/" + library + ".opt";
++}
++
++std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, const std::string& defaultDir,
++                                      const std::string& library,
++                                      const std::function<std::string(const std::string&)>& raw) {
++    std::vector<std::string> out;
++    for (const std::string& cfg : configs) {
++        if (cfg.empty()) continue;
++        std::string name, text;
++        struct stat st;
++        const int dfd = openParent(cfg, &name);
++        if (dfd >= 0) {
++            if (readAt(dfd, name, &text, &st)) text.clear();   // no config yet: RetroArch's defaults
++            close(dfd);
++        }
++        const std::string opt = coreOptFor(text, defaultDir, library, raw);
++        if (!opt.empty() && std::find(out.begin(), out.end(), opt) == out.end()) out.push_back(opt);
++    }
++    return out;
 +}
 +
 +MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed) {
@@ -104678,10 +104806,10 @@ index 00000000000..a845e2237ee
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 00000000000..75a1ec39d5d
+index 00000000000..3a17c532067
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,189 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -104844,6 +104972,30 @@ index 00000000000..75a1ec39d5d
 +// sidecar once at least one file was there and none failed. A per-game or folder .opt is never
 +// touched. The caller holds kRaConfigLock.
 +MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
++
++// ---- W40-D2d: the core options a platform sets (CU-CORES-4) ----
++
++// One core's option values, written under the ifUnset rule: a key the file has, whatever its value,
++// is the user's (or RetroArch's own record of the core's default) and stays.
++struct CoreOptions {
++    std::string library;   // the core's library_name: its folder and file under the config folder
++    std::vector<std::pair<std::string, std::string>> options;   // key, value
++};
++// The config folder a retroarch.cfg's text names (rgui_config_directory; defaultDir for "default" or
++// none), as root reaches it: through raw, else raRawPath. mameOptFor and coreOptFor build on it.
++std::string raConfigDirFor(const std::string& cfgText, const std::string& defaultDir,
++                           const std::function<std::string(const std::string&)>& raw);
++// The options file RetroArch reads for the core `library` in that folder, as the button map's
++// reader does (NanoButtonMapReaders.cpp): <dir>/<library>/<library>.opt, or
++// <dir>/retroarch-core-options.cfg when the text turns global_core_options on. A game's own .opt and
++// its folder's are the player's and never written. "" for a library name that is no file name.
++std::string coreOptFor(const std::string& cfgText, const std::string& defaultDir, const std::string& library,
++                       const std::function<std::string(const std::string&)>& raw);
++// coreOptFor for each of the configs (as root reaches them; "" skipped), each read for its folders (a
++// config not there yet names defaultDir), each file once.
++std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, const std::string& defaultDir,
++                                      const std::string& library,
++                                      const std::function<std::string(const std::string&)>& raw);
 +
 +}  // namespace nanora
 +}  // namespace android
@@ -135679,10 +135831,10 @@ index 00000000000..520a778a986
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
 new file mode 100644
-index 00000000000..84cb81155cc
+index 00000000000..db64ce70f45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,100 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -135729,6 +135881,7 @@ index 00000000000..84cb81155cc
 +    bool appInstalled(const std::string& pkg) override;
 +    std::vector<SystemEmulator> imageDefaults() override { return {}; }
 +    bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
++    std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults
 +};
 +
 +// True when the RetroArch libretro core .so for a system is present on disk. RetroArch keeps its
@@ -261182,10 +261335,10 @@ index 00000000000..4679657526f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..da9f945911c
+index 00000000000..c5ddde4f706
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,391 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -261529,6 +261682,17 @@ index 00000000000..da9f945911c
 +    EXPECT_EQ("mesen", defs::coreFromPath("mesen"));
 +    EXPECT_EQ("", defs::coreFromPath(".so"));
 +    EXPECT_EQ("", defs::coreFromPath("../x y_libretro.so"));
++}
++
++// W40-D2d: an info file's corename, the library_name a core's options file is named by.
++TEST(NanoEmuDefs, ReadsAValueFromAnInfoFile) {
++    std::string v;
++    EXPECT_TRUE(defs::coreInfoValue("display_name = \"x\"\r\ncorename_note = \"y\"\n  corename = \"Beetle PSX HW\"  \r\n",
++                                    "corename", &v));
++    EXPECT_EQ("Beetle PSX HW", v);
++    EXPECT_TRUE(defs::coreInfoValue("corename = plain\n", "corename", &v));
++    EXPECT_EQ("plain", v);
++    EXPECT_FALSE(defs::coreInfoValue("corename_x = \"a\"\ndisplay_name = \"b\"\n", "corename", &v));
 +}
 +
 +TEST(NanoEmuDefs, ReadsACoresExtensionsFromItsInfoFile) {
@@ -266069,10 +266233,10 @@ index 00000000000..1acbd1e2efd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
 new file mode 100644
-index 00000000000..19aa9038f02
+index 00000000000..0166e81215a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,218 @@
 +// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once in
 +// MAME/MAME.opt (NanoRaConfig migrateMameProfiles), recorded in the ownership sidecar
 +// (NanoOwnedFiles), so a player who turns them off afterwards keeps that.
@@ -266085,6 +266249,7 @@ index 00000000000..19aa9038f02
 +#include <fstream>
 +#include <sstream>
 +#include <string>
++#include <vector>
 +
 +#include "NanoOwnedFiles.h"
 +#include "NanoRaConfig.h"
@@ -266151,6 +266316,39 @@ index 00000000000..19aa9038f02
 +              nanora::mameOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", home));
 +    EXPECT_EQ("/storage/1234-ABCD/RetroArch/config/MAME/MAME.opt",
 +              nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d", home));
++}
++
++// W40-D2d: the options file a core reads, as the button map's reader picks it, with the same folder
++// rule as MAME's.
++TEST(CoreOptionsFile, FromTheConfigFolderAndItsGlobalSetting) {
++    const auto home = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
++    EXPECT_EQ("/storage/.config/retroarch/config/Beetle PSX HW/Beetle PSX HW.opt",
++              nanora::coreOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", "Beetle PSX HW", home));
++    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt", nanora::coreOptFor("", "/d", "Beetle PSX HW", home));
++    EXPECT_EQ("/d/retroarch-core-options.cfg",
++              nanora::coreOptFor("global_core_options = \"true\"\n", "/d", "Beetle PSX HW", home));
++    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt",
++              nanora::coreOptFor("global_core_options = \"false\"\n", "/d", "Beetle PSX HW", home));
++    // A library name that is no file name is never written.
++    for (const char* bad : {"", ".", "..", "a/b", "../x", "a\nb"})
++        EXPECT_EQ("", nanora::coreOptFor("", "/d", bad, home)) << bad;
++    // mameOptFor keeps its folder rule (it never followed global_core_options).
++    EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("global_core_options = \"true\"\n", "/d", home));
++}
++
++TEST(CoreOptionsFile, OncePerFolderFromEachConfig) {
++    nanotest::TempDir t("coreopts");
++    put(t / "a/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
++    put(t / "b/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
++    const auto same = [](const std::string& p) { return p; };
++    EXPECT_EQ((std::vector<std::string>{t / "cfgA/Core/Core.opt"}),
++              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg", ""}, t / "d", "Core", same));
++    put(t / "b/retroarch.cfg", "rgui_config_directory = \"default\"\n");
++    EXPECT_EQ((std::vector<std::string>{t / "cfgA/Core/Core.opt", t / "d/Core/Core.opt"}),
++              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg"}, t / "d", "Core", same));
++    // A config not there yet names the default folder (RetroArch's own default).
++    EXPECT_EQ((std::vector<std::string>{t / "d/Core/Core.opt"}),
++              nanora::coreOptFiles({t / "none/retroarch.cfg"}, t / "d", "Core", same));
 +}
 +
 +TEST(MameProfiles, NoFileWritesNothing) {

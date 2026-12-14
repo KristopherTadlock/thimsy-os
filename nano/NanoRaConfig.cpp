@@ -601,9 +601,11 @@ std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir
     return mameOptFor(cfgText, defaultDir, nullptr);
 }
 
-std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
-                       const std::function<std::string(const std::string&)>& raw) {
-    std::string dir;
+namespace {
+
+// The value of `key` in a retroarch.cfg's text ("" when it has none), the last line naming it.
+std::string cfgValueOf(const std::string& cfgText, const std::string& want) {
+    std::string value;
     for (size_t pos = 0; pos < cfgText.size();) {
         size_t eol = cfgText.find('\n', pos);
         if (eol == std::string::npos) eol = cfgText.size();
@@ -612,11 +614,60 @@ std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir
         while (!l.empty() && l.back() == '\r') l.pop_back();
         std::string key;
         size_t q1 = 0, q2 = 0;
-        if (cfgLine(l, &key, &q1, &q2) && key == "rgui_config_directory") dir = l.substr(q1 + 1, q2 - q1 - 1);
+        if (cfgLine(l, &key, &q1, &q2) && key == want) value = l.substr(q1 + 1, q2 - q1 - 1);
     }
+    return value;
+}
+
+// A name RetroArch uses as a folder and file name under its config folder: no '/', no control
+// character, not "." or "..".
+bool safeFileName(const std::string& n) {
+    if (n.empty() || n.size() > 128 || n == "." || n == "..") return false;
+    for (unsigned char c : n)
+        if (c == '/' || c < 0x20 || c == 0x7f) return false;
+    return true;
+}
+
+}  // namespace
+
+std::string raConfigDirFor(const std::string& cfgText, const std::string& defaultDir,
+                           const std::function<std::string(const std::string&)>& raw) {
+    std::string dir = cfgValueOf(cfgText, "rgui_config_directory");
     if (dir.empty() || dir == "default") dir = defaultDir;
     while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-    return (raw ? raw(dir) : raRawPath(dir)) + "/MAME/MAME.opt";
+    return raw ? raw(dir) : raRawPath(dir);
+}
+
+std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
+                       const std::function<std::string(const std::string&)>& raw) {
+    return raConfigDirFor(cfgText, defaultDir, raw) + "/MAME/MAME.opt";
+}
+
+std::string coreOptFor(const std::string& cfgText, const std::string& defaultDir, const std::string& library,
+                       const std::function<std::string(const std::string&)>& raw) {
+    if (!safeFileName(library)) return std::string();
+    const std::string dir = raConfigDirFor(cfgText, defaultDir, raw);
+    if (cfgValueOf(cfgText, "global_core_options") == "true") return dir + "/retroarch-core-options.cfg";
+    return dir + "/" + library + "/" + library + ".opt";
+}
+
+std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, const std::string& defaultDir,
+                                      const std::string& library,
+                                      const std::function<std::string(const std::string&)>& raw) {
+    std::vector<std::string> out;
+    for (const std::string& cfg : configs) {
+        if (cfg.empty()) continue;
+        std::string name, text;
+        struct stat st;
+        const int dfd = openParent(cfg, &name);
+        if (dfd >= 0) {
+            if (readAt(dfd, name, &text, &st)) text.clear();   // no config yet: RetroArch's defaults
+            close(dfd);
+        }
+        const std::string opt = coreOptFor(text, defaultDir, library, raw);
+        if (!opt.empty() && std::find(out.begin(), out.end(), opt) == out.end()) out.push_back(opt);
+    }
+    return out;
 }
 
 MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed) {

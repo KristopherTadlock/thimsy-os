@@ -188,6 +188,9 @@ std::string coreFileName(const LinuxLaunch& entry, const std::string& core);
 // "/data/.../snes9x_libretro_android.so" -> "snes9x"; "" when it names none.
 std::string coreFromPath(const std::string& coreSo);
 
+// A libretro core info file's value for `key` (its first `key = "value"` line, quotes taken off):
+// false when it has none.
+bool coreInfoValue(const std::string& infoText, const std::string& key, std::string* value);
 // A libretro core info file's supported_extensions ("bin|cue|m3u") as ".bin", ".cue", ".m3u".
 std::vector<std::string> parseCoreInfoExtensions(const std::string& infoText);
 // The file types a definition opens: a RetroArch definition's for `core` from its info file (under
