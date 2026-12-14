@@ -2813,8 +2813,8 @@ is back.
   A game that is running is held still (suspended, as under a menu) from the
   moment the swap is asked for until the screens have settled (about 3 s after
   the swap), then it runs again through the Keep This Main Screen? countdown.
-  It is held still again just before the screens swap back under it (a few
-  seconds before the countdown ends, or as soon as you choose Revert or press
+  It is held still again just before the screens swap back under it (about a
+  second and a half before the countdown ends, or as soon as you choose Revert or press
   B) and for about 6 s after, but not after Keep, so it never sees its screen
   change while it is drawing (PPSSPP crashed doing that). If the swap is
   refused the game runs again at once. The second screen's backdrop follows the screen it
