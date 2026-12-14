@@ -41,7 +41,7 @@ THIMSY_DATA_VERSION = $(THIMSY_GIT_SHA)
 THIMSY_DATA_SITE = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)
 THIMSY_DATA_SITE_METHOD = file
 THIMSY_DATA_SOURCE = nano-assets-$(THIMSY_DATA_VERSION).tar.gz
-THIMSY_DATA_LICENSE = CC-BY-4.0 (RetroArch icons), CC-BY-NC-4.0 (controller drawings), OFL-1.1 (fonts, Barlow Semi Condensed in place of Akrobat, Urbanist in place of Gilroy), MIT (ES-DE icons), Apache-2.0, Public Domain (NASA maps), Pixabay Content License (preview.wav), CC-BY-NC-SA-2.0 (the Colorful (Simplified) theme), CC-BY-SA or CC-BY-NC-4.0 (Thimsy's console pictures, per picture), FBNeo licence (the FinalBurn Neo arcade table, non-commercial)
+THIMSY_DATA_LICENSE = CC-BY-4.0 (RetroArch icons), CC-BY-NC-4.0 (controller drawings), OFL-1.1 (fonts, Barlow Semi Condensed in place of Akrobat, Urbanist in place of Gilroy), MIT (ES-DE icons), Apache-2.0, Public Domain (NASA maps), Pixabay Content License (preview.wav, the ES-DE startup sound esde_boot.mp3), CC-BY-NC-SA-2.0 (the Colorful (Simplified) theme), CC-BY-SA or CC-BY-NC-4.0 (Thimsy's console pictures, per picture), FBNeo licence (the FinalBurn Neo arcade table, non-commercial)
 # The arcade cores' tables (nano_xmb/buttonmap/arcade/, which build.sh adds to
 # the export from mods/buttonmap-arcade, W37-arcade) carry FinalBurn Neo's
 # licence beside fbneo.tsv, as on Android (decision D4).

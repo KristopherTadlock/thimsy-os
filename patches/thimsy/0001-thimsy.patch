@@ -89971,7 +89971,7 @@ index 61c22621c2a..ae6f292cdf3 100644
  class SettingsTreeBuilder {
  public:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..78dc9eba19a 100644
+index b44ae98de35..fe3d71b6033 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -89991,17 +89991,18 @@ index b44ae98de35..78dc9eba19a 100644
  #include <unistd.h>
  #include <vector>
  
-@@ -40,6 +43,9 @@
+@@ -40,6 +43,10 @@
  #include "NanoMenuPS3.h"   // ps3:: dialog layout for the PS3-styled language step
  #include "NanoI18n.h"      // trDyn() resource-file translations
  #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
 +#include "NanoMenuPS3Globe.h" // ps3globe::setTarget - aim the globe at the found zone
 +#include "NanoPlatform.h"
++#include "NanoSetupTzLookup.h"   // the time zone lookup on the Http seam (W40-D9a)
 +#include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
  
  namespace android {
  
-@@ -137,7 +143,8 @@ void NanoMenu::startSetupWizard() {
+@@ -137,7 +144,8 @@ void NanoMenu::startSetupWizard() {
      // Keep the display forced on for the whole wizard. On a framework-owned home (the RG DS
      // never grabs input) PowerManager idles the panel off on the normal timeout, and the
      // "waiting for Android services" step takes no user input, so the device would sleep
@@ -90011,7 +90012,7 @@ index b44ae98de35..78dc9eba19a 100644
      property_set("sys.gammaos.nano.setup_active", "1");
      // Run the whole first-boot setup at the Max performance mode: the wizard shares the
      // SoC with system_server coming up, setup.sh extracting and installing the app
-@@ -201,7 +208,8 @@ void NanoMenu::finishSetupWizard() {
+@@ -201,7 +209,8 @@ void NanoMenu::finishSetupWizard() {
          // bypasses it, so normal Android would otherwise boot with no IME enabled).
          // Also show the OSK even when a controller is misdetected as a hardware keyboard.
          system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
@@ -90021,7 +90022,7 @@ index b44ae98de35..78dc9eba19a 100644
          // Disable lockscreen (no swipe to unlock).
          system("locksettings clear --old \"\" 2>/dev/null");
      }).detach();
-@@ -233,6 +241,8 @@ void NanoMenu::finishSetupWizard() {
+@@ -233,6 +242,8 @@ void NanoMenu::finishSetupWizard() {
      mMenuState = MENU_MAIN;
      mXmbMode = true;
      property_set("persist.gammaos.nano.xmb_mode", "1");
@@ -90030,7 +90031,7 @@ index b44ae98de35..78dc9eba19a 100644
      mDisplayDirty = true;
  
      // Refresh the Applications + Games lists now that setup is complete: first-boot
-@@ -246,14 +256,6 @@ void NanoMenu::finishSetupWizard() {
+@@ -246,14 +257,6 @@ void NanoMenu::finishSetupWizard() {
      mPs3CatsStale = true;
      forceRescanAllSystems();
  
@@ -90045,7 +90046,7 @@ index b44ae98de35..78dc9eba19a 100644
      ALOGI("NanoMenu: setup wizard finished, device provisioned");
  }
  
-@@ -268,6 +270,15 @@ void NanoMenu::buildTimezoneList() {
+@@ -268,6 +271,15 @@ void NanoMenu::buildTimezoneList() {
      // Read current timezone to pre-select it
      char curTz[PROPERTY_VALUE_MAX] = {};
      property_get("persist.sys.timezone", curTz, "UTC");
@@ -90061,7 +90062,7 @@ index b44ae98de35..78dc9eba19a 100644
  
      mTzSelected = -1;
      for (int i = 0; i < kNumTimezones; i++) {
-@@ -282,6 +293,11 @@ void NanoMenu::buildTimezoneList() {
+@@ -282,6 +294,11 @@ void NanoMenu::buildTimezoneList() {
              mTzSelected = i;
          }
      }
@@ -90073,7 +90074,7 @@ index b44ae98de35..78dc9eba19a 100644
      // Fallback when the saved tz id is not in the list: prefer London (the web
      // default), then index 0, so the globe always opens on a sensible location.
      if (mTzSelected < 0 || mTzSelected >= (int)mTzEntries.size()) {
-@@ -291,6 +307,179 @@ void NanoMenu::buildTimezoneList() {
+@@ -291,6 +308,164 @@ void NanoMenu::buildTimezoneList() {
      }
  }
  
@@ -90139,7 +90140,7 @@ index b44ae98de35..78dc9eba19a 100644
 +}
 +
 +// Online at the time zone step: set the clock from the internet and look the zone up from the
-+// connection's IP address (ipapi.co, then ip-api.com), off the render thread.
++// connection's IP address (ipapi.co, then ip-api.com; NanoSetupTzLookup.h), off the render thread.
 +void NanoMenu::tzAutoDetectAsync() {
 +    int st = mTzAutoState.load();
 +    if (st == 1 || st == 2) return;   // running, or found: once per setup; a failure tries again
@@ -90153,28 +90154,13 @@ index b44ae98de35..78dc9eba19a 100644
 +            usleep(250 * 1000);
 +        }
 +        mTzAutoClockSet = setClockFromInternet();
-+        auto fetch = [](const char* cmd) {
-+            std::string out;
-+            if (FILE* f = popen(cmd, "r")) {
-+                char buf[128] = {};
-+                if (fgets(buf, sizeof(buf), f)) out = buf;
-+                pclose(f);
-+            }
-+            while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
-+            // An Olson id ("America/Los_Angeles"); anything else is an error page.
-+            if (out.find('/') == std::string::npos || out.size() > 48) return std::string();
-+            for (char c : out)
-+                if (!isalnum((unsigned char)c) && c != '/' && c != '_' && c != '-' && c != '+') return std::string();
-+            return out;
-+        };
 +        std::string id;
 +        for (int attempt = 0; attempt < 2 && id.empty(); attempt++) {
 +            if (attempt) {
 +                if (!setupOnline()) break;
 +                usleep(1500 * 1000);   // DNS can lag a fresh connection by a moment
 +            }
-+            id = fetch("curl -s --max-time 6 https://ipapi.co/timezone/ 2>/dev/null");
-+            if (id.empty()) id = fetch("curl -s --max-time 6 'http://ip-api.com/line/?fields=timezone' 2>/dev/null");
++            id = tzlookup::lookup();   // ipapi.co, then ip-api.com, through the Http seam
 +        }
 +        if (id.empty()) { mTzAutoState = 3; return; }
 +        mTzAutoOffMin = tzStandardOffset(id);
@@ -90253,7 +90239,7 @@ index b44ae98de35..78dc9eba19a 100644
  // ---------------------------------------------------------------------------
  // Setup script
  // ---------------------------------------------------------------------------
-@@ -428,46 +617,95 @@ void NanoMenu::setupLogTailThreadFunc() {
+@@ -428,46 +603,95 @@ void NanoMenu::setupLogTailThreadFunc() {
  // Transitions
  // ---------------------------------------------------------------------------
  
@@ -90369,7 +90355,7 @@ index b44ae98de35..78dc9eba19a 100644
      float speed = 0.08f;
  
      mSetupTransitionAlpha -= speed;
-@@ -477,6 +715,7 @@ void NanoMenu::updateSetupTransition() {
+@@ -477,6 +701,7 @@ void NanoMenu::updateSetupTransition() {
      if (mSetupTransitionAlpha <= 0.0f) {
          // Switch step at midpoint, then fade in
          mSetupStep = mSetupTransitionTarget;
@@ -90377,7 +90363,7 @@ index b44ae98de35..78dc9eba19a 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +738,37 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,6 +724,37 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -90415,7 +90401,7 @@ index b44ae98de35..78dc9eba19a 100644
          } else {
              mMenuState = MENU_SETUP_WIZARD;
          }
-@@ -530,19 +800,30 @@ void NanoMenu::handleSetupSelect() {
+@@ -530,19 +786,30 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
@@ -90454,7 +90440,7 @@ index b44ae98de35..78dc9eba19a 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -573,12 +854,16 @@ void NanoMenu::handleSetupBack() {
+@@ -573,12 +840,16 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
          break;
@@ -90471,7 +90457,7 @@ index b44ae98de35..78dc9eba19a 100644
      case SETUP_FINISH:
          // No going back from finish
          break;
-@@ -595,6 +880,9 @@ void NanoMenu::handleSetupUp() {
+@@ -595,6 +866,9 @@ void NanoMenu::handleSetupUp() {
      case SETUP_WIFI:
          handleWifiScreenUp();
          break;
@@ -90481,7 +90467,7 @@ index b44ae98de35..78dc9eba19a 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -603,6 +891,12 @@ void NanoMenu::handleSetupUp() {
+@@ -603,6 +877,12 @@ void NanoMenu::handleSetupUp() {
          if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
          break;
      }
@@ -90494,7 +90480,7 @@ index b44ae98de35..78dc9eba19a 100644
      default:
          break;
      }
-@@ -616,6 +910,9 @@ void NanoMenu::handleSetupDown() {
+@@ -616,6 +896,9 @@ void NanoMenu::handleSetupDown() {
      case SETUP_WIFI:
          handleWifiScreenDown();
          break;
@@ -90504,7 +90490,7 @@ index b44ae98de35..78dc9eba19a 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -626,6 +923,12 @@ void NanoMenu::handleSetupDown() {
+@@ -626,6 +909,12 @@ void NanoMenu::handleSetupDown() {
          if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
          break;
      }
@@ -90517,7 +90503,7 @@ index b44ae98de35..78dc9eba19a 100644
      default:
          break;
      }
-@@ -658,19 +961,29 @@ void NanoMenu::handleSetupStart() {
+@@ -658,19 +947,29 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
@@ -90553,7 +90539,7 @@ index b44ae98de35..78dc9eba19a 100644
      case SETUP_FINISH:
          finishSetupWizard();
          break;
-@@ -756,23 +1069,7 @@ void NanoMenu::renderSetupWizard() {
+@@ -756,23 +1055,7 @@ void NanoMenu::renderSetupWizard() {
      // steps early-return through renderNetWizard() below, so this must run before them.
      if (mNdsTheme) renderSetupNdsBackdrop();
  
@@ -90578,7 +90564,7 @@ index b44ae98de35..78dc9eba19a 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -830,13 +1127,13 @@ void NanoMenu::renderSetupWizard() {
+@@ -830,13 +1113,13 @@ void NanoMenu::renderSetupWizard() {
  
      // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
      // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
@@ -90595,7 +90581,7 @@ index b44ae98de35..78dc9eba19a 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1160,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1146,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -90608,7 +90594,7 @@ index b44ae98de35..78dc9eba19a 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1234,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1220,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -90629,7 +90615,7 @@ index b44ae98de35..78dc9eba19a 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1355,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1341,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -90639,7 +90625,7 @@ index b44ae98de35..78dc9eba19a 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1103,11 +1419,113 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,11 +1405,113 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -90754,7 +90740,7 @@ index b44ae98de35..78dc9eba19a 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
        lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
-@@ -1204,13 +1622,12 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1204,13 +1608,12 @@ void NanoMenu::renderSetupInstalling() {
                     lfs, r, g, b, alpha * 0.92f, 0);
      }
  
@@ -118831,6 +118817,106 @@ index 00000000000..590889a0aaa
 +}
 +
 +}  // namespace settingrows
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSetupTzLookup.h b/frameworks/base/cmds/gammaos-nano/NanoSetupTzLookup.h
+new file mode 100644
+index 00000000000..90e4540fbca
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSetupTzLookup.h
+@@ -0,0 +1,94 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoSetupTzLookup: setup's time zone from the connection's IP address (SETUP-PACKINS, W40-D9a).
++//
++// At the time zone step, a connected setup asks ipapi.co for the zone, then ip-api.com, and opens
++// the globe on the answer (NanoMenu::tzAutoDetectAsync). Both lookups go through the Http seam
++// (platform/seams/Http.h): Android runs the same "curl -s --max-time 6 URL" words the site ran before
++// (platform/firmware/Http.cpp), Linux uses libcurl, and the host sends them to the fixture server.
++// The rules are the site's own, moved here so both builds and the unit test share one copy:
++//
++//   - the two URLs, in order, and the request: no redirects, a 6 s limit, curl's own User-Agent;
++//   - what counts as an answer: the body's first line, trimmed, if it is an Olson id
++//     ("America/Los_Angeles"); anything else (an error page, a rate-limit message) is no answer.
++//
++// Header-only. Only lookup calls the seam, and it blocks: call it off the render thread.
++#pragma once
++
++#include <stdint.h>
++
++#include <cctype>
++#include <string>
++
++#include "platform/seams/Http.h"
++
++namespace android {
++namespace tzlookup {
++
++// The services, asked in this order; the second only when the first gave no answer.
++constexpr const char* kPrimaryUrl = "https://ipapi.co/timezone/";
++constexpr const char* kFallbackUrl = "http://ip-api.com/line/?fields=timezone";
++// curl -s --max-time 6, as before.
++constexpr int kTimeoutSec = 6;
++// The site read one line of up to 127 bytes (fgets into 128). The seam's get needs a cap: an answer
++// is a short line, so a longer body is cut here and only its first line is read, as before.
++constexpr int64_t kCapBytes = 512;
++// The longest zone id accepted.
++constexpr size_t kMaxIdLength = 48;
++
++// The request "curl -s --max-time 6 URL" made: no -L, no -A.
++inline nanoseam::http::Request request(const char* url) {
++    nanoseam::http::Request r;
++    r.url = url;
++    r.timeoutSec = kTimeoutSec;
++    r.followRedirects = false;
++    return r;
++}
++
++// A zone id the wizard accepts: letters, digits and "/_-+", with a "/" in it, at most kMaxIdLength.
++inline bool zoneIdOk(const std::string& id) {
++    if (id.empty() || id.size() > kMaxIdLength || id.find('/') == std::string::npos) return false;
++    for (char c : id)
++        if (!isalnum(static_cast<unsigned char>(c)) && c != '/' && c != '_' && c != '-' && c != '+')
++            return false;
++    return true;
++}
++
++// The zone in a service's answer: its first line (as fgets read it, at most 127 bytes), with trailing
++// newlines and spaces removed; "" when that is not a zone id.
++inline std::string zoneFrom(const std::string& body) {
++    std::string out = body.substr(0, body.find('\n') == std::string::npos ? body.size() : body.find('\n') + 1);
++    if (out.size() > 127) out.resize(127);
++    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
++    return zoneIdOk(out) ? out : std::string();
++}
++
++// One lookup: the first service, then the second; "" when neither answered with a zone. Blocks for
++// up to two timeouts. The answer is read whatever the transfer's status, as the curl program without
++// --fail printed the body of an error answer too: zoneFrom refuses what is not a zone.
++inline std::string lookup() {
++    for (const char* url : {kPrimaryUrl, kFallbackUrl}) {
++        std::string body;
++        nanoseam::http::get(request(url), &body, kCapBytes);
++        std::string id = zoneFrom(body);
++        if (!id.empty()) return id;
++    }
++    return std::string();
++}
++
++}  // namespace tzlookup
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShadeCompile.cpp b/frameworks/base/cmds/gammaos-nano/NanoShadeCompile.cpp
 new file mode 100644
@@ -283786,6 +283872,72 @@ index 00000000000..53e87d0cb91
 +    const std::string modes = "docked:Docked,dual:Dual Screen,mirror:Mirror";
 +    EXPECT_EQ(listOptionsShown(kDisplayModeKey, modes, noAccel), modes);
 +    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
+new file mode 100644
+index 00000000000..7e6cbb00a16
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoSetupTzLookup.h's rules (W40-D9a): the setup wizard's time zone lookup, the same on both builds.
++#include <gtest/gtest.h>
++
++#include "NanoSetupTzLookup.h"
++
++using namespace android::tzlookup;
++
++TEST(SetupTzLookup, TheRequestIsTheOldCurlWords) {
++    // curl -s --max-time 6 URL: no redirects, no User-Agent of its own.
++    const auto r = request(kPrimaryUrl);
++    EXPECT_EQ(r.url, "https://ipapi.co/timezone/");
++    EXPECT_EQ(r.timeoutSec, 6);
++    EXPECT_FALSE(r.followRedirects);
++    EXPECT_TRUE(r.userAgent.empty());
++    EXPECT_TRUE(r.headers.empty());
++    EXPECT_FALSE(r.headOnly);
++    EXPECT_TRUE(nanoseam::http::requestAllowed(r));
++    EXPECT_STREQ(kFallbackUrl, "http://ip-api.com/line/?fields=timezone");
++    EXPECT_TRUE(nanoseam::http::requestAllowed(request(kFallbackUrl)));
++}
++
++TEST(SetupTzLookup, AnAnswerIsAZoneOnItsFirstLine) {
++    EXPECT_EQ(zoneFrom("America/Los_Angeles\n"), "America/Los_Angeles");
++    EXPECT_EQ(zoneFrom("Europe/Berlin"), "Europe/Berlin");
++    EXPECT_EQ(zoneFrom("America/Argentina/Buenos_Aires \r\n"), "America/Argentina/Buenos_Aires");
++    EXPECT_EQ(zoneFrom("Etc/GMT+5\nsecond line"), "Etc/GMT+5");
++    EXPECT_EQ(zoneFrom("America/Port-au-Prince\n"), "America/Port-au-Prince");
++}
++
++TEST(SetupTzLookup, AnythingElseIsNoAnswer) {
++    EXPECT_EQ(zoneFrom(""), "");
++    EXPECT_EQ(zoneFrom("UTC\n"), "");                         // no "/"
++    EXPECT_EQ(zoneFrom("<html><body>Too many requests"), "");  // an error page
++    EXPECT_EQ(zoneFrom("RateLimited / try later\n"), "");      // a space inside
++    EXPECT_EQ(zoneFrom("Europe/Berlin;reboot\n"), "");
++    EXPECT_EQ(zoneFrom("\nEurope/Berlin\n"), "");               // only the first line counts
++    EXPECT_EQ(zoneFrom(std::string(49, 'a') + "/b"), "");       // too long
++    EXPECT_EQ(zoneFrom("a/" + std::string(200, 'b')), "");      // cut at 127, still too long
++}
++
++TEST(SetupTzLookup, TheCapLeavesRoomForALine) {
++    EXPECT_GE(kCapBytes, 128);
++    EXPECT_EQ(kMaxIdLength, 48u);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp
 new file mode 100644

@@ -1464,6 +1464,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSetupTzLookup.h",
     "nano:platform/seams/Keyboards.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1867,6 +1868,11 @@
   "NanoSdMove.h": {
    "includes": [
     "nano:NanoAppFiles.h"
+   ]
+  },
+  "NanoSetupTzLookup.h": {
+   "includes": [
+    "nano:platform/seams/Http.h"
    ]
   },
   "NanoShadeCompile.cpp": {
@@ -5811,6 +5817,12 @@
     "nano:NanoSettingRows.h"
    ]
   },
+  "test/unit/NanoSetupTzLookup_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSetupTzLookup.h"
+   ]
+  },
   "test/unit/NanoStorageUse_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -9463,6 +9475,12 @@
    "needs": {}
   },
   "test/unit/NanoSettingRows_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSetupTzLookup_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

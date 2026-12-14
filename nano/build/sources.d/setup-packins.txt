@@ -1,0 +1,4 @@
+# SETUP-PACKINS (W40-D9): setup's time zone lookup on the Http seam (NanoSetupTzLookup.h). Header-only:
+# the setup wizard includes it, and its rules' test is a unit test.
+[test-unit]
+test/unit/NanoSetupTzLookup_test.cpp

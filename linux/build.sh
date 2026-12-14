@@ -328,6 +328,7 @@ archive - retroarch-presets mods/retroarch-shaders
 step archive "nano_tree.py export-assets, filtered by package/thimsy-data/assets.list -> dl/thimsy-src/nano-assets-$SHA.tar.gz (package thimsy-data)"
 step theme "scripts/colorful_theme.sh prepare (HEAD's, downloads in dl/colorful-theme) into the export before the filter, Slate removed, and mods/nano-theme.props as .thimsy-defaults/ (OA-1)"
 step arcade "mods/buttonmap-arcade's tables and FinalBurn Neo's licence (HEAD's) into the export's nano_xmb/buttonmap/arcade/ before the filter (W37-arcade)"
+step sound "scripts/boot_sound.sh fetch (HEAD's, download in dl/boot-sound) into the export's nano_xmb/audio/esde_boot.mp3 before the filter (W40-D9a)"
 if [ "$dry" = 0 ]; then
   [ -f "$REPO/tools/nano-tree/nano_tree.py" ] ||
     die 1 "tools/nano-tree/nano_tree.py is missing (step G0); cannot export the assets"
@@ -338,7 +339,7 @@ if [ "$dry" = 0 ]; then
   # by the script mods/50-nano.sh runs, at HEAD, with the same pins and console
   # pictures, so both builds ship the same tree; the filter below still applies
   # assets.list to it. Slate is not shipped, as on Android.
-  git -C "$REPO" archive -o "$assets/theme-src.tar" HEAD scripts/colorful_theme.sh mods/console-pictures
+  git -C "$REPO" archive -o "$assets/theme-src.tar" HEAD scripts/colorful_theme.sh mods/console-pictures scripts/boot_sound.sh
   mkdir -p "$assets/theme-src"
   tar -xf "$assets/theme-src.tar" -C "$assets/theme-src"
   theme_sh="$assets/theme-src/scripts/colorful_theme.sh"
@@ -362,6 +363,14 @@ if [ "$dry" = 0 ]; then
   if [ -s "$arcade/fbneo.tsv" ] && [ ! -s "$arcade/LICENSE.fbneo.txt" ]; then
     die 1 "fbneo.tsv without LICENSE.fbneo.txt: FinalBurn Neo's data needs its licence beside it"
   fi
+  # The ES-DE home's startup sound (FEATURE-GAPS E-19; W40-D9a), the file
+  # Android's mods/57-boot-sound.sh installs, by the same script and pin at
+  # HEAD: Nano plays it from nano_xmb/audio/ (/system/etc links there).
+  # assets.list keeps it (ASSETS.md:172).
+  sound="$(bash "$assets/theme-src/scripts/boot_sound.sh" fetch "$DL/boot-sound")" ||
+    die 1 "the ES-DE startup sound could not be fetched (scripts/boot_sound.sh)"
+  mkdir -p "$assets/export/nano_xmb/audio"
+  cp "$sound" "$assets/export/nano_xmb/audio/esde_boot.mp3"
   # The licence texts legal-info saves with the package (thimsy-data.mk's
   # LICENSE_FILES), at HEAD like the rest: ATTRIBUTION.md and NOTICE.
   mkdir -p "$assets/licences"

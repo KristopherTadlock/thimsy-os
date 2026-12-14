@@ -681,8 +681,6 @@ const char* const kSharedShellCommands[] = {
     "cmd alarm set-timezone Europe/Berlin",                                                // PS3Menu:12223
     "curl -sI --max-time 8 http://example.com 2>/dev/null | grep -i '^date:'",            // PS3Menu:18404
     "cmd alarm set-time 1767225600000 2>/dev/null",                                        // PS3Menu:18419
-    "curl -s --max-time 6 https://ipapi.co/timezone/ 2>/dev/null",                        // SetupWizard:404
-    "curl -s --max-time 6 'http://ip-api.com/line/?fields=timezone' 2>/dev/null",         // SetupWizard:405
     // Streaming.
     "/system/bin/curl -s -L --max-time 15 -A 'gammaos-nano-iptv' 'https://h/x.m3u8' 2>/dev/null",  // Hls:147
     "/system/bin/curl -s -L --max-time 8 --http0.9 -H 'Icy-MetaData: 0' -r 0-8191 -A 'gammaos-nano-radio' "
