@@ -568,7 +568,7 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    [--output <connector>] --rotation <deg> --cgroup <launch-<n>/game> --launch
    /run/thimsy/launch.json` (and `--sysfs <root>/sys` under `--root`; the paths are under the
    root there) in `launch-<n>/stage`, in its own session, with
-   `RLIMIT_RTPRIO` 2 (and, as nano, Nano's own `RLIMIT_NICE` 40 and `RLIMIT_MEMLOCK` 512 MiB, for
+   `RLIMIT_RTPRIO` 2 (and, as nano, Nano's own `RLIMIT_NICE` 40 and no `RLIMIT_MEMLOCK`, for
    the overlay and the rescue screen it starts, then `no_new_privs`), the launch channel as fd 3,
    and `THIMSY_LAUNCH_ID=<n>`,
    `THIMSY_LAUNCH_KIND=<kind>`, `THIMSY_LAUNCH_FD=3` and `THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-<n>`

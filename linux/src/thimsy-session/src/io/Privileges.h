@@ -19,6 +19,7 @@
 // own RLIMIT_RTPRIO: the stage with Nano's nice and memlock limits, the game with none.
 #pragma once
 
+#include <sys/resource.h>
 #include <sys/types.h>
 
 #include <string>
@@ -33,7 +34,9 @@ namespace session {
 // preExec then returns false and the child exits 126.
 bool dropPrivileges(bool asNano, uid_t uid, gid_t gid, std::string* err);
 
-// setrlimit for each limit that is not negative (soft and hard alike).
+// A UserLimits value as setrlimit takes it: kNoLimit is RLIM_INFINITY, any other the number.
+rlim_t rlimitFor(long long value);
+// setrlimit for each limit that is not negative (soft and hard alike, rlimitFor's value).
 bool applyLimits(const UserLimits& limits, std::string* err);
 // setgroups(groups), setresgid, setresuid, then checks that no id was left as root. Every capability
 // goes with uid 0 (no ambient set is raised).

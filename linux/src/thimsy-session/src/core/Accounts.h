@@ -47,11 +47,19 @@ Accounts readAccounts(const std::string& root);
 struct UserLimits {
     int rtprio = -1;               // RLIMIT_RTPRIO: SCHED_FIFO up to this priority
     int nice = -1;                 // RLIMIT_NICE: nice down to 20 - nice
-    long long memlockBytes = -1;   // RLIMIT_MEMLOCK: what mlockall may lock
+    long long memlockBytes = -1;   // RLIMIT_MEMLOCK: what mlockall may lock; kNoLimit for no limit
 };
-// Nano's (and its scraper's): SCHED_FIFO 80 for the render thread, nice -20, mlockall's 512 MiB
-// (gammaos-nano.rc's rlimit memlock, the Android figure).
-constexpr UserLimits kNanoLimits{80, 40, 512LL * 1024 * 1024};
+// A limit's value for "unlimited" (RLIM_INFINITY; io/Privileges.cpp applyLimits).
+constexpr long long kNoLimit = 0x7fffffffffffffffLL;
+// Nano's (and its scraper's): SCHED_FIFO 80 for the render thread, nice -20, and no limit on locked
+// memory. gammaos-nano.rc gives Nano "rlimit memlock" 512 MiB on nano-144, but beside CAP_IPC_LOCK,
+// which makes the kernel skip the limit; uid 1000 here has no capability, so the figure itself
+// would bind. Nano's mlockall(MCL_CURRENT | MCL_FUTURE) (NanoMenu.cpp; the overlay and the rescue
+// screen call it too) is refused with ENOMEM when the process's whole address space, not what it
+// has touched, is over the limit (threads' stacks, the GPU driver's and the fonts' mappings count
+// in full), and Nano then only logs it and runs unpinned; had it passed, every later mapping over
+// the limit would fail instead. No limit is what the capability gave Nano on Android.
+constexpr UserLimits kNanoLimits{80, 40, kNoLimit};
 
 // The supplementary groups of Nano's user: the GPU (video, render), input and sound. A port's game
 // adds uinput (OA-45); the stage and Nano never have it (padd owns /dev/uinput's pads).
