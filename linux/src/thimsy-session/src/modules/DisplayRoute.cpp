@@ -8,6 +8,7 @@
 
 #include "core/AudioRoute.h"
 #include "core/DisplayRoute.h"
+#include "core/DualScreen.h"  // kKeyDisplayMainNow
 #include "core/Module.h"
 #include "io/Sysfs.h"
 #include "thimsy/json.h"
@@ -75,6 +76,7 @@ class DisplayRouteModule : public Module {
         d.uevents("drm");
         d.watch(kKeyDisplayMode);
         d.watch(kKeyDisplayPanelNotice);
+        d.watch(kKeyDisplayMainNow);   // Dual Screen's main screen (core/DualScreen.h)
         d.watch(kGamePidKey);
     }
 
@@ -136,6 +138,7 @@ class DisplayRouteModule : public Module {
         f.mode = ctx.store().get(kKeyDisplayMode);
         f.listed = listed_;
         f.panelNotice = ctx.store().get(kKeyDisplayPanelNotice) == "1";
+        f.dualMain = ctx.store().get(kKeyDisplayMainNow);
         f.connected = connectedConnectors(ctx.sysfs());
         return f;
     }

@@ -352,6 +352,108 @@ bool planLeases(const Card& card, const std::vector<std::string>& connectors, st
     return true;
 }
 
+bool readModes(int fd, const IoctlFn& io, uint32_t connectorId, std::vector<Mode>* out, std::string* err) {
+    // One mode asked for in the first call, so the kernel does not probe (as readConnector), then the
+    // list at its count; asked again if it grew between the calls.
+    std::vector<struct drm_mode_modeinfo> modes(1);
+    for (int tries = 0; tries < 4; ++tries) {
+        const uint32_t asked = static_cast<uint32_t>(modes.size());
+        struct drm_mode_get_connector c;
+        memset(&c, 0, sizeof(c));
+        c.connector_id = connectorId;
+        c.count_modes = asked;
+        c.modes_ptr = ptr(modes.data());
+        if (io(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) != 0) {
+            return fail(err, "GETCONNECTOR " + std::to_string(connectorId));
+        }
+        if (c.count_modes > asked) {
+            modes.assign(c.count_modes, drm_mode_modeinfo());
+            continue;
+        }
+        out->clear();
+        for (uint32_t i = 0; i < c.count_modes; ++i) {
+            const struct drm_mode_modeinfo& m = modes[i];
+            Mode mode;
+            mode.width = m.hdisplay;
+            mode.height = m.vdisplay;
+            mode.refreshHz = m.vrefresh;
+            mode.preferred = (m.type & DRM_MODE_TYPE_PREFERRED) != 0;
+            mode.interlaced = (m.flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) != 0;
+            const uint8_t* raw = reinterpret_cast<const uint8_t*>(&m);
+            mode.info.assign(raw, raw + sizeof(m));
+            out->push_back(mode);
+        }
+        return true;
+    }
+    errno = EAGAIN;
+    return fail(err, "GETCONNECTOR " + std::to_string(connectorId) + " kept changing");
+}
+
+bool crtcLit(int fd, const IoctlFn& io, uint32_t crtcId, bool* lit, std::string* err) {
+    struct drm_mode_crtc c;
+    memset(&c, 0, sizeof(c));
+    c.crtc_id = crtcId;
+    if (io(fd, DRM_IOCTL_MODE_GETCRTC, &c) != 0) return fail(err, "GETCRTC " + std::to_string(crtcId));
+    *lit = c.mode_valid != 0;
+    return true;
+}
+
+uint32_t freeCrtc(const Card& card, const std::string& connector, const std::vector<uint32_t>& taken,
+                  std::string* why) {
+    const Connector* c = card.connector(connector);
+    if (!c) {
+        if (why) *why = connector + " is not on the card";
+        return 0;
+    }
+    for (uint32_t crtc : c->crtcs) {
+        if (!contains(taken, crtc) && contains(card.crtcs, crtc)) return crtc;
+    }
+    if (why) *why = "every CRTC " + connector + " can use is lit";
+    return 0;
+}
+
+bool setCrtc(int fd, const IoctlFn& io, uint32_t crtcId, uint32_t connectorId, uint32_t fbId, const Mode& mode,
+             std::string* err) {
+    struct drm_mode_crtc c;
+    memset(&c, 0, sizeof(c));
+    if (mode.info.size() != sizeof(c.mode)) {
+        errno = EINVAL;
+        return fail(err, "SETCRTC " + std::to_string(crtcId) + " with no mode");
+    }
+    uint32_t conn = connectorId;
+    c.crtc_id = crtcId;
+    c.fb_id = fbId;
+    c.set_connectors_ptr = ptr(&conn);
+    c.count_connectors = 1;
+    memcpy(&c.mode, mode.info.data(), sizeof(c.mode));
+    c.mode_valid = 1;
+    if (io(fd, DRM_IOCTL_MODE_SETCRTC, &c) != 0) return fail(err, "SETCRTC " + std::to_string(crtcId));
+    return true;
+}
+
+bool crtcOff(int fd, const IoctlFn& io, uint32_t crtcId, std::string* err) {
+    struct drm_mode_crtc c;
+    memset(&c, 0, sizeof(c));
+    c.crtc_id = crtcId;
+    if (io(fd, DRM_IOCTL_MODE_SETCRTC, &c) != 0) return fail(err, "SETCRTC " + std::to_string(crtcId) + " off");
+    return true;
+}
+
+int pageFlip(int fd, const IoctlFn& io, uint32_t crtcId, uint32_t fbId) {
+    struct drm_mode_crtc_page_flip f;
+    memset(&f, 0, sizeof(f));
+    f.crtc_id = crtcId;
+    f.fb_id = fbId;
+    if (io(fd, DRM_IOCTL_MODE_PAGE_FLIP, &f) != 0) return errno != 0 ? errno : EIO;
+    return 0;
+}
+
+bool removeFb(int fd, const IoctlFn& io, uint32_t fbId, std::string* err) {
+    uint32_t id = fbId;
+    if (io(fd, DRM_IOCTL_MODE_RMFB, &id) != 0) return fail(err, "RMFB " + std::to_string(fbId));
+    return true;
+}
+
 bool setMaster(int fd, const IoctlFn& io, std::string* err) {
     if (io(fd, DRM_IOCTL_SET_MASTER, nullptr) != 0) return fail(err, "SET_MASTER");
     return true;

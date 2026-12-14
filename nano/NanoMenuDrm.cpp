@@ -372,6 +372,7 @@ int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count) = nu
 int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
                          const struct drm_mode_modeinfo* current) = nullptr;
 void (*sDrmPlatformFrameHook)() = nullptr;
+void (*sDrmPlatformStopHook)() = nullptr;
 
 // ---------------------------------------------------------------------------
 // EGL setup
@@ -3398,6 +3399,9 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
 // Stop DRM direct rendering (HWC has taken over)
 void drmStop() {
     if (!sDrmActive) return;
+    // The platform's stop hook (NanoMenuDrm.h; never set by the firmware): what it lit on sDrmFd goes
+    // before the rings and the card do.
+    if (sDrmPlatformStopHook) sDrmPlatformStopHook();
     sDrmActive = false;
     // GammaOS: release the SurfaceFlinger composition gate now that HWC
     // owns the display again. Mirrors the set at drmEarlySplash().

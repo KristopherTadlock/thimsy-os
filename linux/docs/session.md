@@ -351,8 +351,10 @@ uncompiled). The `DisplayRoute` module (`src/modules/DisplayRoute.{h,cpp}`, the 
   `HDMI-A-1`) reads `connected` in `/sys/class/drm/card<N>-<connector>/status`. Nano then shows on
   that output alone, with the panel off. While Nano asks for the built-in screen for a dock notice
   (`sys.thimsy.display.panel_notice`), the output is the panel, still docked.
-- Otherwise the panel. `dual` and `mirror` leave Nano on the panel until DUAL-1b2 and MIRROR (their
-  choices are hidden on Linux; DUAL-1a's leases for games are below). A device whose `device.json` lists no output never docks.
+- Arranged as Dual Screen (`DualScreen`'s `sys.gammaos.display.main_now`, below), the main screen:
+  the listed output for `monitor`, the panel for `panel`, never docked (DUAL-1b2, CU-DUAL-11).
+- Otherwise the panel. `mirror`, and `dual` while the screens are not arranged as Dual Screen, leave
+  Nano on the panel (Mirror is MIRROR; Dual Screen's choice is hidden until DUAL-1b3). A device whose `device.json` lists no output never docks.
 
 It publishes `sys.thimsy.display.hdmi` and `.external` at start and at each change, and `.docked`
 and `.output` when the route changes, except while a game runs: the game keeps the screen it opened,
@@ -395,8 +397,10 @@ code in libthimsy's `thimsy/kms.h`):
   (DUAL-1b2; until then `0`, so the choice stays hidden and nothing below happens on a device). While
   the mode is `dual`, the first connected output `device.json` lists and a connected panel connector
   (DSI, eDP, LVDS, DPI) are both up, it publishes `sys.gammaos.display.main_now` (`monitor`, or
-  `panel` when `persist.gammaos.display.main` is `panel`), which Nano's Main Screen row reads. It
-  follows drm hotplugs (settled 1 s) and both keys.
+  `panel` when `persist.gammaos.display.main` is `panel`), which Nano's Main Screen row reads and
+  `DisplayRoute` follows, and `sys.thimsy.display.second` (the second screen's connector), which
+  Nano's home lights beside the main screen (DUAL-1b2, CU-DUAL-9). It follows drm hotplugs (settled
+  1 s) and both keys.
 - **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
   the card and makes two leases (`kms::planLeases`: each screen a CRTC and a primary plane of its
   own, the other planes to the first screen that can use them). The main screen's goes to the game,
@@ -806,7 +810,7 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.audio.headphones` | EQ's `Jack` module, on every change | thimsy-eq's plugin (Speaker Only); AUDIO-BT's Multi-Volume | `1` while a plug is in the headphone jack, else `0`. From the jack's extcon (`HEADPHONE=1` or `MICROPHONE=1`, Android's source), re-read at each extcon uevent, or from its input switch (`SW_HEADPHONE_INSERT`, `SW_MICROPHONE_INSERT`), read with `EVIOCGSW` every 500 ms only while Enable EQ with Speaker Only, or Multi-Volume, needs it (DECISIONS.md CU-EQ-9). |
 | `THIMSY_AUDIO_EQ` (Nano's and each game's environment) | EQ's `Jack` module | `/etc/alsa/conf.d/30-eq.conf` | `plugin` when thimsy-eq's alsa-lib plugin for the program's ABI is on the image, else `plain` (unset is `plain`): which end AUDIO-ROUTE's `thimsy_pre` takes (CU-EQ-6). |
 | `sys.thimsy.audio.a2dp` | AUDIO-BT's `thimsy-btaudio` (not a module) | AUDIO-ROUTE's `AudioCard` module (the card rule); the session's volume (through the card) | `1` while a Bluetooth sink is connected and forwarded to; removed otherwise, and by `D35bluetooth stop` (`bluetooth.md`, Bluetooth audio). |
-| `sys.thimsy.display.leases`, `.dual`, `.leased`; `sys.gammaos.display.main_now` | DUAL-1's `DualScreen` module | Nano (`Cap::DualScreen` reads `.dual`; the Main Screen row reads `main_now`); a device check (`.leases`, `.leased`) | Dual Screen, above. |
+| `sys.thimsy.display.leases`, `.dual`, `.leased`, `.second`; `sys.gammaos.display.main_now` | DUAL-1's `DualScreen` module | Nano (`Cap::DualScreen` reads `.dual`; the Main Screen row and `DisplayRoute` read `main_now`; the home lights `.second`); a device check (`.leases`, `.leased`) | Dual Screen, above. |
 | `sys.thimsy.audio.card` | AUDIO-ROUTE's `AudioCard` module | Nano's `AudioAlsa` (under `launch`), the routing PCM (`type thimsy_route`, under `live`) | The card the session chose, `0` to `7`, written on every change of the choice (Sound card, above). |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under

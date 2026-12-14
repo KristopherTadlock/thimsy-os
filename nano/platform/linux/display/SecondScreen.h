@@ -1,0 +1,143 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Dual Screen's second screen at the Linux home (DUAL-1b2; DECISIONS.md CU-DUAL-9 to CU-DUAL-11): the
+// parts of platform/linux/SecondScreenSeam.cpp that need no GPU, unit-tested in
+// platform/linux/tests/secondscreen_test.cpp.
+//
+// The home holds the card (Nano is its master, display/Display.h). While thimsy-session arranges Dual
+// Screen it names the main screen as the output (sys.thimsy.display.output), which Nano's splash
+// lights as before, and the second one in kSecondKey. The seam lights that second connector itself,
+// on a CRTC the splash left off (the splash turns every other CRTC off, so each splash lights it
+// again), at its own mode, and flips its own three buffers there. Nano's Dual Screen pass draws into
+// them through the seam's surface, as nano-144 draws into SurfaceFlinger's layer on the second
+// display.
+//
+// - plan(): the connector's CRTC (the first it can use that is not lit), its mode (a monitor's
+//   pickOutputMode, the Auto rule the home's own output uses; a panel's preferred mode) and its turn
+//   (a monitor is never turned; a panel by the rotation contract, its own DRM panel orientation
+//   first, as Display.h's chooseRotation for the main panel).
+// - Nano's home draws each frame with one matrix (sDrmRotMat: the main screen's turn and the y-flip a
+//   scanout buffer needs), and the Dual Screen pass draws the second screen with it too. The seam
+//   gives the pass a canvas the matrix fits (canvasSize) and copies it to the second screen's buffer
+//   turned by blitMatrix; when the two screens need the same matrix the pass draws into the buffer
+//   itself (direct).
+// - FlipChain: the three buffers. The first frame is a modeset (SETCRTC); later ones are flips with no
+//   event (the home reads its own flips' events from the same descriptor, drmDrainPageFlipEvents). A
+//   flip refused with EBUSY means the last one is still queued: the frame waits and goes out with the
+//   next present, so the home never waits on the second screen.
+#pragma once
+
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+#include <thimsy/kms.h>
+
+namespace nanolinux {
+namespace secondscreen {
+
+// The session's name of the second screen while Dual Screen is arranged (a connector name such as
+// "HDMI-A-1" or "DSI-1"; "" otherwise). linux/docs/session.md, "Dual Screen".
+constexpr const char kSecondKey[] = "sys.thimsy.display.second";
+
+// A 2x2 matrix stored as Nano's sDrmRotMat is (column-major: m[0] m[1] the first column).
+struct Mat {
+    float m[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+};
+
+// The matrix Nano's home draws a screen turned by turnDeg (0, 90, 180, 270) with: initShaders' quarter
+// turn, then the y-flip a buffer flipped to the screen needs (drmSetupZeroCopy's PRIME flip).
+Mat outputMatrix(int turnDeg);
+// a * b, and a's transpose (its inverse: every matrix here is a turn, a flip or both).
+Mat multiply(const Mat& a, const Mat& b);
+Mat transpose(const Mat& a);
+bool isIdentity(const Mat& a);
+// Whether the matrix swaps the axes (a quarter turn).
+bool swapsAxes(const Mat& a);
+// What the copy to the second screen's buffer samples the canvas with: the canvas point under the
+// buffer's point q is blitMatrix * q (both in clip space). Identity when the two matrices are one.
+Mat blitMatrix(const Mat& draw, const Mat& out);
+
+// The size Nano lays a screen of mode width x height turned by turnDeg out at (a quarter turn swaps it).
+void logicalSize(uint32_t width, uint32_t height, int turnDeg, int* w, int* h);
+// The canvas the pass draws a screen of logicalW x logicalH into with the matrix `draw`: the logical
+// size, swapped when the matrix swaps the axes (as the home's own buffer is its native size).
+void canvasSize(int logicalW, int logicalH, const Mat& draw, int* w, int* h);
+
+// Whether a connector of this name is a monitor's (HDMI, DP, DVI, VGA ...) rather than a built-in
+// panel's (DSI, eDP, LVDS, DPI, SPI).
+bool isMonitor(const std::string& connector);
+
+// The mode a second screen gets: a monitor's by pickOutputMode (Display.h), a panel's preferred one
+// (else its first). -1 when the list is empty or no monitor mode fits.
+int pickMode(const std::vector<thimsy::kms::Mode>& modes, bool monitor);
+
+// Where and how the second screen is lit.
+struct Plan {
+    std::string connector;
+    uint32_t connectorId = 0;
+    uint32_t crtcId = 0;
+    thimsy::kms::Mode mode;
+    bool monitor = false;
+    int turnDeg = 0;
+};
+
+// The rotation of a panel second screen, from the contract's sources in rotation_source's order
+// (Display.h): rotationSource is that key's text, panelOrientation the connector's DRM property,
+// fbcon the text of fbcon's rotate file ("" when none) and deviceRotation device.json's degrees. 0
+// when none names one.
+int panelTurn(const std::string& rotationSource, const std::string& panelOrientation, const std::string& fbcon,
+              const std::string& deviceRotation);
+
+// Reads the card on fd and plans the connector: false with *why when it is not on the card, not
+// connected, has no CRTC left or no mode. The turn is the caller's (panelTurn) and left 0.
+bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, Plan* out, std::string* why);
+
+// The three buffers of a lit second screen (above).
+class FlipChain {
+ public:
+    static constexpr int kSlots = 3;
+
+    FlipChain(int fd, thimsy::kms::IoctlFn io, const Plan& plan, const uint32_t (&fbIds)[kSlots]);
+
+    // The buffer to draw the next frame into: the frame waiting for its flip if one is, else one
+    // neither on the screen nor queued.
+    int target() const;
+    // Shows target()'s frame: the modeset for the first, else a flip (EBUSY: it waits for the next
+    // present). false with *err when the modeset or a flip is refused for another reason.
+    bool present(std::string* err);
+    // The CRTC turned off (the frame on it is never shown again).
+    void off();
+    bool lit() const { return lit_; }
+    int shown() const { return shown_; }
+    int queued() const { return queued_; }
+    int waiting() const { return waiting_; }
+
+ private:
+    int fd_;
+    thimsy::kms::IoctlFn io_;
+    Plan plan_;
+    uint32_t fbs_[kSlots];
+    bool lit_ = false;
+    int shown_ = -1;    // on the screen
+    int queued_ = -1;   // flipped, not yet known to be on the screen
+    int waiting_ = -1;  // drawn, its flip refused (EBUSY): goes out at the next present
+};
+
+}  // namespace secondscreen
+}  // namespace nanolinux

@@ -95,6 +95,49 @@ struct LeaseSet {
 bool planLeases(const Card& card, const std::vector<std::string>& connectors, std::vector<LeaseSet>* out,
                 std::string* why);
 
+// --- Lighting an output on a card one holds (DUAL-1b2: the home's second screen; CU-DUAL-9) --------
+//
+// The legacy modeset calls: a CRTC shows a framebuffer through its own primary plane, which the
+// driver chose. The caller is the card's master, or holds a lease of the objects.
+
+// One mode of a connector, as the kernel lists it.
+struct Mode {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t refreshHz = 0;       // drm_mode_modeinfo.vrefresh
+    bool preferred = false;       // DRM_MODE_TYPE_PREFERRED
+    bool interlaced = false;      // DRM_MODE_FLAG_INTERLACE or DBLSCAN
+    std::vector<uint8_t> info;    // the kernel's struct drm_mode_modeinfo, as listed: what setCrtc sets
+};
+
+// Connector connectorId's modes, in the kernel's order, as it last listed them: no probe (no EDID
+// read), as readCard. False with *err when a call fails.
+bool readModes(int fd, const IoctlFn& io, uint32_t connectorId, std::vector<Mode>* out, std::string* err);
+
+// Whether the CRTC shows anything now (DRM_IOCTL_MODE_GETCRTC: a valid mode). False with *err when
+// the call fails.
+bool crtcLit(int fd, const IoctlFn& io, uint32_t crtcId, bool* lit, std::string* err);
+
+// The first CRTC that connector can be driven by and that `taken` does not hold, in its order; 0
+// with *why when there is none.
+uint32_t freeCrtc(const Card& card, const std::string& connector, const std::vector<uint32_t>& taken,
+                  std::string* why);
+
+// DRM_IOCTL_MODE_SETCRTC: crtcId shows framebuffer fbId on connectorId at `mode`, synchronously.
+bool setCrtc(int fd, const IoctlFn& io, uint32_t crtcId, uint32_t connectorId, uint32_t fbId, const Mode& mode,
+             std::string* err);
+// The CRTC turned off (SETCRTC with no framebuffer, no connector and no mode).
+bool crtcOff(int fd, const IoctlFn& io, uint32_t crtcId, std::string* err);
+
+// DRM_IOCTL_MODE_PAGE_FLIP of crtcId to fbId at the next vertical blank, without an event (flags 0):
+// the caller reads none, so it never takes a reader's events from the descriptor (Nano's home
+// drains its own flips' events on the same one). 0 when queued; else the errno: EBUSY while the
+// last flip has not landed, so a queued flip also says the one before it is on the screen.
+int pageFlip(int fd, const IoctlFn& io, uint32_t crtcId, uint32_t fbId);
+
+// DRM_IOCTL_MODE_RMFB.
+bool removeFb(int fd, const IoctlFn& io, uint32_t fbId, std::string* err);
+
 // DRM_IOCTL_SET_MASTER and DROP_MASTER on fd. False with *err when refused (another file is master,
 // or the caller may not be).
 bool setMaster(int fd, const IoctlFn& io, std::string* err);

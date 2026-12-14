@@ -33,6 +33,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -309,6 +310,15 @@ class LinuxDisplay : public nanoplat::Display {
     // DisplayRoute reads (it names the panel while the ask stands, and Nano follows, followRoute).
     bool panelAskedForNotice() override { return panelAsked_; }
 
+    // homeScreen (Display.h).
+    HomeScreen homeScreen() const {
+        HomeScreen h;
+        h.shown = !overlay_ && !released_ && scannedOut_ && kms_->active();
+        h.onOutput = onOutput_;
+        h.splashes = splashes_;
+        return h;
+    }
+
     // followRoute (Display.h).
     bool routePending() const { return routePending_.load() && prop(kPowerStateKey) != "sleeping"; }
     bool followRoute() {
@@ -348,45 +358,14 @@ class LinuxDisplay : public nanoplat::Display {
             ALOGI("rotation: %s=%s (drmEarlySplash applied it)", kSfOrientationKey, sf.c_str());
             return;
         }
-        // The order, from device.json's rotation_source (Display.h).
-        enum Source { kDrm, kFbcon, kDeviceJson };
-        const std::string wanted = prop(kRotationSourceKey);
-        Source order[3] = {kDrm, kDeviceJson, kFbcon};
-        if (wanted == "device-json" || wanted == "device-tree") {
-            order[0] = kDeviceJson;
-            order[1] = kDrm;
-            order[2] = kFbcon;
-        } else if (wanted == "fbcon") {
-            order[0] = kFbcon;
-            order[1] = kDeviceJson;
-            order[2] = kDrm;
-        } else if (!wanted.empty() && wanted != "drm-panel-orientation") {
-            ALOGW("rotation: unknown %s=%s; using the DRM property first", kRotationSourceKey, wanted.c_str());
-        }
         const char* source = "no source";
-        int deg = -1;
-        for (int i = 0; i < 3 && deg < 0; i++) {
-            switch (order[i]) {
-                case kDrm:
-                    source = "the DRM panel orientation";
-                    deg = rotationFromPanelOrientation(kms_->panelOrientation());
-                    break;
-                case kFbcon: {
-                    source = "fbcon";
+        const int deg = pickRotation(
+                prop(kRotationSourceKey), [this] { return kms_->panelOrientation(); },
+                [this] {
                     std::string text;
-                    if (readSmallFile(options_.fbconRotatePath, &text)) deg = rotationFromFbcon(text);
-                    break;
-                }
-                case kDeviceJson:
-                    source = "device.json";
-                    deg = rotationFromDegrees(prop(kDeviceRotationKey));
-                    break;
-            }
-        }
-        if (deg < 0) {
-            source = "no source";
-            deg = 0;
-        }
+                    return readSmallFile(options_.fbconRotatePath, &text) ? text : std::string();
+                },
+                [] { return prop(kDeviceRotationKey); }, &source);
         rotation_ = deg;
         ALOGI("rotation: %d degrees (from %s)", deg, source);
     }
@@ -402,6 +381,7 @@ class LinuxDisplay : public nanoplat::Display {
 
     // After a splash or a take-back: which output is lit, its rotation, and what Nano publishes.
     void followOutput() {
+        splashes_++;
         onOutput_ = !output_.empty() && kms_->onOutput();
         if (!output_.empty() && !onOutput_)
             ALOGW("output: %s could not be lit; Nano shows on the panel", output_.c_str());
@@ -652,6 +632,7 @@ class LinuxDisplay : public nanoplat::Display {
     std::atomic<bool> routePending_{false};  // another output named since the last splash (followRoute)
     std::string output_;       // the connector the session named at start; "" for the panels
     bool onOutput_ = false;    // that connector is lit (else the panels are)
+    uint64_t splashes_ = 0;    // splashes and take-backs that lit a screen (homeScreen, Dual Screen)
 };
 
 }  // namespace
@@ -683,6 +664,50 @@ int rotationFromSfOrientation(const std::string& text) {
     if (t == "ORIENTATION_90") return 90;
     if (t == "ORIENTATION_180") return 180;
     if (t == "ORIENTATION_270") return 270;
+    return 0;
+}
+
+int pickRotation(const std::string& wanted, const std::function<std::string()>& panelOrientation,
+                 const std::function<std::string()>& fbcon, const std::function<std::string()>& deviceRotation,
+                 const char** source) {
+    enum Source { kDrm, kFbcon, kDeviceJson };
+    Source order[3] = {kDrm, kDeviceJson, kFbcon};
+    if (wanted == "device-json" || wanted == "device-tree") {
+        order[0] = kDeviceJson;
+        order[1] = kDrm;
+        order[2] = kFbcon;
+    } else if (wanted == "fbcon") {
+        order[0] = kFbcon;
+        order[1] = kDeviceJson;
+        order[2] = kDrm;
+    } else if (!wanted.empty() && wanted != "drm-panel-orientation") {
+        ALOGW("rotation: unknown %s=%s; using the DRM property first", kRotationSourceKey, wanted.c_str());
+    }
+    for (int i = 0; i < 3; i++) {
+        int deg = -1;
+        const char* from = "";
+        switch (order[i]) {
+            case kDrm:
+                from = "the DRM panel orientation";
+                deg = rotationFromPanelOrientation(panelOrientation());
+                break;
+            case kFbcon: {
+                from = "fbcon";
+                const std::string text = fbcon();
+                if (!text.empty()) deg = rotationFromFbcon(text);
+                break;
+            }
+            case kDeviceJson:
+                from = "device.json";
+                deg = rotationFromDegrees(deviceRotation());
+                break;
+        }
+        if (deg >= 0) {
+            if (source) *source = from;
+            return deg;
+        }
+    }
+    if (source) *source = "no source";
     return 0;
 }
 
@@ -913,6 +938,11 @@ bool followRoute() {
 bool routePending() {
     LinuxDisplay* d = sHomeDisplay.load();
     return d != nullptr && d->routePending();
+}
+
+HomeScreen homeScreen() {
+    LinuxDisplay* d = sHomeDisplay.load();
+    return d != nullptr ? d->homeScreen() : HomeScreen();
 }
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options) {

@@ -163,3 +163,65 @@ TEST(Kms, LeasesNeedMaster) {
     close(fa);
     close(fb);
 }
+
+// The lighting calls (DUAL-1b2): modes without a probe, a free CRTC, a modeset, flips that wait for
+// the last one, and the CRTC turned off.
+TEST(Kms, ReadsModesWithoutProbing) {
+    FakeKms k = FakeKms::handheld();
+    k.conns[1].modes = {FakeKms::mode(3840, 2160, 30, false), FakeKms::mode(1920, 1080, 60, true),
+                        FakeKms::mode(1280, 720, 60, false)};
+    std::vector<thimsy::kms::Mode> modes;
+    std::string err;
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, &modes, &err)) << err;
+    EXPECT_EQ(k.probes, 0);
+    ASSERT_EQ(modes.size(), 3u);
+    EXPECT_EQ(modes[1].width, 1920u);
+    EXPECT_EQ(modes[1].height, 1080u);
+    EXPECT_EQ(modes[1].refreshHz, 60u);
+    EXPECT_TRUE(modes[1].preferred);
+    EXPECT_FALSE(modes[0].preferred);
+    EXPECT_EQ(modes[1].info.size(), sizeof(struct drm_mode_modeinfo));
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 170, &modes, &err)) << err;
+    EXPECT_TRUE(modes.empty());
+    EXPECT_FALSE(thimsy::kms::readModes(3, k.fn(), 999, &modes, &err));
+}
+
+TEST(Kms, FindsAFreeCrtc) {
+    FakeKms k = FakeKms::handheld();
+    const Card c = read(k);
+    std::string why;
+    EXPECT_EQ(thimsy::kms::freeCrtc(c, "HDMI-A-1", {}, &why), 68u);
+    EXPECT_EQ(thimsy::kms::freeCrtc(c, "HDMI-A-1", {68}, &why), 85u);
+    EXPECT_EQ(thimsy::kms::freeCrtc(c, "HDMI-A-1", {68, 85}, &why), 0u);
+    EXPECT_NE(why.find("every CRTC"), std::string::npos) << why;
+    EXPECT_EQ(thimsy::kms::freeCrtc(c, "DP-1", {}, &why), 0u);
+    EXPECT_EQ(why, "DP-1 is not on the card");
+}
+
+TEST(Kms, LightsFlipsAndTurnsOff) {
+    FakeKms k = FakeKms::handheld();
+    k.conns[1].modes = {FakeKms::mode(1920, 1080, 60, true)};
+    k.fbs = {7, 8};
+    std::vector<thimsy::kms::Mode> modes;
+    std::string err;
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, &modes, &err)) << err;
+    bool lit = true;
+    ASSERT_TRUE(thimsy::kms::crtcLit(3, k.fn(), 85, &lit, &err)) << err;
+    EXPECT_FALSE(lit);
+    // A flip before the CRTC shows anything is refused.
+    EXPECT_EQ(thimsy::kms::pageFlip(3, k.fn(), 85, 7), EINVAL);
+    EXPECT_FALSE(thimsy::kms::setCrtc(3, k.fn(), 85, 172, 7, thimsy::kms::Mode(), &err));
+    ASSERT_TRUE(thimsy::kms::setCrtc(3, k.fn(), 85, 172, 7, modes[0], &err)) << err;
+    ASSERT_TRUE(thimsy::kms::crtcLit(3, k.fn(), 85, &lit, &err)) << err;
+    EXPECT_TRUE(lit);
+    EXPECT_EQ(thimsy::kms::pageFlip(3, k.fn(), 85, 8), 0);
+    EXPECT_EQ(thimsy::kms::pageFlip(3, k.fn(), 85, 7), EBUSY);   // the last one has not landed
+    k.vblank();
+    EXPECT_EQ(thimsy::kms::pageFlip(3, k.fn(), 85, 7), 0);
+    ASSERT_TRUE(thimsy::kms::crtcOff(3, k.fn(), 85, &err)) << err;
+    ASSERT_TRUE(thimsy::kms::removeFb(3, k.fn(), 7, &err)) << err;
+    EXPECT_FALSE(thimsy::kms::removeFb(3, k.fn(), 7, &err));
+    EXPECT_EQ(k.kmsCalls, std::vector<std::string>({"setcrtc 85 fb 7 conn 172 1920x1080", "flip 85 fb 8",
+                                                    "flip 85 fb 7", "off 85", "rmfb 7"}));
+    EXPECT_FALSE(thimsy::kms::crtcLit(3, k.fn(), 99, &lit, &err));
+}

@@ -235,6 +235,7 @@ class DualScreenModule : public Module {
             if (a.active != published_.active || a.mainOutput != published_.mainOutput || force) ctx.log(a.why);
             ctx.store().set(kKeyDisplayDual, a.cap ? "1" : "0");
             ctx.store().set(kKeyDisplayMainNow, a.mainNow);
+            ctx.store().set(kKeyDisplaySecond, a.active ? a.secondOutput : "");
             published_ = a;
         }
         return a;

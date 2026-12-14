@@ -1,0 +1,9 @@
+# DUAL-1b2 (CU-DUAL-9 to CU-DUAL-11): Dual Screen's second screen at the home. Linux lights it on a free
+# CRTC from scanout buffers on the home's own card (display/SecondScreen.cpp: its plan and flips;
+# SecondScreenSeam.cpp: its buffers, the copy and Nano's surface); the host's is a no-op. The firmware's
+# twin, platform/firmware/SecondScreen.cpp, is compiled by Android.bp's glob.
+[linux]
+platform/linux/display/SecondScreen.cpp
+platform/linux/SecondScreenSeam.cpp
+[host]
+platform/host/SecondScreen.cpp

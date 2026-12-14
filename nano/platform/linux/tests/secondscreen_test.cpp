@@ -1,0 +1,244 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Dual Screen's second screen at the Linux home (display/SecondScreen.h; DUAL-1b2, CU-DUAL-9 to
+// CU-DUAL-11) over libthimsy's fake card: the plan (CRTC, mode, turn), the matrices that copy the
+// pass's canvas to the screen, and the three buffers' modeset and flips.
+
+#include <errno.h>
+
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "display/SecondScreen.h"
+#include "fake_kms.h"
+
+namespace ss = nanolinux::secondscreen;
+using thimsy::testing::FakeKms;
+
+namespace {
+
+ss::Mat mat(float a, float b, float c, float d) {
+    ss::Mat m;
+    m.m[0] = a;
+    m.m[1] = b;
+    m.m[2] = c;
+    m.m[3] = d;
+    return m;
+}
+
+bool same(const ss::Mat& a, const ss::Mat& b) {
+    for (int i = 0; i < 4; i++) {
+        if (a.m[i] != b.m[i]) return false;
+    }
+    return true;
+}
+
+// Where a point in clip space lands under m.
+void apply(const ss::Mat& m, float x, float y, float* ox, float* oy) {
+    *ox = m.m[0] * x + m.m[2] * y;
+    *oy = m.m[1] * x + m.m[3] * y;
+}
+
+// The RK3566 handheld with HDMI lit by the splash on CRTC 68 and modes on both connectors.
+FakeKms litHandheld() {
+    FakeKms k = FakeKms::handheld();
+    k.conns[0].modes = {FakeKms::mode(480, 640, 60, true)};
+    k.conns[1].modes = {FakeKms::mode(3840, 2160, 30, true), FakeKms::mode(1920, 1080, 60, false),
+                        FakeKms::mode(1280, 720, 60, false)};
+    k.fbs = {1, 2, 3, 4};
+    k.crtcState[68].fb = 4;   // the main screen
+    return k;
+}
+
+}  // namespace
+
+// The matrices are the home's own: an upright screen is the y-flip alone, a turned one initShaders'
+// turn then the flip.
+TEST(SecondScreen, OutputMatrices) {
+    EXPECT_TRUE(same(ss::outputMatrix(0), mat(1, 0, 0, -1)));
+    EXPECT_TRUE(same(ss::outputMatrix(90), mat(0, 1, 1, 0)));
+    EXPECT_TRUE(same(ss::outputMatrix(180), mat(-1, 0, 0, 1)));
+    EXPECT_TRUE(same(ss::outputMatrix(270), mat(0, -1, -1, 0)));
+    EXPECT_TRUE(same(ss::outputMatrix(-90), ss::outputMatrix(270)));
+    EXPECT_TRUE(ss::swapsAxes(ss::outputMatrix(90)));
+    EXPECT_FALSE(ss::swapsAxes(ss::outputMatrix(180)));
+}
+
+// Every pair of turns: the copy takes the point the pass drew a logical point at to where the second
+// screen's own matrix puts it, and is the identity when the two are the same turn.
+TEST(SecondScreen, BlitMatrixUndoesTheDrawTurn) {
+    const int turns[] = {0, 90, 180, 270};
+    for (int d : turns) {
+        for (int o : turns) {
+            const ss::Mat draw = ss::outputMatrix(d);
+            const ss::Mat out = ss::outputMatrix(o);
+            const ss::Mat a = ss::blitMatrix(draw, out);
+            EXPECT_EQ(ss::isIdentity(a), d == o) << d << " " << o;
+            // A logical point p: the canvas has it at draw*p; the screen at out*p; the copy samples
+            // the canvas at a * (out*p), which must be draw*p.
+            const float px = 0.25f, py = -0.75f;
+            float sx, sy, cx, cy, wx, wy;
+            apply(out, px, py, &sx, &sy);
+            apply(a, sx, sy, &cx, &cy);
+            apply(draw, px, py, &wx, &wy);
+            EXPECT_EQ(cx, wx) << d << " " << o;
+            EXPECT_EQ(cy, wy) << d << " " << o;
+        }
+    }
+}
+
+TEST(SecondScreen, Sizes) {
+    int w = 0, h = 0;
+    ss::logicalSize(480, 640, 90, &w, &h);
+    EXPECT_EQ(w, 640);
+    EXPECT_EQ(h, 480);
+    ss::logicalSize(1920, 1080, 0, &w, &h);
+    EXPECT_EQ(w, 1920);
+    EXPECT_EQ(h, 1080);
+    // A monitor beside a panel turned 90 degrees: the pass draws with the panel's quarter turn, so its
+    // canvas is the monitor's size on its side, and the copy turns it without scaling.
+    ss::canvasSize(1920, 1080, ss::outputMatrix(90), &w, &h);
+    EXPECT_EQ(w, 1080);
+    EXPECT_EQ(h, 1920);
+    ss::canvasSize(640, 480, ss::outputMatrix(0), &w, &h);
+    EXPECT_EQ(w, 640);
+    EXPECT_EQ(h, 480);
+}
+
+TEST(SecondScreen, MonitorsAndPanels) {
+    EXPECT_TRUE(ss::isMonitor("HDMI-A-1"));
+    EXPECT_TRUE(ss::isMonitor("DP-2"));
+    EXPECT_FALSE(ss::isMonitor("DSI-1"));
+    EXPECT_FALSE(ss::isMonitor("eDP-1"));
+    EXPECT_FALSE(ss::isMonitor("LVDS-1"));
+}
+
+TEST(SecondScreen, PicksModes) {
+    std::vector<thimsy::kms::Mode> modes(3);
+    modes[0].width = 3840; modes[0].height = 2160; modes[0].refreshHz = 30; modes[0].preferred = true;
+    modes[1].width = 1920; modes[1].height = 1080; modes[1].refreshHz = 60;
+    modes[2].width = 1280; modes[2].height = 720; modes[2].refreshHz = 60;
+    EXPECT_EQ(ss::pickMode(modes, true), 1);    // the home's Auto rule: 4K does not fit
+    EXPECT_EQ(ss::pickMode(modes, false), 0);   // a panel: its preferred mode
+    modes[0].preferred = false;
+    EXPECT_EQ(ss::pickMode(modes, false), 0);   // none preferred: the first
+    EXPECT_EQ(ss::pickMode({}, false), -1);
+}
+
+TEST(SecondScreen, PanelTurnFollowsTheContract) {
+    EXPECT_EQ(ss::panelTurn("drm-panel-orientation", "Right Side Up", "", "270"), 90);
+    EXPECT_EQ(ss::panelTurn("device-json", "Right Side Up", "", "270"), 270);
+    EXPECT_EQ(ss::panelTurn("", "", "", "90"), 90);   // no DRM property: device.json
+    EXPECT_EQ(ss::panelTurn("", "", "", ""), 0);
+}
+
+// The panel as the second screen, the splash having lit HDMI on 68: the panel's other CRTC.
+TEST(SecondScreen, PlansThePanelBesideTheMonitor) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why)) << why;
+    EXPECT_EQ(p.connectorId, 170u);
+    EXPECT_EQ(p.crtcId, 85u);
+    EXPECT_EQ(p.mode.width, 480u);
+    EXPECT_FALSE(p.monitor);
+    EXPECT_EQ(k.probes, 0);
+}
+
+TEST(SecondScreen, PlansTheMonitorBesideThePanel) {
+    FakeKms k = litHandheld();
+    k.crtcState.clear();
+    k.crtcState[85].fb = 4;   // the splash lit the panel on 85 this time
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "HDMI-A-1", &p, &why)) << why;
+    EXPECT_EQ(p.crtcId, 68u);
+    EXPECT_EQ(p.mode.width, 1920u);
+    EXPECT_TRUE(p.monitor);
+}
+
+TEST(SecondScreen, PlanRefusals) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    EXPECT_FALSE(ss::plan(3, k.fn(), "DP-1", &p, &why));
+    EXPECT_EQ(why, "DP-1 is not on the card");
+    k.conns[0].connected = false;
+    EXPECT_FALSE(ss::plan(3, k.fn(), "DSI-1", &p, &why));
+    EXPECT_EQ(why, "DSI-1 is not connected");
+    k.conns[0].connected = true;
+    k.crtcState[85].fb = 3;   // both CRTCs lit
+    EXPECT_FALSE(ss::plan(3, k.fn(), "DSI-1", &p, &why));
+    EXPECT_NE(why.find("every CRTC"), std::string::npos) << why;
+    k.crtcState.erase(85);
+    k.conns[0].modes.clear();
+    EXPECT_FALSE(ss::plan(3, k.fn(), "DSI-1", &p, &why));
+    EXPECT_EQ(why, "DSI-1 lists no mode");
+}
+
+// The first frame lights the CRTC; the next ones flip without an event; a flip refused while the last
+// is queued keeps its frame for the next present, drawn over in the same buffer; nothing ever draws
+// into the buffer on the screen or the one queued.
+TEST(SecondScreen, FlipChain) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why)) << why;
+    const uint32_t fbs[3] = {1, 2, 3};
+    ss::FlipChain chain(3, k.fn(), p, fbs);
+    EXPECT_FALSE(chain.lit());
+    EXPECT_EQ(chain.target(), 0);
+    ASSERT_TRUE(chain.present(&why)) << why;
+    EXPECT_TRUE(chain.lit());
+    EXPECT_EQ(chain.shown(), 0);
+    EXPECT_EQ(chain.target(), 1);
+    ASSERT_TRUE(chain.present(&why)) << why;   // flip to 2nd buffer
+    EXPECT_EQ(chain.queued(), 1);
+    EXPECT_EQ(chain.target(), 2);
+    ASSERT_TRUE(chain.present(&why)) << why;   // refused: 1 is still queued
+    EXPECT_EQ(chain.waiting(), 2);
+    EXPECT_EQ(chain.target(), 2);
+    k.vblank();
+    ASSERT_TRUE(chain.present(&why)) << why;   // 1 landed; 2 queued; 0 free
+    EXPECT_EQ(chain.shown(), 1);
+    EXPECT_EQ(chain.queued(), 2);
+    EXPECT_EQ(chain.waiting(), -1);
+    EXPECT_EQ(chain.target(), 0);
+    k.vblank();
+    ASSERT_TRUE(chain.present(&why)) << why;
+    EXPECT_EQ(chain.shown(), 2);
+    EXPECT_EQ(chain.queued(), 0);
+    chain.off();
+    EXPECT_FALSE(chain.lit());
+    EXPECT_EQ(k.kmsCalls, std::vector<std::string>({"setcrtc 85 fb 1 conn 170 480x640", "flip 85 fb 2",
+                                                    "flip 85 fb 3", "flip 85 fb 1", "off 85"}));
+    for (const std::string& c : k.kmsCalls) EXPECT_EQ(c.find("event"), std::string::npos) << c;
+}
+
+TEST(SecondScreen, AFailedModesetIsReported) {
+    FakeKms k = litHandheld();
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "DSI-1", &p, &why)) << why;
+    const uint32_t fbs[3] = {9, 2, 3};   // 9 is no framebuffer
+    ss::FlipChain chain(3, k.fn(), p, fbs);
+    EXPECT_FALSE(chain.present(&why));
+    EXPECT_NE(why.find("SETCRTC 85"), std::string::npos) << why;
+    EXPECT_FALSE(chain.lit());
+}
