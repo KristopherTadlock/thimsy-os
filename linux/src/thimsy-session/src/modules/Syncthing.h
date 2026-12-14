@@ -17,7 +17,8 @@
 //   - Home /storage/.config/thimsy/syncthing (config.xml, the keys, the database). A fresh config
 //     serves the web GUI on 127.0.0.1:8384 only; Nano's Web Interface switch moves it to
 //     0.0.0.0:8384 with a sign-in, then asks for a restart.
-//   - The daemon runs as Nano's user, nano (1000:1000), its home given to nano first (kRunAsNano,
+//   - The daemon runs as Nano's user, nano (1000:1000), its home given to nano first, by the
+//     session and on the folder's own descriptor, never through a link (kRunAsNano,
 //     on since OA-27's switch, W40-D14c). With kRunAsNano off it would be uid 0 with every
 //     capability dropped (bounding set included), no_new_privs and SECBIT_NOROOT. In both cases its mount namespace shows /storage/.config with only its
 //     home in it, /run/thimsy with only the pack in it, /storage/thimsy read-only, /dev with only

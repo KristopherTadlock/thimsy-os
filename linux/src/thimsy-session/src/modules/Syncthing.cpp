@@ -4,7 +4,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <linux/loop.h>
 #include <sched.h>
 #include <signal.h>
@@ -303,22 +302,9 @@ bool enterSandbox(std::string* err) {
     return true;
 }
 
-int chownToNano(const char* path, const struct stat*, int, struct FTW*) {
-    if (lchown(path, kNanoUid, kNanoGid) != 0) childSay(std::string("chown ") + path + ": " + strerror(errno));
-    return 0;
-}
-
-// Nano's user (kRunAsNano), its home given to it first; else uid 0 without any capability
-// (io/Privileges.h).
-bool dropToNano(std::string* err) {
-    if (kRunAsNano) {
-        struct stat st;
-        if (stat(kHome, &st) == 0 && (st.st_uid != kNanoUid || st.st_gid != kNanoGid)) {
-            nftw(kHome, chownToNano, 16, FTW_PHYS);
-        }
-    }
-    return dropPrivileges(kRunAsNano, kNanoUid, kNanoGid, err);
-}
+// Nano's user (kRunAsNano); else uid 0 without any capability (io/Privileges.h). The home is
+// already the daemon's user's (prepare).
+bool dropToNano(std::string* err) { return dropPrivileges(kRunAsNano, kNanoUid, kNanoGid, err); }
 
 // ---- The system side -------------------------------------------------------------------------
 
@@ -332,9 +318,19 @@ class SystemSyncthingIo : public SyncthingIo {
     }
 
     bool prepare(std::string* err) override {
+        // The home: the daemon's user's, 0700 (config.xml holds the API key and the GUI's sign-in).
+        // It sits in /storage/.config/thimsy, where Nano's user can make a name and can rename or
+        // replace an entry it owns, as it does this one after the first start. So the session gives
+        // the name to no path-based chmod or chown: ownDir opens it without following a link and
+        // sets the owner and the mode on the descriptor, and a link there is refused
+        // (io/RunPaths.h). Nothing below the home is touched: a new home is empty, and a home an
+        // earlier image's root daemon filled is given to nano, whole, by S00base's nano_owner
+        // before anything of nano's runs. The fake hardware's tree is the test's own user's.
         const std::string home = ctx_.path(kHome);
-        if (!makeDirs(home, 0700)) return fail(err, "make " + home);
-        chmod(home.c_str(), 0700);   // config.xml holds the API key and the GUI's sign-in
+        const std::string config = home.substr(0, home.rfind('/'));
+        if (!makeDirs(config, 0755)) return fail(err, "make " + config);
+        const bool asNano = kRunAsNano && !fake_;
+        if (!ownDir(home, asNano ? kNanoUid : geteuid(), asNano ? kNanoGid : getegid(), 0700, err)) return false;
         // The run folder holds the pid file root writes and the pack's mount point. /run/thimsy lets
         // nano make a name in it, and this runs long after Nano started (when the switch goes on),
         // so a folder nano made first, or a link, is refused rather than written into as root

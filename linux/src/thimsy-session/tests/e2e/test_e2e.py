@@ -1869,6 +1869,29 @@ class SyncthingWithoutPack(PersistKeys, SessionCase):
         self.assertEqual([c for c in self.commands() if c.startswith("syncthing ")], [])
 
 
+class SyncthingHomeIsALink(PersistKeys, SessionCase):
+    """The daemon's home is a name in /storage/.config/thimsy, which Nano's user can replace once it
+    owns it. A link there is refused: nothing is started, and the folder it names keeps its mode
+    (the session used to chmod the name by path, as root)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/thimsy/packs/syncthing.erofs", b"\xe2\xe1\xf5\xe0 stands in for the pack")
+        r.write("/storage/.config/thimsy/persist.props", "persist.gammaos.syncthing.enabled=1\n", 0o600)
+        r.tool("syncthing", SYNCTHING)
+        os.makedirs(r.p("/victim"))
+        os.chmod(r.p("/victim"), 0o755)
+        r.link("/storage/.config/thimsy/syncthing", r.p("/victim"))
+
+    def test_nothing_starts_and_the_links_target_is_untouched(self):
+        wait_for(lambda: "Syncthing: not started: " in self.log(), what="the refusal")
+        self.assertIn("no link followed", self.log())
+        self.assertNotEqual(self.prop("sys.thimsy.syncthing.error"), "")
+        self.assertEqual(os.stat(self.r.p("/victim")).st_mode & 0o777, 0o755)
+        self.assertTrue(os.path.islink(self.r.p("/storage/.config/thimsy/syncthing")))
+        self.assertEqual([c for c in self.commands() if c.startswith("syncthing ")], [])
+
+
 # --- WebDAV and FTP shares (WEBDAV) ----------------------------------------------------------------
 
 # A stand-in for thimsy-sharefs: logs its arguments and the password it read from descriptor 4 (only

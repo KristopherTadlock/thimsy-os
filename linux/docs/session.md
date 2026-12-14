@@ -1232,7 +1232,11 @@ the documented paths and keys and shares no code with Nano (I5).
   and the module starts it again after 1 s, as init does on Android), nice
   10, best-effort I/O at the lowest level, `oom_score_adj` 300. Output to
   `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at every 10
-  minutes while it runs). The home is made mode 0700. A fresh config serves the GUI on loopback only.
+  minutes while it runs). The home is made mode 0700 and the daemon's user's before each start, on the
+  folder's own descriptor: `/storage/.config/thimsy` lets nano replace a name it owns, so a link
+  where the home was is refused and the daemon is not started (the problem is published). Nothing
+  below the home is changed by the session; a home that root's daemon of an earlier image filled is
+  given to nano by `S00base` at boot. A fresh config serves the GUI on loopback only.
 - **Its sandbox** (device only; CU-SYNCTHING-7): before it starts, the child makes its own mount
   namespace (a slave of the session's, so drives that come later appear), loop-mounts the pack
   read-only at `/run/thimsy/syncthing/pack` (autoclear: the loop device goes with the namespace),
@@ -1243,8 +1247,8 @@ the documented paths and keys and shares no code with Nano (I5).
   `full`, `random` and `urandom` (no disks, no loop control), binds `/sys` over itself read-only and
   not recursively (configfs, the cgroup tree and debugfs below it are hidden), and makes
   `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a container runtime
-  does. Then it becomes nano (1000:1000), its home given to nano first (`kRunAsNano`, on since
-  OA-27's switch, W40-D14c). With `kRunAsNano` off it would drop every capability (bounding set
+  does. Then it becomes nano (1000:1000; `kRunAsNano`, on since OA-27's switch, W40-D14c; the home
+  is nano's already). With `kRunAsNano` off it would drop every capability (bounding set
   too), lock `SECBIT_NOROOT` and set `no_new_privs`, still able to signal root's processes and talk
   as root to services that trust uid 0; running as nano removes that. A failure
   there exits 126 before the program runs; the reason is in the log.
@@ -1258,8 +1262,8 @@ the documented paths and keys and shares no code with Nano (I5).
   SIGKILL deadline; while waiting to start again, the back-off.
 - **Fake hardware:** the tool directory's `syncthing` with the same arguments, under the root
   (`--home=<root>/storage/.config/thimsy/syncthing`), with no namespace and no change of user; the
-  pack file under the root still decides whether it starts. The E2E's `Syncthing` and
-  `SyncthingWithoutPack` run it.
+  pack file under the root still decides whether it starts. The E2E's `Syncthing`,
+  `SyncthingWithoutPack` and `SyncthingHomeIsALink` run it.
 
 ## Shader compiles
 
