@@ -535,6 +535,30 @@ class PinHashes(unittest.TestCase):
         self.assertEqual(h.read_text(encoding="utf-8").strip(),
                          "sha256  %s  COPYING" % self.digest("one"))
 
+    def test_a_longer_named_packages_build_folders_are_not_this_ones(self):
+        # retroarch beside retroarch-assets and retroarch-joypad-autoconfig: "retroarch-*" takes all
+        # three packages' folders, and retroarch's COPYING was never found.
+        h = self.package("thimsy-foo", "# TODO(G10): wait.\n# sha256  <hash>  COPYING\n")
+        other = self.package("thimsy-foo-assets", "# sha256  <hash>  COPYING\n")
+        self.write("build/thimsy-foo-1.0/COPYING", "foo's")
+        self.write("build/thimsy-foo-assets-1.2/COPYING", "the assets'")
+        self.write("build/thimsy-foo-assets-extra-3/COPYING", "no package of this tree")
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(h.read_text(encoding="utf-8").splitlines()[1:],
+                         ["sha256  %s  COPYING" % self.digest("foo's")])
+        self.assertNotIn("TODO(G10)", h.read_text(encoding="utf-8"))
+        # thimsy-foo-assets has two folders of its own pattern left, so it still waits.
+        self.assertEqual(other.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
+
+    def test_two_build_folders_of_one_package_stay_ambiguous(self):
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.package("thimsy-foo-assets", "# sha256  <hash>  NOTHING\n")
+        self.write("build/thimsy-foo-1.0/COPYING", "one")
+        self.write("build/thimsy-foo-2.0/COPYING", "two")
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
+
     def test_check_finds_a_mismatch_and_dry_run_writes_nothing(self):
         h = self.package("thimsy-foo", "sha256  %s  foo-1.0.tar.gz\n# sha256  <hash>  COPYING\n"
                          % ("0" * 64))
