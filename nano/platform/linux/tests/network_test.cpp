@@ -1459,3 +1459,24 @@ TEST_F(ProbeTest, DestroyingTheNetworkStopsTheProbe) {
     EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
               1500);
 }
+
+// W40-D15b (CU-W40-D15-2): the forget after a failed join takes the wizard's settings for the SSID,
+// as Android drops a network's IP settings with it; another saved network of the same name keeps them.
+TEST_F(NetworkTest, ForgetFailedJoinRemovesItsSettings) {
+    std::string list = "network id / ssid / bssid / flags\n3\tCafe\tany\t[DISABLED]\n";
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return list;
+        return "OK\n";
+    });
+    ASSERT_TRUE(wpa.ok());
+    const std::string file = root_ + o.netConfDir + "/" + nanolinux::net::hexOf("Cafe") + ".conf";
+    put(file, "ip=static\naddress=192.168.1.10\n");
+    auto n = make();
+    EXPECT_TRUE(n->forgetFailedJoin(3, [] { return true; }));
+    EXPECT_FALSE(exists(file));
+
+    put(file, "ip=static\naddress=192.168.1.10\n");
+    list = "network id / ssid / bssid / flags\n3\tCafe\tany\t[DISABLED]\n5\tCafe\tany\t\n";
+    EXPECT_TRUE(n->forgetFailedJoin(3, [] { return true; }));
+    EXPECT_TRUE(exists(file));
+}

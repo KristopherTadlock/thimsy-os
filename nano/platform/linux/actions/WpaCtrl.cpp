@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <poll.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -185,6 +186,115 @@ std::vector<std::string> sockets(const std::string& dir) {
 }
 
 bool isOk(const std::string& reply) { return reply == "OK" || reply == "OK\n"; }
+
+namespace {
+
+int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+}  // namespace
+
+std::string decodeText(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] != '\\' || i + 1 >= s.size()) {
+            out += s[i];
+            continue;
+        }
+        const char c = s[++i];
+        switch (c) {
+            case '\\': out += '\\'; break;
+            case '"': out += '"'; break;
+            case 'n': out += '\n'; break;
+            case 'r': out += '\r'; break;
+            case 't': out += '\t'; break;
+            case 'e': out += '\x1b'; break;
+            case 'x':
+                if (i + 2 < s.size() && hexDigit(s[i + 1]) >= 0 && hexDigit(s[i + 2]) >= 0) {
+                    out += (char)(hexDigit(s[i + 1]) * 16 + hexDigit(s[i + 2]));
+                    i += 2;
+                } else {
+                    out += "\\x";
+                }
+                break;
+            default:
+                if (c >= '0' && c <= '7') {   // up to three octal digits
+                    int v = c - '0', n = 1;
+                    while (n < 3 && i + 1 < s.size() && s[i + 1] >= '0' && s[i + 1] <= '7') v = v * 8 + (s[++i] - '0'), n++;
+                    out += (char)v;
+                } else {
+                    out += '\\';
+                    out += c;
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+std::string hexOf(const std::string& s) {
+    static const char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(s.size() * 2);
+    for (unsigned char c : s) {
+        out += kHex[c >> 4];
+        out += kHex[c & 0xf];
+    }
+    return out;
+}
+
+std::vector<Saved> parseNetworks(const std::string& reply) {
+    std::vector<Saved> out;
+    size_t p = 0;
+    bool header = true;
+    while (p < reply.size()) {
+        size_t e = reply.find('\n', p);
+        if (e == std::string::npos) e = reply.size();
+        std::string line = reply.substr(p, e - p);
+        p = e + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (header) {   // "network id / ssid / bssid / flags"
+            header = false;
+            continue;
+        }
+        std::vector<std::string> f;
+        size_t q = 0;
+        while (true) {
+            const size_t t = line.find('\t', q);
+            f.push_back(line.substr(q, t == std::string::npos ? std::string::npos : t - q));
+            if (t == std::string::npos) break;
+            q = t + 1;
+        }
+        if (f.size() < 2 || f[0].empty() || f[0][0] < '0' || f[0][0] > '9') continue;
+        out.push_back({atoi(f[0].c_str()), decodeText(f[1]), f.size() > 3 ? f[3] : std::string()});
+    }
+    return out;
+}
+
+std::string forgottenSsid(const std::vector<Saved>& before, int id) {
+    std::string ssid;
+    bool found = false;
+    for (const Saved& n : before) {
+        if (n.id == id) {
+            ssid = n.ssid;
+            found = true;
+        }
+    }
+    if (!found) return std::string();
+    for (const Saved& n : before) {
+        if (n.id != id && n.ssid == ssid) return std::string();
+    }
+    return ssid;
+}
+
+bool removeNetworkSettings(const std::string& dir, const std::string& ssid) {
+    if (ssid.empty()) return false;
+    return unlink((dir + "/" + hexOf(ssid) + ".conf").c_str()) == 0;
+}
 
 }  // namespace wpa
 }  // namespace nanolinux

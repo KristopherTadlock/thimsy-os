@@ -22,7 +22,9 @@
 //   /run/wpa_supplicant, and udhcpc). Nano does not start daemons itself: it will run as user nano
 //   (OA-27, OA-30; W40-D14b).
 // - forgetWifiNetwork: REMOVE_NETWORK <id> and SAVE_CONFIG on wpa_supplicant's control socket
-//   (WpaCtrl.h); the id is wpa_supplicant's own network id.
+//   (WpaCtrl.h); the id is wpa_supplicant's own network id. Once saved, the Internet Connection
+//   wizard's settings for its SSID (netConfDir/<hex SSID>.conf) are removed, unless another saved
+//   network has the same SSID, as Android drops a network's IP settings with it (W40-D15b).
 // - setBluetoothEnabled: persist.thimsy.bluetooth.enabled (1 or 0), which D35bluetooth reads at
 //   boot; on: the session request `bt:on` (the session runs `D35bluetooth start`: D-Bus and
 //   bluetoothd, only on a device whose device.json has "bluetooth": true and with a controller),
@@ -66,6 +68,8 @@ struct Options {
     std::string zoneinfo = "/usr/share/zoneinfo";
     std::string wpaDir = "/run/wpa_supplicant";        // D30net's ctrl_interface
     std::string wpaLocalDir = "/tmp";                  // where this client binds its socket
+    // NET-WIFI's settings per SSID (actions/Network.h's netConfDir): a forgotten network's go too.
+    std::string netConfDir = "/storage/.config/thimsy/net";
     // The session's answer to wifi:on|off and bt:on|off (Run.h); the platform gives
     // sysseams::asker(). Empty: no session to ask, so the radios' daemons are not switched (logged).
     SessionAsk ask;

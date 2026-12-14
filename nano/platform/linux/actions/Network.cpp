@@ -458,23 +458,11 @@ class Wpa {
         return s;
     }
 
-    struct Saved {
-        int id;
-        std::string ssid;
-        std::string flags;
-    };
+    using Saved = wpa::Saved;
     std::vector<Saved> listNetworks() {
-        std::vector<Saved> out;
         std::string reply;
-        if (!request("LIST_NETWORKS", &reply) || isFail(reply)) return out;
-        bool header = true;
-        for (const std::string& l : lines(reply)) {
-            if (header) { header = false; continue; }   // "network id / ssid / bssid / flags"
-            const std::vector<std::string> f = splitTabs(l);
-            if (f.size() < 2 || f[0].empty() || !isdigit((unsigned char)f[0][0])) continue;
-            out.push_back({atoi(f[0].c_str()), decodeWpaText(f[1]), f.size() > 3 ? f[3] : std::string()});
-        }
-        return out;
+        if (!request("LIST_NETWORKS", &reply) || isFail(reply)) return {};
+        return wpa::parseNetworks(reply);
     }
 
  private:
@@ -680,7 +668,7 @@ class LinuxNetwork : public nanoplat::Network {
         }
         // A network added anew is automatic, as a new Android network is: settings left for its SSID by
         // a network forgotten since are removed (the wizard's join wrote fresh ones and passes idStr).
-        if (added && idStr == nullptr) removeSettings(hexOf(ssid));
+        if (added && idStr == nullptr) removeSettings(ssid);
         // A profile made anew has never connected, as an Android network added again (wifiSavedNow).
         if (added) forgetConnected(ssid);
         const std::string set = "SET_NETWORK " + std::to_string(id) + " ";
@@ -765,11 +753,20 @@ class LinuxNetwork : public nanoplat::Network {
         std::lock_guard<std::mutex> joining(joinMu_);
         if (!stillCurrent()) return false;
         Wpa w(o_);
+        const std::vector<Wpa::Saved> saved = w.listNetworks();
         if (!w.ok("REMOVE_NETWORK " + std::to_string(savedNetId))) {
             ALOGW("Wi-Fi: forget network %d after a failed join: refused", savedNetId);
             return false;
         }
-        if (!w.ok("SAVE_CONFIG")) ALOGW("Wi-Fi: forget network %d: removed, not saved", savedNetId);
+        if (!w.ok("SAVE_CONFIG")) {
+            ALOGW("Wi-Fi: forget network %d: removed, not saved", savedNetId);
+            return true;   // the saved configuration still has it: its settings stay too
+        }
+        // As Android drops a network's IP settings with it: the wizard's settings for a network that
+        // never connected go with it (W40-D15b, CU-W40-D15-2).
+        const std::string ssid = wpa::forgottenSsid(saved, savedNetId);
+        if (!ssid.empty() && wpa::removeNetworkSettings(o_.root + o_.netConfDir, ssid))
+            ALOGI("Wi-Fi: forget network %d: its settings removed", savedNetId);
         return true;
     }
 
@@ -1069,9 +1066,9 @@ class LinuxNetwork : public nanoplat::Network {
         return true;
     }
 
-    void removeSettings(const std::string& id) {
-        const std::string path = o_.root + o_.netConfDir + "/" + id + ".conf";
-        if (unlink(path.c_str()) == 0) ALOGI("Wi-Fi settings: a new network; the old settings for its name removed");
+    void removeSettings(const std::string& ssid) {
+        if (wpa::removeNetworkSettings(o_.root + o_.netConfDir, ssid))
+            ALOGI("Wi-Fi settings: a new network; the old settings for its name removed");
     }
 
     // wpa-action IFACE APPLY ID: applies the network's settings now (it does nothing when they are
@@ -1338,13 +1335,6 @@ class LinuxNetwork : public nanoplat::Network {
     Watch watch_;
 };
 
-int hexValue(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 bool allDigits(const std::string& s) {
     if (s.empty()) return false;
     for (char c : s)
@@ -1470,54 +1460,9 @@ std::string proxyText(const std::string& hostField, const std::string& portField
 
 }  // namespace
 
-std::string decodeWpaText(const std::string& s) {
-    std::string out;
-    for (size_t i = 0; i < s.size(); i++) {
-        if (s[i] != '\\' || i + 1 >= s.size()) {
-            out += s[i];
-            continue;
-        }
-        const char c = s[++i];
-        switch (c) {
-            case '\\': out += '\\'; break;
-            case '"': out += '"'; break;
-            case 'n': out += '\n'; break;
-            case 'r': out += '\r'; break;
-            case 't': out += '\t'; break;
-            case 'e': out += '\x1b'; break;
-            case 'x':
-                if (i + 2 < s.size() && hexValue(s[i + 1]) >= 0 && hexValue(s[i + 2]) >= 0) {
-                    out += (char)(hexValue(s[i + 1]) * 16 + hexValue(s[i + 2]));
-                    i += 2;
-                } else {
-                    out += "\\x";
-                }
-                break;
-            default:
-                if (c >= '0' && c <= '7') {   // up to three octal digits
-                    int v = c - '0', n = 1;
-                    while (n < 3 && i + 1 < s.size() && s[i + 1] >= '0' && s[i + 1] <= '7') v = v * 8 + (s[++i] - '0'), n++;
-                    out += (char)v;
-                } else {
-                    out += '\\';
-                    out += c;
-                }
-                break;
-        }
-    }
-    return out;
-}
+std::string decodeWpaText(const std::string& s) { return wpa::decodeText(s); }
 
-std::string hexOf(const std::string& s) {
-    static const char kHex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(s.size() * 2);
-    for (unsigned char c : s) {
-        out += kHex[c >> 4];
-        out += kHex[c & 0xf];
-    }
-    return out;
-}
+std::string hexOf(const std::string& s) { return wpa::hexOf(s); }
 
 int securityOfFlags(const std::string& flags) {
     std::string f = flags;

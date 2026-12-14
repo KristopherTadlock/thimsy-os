@@ -273,16 +273,28 @@ class LinuxSystemActions : public nanoplat::SystemActions {
             ALOGW("forget network %d: %s", savedNetId, err.c_str());
             return;
         }
+        // The SSID first: its settings file is named by it (W40-D15b).
+        std::vector<wpa::Saved> before;
+        if (c.request("LIST_NETWORKS", &reply, kWpaReplyMs, &err) && reply.compare(0, 4, "FAIL") != 0)
+            before = wpa::parseNetworks(reply);
+        reply.clear();
+        err.clear();
         const std::string remove = "REMOVE_NETWORK " + std::to_string(savedNetId);
         if (!c.request(remove, &reply, kWpaReplyMs, &err) || !wpa::isOk(reply)) {
             ALOGW("forget network %d: %s", savedNetId, err.empty() ? reply.c_str() : err.c_str());
             return;
         }
         reply.clear();
-        if (!c.request("SAVE_CONFIG", &reply, kWpaReplyMs, &err) || !wpa::isOk(reply))
+        if (!c.request("SAVE_CONFIG", &reply, kWpaReplyMs, &err) || !wpa::isOk(reply)) {
+            // The saved configuration still has the network after a restart: its settings stay too.
             ALOGW("forget network %d: removed, not saved: %s", savedNetId, err.empty() ? reply.c_str() : err.c_str());
-        else
-            ALOGI("forgot network %d", savedNetId);
+            return;
+        }
+        // Android drops a network's IP settings (static address, DNS, proxy, MTU) with the network;
+        // the wizard's settings file goes with it here (CU-W40-D15-2).
+        const std::string ssid = wpa::forgottenSsid(before, savedNetId);
+        const bool settings = !ssid.empty() && wpa::removeNetworkSettings(o_.root + o_.netConfDir, ssid);
+        ALOGI("forgot network %d%s", savedNetId, settings ? " and its settings" : "");
     }
 
     Options o_;
