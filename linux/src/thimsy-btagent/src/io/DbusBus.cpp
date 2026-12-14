@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "core/Protocol.h"
 
@@ -27,6 +29,11 @@ constexpr const char* kObjectManagerIface = "org.freedesktop.DBus.ObjectManager"
 constexpr const char* kNameOwnerMatch =
         "type='signal',sender='org.freedesktop.DBus',path='/org/freedesktop/DBus',"
         "interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'";
+// A controller that goes while bluetoothd stays (rfkill on a board that drops the device, a dongle
+// pulled, the driver loaded again): (oas), the object and the interfaces that left it.
+constexpr const char* kRemovedMatch =
+        "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager',"
+        "member='InterfacesRemoved'";
 constexpr const char* kIntrospection =
         "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n"
         " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n"
@@ -426,6 +433,13 @@ bool DbusBus::start() {
         dbus_error_free(&e);
         return false;
     }
+    // Without this watch everything else still works (the player is then registered again only
+    // when bluetoothd itself returns), so a refusal is logged and no more.
+    dbus_bus_add_match(conn_, kRemovedMatch, &e);
+    if (dbus_error_is_set(&e)) {
+        log(std::string("could not watch the controllers: ") + (e.message ? e.message : "?"));
+        dbus_error_free(&e);
+    }
     const bool there = dbus_bus_name_has_owner(conn_, kBluez, &e);
     if (dbus_error_is_set(&e)) dbus_error_free(&e);
     if (there) {
@@ -791,6 +805,36 @@ int DbusBus::onSignal(DBusMessage* msg) {
             }
         }
         if (dbus_error_is_set(&e)) dbus_error_free(&e);
+    } else if (dbus_message_is_signal(msg, kObjectManagerIface, "InterfacesRemoved")) {
+        // BlueZ drops the player registered on a controller that goes, and sends no
+        // NameOwnerChanged: registerPlayer() would otherwise never run again.
+        std::string path;
+        std::vector<std::string> ifaces;
+        DBusMessageIter it;
+        if (dbus_message_iter_init(msg, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_OBJECT_PATH) {
+            const char* p = nullptr;
+            dbus_message_iter_get_basic(&it, &p);
+            if (p) path = p;
+            if (dbus_message_iter_next(&it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_ARRAY) {
+                DBusMessageIter arr;
+                dbus_message_iter_recurse(&it, &arr);
+                while (dbus_message_iter_get_arg_type(&arr) == DBUS_TYPE_STRING) {
+                    const char* name = nullptr;
+                    dbus_message_iter_get_basic(&arr, &name);
+                    if (name) ifaces.push_back(name);
+                    dbus_message_iter_next(&arr);
+                }
+            }
+        }
+        if (removalDropsPlayer(adapter_, path, ifaces)) {
+            log("the controller " + adapter_ + " went away");
+            adapter_.clear();   // found again when it is next needed (findAdapter)
+            if (playerRegistered_) {
+                // Tried every kRetryMs until a controller is there, as at a start without one.
+                playerRegistered_ = false;
+                playerRetryAt_ = now_() + kRetryMs;
+            }
+        }
     } else if (dbus_message_is_signal(msg, "org.freedesktop.DBus.Local", "Disconnected")) {
         log("the system bus closed the connection");
     }

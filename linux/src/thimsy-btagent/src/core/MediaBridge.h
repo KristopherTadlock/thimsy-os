@@ -14,7 +14,8 @@
 //   - Nano publishes its player: sys.gammaos.nano.media.state ("playing", "paused", "stopped"),
 //     .kind ("music", "radio", "video", "stream", "none"), .pos and .dur (whole seconds), and on a
 //     track change writes /data/system/nano_media_meta.json ({"title", "artist", "album", "kind",
-//     "dur"}) and then bumps .meta, a generation number.
+//     "dur"}) and then bumps .meta, a generation number. A generation whose file cannot be read
+//     shows no title, artist or album (never the last track's).
 //
 // BlueZ's AVRCP target talks to a registered MPRIS player (org.bluez.Media1.RegisterPlayer): it
 // calls the player's Play, Pause, Stop, Next and Previous for the remote's buttons and shows the
@@ -87,6 +88,12 @@ std::string mprisStatus(const std::string& nanoState);
 bool parseMeta(const std::string& text, PlayerState* out);
 // A whole-second key ("12") -> microseconds; 0 for anything else.
 int64_t secondsUs(const std::string& value);
+// BlueZ's ObjectManager said interfaces left the object at path (InterfacesRemoved). True when the
+// player registered on the controller `adapter` went with them: the controller itself
+// (org.bluez.Adapter1) or its media interface (org.bluez.Media1) left that object. bluetoothd stays
+// (no NameOwnerChanged), so the player has to be registered again once a controller is there.
+bool removalDropsPlayer(const std::string& adapter, const std::string& path,
+                        const std::vector<std::string>& interfaces);
 
 class MediaBridge {
  public:

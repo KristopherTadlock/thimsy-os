@@ -16,8 +16,10 @@
 // It is also the media player BlueZ's AVRCP target talks to (core/MediaBridge.h; CU-BT-MEDIA-1): an
 // org.mpris.MediaPlayer2.Player object at kPlayerPath, registered with the controller's
 // org.bluez.Media1.RegisterPlayer after the agent, again whenever bluetoothd comes back, and tried
-// again every kRetryMs while no controller is there yet. A bluetoothd without Media1 (no A2DP) is
-// told once in the log and not asked again.
+// again every kRetryMs while no controller is there yet. A controller that goes while bluetoothd
+// stays (ObjectManager's InterfacesRemoved; MediaBridge.h's removalDropsPlayer) took the player with
+// it: it is registered again the same way once a controller is back. A bluetoothd without Media1
+// (no A2DP) is told once in the log and not asked again.
 //
 // Single-threaded: every call happens on the main loop's thread. The short calls that wait for
 // BlueZ (Properties.GetAll, GetManagedObjects, the registration) wait at most kCallTimeoutMs; the

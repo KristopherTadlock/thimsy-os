@@ -235,6 +235,48 @@ TEST(Media, UnloadingClearsThePlayer) {
     EXPECT_EQ(r.bus.states.back().status, "Playing");
 }
 
+// Review of #72: a new generation whose file cannot be read kept the last track's title, artist and
+// album on the remote for the new track.
+TEST(Media, ATrackWhoseFileCannotBeReadDoesNotShowTheLastTracks) {
+    Rig r;
+    r.play("1", "Song");
+    r.now += 5000;
+    r.files[mediakeys::kMetaPath] = "{\"title\":";   // cut short
+    r.keys.values[mediakeys::kDur] = "90";
+    r.keys.values[mediakeys::kMeta] = "2";
+    r.bridge.keysChanged();
+    ASSERT_EQ(r.bus.changes.size(), 2u);
+    EXPECT_TRUE(r.bus.changes[1].metadata);
+    EXPECT_EQ(r.bus.states[1].status, "Playing");
+    EXPECT_EQ(r.bus.states[1].title, "");
+    EXPECT_EQ(r.bus.states[1].artist, "");
+    EXPECT_EQ(r.bus.states[1].album, "");
+    EXPECT_EQ(r.bus.states[1].lengthUs, 90000000);
+    ASSERT_EQ(r.logs.size(), 1u);
+    // The same for a file that is gone, and the next track that can be read shows again.
+    r.play("3", "Third");
+    r.files.erase(mediakeys::kMetaPath);
+    r.keys.values[mediakeys::kMeta] = "4";
+    r.bridge.keysChanged();
+    EXPECT_EQ(r.bridge.state().title, "");
+    EXPECT_EQ(r.bridge.state().artist, "");
+    r.play("5", "Fifth");
+    EXPECT_EQ(r.bridge.state().title, "Fifth");
+    EXPECT_EQ(r.bridge.state().artist, "Band");
+}
+
+// Review of #72: a controller that goes while bluetoothd stays takes the registered player with it.
+TEST(Media, AControllerThatGoesTakesThePlayer) {
+    const std::string hci = "/org/bluez/hci0";
+    EXPECT_TRUE(removalDropsPlayer(hci, hci, {"org.freedesktop.DBus.Properties", "org.bluez.Adapter1"}));
+    EXPECT_TRUE(removalDropsPlayer(hci, hci, {"org.bluez.Media1"}));
+    EXPECT_FALSE(removalDropsPlayer(hci, hci, {"org.bluez.LEAdvertisingManager1"}));
+    EXPECT_FALSE(removalDropsPlayer(hci, hci, {}));
+    EXPECT_FALSE(removalDropsPlayer(hci, hci + "/dev_AA_BB_CC_DD_EE_FF", {"org.bluez.Device1"}));   // a headphone
+    EXPECT_FALSE(removalDropsPlayer(hci, "/org/bluez/hci1", {"org.bluez.Adapter1"}));   // another controller
+    EXPECT_FALSE(removalDropsPlayer("", hci, {"org.bluez.Adapter1"}));                  // none known
+}
+
 TEST(Media, AMissingFileKeepsTheStatus) {
     Rig r;
     r.keys.values[mediakeys::kKind] = "video";

@@ -49,6 +49,15 @@ int64_t secondsUs(const std::string& value) {
     return (int64_t)std::atol(value.c_str()) * 1000000;
 }
 
+bool removalDropsPlayer(const std::string& adapter, const std::string& path,
+                        const std::vector<std::string>& interfaces) {
+    if (adapter.empty() || path != adapter) return false;
+    for (const std::string& i : interfaces) {
+        if (i == "org.bluez.Adapter1" || i == "org.bluez.Media1") return true;
+    }
+    return false;
+}
+
 MediaBridge::MediaBridge(Keys& keys, MediaBus& bus, std::function<std::string(const std::string&)> readFile,
                          std::function<Ms()> now, std::function<void(const std::string&)> log)
     : keys_(keys), bus_(bus), readFile_(std::move(readFile)), now_(std::move(now)), log_(std::move(log)) {}
@@ -85,8 +94,13 @@ void MediaBridge::keysChanged() {
             next.title = meta.title;
             next.artist = meta.artist;
             next.album = meta.album;
-        } else if (log_) {
-            log_(std::string("media: cannot read ") + mediakeys::kMetaPath);
+        } else {
+            // A new track whose file cannot be read: the last track's title is not this one's, so
+            // the remote shows none until a generation that can be read.
+            next.title.clear();
+            next.artist.clear();
+            next.album.clear();
+            if (log_) log_(std::string("media: cannot read ") + mediakeys::kMetaPath);
         }
     }
 
