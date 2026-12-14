@@ -21,6 +21,8 @@
 #include "DeviceInfo.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -354,9 +356,34 @@ std::vector<StoragePlace> storagePlaces(const std::string& dataDir, const std::s
     return out;
 }
 
-std::string boardStopModel(const std::string& root) {
-    std::string model;
-    if (!readLine(root + "/run/thimsy/board-stop", &model)) return std::string();
+std::string boardStopModel(const std::string& root, uid_t owner) {
+    const std::string path = root + "/run/thimsy/board-stop";
+    // No link in the name's place is followed, and a FIFO there opens at once (and is refused below).
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        if (errno != ENOENT) ALOGW("%s: %s; not taken as the board check's stop", path.c_str(), strerror(errno));
+        return std::string();
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != owner ||
+        (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        ALOGW("%s is not S04board's own (a regular file of uid %u that no one else may write); not taken as the "
+              "board check's stop", path.c_str(), (unsigned)owner);
+        ::close(fd);
+        return std::string();
+    }
+    char buf[128] = {};   // the first line, 127 bytes at most (as readLine reads)
+    size_t have = 0;
+    while (have < sizeof(buf) - 1) {
+        const ssize_t n = ::read(fd, buf + have, sizeof(buf) - 1 - have);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        have += (size_t)n;
+    }
+    ::close(fd);
+    std::string model(buf);
+    model.erase(std::min(model.find('\n'), model.size()));
+    while (!model.empty() && (model.back() == '\r' || model.back() == ' ')) model.pop_back();
     return model;
 }
 

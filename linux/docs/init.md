@@ -244,7 +244,9 @@ perfect device match): where the card's family enforces the board check
 (`BOARD_ID_ENFORCED=1` in `board-id`, from `board_check_enforced`), `wrong`,
 or `unchecked` on a device whose identity is known (`BOARD_ID_KNOWN=1`),
 writes `/run/thimsy/board-stop` with the card's model. Nano reads it at start
-(`DeviceInfo` seam, `boardStopModel`), skips Quick Resume, shows "This card
+(`DeviceInfo` seam, `boardStopModel`; only a regular file that root owns and
+no one else may write, since Nano's user can make files in `/run/thimsy`),
+skips Quick Resume, shows "This card
 is for <model> and can't start on this device" with a 10 s countdown and no
 buttons, and powers off through its own power-off path (W40-D16b,
 CU-W40-D16-2). Not enforced, both are only warnings in the log and the
