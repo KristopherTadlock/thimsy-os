@@ -191,7 +191,11 @@ std::string coreName(const std::string& corePath);
 struct GameFacts {
     std::string locale;          // persist.sys.locale ("" is Nano's default, en-US)
     bool docked = false;         // sys.thimsy.display.docked is "1" and .output names a connector
-    std::string output;          // that connector ("HDMI-A-1") while docked, else ""
+    // Dual Screen with the monitor as the main screen (sys.gammaos.display.main_now is "monitor" and
+    // .output names a connector): never docked, but the game takes Nano's place on that monitor
+    // (the session leases it the main screen, core/DualScreen.h), so it is launched as a docked one is.
+    bool dualMonitor = false;
+    std::string output;          // that connector ("HDMI-A-1") while docked or dualMonitor, else ""
     int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation)
     std::vector<std::string> players;   // sys.thimsy.padd.player.1 to .kPlayers, "" where unset
     // Dual-Stack Display's packages (persist.gammaos.dualstack.pkgs, NanoPkgList.h): a game whose
@@ -200,6 +204,10 @@ struct GameFacts {
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
+// Whether the game runs on a monitor: docked, or Dual Screen with the monitor as the main screen, with
+// its connector named. The monitor is never turned, the game is told its connector (THIMSY_OUTPUT)
+// and launch.json names it, so thimsy-stage watches it for an unplug.
+bool onMonitor(const GameFacts& facts);
 
 // The locales the image generates (linux/configs/fragments/features/locales.fragment): one for
 // each of System Language's 22 choices (NanoMenuStrings.cpp kLocaleInfo), "<ll>_<RR>.UTF-8".
@@ -217,8 +225,9 @@ std::string posixLocale(const std::string& androidLocale);
 //   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   Thimsy Gamepad's mapping, which thimsy-padd writes;
 //   LANG, LANGUAGE, LC_MESSAGES               System Language (posixLocale; S-17); left out when it
 //                                             has no image locale;
-//   THIMSY_OUTPUT=<connector>                 while docked: the connector the game draws on (D-2c),
-//                                             for Thimsy's SDL and the plane hook.
+//   THIMSY_OUTPUT=<connector>                 on a monitor (onMonitor: docked, or Dual Screen's main
+//                                             screen): the connector the game draws on (D-2c), for
+//                                             Thimsy's SDL and the plane hook.
 // No ALSA_CARD: the session's sound card contribution (AUDIO-ROUTE) is its one source (REG-SESSION).
 std::vector<EnvVar> gameVariables(const GameFacts& facts,
                                   const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
@@ -341,12 +350,14 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
 // first_frame_timeout_s; and, kept by the session as strings for the modules: system, core, package,
 // entry, exit_key, close_key, rotation_mode, sdl_program, dual_stack). env is the plan's, then
-// `variables`, whose values win. Docked: output is the connector and rotation 0; else no output (the
-// stage's default connector) and the panel's rotation. dual_stack is "1" when the plan's package is
+// `variables`, whose values win. On a monitor (onMonitor: docked, or Dual Screen with the monitor as
+// the main screen): output is the connector and rotation 0; else no output (the stage's default
+// connector) and the panel's rotation. dual_stack is "1" when the plan's package is
 // in facts.dualStack and the game is not docked (the session leases it both panels; CU-DUAL-PANEL-8),
 // else left out.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
-// launch.json's rotation: 0 while docked, else the panel's (90, 180 or 270; anything else is 0).
+// launch.json's rotation: 0 on a monitor (onMonitor), else the panel's (90, 180 or 270; anything else
+// is 0).
 int launchRotation(const GameFacts& facts);
 
 // A config rotation's settings (W40-D2e, DECISIONS.md CU-W40-D2-7): the plan's values for

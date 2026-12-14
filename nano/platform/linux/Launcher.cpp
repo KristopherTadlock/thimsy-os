@@ -656,7 +656,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
-              facts.docked ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
+              onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
         return true;
     }
 
@@ -745,9 +745,17 @@ GameFacts gameFactsNow() {
     GameFacts f;
     f.locale = getProp(kLocaleKey);
     const std::string output = trimmed(getProp(display::kOutputKey));
-    if (getProp(display::kDockedKey) == "1" && !output.empty() && output != display::kPanelOutput) {
-        f.docked = true;
-        f.output = output;
+    if (!output.empty() && output != display::kPanelOutput) {
+        if (getProp(display::kDockedKey) == "1") {
+            f.docked = true;
+            f.output = output;
+        } else if (trimmed(getProp(display::kMainNowKey)) == display::kMainMonitor) {
+            // Dual Screen, the monitor the main screen: the session never calls that docked, but it
+            // leases the game this connector, so the launch is the monitor's (no turn, its unplug
+            // watched), not the built-in panel's.
+            f.dualMonitor = true;
+            f.output = output;
+        }
     }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
@@ -756,6 +764,8 @@ GameFacts gameFactsNow() {
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
     return f;
 }
+
+bool onMonitor(const GameFacts& facts) { return (facts.docked || facts.dualMonitor) && !facts.output.empty(); }
 
 const std::vector<std::string>& imageLocales() {
     static const std::vector<std::string> kList = [] {
@@ -815,7 +825,7 @@ std::vector<EnvVar> gameVariables(const GameFacts& facts, const std::string& sdl
         v.emplace_back("LANGUAGE", ll_rr + ":" + ll_rr.substr(0, ll_rr.find('_')));
         v.emplace_back("LC_MESSAGES", loc);
     }
-    if (facts.docked && !facts.output.empty()) v.emplace_back("THIMSY_OUTPUT", facts.output);
+    if (onMonitor(facts)) v.emplace_back("THIMSY_OUTPUT", facts.output);
     return v;
 }
 
@@ -1107,7 +1117,7 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 }
 
 int launchRotation(const GameFacts& facts) {
-    if (facts.docked && !facts.output.empty()) return 0;   // a monitor is never turned
+    if (onMonitor(facts)) return 0;   // a monitor is never turned
     const int r = facts.panelRotation;
     return r == 90 || r == 180 || r == 270 ? r : 0;
 }
@@ -1184,7 +1194,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     njson::Value env = njson::Value::makeObject();
     for (const EnvVar& e : mergeVariables(plan.env, variables)) env.set(e.first) = njson::Value::makeString(e.second);
     v.set("env") = env;
-    if (facts.docked && !facts.output.empty()) v.set("output") = njson::Value::makeString(facts.output);
+    if (onMonitor(facts)) v.set("output") = njson::Value::makeString(facts.output);
     v.set("rotation") = njson::Value::makeNumber(launchRotation(facts));
     if (!plan.hook.empty()) v.set("hook") = njson::Value::makeString(plan.hook);
     v.set("display") = njson::Value::makeString(plan.display);
