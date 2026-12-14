@@ -166488,7 +166488,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..d2795e5fc4f 100644
+index 41460c4134e..ad5d443253b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -166862,7 +166862,7 @@ index 41460c4134e..d2795e5fc4f 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1942,2074 @@
+@@ -1899,5 +1942,2076 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -168936,14 +168936,16 @@ index 41460c4134e..d2795e5fc4f 100644
 + "Thimsy %s is installed.": "تم تثبيت Thimsy %s.",
 + "The system update is installed.": "تم تثبيت تحديث النظام.",
 + "The update to Thimsy %s could not start. The system was not changed.": "تعذّر بدء التحديث إلى Thimsy %s. لم يتغيّر النظام.",
-+ "The update could not start. The system was not changed.": "تعذّر بدء التحديث. لم يتغيّر النظام."
++ "The update could not start. The system was not changed.": "تعذّر بدء التحديث. لم يتغيّر النظام.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "المكان الذي يحتفظ فيه DraStic بملفات حفظ DS وحالات الحفظ. الافتراضي هو مجلد DraStic الخاص على بطاقة النظام؛ اختر أي مجلد على البطاقة أو وسائط قابلة للإزالة أو مشاركة شبكية وستقرأ ألعاب DS وتكتب هناك. لا تُنقل الملفات الموجودة. يسري عند تشغيل اللعبة التالي. اختر «استخدام المجلد الافتراضي» لإعادة الضبط.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "يمكنك هنا إضافة قواعد بيانات خدع DS الخاصة بك (ملفات usrcheat.dat) لـ DraStic. الافتراضي هو مجلد cheats داخل مجلد بيانات DraStic. يسري عند تشغيل اللعبة التالي. اختر «استخدام المجلد الافتراضي» لإعادة الضبط."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..bcc7a4ae641
+index 00000000000..2b2024d27d0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4015 @@
+@@ -0,0 +1,4017 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -172957,10 +172959,12 @@ index 00000000000..bcc7a4ae641
 + "Thimsy %s is installed.": "Thimsy %s er installeret.",
 + "The system update is installed.": "Systemopdateringen er installeret.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Opdateringen til Thimsy %s kunne ikke starte. Systemet blev ikke ændret.",
-+ "The update could not start. The system was not changed.": "Opdateringen kunne ikke starte. Systemet blev ikke ændret."
++ "The update could not start. The system was not changed.": "Opdateringen kunne ikke starte. Systemet blev ikke ændret.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor DraStic gemmer dine DS-gemte data og gemte tilstande. Standard er DraStics egen mappe på systemkortet; vælg en vilkårlig mappe på kortet, flytbare medier eller en netværksdeling, så læser og skriver DS-spil dér. Eksisterende filer flyttes ikke. Gælder fra næste spilstart. Vælg Brug standardmappe for at nulstille.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan tilføje dine egne DS-cheatdatabaser (usrcheat.dat-filer) til DraStic. Standard er cheatmappen inde i DraStic-datamappen. Gælder fra næste spilstart. Vælg Brug standardmappe for at nulstille."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..711211581c6 100644
+index 807f860d69d..c8325236ebb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -173334,7 +173338,7 @@ index 807f860d69d..711211581c6 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -175410,14 +175414,16 @@ index 807f860d69d..711211581c6 100644
 + "Thimsy %s is installed.": "Thimsy %s ist installiert.",
 + "The system update is installed.": "Das Systemupdate ist installiert.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Das Update auf Thimsy %s konnte nicht starten. Das System wurde nicht verändert.",
-+ "The update could not start. The system was not changed.": "Das Update konnte nicht starten. Das System wurde nicht verändert."
++ "The update could not start. The system was not changed.": "Das Update konnte nicht starten. Das System wurde nicht verändert.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Wo DraStic Ihre DS-Spielstände und gespeicherten Zustände ablegt. Standard ist DraStics eigener Ordner auf der Systemkarte; wählen Sie einen beliebigen Ordner auf der Karte, einem Wechselmedium oder einer Netzwerkfreigabe, und DS-Spiele lesen und schreiben dort. Vorhandene Dateien werden nicht verschoben. Gilt ab dem nächsten Spielstart. Wählen Sie Standardordner verwenden, um zurückzusetzen.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Wo Sie Ihre eigenen DS-Cheat-Datenbanken (usrcheat.dat-Dateien) für DraStic hinzufügen können. Standard ist der Cheat-Ordner im DraStic-Datenordner. Gilt ab dem nächsten Spielstart. Wählen Sie Standardordner verwenden, um zurückzusetzen."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..31150677283
+index 00000000000..412cc5df4e7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4015 @@
+@@ -0,0 +1,4017 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -179431,10 +179437,12 @@ index 00000000000..31150677283
 + "Thimsy %s is installed.": "Το Thimsy %s εγκαταστάθηκε.",
 + "The system update is installed.": "Η ενημέρωση συστήματος εγκαταστάθηκε.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Η ενημέρωση στο Thimsy %s δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε.",
-+ "The update could not start. The system was not changed.": "Η ενημέρωση δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε."
++ "The update could not start. The system was not changed.": "Η ενημέρωση δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Πού κρατά το DraStic τις αποθηκεύσεις και τις αποθηκευμένες καταστάσεις DS. Η προεπιλογή είναι ο δικός φάκελος του DraStic στην κάρτα συστήματος· επιλέξτε οποιονδήποτε φάκελο στην κάρτα, αφαιρούμενο μέσο ή κοινόχρηστο δίσκο δικτύου και τα παιχνίδια DS θα διαβάζουν και θα γράφουν εκεί. Τα υπάρχοντα αρχεία δεν μετακινούνται. Ισχύει από την επόμενη εκκίνηση παιχνιδιού. Επιλέξτε Χρήση προεπιλεγμένου φακέλου για επαναφορά.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Πού μπορείτε να προσθέσετε τις δικές σας βάσεις cheat DS (αρχεία usrcheat.dat) για το DraStic. Η προεπιλογή είναι ο φάκελος cheat μέσα στον φάκελο δεδομένων DraStic. Ισχύει από την επόμενη εκκίνηση παιχνιδιού. Επιλέξτε Χρήση προεπιλεγμένου φακέλου για επαναφορά."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..7aef6d7579c 100644
+index 8735fdbe40f..0496124d606 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -179808,7 +179816,7 @@ index 8735fdbe40f..7aef6d7579c 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1954,2062 @@
+@@ -1911,5 +1954,2064 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -181870,14 +181878,16 @@ index 8735fdbe40f..7aef6d7579c 100644
 + "Thimsy %s is installed.": "Thimsy %s está instalado.",
 + "The system update is installed.": "La actualización del sistema está instalada.",
 + "The update to Thimsy %s could not start. The system was not changed.": "La actualización a Thimsy %s no pudo iniciarse. El sistema no se ha modificado.",
-+ "The update could not start. The system was not changed.": "La actualización no pudo iniciarse. El sistema no se ha modificado."
++ "The update could not start. The system was not changed.": "La actualización no pudo iniciarse. El sistema no se ha modificado.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Dónde guarda DraStic tus partidas guardadas y estados guardados de DS. Predeterminado es la carpeta propia de DraStic en la tarjeta del sistema; elige cualquier carpeta de la tarjeta, un medio extraíble o un recurso compartido de red y los juegos de DS leerán y escribirán allí. Los archivos existentes no se mueven. Se aplica en el próximo inicio de un juego. Elige Usar carpeta predeterminada para restablecer.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Dónde puedes añadir tus propias bases de datos de trampas de DS (archivos usrcheat.dat) para DraStic. Predeterminado es la carpeta de trampas dentro de la carpeta de datos de DraStic. Se aplica en el próximo inicio de un juego. Elige Usar carpeta predeterminada para restablecer."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..99f6b0c93ec
+index 00000000000..16e86bc8377
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4015 @@
+@@ -0,0 +1,4017 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -185891,10 +185901,12 @@ index 00000000000..99f6b0c93ec
 + "Thimsy %s is installed.": "Thimsy %s on asennettu.",
 + "The system update is installed.": "Järjestelmäpäivitys on asennettu.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Päivitys versioon Thimsy %s ei käynnistynyt. Järjestelmää ei muutettu.",
-+ "The update could not start. The system was not changed.": "Päivitys ei käynnistynyt. Järjestelmää ei muutettu."
++ "The update could not start. The system was not changed.": "Päivitys ei käynnistynyt. Järjestelmää ei muutettu.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Minne DraStic tallentaa DS-tallennuksesi ja tallennustilasi. Oletus on DraSticin oma kansio järjestelmäkortilla; valitse mikä tahansa kansio kortilla, irrotettavalla medialla tai verkkojaossa, ja DS-pelit lukevat ja kirjoittavat siellä. Olemassa olevia tiedostoja ei siirretä. Tulee voimaan seuraavassa pelin käynnistyksessä. Valitse Käytä oletuskansiota palauttaaksesi oletuksen.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Minne voit lisätä omia DS-huijaustietokantojasi (usrcheat.dat-tiedostoja) DraSticille. Oletus on DraSticin tietokansion sisällä oleva huijauskansio. Tulee voimaan seuraavassa pelin käynnistyksessä. Valitse Käytä oletuskansiota palauttaaksesi oletuksen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..c7c95e8be48 100644
+index 0ced4d0cba7..03a9b49a9e8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -186270,7 +186282,7 @@ index 0ced4d0cba7..c7c95e8be48 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -188346,14 +188358,16 @@ index 0ced4d0cba7..c7c95e8be48 100644
 + "Thimsy %s is installed.": "Thimsy %s est installé.",
 + "The system update is installed.": "La mise à jour du système est installée.",
 + "The update to Thimsy %s could not start. The system was not changed.": "La mise à jour vers Thimsy %s n'a pas pu démarrer. Le système n'a pas été modifié.",
-+ "The update could not start. The system was not changed.": "La mise à jour n'a pas pu démarrer. Le système n'a pas été modifié."
++ "The update could not start. The system was not changed.": "La mise à jour n'a pas pu démarrer. Le système n'a pas été modifié.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Où DraStic conserve vos sauvegardes et sauvegardes d'état DS. Par défaut, c'est le dossier de DraStic sur la carte système ; choisissez n'importe quel dossier de la carte, d'un support amovible ou d'un partage réseau, et les jeux DS y liront et y écriront. Les fichiers existants ne sont pas déplacés. S'applique au prochain lancement d'un jeu. Choisissez Utiliser le dossier par défaut pour réinitialiser.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Où vous pouvez ajouter vos propres bases de codes DS (fichiers usrcheat.dat) pour DraStic. Par défaut, c'est le dossier des codes dans le dossier de données DraStic. S'applique au prochain lancement d'un jeu. Choisissez Utiliser le dossier par défaut pour réinitialiser."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..7436baa9a72
+index 00000000000..babe512f60c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4015 @@
+@@ -0,0 +1,4017 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -192367,10 +192381,12 @@ index 00000000000..7436baa9a72
 + "Thimsy %s is installed.": "Thimsy %s הותקנה.",
 + "The system update is installed.": "עדכון המערכת הותקן.",
 + "The update to Thimsy %s could not start. The system was not changed.": "העדכון ל-Thimsy %s לא הצליח להתחיל. המערכת לא שונתה.",
-+ "The update could not start. The system was not changed.": "העדכון לא הצליח להתחיל. המערכת לא שונתה."
++ "The update could not start. The system was not changed.": "העדכון לא הצליח להתחיל. המערכת לא שונתה.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "היכן DraStic שומר את השמירות והמצבים השמורים של DS שלך. ברירת המחדל היא התיקייה של DraStic בכרטיס המערכת; בחר כל תיקייה בכרטיס, במדיה נתיקה או בשיתוף רשת ומשחקי DS יקראו ויכתבו שם. קבצים קיימים לא מועברים. חל מהפעלת המשחק הבאה. בחר \"השתמש בתיקיית ברירת המחדל\" לאיפוס.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "היכן אפשר להוסיף מסדי צ'יטים משלך ל-DS (קובצי usrcheat.dat) עבור DraStic. ברירת המחדל היא תיקיית הצ'יטים בתוך תיקיית הנתונים של DraStic. חל מהפעלת המשחק הבאה. בחר \"השתמש בתיקיית ברירת המחדל\" לאיפוס."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..ab54ce9e594 100644
+index fabc43cd0d8..acbd7ab636b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -192744,7 +192760,7 @@ index fabc43cd0d8..ab54ce9e594 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1947,2069 @@
+@@ -1904,5 +1947,2071 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -194813,10 +194829,12 @@ index fabc43cd0d8..ab54ce9e594 100644
 + "Thimsy %s is installed.": "Thimsy %s è installato.",
 + "The system update is installed.": "L'aggiornamento di sistema è installato.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Impossibile avviare l'aggiornamento a Thimsy %s. Il sistema non è stato modificato.",
-+ "The update could not start. The system was not changed.": "Impossibile avviare l'aggiornamento. Il sistema non è stato modificato."
++ "The update could not start. The system was not changed.": "Impossibile avviare l'aggiornamento. Il sistema non è stato modificato.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Dove DraStic conserva i salvataggi e gli stati salvati DS. Predefinito è la cartella di DraStic sulla scheda di sistema; scegli una cartella qualsiasi sulla scheda, su supporti rimovibili o su una condivisione di rete e i giochi DS leggeranno e scriveranno lì. I file esistenti non vengono spostati. Vale dal prossimo avvio di un gioco. Scegli Usa cartella predefinita per ripristinare.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Dove puoi aggiungere i tuoi database di cheat DS (file usrcheat.dat) per DraStic. Predefinito è la cartella cheat dentro la cartella dati DraStic. Vale dal prossimo avvio di un gioco. Scegli Usa cartella predefinita per ripristinare."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..2f3b5ee9e20 100644
+index 727476b8ab2..eb9d7bd0bb2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -195190,7 +195208,7 @@ index 727476b8ab2..2f3b5ee9e20 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -197266,10 +197284,12 @@ index 727476b8ab2..2f3b5ee9e20 100644
 + "Thimsy %s is installed.": "Thimsy %s がインストールされました。",
 + "The system update is installed.": "システム更新がインストールされました。",
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s への更新を開始できませんでした。システムは変更されていません。",
-+ "The update could not start. The system was not changed.": "更新を開始できませんでした。システムは変更されていません。"
++ "The update could not start. The system was not changed.": "更新を開始できませんでした。システムは変更されていません。",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic が DS のセーブとステートを保存する場所。デフォルトはシステムカード上の DraStic 専用フォルダーです。カード、リムーバブルメディア、ネットワーク共有の任意のフォルダーを選ぶと、DS ゲームはそこで読み書きします。既存のファイルは移動されません。次回のゲーム起動から反映されます。「デフォルトフォルダーを使用」を選ぶとリセットします。",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic 用の独自の DS チートデータベース (usrcheat.dat ファイル) を追加できる場所。デフォルトは DraStic データフォルダー内のチートフォルダーです。次回のゲーム起動から反映されます。「デフォルトフォルダーを使用」を選ぶとリセットします。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..aa2c0c4b8bb 100644
+index 88e9a1716f1..db109b395a5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -197643,7 +197663,7 @@ index 88e9a1716f1..aa2c0c4b8bb 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -199719,14 +199739,16 @@ index 88e9a1716f1..aa2c0c4b8bb 100644
 + "Thimsy %s is installed.": "Thimsy %s이(가) 설치되었습니다.",
 + "The system update is installed.": "시스템 업데이트가 설치되었습니다.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s(으)로의 업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다.",
-+ "The update could not start. The system was not changed.": "업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다."
++ "The update could not start. The system was not changed.": "업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic이 DS 저장 데이터와 상태 저장을 보관하는 위치입니다. 기본값은 시스템 카드에 있는 DraStic 자체 폴더이며, 카드, 이동식 미디어 또는 네트워크 공유의 아무 폴더나 선택하면 DS 게임이 그곳에서 읽고 씁니다. 기존 파일은 이동하지 않습니다. 다음 게임 실행부터 적용됩니다. \"기본 폴더 사용\"을 선택하면 초기화합니다.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic용 DS 치트 데이터베이스(usrcheat.dat 파일)를 직접 추가할 수 있는 위치입니다. 기본값은 DraStic 데이터 폴더 안의 치트 폴더입니다. 다음 게임 실행부터 적용됩니다. \"기본 폴더 사용\"을 선택하면 초기화합니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..61cc498da77
+index 00000000000..77765b9e5a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4015 @@
+@@ -0,0 +1,4017 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -203740,10 +203762,12 @@ index 00000000000..61cc498da77
 + "Thimsy %s is installed.": "Thimsy %s er installert.",
 + "The system update is installed.": "Systemoppdateringen er installert.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Oppdateringen til Thimsy %s kunne ikke starte. Systemet ble ikke endret.",
-+ "The update could not start. The system was not changed.": "Oppdateringen kunne ikke starte. Systemet ble ikke endret."
++ "The update could not start. The system was not changed.": "Oppdateringen kunne ikke starte. Systemet ble ikke endret.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor DraStic lagrer DS-lagringene og de lagrede tilstandene dine. Standard er DraStics egen mappe på systemkortet; velg en hvilken som helst mappe på kortet, flyttbart medium eller en nettverksressurs, så leser og skriver DS-spill der. Eksisterende filer flyttes ikke. Gjelder fra neste spillstart. Velg Bruk standardmappe for å tilbakestille.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Hvor du kan legge til dine egne DS-cheatdatabaser (usrcheat.dat-filer) for DraStic. Standard er cheat-mappen inni DraStic-datamappen. Gjelder fra neste spillstart. Velg Bruk standardmappe for å tilbakestille."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..db95fec5e2c 100644
+index 4b29a41811b..9478650c6b2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -204117,7 +204141,7 @@ index 4b29a41811b..db95fec5e2c 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -206193,10 +206217,12 @@ index 4b29a41811b..db95fec5e2c 100644
 + "Thimsy %s is installed.": "Thimsy %s is geïnstalleerd.",
 + "The system update is installed.": "De systeemupdate is geïnstalleerd.",
 + "The update to Thimsy %s could not start. The system was not changed.": "De update naar Thimsy %s kon niet starten. Het systeem is niet gewijzigd.",
-+ "The update could not start. The system was not changed.": "De update kon niet starten. Het systeem is niet gewijzigd."
++ "The update could not start. The system was not changed.": "De update kon niet starten. Het systeem is niet gewijzigd.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Waar DraStic je DS-saves en savestates bewaart. Standaard is de eigen map van DraStic op de systeemkaart; kies een willekeurige map op de kaart, verwijderbare media of een netwerkshare en DS-games lezen en schrijven daar. Bestaande bestanden worden niet verplaatst. Geldt vanaf de volgende game-start. Kies Standaardmap gebruiken om te herstellen.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Waar je je eigen DS-cheatdatabases (usrcheat.dat-bestanden) voor DraStic kunt toevoegen. Standaard is de cheatmap in de DraStic-gegevensmap. Geldt vanaf de volgende game-start. Kies Standaardmap gebruiken om te herstellen."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..ecf594c52ad 100644
+index 15afaff1086..dc1d249b19f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -206574,7 +206600,7 @@ index 15afaff1086..ecf594c52ad 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -208650,10 +208676,12 @@ index 15afaff1086..ecf594c52ad 100644
 + "Thimsy %s is installed.": "Thimsy %s jest zainstalowany.",
 + "The system update is installed.": "Aktualizacja systemu jest zainstalowana.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji do Thimsy %s. System nie został zmieniony.",
-+ "The update could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji. System nie został zmieniony."
++ "The update could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji. System nie został zmieniony.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Gdzie DraStic przechowuje zapisy i zapisane stany DS. Domyślnie jest to własny folder DraStic na karcie systemowej; wybierz dowolny folder na karcie, nośniku wymiennym lub zasobie sieciowym, a gry DS będą tam czytać i zapisywać. Istniejące pliki nie są przenoszone. Działa od następnego uruchomienia gry. Wybierz Użyj folderu domyślnego, aby zresetować.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Tu możesz dodać własne bazy cheatów DS (pliki usrcheat.dat) dla DraStic. Domyślnie jest to folder cheats w folderze danych DraStic. Działa od następnego uruchomienia gry. Wybierz Użyj folderu domyślnego, aby zresetować."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..1e3ae9bdbe1 100644
+index 319c4a507b1..82df34a6982 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -209027,7 +209055,7 @@ index 319c4a507b1..1e3ae9bdbe1 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -211103,10 +211131,12 @@ index 319c4a507b1..1e3ae9bdbe1 100644
 + "Thimsy %s is installed.": "Thimsy %s está instalado.",
 + "The system update is installed.": "A atualização do sistema está instalada.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Não foi possível iniciar a atualização para o Thimsy %s. O sistema não foi alterado.",
-+ "The update could not start. The system was not changed.": "Não foi possível iniciar a atualização. O sistema não foi alterado."
++ "The update could not start. The system was not changed.": "Não foi possível iniciar a atualização. O sistema não foi alterado.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Onde o DraStic guarda seus saves e estados salvos de DS. O padrão é a pasta do próprio DraStic no cartão do sistema; escolha qualquer pasta no cartão, em mídia removível ou em um compartilhamento de rede e os jogos de DS vão ler e gravar lá. Os arquivos existentes não são movidos. Vale a partir da próxima inicialização de jogo. Escolha Usar pasta padrão para restaurar.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Onde você pode adicionar seus próprios bancos de dados de trapaças do DS (arquivos usrcheat.dat) para o DraStic. O padrão é a pasta de trapaças dentro da pasta de dados do DraStic. Vale a partir da próxima inicialização de jogo. Escolha Usar pasta padrão para restaurar."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..250ab3d99f2 100644
+index 82805fed7da..a94b2be0793 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -211480,7 +211510,7 @@ index 82805fed7da..250ab3d99f2 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -213556,14 +213586,16 @@ index 82805fed7da..250ab3d99f2 100644
 + "Thimsy %s is installed.": "Thimsy %s установлена.",
 + "The system update is installed.": "Обновление системы установлено.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Не удалось запустить обновление до Thimsy %s. Система не изменена.",
-+ "The update could not start. The system was not changed.": "Не удалось запустить обновление. Система не изменена."
++ "The update could not start. The system was not changed.": "Не удалось запустить обновление. Система не изменена.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Где DraStic хранит ваши сохранения и сохранённые состояния DS. По умолчанию — собственная папка DraStic на системной карте; выберите любую папку на карте, съёмном носителе или сетевом ресурсе, и DS-игры будут читать и записывать данные там. Существующие файлы не перемещаются. Применяется со следующего запуска игры. Выберите «Использовать папку по умолчанию» для сброса.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Здесь можно добавить свои базы кодов DS (файлы usrcheat.dat) для DraStic. По умолчанию — папка cheats внутри папки данных DraStic. Применяется со следующего запуска игры. Выберите «Использовать папку по умолчанию» для сброса."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..82eeb1637df
+index 00000000000..b495380783c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4015 @@
+@@ -0,0 +1,4017 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -217577,14 +217609,16 @@ index 00000000000..82eeb1637df
 + "Thimsy %s is installed.": "Thimsy %s är installerat.",
 + "The system update is installed.": "Systemuppdateringen är installerad.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Uppdateringen till Thimsy %s kunde inte starta. Systemet ändrades inte.",
-+ "The update could not start. The system was not changed.": "Uppdateringen kunde inte starta. Systemet ändrades inte."
++ "The update could not start. The system was not changed.": "Uppdateringen kunde inte starta. Systemet ändrades inte.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Var DraStic sparar dina DS-sparfiler och sparade lägen. Standard är DraStics egen mapp på systemkortet; välj valfri mapp på kortet, flyttbart media eller en nätverksresurs så läser och skriver DS-spel där. Befintliga filer flyttas inte. Gäller från nästa spelstart. Välj Använd standardmapp för att återställa.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Här kan du lägga till dina egna DS-fuskdatabaser (usrcheat.dat-filer) för DraStic. Standard är fuskmappen i DraStic-datamappen. Gäller från nästa spelstart. Välj Använd standardmapp för att återställa."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..d62b27cf6af
+index 00000000000..ed07d9b244c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4015 @@
+@@ -0,0 +1,4017 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -221598,10 +221632,12 @@ index 00000000000..d62b27cf6af
 + "Thimsy %s is installed.": "ติดตั้ง Thimsy %s แล้ว",
 + "The system update is installed.": "ติดตั้งการอัปเดตระบบแล้ว",
 + "The update to Thimsy %s could not start. The system was not changed.": "การอัปเดตเป็น Thimsy %s เริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
-+ "The update could not start. The system was not changed.": "การอัปเดตเริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง"
++ "The update could not start. The system was not changed.": "การอัปเดตเริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "ที่ที่ DraStic เก็บเซฟและเซฟสเตต DS ของคุณ ค่าเริ่มต้นคือโฟลเดอร์ของ DraStic เองบนการ์ดระบบ เลือกโฟลเดอร์ใดก็ได้บนการ์ด สื่อที่ถอดได้ หรือแชร์เครือข่าย แล้วเกม DS จะอ่านและเขียนที่นั่น ไฟล์ที่มีอยู่จะไม่ถูกย้าย มีผลตั้งแต่การเปิดเกมครั้งหน้า เลือกใช้โฟลเดอร์เริ่มต้นเพื่อรีเซ็ต",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "ที่ที่คุณเพิ่มฐานข้อมูลสูตรโกง DS ของคุณเองสำหรับ DraStic ได้ (ไฟล์ usrcheat.dat) ค่าเริ่มต้นคือโฟลเดอร์สูตรโกงภายในโฟลเดอร์ข้อมูล DraStic มีผลตั้งแต่การเปิดเกมครั้งหน้า เลือกใช้โฟลเดอร์เริ่มต้นเพื่อรีเซ็ต"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..48f4a4dd14a 100644
+index 858e735ad3e..02e1a4aceb7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -221975,7 +222011,7 @@ index 858e735ad3e..48f4a4dd14a 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1897,5 +1940,2076 @@
+@@ -1897,5 +1940,2078 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -224051,10 +224087,12 @@ index 858e735ad3e..48f4a4dd14a 100644
 + "Thimsy %s is installed.": "Thimsy %s yüklendi.",
 + "The system update is installed.": "Sistem güncellemesi yüklendi.",
 + "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s güncellemesi başlatılamadı. Sistem değiştirilmedi.",
-+ "The update could not start. The system was not changed.": "Güncelleme başlatılamadı. Sistem değiştirilmedi."
++ "The update could not start. The system was not changed.": "Güncelleme başlatılamadı. Sistem değiştirilmedi.",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic'in DS kayıtlarınızı ve kayıt durumlarınızı tuttuğu yer. Varsayılan, sistem kartındaki DraStic'in kendi klasörüdür; kartta, çıkarılabilir ortamda veya bir ağ paylaşımında herhangi bir klasör seçin, DS oyunları orada okuyup yazar. Mevcut dosyalar taşınmaz. Sonraki oyun başlatmada geçerli olur. Sıfırlamak için Varsayılan Klasörü Kullan'ı seçin.",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic için kendi DS hile veritabanlarınızı (usrcheat.dat dosyaları) ekleyebileceğiniz yer. Varsayılan, DraStic veri klasöründeki cheats klasörüdür. Sonraki oyun başlatmada geçerli olur. Sıfırlamak için Varsayılan Klasörü Kullan'ı seçin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..2fbd3a387e2 100644
+index cfdda019e0b..57df1949f1c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -224429,7 +224467,7 @@ index cfdda019e0b..2fbd3a387e2 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1913,5 +1956,2060 @@
+@@ -1913,5 +1956,2062 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -226489,10 +226527,12 @@ index cfdda019e0b..2fbd3a387e2 100644
 + "Thimsy %s is installed.": "Thimsy %s 已安装。",
 + "The system update is installed.": "系统更新已安装。",
 + "The update to Thimsy %s could not start. The system was not changed.": "无法开始更新到 Thimsy %s。系统未被更改。",
-+ "The update could not start. The system was not changed.": "无法开始更新。系统未被更改。"
++ "The update could not start. The system was not changed.": "无法开始更新。系统未被更改。",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic存放DS存档和即时存档的位置。默认为系统卡上DraStic自己的文件夹；可选择卡上、可移动介质或网络共享上的任意文件夹，DS游戏会在该处读写。已有文件不会被移动。下次启动游戏时生效。选择“使用默认文件夹”可重置。",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此为DraStic添加自己的DS金手指数据库(usrcheat.dat文件)。默认为DraStic数据文件夹内的cheats文件夹。下次启动游戏时生效。选择“使用默认文件夹”可重置。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..ca700251382 100644
+index dfca5685285..7e26b1a6318 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -226867,7 +226907,7 @@ index dfca5685285..ca700251382 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1913,5 +1956,2060 @@
+@@ -1913,5 +1956,2062 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -228927,7 +228967,9 @@ index dfca5685285..ca700251382 100644
 + "Thimsy %s is installed.": "Thimsy %s 已安裝。",
 + "The system update is installed.": "系統更新已安裝。",
 + "The update to Thimsy %s could not start. The system was not changed.": "無法開始更新至 Thimsy %s。系統未被變更。",
-+ "The update could not start. The system was not changed.": "無法開始更新。系統未被變更。"
++ "The update could not start. The system was not changed.": "無法開始更新。系統未被變更。",
++ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic 存放 DS 存檔和即時存檔的位置。預設為系統卡上 DraStic 自己的資料夾；可選擇卡上、卸除式媒體或網路共用上的任意資料夾，DS 遊戲會在該處讀寫。既有檔案不會被移動。下次啟動遊戲時生效。選擇「使用預設資料夾」可重設。",
++ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "您可以在此為 DraStic 新增自己的 DS 秘技資料庫（usrcheat.dat 檔案）。預設為 DraStic 資料目錄內的 cheats 資料夾。下次啟動遊戲時生效。選擇「使用預設資料夾」可重設。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644

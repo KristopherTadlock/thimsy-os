@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "Thimsy %s yüklendi.",
  "The system update is installed.": "Sistem güncellemesi yüklendi.",
  "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s güncellemesi başlatılamadı. Sistem değiştirilmedi.",
- "The update could not start. The system was not changed.": "Güncelleme başlatılamadı. Sistem değiştirilmedi."
+ "The update could not start. The system was not changed.": "Güncelleme başlatılamadı. Sistem değiştirilmedi.",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic'in DS kayıtlarınızı ve kayıt durumlarınızı tuttuğu yer. Varsayılan, sistem kartındaki DraStic'in kendi klasörüdür; kartta, çıkarılabilir ortamda veya bir ağ paylaşımında herhangi bir klasör seçin, DS oyunları orada okuyup yazar. Mevcut dosyalar taşınmaz. Sonraki oyun başlatmada geçerli olur. Sıfırlamak için Varsayılan Klasörü Kullan'ı seçin.",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "DraStic için kendi DS hile veritabanlarınızı (usrcheat.dat dosyaları) ekleyebileceğiniz yer. Varsayılan, DraStic veri klasöründeki cheats klasörüdür. Sonraki oyun başlatmada geçerli olur. Sıfırlamak için Varsayılan Klasörü Kullan'ı seçin."
 }

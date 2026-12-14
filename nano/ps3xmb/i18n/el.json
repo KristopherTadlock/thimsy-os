@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "Το Thimsy %s εγκαταστάθηκε.",
  "The system update is installed.": "Η ενημέρωση συστήματος εγκαταστάθηκε.",
  "The update to Thimsy %s could not start. The system was not changed.": "Η ενημέρωση στο Thimsy %s δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε.",
- "The update could not start. The system was not changed.": "Η ενημέρωση δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε."
+ "The update could not start. The system was not changed.": "Η ενημέρωση δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε.",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Πού κρατά το DraStic τις αποθηκεύσεις και τις αποθηκευμένες καταστάσεις DS. Η προεπιλογή είναι ο δικός φάκελος του DraStic στην κάρτα συστήματος· επιλέξτε οποιονδήποτε φάκελο στην κάρτα, αφαιρούμενο μέσο ή κοινόχρηστο δίσκο δικτύου και τα παιχνίδια DS θα διαβάζουν και θα γράφουν εκεί. Τα υπάρχοντα αρχεία δεν μετακινούνται. Ισχύει από την επόμενη εκκίνηση παιχνιδιού. Επιλέξτε Χρήση προεπιλεγμένου φακέλου για επαναφορά.",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Πού μπορείτε να προσθέσετε τις δικές σας βάσεις cheat DS (αρχεία usrcheat.dat) για το DraStic. Η προεπιλογή είναι ο φάκελος cheat μέσα στον φάκελο δεδομένων DraStic. Ισχύει από την επόμενη εκκίνηση παιχνιδιού. Επιλέξτε Χρήση προεπιλεγμένου φακέλου για επαναφορά."
 }

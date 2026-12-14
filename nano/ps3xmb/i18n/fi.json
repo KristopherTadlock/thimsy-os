@@ -4011,5 +4011,7 @@
  "Thimsy %s is installed.": "Thimsy %s on asennettu.",
  "The system update is installed.": "Järjestelmäpäivitys on asennettu.",
  "The update to Thimsy %s could not start. The system was not changed.": "Päivitys versioon Thimsy %s ei käynnistynyt. Järjestelmää ei muutettu.",
- "The update could not start. The system was not changed.": "Päivitys ei käynnistynyt. Järjestelmää ei muutettu."
+ "The update could not start. The system was not changed.": "Päivitys ei käynnistynyt. Järjestelmää ei muutettu.",
+ "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any folder on the card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.": "Minne DraStic tallentaa DS-tallennuksesi ja tallennustilasi. Oletus on DraSticin oma kansio järjestelmäkortilla; valitse mikä tahansa kansio kortilla, irrotettavalla medialla tai verkkojaossa, ja DS-pelit lukevat ja kirjoittavat siellä. Olemassa olevia tiedostoja ei siirretä. Tulee voimaan seuraavassa pelin käynnistyksessä. Valitse Käytä oletuskansiota palauttaaksesi oletuksen.",
+ "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.": "Minne voit lisätä omia DS-huijaustietokantojasi (usrcheat.dat-tiedostoja) DraSticille. Oletus on DraSticin tietokansion sisällä oleva huijauskansio. Tulee voimaan seuraavassa pelin käynnistyksessä. Valitse Käytä oletuskansiota palauttaaksesi oletuksen."
 }
