@@ -20,10 +20,16 @@ THIMSY_GPTOKEYB_DEPENDENCIES = thimsy-sdl2 libevdev
 # no X server.
 THIMSY_GPTOKEYB_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release -DENABLE_X11=OFF
 
+# Built out of the source folder, as the native build that checked this commit
+# was (cmake -B): Buildroot's cmake-package builds in $(@D) itself unless told
+# otherwise, and $(@D)/buildroot-build exists only then.
+THIMSY_GPTOKEYB_SUPPORTS_IN_SOURCE_BUILD = NO
+
 # The CMakeLists.txt has no install rule. PortMaster's control.txt starts
 # $controlfolder/gptokeyb, which thimsy-portmaster's prepare step links here.
+# $(THIMSY_GPTOKEYB_BUILDDIR) is where cmake-package built, wherever that is.
 define THIMSY_GPTOKEYB_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0755 $(@D)/buildroot-build/gptokeyb \
+	$(INSTALL) -D -m 0755 $(THIMSY_GPTOKEYB_BUILDDIR)/gptokeyb \
 		$(TARGET_DIR)/usr/lib/thimsy/portmaster/gptokeyb
 endef
 

@@ -26,13 +26,19 @@ define THIMSY_GPTOKEYB2_NO_WERROR
 endef
 THIMSY_GPTOKEYB2_POST_PATCH_HOOKS += THIMSY_GPTOKEYB2_NO_WERROR
 
+# Built out of the source folder, as the native build that checked this tag
+# was (cmake -B): Buildroot's cmake-package builds in $(@D) itself unless told
+# otherwise, and $(@D)/buildroot-build exists only then.
+THIMSY_GPTOKEYB2_SUPPORTS_IN_SOURCE_BUILD = NO
+
 # No install rule upstream. PortMaster's control.txt starts $controlfolder/
 # gptokeyb2 with LD_PRELOAD=$controlfolder/libinterpose.<arch>.so, which
-# thimsy-portmaster's prepare step links here.
+# thimsy-portmaster's prepare step links here. $(THIMSY_GPTOKEYB2_BUILDDIR) is
+# where cmake-package built, wherever that is.
 define THIMSY_GPTOKEYB2_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0755 $(@D)/buildroot-build/gptokeyb2 \
+	$(INSTALL) -D -m 0755 $(THIMSY_GPTOKEYB2_BUILDDIR)/gptokeyb2 \
 		$(TARGET_DIR)/usr/lib/thimsy/portmaster/gptokeyb2
-	$(INSTALL) -D -m 0755 $(@D)/buildroot-build/lib/libinterpose.so \
+	$(INSTALL) -D -m 0755 $(THIMSY_GPTOKEYB2_BUILDDIR)/lib/libinterpose.so \
 		$(TARGET_DIR)/usr/lib/thimsy/portmaster/libinterpose.so
 endef
 
