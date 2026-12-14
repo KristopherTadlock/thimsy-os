@@ -26,6 +26,10 @@
 namespace nanoseam {
 namespace padopen {
 
+bool pending() {
+    return nanolinux::padopen::pending([](const char* key) { return android::base::GetProperty(key, ""); });
+}
+
 std::optional<std::string> take() {
     return nanolinux::padopen::take(
         [](const char* key) { return android::base::GetProperty(key, ""); },

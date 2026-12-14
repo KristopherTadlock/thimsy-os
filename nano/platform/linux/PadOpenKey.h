@@ -48,6 +48,12 @@ inline std::optional<std::string> accept(const std::string& value, int64_t nowMs
     return id;
 }
 
+// The key holds a request (read through GET; nothing is written). One take() would refuse counts
+// too: take() is what clears it.
+inline bool pending(const std::function<std::string(const char*)>& get) {
+    return !get(::thimsy::padd::kPadOpenKey).empty();
+}
+
 // Reads the key through GET, clears it through SET when it holds anything, and accepts it.
 inline std::optional<std::string> take(const std::function<std::string(const char*)>& get,
                                        const std::function<void(const char*, const char*)>& set,

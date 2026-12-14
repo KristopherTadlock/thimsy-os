@@ -385,6 +385,11 @@ hl_extra_firmware_appskb_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,
 HL_TESTS += fake_wificonfig_test firmware_wificonfig_test
 hl_extra_fake_wificonfig_test := $(HL_O)/obj/platform/host/WifiConfig.o
 hl_extra_firmware_wificonfig_test := $(HL_O)/obj/platform/firmware/WifiConfig.o $(HL_O)/obj/NanoLaunch.o
+# PadOpen (CU-W40-D5-9; stack review round 2, M4): fake_padopen_test links the host's (Linux's rule
+# over the property shims), firmware_padopen_test the firmware's, which is never asked.
+HL_TESTS += fake_padopen_test firmware_padopen_test
+hl_extra_fake_padopen_test := $(HL_O)/obj/platform/host/PadOpen.o
+hl_extra_firmware_padopen_test := $(HL_O)/obj/platform/firmware/PadOpen.o
 # The fake overlay layer (CU-OVERLAY-SEAM), linked into its own test only: it calls eglSwapBuffers,
 # which the test defines (by its ABI, no EGL header).
 HL_TESTS += fake_overlaylayer_test

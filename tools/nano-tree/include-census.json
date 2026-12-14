@@ -5370,6 +5370,17 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/fake_padopen_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:platform/linux/PadOpenKey.h",
+    "nano:platform/seams/PadOpen.h",
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
   "test/host/headless/tests/fake_pdf_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5437,6 +5448,12 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/Keyboards.h",
     "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
+  "test/host/headless/tests/firmware_padopen_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/PadOpen.h"
    ]
   },
   "test/host/headless/tests/firmware_sys_test.cpp": {

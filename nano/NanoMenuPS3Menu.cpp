@@ -4987,14 +4987,18 @@ std::string NanoMenu::actionAppLabel(const std::string& pkg) {
 void NanoMenu::padOpenTick() {
     // Launch App on Linux (CU-W40-D5-9): padd asked the home to start an app. Four times a second;
     // only while the home could start it now, so a request that waits too long goes stale in the
-    // seam (kPadOpenFreshMs) and never starts something late. Always empty on the firmware.
+    // seam (kPadOpenFreshMs) and never starts something late. Never asked on the firmware.
     const int64_t now = uptimeMillis();
     if (now - mPadOpenPolledMs < 250) return;
     mPadOpenPolledMs = now;
-    if (mOverlayMode || !isLaunchReady() || biosWorkerBusy() || mLaunchPending || mWaitForRelease
-            || mLaunchFadeStart != 0)
-        return;
-    if (std::optional<std::string> id = nanoseam::padopen::take()) {
+    // Whether the home could start it is asked only with a request waiting (takeWhenReady): on the
+    // idle home isLaunchReady() would start and use up the one-time waits for the card and for the
+    // screens, which belong to a launch (platform/seams/PadOpen.h).
+    const std::optional<std::string> id = nanoseam::padopen::takeWhenReady([this]() {
+        return !mOverlayMode && isLaunchReady() && !biosWorkerBusy() && !mLaunchPending && !mWaitForRelease
+               && mLaunchFadeStart == 0;
+    });
+    if (id) {
         ALOGI("NanoMenu: a button action launches %s", id->c_str());
         launchInstalledApp(*id, false);
     }

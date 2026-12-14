@@ -16,7 +16,8 @@
 
 // Linux's PadOpen (CU-W40-D5-9; ../PadOpen.cpp, ../PadOpenKey.h): the home takes the app padd's
 // Launch App asked for from sys.thimsy.padd.open once, clears the key, and starts nothing for a
-// request older than kPadOpenFreshMs, malformed, or from the future.
+// request older than kPadOpenFreshMs, malformed, or from the future. A waiting request is seen
+// without taking it, and the home's readiness is asked only then.
 
 #include <string>
 
@@ -69,6 +70,52 @@ TEST_F(LinuxPadOpen, AStaleOrBadRequestIsClearedAndStartsNothing) {
         EXPECT_FALSE(nanoseam::padopen::take()) << v;
         EXPECT_EQ(key(), "") << v;
     }
+}
+
+// A request waiting is seen without taking it (stack review round 2, M4), a stale one too: take()
+// is what clears it.
+TEST_F(LinuxPadOpen, PendingReadsTheKeyAndLeavesIt) {
+    EXPECT_FALSE(nanoseam::padopen::pending());
+    const long long now = nanolinux::padopen::monotonicMs();
+    const std::string fresh = pp::padOpenValue(now, "ppsspp");
+    ASSERT_EQ(property_set(pp::kPadOpenKey, fresh.c_str()), 0);
+    EXPECT_TRUE(nanoseam::padopen::pending());
+    EXPECT_TRUE(nanoseam::padopen::pending());
+    EXPECT_EQ(key(), fresh);
+    EXPECT_EQ(nanoseam::padopen::take().value_or(""), "ppsspp");
+    EXPECT_FALSE(nanoseam::padopen::pending());
+
+    const std::string stale = pp::padOpenValue(now - pp::kPadOpenFreshMs - 1, "ppsspp");
+    ASSERT_EQ(property_set(pp::kPadOpenKey, stale.c_str()), 0);
+    EXPECT_TRUE(nanoseam::padopen::pending());
+    EXPECT_EQ(key(), stale);
+    EXPECT_FALSE(nanoseam::padopen::take());
+    EXPECT_FALSE(nanoseam::padopen::pending());
+}
+
+// The home's tick (NanoMenu::padOpenTick): whether it could start an app is asked only while a
+// request waits, because asking uses up a launch's one-time waits (isLaunchReady); a home that is
+// not ready leaves the request where it is.
+TEST_F(LinuxPadOpen, TheHomeIsAskedOnlyWithARequestWaiting) {
+    int asked = 0;
+    bool ready = false;
+    auto home = [&]() { asked++; return ready; };
+    EXPECT_FALSE(nanoseam::padopen::takeWhenReady(home));
+    EXPECT_FALSE(nanoseam::padopen::takeWhenReady(home));
+    EXPECT_EQ(asked, 0);   // the idle home: nothing asked
+
+    const std::string v = pp::padOpenValue(nanolinux::padopen::monotonicMs(), "retroarch");
+    ASSERT_EQ(property_set(pp::kPadOpenKey, v.c_str()), 0);
+    EXPECT_FALSE(nanoseam::padopen::takeWhenReady(home));
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(key(), v);   // not ready: it waits (and goes stale in take() if that lasts)
+
+    ready = true;
+    EXPECT_EQ(nanoseam::padopen::takeWhenReady(home).value_or(""), "retroarch");
+    EXPECT_EQ(asked, 2);
+    EXPECT_EQ(key(), "");
+    EXPECT_FALSE(nanoseam::padopen::takeWhenReady(home));
+    EXPECT_EQ(asked, 2);
 }
 
 TEST(PadOpenRule, Accept) {
