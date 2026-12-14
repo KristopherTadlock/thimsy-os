@@ -16,6 +16,11 @@ Ms retryDelay(int failures) {
     return 30000;
 }
 
+std::string ffsMountData(bool asNano, uid_t uid, gid_t gid) {
+    if (!asNano) return "";
+    return "uid=" + std::to_string(uid) + ",gid=" + std::to_string(gid);
+}
+
 const char* toString(Cable c) {
     switch (c) {
         case Cable::None: return "none";

@@ -22,7 +22,8 @@
 //     could refuse it), then umtprd started in its own process group, in the eMMC jail Nano gets
 //     (Context::launchJail: the eMMC masked, /sys/class/typec and /sys/kernel/config hidden), with
 //     its output in /run/thimsy/log/umtprd.log and its pid in /run/thimsy/usb/umtprd.pid. It runs as
-//     root until OA-27 makes Nano nano, as Nano does. stop sends SIGTERM to its group (umtprd sets
+//     nano (1000:1000, no other group, no_new_privs: core/UsbGadget.h kRunAsNano), as Nano does
+//     since OA-27's switch, and FunctionFS is mounted for that user (ffsMountData). stop sends SIGTERM to its group (umtprd sets
 //     no handler: it ends at once).
 //   - send opens the queue write-only and non-blocking, never O_CREAT (a queue made by the session
 //     would be root's), and sends the text and its NUL, as `umtprd -cmd:` does.

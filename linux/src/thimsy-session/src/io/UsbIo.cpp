@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/NanoJail.h"
+#include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/RunPaths.h"
 #include "io/Sysfs.h"
@@ -205,8 +206,11 @@ class SystemUsbIo : public UsbIo {
         if (!fake_) {
             std::vector<std::string> mask, dirs;
             ctx_.launchJail(&mask, &dirs);
+            // The jail as root, then Nano's user with no other group and no_new_privs
+            // (io/Privileges.h; kRunAsNano's comment says why). The log is already open.
             s.preExec = [mask, dirs](std::string* err) {
-                return (mask.empty() && dirs.empty()) || applyJail(mask, dirs, err);
+                if (!(mask.empty() && dirs.empty()) && !applyJail(mask, dirs, err)) return false;
+                return !kRunAsNano || dropPrivileges(true, kNanoUid, kNanoGid, err);
             };
         }
         const pid_t pid = ctx_.spawn(std::move(s), std::move(onExit));
@@ -343,7 +347,10 @@ class SystemUsbIo : public UsbIo {
             return false;
         }
         if (fake_ || isMountPoint(dir)) return true;
-        if (mount(kFfsName, dir.c_str(), "functionfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0) {
+        // For the responder's user (ffsMountData): a nano umtprd must open ep0 and the endpoints.
+        const std::string data = ffsMountData(kRunAsNano, kNanoUid, kNanoGid);
+        if (mount(kFfsName, dir.c_str(), "functionfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
+                  data.empty() ? nullptr : data.c_str()) != 0) {
             *err = std::string("mount functionfs: ") + strerror(errno);
             return false;
         }

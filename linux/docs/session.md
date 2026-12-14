@@ -1377,8 +1377,13 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
 Nano's transfer watch (W40-D8e, CU-W40-D8-5) reads the byte count of `umtprd`'s `io_thread`
-from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). `umtprd` runs as root in Nano's
-jail until OA-27. Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
+from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). The kernel shows
+a thread's `io` file only to the process's own user, so `umtprd` runs as Nano's user: in Nano's jail,
+as nano (1000:1000) with no other group and `no_new_privs`, since OA-27's switch
+(`core/UsbGadget.h` `kRunAsNano`; `mtp_plan.md` 4.2). FunctionFS is mounted with
+`uid=1000,gid=1000` so it can open `ep0` and the endpoints, and a file a computer writes to an
+ext4 drive is nano's. Unchecked on a unit: that `umtprd` 1.8.1 starts as nano (its queue, the
+endpoints). Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
 the 2 s bind window, the 2 s release window (it holds the session's loop that long at most), and that the slot binds reach the responder through the jail's slave
 namespace.
 

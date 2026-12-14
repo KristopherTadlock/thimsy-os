@@ -43,6 +43,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/Accounts.h"
 #include "core/Types.h"
 #include "thimsy/json.h"
 
@@ -82,6 +83,20 @@ constexpr const char kQueueName[] = "/umtprd";       // umtprd's POSIX message q
 // stands in for it].
 constexpr const char kResponderPath[] = "/usr/sbin/umtprd";
 constexpr const char kLogFile[] = "/run/thimsy/log/umtprd.log";
+// The responder's user: Nano's, nano, since OA-27's switch (W40-D14c; mtp_plan.md 4.2 "The
+// responder's process", in step with Session.cpp's kNanoRunsAsNano and the other modules'
+// kRunAsNano). Nano's transfer watch reads /proc/<umtprd>/task/<tid>/io, which the kernel shows
+// only to the process's own user (or to one with CAP_SYS_PTRACE): with a root umtprd, a nano Nano
+// read nothing, never saw a transfer, and the device could sleep in the middle of a copy. As nano,
+// umtprd also creates a PC's files on an ext4 drive as nano, as the plan says.
+constexpr bool kRunAsNano = true;
+using session::kNanoGid;   // core/Accounts.h
+using session::kNanoUid;
+// FunctionFS's mount options: "" for a root responder, else "uid=<uid>,gid=<gid>", which gives ep0
+// and the endpoint files to the responder's user (0600; mtp_plan.md 3.3 and its reference 21,
+// f_fs.c's options).
+std::string ffsMountData(bool asNano, uid_t uid, gid_t gid);
+
 constexpr const char kUnitSerialFiles[][40] = {"/run/thimsy/unit-serial", "/proc/device-tree/serial-number"};
 
 // The names a computer sees (nano-144 brand-8: the manufacturer is "Thimsy").

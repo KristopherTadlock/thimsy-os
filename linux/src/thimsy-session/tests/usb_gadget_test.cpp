@@ -256,6 +256,15 @@ TEST(UsbConf, TheResponderConfig) {
     EXPECT_EQ(bare.find("serial \""), std::string::npos);
 }
 
+// The responder runs as Nano's user, so Nano's transfer watch can read its threads' io counts
+// (/proc shows them to the same user only) and FunctionFS's files must be that user's.
+TEST(UsbDevice, FunctionFsIsMountedForTheRespondersUser) {
+    EXPECT_TRUE(kRunAsNano);
+    EXPECT_EQ(ffsMountData(true, 1000, 1000), "uid=1000,gid=1000");
+    EXPECT_EQ(ffsMountData(kRunAsNano, kNanoUid, kNanoGid), "uid=1000,gid=1000");
+    EXPECT_EQ(ffsMountData(false, 1000, 1000), "");   // root's: the kernel's defaults
+}
+
 TEST(UsbConf, StringsFitUmtpsParser) {
     EXPECT_EQ(confString("a\"b#c\nd\te"), "abcde");
     EXPECT_EQ(confString(""), "");
