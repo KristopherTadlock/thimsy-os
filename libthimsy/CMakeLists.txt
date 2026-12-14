@@ -72,12 +72,18 @@ add_executable(thimsy::thimsy-prop ALIAS thimsy-prop)
 target_compile_options(thimsy-prop PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(thimsy-prop PRIVATE thimsy)
 
+# Root's scripts read a name of nano's with it (lib.sh's thimsy_persist, D60firstboot).
+add_executable(thimsy-readfile tools/thimsy-readfile.cpp)
+target_compile_options(thimsy-readfile PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(thimsy-readfile PRIVATE thimsy)
+
 if(THIMSY_INSTALL)
     include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
     set(THIMSY_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/thimsy)
 
     install(TARGETS thimsy-prop EXPORT thimsy-targets RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS thimsy-readfile RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(TARGETS thimsy thimsy_gtest_standin EXPORT thimsy-targets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
@@ -115,7 +121,8 @@ if(THIMSY_BUILD_TESTS)
     add_executable(gtest_selfcheck_cases tests/gtest_selfcheck_cases.cpp)
     target_link_libraries(gtest_selfcheck_cases PRIVATE thimsy_gtest_standin)
 
-    set(_tests atomic_file_test json_test uevent_test watch_test config_test thimsy_prop_test kms_test)
+    set(_tests atomic_file_test json_test uevent_test watch_test config_test thimsy_prop_test thimsy_readfile_test
+        kms_test)
     if(_gtest_target STREQUAL "thimsy_gtest_standin")
         # The stand-in's own tests use its internals; they only build against it.
         list(PREPEND _tests gtest_standin_test)
@@ -128,6 +135,6 @@ if(THIMSY_BUILD_TESTS)
         target_link_libraries(${_t} PRIVATE ${_gtest_target} Threads::Threads)
         add_test(NAME ${_t} COMMAND ${_t})
         set_tests_properties(${_t} PROPERTIES ENVIRONMENT
-            "THIMSY_PROP=$<TARGET_FILE:thimsy-prop>;THIMSY_GTEST_SELFCHECK=$<TARGET_FILE:gtest_selfcheck_cases>")
+            "THIMSY_PROP=$<TARGET_FILE:thimsy-prop>;THIMSY_READFILE=$<TARGET_FILE:thimsy-readfile>;THIMSY_GTEST_SELFCHECK=$<TARGET_FILE:gtest_selfcheck_cases>")
     endforeach()
 endif()

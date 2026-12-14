@@ -160,6 +160,29 @@ TEST(AtomicFile, ReadRegularFileDoesNotWaitOnAFifo) {
     EXPECT_TRUE(thimsy_test::exitedWith(status, 0)) << status;
 }
 
+// What CU-REVIEW-26 left (round 2, P1): a name another user can fill is read up to a limit only.
+TEST(AtomicFile, ReadRegularFileRefusesAFileOverItsLimit) {
+    ScratchDir d;
+    ASSERT_TRUE(thimsy::writeFileAtomic(d / "ten", "0123456789"));
+    std::string out = "keep";
+    EXPECT_TRUE(thimsy::readRegularFile(d / "ten", &out, 10));
+    EXPECT_EQ(out, "0123456789");
+    out = "keep";
+    errno = 0;
+    EXPECT_FALSE(thimsy::readRegularFile(d / "ten", &out, 9));
+    EXPECT_EQ(errno, EFBIG);
+    EXPECT_EQ(out, "keep");
+    // Bigger than one read's buffer: the limit holds across reads.
+    ASSERT_TRUE(thimsy::writeFileAtomic(d / "big", std::string(20000, 'x')));
+    EXPECT_TRUE(thimsy::readRegularFile(d / "big", &out, 20000));
+    EXPECT_EQ(out.size(), 20000u);
+    out = "keep";
+    EXPECT_FALSE(thimsy::readRegularFile(d / "big", &out, 19999));
+    EXPECT_EQ(out, "keep");
+    EXPECT_TRUE(thimsy::readRegularFile(d / "big", &out));   // no limit
+    EXPECT_EQ(out.size(), 20000u);
+}
+
 TEST(AtomicFile, MakeDirs) {
     ScratchDir d;
     EXPECT_TRUE(thimsy::makeDirs(d / "a/b/c", 0700));

@@ -21,6 +21,9 @@ post-build runners:
   * the synchronous part (rcS, S*, the library, the family hooks) starts no
     service, waits, scans or disk tool from FORBIDDEN_SYNC: plan 9.3 keeps
     rcS near 0.1 s. A line may allow one name with "# rcs-allow: NAME";
+  * only that synchronous part calls thimsy_persist_rcs, the builtin reader of
+    nano's persist.props, which is safe only before nano's session can run
+    (CU-REVIEW-47);
   * nothing names /dev/block/by-name (IMPLEMENTATION B.5).
 
 Exit status 1 when a problem is found. Standard library only; Python 3.8+.
@@ -63,12 +66,15 @@ FORBIDDEN_SYNC = [
     "alsactl", "sleep", "usleep", "mdev", "udevadm", "udevd", "fsck",
     "e2fsck", "mkfs", "sfdisk", "sgdisk", "gdisk", "parted", "partx",
     "resize2fs", "find", "ldconfig", "depmod", "sync", "wait", "sha256sum",
+    # lib.sh's reader of nano's persist.props, which runs thimsy-readfile (CU-REVIEW-47); the rcS
+    # path has thimsy_persist_rcs, which reads before nano's session can run.
+    "thimsy_persist",
 ]
 # The init library's tool variables for those programs.
 FORBIDDEN_SYNC_VARS = [
     "WPA", "UDHCPC", "NTPD", "DROPBEAR", "DROPBEARKEY", "TCPSVD", "ALSACTL",
     "FSCK_EXT4", "SFDISK", "MKFS_EXFAT", "SYNC", "DBUS_DAEMON", "DBUS_UUIDGEN",
-    "BLUETOOTHD", "SHA256SUM",
+    "BLUETOOTHD", "SHA256SUM", "READFILE",
 ]
 
 BASHISMS: List[Tuple[str, str]] = [
@@ -266,6 +272,7 @@ def _forbidden_patterns() -> List[Tuple[str, "re.Pattern[str]"]]:
 
 
 _FORBIDDEN = _forbidden_patterns()
+_PERSIST_RCS = re.compile(r"(?:^|[\s;&|(`])thimsy_persist_rcs(?=$|[\s;&|)`])")
 
 
 # --- checks --------------------------------------------------------------------
@@ -286,6 +293,9 @@ def check_text(linux: Path, path: Path, rep: Report, *, sync: bool, executable: 
     if executable and not text.startswith("#!/bin/sh\n"):
         rep.problem(f"{name}: first line must be #!/bin/sh")
     for lineno, code, comment in code_lines(text):
+        if not sync and _PERSIST_RCS.search(code):
+            rep.problem(f"{name}:{lineno}: thimsy_persist_rcs off the rcS path (use thimsy_persist): "
+                        f"{code.strip()}")
         for rx, msg in _BASHISMS:
             if rx.search(code):
                 rep.problem(f"{name}:{lineno}: bashism: {msg}: {code.strip()}")

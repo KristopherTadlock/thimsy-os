@@ -203,7 +203,9 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
 - The agent is root and `/data/system` is user `nano`'s, so it does not trust the name: the file
   is opened without waiting and not through a link at the name, only a regular file is read, and at
   most 64 KiB of it (`readMetaFile`). A FIFO left there once stopped the agent's only thread, and
-  pairing with it.
+  pairing with it. The folders on the way are opened one at a time without following a link, except
+  one that only root can have made and changed, such as `/data` (CU-REVIEW-47): a link nano puts in
+  place of `system` is not followed.
 
 | Key | Written by | Read by | Value |
 |---|---|---|---|

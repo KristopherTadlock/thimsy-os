@@ -102,7 +102,9 @@ int64_t secondsUs(const std::string& value);
 // anything else. The agent is root and the file's folder is user nano's, so the name is not trusted:
 // it is opened without waiting (a FIFO put there would otherwise stop the agent's one thread, pairing
 // and the media buttons with it, until Bluetooth restarts) and not through a link at the name, and
-// only a regular file is read.
+// only a regular file is read. The folders on the way are opened one by one without following a
+// link, except a link that only root (or the reader) can have made and can change, such as /data
+// (CU-REVIEW-47): nano's /data/system replaced by a link does not take root's read elsewhere.
 std::string readMetaFile(const std::string& path);
 // BlueZ's ObjectManager said interfaces left the object at path (InterfacesRemoved). True when the
 // player registered on the controller `adapter` went with them: the controller itself

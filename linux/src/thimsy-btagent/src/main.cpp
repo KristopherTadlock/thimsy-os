@@ -112,8 +112,8 @@ int main(int argc, char** argv) {
     }
     StoreKeys keysImpl(*store);
     Agent agent(*bus, keysImpl, monotonicMs, logLine);
-    // Root reads a name in user nano's folder: readMetaFile never waits on it and reads only a
-    // regular file (core/MediaBridge.h).
+    // Root reads a name in user nano's folder: readMetaFile never waits on it, reads only a
+    // regular file and follows no link nano can have made on the way (core/MediaBridge.h).
     MediaBridge media(keysImpl, *bus, readMetaFile, monotonicMs, logLine);
     bus->setAgent(&agent);
     bus->setMedia(&media);

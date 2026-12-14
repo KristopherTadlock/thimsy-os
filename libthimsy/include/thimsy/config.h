@@ -40,6 +40,11 @@ bool isValidKey(std::string_view key);
 // The longest value Android stores for a key that is not ro.* (PROP_VALUE_MAX - 1).
 constexpr size_t kMaxValueLength = 91;
 
+// The largest persist file the store reads (1 MiB: thousands of keys at kMaxValueLength). The file
+// is nano's and root reads it (review round 2, what CU-REVIEW-26 left); a bigger one reads like a link
+// or a FIFO at its name: get() gives the defaults and a write returns IoError, until it is smaller.
+constexpr size_t kMaxPersistFileBytes = 1u << 20;
+
 // Keys whose values must not be printed: their lower-cased name contains "pw", "pass", "token",
 // "secret", "ssdev", "psk", "apikey" or "credential". Errs on the side of redacting.
 bool isSecretKey(std::string_view key);

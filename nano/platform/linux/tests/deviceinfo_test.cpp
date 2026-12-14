@@ -309,11 +309,13 @@ TEST_F(DeviceInfoTest, WriteBufferMountsAreTheDataPartitionThenItsFolders) {
 // S04board's on the device (the next test).
 TEST_F(DeviceInfoTest, BoardStopIsTheModelS04boardWrote) {
     const uid_t me = geteuid();
-    const std::string stop = root() + "/run/thimsy/board-stop";
-    // As S04board writes it: root's umask there leaves 0644, whatever this test's is.
+    const std::string stop = root() + "/run/thimsy/boot/board-stop";
+    // As S04board writes it: root's umask there leaves 0644, whatever this test's is, in S00base's
+    // folder, 0755.
     const auto write = [&](const std::string& text) {
         put(stop, text);
         ASSERT_EQ(chmod(stop.c_str(), 0644), 0);
+        ASSERT_EQ(chmod((root() + "/run/thimsy/boot").c_str(), 0755), 0);
     };
     EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
     write("Anbernic RG ARC-D\n");
@@ -329,12 +331,15 @@ TEST_F(DeviceInfoTest, BoardStopIsTheModelS04boardWrote) {
 // Review round 2, P8: /run/thimsy is root:nano 1775, so a process of Nano's user can put a
 // board-stop there on a boot whose check passed, and the next Nano showed "Wrong Device" and powered
 // off. Only S04board's own file is taken: a regular file its user (root on the device, the default)
-// owns and no one else may write, with no link followed.
+// owns and no one else may write, with no link followed, in its user's folder /run/thimsy/boot that
+// no one else may write (CU-REVIEW-47: a file of root's that nano could rename in was taken).
 TEST_F(DeviceInfoTest, BoardStopIsTakenOnlyFromItsOwnersOwnFile) {
     const uid_t me = geteuid();
-    const std::string stop = root() + "/run/thimsy/board-stop";
+    const std::string boot = root() + "/run/thimsy/boot";
+    const std::string stop = boot + "/board-stop";
     put(stop, "Anbernic RG ARC-D\n");
     ASSERT_EQ(chmod(stop.c_str(), 0644), 0);
+    ASSERT_EQ(chmod(boot.c_str(), 0755), 0);
     EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "Anbernic RG ARC-D");
     // Another user's file (here: the file is this user's, and the owner asked for is another), which
     // is what a file made by Nano's user is to the device's check for root.
@@ -363,4 +368,24 @@ TEST_F(DeviceInfoTest, BoardStopIsTakenOnlyFromItsOwnersOwnFile) {
     ASSERT_EQ(mkfifo(stop.c_str(), 0644), 0);
     EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
     ASSERT_EQ(unlink(stop.c_str()), 0);
+    // The owner's file in a folder others may write to, where it may have been moved in: not taken.
+    put(stop, "Anbernic RG ARC-D\n");
+    ASSERT_EQ(chmod(stop.c_str(), 0644), 0);
+    for (mode_t mode : {0775, 0757, 01777}) {
+        ASSERT_EQ(chmod(boot.c_str(), mode), 0);
+        EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "") << mode;
+    }
+    ASSERT_EQ(chmod(boot.c_str(), 0755), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "Anbernic RG ARC-D");
+    // The folder is not followed through a link, even to a folder that would pass.
+    const std::string bootReal = root() + "/run/thimsy/boot-real";
+    ASSERT_EQ(rename(boot.c_str(), bootReal.c_str()), 0);
+    ASSERT_EQ(symlink(bootReal.c_str(), boot.c_str()), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
+    ASSERT_EQ(unlink(boot.c_str()), 0);
+    // The old place, /run/thimsy/board-stop, is not read at all.
+    const std::string old = root() + "/run/thimsy/board-stop";
+    ASSERT_EQ(rename((bootReal + "/board-stop").c_str(), old.c_str()), 0);
+    ASSERT_EQ(rename(bootReal.c_str(), boot.c_str()), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root(), me), "");
 }

@@ -342,6 +342,67 @@ TEST(Media, TheMetaFileReaderTrustsNothingAtTheName) {
     rmdir(dir.c_str());
 }
 
+// Review round 2, what CU-REVIEW-32 left (CU-REVIEW-47): only the name itself was protected, and
+// /data/system is nano's folder, so nano could put a link in place of a folder on the way and take
+// root's read to a file of that name anywhere. A link on the way is followed only when no other user
+// can have made it or can swap it, as /data (root's link in "/").
+TEST(Media, TheMetaFileReaderFollowsNoLinkAnotherUserCanMake) {
+    char tmpl[] = "/tmp/btagent-path-XXXXXX";
+    ASSERT_NE(mkdtemp(tmpl), nullptr);
+    const std::string dir = tmpl;   // the reader's own, 0700, in /tmp (root's and sticky)
+    const std::string text = "{\"title\":\"Song\"}";
+    const std::string secret = "{\"title\":\"root's file\"}";
+    ASSERT_EQ(mkdir((dir + "/real").c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((dir + "/real/system").c_str(), 0755), 0);
+    { std::ofstream(dir + "/real/system/meta.json", std::ios::binary) << text; }
+    ASSERT_EQ(mkdir((dir + "/secret").c_str(), 0700), 0);
+    { std::ofstream(dir + "/secret/meta.json", std::ios::binary) << secret; }
+    // The reader's own links in its own folder, as /data is root's in "/": followed, absolute or not.
+    ASSERT_EQ(symlink((dir + "/real").c_str(), (dir + "/data").c_str()), 0);
+    ASSERT_EQ(symlink("real", (dir + "/rel").c_str()), 0);
+    EXPECT_EQ(readMetaFile(dir + "/real/system/meta.json"), text);
+    EXPECT_EQ(readMetaFile(dir + "/data/system/meta.json"), text);
+    EXPECT_EQ(readMetaFile(dir + "/rel/system/meta.json"), text);
+    EXPECT_EQ(readMetaFile(dir + "//data/./system/meta.json"), text);
+    // A folder anyone can write to and that is not sticky: whoever put a link there may have made it.
+    const std::string open = dir + "/open";
+    ASSERT_EQ(mkdir(open.c_str(), 0755), 0);
+    ASSERT_EQ(chmod(open.c_str(), 0777), 0);
+    ASSERT_EQ(symlink((dir + "/secret").c_str(), (open + "/system").c_str()), 0);
+    EXPECT_EQ(readMetaFile(open + "/system/meta.json"), "");
+    // Reached through a trusted link, the untrusted one is still refused.
+    ASSERT_EQ(symlink(open.c_str(), (dir + "/via").c_str()), 0);
+    EXPECT_EQ(readMetaFile(dir + "/via/system/meta.json"), "");
+    // A sticky folder: only the link's owner (here the reader) or the folder's can swap it.
+    const std::string sticky = dir + "/sticky";
+    ASSERT_EQ(mkdir(sticky.c_str(), 0755), 0);
+    ASSERT_EQ(chmod(sticky.c_str(), 01777), 0);
+    ASSERT_EQ(symlink((dir + "/real/system").c_str(), (sticky + "/system").c_str()), 0);
+    EXPECT_EQ(readMetaFile(sticky + "/system/meta.json"), text);
+    if (geteuid() == 0) {
+        // Another user's link, even in a sticky folder: not followed.
+        ASSERT_EQ(lchown((sticky + "/system").c_str(), 1000, 1000), 0);
+        EXPECT_EQ(readMetaFile(sticky + "/system/meta.json"), "");
+        // A link in a folder another user owns: not followed, though the link is root's.
+        ASSERT_EQ(lchown((sticky + "/system").c_str(), 0, 0), 0);
+        ASSERT_EQ(chmod(sticky.c_str(), 0755), 0);
+        ASSERT_EQ(chown(sticky.c_str(), 1000, 1000), 0);
+        EXPECT_EQ(readMetaFile(sticky + "/system/meta.json"), "");
+    }
+    // A file where a folder should be, a loop of links, "..": nothing is read.
+    EXPECT_EQ(readMetaFile(dir + "/real/system/meta.json/x"), "");
+    ASSERT_EQ(symlink("loop", (dir + "/loop").c_str()), 0);
+    EXPECT_EQ(readMetaFile(dir + "/loop/meta.json"), "");
+    EXPECT_EQ(readMetaFile(dir + "/real/../real/system/meta.json"), "");
+    EXPECT_EQ(readMetaFile(""), "");
+    for (const char* p : {"/data", "/rel", "/via", "/loop", "/open/system", "/sticky/system",
+                          "/real/system/meta.json", "/secret/meta.json"}) {
+        unlink((dir + p).c_str());
+    }
+    for (const char* p : {"/real/system", "/real", "/secret", "/open", "/sticky"}) rmdir((dir + p).c_str());
+    rmdir(dir.c_str());
+}
+
 // Review of #72: a new generation whose file cannot be read kept the last track's title, artist and
 // album on the remote for the new track.
 TEST(Media, ATrackWhoseFileCannotBeReadDoesNotShowTheLastTracks) {

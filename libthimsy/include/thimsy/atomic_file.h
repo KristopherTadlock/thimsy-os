@@ -36,6 +36,11 @@ bool readFile(const std::string& path, std::string* out);
 // EINVAL). Otherwise as readFile.
 bool readRegularFile(const std::string& path, std::string* out);
 
+// As readRegularFile, and a file of more than maxBytes is refused too (errno EFBIG; *out unchanged),
+// so a name another user can fill does not make the reader hold all of it (review round 2, what
+// CU-REVIEW-26 left: root read persist.props whatever its size).
+bool readRegularFile(const std::string& path, std::string* out, size_t maxBytes);
+
 // The temp name prefix writeFileAtomic uses for `path` (".<basename>.tmp."): callers that hold a
 // lock over the file may remove stale temp files left by a killed writer.
 std::string atomicTempPrefix(const std::string& path);

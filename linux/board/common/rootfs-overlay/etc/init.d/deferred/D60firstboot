@@ -76,6 +76,8 @@ PACKINS=$R/usr/share/thimsy/pack-ins
 SEED=$R/run/thimsy/firstboot.seed
 NANO_INDEX_REL=data/system/nano_scrape
 NANO_INDEX_TMP=$R/storage/.config/.thimsy-nano-index.tmp
+# The largest index seed_index reads to see whether it has games (64 MiB).
+NANO_INDEX_MAX=67108864
 SCRAPE_RELOAD=sys.gammaos.nano.scrape_reload
 # Nano's user and group (users.table), by number, as S00base has them: the
 # index is Nano's file.
@@ -523,16 +525,26 @@ enter_index_dir() {
 # that name with a hard link. Neither follows a link: "rm" removes the name,
 # and "ln -n" on a name that is there again fails (a link to a folder too:
 # without -n, and with mv, the file would land in that folder). An index
-# that is a link is not Nano's index; one that is a regular file is read to
-# see whether it has games (Nano's file: a name changed to a FIFO under that
-# read would hold this script, and the shell has no way to rule it out).
+# that is a link is not Nano's index. Whether Nano's index has games is read
+# through thimsy-readfile into root's own folder (CU-REVIEW-47): it opens
+# without following a link or waiting on a FIFO and takes only a regular
+# file, so a name nano changes under the read cannot hold this script, as a
+# shell read could. A regular file it refuses is over its limit: an index
+# that big has games, and is kept.
 seed_index() {
 	[ -f "$PACKINS/nano-index.json" ] && [ -n "$EXFAT_ID" ] || return 0
 	(
 		enter_index_dir || exit 1
-		if [ -f index.json ] && [ ! -L index.json ] && [ -s index.json ] &&
-			! grep -q '"items": *\[ *\]' index.json; then
-			thimsy_log $TAG "Nano has a box art index already: the pack-in games' art stays in ES-DE's lists"
+		rm -f "$NANO_INDEX_TMP"
+		if (umask 077 && "$READFILE" --max "$NANO_INDEX_MAX" index.json > "$NANO_INDEX_TMP" 2>/dev/null); then
+			if [ -s "$NANO_INDEX_TMP" ] && ! grep -q '"items": *\[ *\]' "$NANO_INDEX_TMP"; then
+				rm -f "$NANO_INDEX_TMP"
+				thimsy_log $TAG "Nano has a box art index already: the pack-in games' art stays in ES-DE's lists"
+				exit 0
+			fi
+		elif [ -f index.json ] && [ ! -L index.json ]; then
+			rm -f "$NANO_INDEX_TMP"
+			thimsy_log $TAG "Nano has a box art index already (over $NANO_INDEX_MAX bytes): the pack-in games' art stays in ES-DE's lists"
 			exit 0
 		fi
 		rm -f "$NANO_INDEX_TMP"

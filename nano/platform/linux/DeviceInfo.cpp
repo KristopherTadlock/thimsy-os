@@ -357,9 +357,25 @@ std::vector<StoragePlace> storagePlaces(const std::string& dataDir, const std::s
 }
 
 std::string boardStopModel(const std::string& root, uid_t owner) {
-    const std::string path = root + "/run/thimsy/board-stop";
+    // The folder first: root's /run/thimsy/boot, which no one else may write, so nothing of another
+    // user's can be moved in under the name (CU-REVIEW-47). Not through a link in its place.
+    const std::string dirPath = root + "/run/thimsy/boot";
+    const std::string path = dirPath + "/board-stop";
+    const int dir = ::open(dirPath.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (dir < 0) {
+        if (errno != ENOENT) ALOGW("%s: %s; no board check's stop read", dirPath.c_str(), strerror(errno));
+        return std::string();
+    }
+    struct stat ds;
+    if (fstat(dir, &ds) != 0 || ds.st_uid != owner || (ds.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        ALOGW("%s is not root's own folder (uid %u, written by no one else); no board check's stop read",
+              dirPath.c_str(), (unsigned)owner);
+        ::close(dir);
+        return std::string();
+    }
     // No link in the name's place is followed, and a FIFO there opens at once (and is refused below).
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const int fd = ::openat(dir, "board-stop", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    ::close(dir);
     if (fd < 0) {
         if (errno != ENOENT) ALOGW("%s: %s; not taken as the board check's stop", path.c_str(), strerror(errno));
         return std::string();
