@@ -1921,6 +1921,56 @@ static void scenario_rescue_modeset(void) {
     no_violations();
 }
 
+/* The overlay and the CPU menu both connected, as the stage starts them. A new mode while the
+ * overlay's menu is up still gives the overlay buffers at the new size: the CPU menu's own look at
+ * the mode (tp_menu_mode_changed_locked) comes first and must not be the only one to see the change. */
+static void scenario_rescue_overlay_modeset(void) {
+    overlay o, r;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    dev_h700();
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "the overlay connects");
+    CHECK(rescue_connect(&r, 640, 480), "the rescue connects: '%s'", s_got);
+    game_run(&g, EVENT);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown");
+    game_stop(&g);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 800;
+    mode.vdisplay = 600;
+    mode.vrefresh = 60;
+    drmModeSetCrtc(g.fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode);
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 800 600 3200 ", 1000),
+          "the overlay's new buffers at the new size, with the CPU menu connected: '%s'", s_got);
+    no_violations();
+}
+
+/* The same with the menu hidden: the new mode is found at the next summon (the first one here, so
+ * the planes' probe reads the mode before the summon's own look). */
+static void scenario_rescue_overlay_modeset_hidden(void) {
+    overlay o, r;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    dev_h700();
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "the overlay connects");
+    CHECK(rescue_connect(&r, 640, 480), "the rescue connects: '%s'", s_got);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 800;
+    mode.vdisplay = 600;
+    mode.vrefresh = 60;
+    drmModeSetCrtc(g.fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode);
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 800 600 3200 ", 1000),
+          "the summon after a mode set while hidden: new buffers at the new size: '%s'", s_got);
+    ov_send(&o, "pause off");
+    no_violations();
+}
+
 typedef struct {
     const char* name;
     void (*run)(void);
@@ -1995,6 +2045,8 @@ static const scenario kScenarios[] = {
     {"turn_landscape", scenario_turn_landscape},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},
     {"rescue_modeset", scenario_rescue_modeset},
+    {"rescue_overlay_modeset", scenario_rescue_overlay_modeset},
+    {"rescue_overlay_modeset_hidden", scenario_rescue_overlay_modeset_hidden},
     {"lease_open", scenario_lease_open},
 };
 

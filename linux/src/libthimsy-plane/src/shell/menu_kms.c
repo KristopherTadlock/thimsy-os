@@ -247,10 +247,15 @@ static int make_dumb_set(int first, tp_alpha_form alpha) {
     return 1;
 }
 
+/* The mode's size set 0 was made at, or asked of Nano at with `alloc` (while MK->set0_sent). */
+static uint32_t s_set0_w, s_set0_h;
+
 /* Set 0 to this connection: the hook's dumb buffers, or `alloc` for Nano's AFBC ones. */
 static void send_set0(void) {
     char line[TP_PROTO_LINE_MAX];
     if (!fd_ok() || MK->mode_w == 0 || MK->mode_h == 0 || tp_overlay_fd() < 0) return;
+    s_set0_w = MK->mode_w;
+    s_set0_h = MK->mode_h;
     if (MK->set0_nano) {
         drop_set(0); /* a new overlay draws into buffers of its own */
         tp_proto_alloc(line, sizeof(line), 0, TP_MENU_SET_SIZE, DRM_FORMAT_ARGB8888, MK->mode_w, MK->mode_h,
@@ -386,6 +391,16 @@ static int read_mode(void) {
     MK->mode_w = w;
     MK->mode_h = h;
     return changed;
+}
+
+/* Reads the mode again and says whether set 0 was made at another size. Asked of the size set 0
+ * was sent at, not of read_mode()'s own answer: that answer goes to whoever reads first after a
+ * change, and with the CPU menu connected tp_menu_mode_changed_locked reads before
+ * tp_menu_after_modeset_locked and long before the next summon (as probe() does at the first
+ * summon), so the overlay's buffers stayed at the old mode's size. */
+static int set0_outgrown(void) {
+    read_mode();
+    return MK->set0_sent && (s_set0_w != MK->mode_w || s_set0_h != MK->mode_h);
 }
 
 static int crtc_index_of(uint32_t crtc_id) {
@@ -665,9 +680,8 @@ static void summon_prepare(void) {
      * last flip, which the shader's state notes on every flip anyway. */
     if (tp_g.shade.last_flip_ns > M->last_game_ns) M->last_game_ns = tp_g.shade.last_flip_ns;
     if (!M->want_shown && !M->pause_on && M->plane < 0) {
-        if (!MK->probed) {
-            probe();
-        } else if (read_mode()) {
+        if (!MK->probed) probe();
+        if (set0_outgrown()) {
             /* The game changed its mode while the menu was hidden: new buffers at the new size. */
             drop_set(TP_MENU_LINEAR_SET);
             drop_set(0);
@@ -1252,7 +1266,7 @@ void tp_menu_mode_changed_locked(void) {
 
 void tp_menu_after_modeset_locked(void) {
     if (!MK->set0_sent || !fd_ok()) return;
-    if (read_mode()) {
+    if (set0_outgrown()) {
         drop_set(TP_MENU_LINEAR_SET);
         drop_set(0);
         send_set0();
