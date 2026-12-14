@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-// Linux's monitor modes (MonitorModes.h; CU-W40-D7-2) and its side of the MonitorModes seam
-// (platform/seams/MonitorModes.h).
+// Linux's monitor modes (MonitorModes.h; CU-W40-D7-2). Its side of the MonitorModes seam is
+// MonitorModesSeam.cpp, with the display's live retarget (W40-D7c).
 
 #define LOG_TAG "ThimsyMonitorModes"
 
@@ -36,8 +36,6 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
-#include "NanoPlatform.h"
-#include "platform/seams/MonitorModes.h"
 
 namespace nanolinux {
 namespace monitormodes {
@@ -51,6 +49,8 @@ float exactHz(const DrmMode& m) {
 }
 
 std::string edidPath(const std::string& connector) { return "/sys/class/drm/card0-" + connector + "/edid"; }
+
+std::string statusPath(const std::string& connector) { return "/sys/class/drm/card0-" + connector + "/status"; }
 
 std::string formatSession(const std::map<std::string, Mode>& modes) {
     std::string out;
@@ -300,11 +300,43 @@ bool Output::busy() {
 
 void Output::panels() {
     std::lock_guard<std::mutex> lk(mu_);
-    std::string session;
-    if (env_->readFile(kSessionFile, &session)) {
-        ALOGI("Nano starts on the panels: the modes kept until unplugged go");
-        env_->removeFile(kSessionFile);
+    // A connector still reads connected: its monitor is plugged in.
+    auto plugged = [this](const std::string& uniqueId) {
+        std::string status;
+        return env_->readFile(statusPath(uniqueId.substr(0, uniqueId.find(':'))), &status) &&
+               status.compare(0, 9, "connected") == 0;
+    };
+    if (!started_) {
+        std::string text;
+        if (!env_->readFile(kSessionFile, &text)) return;
+        std::map<std::string, Mode> kept = parseSession(text);
+        for (auto it = kept.begin(); it != kept.end();) {
+            if (plugged(it->first)) {
+                ++it;
+            } else {
+                ALOGI("monitor %s was unplugged: its mode kept until then goes", it->first.c_str());
+                it = kept.erase(it);
+            }
+        }
+        const std::string now = formatSession(kept);
+        if (now == text) return;
+        if (now.empty()) env_->removeFile(kSessionFile);
+        else env_->writeFile(kSessionFile, now);
+        return;
     }
+    if (!connected_) return;
+    lit_ = false;
+    if (plugged(uniqueId_)) {
+        holder_->activeChanged(-1);   // plugged in, Nano not on it
+        return;
+    }
+    ALOGI("monitor %s unplugged", uniqueId_.c_str());
+    holder_->removed();
+    connected_ = false;
+    picked_ = -1;
+    uniqueId_.clear();
+    lastModes_.clear();
+    saveSessionLocked();
 }
 
 void Output::cleanExit() {
@@ -335,30 +367,3 @@ Output& output() {
 
 }  // namespace monitormodes
 }  // namespace nanolinux
-
-// The seam (platform/seams/MonitorModes.h).
-namespace nanoseam {
-namespace monitormodes {
-
-bool displayCommand(const char* verb, const std::string& args, std::string* out) {
-    return nanolinux::monitormodes::output().command(verb, args, out);
-}
-
-bool renderTick() {
-    if (!nanolinux::monitormodes::output().tick()) return false;
-    // The re-splash: as around a game (releaseForChild, reacquire), whose take-back asks the pick again.
-    nanoplat::Display* display = nanoplat::get().display.get();
-    if (display == nullptr) return false;
-    ALOGI("monitor mode: splashing again at the held mode");
-    if (!display->releaseForChild()) return false;
-    for (int i = 0; i < 3; i++) {
-        if (display->reacquire()) return true;
-    }
-    ALOGE("monitor mode: the screen could not be taken back");
-    return true;   // the size may have changed all the same
-}
-
-bool busy() { return nanolinux::monitormodes::output().busy(); }
-
-}  // namespace monitormodes
-}  // namespace nanoseam

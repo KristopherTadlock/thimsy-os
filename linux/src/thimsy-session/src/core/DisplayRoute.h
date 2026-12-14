@@ -34,7 +34,8 @@ constexpr const char kKeyDisplayMode[] = "persist.gammaos.display.mode";
 constexpr const char kKeyDisplayOutput[] = "sys.thimsy.display.output";
 constexpr const char kKeyDisplayHdmi[] = "sys.thimsy.display.hdmi";
 constexpr const char kKeyDisplayExternal[] = "sys.thimsy.display.external";
-// Written by Nano (its Linux Display): what it shows on now, and its ask for the panel.
+// Written by Nano (its Linux Display): what it shows on now (for the log and the tests), and its ask
+// for the panel.
 constexpr const char kKeyDisplayShown[] = "sys.thimsy.display.shown";
 constexpr const char kKeyDisplayPanelNotice[] = "sys.thimsy.display.panel_notice";
 // kKeyDisplayDocked ("sys.thimsy.display.docked") is AudioRoute.h's.
@@ -45,12 +46,6 @@ constexpr const char kDisplayPanel[] = "panel";
 // replaces it. TODO(Phase 0, DISP-OUT): measure on each ARC (udevadm monitor -k -s drm while plugging
 // a TV: the HOTPLUG uevents' spacing, and when status first reads connected).
 constexpr int kDisplaySettleMs = 1000;
-
-// After Nano gives the panel back from a dock notice, the restart onto the monitor waits this long:
-// Nano's dockArrangeWaiting (kArrangeWaitMs, 3 s, NanoDisplayTarget.h) and a second. A launch that
-// gave the panel back waits up to 3 s for the screens, then goes on and stops Nano's display; the
-// restart is then not asked, and the Nano after the game reads the output itself (CU-DISP-OUT-11).
-constexpr int kDisplayGiveBackWaitMs = 4000;
 
 // One output device.json lists (outputs.external[]).
 struct DisplayOutputSpec {
@@ -129,27 +124,6 @@ inline DisplayRoute chooseDisplayRoute(const DisplayFacts& f) {
     r.output = candidate;
     r.why = "docked on " + candidate;
     return r;
-}
-
-// Whether the session should start Nano again so it shows on the route's output: Nano runs, no game
-// runs (a plug-in during a game keeps the game's output; Nano follows when the game ends), the device
-// is awake, Nano is not busy with work a restart would lose (the first-run setup, an OTA), Nano has
-// said what it shows (shown, "" until its first splash: it then reads the output itself) and that
-// differs, and the session has not asked already for this output (a Nano that could not light it
-// shows the panel; asking again would loop).
-struct DisplayRestartFacts {
-    bool nanoRunning = false;
-    bool gameRunning = false;
-    bool asleep = false;
-    bool busy = false;        // sys.gammaos.nano.setup_active or .ota_busy is "1"
-    std::string shown;        // sys.thimsy.display.shown
-    std::string askedFor;     // the output the last restart was asked for ("" none)
-};
-
-inline bool displayRestartWanted(const DisplayRoute& route, const DisplayRestartFacts& f) {
-    if (!f.nanoRunning || f.gameRunning || f.asleep || f.busy || f.shown.empty()) return false;
-    if (f.shown == route.output) return false;
-    return f.askedFor != route.output;
 }
 
 }  // namespace session

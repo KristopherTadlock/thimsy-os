@@ -40,6 +40,7 @@
 
 #include <log/log.h>
 
+#include "NanoCanvasTurn.h"  // canvasturn::turnedFirst: the home turn in the rebuilt matrix
 #include "NanoMenuDrm.h"
 #include "platform/linux/MonitorModes.h"
 
@@ -149,6 +150,7 @@ class DrmKms : public Kms {
             }
             android::sDrmOutputConnector = id;
         }
+        lookedUp_ = output_;
         android::drmEarlySplash(fd);
         if (android::sDrmOutputConnector == 0) {
             nanolinux::monitormodes::output().panels();
@@ -163,6 +165,24 @@ class DrmKms : public Kms {
     }
 
     bool onOutput() const override { return android::drmOnPlatformOutput(); }
+
+    // initShaders' matrix (drmBuildInstallMatrix mirrors it: the install rotation, the user flips,
+    // the PRIME y-flip on a 0-degree install) with the Screen Orientation row's turn first, as
+    // initShaders applies it; drmEarlySplash re-read the flips and clears them on a monitor, and
+    // the display has set the rotation and the turn for what is lit.
+    void rebuildMatrix() override {
+        float m[4];
+        android::drmBuildInstallMatrix(m, -1);
+        if (!android::sDrmYFlipForPrime && android::sDrmRotationDeg == 0) {
+            m[1] = -m[1];  // no PRIME ring: drmBuildInstallMatrix's y-flip is not this path's
+            m[3] = -m[3];
+        }
+        if (android::sDrmHomeTurnDeg != 0) android::canvasturn::turnedFirst(m, android::sDrmHomeTurnDeg, m);
+        for (int i = 0; i < 4; i++) android::sDrmRotMat[i] = m[i];
+        android::sDrmGlRotation = !(m[0] == 1.0f && m[1] == 0.0f && m[2] == 0.0f && m[3] == 1.0f);
+        ALOGI("output: GL matrix [%g %g %g %g] for rotation %d, turn %d", m[0], m[1], m[2], m[3],
+              android::sDrmRotationDeg, android::sDrmHomeTurnDeg);
+    }
 
     void finishGpu() override { glFinish(); }  // GLES2/gl2.h, through NanoMenuDrm.h
 
@@ -208,11 +228,23 @@ class DrmKms : public Kms {
             ALOGE("takeBack: no current EGL display (not the render thread?)");
             return false;
         }
-        // The output found at the splash stays named (sDrmOutputConnector): connector ids do not
-        // change while the card is up.
+        // The output named now (useOutput: the one found at the splash, or another the session named
+        // since, W40-D7c): looked up again on the card when it changed, as earlySplash does.
+        if (output_ != lookedUp_) {
+            const int fd = ::open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+            const uint32_t id = output_.empty() || fd < 0 ? 0 : findConnector(fd, output_, sysIoctl);
+            if (fd >= 0) ::close(fd);
+            if (!output_.empty() && id == 0) ALOGW("output: no connector %s on card0; the panels", output_.c_str());
+            android::sDrmOutputConnector = id;
+            lookedUp_ = output_;
+        }
         const bool ok = android::drmReacquireForHome(dpy, timeoutMs);
-        if (ok && android::sDrmOutputConnector != 0)
-            nanolinux::monitormodes::output().lit(android::drmOnPlatformOutput());
+        if (ok) {
+            if (android::sDrmOutputConnector != 0)
+                nanolinux::monitormodes::output().lit(android::drmOnPlatformOutput());
+            else
+                nanolinux::monitormodes::output().panels();
+        }
         return ok;
     }
 
@@ -247,7 +279,8 @@ class DrmKms : public Kms {
     void setFrameHook(void (*hook)()) override { android::sDrmPlatformFrameHook = hook; }
 
  private:
-    std::string output_;  // useOutput's connector name; "" for the panels
+    std::string output_;    // useOutput's connector name; "" for the panels
+    std::string lookedUp_;  // the name sDrmOutputConnector was looked up for
 };
 
 }  // namespace

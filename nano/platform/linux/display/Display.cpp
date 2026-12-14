@@ -49,6 +49,7 @@
 #include "NanoCanvasTurn.h"     // canvasturn::homeTurnFor (ORIENT W40-D4b)
 #include "NanoDisplayColour.h"  // DISPLAY-2
 #include "NanoDisplayTarget.h"  // nanodisplay::kArrangedProp
+#include "NanoFrameFlag.h"      // FrameFlag::wake: a new output named (followRoute)
 
 namespace nanolinux {
 namespace display {
@@ -160,6 +161,8 @@ class LinuxDisplay;
 // The display whose colour the frame hook applies (one per process; the frame hook is a plain
 // function pointer).
 std::atomic<LinuxDisplay*> sColourDisplay{nullptr};
+// The home's display, whose output followRoute moves (one per process: the one that splashed).
+std::atomic<LinuxDisplay*> sHomeDisplay{nullptr};
 
 class LinuxDisplay : public nanoplat::Display {
  public:
@@ -177,12 +180,23 @@ class LinuxDisplay : public nanoplat::Display {
                 backlightChanged_.store(true);
                 colourPending_.store(true);
             }));
+        // The live retarget (followRoute): a new output named, or the wake a move waits for.
+        observers_.push_back(nanocompat::addPropertyObserver(kOutputKey, [this](std::string_view, std::string_view) {
+            routePending_.store(true);
+            android::FrameFlag::wake();
+        }));
+        observers_.push_back(nanocompat::addPropertyObserver(
+            kPowerStateKey, [this](std::string_view, std::string_view value) {
+                if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();
+            }));
     }
 
     ~LinuxDisplay() override {
         for (int id : observers_) nanocompat::removePropertyObserver(id);
         LinuxDisplay* self = this;
         if (sColourDisplay.compare_exchange_strong(self, nullptr)) kms_->setFrameHook(nullptr);
+        self = this;
+        sHomeDisplay.compare_exchange_strong(self, nullptr);
     }
 
     LinuxDisplay(const LinuxDisplay&) = delete;
@@ -214,9 +228,10 @@ class LinuxDisplay : public nanoplat::Display {
         kms_->lockRefresh(lockedRefreshHz(prop(kRefreshLockKey), prop(kRefreshRateKey)));
         // An ask an earlier Nano left (it stopped with a dock notice up): still asked (Display.h).
         panelAsked_ = prop(kPanelNoticeKey) == "1";
-        // The output the session names (Display.h): read once; a change starts Nano again.
-        const std::string named = trimmed(prop(kOutputKey));
-        output_ = named == kPanelOutput ? std::string() : named;
+        // The output the session names (Display.h); a change while Nano runs is followed in place
+        // (followRoute).
+        routePending_.store(false);
+        output_ = namedOutput();
         if (!output_.empty()) ALOGI("output: the session names %s", output_.c_str());
         kms_->useOutput(output_);
         kms_->earlySplash(earlyDrmFd);  // owns earlyDrmFd from here (main_linux.cpp's is -1)
@@ -225,6 +240,7 @@ class LinuxDisplay : public nanoplat::Display {
             return -1;
         }
         scannedOut_ = true;
+        sHomeDisplay.store(this);
         followOutput();
         colourAfterSplash();
         return -1;
@@ -264,20 +280,55 @@ class LinuxDisplay : public nanoplat::Display {
         // The refresh lock for the take-back's modeset (S-25b): read again, the child may have run
         // for a long time.
         kms_->lockRefresh(lockedRefreshHz(prop(kRefreshLockKey), prop(kRefreshRateKey)));
+        // The output the session names now: the one Nano left, or another named meanwhile (a dock
+        // during a game, or the live retarget, followRoute).
+        routePending_.store(false);
+        const std::string before = shownNow();
+        const std::string named = namedOutput();
+        if (named != output_) {
+            ALOGI("output: the session names %s now", named.empty() ? kPanelOutput : named.c_str());
+            output_ = named;
+            kms_->useOutput(output_);
+        }
         if (!kms_->takeBack(options_.reacquireTimeoutMs)) {
             ALOGE("reacquire: could not take the panel back within %d ms", options_.reacquireTimeoutMs);
             return false;  // still released: the caller may try again
         }
         released_ = false;
-        followOutput();  // the same output, or the panels when it could not be lit again
+        followOutput();  // the output named, or the panels when it could not be lit
+        // Moved between a (turned) panel and a monitor: the matrix the take-back put back is the
+        // other screen's.
+        if (shownNow() != before) kms_->rebuildMatrix();
         colourAfterSplash();  // the child may have set the CRTC's colour properties
         ALOGI("took the screen back");
         return true;
     }
 
     // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
-    // DisplayRoute reads (it names the panel while the ask stands, and Nano starts again there).
+    // DisplayRoute reads (it names the panel while the ask stands, and Nano follows, followRoute).
     bool panelAskedForNotice() override { return panelAsked_; }
+
+    // followRoute (Display.h).
+    bool routePending() const { return routePending_.load() && prop(kPowerStateKey) != "sleeping"; }
+    bool followRoute() {
+        if (!routePending_.load()) return false;
+        if (overlay_ || released_ || !kms_->active()) {
+            routePending_.store(false);  // the take-back or the next start reads the output itself
+            return false;
+        }
+        if (prop(kPowerStateKey) == "sleeping") return false;  // kept for the wake
+        routePending_.store(false);
+        const std::string named = namedOutput();
+        if (named == output_) return false;  // named again (or back) before the move: nothing to do
+        ALOGI("output: moving from %s to %s", shownNow().c_str(), named.empty() ? kPanelOutput : named.c_str());
+        if (!releaseForChild()) return false;
+        for (int i = 0; i < 3; i++) {
+            if (reacquire()) return true;
+        }
+        ALOGE("output: the screen could not be taken back after the move");
+        return true;  // the size may have changed all the same
+    }
+
     void askPanelForNotice(bool want) override {
         if (want == panelAsked_) return;
         panelAsked_ = want;
@@ -338,6 +389,15 @@ class LinuxDisplay : public nanoplat::Display {
         rotation_ = deg;
         ALOGI("rotation: %d degrees (from %s)", deg, source);
     }
+
+    // The output the session names: a connector name, or "" for the panels (also "panel" and unset).
+    static std::string namedOutput() {
+        const std::string named = trimmed(prop(kOutputKey));
+        return named == kPanelOutput ? std::string() : named;
+    }
+
+    // What Nano shows now, as it publishes it.
+    std::string shownNow() const { return onOutput_ ? output_ : std::string(kPanelOutput); }
 
     // After a splash or a take-back: which output is lit, its rotation, and what Nano publishes.
     void followOutput() {
@@ -588,6 +648,7 @@ class LinuxDisplay : public nanoplat::Display {
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set
     int homeTurnLogged_ = 0;
     bool panelAsked_ = false;  // the panel asked for a dock notice (askPanelForNotice)
+    std::atomic<bool> routePending_{false};  // another output named since the last splash (followRoute)
     std::string output_;       // the connector the session named at start; "" for the panels
     bool onOutput_ = false;    // that connector is lit (else the panels are)
 };
@@ -868,6 +929,16 @@ std::string colourFileText(const android::nanocolour::Settings& s) {
     snprintf(buf, sizeof(buf), "dim %.9f\n", clamp01(s.dim));
     out += buf;
     return out;
+}
+
+bool followRoute() {
+    LinuxDisplay* d = sHomeDisplay.load();
+    return d != nullptr && d->followRoute();
+}
+
+bool routePending() {
+    LinuxDisplay* d = sHomeDisplay.load();
+    return d != nullptr && d->routePending();
 }
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options) {

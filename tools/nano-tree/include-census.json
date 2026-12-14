@@ -3243,9 +3243,7 @@
   },
   "platform/linux/MonitorModes.cpp": {
    "includes": [
-    "nano:NanoPlatform.h",
     "nano:platform/linux/MonitorModes.h",
-    "nano:platform/seams/MonitorModes.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -3253,6 +3251,15 @@
   "platform/linux/MonitorModes.h": {
    "includes": [
     "nano:NanoMonitorHolder.h"
+   ]
+  },
+  "platform/linux/MonitorModesSeam.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/MonitorModes.h",
+    "nano:platform/linux/display/Display.h",
+    "nano:platform/seams/MonitorModes.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/OverlayLayer.cpp": {
@@ -3524,6 +3531,7 @@
     "nano:NanoCanvasTurn.h",
     "nano:NanoDisplayColour.h",
     "nano:NanoDisplayTarget.h",
+    "nano:NanoFrameFlag.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -3532,12 +3540,14 @@
   },
   "platform/linux/display/Display.h": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoDisplayColour.h",
     "nano:NanoPlatform.h"
    ]
   },
   "platform/linux/display/DisplayKms.cpp": {
    "includes": [
+    "nano:NanoCanvasTurn.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/linux/MonitorModes.h",
     "nano:platform/linux/display/Display.h",

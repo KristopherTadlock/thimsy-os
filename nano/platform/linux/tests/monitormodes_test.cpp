@@ -300,6 +300,48 @@ TEST(MonitorModes, KeylessMonitorKeepsItsModeUntilNanoStartsOnThePanels) {
     EXPECT_FALSE(env.has(mm::kSessionFile));
 }
 
+// The live retarget (W40-D7c): Nano moves to the panels in place. Unplugged, the monitor is removed
+// (its mode kept until unplugged goes); still plugged in (a dock notice), it stays known.
+TEST(MonitorModes, ALiveMoveToThePanels) {
+    FakeEnv env;   // no EDID: a mode kept until unplugged
+    Output o(&env);
+    env.writeFile(mm::statusPath("HDMI-A-1"), "connected\n");
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60 until unplugged\n", cmd(o, "keep"));
+    // The panel for a dock notice: the monitor is still there.
+    o.panels();
+    EXPECT_EQ("HDMI-A-1:none 1280x720@60\n", env.file(mm::kSessionFile));
+    bool ok = false;
+    cmd(o, "list", &ok);
+    EXPECT_TRUE(ok);
+    // Back on it: the kept mode.
+    EXPECT_EQ(5, o.pick("HDMI-A-1", modes()));
+    o.lit(true);
+    // Unplugged: removed, and its mode with it.
+    env.writeFile(mm::statusPath("HDMI-A-1"), "disconnected\n");
+    o.panels();
+    EXPECT_FALSE(env.has(mm::kSessionFile));
+    EXPECT_EQ("Error: no monitor\n", cmd(o, "list", &ok));
+    EXPECT_FALSE(ok);
+    // Plugged in again: Auto, as for any new connect.
+    env.writeFile(mm::statusPath("HDMI-A-1"), "connected\n");
+    EXPECT_EQ(1, o.pick("HDMI-A-1", modes()));
+    o.cleanExit();
+}
+
+TEST(MonitorModes, AStartOnThePanelsKeepsAPluggedInMonitorsMode) {
+    FakeEnv env;
+    env.writeFile(mm::kSessionFile, "HDMI-A-1:none 1280x720@60\nHDMI-A-2:none 1920x1080@60\n");
+    env.writeFile(mm::statusPath("HDMI-A-1"), "connected\n");   // a dock notice: still plugged in
+    env.writeFile(mm::statusPath("HDMI-A-2"), "disconnected\n");
+    Output o(&env);
+    o.panels();
+    EXPECT_EQ("HDMI-A-1:none 1280x720@60\n", env.file(mm::kSessionFile));
+}
+
 TEST(MonitorModes, BeforeAnySplash) {
     FakeEnv env;
     Output o(&env);   // the overlay, or a home on the panels

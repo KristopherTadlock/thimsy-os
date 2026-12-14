@@ -911,9 +911,9 @@ class BluetoothCardFollows(SessionCase):
 
 class DockedOutput(SessionCase):
     """Docked output (FEATURE-GAPS D-2, DECISIONS.md CU-DISP-OUT, session.md "Docked output"): the
-    DisplayRoute module publishes the display keys at start, docks on a drm hotplug once it settles,
-    starts Nano again when Nano shows elsewhere, and Nano's next start gets the HDMI card (Audio
-    Output's default, D-8). The Nano stub writes no display keys, so the test writes what Nano's Linux
+    DisplayRoute module publishes the display keys at start and docks on a drm hotplug once it
+    settles; Nano moves itself (CU-W40-D7-3), so it is never started again for it, and the sound card
+    follows the dock (Audio Output's default, D-8). The Nano stub writes no display keys, so the test writes what Nano's Linux
     Display would (sys.gammaos.nano.drm_active, sys.thimsy.display.shown)."""
 
     @classmethod
@@ -950,43 +950,31 @@ class DockedOutput(SessionCase):
         self.assertEqual(self.ran("nano-env")[0].split("ALSA_CARD=")[1], "1")
         self.nano_shows("panel")
 
-        # A TV plugged in: after the settle time the session docks and starts Nano again, which then
-        # gets the HDMI card (Audio Output is Monitor by default).
+        # A TV plugged in: after the settle time the session docks. Nano moves to the TV in place
+        # (CU-W40-D7-3), so it is not started again; the sound follows the dock (Audio Output is
+        # Monitor by default) through sys.thimsy.audio.card.
         n = len(self.ran("nano-env"))
         self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
         self.hotplug()
         wait_for(lambda: self.prop("sys.thimsy.display.docked") == "1", what="docked")
         self.assertEqual(self.prop("sys.thimsy.display.output"), "HDMI-A-1")
         self.assertEqual(self.prop("sys.thimsy.display.hdmi"), "1")
-        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again on the TV")
-        self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "0")
+        wait_for(lambda: self.prop("sys.thimsy.audio.card") == "0", what="the HDMI card")
         self.assertIn("docked on HDMI-A-1", self.log())
-        self.assertIn("starting Nano again", self.log())
         self.nano_shows("HDMI-A-1")
 
-        # Unplugged: the panel, Nano again, the built-in card.
-        n = len(self.ran("nano-env"))
+        # During the first-run setup an unplug moves Nano at once too: nothing waits for the setup.
+        self.set_prop("sys.gammaos.nano.setup_active", "1")
         self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "disconnected\n")
         self.hotplug()
         wait_for(lambda: self.prop("sys.thimsy.display.docked") == "0", what="undocked")
         self.assertEqual(self.prop("sys.thimsy.display.output"), "panel")
         self.assertEqual(self.prop("sys.thimsy.display.hdmi"), "0")
-        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again on the panel")
-        self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "1")
+        wait_for(lambda: self.prop("sys.thimsy.audio.card") == "1", what="the built-in card")
         self.nano_shows("panel")
-
-        # During the first-run setup a plug-in docks, but Nano is not started again until the setup
-        # ends (a restart would lose it).
-        self.set_prop("sys.gammaos.nano.setup_active", "1")
-        n = len(self.ran("nano-env"))
-        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
-        self.hotplug()
-        wait_for(lambda: self.prop("sys.thimsy.display.docked") == "1", what="docked during the setup")
         time.sleep(1.0)
-        self.assertEqual(len(self.ran("nano-env")), n)
-        self.set_prop("sys.gammaos.nano.setup_active", "0")
-        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again after the setup")
-        self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "0")
+        self.assertEqual(len(self.ran("nano-env")), n)   # never started again for the screen
+        self.assertNotIn("starting Nano again", self.log())
         self.assertIsNone(self.proc.poll())
 
 

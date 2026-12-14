@@ -88,6 +88,8 @@ constexpr const char kRunningFile[] = "/storage/.config/thimsy/display/nano-runn
 constexpr const char kSessionFile[] = "/run/thimsy/monitor-session-modes";
 // The connector's EDID: /sys/class/drm/card0-<connector>/edid.
 std::string edidPath(const std::string& connector);
+// Its status file ("connected" while a monitor is plugged in).
+std::string statusPath(const std::string& connector);
 constexpr const char kMonitorModeProp[] = "sys.gammaos.display.monitor_mode";
 constexpr const char kUhdProp[] = "ro.gammaos.display.uhd";
 
@@ -114,8 +116,11 @@ class Output {
     // Whether tick() has anything to do soon (a trial, a marker's time, a re-splash asked for), so
     // the render loop keeps running frames.
     bool busy();
-    // Nano's splash is on the panels (no output named): a monitor kept until unplugged was
-    // unplugged (the session starts Nano again on the panels), so the session modes go.
+    // Nano's splash or take-back lit the panels (no output named). The monitor Nano showed on is
+    // removed when its connector no longer reads connected (unplugged: its trial ends and a mode kept
+    // until unplugged goes, as nano-144's removed display); still plugged in (the panel asked for a
+    // dock notice, Docked turned off), it stays known, showing nothing of Nano's. At Nano's start,
+    // the modes kept until unplugged go for every connector that no longer reads connected.
     void panels();
     // The process ends by its exit path: the running marker goes.
     void cleanExit();
@@ -132,8 +137,8 @@ class Output {
     std::string uniqueId_;
     std::vector<int> drmIndex_;   // the Holder's mode i is the connector's mode drmIndex_[i]
     std::vector<android::monpolicy::Mode> lastModes_;   // the modes of the last connect
-    int picked_ = -1;
-    bool lit_ = false;            // the last splash lit the output at picked_             // the Holder's index the last pick answered
+    int picked_ = -1;             // the Holder's index the last pick answered
+    bool lit_ = false;            // the last splash lit the output at picked_
     bool connected_ = false;
 };
 

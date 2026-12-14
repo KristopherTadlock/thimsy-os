@@ -263,8 +263,8 @@ written, uncompiled) makes the card follow a change while the system runs:
   a family (Phase 0), and `launch` for a program whose ABI has no routing plugin on the image
   (`/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so`; armhf games until the 32-bit copy is
   built). A running program keeps its mode.
-- A monitor plugged in or out at the home also starts Nano again (Docked output, below), so Nano's
-  picture and its card move together there.
+- A monitor plugged in or out at the home moves Nano's picture in place (Docked output, below), and
+  the card follows `.docked` live, so the picture and the sound move together there.
 - A Bluetooth sink comes first (AUDIO-BT, `DECISIONS.md` CU-AUDIO-BT-5; written, uncompiled): while
   `sys.thimsy.audio.a2dp` is `1`, `/run/thimsy-btaudio.pid` names a running `thimsy-btaudio` and
   `/proc/asound/card7/id` is `ThimsyBt` (card 7, or `device.json`'s `audio.bt_card_index`, on a
@@ -325,14 +325,16 @@ connectors after a drm uevent (`HOTPLUG=1`, a connector added or removed) has se
 Nano's Linux Display (`nano/platform/linux/display/Display.h`) reads `.output` at each start, lights
 that connector alone at the mode it holds for the monitor (W40-D7b: nano-144's Auto, or the one
 chosen in Output Resolution, kept in `/storage/.config/thimsy/display/monitor-modes`; a change
-re-lights the connector in the same Nano, CU-W40-D7-2), unturned, and lays the home out at its size; it writes `sys.thimsy.display.shown` and
-`sys.gammaos.display.arranged`. When what Nano shows differs from `.output` while Nano runs at its
-home (no game, awake, its display up: `sys.gammaos.nano.drm_active` `1`), the module asks for
-`restart-nano`, once per output: a Nano that cannot light the monitor shows the panel and is not
-started again for it (CU-DISP-OUT-3). It waits while Nano is busy with the first-run setup or an OTA
-(`sys.gammaos.nano.setup_active` or `.ota_busy` `1`) and asks when both clear (CU-DISP-OUT-12). After
-Nano gives the panel back from a dock notice it waits 4 s first, then asks only if Nano's display is
-still up and shows elsewhere: a launch that gave the panel back goes on (CU-DISP-OUT-11).
+re-lights the connector in the same Nano, CU-W40-D7-2), unturned, and lays the home out at its size; it
+writes `sys.thimsy.display.shown` and `sys.gammaos.display.arranged`. Nano also watches `.output`:
+when it changes while Nano runs at its home, the same Nano moves there in place, as nano-144 moves its
+home (W40-D7c, CU-W40-D7-3): it stops its display, splashes on the new connector, rebuilds its
+picture's turn for that screen and lays the home out at the new size. Asleep
+(`sys.thimsy.power.state` `sleeping`), the move waits for the wake; during a game, the take-back after
+the game lights the new output. A monitor that does not light falls back to the panel and is not tried
+again until the route changes. The module asks for nothing: it no longer starts Nano again, so the
+route is published at once during the first-run setup, an OTA or sleep, and a dock notice's panel
+given back moves Nano to the monitor at its next frame.
 
 ### Deferred services
 

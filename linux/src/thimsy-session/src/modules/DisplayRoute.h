@@ -12,12 +12,11 @@
 //     route changes, except while a game runs: a plug-in during a game keeps the game's output (the
 //     game opened the card itself), and the route is applied when the game ends. An unplug during a
 //     game is the stage's to handle (STAGE-2's ladder reads .hdmi "0" with .docked "1").
-//   - Nano reads .output at each start and shows there (its Linux Display, Display.h), then writes
-//     what it shows (sys.thimsy.display.shown). When that differs from the route while Nano runs at
-//     its home, awake, the module asks the session to start Nano again (restart-nano), once per
-//     output: Nano lays its home out at the screen's size when it starts, so a new screen is a new
-//     Nano (CU-DISP-OUT-3). Nano's "shown" counts only while its display is up
-//     (sys.gammaos.nano.drm_active "1"): at a launch Nano stops its display first.
+//   - Nano reads .output at each start and shows there (its Linux Display, Display.h), and while it
+//     runs at its home it follows a new .output in place: it splashes again on the named connector and
+//     lays its home out at the new size, as Android moves its home to the monitor in the same process
+//     (CU-W40-D7-3, replacing CU-DISP-OUT-3's restart). It writes what it shows
+//     (sys.thimsy.display.shown); the module asks nothing of it.
 //   - With device.json outputs.poll_ms, the connectors are also read at that rate, for a device whose
 //     HDMI sends no HOTPLUG uevent on card0. TODO(Phase 0, DISP-OUT): `udevadm monitor -k -s drm` on
 //     each ARC while plugging a TV; if nothing comes, set poll_ms (2000) in its device.json.
