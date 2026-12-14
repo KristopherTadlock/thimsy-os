@@ -38,7 +38,7 @@ DBUS_CFLAGS = $(shell $(PKG_CONFIG) --cflags dbus-1)
 DBUS_LIBS = $(shell $(PKG_CONFIG) --libs dbus-1)
 
 LIB_NAMES := atomic_file config json uevent watch
-CORE_NAMES := core/Protocol core/Agent
+CORE_NAMES := core/Protocol core/Agent core/MediaBridge
 APP_NAMES := io/DbusBus main
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 

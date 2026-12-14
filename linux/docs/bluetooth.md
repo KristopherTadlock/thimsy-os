@@ -3,8 +3,8 @@
 How Bluetooth works on the Linux build: the daemons, the pairing agent, the keys it shares with
 Nano's Bluetooth wizard, what happens across a sleep, and Bluetooth audio. Written, uncompiled
 (OA-36). Decisions: `docs/linux/DECISIONS.md` linux-ux-10 to -20, REV5-a to -e, OA-15, OA-30,
-W7-BT-1 to -12, CU-BT-AGENT-1 to -11 and CU-AUDIO-BT-1 to -10. Feature rows:
-`docs/linux/FEATURE-GAPS.md` N-3 and N-5.
+W7-BT-1 to -12, CU-BT-AGENT-1 to -11, CU-AUDIO-BT-1 to -10 and CU-BT-MEDIA-1. Feature rows:
+`docs/linux/FEATURE-GAPS.md` N-3, N-5 and M-5.
 
 ## The pieces
 
@@ -12,7 +12,7 @@ W7-BT-1 to -12, CU-BT-AGENT-1 to -11 and CU-AUDIO-BT-1 to -10. Feature rows:
 |---|---|---|---|
 | `D35bluetooth` | `board/common/rootfs-overlay/etc/init.d/deferred/` | MIT | Starts D-Bus, `bluetoothd` and `thimsy-btagent` when the device has Bluetooth and the switch is on; stops them in reverse order (`init.md`). |
 | BlueZ (`bluetoothd`, `bluetoothctl`) | Buildroot's `bluez5_utils` | GPL-2.0+ / LGPL-2.1+ | The stack. Nano's Network runs `bluetoothctl` for the state, scans, pairing without the agent, trust, connect and remove. |
-| `thimsy-btagent` | `src/thimsy-btagent/` | MIT, links libdbus | BlueZ's default pairing agent: takes pairing questions to the wizard and answers with the user's choice; reconnects pads after a wake. |
+| `thimsy-btagent` | `src/thimsy-btagent/` | MIT, links libdbus | BlueZ's default pairing agent: takes pairing questions to the wizard and answers with the user's choice; reconnects pads after a wake. Also the media player BlueZ's AVRCP target calls for a headphone's or car's buttons (Media buttons, below). |
 | Nano's Linux Network | `nano/platform/linux/actions/Network.cpp` | Apache-2.0 | The wizard's and the legacy screen's Bluetooth calls (`nanoplat::Network`). |
 | The `BtPairing` seam | `nano/platform/seams/BtPairing.h` | Apache-2.0 | The wizard's discoverable window, its answer to a registration request, a pairing with a PIN. |
 | `BtSleep` | `src/thimsy-session/src/modules/` | MIT | Powers the controller off before a suspend and on after the wake (`session.md`, Sleep). |
@@ -169,6 +169,33 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
   limit).
 - An armhf game plays through the routing PCM only when the 32-bit plugin is built (AUDIO-ROUTE);
   until then it gets `launch`, so the card at its start.
+
+## Media buttons
+
+A headphone's or car's play, pause, next and previous reach Nano's music, radio, video and IPTV
+players, and the remote shows what plays (FEATURE-GAPS M-5; DECISIONS.md CU-BT-MEDIA-1). On
+Android, `NanoMediaBridge` in system_server does this; on Linux `thimsy-btagent` does, with the
+same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
+
+- The agent exports an MPRIS player (`org.mpris.MediaPlayer2.Player`) at
+  `/org/thimsy/btagent/player` and registers it with `org.bluez.Media1.RegisterPlayer` on the
+  controller, after the agent registers and again when bluetoothd comes back.
+- BlueZ's AVRCP target calls the player's `Play`, `Pause`, `Stop`, `Next` and `Previous` for the
+  remote's buttons (`PlayPause` too); each becomes one command in `sys.gammaos.nano.media`, which
+  Nano runs and clears. `Seek`, `SetPosition` and `OpenUri` are not supported. While Nano has
+  nothing loaded (`kind` `none`), nothing is sent.
+- Nano's `sys.gammaos.nano.media.*` keys and `/data/system/nano_media_meta.json` become the
+  player's `PlaybackStatus`, `Metadata` (title, artist, album, length) and `Position`, sent to BlueZ
+  as `PropertiesChanged`: the status and track on every change, the position with them and on a
+  seek only (BlueZ counts it on by itself while playing).
+
+| Key | Written by | Read by | Value |
+|---|---|---|---|
+| `sys.gammaos.nano.media` | `thimsy-btagent` | Nano (cleared after) | `play`, `pause`, `playpause`, `stop`, `next`, `prev` |
+| `sys.gammaos.nano.media.state` | Nano | `thimsy-btagent` | `playing`, `paused`, `stopped` |
+| `sys.gammaos.nano.media.kind` | Nano | `thimsy-btagent` | `music`, `radio`, `video`, `stream`, `none` |
+| `sys.gammaos.nano.media.pos`, `.dur` | Nano | `thimsy-btagent` | whole seconds |
+| `sys.gammaos.nano.media.meta` | Nano | `thimsy-btagent` | the generation of `nano_media_meta.json` (`title`, `artist`, `album`, `kind`, `dur`), written before it |
 
 ## Device checks (Phase 0, Bluetooth)
 
