@@ -1434,14 +1434,11 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
         // The firmware's turned panel is port 1's. A platform that names the mount turn itself
         // (sDrmPanelMountTurnHook; Linux: device.json's panels.mount_rotation, ports 0 to 3) may
         // name another port: this path half-turns one panel, the lowest port it names.
-        int turnedPort = 1;
-        if (sDrmPanelMountTurnHook) {
-            int named = 0;
-            for (int p = 3; p >= 0; p--)
-                if (sDrmPanelMountTurnHook(p) != 0) { turnedPort = p; named++; }
-            if (named > 1)
-                ALOGW("NanoMenu DRM: %d ports name a mount rotation, only port %d's is drawn", named, turnedPort);
-        }
+        // The choice is canvasturn::mountTurnedPort (NanoCanvasTurn.h), tested on the host.
+        int named = 0;
+        const int turnedPort = android::canvasturn::mountTurnedPort(sDrmPanelMountTurnHook, &named);
+        if (named > 1)
+            ALOGW("NanoMenu DRM: %d ports name a mount rotation, only port %d's is drawn", named, turnedPort);
         sDrmSecondaryRotDeg = drmPanelMountRotationDeg(turnedPort);
         if (sDrmSecondaryRotDeg != 0 && sDrmSecondaryRotDeg != 180)
             ALOGW("NanoMenu DRM: port %d mount rotation %d not supported on the DRM path, ignoring", turnedPort, sDrmSecondaryRotDeg);

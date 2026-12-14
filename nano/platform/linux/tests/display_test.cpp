@@ -40,6 +40,7 @@
 
 #include <cutils/properties.h>
 
+#include "NanoCanvasTurn.h"
 #include "compat_test_util.h"
 
 using namespace nanolinux::display;
@@ -1382,4 +1383,37 @@ TEST_F(LinuxDisplayPanels, MainPortAndMountTurn) {
     EXPECT_EQ(panelMountTurnHook(1), 180);
     EXPECT_EQ(panelMountTurnHook(0), 0);
     EXPECT_EQ(panelMountTurnHook(9), 0);
+}
+
+// The port the splash half-turns (drmSetupZeroCopy's choice, canvasturn::mountTurnedPort): the lowest
+// port device.json names a mount turn for; port 1, the firmware's, with no hook or no port named.
+TEST_F(LinuxDisplayPanels, TheTurnedPortIsTheLowestNamed) {
+    using android::canvasturn::mountTurnedPort;
+    using nanolinux::display::panelMountTurnHook;
+    int named = -1;
+    EXPECT_EQ(mountTurnedPort(nullptr, &named), 1);   // the firmware: no hook, persist.gsf.rot.1's port
+    EXPECT_EQ(named, 0);
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 1);   // device.json names none
+    EXPECT_EQ(named, 0);
+    // Rules alone: one port, the bottom panel's port, and a hook that gives no turn for a quarter.
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 1 ? 180 : 0; }, &named), 1);
+    EXPECT_EQ(named, 1);
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 0 ? 180 : 0; }, &named), 0);
+    EXPECT_EQ(named, 1);
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 2 ? 180 : 0; }), 2);   // the count is optional
+    EXPECT_EQ(mountTurnedPort([](int port) { return port == 0 || port == 3 ? 180 : 0; }, &named), 0);
+    EXPECT_EQ(named, 2);   // several: the lowest is drawn, and all are counted for the log
+    // Through device.json's keys, as the splash asks (ports 0 to 3 only).
+    property_set("ro.thimsy.device.panels.mount_rotation.3", "180");
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 3);
+    EXPECT_EQ(named, 1);
+    property_set("ro.thimsy.device.panels.mount_rotation.2", "90");   // no half turn: not named
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 3);
+    EXPECT_EQ(named, 1);
+    property_set("ro.thimsy.device.panels.mount_rotation.1", "180");
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 1);
+    EXPECT_EQ(named, 2);
+    property_set("ro.thimsy.device.panels.mount_rotation.0", "180");
+    EXPECT_EQ(mountTurnedPort(panelMountTurnHook, &named), 0);
+    EXPECT_EQ(named, 3);
 }

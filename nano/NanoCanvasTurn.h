@@ -102,5 +102,24 @@ inline int contentTurn(int installDeg, int homeTurnDeg) {
     return normalized(normalized(installDeg) + normalized(homeTurnDeg));
 }
 
+// The video port of the one panel the DRM-direct home half-turns for its mount (drmSetupZeroCopy;
+// NanoMenuDrm.h sDrmPanelMountTurnHook). The firmware's is always port 1 (turnOf null: it reads
+// persist.gsf.rot.1). A platform that names the mount turns itself may name another port: the lowest of
+// ports 0 to 3 its hook gives a turn for, port 1 when it gives none. *named, when given, takes how
+// many ports it names (with more than one, only that lowest port's turn is drawn).
+inline int mountTurnedPort(int (*turnOf)(int port), int* named = nullptr) {
+    int port = 1, count = 0;
+    if (turnOf) {
+        for (int p = 3; p >= 0; p--) {
+            if (turnOf(p) != 0) {
+                port = p;
+                count++;
+            }
+        }
+    }
+    if (named) *named = count;
+    return port;
+}
+
 }  // namespace canvasturn
 }  // namespace android
