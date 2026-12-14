@@ -80,6 +80,11 @@ class Env {
     virtual void removeFile(const std::string& path) = 0;
     virtual void setProp(const char* key, const std::string& value) = 0;
     virtual std::string prop(const char* key) = 0;
+    // The orderly stop: thimsy-session ends Nano with SIGTERM, and the signal's default action runs
+    // no exit path. From now on a SIGTERM removes `path` first and then ends the process as before
+    // (the default action, so the session reads the same end). The device's does nothing when
+    // SIGTERM already has a handler (the overlay's own). A test's own Env need not take it.
+    virtual void removeAtTerm(const std::string& path) { (void)path; }
     static Env* real();
 };
 
@@ -93,6 +98,10 @@ std::string edidPath(const std::string& connector);
 std::string statusPath(const std::string& connector);
 constexpr const char kMonitorModeProp[] = "sys.gammaos.display.monitor_mode";
 constexpr const char kUhdProp[] = "ro.gammaos.display.uhd";
+// Dual Screen, as the session arranges it (thimsy-session core/DualScreen.h): the setting names it
+// (nano-144's GammaosScreenArrangement.MODE_PROP, "dual") and display leases work (Cap::DualScreen).
+constexpr const char kDisplayModeProp[] = "persist.gammaos.display.mode";
+constexpr const char kDualCapProp[] = "sys.thimsy.display.dual";
 
 // The keyless monitors' modes as kSessionFile keeps them: "UNIQUEID WxH@HZ" lines.
 std::string formatSession(const std::map<std::string, android::monpolicy::Mode>& modes);

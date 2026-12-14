@@ -23,6 +23,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,6 +130,22 @@ class RealEnv : public Env {
         return true;
     }
     void removeFile(const std::string& path) override { ::unlink(path.c_str()); }
+    void removeAtTerm(const std::string& path) override {
+        if (path.empty() || path.size() >= sizeof(sTermFile)) return;
+        struct sigaction now = {};
+        if (sigaction(SIGTERM, nullptr, &now) != 0) return;
+        if (now.sa_handler == onTerm) return;   // asked before (one path: the first)
+        if ((now.sa_flags & SA_SIGINFO) != 0 || now.sa_handler != SIG_DFL) {
+            ALOGW("SIGTERM has a handler already; %s is left to the exit path", path.c_str());
+            return;
+        }
+        memcpy(sTermFile, path.c_str(), path.size() + 1);
+        struct sigaction sa = {};
+        sa.sa_handler = onTerm;
+        sa.sa_flags = SA_RESETHAND;   // the default action again, for the raise below
+        sigemptyset(&sa.sa_mask);
+        if (sigaction(SIGTERM, &sa, nullptr) != 0) ALOGW("SIGTERM: %s", strerror(errno));
+    }
     void setProp(const char* key, const std::string& value) override { property_set(key, value.c_str()); }
     std::string prop(const char* key) override {
         char v[PROPERTY_VALUE_MAX] = {};
@@ -137,6 +154,16 @@ class RealEnv : public Env {
     }
 
  private:
+    // Async-signal-safe: unlink, then the signal again at its default action (delivered when this
+    // handler returns), so Nano still ends "killed by SIGTERM" as thimsy-session expects.
+    static void onTerm(int sig) {
+        const int saved = errno;
+        ::unlink(sTermFile);
+        ::raise(sig);
+        errno = saved;
+    }
+    static char sTermFile[256];
+
     static void makeParent(const std::string& path) {
         for (size_t i = 1; i < path.size(); i++) {
             if (path[i] != '/') continue;
@@ -144,6 +171,8 @@ class RealEnv : public Env {
         }
     }
 };
+
+char RealEnv::sTermFile[256] = {};
 
 }  // namespace
 
@@ -175,7 +204,9 @@ class Output::HolderPlatform : public android::monhold::Platform {
         const std::string v = env_->prop(kUhdProp);
         return v == "1" || v == "y" || v == "yes" || v == "on" || v == "true";
     }
-    bool dual() override { return false; }   // no Dual Screen on Linux (DISP-OUT: Docked only)
+    // nano-144's gammaosDual() (the mode setting reads "dual"), on Linux's terms: the session arranges
+    // Dual Screen only while its leases work (Cap::DualScreen), and is docked otherwise.
+    bool dual() override { return env_->prop(kDisplayModeProp) == "dual" && env_->prop(kDualCapProp) == "1"; }
 
     std::atomic<bool> applyAsked{false};
 
@@ -195,6 +226,7 @@ int Output::pick(const std::string& connector, const std::vector<DrmMode>& modes
         const bool crashed = env_->readFile(kRunningFile, &running);
         if (crashed) ALOGW("the Nano before this one ended without its exit path; its applying marks count");
         env_->writeFile(kRunningFile, "1\n");
+        env_->removeAtTerm(kRunningFile);   // the session's SIGTERM is an orderly end too
         holder_->start(!crashed);
         std::string session;
         if (env_->readFile(kSessionFile, &session)) holder_->setSessionModes(parseSession(session));
@@ -326,6 +358,9 @@ void Output::panels() {
                status.compare(0, 9, "connected") == 0;
     };
     if (!started_) {
+        // This Nano holds no monitor, so a mode a Nano before it published is no longer held (nano-144
+        // publishes "" when the monitor goes); the row and its commands ("no monitor") then agree.
+        if (!env_->prop(kMonitorModeProp).empty()) env_->setProp(kMonitorModeProp, "");
         std::string text;
         if (!env_->readFile(kSessionFile, &text)) return;
         std::map<std::string, Mode> kept = parseSession(text);
