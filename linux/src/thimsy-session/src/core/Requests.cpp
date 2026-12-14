@@ -208,10 +208,22 @@ std::string doneValue(const Request& r, std::string_view result) {
 }
 
 bool RequestFilter::accept(const Request& r) {
-    if (r.seq.empty()) return true;
-    if (r.seq == lastSeq_) return false;
+    if (r.seq.empty()) {
+        forget();   // the next numbered request starts again at 1
+        return true;
+    }
+    // The body too: the same number with another verb is another request (the key held something
+    // in between that this process never read).
+    const std::string body = std::string(toString(r.verb)) + '\n' + r.name + '\n' + r.arg;
+    if (r.seq == lastSeq_ && body == lastBody_) return false;
     lastSeq_ = r.seq;
+    lastBody_ = body;
     return true;
+}
+
+void RequestFilter::forget() {
+    lastSeq_.clear();
+    lastBody_.clear();
 }
 
 bool gamePidAllowed(pid_t pid, uid_t pidUid, uid_t gameUid, pid_t self, pid_t padd, pid_t nano) {

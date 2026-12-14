@@ -562,6 +562,23 @@ class BootDrivesKeysAndRequests(SessionCase):
                          ["scrape-proxy http://proxy.lan:3128 http://proxy.lan:3128 localhost,127.0.0.1,::1"])
         wait_for(lambda: self.prop("init.svc.gammaos-nano-scrape") == "stopped", what="scraper stopped")
 
+    def test_09b_a_number_seen_again_after_an_unnumbered_request_is_a_new_request(self):
+        # Nano numbers from the key's value, so after padd's unnumbered request its next one has a
+        # number the session has handled already.
+        self.set_prop("sys.thimsy.session.request", "5:brightness:40")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "5:ok", what="brightness 40 done")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness"), "102")
+        self.set_prop("sys.thimsy.session.request", "quit-game")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("quit-game:"), what="quit-game answered")
+        self.set_prop("sys.thimsy.session.request", "5:brightness:60")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "5:ok", what="brightness 60 done")
+        self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness"), "153")
+        # The same text again, as Nano writes it after a second unnumbered request.
+        self.set_prop("sys.thimsy.session.request", "quit-game")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("quit-game:"), what="quit-game answered")
+        self.set_prop("sys.thimsy.session.request", "5:brightness:60")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "5:ok", what="brightness 60 done again")
+
     def test_10_a_card_pulled_while_mounted_is_detached(self):
         self.uevent("remove", "mmcblk1p5", "partition")
         wait_for(lambda: self.volume("9602-C755") is None, what="volume gone")

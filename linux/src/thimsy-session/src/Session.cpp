@@ -1907,10 +1907,16 @@ void Session::onPropChanged(const std::string& key) {
         if (store_->get(key) == "1") runSup(sup_.firstFrame(monoNow()));
     } else if (key == kKeyRequest) {
         std::string v = store_->get(key);
-        if (v.empty()) return;
+        // Anything but a numbered request starts Nano's numbers again (core/Requests.h
+        // RequestFilter), a value that is no request included.
+        if (v.empty()) {
+            reqFilter_.forget();
+            return;
+        }
         Request r;
         std::string err;
         if (!parseRequest(v, &r, &err, &modules_.verbs())) {
+            reqFilter_.forget();
             log("bad request '" + v + "': " + err);
             Request bad;
             size_t colon = v.find(':');

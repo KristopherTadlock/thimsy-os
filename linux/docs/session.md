@@ -80,8 +80,13 @@ done      <seq>:ok
 
 `<seq>` is a decimal number that Nano increments per request. The session acts on every write of the
 key (it watches the file, so writing the same text twice is two requests), except that a numbered
-request whose `<seq>` equals the last one handled is ignored. Without a `<seq>` the answer starts with
-the verb instead (`quit-game:error:no game`). Values follow the store's limit of 91 bytes.
+request that repeats the last one handled (the same `<seq>`, verb and argument) is ignored: that is
+one write seen twice. Nano takes its next `<seq>` from the key's value (that number plus one, or 1
+when the value has none), so the last request is remembered only while the key has held nothing
+else: an unnumbered request (padd's `pad-shell`, `quit-game` and `dock-wake`), a value that is no
+request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
+`<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
+store's limit of 91 bytes.
 
 | Verb | Does | Answer |
 |---|---|---|

@@ -99,6 +99,70 @@ TEST(Requests, ARepeatedSequenceNumberIsDropped) {
     EXPECT_TRUE(f.accept(c));
 }
 
+// Nano numbers a request from the key's value (ControlKeys.cpp nextRequest): after an unnumbered
+// request, padd's pad-shell, quit-game or dock-wake, its next one is 1 again. That 1 is a new
+// request, also when the last numbered one handled was a 1.
+TEST(Requests, ANumberedRequestAfterAnUnnumberedOneIsNew) {
+    VerbTable modules;
+    ASSERT_TRUE(modules.add("pad-shell", 0));
+    ASSERT_TRUE(modules.add("dock-wake", 1));
+    ASSERT_TRUE(modules.add("launch", 2));
+    for (const char* unnumbered : {"pad-shell", "quit-game", "dock-wake"}) {
+        RequestFilter f;
+        Request first, between, next;
+        ASSERT_TRUE(parseRequest("1:sleep", &first, nullptr, &modules));
+        ASSERT_TRUE(parseRequest(unnumbered, &between, nullptr, &modules)) << unnumbered;
+        ASSERT_TRUE(parseRequest("1:launch", &next, nullptr, &modules));
+        EXPECT_TRUE(f.accept(first));
+        EXPECT_FALSE(f.accept(first));   // the same write seen twice
+        EXPECT_TRUE(f.accept(between));
+        EXPECT_TRUE(f.accept(next)) << "after " << unnumbered;
+        EXPECT_FALSE(f.accept(next));    // and that one seen twice is still one request
+        // The very same text as before the unnumbered one, too.
+        EXPECT_TRUE(f.accept(between));
+        EXPECT_TRUE(f.accept(first)) << "after " << unnumbered;
+        EXPECT_FALSE(f.accept(first));
+    }
+}
+
+// The same for a value that is no request (the session forgets at a value that does not parse and
+// at an empty key): Nano's next number is 1 again.
+TEST(Requests, ANumberedRequestAfterAForgottenOneIsNew) {
+    RequestFilter f;
+    Request a;
+    ASSERT_TRUE(parseRequest("1:sleep", &a));
+    EXPECT_TRUE(f.accept(a));
+    EXPECT_FALSE(f.accept(a));
+    f.forget();
+    EXPECT_TRUE(f.accept(a));
+    EXPECT_FALSE(f.accept(a));
+}
+
+// An unnumbered request the session never read (Nano's write came before the session woke) leaves
+// the same number on another request: it is not a repeat.
+TEST(Requests, TheSameNumberOnAnotherRequestIsNew) {
+    VerbTable modules;
+    ASSERT_TRUE(modules.add("perf:", 0));
+    ASSERT_TRUE(modules.add("launch", 1));
+    RequestFilter f;
+    Request sleep, launch, ejectA, ejectB, perfMax, perfAuto;
+    ASSERT_TRUE(parseRequest("1:sleep", &sleep, nullptr, &modules));
+    ASSERT_TRUE(parseRequest("1:launch", &launch, nullptr, &modules));
+    ASSERT_TRUE(parseRequest("1:eject:AAAA-0001", &ejectA, nullptr, &modules));
+    ASSERT_TRUE(parseRequest("1:eject:BBBB-0002", &ejectB, nullptr, &modules));
+    ASSERT_TRUE(parseRequest("1:perf:max", &perfMax, nullptr, &modules));
+    ASSERT_TRUE(parseRequest("1:perf:auto", &perfAuto, nullptr, &modules));
+    EXPECT_TRUE(f.accept(sleep));
+    EXPECT_TRUE(f.accept(launch));
+    EXPECT_FALSE(f.accept(launch));
+    EXPECT_TRUE(f.accept(ejectA));
+    EXPECT_TRUE(f.accept(ejectB));
+    EXPECT_FALSE(f.accept(ejectB));
+    EXPECT_TRUE(f.accept(perfMax));
+    EXPECT_TRUE(f.accept(perfAuto));
+    EXPECT_FALSE(f.accept(perfAuto));
+}
+
 // OA-27: the game pid Nano wrote is signalled only when it is the games' user's and none of the
 // session, padd and Nano.
 TEST(Requests, GamePidOwnerCheck) {
