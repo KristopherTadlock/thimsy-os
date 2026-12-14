@@ -641,6 +641,32 @@ TEST_F(DualMainTest, RevertAndUnplugEndTheTrial) {
     EXPECT_TRUE(svc.logged("no longer arranged"));
 }
 
+// A launch begun during the trial (review of #79): nothing can answer Keep once Nano has gone, and
+// the trial's timer must not change the main screen under the game's lease. The trial ends there:
+// the game gets the monitor, and nothing changes when the 15 s are over.
+TEST_F(DualMainTest, ALaunchDuringTheTrialEndsItAndTheTimerChangesNothingUnderTheGame) {
+    EXPECT_EQ(ask("try panel"), "ok");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    advance(5000);
+    launch();
+    svc.gamePgidValue = 4242;
+    EXPECT_TRUE(svc.logged("trial was not kept before the launch"));
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    ASSERT_EQ(holder->fds.size(), 2u);
+    EXPECT_EQ(key(kKeyDisplayLeased), "HDMI-A-1 DSI-1");   // the game on the monitor
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");
+    advance(kMainTrialSeconds * 1000);                     // past the trial's time, the game running
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");
+    EXPECT_EQ(key(kKeyDisplayLeased), "HDMI-A-1 DSI-1");
+    EXPECT_FALSE(svc.logged("trial was not kept: the monitor"));   // the timer's own end never ran
+    EXPECT_EQ(ask("keep"), "error:trial");
+    EXPECT_EQ(key(kKeyDisplayMain), "");
+    svc.gamePgidValue = 0;
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+}
+
 TEST_F(DualMainTest, NotWhileAGameHoldsTheMainScreen) {
     svc.gamePgidValue = 4242;
     EXPECT_EQ(ask("try panel game org.ppsspp.ppsspp"), "error:game");

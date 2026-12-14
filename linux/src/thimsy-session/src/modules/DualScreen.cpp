@@ -125,6 +125,15 @@ class DualScreenModule : public Module {
         release(ctx);   // nothing should be out; a launch that ended unseen leaves nothing behind
         const std::string known = ctx.store().get(kKeyDisplayLeases);
         if (known != "1" && known != "0") probe(ctx);   // Nano has let go of the card now
+        // A Main Screen trial still open is not kept (CU-DUAL-14): Nano, which asks Keep This Main
+        // Screen?, has gone for the launch, so nothing can answer it; and the game holds the main
+        // screen's lease until the launch ends, so the trial's timer must not change the main screen
+        // under it. The monitor is the main screen again before the leases are planned.
+        if (trialOpen_) {
+            trialOpen_ = false;
+            ctx.cancelTimer(kTimerMainTrial);
+            ctx.log("dual: Main Screen's trial was not kept before the launch: the monitor is the main screen again");
+        }
         const DualArrangement a = evaluate(ctx, false);
         // Dual Screen's two screens, else a two-panel device's (CU-DUAL-PANEL-5).
         const bool panels = !a.active && panelsPublished_.active;

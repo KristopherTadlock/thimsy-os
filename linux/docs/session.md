@@ -436,8 +436,10 @@ code in libthimsy's `thimsy/kms.h`):
 - **Main Screen** (DUAL-2, CU-DUAL-14): the verb `dual-main:<args>`, which Nano's `MonitorModes`
   seam sends for nano-144's `gammaos-main <args>`. `try panel` (or `try panel game <pkg>`) starts a
   15 s trial, `main_now` reading `panel` meanwhile; `keep` writes
-  `persist.gammaos.display.main=panel` and ends it; `revert`, the timer or the arrangement going away
-  gives the monitor back; `try monitor` ends any trial and keeps the monitor. Answers `ok`,
+  `persist.gammaos.display.main=panel` and ends it; `revert`, the timer, the arrangement going away
+  or a launch beginning (Nano, which asks Keep, has gone, and the timer must not change the main
+  screen under the game's lease) gives the monitor back; `try monitor` ends any trial and keeps the
+  monitor. Answers `ok`,
   `error:dual` (not arranged), `error:game` (a launch runs: the game holds the main screen),
   `error:trial` (a trial runs, or `keep` with none), `error:bad request`.
 - **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
