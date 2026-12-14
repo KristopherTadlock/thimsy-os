@@ -127,7 +127,19 @@ bool LinuxInputPolicy::drainLocked() {
 
 size_t LinuxInputPolicy::readStandby() {
     std::lock_guard<std::mutex> lock(mu_);
-    if (silenced_ || tap_ < 0) return 0;
+    if (silenced_) return 0;
+    if (wanted_) {
+        // silenceGamePad(true) could not take the lease (padd was not there at that moment, as
+        // while the session restarts it) and the caller is not told, so it does not ask again:
+        // the menu would stay up with no pad while the game kept it. Asked again at each read
+        // while the silence is still wanted, as readTap reconnects; the next read is readTap's.
+        // Nothing is given back here: a lease that came with a summon is the one wanted.
+        if (takeLeaseLocked())
+            ALOGI("silenceGamePad: on, at a later try (padd's intercept lease; the menu reads %s)",
+                  options_.tapPath.c_str());
+        return 0;
+    }
+    if (tap_ < 0) return 0;
     // padd gives every connected client a lease with a summon (overlay.md 4.4). Read while the pad
     // is not silenced, a summon's lease is one Nano did not take (the menu came up touch-only, or
     // not at all): given back at once, so the game keeps its pad.
@@ -187,34 +199,40 @@ nanotouch::DigitizerMount LinuxInputPolicy::digitizerMount() {
     return m;
 }
 
+bool LinuxInputPolicy::takeLeaseLocked() {
+    // The standby connection, when there is one: what waited on it was sent before the menu
+    // took the pad (a summon's record, a batch padd sent with a summon's lease), and is
+    // dropped, as the overlay's show drains the device nodes on Android. Then the lease, asked
+    // again: padd's summon may have given it already, and asking twice holds one.
+    if (tap_ >= 0) {
+        drainLocked();
+        if (tap_ >= 0 && request(tap_, kTapLeaseOn)) {
+            silenced_ = true;
+            return true;
+        }
+        closeTapLocked();
+    }
+    // Connected first, then the lease asked on the same connection, so the first batch padd
+    // sends once intercept is on is not missed.
+    int fd = leaseTap();
+    if (fd < 0) return false;
+    tap_ = fd;
+    silenced_ = true;
+    return true;
+}
+
 void LinuxInputPolicy::silenceGamePad(bool on) {
     std::lock_guard<std::mutex> lock(mu_);
+    wanted_ = on;
     if (on == silenced_) return;
     if (on) {
-        // The standby connection, when there is one: what waited on it was sent before the menu
-        // took the pad (a summon's record, a batch padd sent with a summon's lease), and is
-        // dropped, as the overlay's show drains the device nodes on Android. Then the lease, asked
-        // again: padd's summon may have given it already, and asking twice holds one.
-        if (tap_ >= 0) {
-            drainLocked();
-            if (tap_ >= 0 && request(tap_, kTapLeaseOn)) {
-                silenced_ = true;
-                ALOGI("silenceGamePad: on (padd's intercept lease; the menu reads %s)", options_.tapPath.c_str());
-                return;
-            }
-            closeTapLocked();
+        if (takeLeaseLocked()) {
+            ALOGI("silenceGamePad: on (padd's intercept lease; the menu reads %s)", options_.tapPath.c_str());
+        } else {
+            // Said once; readStandby asks again while the silence is still wanted.
+            ALOGW("silenceGamePad: padd's tap %s: %s; leaving the pad to the game until it answers",
+                  options_.tapPath.c_str(), strerror(errno));
         }
-        // Connected first, then the lease asked on the same connection, so the first batch padd
-        // sends once intercept is on is not missed.
-        int fd = leaseTap();
-        if (fd < 0) {
-            ALOGW("silenceGamePad: padd's tap %s: %s; leaving the pad to the game", options_.tapPath.c_str(),
-                  strerror(errno));
-            return;
-        }
-        tap_ = fd;
-        silenced_ = true;
-        ALOGI("silenceGamePad: on (padd's intercept lease; the menu reads %s)", options_.tapPath.c_str());
     } else {
         // The lease given back. The connection is closed (which alone would give it back too),
         // unless it stays as the standby connection.

@@ -221,6 +221,73 @@ TEST_F(InputPolicyTest, NoTapLeavesThePadToTheGame) {
     EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
 }
 
+// padd not there at the moment the menu takes the pad (the session restarting it): the shared menu
+// asks once, when drop_input changes, and is not told the lease failed. The menu feed's next reads
+// ask again, so the menu gets its pad once padd is back (stack review round 2, I3).
+TEST_F(InputPolicyTest, ALeaseNotTakenIsAskedAgainAtTheNextRead) {
+    std::unique_ptr<LinuxInputPolicy> p = make();  // nothing listens at tapPath
+    p->silenceGamePad(true);
+    EXPECT_FALSE(p->silenced());
+    std::vector<struct input_event> evs;
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);  // asked again: still nobody
+    EXPECT_FALSE(p->silenced());
+    EXPECT_EQ(nanoseam::menuFeedFd(), -1);
+
+    Tap tap(tapPath);  // padd is back
+    ASSERT_TRUE(tap.ok());
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_TRUE(p->silenced());
+    EXPECT_GE(p->tapFd(), 0);
+    EXPECT_EQ(nanoseam::menuFeedFd(), p->tapFd());
+    ASSERT_TRUE(tap.accept());
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);
+    EXPECT_EQ(tap.recv(), "");  // asked once
+
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_KEY, BTN_START, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 2u);  // the feed, as after a lease taken at once
+    ASSERT_EQ(evs.size(), 2u);
+    EXPECT_EQ(evs[0].code, BTN_START);
+
+    p->silenceGamePad(false);
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);
+    EXPECT_EQ(tap.recv(), "<eof>");
+}
+
+// The silence no longer wanted (the menu closed before padd came back): nothing is asked later.
+TEST_F(InputPolicyTest, ALeaseNoLongerWantedIsNotAskedAgain) {
+    std::unique_ptr<LinuxInputPolicy> p = make();  // nothing listens at tapPath
+    p->silenceGamePad(true);
+    p->silenceGamePad(false);
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::vector<struct input_event> evs;
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_FALSE(p->silenced());
+    EXPECT_EQ(p->tapFd(), -1);
+    EXPECT_FALSE(tap.accept());  // never connected
+}
+
+// The parked overlay's standby connection made after the failed try (it is tried once a second):
+// the next read asks for the lease on it, and a summon's record waiting there gives nothing back.
+TEST_F(InputPolicyTest, ALeaseNotTakenIsAskedAgainOnTheStandbyConnection) {
+    std::unique_ptr<LinuxInputPolicy> p = make();  // nothing listens at tapPath
+    p->silenceGamePad(true);
+    EXPECT_FALSE(p->silenced());
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    p->standby(true);
+    ASSERT_TRUE(tap.accept());
+    const int standbyFd = p->tapFd();
+    ASSERT_GE(standbyFd, 0);
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 1, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<struct input_event> evs;
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_TRUE(p->silenced());
+    EXPECT_EQ(p->tapFd(), standbyFd);
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);  // asked, not given back
+    EXPECT_EQ(tap.recv(), "");
+}
+
 TEST_F(InputPolicyTest, ReadTapTurnsPacketsIntoEvents) {
     Tap tap(tapPath);
     ASSERT_TRUE(tap.ok());
