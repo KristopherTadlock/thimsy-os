@@ -1134,8 +1134,13 @@ bool applyRotationSettings(const LaunchPlan& plan, int rotation, const std::stri
     if (rules.empty()) return fail(error, "no settings for rotation " + std::to_string(rotation));
     if (plan.rotationFile.empty() || plan.rotationFile[0] != '/') return fail(error, "no settings file");
     if (!makeDirs(dirName(plan.rotationFile), error)) return false;
-    if (!android::nanoprovision::provisionFileLocked(lockPath, plan.rotationFile, rules))
-        return fail(error, "the provisioning lock " + lockPath + " could not be taken");
+    bool locked = false;
+    if (!android::nanoprovision::provisionFileLocked(lockPath, plan.rotationFile, rules, &locked)) {
+        if (!locked) return fail(error, "the provisioning lock " + lockPath + " could not be taken");
+        // The lock was held but a rule left the file as it was: reached through a link, not a plain
+        // single-link file, changed under the write, or the write failed (NanoProvisionFile.h).
+        return fail(error, plan.rotationFile + " could not be written");
+    }
     ALOGI("rotation %d: %s's settings in %s", rotation, plan.definition.c_str(), plan.rotationFile.c_str());
     return true;
 }

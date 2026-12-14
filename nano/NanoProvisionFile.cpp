@@ -396,22 +396,23 @@ static bool applyMelonds(Target& t, const njson::Value& rule) {
     return !changed || writeLines(t, {njson::serialize(root, false)});
 }
 
-void provisionFile(const std::string& path, const njson::Value& rule) {
+bool provisionFile(const std::string& path, const njson::Value& rule) {
     Target t;
-    if (!openTarget(path, &t)) return;   // not set up yet, or reached through a link
+    if (!openTarget(path, &t)) return false;   // not set up yet, or reached through a link
     // A missing file is the emulator's to create, unless the rule brings a starting file
     // (the emulator's folder exists, so it has been set up).
     struct stat st;
     if (fstatat(t.dfd, t.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
         const std::string tmpl = rule.getString("template");
-        if (tmpl.empty() || errno != ENOENT || !writeLines(t, toLines(tmpl), true)) return;
+        if (tmpl.empty() || errno != ENOENT || !writeLines(t, toLines(tmpl), true)) return false;
     }
     const std::string format = rule.getString("format", "ini");
-    if (format == "ini" || format == "retroarch_cfg") applyLines(t, rule);
-    else if (format == "flycast_mapping") applyFlycast(t, rule);
-    else if (format == "xml_prefs") applyXmlPrefs(t, rule);
-    else if (format == "melonds_mapper") applyMelonds(t, rule);
-    else ALOGW("provision: %s: unknown provision format %s", path.c_str(), format.c_str());
+    if (format == "ini" || format == "retroarch_cfg") return applyLines(t, rule);
+    if (format == "flycast_mapping") return applyFlycast(t, rule);
+    if (format == "xml_prefs") return applyXmlPrefs(t, rule);
+    if (format == "melonds_mapper") return applyMelonds(t, rule);
+    ALOGW("provision: %s: unknown provision format %s", path.c_str(), format.c_str());
+    return false;
 }
 
 njson::Value iniSetRule(const std::string& section,
@@ -428,16 +429,20 @@ njson::Value iniSetRule(const std::string& section,
 }
 
 bool provisionFileLocked(const std::string& lockPath, const std::string& path,
-                         const std::vector<njson::Value>& rules) {
+                         const std::vector<njson::Value>& rules, bool* locked) {
+    if (locked) *locked = false;
     const int lock = open(lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return false;
     if (flock(lock, LOCK_EX) != 0) {
         close(lock);
         return false;
     }
-    for (const njson::Value& rule : rules) provisionFile(path, rule);
+    if (locked) *locked = true;
+    bool all = true;
+    for (const njson::Value& rule : rules)
+        if (!provisionFile(path, rule)) all = false;   // the rest are still tried, as before
     close(lock);   // releases the lock
-    return true;
+    return all;
 }
 
 }  // namespace nanoprovision

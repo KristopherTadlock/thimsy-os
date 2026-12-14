@@ -1174,6 +1174,21 @@ TEST(LauncherPlan, AConfigRotationWritesTheEmulatorsOwnSetting) {
     ASSERT_TRUE(nanolinux::launcher::applyRotationSettings(plan, 0, lock, &err)) << err;
     EXPECT_EQ(compat_test::readFile(home + "/scummvm.ini"),
               "[scummvm]\ngfx_mode=opengl\nrotation_mode = 0\n\n[sky]\nrotation_mode=180\n");
+    // Review fix for #20: a settings file that could not be written is a failure, not "written".
+    // Here the file is a link (never followed: the emulator's folder is the emulator's), so it keeps
+    // the old turn and the launcher says so.
+    ASSERT_EQ(0, rename((home + "/scummvm.ini").c_str(), (home + "/real.ini").c_str()));
+    ASSERT_EQ(0, symlink((home + "/real.ini").c_str(), (home + "/scummvm.ini").c_str()));
+    err.clear();
+    EXPECT_FALSE(nanolinux::launcher::applyRotationSettings(plan, 270, lock, &err));
+    EXPECT_NE(err.find("scummvm.ini could not be written"), std::string::npos) << err;
+    EXPECT_EQ(compat_test::readFile(home + "/real.ini"),
+              "[scummvm]\ngfx_mode=opengl\nrotation_mode = 0\n\n[sky]\nrotation_mode=180\n");
+    ASSERT_EQ(0, unlink((home + "/scummvm.ini").c_str()));
+    // And the lock that cannot be taken keeps its own message.
+    err.clear();
+    EXPECT_FALSE(nanolinux::launcher::applyRotationSettings(plan, 270, d / "none/provision.lock", &err));
+    EXPECT_NE(err.find("lock"), std::string::npos) << err;
     // Any other mode writes nothing and keeps the SDL contract.
     LaunchPlan sdl;
     const std::vector<emudefs::Definition> ppsspp = {parseDef(ppssppDef())};
