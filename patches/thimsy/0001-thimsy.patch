@@ -40255,10 +40255,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..a412fe1120a
+index 00000000000..ea3d6194c63
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,792 @@
 +#include "NanoHotkeys.h"
 +#include "NanoArcadeRemap.h"
 +#include "NanoButtonMapArcade.h"
@@ -40805,9 +40805,10 @@ index 00000000000..a412fe1120a
 +
 +}  // namespace
 +
-+std::vector<Profile> loadProfiles() {
++std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
 +    std::map<std::string, Profile> byId;
-+    for (const char* dir : kDirs) {
++    for (const std::string& folder : dirs) {
++        const char* dir = folder.c_str();
 +        DIR* d = opendir(dir);
 +        if (!d) continue;
 +        std::vector<std::string> names;
@@ -40845,6 +40846,7 @@ index 00000000000..a412fe1120a
 +    h.arcadeDirs = {"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"};
 +    h.choicesFile = nanoarcade::kChoicesFile;
 +    h.sidecar = nanoowned::kOwnedFile;
++    h.profileDirs = {kDirs[0], kDirs[1]};
 +    return h;
 +}
 +
@@ -40863,7 +40865,7 @@ index 00000000000..a412fe1120a
 +    if (!skipPkg.empty()) skip.insert(skipPkg);
 +    const RaFiles ra = filesOf(host);
 +    const std::string& raConfig = ra.launchCfg;
-+    const std::vector<Profile> profiles = loadProfiles();
++    const std::vector<Profile> profiles = loadProfilesFrom(host.profileDirs);
 +    if (ra.ready) {
 +        raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
 +        mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
@@ -40943,7 +40945,7 @@ index 00000000000..a412fe1120a
 +    if (lock < 0) return;
 +    if (flock(lock, LOCK_EX) != 0) { close(lock); return; }
 +    const RaFiles ra = filesOf(host);
-+    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfiles());
++    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfilesFrom(host.profileDirs));
 +    close(lock);
 +}
 +
@@ -41051,10 +41053,10 @@ index 00000000000..a412fe1120a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..5e2516ed1d0
+index 00000000000..ec6f4f5af7f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,113 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -41077,7 +41079,10 @@ index 00000000000..5e2516ed1d0
 +    njson::Value json;
 +};
 +
-+// The built-in profiles, with a user file of the same id replacing a built-in one.
++// The profiles in dirs, in order: a later folder's file with the same id replaces an earlier one's.
++std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs);
++// The built-in profiles, with a user file of the same id replacing a built-in one: loadProfilesFrom
++// the platform's folders (nano/platform/seams/HotkeyPaths.h; NanoHotkeysRun.cpp).
 +std::vector<Profile> loadProfiles();
 +
 +// RetroArch's settings files as this platform's launches use them (nanoplat::RetroArchFiles).
@@ -41106,9 +41111,11 @@ index 00000000000..5e2516ed1d0
 +    std::vector<std::string> arcadeDirs;  // the arcade tables: the first that has the core's table, else the last
 +    std::string choicesFile;              // Game Options > Arcade Layout (nanoarcade::kChoicesFile)
 +    std::string sidecar;                  // the ownership sidecar (nanoowned::kOwnedFile)
++    std::vector<std::string> profileDirs; // the hotkey profiles' folders (loadProfilesFrom)
 +};
 +// A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
-+// on a device) then /system/etc/nano_xmb, the choices file and the sidecar. running and files unset.
++// on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
++// folders (NanoHotkeysRun.cpp puts the platform's in their place). running and files unset.
 +Host nanoHost();
 +
 +// Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,
@@ -41165,10 +41172,10 @@ index 00000000000..5e2516ed1d0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 new file mode 100644
-index 00000000000..3d7ddf2a006
+index 00000000000..3f3f5ee2799
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,63 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41195,6 +41202,7 @@ index 00000000000..3d7ddf2a006
 +
 +#include "NanoHotkeys.h"
 +#include "NanoPlatform.h"
++#include "platform/seams/HotkeyPaths.h"
 +
 +namespace android {
 +namespace nanohotkeys {
@@ -41202,6 +41210,7 @@ index 00000000000..3d7ddf2a006
 +
 +Host platformHost() {
 +    Host h = nanoHost();
++    h.profileDirs = nanoseam::hotkeyProfileDirs();
 +    h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
 +    h.files = [] {
 +        const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();
@@ -41217,6 +41226,8 @@ index 00000000000..3d7ddf2a006
 +}
 +
 +}  // namespace
++
++std::vector<Profile> loadProfiles() { return loadProfilesFrom(nanoseam::hotkeyProfileDirs()); }
 +
 +void provision(const std::string& skipPkg) { provisionWith(platformHost(), skipPkg); }
 +
@@ -136783,6 +136794,40 @@ index 00000000000..ec304c48cae
 +std::unique_ptr<nanoplat::GamePause> createGamePause();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
+new file mode 100644
+index 00000000000..7f66c3a10ae
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
+@@ -0,0 +1,28 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's HotkeyPaths (nano/platform/seams/HotkeyPaths.h, CU-W40-D2-2): Android's two folders,
++// moved here unchanged from NanoHotkeys.cpp's loadProfiles.
++
++#include "platform/seams/HotkeyPaths.h"
++
++namespace nanoseam {
++
++std::vector<std::string> hotkeyProfileDirs() {
++    return {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
++}
++
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
 new file mode 100644
 index 00000000000..4aa6d74b980
@@ -140989,6 +141034,49 @@ index 00000000000..461ab9d0c61
 +}
 +
 +}  // namespace fileops
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
+new file mode 100644
+index 00000000000..65dae3a901a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
+@@ -0,0 +1,37 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The HotkeyPaths seam (W40-D2, DECISIONS.md CU-W40-D2-2; nano/platform/seams/README.md): the folders
++// the universal hotkey profiles (NanoHotkeys.h loadProfiles) are read from on this platform, in the
++// order read: a later folder's profile replaces an earlier one with the same id.
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace nanoseam {
++
++//   - Firmware: /system/etc/gammaos/hotkeys (the image's, mods/55-hotkeys.sh), then
++//     /data/system/gammaos/hotkeys (the user's), as NanoHotkeys.cpp read them before.
++//   - Linux: /usr/share/thimsy/hotkeys (the image's, package thimsy-hotkeys), then
++//     /storage/.config/thimsy/hotkeys (the user's), the folders thimsy-padd's hotkey router reads
++//     (HotkeyRouter.h kShippedHotkeyDir, kUserHotkeyDir); the user's is left out in safe mode
++//     (sys.thimsy.safe_mode), as padd and the emulator definitions leave it out.
++//   - Host: the firmware's.
++// Any thread; reads one property on Linux and never blocks.
++std::vector<std::string> hotkeyProfileDirs();
++
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
 new file mode 100644

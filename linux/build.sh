@@ -312,6 +312,8 @@ archive libthimsy libthimsy libthimsy
 archive thimsy-nano nano nano
 # The shipped emulator definitions (CU-EMU-DEFS), package thimsy-emulators.
 archive thimsy-emulators emulators mods/emulators
+# The universal hotkey profiles, package thimsy-hotkeys (CU-W40-D2-1).
+archive thimsy-hotkeys hotkeys mods/hotkeys
 # Thimsy's 4:3 and 8:7 Cropped presets, which the retroarch package unpacks
 # beside RetroArch's own shaders (CU-RA-PATCH-7).
 archive - retroarch-presets mods/retroarch-shaders

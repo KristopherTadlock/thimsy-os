@@ -1,0 +1,29 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The host's HotkeyPaths (nano/platform/seams/HotkeyPaths.h, CU-W40-D2-2): the firmware's folders, so
+// the headless scenarios read what they read before. Linux's folders are tested through
+// platform/linux/tests/hotkeypaths_test.cpp.
+
+#include "platform/seams/HotkeyPaths.h"
+
+namespace nanoseam {
+
+std::vector<std::string> hotkeyProfileDirs() {
+    return {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
+}
+
+}  // namespace nanoseam

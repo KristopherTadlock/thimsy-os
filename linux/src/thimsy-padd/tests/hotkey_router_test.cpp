@@ -197,6 +197,21 @@ TEST(HotkeyRouter, TheProfileIsTheDefinitionsElseTheFallback) {
     EXPECT_EQ(set.forDefinition("retroarch").actions.size(), 7u);
 }
 
+TEST(HotkeyRouter, AProfileServesTheDefinitionsItLists) {
+    // linux/tools/hotkey_profiles.py ships one profile for several definitions (RetroArch's cores,
+    // mupen64plus-fz for mupen64plus); its own id still wins over a list.
+    HotkeyProfiles set;
+    set.add(parsed(R"({"id": "retroarch", "definitions": ["retroarch", "swanstation", 7, ""],
+                       "actions": {"quit": {"driver": "exit"}}})"));
+    set.add(parsed(R"({"id": "swanstation", "actions": {}})"));
+    set.add(parsed(R"({"id": "mupen64plus-fz", "definitions": ["mupen64plus"], "actions": {}})"));
+    EXPECT_EQ(set.find("retroarch")->definitions, (std::vector<std::string>{"retroarch", "swanstation"}));
+    EXPECT_EQ(set.forDefinition("swanstation").id, "swanstation");  // its own id first
+    EXPECT_EQ(set.forDefinition("mupen64plus").id, "mupen64plus-fz");
+    EXPECT_EQ(set.forDefinition("ppsspp").id, "fallback");
+    EXPECT_EQ(set.forDefinition("").id, "fallback");  // an empty definition matches no list
+}
+
 TEST(HotkeyRouter, ProfilesLoadFromTheFoldersInOrder) {
     std::string tmpl = ::testing::TempDir() + "padd-profiles-XXXXXX";
     std::vector<char> buf(tmpl.begin(), tmpl.end());

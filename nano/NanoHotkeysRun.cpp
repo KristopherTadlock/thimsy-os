@@ -24,6 +24,7 @@
 
 #include "NanoHotkeys.h"
 #include "NanoPlatform.h"
+#include "platform/seams/HotkeyPaths.h"
 
 namespace android {
 namespace nanohotkeys {
@@ -31,6 +32,7 @@ namespace {
 
 Host platformHost() {
     Host h = nanoHost();
+    h.profileDirs = nanoseam::hotkeyProfileDirs();
     h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
     h.files = [] {
         const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();
@@ -46,6 +48,8 @@ Host platformHost() {
 }
 
 }  // namespace
+
+std::vector<Profile> loadProfiles() { return loadProfilesFrom(nanoseam::hotkeyProfileDirs()); }
 
 void provision(const std::string& skipPkg) { provisionWith(platformHost(), skipPkg); }
 

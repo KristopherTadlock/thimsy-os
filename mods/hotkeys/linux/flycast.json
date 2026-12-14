@@ -1,0 +1,11 @@
+{
+  "id": "flycast",
+  "definitions": ["flycast"],
+  "note": "Save, load and fast forward come once Thimsy writes Flycast's own key settings on Linux.",
+  "actions": {
+    "save_state": {"driver": "none"},
+    "load_state": {"driver": "none"},
+    "fast_forward": {"driver": "none"},
+    "menu": {"driver": "key", "key": "TAB"}
+  }
+}

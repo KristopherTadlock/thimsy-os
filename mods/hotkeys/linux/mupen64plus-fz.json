@@ -1,0 +1,6 @@
+{
+  "id": "mupen64plus-fz",
+  "name": "Mupen64Plus",
+  "definitions": ["mupen64plus"],
+  "note": "Only quit is universal until Thimsy writes Mupen64Plus's own key settings on Linux."
+}

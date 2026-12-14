@@ -197,6 +197,9 @@ bool parseHotkeyProfile(std::string_view text, HotkeyProfile* out, std::string* 
         p.packages.push_back(pkg.asString());
         if (pkg.asString() == "*") p.fallback = true;
     }
+    for (const json::Value& def : doc["definitions"].elements()) {
+        if (def.isString() && !def.asString().empty()) p.definitions.push_back(def.asString());
+    }
     for (const json::Member& m : doc["actions"].members()) {
         HotkeyAction a;
         if (parseHotkeyAction(m.value, &a)) p.actions[m.key] = std::move(a);
@@ -221,6 +224,11 @@ const HotkeyProfile* HotkeyProfiles::find(const std::string& id) const {
 const HotkeyProfile& HotkeyProfiles::forDefinition(const std::string& definition) const {
     if (!definition.empty()) {
         if (const HotkeyProfile* p = find(definition)) return *p;
+        for (const HotkeyProfile& p : profiles_) {
+            for (const std::string& d : p.definitions) {
+                if (d == definition) return p;
+            }
+        }
     }
     for (const HotkeyProfile& p : profiles_) {
         if (p.fallback) return p;

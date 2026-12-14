@@ -1,0 +1,7 @@
+{
+  "id": "scummvm",
+  "definitions": ["scummvm"],
+  "actions": {
+    "menu": {"driver": "key", "key": "F5", "mods": ["CTRL"]}
+  }
+}

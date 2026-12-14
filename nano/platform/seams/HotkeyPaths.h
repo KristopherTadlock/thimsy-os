@@ -1,0 +1,37 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The HotkeyPaths seam (W40-D2, DECISIONS.md CU-W40-D2-2; nano/platform/seams/README.md): the folders
+// the universal hotkey profiles (NanoHotkeys.h loadProfiles) are read from on this platform, in the
+// order read: a later folder's profile replaces an earlier one with the same id.
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace nanoseam {
+
+//   - Firmware: /system/etc/gammaos/hotkeys (the image's, mods/55-hotkeys.sh), then
+//     /data/system/gammaos/hotkeys (the user's), as NanoHotkeys.cpp read them before.
+//   - Linux: /usr/share/thimsy/hotkeys (the image's, package thimsy-hotkeys), then
+//     /storage/.config/thimsy/hotkeys (the user's), the folders thimsy-padd's hotkey router reads
+//     (HotkeyRouter.h kShippedHotkeyDir, kUserHotkeyDir); the user's is left out in safe mode
+//     (sys.thimsy.safe_mode), as padd and the emulator definitions leave it out.
+//   - Host: the firmware's.
+// Any thread; reads one property on Linux and never blocks.
+std::vector<std::string> hotkeyProfileDirs();
+
+}  // namespace nanoseam

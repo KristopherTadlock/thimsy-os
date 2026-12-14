@@ -1,0 +1,6 @@
+# W40-D2 (CU-W40-D2-2): the HotkeyPaths seam's Linux and host files (the hotkey profiles' folders; the
+# firmware's file is in [firmware] by the include census and nano/Android.bp's glob).
+[linux]
+platform/linux/HotkeyPaths.cpp
+[host]
+platform/host/HotkeyPaths.cpp
