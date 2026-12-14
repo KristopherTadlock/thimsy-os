@@ -730,6 +730,135 @@ class TestS00Base(WorldCase):
         for f in ("protected_regular", "protected_fifos"):
             self.assertEqual(self.w.read("proc/sys/fs/" + f), "2")
 
+    # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
+    # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
+    GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm", "/storage/.config/drastic",
+                  "/storage/.config/flycast", "/storage/.config/mupen64plus",
+                  "/storage/.local", "/storage/.cache", "/storage/ports"]
+
+    def owned_trees(self) -> List[str]:
+        """The paths of nano_owner's one recursive chown."""
+        rh = [c["args"] for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"]
+        self.assertEqual(len(rh), 1, rh)
+        self.assertEqual(rh[0][1], "1000:1000")
+        return rh[0][2:]
+
+    def test_game_folders_are_made_and_given_to_nano(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        for d in self.GAME_TREES + ["/storage/.local/share"]:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+        for d in self.GAME_TREES:
+            self.assertIn(d, owned)
+        # /storage and /storage/.config stay root's: never in the list themselves.
+        self.assertNotIn("/storage", owned)
+        self.assertNotIn("/storage/.config", owned)
+
+    def test_every_folder_a_definition_names_is_in_a_tree_of_nanos(self) -> None:
+        """Each /storage path mods/emulators/*.json names for a Linux launch with HOME=/storage
+        (its config home and file, its folders, its BIOS folders), XDG's data and cache homes
+        under that HOME, and PortMaster's folder, are inside a tree S00base made and gave to
+        nano: a game, as nano, can make the rest itself."""
+        defs = LINUX.parent / "mods" / "emulators"
+        if not defs.is_dir():
+            self.skipTest("mods/emulators is not in this tree")
+        wanted: Dict[str, str] = {}
+        for f in sorted(defs.glob("*.json")):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            launches = (d.get("launch") or {}).get("linux") or []
+            homes = {(l.get("env") or {}).get("HOME") for l in launches} - {None}
+            if not homes:
+                continue
+            self.assertEqual(homes, {"/storage"}, f.name)
+            home = (d.get("config") or {}).get("home", "")
+            paths = [home, (d.get("config") or {}).get("main", "")]
+            paths += list((d.get("folders") or {}).values())
+            for b in d.get("bios") or []:
+                paths += [b.get("dir", ""), b.get("no_card_dir", "")]
+            for path in paths:
+                path = path.replace("{home}", home)
+                if path.startswith("/storage/") and "{" not in path:
+                    wanted[path] = f.name
+        self.assertIn("/storage/.config/ppsspp", wanted)          # the definitions were read
+        wanted["/storage/.local/share"] = "XDG_DATA_HOME under HOME=/storage"
+        wanted["/storage/.cache"] = "XDG_CACHE_HOME under HOME=/storage"
+        wanted["/storage/.cache/thimsy/shaders"] = "thimsy-shaderc's cache (review C4)"
+        mk = (LINUX / "package/thimsy-portmaster/thimsy-portmaster.mk").read_text(encoding="utf-8")
+        self.assertIn("ln -sfn /storage/ports $(TARGET_DIR)/roms/ports", mk)
+        wanted["/storage/ports/PortMaster"] = "thimsy-portmaster (/roms/ports)"
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        for path, why in sorted(wanted.items()):
+            with self.subTest(path=path, why=why):
+                tree = [t for t in owned if path == t or path.startswith(t + "/")]
+                self.assertTrue(tree, "nothing S00base gives to nano holds %s" % path)
+                self.assertTrue((self.w.root / tree[0].lstrip("/")).is_dir(), tree[0])
+
+    def test_a_card_of_the_tree_before_gets_the_game_folders_once(self) -> None:
+        """A card whose tree and owners are the versions before (.tree-v1, .owner 2): the folders
+        are made, a folder a root game left is kept with its files, and all are given to nano."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        for d in self.GAME_TREES:
+            shutil.rmtree(str(self.w.root / d.lstrip("/")))
+        self.w.write("storage/.config/drastic/config/drastic.cfg", "roots\n")
+        (cfg / ".tree-v2").unlink()
+        (cfg / ".tree-v1").write_text("", encoding="utf-8")
+        (cfg / ".owner").write_text("2\n", encoding="utf-8")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        for d in self.GAME_TREES:
+            self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
+            self.assertIn(d, owned)
+        self.assertEqual(self.w.read("storage/.config/drastic/config/drastic.cfg"), "roots\n")
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertFalse((cfg / ".tree-v1").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        # Once: the next boot makes and gives nothing.
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse([c for c in self.w.calls() if c["tool"] == "chown" and c["args"][0] == "-Rh"])
+
+    def test_a_tree_finished_at_a_later_boot_is_given_then(self) -> None:
+        """A boot that could not make one folder still records the owners' version; the boot that
+        finishes the tree gives the trees again, so the late folder is not left root's."""
+        self.w.mounted_root("179:19")
+        self.w.write("storage/ports", "in the way\n")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        self.assertIn("the /storage tree is incomplete", self.w.read("dev/kmsg"))
+        self.assertFalse((cfg / ".tree-v2").exists())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+        (self.w.root / "storage/ports").unlink()
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((cfg / ".tree-v2").exists())
+        self.assertTrue((self.w.root / "storage/ports").is_dir())
+        self.assertIn("/storage/ports", self.owned_trees())
+        self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "3\n")
+
+    def test_a_game_folder_that_is_a_link_is_not_given(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        ports = self.w.root / "storage/ports"
+        os.rmdir(str(ports))
+        os.symlink("/root", str(ports))
+        (self.w.root / "storage/.config/thimsy/.owner").unlink()
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        owned = self.owned_trees()
+        self.assertNotIn("/storage/ports", owned)
+        self.assertIn("/storage/.cache", owned)
+        self.assertIn("/storage/ports is a link: not given to nano", self.w.read("dev/kmsg"))
+
     # OA-27: Nano's trees on /storage become nano's once per version; ssh/ and home/ stay root's,
     # and the config folder is root:nano 1770 at every boot.
     def test_nano_owner_once_per_version(self) -> None:
@@ -741,14 +870,14 @@ class TestS00Base(WorldCase):
         self.assertIn(["0:1000", cfg], chown)
         self.assertIn(["-Rh", "1000:1000", cfg + "/data", "/storage/.config/retroarch",
                        cfg + "/persist.props", cfg + "/persist.lock", "/storage/emulated/0",
-                       "/storage/thimsy"], chown)
+                       "/storage/thimsy"] + self.GAME_TREES, chown)
         for c in chown:
             if c[0] == "0:0":
                 continue   # bind_home's
             for a in c[1:]:
                 self.assertFalse(a.startswith(cfg + "/ssh") or a.startswith(cfg + "/home"), c)
         self.assertEqual((self.w.root / cfg.lstrip("/")).stat().st_mode & 0o7777, 0o1770)
-        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "2\n")
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/.owner"), "3\n")
         for f in ("persist.props", "persist.lock"):
             self.assertEqual((self.w.root / cfg.lstrip("/") / f).stat().st_mode & 0o777, 0o600, f)
         self.w.clear_calls()
@@ -925,14 +1054,17 @@ class TestS00Base(WorldCase):
         for d in ("data/system", "data/local/tmp", "data/data", "data/misc", "data/gammaos_ota",
                   "ssh", "home/root/.ssh"):
             self.assertTrue((cfg / d).is_dir(), d)
-        for d in ("storage/emulated/0", "storage/.config/retroarch", "storage/thimsy"):
+        for d in ("storage/emulated/0", "storage/.config/retroarch", "storage/thimsy",
+                  "storage/.config/ppsspp", "storage/.config/scummvm", "storage/.config/drastic",
+                  "storage/.config/flycast", "storage/.config/mupen64plus",
+                  "storage/.local/share", "storage/.cache", "storage/ports"):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertEqual(os.readlink(str(cfg / "data/user/0")), "../data")
         self.assertEqual(os.readlink(str(cfg / "data/media/0")), "/storage/emulated/0")
         self.assertEqual(os.readlink(str(self.w.root / "storage/self/primary")),
                          "/storage/emulated/0")
         self.assertEqual(os.readlink(str(cfg / "localtime")), "/usr/share/zoneinfo/Etc/UTC")
-        self.assertTrue((cfg / ".tree-v1").exists())
+        self.assertTrue((cfg / ".tree-v2").exists())
         if os.name != "nt":
             self.assertEqual((cfg / "ssh").stat().st_mode & 0o777, 0o700)
             self.assertEqual((cfg / "data/local/tmp").stat().st_mode & 0o7777, 0o1777)
@@ -942,7 +1074,7 @@ class TestS00Base(WorldCase):
         self.w.run(INITD + "/S00base", "start")
         cfg = self.w.root / "storage/.config/thimsy"
         # A power cut before the stamp: everything is made again over itself.
-        (cfg / ".tree-v1").unlink()
+        (cfg / ".tree-v2").unlink()
         os.unlink(str(cfg / "data/media/0"))
         (cfg / "data/system/nano_state.txt").write_text("kept\n", encoding="utf-8")
         self.w.reboot()
@@ -951,7 +1083,7 @@ class TestS00Base(WorldCase):
         self.assertEqual(os.readlink(str(cfg / "data/user/0")), "../data")
         self.assertFalse((cfg / "data/data/0").exists())  # no link made inside the link
         self.assertEqual((cfg / "data/system/nano_state.txt").read_text(encoding="utf-8"), "kept\n")
-        self.assertTrue((cfg / ".tree-v1").exists())
+        self.assertTrue((cfg / ".tree-v2").exists())
 
     # the firmware pack (DEVICE-CATALOG.md 6.2) ---------------------------------------
     PARAM = "sys/module/firmware_class/parameters/path"

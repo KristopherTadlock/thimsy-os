@@ -21,8 +21,10 @@ MOUNTED=
 NANO_ID=1000
 # The version of the /storage ownership migration (nano_owner). Raised when
 # the trees must be given to nano again: 2 since L3 (W40-D14c), which starts
-# Nano as nano, for the files a root Nano wrote meanwhile.
-OWNER_VERSION=2
+# Nano as nano, for the files a root Nano wrote meanwhile; 3 for the folders
+# the standalone emulators and the ports write (first_boot_tree), which a
+# root game made or nothing had made.
+OWNER_VERSION=3
 
 read_mounts() {
 	MOUNTED=' '
@@ -263,10 +265,18 @@ factory_reset() {
 }
 
 # The tree /data and the Android paths point into (IMPLEMENTATION B.5).
-# Made once; the stamp is written last, so a power cut repeats it all, and
-# every step may be repeated.
+# Made once per stamp; the stamp is written last, so a power cut repeats it
+# all, and every step may be repeated. .tree-v2 adds what a game needs as nano
+# with HOME=/storage (mods/emulators/*.json's Linux launches): /storage and
+# /storage/.config are root's, so nano can make nothing in them, and a game
+# makes only its own folder inside one that is there. The standalone
+# emulators' config homes (PPSSPP, ScummVM, DraStic, Flycast, Mupen64Plus);
+# XDG's data and cache homes, .local/share (Flycast's BIOS and VMUs, ScummVM's
+# and Mupen64Plus's saves) and .cache (thimsy-shaderc's shaders/, the shares'
+# spool); and ports, PortMaster's folder (/roms/ports links to it).
+# nano_owner gives them to nano.
 first_boot_tree() {
-	stamp=$THIMSY_CONFIG/.tree-v1
+	stamp=$THIMSY_CONFIG/.tree-v2
 	[ -e "$stamp" ] && return 0
 	thimsy_log $TAG "first boot: making the /storage tree"
 	d=$THIMSY_CONFIG/data
@@ -274,7 +284,11 @@ first_boot_tree() {
 		"$d/gammaos_ota" "$d/media" \
 		"$THIMSY_CONFIG/ssh" "$THIMSY_CONFIG/home/root/.ssh" \
 		"$R/storage/.config/retroarch" "$R/storage/thimsy" \
-		"$R/storage/emulated/0" "$R/storage/self" || return 1
+		"$R/storage/emulated/0" "$R/storage/self" \
+		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
+		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
+		"$R/storage/.config/mupen64plus" \
+		"$R/storage/.local/share" "$R/storage/.cache" "$R/storage/ports" || return 1
 	# Android: /data/user/0 is /data/data.
 	ln -sfn ../data "$d/user/0"
 	ln -sfn /storage/emulated/0 "$d/media/0"
@@ -284,12 +298,20 @@ first_boot_tree() {
 	fi
 	chmod 0700 "$THIMSY_CONFIG/ssh" "$THIMSY_CONFIG/home/root" "$THIMSY_CONFIG/home/root/.ssh"
 	chmod 1777 "$d/local/tmp"
-	: > "$stamp"
+	# nano_owner runs next and gives what was made here to nano. Its record
+	# goes first, so it does that even when an earlier boot, which left this
+	# tree incomplete, recorded the owners' version already.
+	rm -f "$THIMSY_CONFIG/.owner"
+	: > "$stamp" || return 1
+	# The stamp of the tree before this one.
+	rm -f "$THIMSY_CONFIG/.tree-v1"
 }
 
 # The /storage trees Nano writes become nano's (OA-27; nonroot_nano_plan.md
 # 4.2): its /data tree, RetroArch's configuration, the config store's persist
-# file and lock, Android's internal storage and the thimsy/ folder. ssh/ and
+# file and lock, Android's internal storage and the thimsy/ folder, and the
+# folders its games write with HOME=/storage (first_boot_tree: the standalone
+# emulators' config homes, .local, .cache and ports). ssh/ and
 # home/root stay root's. Once per OWNER_VERSION, recorded in .owner last, so a
 # power cut repeats it. The config folder itself is root:nano 1770 at every
 # boot, not nano's as the plan has it: the persist file is replaced by a
@@ -316,7 +338,11 @@ nano_owner() {
 		"$THIMSY_CONFIG/persist.props" "$THIMSY_CONFIG/persist.lock" \
 		"$THIMSY_CONFIG/net" "$THIMSY_CONFIG/nano_bios" "$THIMSY_CONFIG/hotkeys" \
 		"$THIMSY_CONFIG/display" "$THIMSY_CONFIG/syncthing" \
-		"$R/storage/emulated/0" "$R/storage/thimsy"; do
+		"$R/storage/emulated/0" "$R/storage/thimsy" \
+		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
+		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
+		"$R/storage/.config/mupen64plus" \
+		"$R/storage/.local" "$R/storage/.cache" "$R/storage/ports"; do
 		[ -e "$_p" ] || [ -L "$_p" ] || continue
 		if [ -L "$_p" ]; then
 			thimsy_warn $TAG "${_p#"$R"} is a link: not given to nano"

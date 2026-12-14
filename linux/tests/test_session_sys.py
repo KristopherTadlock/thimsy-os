@@ -178,7 +178,7 @@ class TestFactoryReset(WorldCase):
         # The tree is made again, as on a first boot.
         for d in ("storage/.config/thimsy/data/system", "storage/.config/retroarch", "storage/emulated/0"):
             self.assertTrue((root / d).is_dir(), d)
-        self.assertTrue((root / "storage/.config/thimsy/.tree-v1").exists())
+        self.assertTrue((root / "storage/.config/thimsy/.tree-v2").exists())
         self.assertTrue((root / "storage/.config/thimsy/.owner").exists())
         self.assertIn("factory reset: erasing", self.w.boot_log())
         self.assertIn("factory reset done", self.w.read("dev/kmsg"))
