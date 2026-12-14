@@ -27,6 +27,7 @@
 
 #include <memory>
 #include <string>
+#include <optional>
 #include <vector>
 
 #include <cutils/properties.h>
@@ -45,6 +46,8 @@ class FirmwareEmulators : public Emulators {
     std::vector<SystemEmulator> imageDefaults() override { return {}; }
     bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
     std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults
+    // Per-App Actions lists the installed Android packages (NanoMenu::loadInstalledApps).
+    std::optional<std::vector<PadActionApp>> padActionApps() override { return std::nullopt; }
 };
 
 // True when the RetroArch libretro core .so for a system is present on disk. RetroArch keeps its

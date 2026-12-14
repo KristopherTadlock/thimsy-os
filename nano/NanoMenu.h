@@ -79,6 +79,10 @@
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
 
+namespace nanoplat {
+struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAppActionApps)
+}  // namespace nanoplat
+
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
@@ -3898,6 +3902,9 @@ private:
     void buildActionAppList(Ps3Level& out);       // pick an app to launch
     void buildActionActivityList(Ps3Level& out);  // pick an activity to launch
     void buildActionPerAppMenu(Ps3Level& out);    // pick an app for per-app scope
+    // Per-App Actions' apps: the platform's (Linux: the emulator definitions, CU-W40-D5-6), else the
+    // installed apps (loadInstalledApps), each with its picker label.
+    std::vector<nanoplat::PadActionApp> perAppActionApps();
     void actionCaptureOpen(int purpose);          // full-screen live "press a button" capture
     void renderGamepadCapture();                  // draw the capture prompt screen
     void renderGamepadCaptureNds(float rx, float ry, float rw, float rh);  // DSi-themed capture chrome
@@ -3911,7 +3918,7 @@ private:
     void actRemove(int code);
     std::string actionSummary(const std::string& spec);   // human label for a "type=arg"
     std::string actButtonName(int code);                  // human name for a source/target code
-    std::string actionAppLabel(const std::string& pkg);   // app label from mAppEntries
+    std::string actionAppLabel(const std::string& pkg);   // app label from mAppEntries (or perAppActionApps)
     int  mActionScopePa = -1;        // per-app profile index, -1 = global scope
     std::string mActionScopePkg;     // package for per-app scope ("" = global)
     int  mActionEditCode = 0;        // source code being edited

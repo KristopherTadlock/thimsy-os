@@ -89,6 +89,19 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     EXPECT_EQ(nanolinux::caps::markerPath(""), "");
 }
 
+// W40-D5: thimsy-padd's marker shows Custom Button Actions and, since D5b, Per-App Actions, whose
+// picker lists the emulator definitions (CU-W40-D5-6).
+TEST_F(CapabilityRulesTest, PadActionsMarker) {
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::PadActions));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::PerAppPadActions));
+    ASSERT_TRUE(touch(features + "/pad-actions"));
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_TRUE(caps->has(Cap::PadActions));
+    EXPECT_TRUE(caps->has(Cap::PerAppPadActions));
+    EXPECT_FALSE(caps->has(Cap::PadActionLaunch));     // the session's half, later
+    EXPECT_FALSE(caps->has(Cap::PadActionActivity));   // Android activities
+}
+
 TEST_F(CapabilityRulesTest, DeviceKeys) {
     // An ro.* key is set once (as thimsy-prop boot sets it), so the "no" answers use keys of their own.
     ASSERT_EQ(property_set("ro.thimsy.device.accelerometer", "false"), 0);
@@ -159,7 +172,6 @@ TEST_F(CapabilityRulesTest, NeverAndDefines) {
     EXPECT_FALSE(caps->has(Cap::BatterySaver));        // W40-C9: Android's alone
     EXPECT_FALSE(caps->has(Cap::PadActionActivity));   // W40-D5: Android activities
     EXPECT_FALSE(caps->has(Cap::PadActionLaunch));     // W40-D5: the session's half, later
-    EXPECT_FALSE(caps->has(Cap::PerAppPadActions));    // W40-D5: the picker lists packages
     EXPECT_TRUE(caps->has(Cap::FactoryReset));         // its marker
     EXPECT_FALSE(caps->has(Cap::Applications));        // a runtime key, not a marker
     // This test program is built without the feature defines.

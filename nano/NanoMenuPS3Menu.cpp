@@ -5003,6 +5003,9 @@ std::string NanoMenu::actButtonName(int code) {
 
 std::string NanoMenu::actionAppLabel(const std::string& pkg) {
     for (const auto& a : mAppEntries) if (a.packageName == pkg) return a.label.empty() ? pkg : a.label;
+    // A Per-App scope on Linux names an emulator definition (CU-W40-D5-6).
+    if (pkg == mActionScopePkg)
+        for (const auto& a : perAppActionApps()) if (a.id == pkg) return a.label;
     return pkg;
 }
 
@@ -5176,16 +5179,26 @@ void NanoMenu::rebuildActionPicker() {
     mDisplayDirty = true;
 }
 
-void NanoMenu::buildActionPerAppMenu(Ps3Level& out) {
+std::vector<nanoplat::PadActionApp> NanoMenu::perAppActionApps() {
+    // Linux's apps are the emulator definitions padd matches the running launch by (CU-W40-D5-6);
+    // the firmware lists the installed Android packages, which gammapad matches the app in front by.
+    if (std::optional<std::vector<nanoplat::PadActionApp>> apps = nanoplat::get().emulators->padActionApps())
+        return *apps;
     if (mAppEntries.empty()) loadInstalledApps();
+    std::vector<nanoplat::PadActionApp> out;
+    for (const auto& a : mAppEntries) out.push_back({a.packageName, a.label.empty() ? a.packageName : a.label});
+    return out;
+}
+
+void NanoMenu::buildActionPerAppMenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = 0; out.title = "Per-App Actions";
     auto info = [&](const std::string& s){ Ps3Item it; it.kind = PS3_QUICK; it.a = QA_NOOP;
         it.label = s; it.iconTex = iconTexForIcon(74); it.nmapTex = nmapForIcon(74);
         it.iconR = it.iconG = it.iconB = 0.6f; out.items.push_back(it); };
     info("Pick an app for per-app button actions:");
-    for (const auto& a : mAppEntries) {
-        Ps3Item it; it.kind = PS3_QUICK; it.a = QA_ACTION_PERAPP_PICK; it.value = a.packageName;
-        it.label = a.label.empty() ? a.packageName : a.label;
+    for (const auto& a : perAppActionApps()) {
+        Ps3Item it; it.kind = PS3_QUICK; it.a = QA_ACTION_PERAPP_PICK; it.value = a.id;
+        it.label = a.label;
         it.iconTex = iconTexForIcon(74); it.nmapTex = nmapForIcon(74);
         it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it);
     }

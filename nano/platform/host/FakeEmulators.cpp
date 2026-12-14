@@ -51,6 +51,8 @@ class FakeEmulators : public nanoplat::Emulators {
 
     std::vector<nanoplat::CoreOptions> coreOptions() override { return config_.coreOptions; }
 
+    std::optional<std::vector<nanoplat::PadActionApp>> padActionApps() override { return config_.padActionApps; }
+
  private:
     const FakeEmulatorsConfig config_;
 };

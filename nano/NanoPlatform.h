@@ -732,9 +732,9 @@ enum class Cap {
     // session carries them out (a library entry or definition launched, a command run as the nano
     // user under the shell gate: OQ-ACTIONS), not yet (CU-W40-D5-3).
     PadActionLaunch,
-    // Gamepad Settings > Button Mapping > Per-App Actions: rules for the app in front. The firmware;
-    // on Linux once its picker lists emulator definitions, which padd already keys the rules by
-    // (sys.thimsy.game.definition; CU-W40-D5-2).
+    // Gamepad Settings > Button Mapping > Per-App Actions: rules for the app in front. The firmware's
+    // apps are Android packages; Linux's are the emulator definitions (Emulators::padActionApps),
+    // which padd keys the rules by (sys.thimsy.game.definition; CU-W40-D5-2, CU-W40-D5-6).
     PerAppPadActions,
     Count                // not a capability: how many there are
 };
@@ -802,6 +802,12 @@ struct CoreOptions {
     std::vector<std::pair<std::string, std::string>> options;   // key, value
 };
 
+// One app a Per-App Actions scope can name (W40-D5b, CU-W40-D5-6).
+struct PadActionApp {
+    std::string id;     // what the scope keeps (persist.gammaos.gamepad.pa<N>_pkg)
+    std::string label;  // its name in the picker
+};
+
 class Emulators {
  public:
     virtual ~Emulators() = default;
@@ -821,6 +827,11 @@ class Emulators {
     // The core options this device's image sets, each core once (W40-D2d): Linux's from the image
     // definitions' core_options (CU-CORES-4); none on the firmware, whose cores keep their defaults.
     virtual std::vector<CoreOptions> coreOptions() = 0;
+    // The apps Gamepad Settings > Button Mapping > Per-App Actions offers (W40-D5b, CU-W40-D5-6):
+    // nullopt where Nano lists the installed apps itself (the firmware: loadInstalledApps' Android
+    // packages, which gammapad matches the app in front by); Linux's are the emulator definitions
+    // that can run here, by id, which padd matches the running launch by (sys.thimsy.game.definition).
+    virtual std::optional<std::vector<PadActionApp>> padActionApps() = 0;
 };
 // --- end Emulators -------------------------------------------------------------------------------
 // --- GamePause (W28-android-pause, W35) ----------------------------------------------------------

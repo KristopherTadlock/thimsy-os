@@ -33,6 +33,10 @@
 //   writes them into the device's store of defaults on its first run (OA-38). A core default stays
 //   in the list whether or not the image ships the core (an image built without some cores keeps
 //   the system's entry for a later image's); a launch uses it only when coreInstalled says so.
+// - padActionApps (W40-D5b, CU-W40-D5-6): Per-App Actions' apps are the emulator definitions that can
+//   run here (installed, shown on this device), by id, which is what the session writes in
+//   sys.thimsy.game.definition and padd matches a scope's pa<N>_pkg against; named as the definition
+//   names itself, sorted by name (padActionAppsFor).
 // - shippedLabelPicks: false. No Linux build has shipped, so there are no picks in ES-DE's labels to
 //   import (OA-55 Q5; per_device_config_plan.md 6.2).
 #pragma once
@@ -78,6 +82,12 @@ const android::nanoemudefs::Definition* runnableDefinition(const std::vector<and
                                                            const std::string& package,
                                                            const android::nanoemudefs::DeviceFacts& facts,
                                                            const std::string& root = std::string());
+
+// Per-App Actions' apps (padActionApps): each definition that can run here (installed under `root`,
+// visibleOn the device), its id and name ("" names it by id), sorted by name, case ignored.
+std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                                     const android::nanoemudefs::DeviceFacts& facts,
+                                                     const std::string& root = std::string());
 
 // The BIOS installer's places on Linux (the EmulatorPaths seam's biosLayout, CU-EMU-DEFS-6): the
 // manifest under /storage/.config/thimsy/nano_bios; each slot's folder from the definitions' bios

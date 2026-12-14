@@ -86,6 +86,17 @@ TEST(FakeEmulators, NothingListedNothingRuns) {
     EXPECT_FALSE(e->appInstalled("org.ppsspp.ppsspp"));
     EXPECT_TRUE(e->imageDefaults().empty());
     EXPECT_FALSE(e->shippedLabelPicks());
+    EXPECT_FALSE(e->padActionApps().has_value());   // the firmware's answer: Nano lists the apps
+}
+
+TEST(FakeEmulators, PerAppActionsAppsAsListed) {
+    FakeEmulatorsConfig cfg;
+    cfg.padActionApps = std::vector<nanoplat::PadActionApp>{{"ppsspp", "PPSSPP"}};
+    std::optional<std::vector<nanoplat::PadActionApp>> apps = makeFakeEmulators(cfg)->padActionApps();
+    ASSERT_TRUE(apps.has_value());
+    ASSERT_EQ(apps->size(), 1u);
+    EXPECT_EQ((*apps)[0].id, "ppsspp");
+    EXPECT_EQ((*apps)[0].label, "PPSSPP");
 }
 
 }  // namespace
