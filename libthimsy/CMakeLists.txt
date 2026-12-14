@@ -40,6 +40,7 @@ set(THIMSY_SOURCES
     src/atomic_file.cpp
     src/config.cpp
     src/json.cpp
+    src/kms.cpp
     src/uevent.cpp
     src/watch.cpp
 )
@@ -114,7 +115,7 @@ if(THIMSY_BUILD_TESTS)
     add_executable(gtest_selfcheck_cases tests/gtest_selfcheck_cases.cpp)
     target_link_libraries(gtest_selfcheck_cases PRIVATE thimsy_gtest_standin)
 
-    set(_tests atomic_file_test json_test uevent_test watch_test config_test thimsy_prop_test)
+    set(_tests atomic_file_test json_test uevent_test watch_test config_test thimsy_prop_test kms_test)
     if(_gtest_target STREQUAL "thimsy_gtest_standin")
         # The stand-in's own tests use its internals; they only build against it.
         list(PREPEND _tests gtest_standin_test)

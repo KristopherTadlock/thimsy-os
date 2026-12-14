@@ -460,6 +460,19 @@ Only the game's process commits: its own flips, and the hook's menu-only commits
 
 ---
 
+### 4.6 Dual Screen's leases (DUAL-1)
+
+Dual Screen with a monitor (FEATURE-GAPS D-7; `DECISIONS.md` CU-DUAL) uses DRM leases, but not as
+option (C) above: no CRTC is shared. While a launch runs in Dual Screen the session is the lessor
+(Nano has exited, REV4-1 holds) and leases each screen whole: the main screen's connector, CRTC and
+planes to the game, the second screen's to the overlay. The game stays DRM master of its own screen
+as on one screen, and the plane hook's menu path is unchanged there; the overlay draws Nano's
+touch-only menus (dualfocus48) on the second screen with no hook in between. The game inherits its
+lease as fd 9 (`THIMSY_DRM_LEASE_FD`), the overlay through thimsy-stage's `--lease-fd`; the hook's
+`open()` (`libthimsy-plane`'s `lease.c`) turns the game's open of `/dev/dri/card0` into its lease.
+DUAL-1a (the session, the stage, the hook) is written and host-tested; the overlay drawing on its
+lease is DUAL-1b, and until then `Cap::DualScreen` stays off.
+
 ## 5. The input path
 
 ### 5.1 Normal play

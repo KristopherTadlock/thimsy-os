@@ -63,6 +63,13 @@ typedef struct {
      * they see the real modes. */
     drmModeCrtcPtr (*drmModeGetCrtc)(int, uint32_t);
     int (*drmModeCreatePropertyBlob)(int, const void*, size_t, uint32_t*);
+    /* The display lease's open() and its relatives (DUAL-1, lease.c); libc's. */
+    int (*open)(const char*, int, ...);
+    int (*open64)(const char*, int, ...);
+    int (*openat)(int, const char*, int, ...);
+    int (*openat64)(int, const char*, int, ...);
+    int (*open_2)(const char*, int);
+    int (*open64_2)(const char*, int);
 } tp_real_fns;
 
 extern tp_real_fns tp_real;

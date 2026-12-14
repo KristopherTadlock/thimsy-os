@@ -351,8 +351,8 @@ uncompiled). The `DisplayRoute` module (`src/modules/DisplayRoute.{h,cpp}`, the 
   `HDMI-A-1`) reads `connected` in `/sys/class/drm/card<N>-<connector>/status`. Nano then shows on
   that output alone, with the panel off. While Nano asks for the built-in screen for a dock notice
   (`sys.thimsy.display.panel_notice`), the output is the panel, still docked.
-- Otherwise the panel. `dual` and `mirror` leave Nano on the panel until DUAL-1 and MIRROR (their
-  choices are hidden on Linux). A device whose `device.json` lists no output never docks.
+- Otherwise the panel. `dual` and `mirror` leave Nano on the panel until DUAL-1b and MIRROR (their
+  choices are hidden on Linux; DUAL-1a's leases for games are below). A device whose `device.json` lists no output never docks.
 
 It publishes `sys.thimsy.display.hdmi` and `.external` at start and at each change, and `.docked`
 and `.output` when the route changes, except while a game runs: the game keeps the screen it opened,
@@ -376,6 +376,37 @@ the game lights the new output. A monitor that does not light falls back to the 
 again until the route changes. The module asks for nothing: it no longer starts Nano again, so the
 route is published at once during the first-run setup, an OTA or sleep, and a dock notice's panel
 given back moves Nano to the monitor at its next frame.
+
+### Dual Screen (`DualScreen`, DUAL-1)
+
+Dual Screen with a monitor beside the panel (FEATURE-GAPS D-7; `DECISIONS.md` CU-DUAL; DUAL-1a,
+built and tested in the cloud). Both screens are on one card, and only one program can be its DRM
+master, so the session splits the card with DRM leases: the game gets the main screen's connector,
+CRTC and planes as a lease, the overlay gets the second screen's, and each is master of its own
+screen. The module (`src/modules/DualScreen.{h,cpp}`, the rule in `core/DualScreen.h`, the card
+code in libthimsy's `thimsy/kms.h`):
+
+- **Probes** whether the kernel makes leases (`sys.thimsy.display.leases`: `1`, `0`, unset while not
+  tried): at its start when Nano is not running, else at the first launch, once Nano has let go of
+  the card. It takes master of `/dev/dri/card0`, leases the first connected connector, revokes it
+  and drops master. A card another program holds (`EBUSY`) is tried again later.
+- **Publishes** `sys.thimsy.display.dual` (`Cap::DualScreen`: External Display's Dual Screen choice)
+  when leases work, `device.json` lists an output, and Nano can draw its home on two screens
+  (DUAL-1b; until then `0`, so the choice stays hidden and nothing below happens on a device). While
+  the mode is `dual`, the first connected output `device.json` lists and a connected panel connector
+  (DSI, eDP, LVDS, DPI) are both up, it publishes `sys.gammaos.display.main_now` (`monitor`, or
+  `panel` when `persist.gammaos.display.main` is `panel`), which Nano's Main Screen row reads. It
+  follows drm hotplugs (settled 1 s) and both keys.
+- **At a launch** arranged so, for a `kms` game that takes the plane hook, it takes master, reads
+  the card and makes two leases (`kms::planLeases`: each screen a CRTC and a primary plane of its
+  own, the other planes to the first screen that can use them). The main screen's goes to the game,
+  the second screen's to the overlay, and `sys.thimsy.display.leased` reads `<main> <second>`. The
+  game's `THIMSY_OUTPUT` is the main screen's connector (`panel` when the panel is the main screen).
+  The game opens `/dev/dri/card0` as usual and the plane hook's `open()` hands it the lease
+  (libthimsy-plane, `thimsy_plane_open_card`). A game without the hook, or a Wayland one, gets no
+  lease and runs as on one screen.
+- **At the launch's end** (`onLaunchEnded`), and when the session stops, it revokes both leases,
+  drops master and closes the card, before Nano is started again.
 
 ### Deferred services
 
@@ -750,6 +781,13 @@ module holds Nano at a time; the Launch module is the one that does.
 - hold back an eject (`releaseDrive(id)`, W40-D8d): the session asks every module before it
   unmounts a mounted drive, and a module that still uses the drive lets go of it first or answers
   why it can't, which becomes the eject's `error:` answer. The `Usb` module is the one that does.
+- give a launch's children a descriptor (`launchFds(GameInfo, LaunchFds&)`, DUAL-1): once Nano has
+  gone for a launch, the module holding Nano asks every module (`Context::launchFds`), and each may
+  add one descriptor for the game and one for the overlay. The Launch module has the game inherit
+  its as fd 9 with `THIMSY_DRM_LEASE_FD=9`, and thimsy-stage its overlay's as `--lease-fd 4`; a second
+  descriptor for the same child is not passed on (logged). The module keeps its copy open and hears
+  `onLaunchEnded` when the launch ends, before Nano is started again. `DualScreen` is the one that
+  does (Dual Screen, below).
 
 **Shared runtime keys.** Keys that several catch-up packages of one wave write and read, fixed here
 so they agree. Each is written by one module only.
@@ -768,6 +806,7 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.audio.headphones` | EQ's `Jack` module, on every change | thimsy-eq's plugin (Speaker Only); AUDIO-BT's Multi-Volume | `1` while a plug is in the headphone jack, else `0`. From the jack's extcon (`HEADPHONE=1` or `MICROPHONE=1`, Android's source), re-read at each extcon uevent, or from its input switch (`SW_HEADPHONE_INSERT`, `SW_MICROPHONE_INSERT`), read with `EVIOCGSW` every 500 ms only while Enable EQ with Speaker Only, or Multi-Volume, needs it (DECISIONS.md CU-EQ-9). |
 | `THIMSY_AUDIO_EQ` (Nano's and each game's environment) | EQ's `Jack` module | `/etc/alsa/conf.d/30-eq.conf` | `plugin` when thimsy-eq's alsa-lib plugin for the program's ABI is on the image, else `plain` (unset is `plain`): which end AUDIO-ROUTE's `thimsy_pre` takes (CU-EQ-6). |
 | `sys.thimsy.audio.a2dp` | AUDIO-BT's `thimsy-btaudio` (not a module) | AUDIO-ROUTE's `AudioCard` module (the card rule); the session's volume (through the card) | `1` while a Bluetooth sink is connected and forwarded to; removed otherwise, and by `D35bluetooth stop` (`bluetooth.md`, Bluetooth audio). |
+| `sys.thimsy.display.leases`, `.dual`, `.leased`; `sys.gammaos.display.main_now` | DUAL-1's `DualScreen` module | Nano (`Cap::DualScreen` reads `.dual`; the Main Screen row reads `main_now`); a device check (`.leases`, `.leased`) | Dual Screen, above. |
 | `sys.thimsy.audio.card` | AUDIO-ROUTE's `AudioCard` module | Nano's `AudioAlsa` (under `launch`), the routing PCM (`type thimsy_route`, under `live`) | The card the session chose, `0` to `7`, written on every change of the choice (Sound card, above). |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
@@ -776,7 +815,8 @@ exactly as before. The modules so far (catch-up wave 2): SESSION-LAUNCH's `Launc
 AUDIO-ROUTE's `AudioCard` (Sound card, above), DISP-OUT's `DisplayRoute` (Docked output, above),
 BT-AGENT's `BtSleep` (Sleep, above), SHADER-PKG's `ShaderPreload`, SHARES' `Shares`, UPDATER's
 `Update`, RGB-LED's `Leds`, EQ's `Jack`, CHARGE-SCREEN's `Charge` (Charge screen, below; wave 3), SESSION-SYS's (System modules, below) and SESSION-POWER's;
-in wave 3, SYNCTHING's `Syncthing` (Syncthing, below); in W40, `Usb` (USB file transfer, below).
+in wave 3, SYNCTHING's `Syncthing` (Syncthing, below); in W40, `Usb` (USB file transfer, below);
+on the Later list, `DualScreen` (Dual Screen, above).
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
 

@@ -34,6 +34,7 @@
 #include "io/Seqpacket.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/config.h"
+#include "thimsy/kms.h"
 #include "thimsy/uevent.h"
 
 namespace thimsy {
@@ -111,6 +112,7 @@ class Stage {
     int errFd_ = -1;     // the game's stderr (and stdout, for games that are not RetroArch)
     int ueventFd_ = -1;
     int gameLogFd_ = -1;
+    int leaseFd_ = -1;   // DUAL-1: the second screen's lease, for every overlay this launch starts
     bool ownSocketFile_ = false;
     pid_t gamePid_ = 0;
     pid_t overlayPid_ = 0;
@@ -128,6 +130,7 @@ Stage::~Stage() {
         if (kv.first != channelFd_ && kv.second != FdKind::Cgroup) ::close(kv.first);
     }
     if (raIn_ >= 0) ::close(raIn_);
+    if (leaseFd_ >= 0) ::close(leaseFd_);
     if (gameLogFd_ >= 0) ::close(gameLogFd_);
     if (epfd_ >= 0) ::close(epfd_);
     if (ownSocketFile_ && !sockPath_.empty()) unlink(sockPath_.c_str());
@@ -250,6 +253,18 @@ bool Stage::setUp() {
     fcntl(channelFd_, F_SETFD, FD_CLOEXEC);
     addFd(channelFd_, FdKind::Channel);
     if (!sendPacket(channelFd_, kHello)) log("hello not sent: " + std::string(strerror(errno)));
+
+    // DUAL-1: the second screen's lease, which the session made for the overlay. Kept for the whole
+    // launch: a respawned overlay gets it again. No lease: the overlay draws through the game's hook.
+    if (opts_.leaseFd >= 0) {
+        if (fcntl(opts_.leaseFd, F_GETFD) < 0) {
+            log("no display lease on fd " + std::to_string(opts_.leaseFd) + ": the overlay shares the game's screen");
+        } else {
+            leaseFd_ = opts_.leaseFd;
+            fcntl(leaseFd_, F_SETFD, FD_CLOEXEC);
+            log("the overlay draws on its own screen's lease (fd " + std::to_string(leaseFd_) + ")");
+        }
+    }
 
     makeDirs(opts_.logDir);
     gameLogFd_ = open((opts_.logDir + "/game.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
@@ -376,6 +391,11 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
             spec.env = {std::string(kStageSockEnv) + "=" + sockPath_,
                         std::string(kOverlaySockEnv) + "=" + opts_.overlaySock};
             spec.logFile = opts_.logDir + "/overlay.log";
+            if (leaseFd_ >= 0) {
+                spec.keepFd = leaseFd_;
+                spec.keepAs = kms::kLeaseFdNumber;
+                spec.env.push_back(std::string(kms::kLeaseFdEnv) + "=" + std::to_string(kms::kLeaseFdNumber));
+            }
             std::string err;
             pid_t pid = spawnChild(spec, &err);
             if (pid < 0) log("overlay: " + err);

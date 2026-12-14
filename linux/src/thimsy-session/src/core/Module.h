@@ -59,6 +59,7 @@
 #include "io/Sysfs.h"
 #include "thimsy/config.h"
 #include "thimsy/json.h"
+#include "thimsy/kms.h"
 #include "thimsy/uevent.h"
 
 namespace thimsy {
@@ -102,6 +103,21 @@ struct GameInfo {
     std::string display;      // "kms" (v1) or "wayland"
     std::map<std::string, std::string> extra;   // launch.json's other string fields, by name
 };
+
+// A descriptor a module gives a launch's children (Module::launchFds; DUAL-1, CU-DUAL): the Launch
+// module has the child inherit it as kLaunchFdNumber and sets kLaunchFdEnv to that number. The
+// module keeps its own copy open until onLaunchEnded. DUAL-1's display leases are the one use: the
+// game's lease, and the overlay's, which thimsy-stage passes on to the overlay it starts.
+struct LaunchFd {
+    enum class To { Game, Overlay };
+    int fd = -1;
+    To to = To::Game;
+};
+using LaunchFds = std::vector<LaunchFd>;
+// The number the child gets it as, and the variable that says so: one per child, a DRM lease
+// (libthimsy-plane's open() opens it in place of /dev/dri/card*): libthimsy's (thimsy/kms.h).
+constexpr int kLaunchFdNumber = kms::kLeaseFdNumber;
+constexpr const char* const kLaunchFdEnv = kms::kLeaseFdEnv;
 
 // ---- What a module declares ----------------------------------------------------------------------
 
@@ -256,6 +272,9 @@ class Context {
     std::string holdNanoForLaunch();
     void cancelLaunch();
     void launchEnded();
+    // For the module that holds Nano, once onLaunchReady came: what the modules give this launch's
+    // children (Module::launchFds), in module order.
+    LaunchFds launchFds(const GameInfo& game);
     // The jail a launch's children get (Services::launchJail); both cleared first.
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs);
 
@@ -304,6 +323,14 @@ class Module {
     virtual void onFdReady(Context&, int /*fd*/, int /*id*/) {}
     // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
     virtual void onLaunchReady(Context&) {}
+    // Descriptors for the launch's children (LaunchFd), asked for by the module that holds Nano once
+    // the card is free and before it starts any child. The module keeps them open until
+    // onLaunchEnded. At most one per child kind across the modules: a second is not passed on.
+    virtual void launchFds(Context&, const GameInfo&, LaunchFds&) {}
+    // The launch that held Nano has ended (Context::launchEnded, or its module stopped while it
+    // held Nano), on every running module, before Nano is started again: what a module took for
+    // the launch goes back (DUAL-1: the leases are revoked and the card's master dropped).
+    virtual void onLaunchEnded(Context&) {}
     // The session closes the running game before a power-off or reboot (Session::power, OA-17). When
     // this module takes the close over, it returns how long the session should wait for the game to
     // end: the Launch module sends it to the launch's thimsy-stage, whose close ladder lets the game
@@ -379,6 +406,8 @@ class ModuleHost {
     void fdReady(int fd);
     // Supervisor's BeginLaunch: the holding module's onLaunchReady.
     void launchReady();
+    // Module::launchFds on each running module, in order.
+    LaunchFds launchFds(const GameInfo& game);
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
     Ms closeGame(bool now);
     // Module::releaseDrive on each running module in turn: the first refusal, or "".
@@ -407,6 +436,8 @@ class ModuleHost {
         std::string id;
     };
 
+    // Module::onLaunchEnded on each running module, then the session's launchEnded (Nano back).
+    void endLaunch();
     // Runs f() for a running module, logging what it throws. False when it is not running or threw.
     template <class F>
     bool call(size_t i, const char* what, F&& f);

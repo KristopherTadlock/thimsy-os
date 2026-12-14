@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <string>
@@ -209,6 +210,44 @@ TEST(Proc, ConnectorStatusOnAFakeSysfs) {
     EXPECT_FALSE(connectorConnected(path));
     EXPECT_EQ(connectorStatusPath(root, "DP-1"), "");
     EXPECT_FALSE(connectorConnected(""));
+}
+
+// DUAL-1: the overlay inherits the stage's lease as fd 9, closed-on-exec in the stage; the stdio
+// dup2s do not close it even when the stage's copy is a low number.
+TEST(Proc, TheChildKeepsOneDescriptorAsTheNumberAsked) {
+    const std::string dir = tempDir("keep");
+    put(dir + "/lease", "");
+    for (int low : {false, true}) {
+        const std::string out = dir + (low ? "/out-low" : "/out");
+        int fd = open((dir + "/lease").c_str(), O_RDONLY | O_CLOEXEC);
+        ASSERT_GE(fd, 0);
+        int saved = -1;
+        if (low) {   // the stage's copy on fd 1, which the child's stdout replaces
+            saved = dup(1);
+            ASSERT_EQ(dup2(fd, 1), 1);
+            ::close(fd);
+            fd = 1;
+        }
+        ChildSpec spec;
+        spec.argv = {"/bin/sh", "-c", "readlink /proc/self/fd/9 > '" + out + "'"};
+        spec.keepFd = fd;
+        spec.keepAs = 9;
+        std::string err;
+        const pid_t pid = spawnChild(spec, &err);
+        if (low) {
+            dup2(saved, 1);
+            ::close(saved);
+        } else {
+            ::close(fd);
+        }
+        ASSERT_GT(pid, 0) << err;
+        int status = 0;
+        ASSERT_EQ(waitpid(pid, &status, 0), pid);
+        char* real = realpath((dir + "/lease").c_str(), nullptr);
+        ASSERT_NE(real, nullptr);
+        EXPECT_EQ(get(out), std::string(real) + "\n") << (low ? "from fd 1" : "from a high fd");
+        free(real);
+    }
 }
 
 TEST(Proc, SplitWords) {

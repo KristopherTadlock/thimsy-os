@@ -162,7 +162,7 @@ constexpr Rule kRules[] = {
     {Cap::ScreenSaver, marker("screen-saver"), kNone, "IDLE, after the Cube check (OQ-IDLE)"},
     {Cap::PadTransforms, marker("pad-transforms"), kNone, "PADD-XFORM"},
     {Cap::PadActions, marker("pad-actions"), kNone, "PADD-ACTIONS"},
-    {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the Leases module works here"},
+    {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
     {Cap::QuickResume, marker("quick-resume"), kNone, "STAGE-2: thimsy-stage's record and relaunch"},
     {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
     {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},

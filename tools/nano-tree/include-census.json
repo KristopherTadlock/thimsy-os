@@ -3628,6 +3628,7 @@
     "lib:libdrm:drm_mode.h",
     "libthimsy:thimsy/atomic_file.h",
     "libthimsy:thimsy/json.h",
+    "libthimsy:thimsy/kms.h",
     "nano:NanoCanvasTurn.h",
     "nano:NanoDisplayColour.h",
     "nano:NanoDisplayTarget.h",

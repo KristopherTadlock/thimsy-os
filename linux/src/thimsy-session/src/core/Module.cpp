@@ -192,7 +192,12 @@ void Context::cancelLaunch() {
 void Context::launchEnded() {
     if (host_->launchOwner_ != index_) return;
     host_->launchOwner_ = ModuleHost::kNoOwner;
-    services().launchEnded();
+    host_->endLaunch();
+}
+
+LaunchFds Context::launchFds(const GameInfo& game) {
+    if (host_->launchOwner_ != index_) return {};
+    return host_->launchFds(game);
 }
 
 void Context::launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) {
@@ -477,16 +482,44 @@ void ModuleHost::launchReady() {
     const size_t i = launchOwner_;
     if (i == kNoOwner || i >= entries_.size()) {
         // Nobody holds Nano any more: let it come back.
-        if (services_) services_->launchEnded();
+        endLaunch();
         return;
     }
     if (!call(i, "launch", [&] { entries_[i].module->onLaunchReady(*entries_[i].ctx); })) {
         // The module is gone or threw before it took the launch over: Nano must not stay held.
         if (launchOwner_ == i) {
             launchOwner_ = kNoOwner;
-            if (services_) services_->launchEnded();
+            endLaunch();
         }
     }
+}
+
+LaunchFds ModuleHost::launchFds(const GameInfo& game) {
+    LaunchFds all;
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        LaunchFds mine;
+        call(i, "launch descriptors", [&] { entries_[i].module->launchFds(*entries_[i].ctx, game, mine); });
+        for (const LaunchFd& f : mine) {
+            if (f.fd < 0) continue;
+            bool taken = false;
+            for (const LaunchFd& g : all) taken = taken || g.to == f.to;
+            if (taken) {
+                if (services_) services_->log(entries_[i].name + ": a second launch descriptor for one child: not passed on");
+                continue;
+            }
+            all.push_back(f);
+        }
+    }
+    return all;
+}
+
+void ModuleHost::endLaunch() {
+    // Every module, before Nano is started again: a module that took the card's master for the
+    // launch (DUAL-1) gives it back first.
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        call(i, "launch end", [&] { entries_[i].module->onLaunchEnded(*entries_[i].ctx); });
+    }
+    if (services_) services_->launchEnded();
 }
 
 std::vector<ModuleStep> ModuleHost::sleepSteps() const {

@@ -25,6 +25,8 @@ struct Options {
     std::string rescueCmd = "/usr/bin/thimsy-rescue";           // --rescue; "none" = no CPU Quick Menu
     std::string sockPath;               // --sock ("" = $THIMSY_STAGE_SOCK, else /run/thimsy/stage.sock)
     int sockFd = -1;                    // --sock-fd: a listening socket the session bound for us
+    int leaseFd = -1;                   // --lease-fd: the second screen's DRM lease (DUAL-1), which
+                                        // the overlay inherits as libthimsy's kms::kLeaseFdNumber
     std::string overlaySock = "/run/thimsy/overlay.sock";
     std::string sysfsRoot = "/sys";     // --sysfs
     std::string logDir = "/run/thimsy/log";

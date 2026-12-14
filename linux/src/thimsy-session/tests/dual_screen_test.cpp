@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// DUAL-1: core/DualScreen.h's rule, and the DualScreen module on libthimsy's fake card
+// (testing/fake_kms.h): the probe, Cap::DualScreen and main_now, and a launch's two leases, given to
+// the launch's children through the module host (Module::launchFds) and taken back at its end.
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/DualScreen.h"
+#include "core/Module.h"
+#include "fake_kms.h"
+#include "gtest/gtest.h"
+#include "modules/DualScreen.h"
+#include "session_sys_fake.h"
+#include "thimsy/uevent.h"
+
+namespace thimsy {
+namespace session {
+namespace {
+
+using sessionsys_test::FakeServices;
+using testing::FakeKms;
+
+// ---- The rule ------------------------------------------------------------------------------------
+
+DualFacts facts() {
+    DualFacts f;
+    f.mode = "dual";
+    f.leasesWork = true;
+    f.nanoTwoScreens = true;
+    f.listed = {{"HDMI-A-1", "hdmi"}};
+    f.connected = {{"DSI-1", true}, {"HDMI-A-1", true}};
+    return f;
+}
+
+TEST(DualRule, MonitorIsTheMainScreenByDefault) {
+    const DualArrangement a = chooseDualArrangement(facts());
+    EXPECT_TRUE(a.cap);
+    EXPECT_TRUE(a.active);
+    EXPECT_EQ(a.mainOutput, "HDMI-A-1");
+    EXPECT_EQ(a.secondOutput, "DSI-1");
+    EXPECT_EQ(a.mainNow, "monitor");
+}
+
+TEST(DualRule, ThePanelAsTheMainScreen) {
+    DualFacts f = facts();
+    f.main = "panel";
+    const DualArrangement a = chooseDualArrangement(f);
+    EXPECT_EQ(a.mainOutput, "DSI-1");
+    EXPECT_EQ(a.secondOutput, "HDMI-A-1");
+    EXPECT_EQ(a.mainNow, "panel");
+    f.main = "something else";   // nano-144 reads anything but "panel" as the monitor
+    EXPECT_EQ(chooseDualArrangement(f).mainNow, "monitor");
+}
+
+TEST(DualRule, TheCapabilityNeedsLeasesAnOutputAndNano) {
+    DualFacts f = facts();
+    f.leasesWork = false;
+    EXPECT_FALSE(chooseDualArrangement(f).cap);
+    f = facts();
+    f.listed.clear();
+    EXPECT_FALSE(chooseDualArrangement(f).cap);
+    f = facts();
+    f.nanoTwoScreens = false;
+    EXPECT_FALSE(chooseDualArrangement(f).cap);
+    EXPECT_FALSE(chooseDualArrangement(f).active);
+    // The capability without the mode: not arranged.
+    f = facts();
+    f.mode = "docked";
+    EXPECT_TRUE(chooseDualArrangement(f).cap);
+    EXPECT_FALSE(chooseDualArrangement(f).active);
+    EXPECT_EQ(chooseDualArrangement(f).mainNow, "");
+}
+
+TEST(DualRule, BothScreensMustReadConnected) {
+    DualFacts f = facts();
+    f.connected["HDMI-A-1"] = false;
+    EXPECT_FALSE(chooseDualArrangement(f).active);
+    f = facts();
+    f.connected["DSI-1"] = false;
+    EXPECT_FALSE(chooseDualArrangement(f).active);
+    // An HDMI connector is no panel; a second listed output is no panel either.
+    f = facts();
+    f.connected = {{"HDMI-A-1", true}, {"DP-1", true}};
+    f.listed = {{"HDMI-A-1", "hdmi"}, {"DP-1", "dp"}};
+    EXPECT_FALSE(chooseDualArrangement(f).active);
+    f.connected["eDP-1"] = true;
+    EXPECT_EQ(chooseDualArrangement(f).secondOutput, "eDP-1");
+}
+
+TEST(DualRule, PanelNames) {
+    EXPECT_TRUE(isPanelConnectorName("DSI-1"));
+    EXPECT_TRUE(isPanelConnectorName("eDP-1"));
+    EXPECT_TRUE(isPanelConnectorName("DPI-1"));
+    EXPECT_TRUE(isPanelConnectorName("LVDS-1"));
+    EXPECT_FALSE(isPanelConnectorName("HDMI-A-1"));
+    EXPECT_FALSE(isPanelConnectorName("DP-1"));
+}
+
+// ---- The module ----------------------------------------------------------------------------------
+
+class DualServices : public FakeServices {
+ public:
+    bool nanoRunning() const override { return nano; }
+    std::string holdNanoForLaunch() override { return ""; }
+    void launchEnded() override {
+        ++ended;
+        masterAtEnd = kms ? kms->master : false;
+    }
+    bool nano = false;
+    int ended = 0;
+    bool masterAtEnd = false;
+    FakeKms* kms = nullptr;
+};
+
+// The module that holds Nano for a launch, as the Launch module does: it asks for the launch's
+// descriptors once Nano has gone, and ends the launch when told to.
+class Holder : public Module {
+ public:
+    const char* name() const override { return "Launch"; }
+    void onLaunchReady(Context& ctx) override { fds = ctx.launchFds(game); }
+    void hold(Context& ctx) { ctx.holdNanoForLaunch(); }
+    void end(Context& ctx) { ctx.launchEnded(); }
+    bool start(Context& ctx) override {
+        ctx_ = &ctx;
+        return true;
+    }
+    Context* ctx_ = nullptr;
+    GameInfo game;
+    LaunchFds fds;
+};
+
+// A second module that would give the game a descriptor too.
+class Greedy : public Module {
+ public:
+    const char* name() const override { return "Zgreedy"; }
+    void launchFds(Context&, const GameInfo&, LaunchFds& fds) override {
+        fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        fds.push_back({fd, LaunchFd::To::Game});
+    }
+    ~Greedy() override {
+        if (fd >= 0) close(fd);
+    }
+    int fd = -1;
+};
+
+const char kDevice[] = "{\"outputs\": {\"external\": [{\"connector\": \"HDMI-A-1\", \"kind\": \"hdmi\"}]}}";
+
+class DualModuleTest : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        kms = FakeKms::handheld();
+        svc.kms = &kms;
+        ASSERT_TRUE(svc.setDevice(kDevice));
+        svc.write("/sys/class/drm/card0/dev", "226:0\n");
+        svc.write("/sys/class/drm/card0-DSI-1/status", "connected\n");
+        hdmi(true);
+        holder = new Holder;
+        holder->game.definition = "ppsspp";
+        holder->game.kind = "standalone";
+        holder->game.hook = "on";
+        holder->game.display = "kms";
+    }
+    void TearDown() override {
+        if (host) host->stop();
+    }
+    void start(bool nanoTwoScreens = true, bool greedy = false) {
+        DualScreenIo io;
+        io.open = [this](const std::string& path) {
+            opened.push_back(path);
+            return ::open("/dev/null", O_RDWR | O_CLOEXEC);
+        };
+        io.ioctl = kms.fn();
+        io.nanoTwoScreens = nanoTwoScreens;
+        std::vector<std::unique_ptr<Module>> mods;
+        mods.push_back(makeDualScreenModuleWith(io));
+        mods.push_back(std::unique_ptr<Module>(holder));
+        if (greedy) mods.push_back(std::unique_ptr<Module>(new Greedy));
+        host.reset(new ModuleHost(std::move(mods)));
+        host->start(svc);
+    }
+    void hdmi(bool on) { svc.write("/sys/class/drm/card0-HDMI-A-1/status", on ? "connected\n" : "disconnected\n"); }
+    void hotplug() {
+        Uevent ev;
+        ev.action = "change";
+        ev.subsystem = "drm";
+        ev.devpath = "/devices/platform/display-subsystem/drm/card0";
+        ev.env["HOTPLUG"] = "1";
+        host->uevent(ev);
+        svc.clock += 1000;
+        host->tick();
+    }
+    void set(const std::string& k, const std::string& v) {
+        svc.store().set(k, v);
+        if (k.compare(0, 8, "persist.") == 0) {
+            host->persistChanged();
+        } else {
+            host->keyChanged(k);
+        }
+    }
+    std::string key(const char* k) { return svc.store().get(k); }
+    // A launch: the holder holds Nano, which has gone, so its onLaunchReady runs.
+    void launch() {
+        holder->hold(*holder->ctx_);
+        host->launchReady();
+    }
+    static bool isOpen(int fd) { return fd >= 0 && fcntl(fd, F_GETFD) != -1; }
+
+    DualServices svc;
+    FakeKms kms;
+    Holder* holder = nullptr;   // owned by the host
+    std::unique_ptr<ModuleHost> host;
+    std::vector<std::string> opened;
+};
+
+TEST_F(DualModuleTest, ProbesAtStartWhileNanoIsAway) {
+    start();
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_EQ(kms.calls, std::vector<std::string>({"set_master", "lease 170,68,50,64,80", "revoke 1", "drop_master"}));
+    EXPECT_FALSE(kms.master);
+    ASSERT_EQ(opened.size(), 1u);
+    EXPECT_EQ(opened[0], svc.root() + "/dev/dri/card0");
+    EXPECT_TRUE(svc.logged("display leases work here (DSI-1 leased and revoked)"));
+    // The capability; the mode is not dual, so nothing is arranged.
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+}
+
+TEST_F(DualModuleTest, NanoHoldsTheCardAtStart) {
+    svc.nano = true;
+    start();
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    EXPECT_TRUE(kms.calls.empty());
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
+    EXPECT_TRUE(svc.logged("tried at the first launch"));
+}
+
+TEST_F(DualModuleTest, ACardAnotherHoldsIsTriedAgainLater) {
+    kms.masterHeldElsewhere = true;
+    start();
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    EXPECT_TRUE(svc.logged("another holds the card"));
+}
+
+TEST_F(DualModuleTest, AKernelWithoutLeases) {
+    kms.refuseLeases = true;
+    start();
+    EXPECT_EQ(key(kKeyDisplayLeases), "0");
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(svc.logged("display leases do not work here (CREATE_LEASE"));
+}
+
+TEST_F(DualModuleTest, NoCapabilityUntilNanoDrawsOnTwoScreens) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    start(/*nanoTwoScreens=*/false);
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_FALSE(kms.master);
+}
+
+TEST_F(DualModuleTest, MainNowFollowsTheModeTheMainKeyAndThePlug) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    set(kKeyDisplayMain, "panel");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    hdmi(false);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    EXPECT_EQ(key(kKeyDisplayDual), "1");   // the row stays; the arrangement waits for a monitor
+    hdmi(true);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+}
+
+TEST_F(DualModuleTest, ALaunchLeasesBothScreensAndTheEndTakesThemBack) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    kms.calls.clear();
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);
+    EXPECT_EQ(holder->fds[0].to, LaunchFd::To::Game);
+    EXPECT_EQ(holder->fds[1].to, LaunchFd::To::Overlay);
+    EXPECT_TRUE(isOpen(holder->fds[0].fd));
+    EXPECT_TRUE(isOpen(holder->fds[1].fd));
+    EXPECT_EQ(kms.calls, std::vector<std::string>({"set_master", "lease 172,68,50,64,80", "lease 170,85,57"}));
+    EXPECT_TRUE(kms.master);   // the lessor, until the launch ends
+    EXPECT_EQ(key(kKeyDisplayLeased), "HDMI-A-1 DSI-1");
+    // The game's output, for the hook.
+    Env env;
+    host->gameEnvironment(holder->game, env);
+    bool found = false;
+    for (const std::string& e : env.entries()) found = found || e == "THIMSY_OUTPUT=HDMI-A-1";
+    EXPECT_TRUE(found);
+
+    const LaunchFds given = holder->fds;
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(svc.ended, 1);
+    EXPECT_FALSE(svc.masterAtEnd);   // given back before Nano is started again
+    EXPECT_TRUE(kms.leases.empty());
+    EXPECT_FALSE(isOpen(given[0].fd));
+    EXPECT_FALSE(isOpen(given[1].fd));
+    EXPECT_EQ(key(kKeyDisplayLeased), "");
+    Env after;
+    host->gameEnvironment(holder->game, after);
+    EXPECT_TRUE(after.entries().empty());
+}
+
+TEST_F(DualModuleTest, ThePanelAsTheMainScreenGoesToTheGame) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    set(kKeyDisplayMain, "panel");
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);
+    EXPECT_EQ(key(kKeyDisplayLeased), "DSI-1 HDMI-A-1");
+    Env env;
+    host->gameEnvironment(holder->game, env);
+    ASSERT_EQ(env.entries().size(), 1u);
+    EXPECT_EQ(env.entries()[0], "THIMSY_OUTPUT=panel");
+}
+
+TEST_F(DualModuleTest, NoLeasesForAGameWithoutTheHook) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    holder->game.hook = "off";
+    kms.calls.clear();
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_TRUE(kms.calls.empty());
+    EXPECT_TRUE(svc.logged("ppsspp takes no plane hook: no leases, one screen"));
+    holder->game.hook = "on";
+    holder->game.display = "wayland";
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+}
+
+TEST_F(DualModuleTest, NoLeasesOnOneScreen) {
+    start();
+    launch();   // docked mode
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_FALSE(kms.master);
+}
+
+TEST_F(DualModuleTest, ProbedAtTheFirstLaunchWhenNanoHadTheCard) {
+    svc.nano = true;
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    svc.nano = false;   // Nano exits for the launch
+    launch();
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    EXPECT_EQ(holder->fds.size(), 2u);
+}
+
+TEST_F(DualModuleTest, ACardThatCannotServeBothScreens) {
+    kms.encs[0].possibleCrtcs = 0x1;
+    kms.encs[1].possibleCrtcs = 0x1;
+    start();
+    set(kKeyDisplayMode, "dual");
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(kms.leases.empty());
+    EXPECT_TRUE(svc.logged("dual: no leases for this launch: the card has no CRTC"));
+}
+
+TEST_F(DualModuleTest, ASecondDescriptorForTheGameIsNotPassedOn) {
+    start(true, /*greedy=*/true);
+    set(kKeyDisplayMode, "dual");
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);
+    EXPECT_TRUE(svc.logged("Zgreedy: a second launch descriptor for one child: not passed on"));
+}
+
+TEST_F(DualModuleTest, StoppingTheSessionTakesTheLeasesBack) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);
+    host->stop();
+    host.reset();
+    EXPECT_TRUE(kms.leases.empty());
+    EXPECT_FALSE(kms.master);
+}
+
+}  // namespace
+}  // namespace session
+}  // namespace thimsy
