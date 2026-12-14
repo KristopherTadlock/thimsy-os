@@ -208,8 +208,8 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
 | Key | Written by | Read by | Value |
 |---|---|---|---|
 | `sys.gammaos.nano.media` | `thimsy-btagent` | Nano (cleared after) | `play`, `pause`, `playpause`, `stop`, `next`, `prev` |
-| `sys.gammaos.nano.media.state` | Nano | `thimsy-btagent` | `playing`, `paused`, `stopped` |
-| `sys.gammaos.nano.media.kind` | Nano | `thimsy-btagent` | `music`, `radio`, `video`, `stream`, `none` |
+| `sys.gammaos.nano.media.state` | Nano; thimsy-session sets `stopped` when Nano is gone | `thimsy-btagent` | `playing`, `paused`, `stopped` |
+| `sys.gammaos.nano.media.kind` | Nano; thimsy-session sets `none` when Nano is gone | `thimsy-btagent` | `music`, `radio`, `video`, `stream`, `none` |
 | `sys.gammaos.nano.media.pos`, `.dur` | Nano | `thimsy-btagent` | whole seconds |
 | `sys.gammaos.nano.media.meta` | Nano | `thimsy-btagent` | the generation of `nano_media_meta.json` (`title`, `artist`, `album`, `kind`, `dur`), written before it |
 

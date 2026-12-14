@@ -649,7 +649,8 @@ writes the stage's `close`, `close_grace_ms` and `first_frame_timeout_s`, and th
 Dual-Stack Display game, CU-DUAL-PANEL-8; else left out), which the session keeps in
 `extra` (a `rotation_mode` of `hook` gives the game `THIMSY_TURN_COPY=1` while the hook is in it, DECISIONS.md
 CU-W40-D4-4). Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
-and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never `ALSA_CARD`):
+and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked, or in Dual Screen with the
+monitor as the main screen (DECISIONS.md CU-REVIEW-35); never `ALSA_CARD`):
 
 ```json
 {
@@ -676,7 +677,7 @@ and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never 
 | `kind` | `retroarch`, `standalone`, `port` or `app`. The definition's own kind wins; one of them must give it. |
 | `argv` | The program and its arguments, run as given (never through a shell). Required, non-empty strings. |
 | `env` | Variables for the game, `NAME: value` (shell names; no newline in a value). Optional. |
-| `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments. Optional (default connector, 0). |
+| `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments. Optional (default connector, 0). Nano names `output`, with rotation 0, while docked, or in Dual Screen with the monitor as the main screen (CU-REVIEW-35): the stage watches a named output for an unplug. |
 | `hook` | `linked` (the hook is in Thimsy's SDL and RetroArch), `preload` or `none`. Default: `linked` for `retroarch`, else `preload`. Nano writes it when the definition entry names a hook and leaves it out otherwise, so this default applies to a definition that names none (DECISIONS.md CU-LAUNCH-NANO-4, CU-W40-D15-3). |
 | `display` | `kms` (default) or `wayland` (O7's Stage). |
 | `sdl` | `system` (default) or `preload` (Thimsy's SDL2 replaces a port's bundled copy). |
