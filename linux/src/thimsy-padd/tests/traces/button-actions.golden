@@ -26,8 +26,8 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 400 route button action 311 short: key=304
 400 pad EV_KEY BTN_SOUTH 1
 400 pad EV_SYN SYN_REPORT 0
-400 pad EV_KEY BTN_SOUTH 0
-400 pad EV_SYN SYN_REPORT 0
+500 pad EV_KEY BTN_SOUTH 0
+500 pad EV_SYN SYN_REPORT 0
 800 route button action 311 long: dpadswap=
 800 set persist.gammaos.gamepad.analog_to_dpad="1"
 800 set persist.gammaos.gamepad.dpad_to_analog="1"

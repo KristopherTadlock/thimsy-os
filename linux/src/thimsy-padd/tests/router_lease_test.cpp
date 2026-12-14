@@ -508,3 +508,64 @@ TEST(RouterTwoFingerTap, TheSwitchIsReadWhenItChanges) {
     EXPECT_TRUE(pp::isWatched(pp::kTwoFingerTapKey));
     EXPECT_FALSE(pp::isPaddSetting(pp::kTwoFingerTapKey));
 }
+
+// A button action's tap of a gamepad button (Custom Button Actions, core/ButtonActions.h): the
+// press now, the release HotkeyRouter::kTapNs later. A press and its release in one batch is one a
+// game that reads the pad's state once a frame never sees.
+const std::map<std::string, std::string> kR1TapsA = {{"persist.gammaos.gamepad.act_count", "1"},
+                                                      {"persist.gammaos.gamepad.act0_code", "311"},
+                                                      {"persist.gammaos.gamepad.act0_s", "key=304"}};
+const std::vector<std::string> kADown = {"pad BTN_SOUTH 1", "pad SYN_REPORT 0"};
+const std::vector<std::string> kAUp = {"pad BTN_SOUTH 0", "pad SYN_REPORT 0"};
+
+std::vector<std::string> padCalls(const LeaseHost& host) {
+    std::vector<std::string> out;
+    for (const auto& b : host.padBatches) {
+        for (const OutEvent& e : b) out.push_back(padd_test::fmt(e));
+    }
+    return out;
+}
+
+TEST(RouterButtonActions, APadTapIsHeldForATapsLength) {
+    Arc a(kR1TapsA);
+    a.key(a.buttons, BTN_TR, 1, 100);  // no long action: it fires at the press
+    EXPECT_EQ(padCalls(a.host), kADown);
+    EXPECT_EQ(a.router->nextDeadlineNs(), 100 * kMs + HotkeyRouter::kTapNs);
+    a.key(a.buttons, BTN_TR, 0, 120);
+    a.router->tick(199 * kMs);
+    EXPECT_EQ(padCalls(a.host), kADown);  // still down
+    a.host.padBatches.clear();
+    a.router->tick(200 * kMs);
+    EXPECT_EQ(padCalls(a.host), kAUp);
+    EXPECT_EQ(a.router->nextDeadlineNs(), -1);
+}
+
+TEST(RouterButtonActions, TappedAgainWhileDownItIsLetGoFirst) {
+    Arc a(kR1TapsA);
+    a.key(a.buttons, BTN_TR, 1, 100);
+    a.key(a.buttons, BTN_TR, 0, 110);
+    a.host.padBatches.clear();
+    a.key(a.buttons, BTN_TR, 1, 150);  // 50 ms into the first tap
+    std::vector<std::string> want = kAUp;
+    want.insert(want.end(), kADown.begin(), kADown.end());
+    EXPECT_EQ(padCalls(a.host), want);
+    a.host.padBatches.clear();
+    a.router->tick(200 * kMs);  // the first tap's time: nothing, the second one holds it
+    EXPECT_EQ(padCalls(a.host), std::vector<std::string>{});
+    a.router->tick(250 * kMs);
+    EXPECT_EQ(padCalls(a.host), kAUp);
+}
+
+TEST(RouterButtonActions, TheMenuTakingThePadLetsATappedButtonGo) {
+    Arc a(kR1TapsA);
+    a.router->tapConnected(7, 50 * kMs);
+    a.key(a.buttons, BTN_TR, 1, 100);
+    a.host.padBatches.clear();
+    a.host.calls.clear();
+    EXPECT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 130 * kMs));
+    EXPECT_EQ(padCalls(a.host), kAUp);  // before the menu has the pad, not 70 ms into it
+    EXPECT_LT(a.host.at("pad BTN_SOUTH 0"), a.host.at("intercept on"));
+    a.host.padBatches.clear();
+    a.router->tick(200 * kMs);
+    EXPECT_EQ(padCalls(a.host), std::vector<std::string>{});
+}

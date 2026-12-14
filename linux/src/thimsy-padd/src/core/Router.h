@@ -368,6 +368,14 @@ class Router {
     void flushHotkeys();
     // The button actions that fired (and came due), carried out: taps, store writes, notes.
     void runButtonActions();
+    // A button action's tap of a gamepad button (ActionStep::Kind::PadTap) on the controller's own
+    // pad: down at once, up HotkeyRouter::kTapNs later, as a key's tap on Thimsy Keys is. A press
+    // and its release in one batch is one a game that reads the pad's state once a frame never sees.
+    // releasePadTaps lets go the taps that came due (all: every one; controller: only that one's):
+    // every one before the menu takes the pad, a mirror's before it goes.
+    void emitTo(int controller, const std::vector<OutEvent>& evs);
+    void padTap(int controller, uint16_t code);
+    void releasePadTaps(bool all, int controller = -1);
     // A Launch App action (CU-W40-D5-9).
     void openApp(const std::string& definition);
     void publishPlayers(bool clear = false);
@@ -436,6 +444,13 @@ class Router {
     long long goHomeSeq_ = 0;
     int64_t goHomeCheckAt_ = -1;
     int goHomeFails_ = 0;
+    // The gamepad buttons button actions hold down, and when each is let go (padTap).
+    struct PadTap {
+        int controller;
+        uint16_t code;
+        int64_t upAt;
+    };
+    std::vector<PadTap> padTaps_;
 };
 
 }  // namespace padd
