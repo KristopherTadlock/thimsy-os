@@ -104,7 +104,7 @@
   "notes": [
     "Mupen64Plus' standalone (linux/package/mupen64plus: core, ui-console, input-sdl, audio-sdl, rsp-hle, GLideN64 and Rice), for OpenGL ES 3 (CU-CORES-8). The first entry uses GLideN64; the second, Rice, is the fallback for a game GLideN64 draws wrongly or too slowly. The mupen64plus_next core (retroarch.json) stays the light default for n64 (OA-67); this is a pick, and a default on a family once Phase 0 measures it there (CU-CORES-3).",
     "It stands for Android's M64Plus FZ (org.mupen64plusae.v3.fzurita), a fork of the same emulator, so systems.json's launchPkg finds it. Shown on every device: ArkOS and ROCKNIX run it on the RK3326 class.",
-    "--configdir puts mupen64plus.cfg (and GLideN64's settings in it) in /storage/.config/mupen64plus; saves go to the core's default, /storage/.local/share/mupen64plus/save (XDG under HOME). Its input, hotkeys and save slots are PROVISION's (mupen64plus.cfg writer; mods/hotkeys/mupen64plus-fz.json gains the Linux targets there).",
+    "--configdir puts mupen64plus.cfg (and GLideN64's settings in it) in /storage/.config/mupen64plus; saves go to the core's default, /storage/.local/share/mupen64plus/save (XDG under HOME). The universal hotkeys send its own default keys (F5 save, F7 load, F held fast-forwards; mods/hotkeys/linux/mupen64plus-fz.json, CU-W40-D2-5), so nothing is written into mupen64plus.cfg; its input is the SDL input plugin's autoconfig.",
     "SIGTERM: SDL's handler turns it into SDL_QUIT, on which the core stops and writes the cartridge saves (guess, checked at the first run; else close.step becomes key with KEY_ESC, the console front end's stop key)."
   ]
 }

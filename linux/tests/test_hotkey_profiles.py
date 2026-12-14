@@ -126,6 +126,56 @@ class MergeRules(unittest.TestCase):
             hp.build(str(self.base), str(self.linux))
 
 
+# SDL scancodes (USB HID usages) of the keys the standalones' profiles name.
+SDL_SCANCODE = {f"F{n}": 57 + n for n in range(1, 13)} | {"TAB": 43, "SPACE": 44}
+
+
+class Standalones(unittest.TestCase):
+    """W40-D2c (DECISIONS.md CU-W40-D2-5): Flycast's shipped keyboard mapping and Mupen64Plus' own keys."""
+
+    def setUp(self):
+        self.profiles = hp.build(str(BASE), str(OVERLAY))
+
+    def flycast_binds(self):
+        text = (LINUX / "package" / "flycast" / "SDL_Keyboard.cfg").read_text(encoding="utf-8")
+        binds = {}
+        for line in text.splitlines():
+            if line.startswith("bind"):
+                code, option = line.split("=", 1)[1].strip().split(":")
+                binds.setdefault(option, []).append(int(code))
+        return text, binds
+
+    def test_flycasts_shipped_mapping_binds_the_profiles_keys(self):
+        text, binds = self.flycast_binds()
+        self.assertIn("version = 4", text)
+        p = self.profiles["flycast.json"]
+        for action, option in (("save_state", "btn_quick_save"), ("load_state", "btn_jump_state"),
+                               ("fast_forward", "btn_fforward"), ("menu", "btn_menu")):
+            with self.subTest(action=action):
+                self.assertEqual(binds.get(option), [SDL_SCANCODE[p["actions"][action]["key"]]])
+        # Flycast keeps one key per action: each option once.
+        self.assertTrue(all(len(codes) == 1 for codes in binds.values()), binds)
+
+    def test_nano_adds_the_same_binds_to_a_users_own_mapping(self):
+        _, binds = self.flycast_binds()
+        rule, = self.profiles["flycast.json"]["provision"]
+        self.assertEqual(rule["format"], "flycast_mapping")
+        self.assertNotIn("template", rule)   # the user's own file only; the image's is /etc/flycast's
+        for bind in rule["binds"]:
+            code, option = bind.split(":")
+            self.assertEqual(binds[option], [int(code)])
+        mk = (LINUX / "package" / "flycast" / "flycast.mk").read_text(encoding="utf-8")
+        self.assertIn("$(TARGET_DIR)/etc/flycast/mappings/SDL_Keyboard.cfg", mk)
+
+    def test_mupen64plus_uses_its_own_default_keys(self):
+        # mupen64plus-core 2.6.0's eventloop.c defaults: Save State F5, Load State F7, Fast Forward F
+        # held (released on key up).
+        a = self.profiles["mupen64plus-fz.json"]["actions"]
+        self.assertEqual(a["save_state"], {"driver": "key", "key": "F5"})
+        self.assertEqual(a["load_state"], {"driver": "key", "key": "F7"})
+        self.assertEqual(a["fast_forward"], {"driver": "key_hold", "key": "F"})
+
+
 class Packaging(unittest.TestCase):
     def test_build_sh_archives_the_profiles(self):
         text = (LINUX / "build.sh").read_text(encoding="utf-8")
