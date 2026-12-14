@@ -807,7 +807,8 @@ bool Session::init() {
             // Without it a namespace of Nano's own would not see drives mounted later, so with no
             // eMMC to mask Nano shares this namespace and the directories stay visible (jailDirsFor).
             kmsg("making / shared failed: " + std::string(strerror(errno)) +
-                 "; with no eMMC Nano keeps this namespace and /sys/class/typec is not hidden");
+                 "; with no eMMC Nano keeps this namespace and /sys/class/typec and /sys/kernel/config"
+                 " are not hidden");
         }
         mounter_ = makeSyscallMounter(P(kStageDir));
     } else {

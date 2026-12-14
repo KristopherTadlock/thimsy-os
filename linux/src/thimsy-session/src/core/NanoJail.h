@@ -18,6 +18,8 @@
 // DisplayPort alt mode and a non-PD partner is found, under a crash guard (ctl.restart
 // nano-typec-guard) that Linux refuses. With the directory empty it finds no port and writes nothing.
 // It finds ports only through /sys/class/typec (typec::kClass), so the class directory is enough.
+// /sys/kernel/config is the other (mtp_plan.md 4.2, W40-D8c): the USB gadget is the session's
+// (modules/Usb.h), and a root Nano before OA-27 must not unbind or rebuild it.
 //
 // planJail() is pure; applyJail() runs in the child between fork and exec. The plan is made when
 // Nano starts; thimsy-session starts Nano again when eMMC nodes appear later (Session.cpp,
@@ -39,7 +41,7 @@ bool isNodeOfDisk(const std::string& name, const std::string& disk);
 std::vector<std::string> planJail(const std::string& devDir, const std::vector<std::string>& devEntries,
                                   const std::vector<std::string>& emmcDisks);
 
-// The directories hidden from Nano on every start: /sys/class/typec.
+// The directories hidden from Nano on every start: /sys/class/typec and /sys/kernel/config.
 const std::vector<std::string>& jailDirMasks();
 
 // The directories to hide in a Nano started now. Nano's namespace is a slave of the session's, so

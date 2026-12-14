@@ -125,6 +125,10 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot reached Nano's first frame, `rolled-back:<version>` after one that never did; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
+| `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget was made at start; `0` otherwise (USB file transfer, below). |
+| `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
+| `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch (D8d) reads its threads. |
+| `sys.thimsy.usb.serial` | session (`Usb` module) | Bumped when a connection ends (unplug, sleep, the responder's end): the next one is a fresh connection. |
 | `sys.thimsy.boot.reason` | `S00base`, from the kernel command line's `thimsy.boot_reason=` | `charger` when a charger switched the device on (U-Boot's `boot.cmd`); unset on every other boot. The `Charge` module reads it at its start (Charge screen, below). |
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
 | `sys.thimsy.session.done` | session | Answers to requests, above. |
@@ -218,7 +222,9 @@ Nano runs in its own mount namespace (B.5, decision I40): every node of an inter
 read-only over it, and `CAP_MKNOD` is out of its bounding set, so neither Nano nor a game it starts
 can open the eMMC or make a node for it. `/sys/class/typec` has an empty read-only tmpfs over it on
 every start (OA-4 migration step 1): Android's USB-C role flipper in Nano's shared code writes a
-port's `port_type` under a crash guard Linux refuses, and with the class empty it finds no port. A
+port's `port_type` under a crash guard Linux refuses, and with the class empty it finds no port.
+`/sys/kernel/config` is hidden the same way (W40-D8c): the session's USB gadget lives there, and
+nothing Nano or a game runs may rebind the UDC or change the gadget under the MTP responder. A
 masked path or directory that does not exist is skipped. If the namespace can't be set up otherwise,
 Nano is not started (fail closed). The namespace is a slave of the session's, so drives mounted
 later appear in it, once the session has made `/` shared. If that fails (kmsg says so), a device with
@@ -477,7 +483,8 @@ also in `uinput` (OA-45), the stage never; and `launch-<n>/game` with its `cgrou
 given to `nano`. Each process joins its cgroup as root, before it drops to `nano`.
 
 **The eMMC jail.** The stage and the game get the mount namespace Nano gets (the Nano section above;
-decision I40, `core/NanoJail.h`): every eMMC node masked by `/dev/null`, `/sys/class/typec` hidden,
+decision I40, `core/NanoJail.h`): every eMMC node masked by `/dev/null`, `/sys/class/typec` and
+`/sys/kernel/config` hidden,
 `CAP_MKNOD` dropped from the bounding set. It is applied first in each child, as root, before it
 joins its cgroup (CU-SESSION-LAUNCH-14). The stage's children (the overlay's `nano --overlay`, the
 game's helpers) inherit it. The plan is made when each child starts; under `--fake-hw` none is
@@ -723,7 +730,7 @@ exactly as before. The modules so far (catch-up wave 2): SESSION-LAUNCH's `Launc
 AUDIO-ROUTE's `AudioCard` (Sound card, above), DISP-OUT's `DisplayRoute` (Docked output, above),
 BT-AGENT's `BtSleep` (Sleep, above), SHADER-PKG's `ShaderPreload`, SHARES' `Shares`, UPDATER's
 `Update`, RGB-LED's `Leds`, EQ's `Jack`, CHARGE-SCREEN's `Charge` (Charge screen, below; wave 3), SESSION-SYS's (System modules, below) and SESSION-POWER's;
-in wave 3, SYNCTHING's `Syncthing` (Syncthing, below).
+in wave 3, SYNCTHING's `Syncthing` (Syncthing, below); in W40, `Usb` (USB file transfer, below).
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
 
@@ -1168,6 +1175,57 @@ directory's `thimsy-shaderc` as the session's user, without joining the cgroup o
 |---|---|---|
 | `wake` | Ends a doze with the screen on, as Power does (The docked doze, above). padd sends it for a controller's button under a game while `sys.thimsy.dock.idle` is `1`; Nano's `sys.gammaos.nano.dowake=1` sends it at the home. Awake, nothing. | `ok`; `error:wake takes no argument` |
 
+## USB file transfer (`Usb`, W40-D8c)
+
+`mtp_plan.md` stage M4 (FEATURE-GAPS N-2; DECISIONS.md CU-W40-D8-3). The `Usb` module
+(`src/modules/Usb.{h,cpp}`) owns the device side of the USB port: the configfs gadget, uMTP
+Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/UsbGadget.{h,cpp}`
+(the cable, the 16 drive slots, the config, the connection's phases), its system calls in
+`src/io/UsbIo.{h,cpp}`, so the tests drive the module through a fake.
+
+| Verb | Does | Answer |
+|---|---|---|
+| `usb:transfer:on` | Nano's USB row (W40-D8b, `nanoplat::UsbTransfer`). Keeps a connection that is up; tries a failed one again now. There is no off: transfer is always on, as nano-144 (CU-W40-D8-2). | `ok`; `error:unsupported` without a gadget; `error:unknown request usb:...` for anything else |
+
+- **At start.** No `usb.gadget` block or no `/sys/class/udc/<udc>`: `sys.thimsy.usb.supported=0` and
+  nothing else. Otherwise it clears what a session before it left (the UDC unbound, a `umtprd` named
+  in `/run/thimsy/usb/umtprd.pid` sent SIGTERM, the slot binds detached; adopting a live connection
+  is D8d), mounts configfs if needed and makes `/sys/kernel/config/usb_gadget/thimsy`: vendor
+  `0x1d6b`, product `0x0100`, manufacturer `Thimsy`, product string the `device.json` model,
+  a serial number hashed from the unit's serial (`/run/thimsy/unit-serial`, else the device tree's),
+  `max_speed` from the block, one config with `ffs.mtp`. FunctionFS `mtp` is mounted at
+  `/run/thimsy/usb/ffs`, and `/run/thimsy/mtp` is a small read-only shared tmpfs with the 16 slot
+  folders. A failure there is a kmsg line and `supported=0`.
+- **When.** Nothing runs before Nano's first frame (`sys.thimsy.nano.first_frame=1`, latched). Then
+  a computer on the cable (extcon `SDP`, `CDP` or `USB`; `DCP` is a charger) starts a connection.
+  A device whose block says `cable: udc` reads the UDC's state alone, once a second.
+- **A connection.** The mounted drives of `volumes.json` are bound into their slots (`game` 0, `sd`
+  1-4, `usb` 5-15; a slot keeps its drive while it stays mounted), the config is written to
+  `/run/thimsy/usb/umtprd.conf` (16 `storage` lines, the empty ones `notmounted`; product the system
+  name; no `sync_when_close`), `umtprd -conf` starts in its own session inside Nano's jail, and
+  100 ms later the UDC is bound, retried every 100 ms while it is busy, for 2 s. `connecting` until
+  the UDC reads `configured` (polled once a second while a connection exists), then `connected`.
+- **Drives that change.** While a connection exists, a drive that goes is told to `umtprd` first
+  (`unmount:<name>` on the `/umtprd` queue, once the host has configured the device) and its bind
+  detached after; a drive that comes is bound, then told (`mount:<name>`). A full queue is tried
+  again at the next look.
+- **The end.** Unplug, the sleep step and the session's stop: the UDC unbound, `umtprd` sent SIGTERM,
+  the slot binds detached and `sys.thimsy.usb.serial` bumped. A `umtprd` that ends on its own while
+  the computer is there is `failed:responder`, and a fresh connection starts after 1, 2, 5, 10 and
+  then 30 s; one that stayed up for a minute resets that count.
+- **Sleep.** A step before the suspend (rank 450) ends the connection; one after the wake (rank
+  460) reads the cable again, and a computer still there gets a fresh connection.
+- **Fake hardware.** The gadget's files are written under the root, nothing is mounted, the UDC
+  bind is a write of the `UDC` file, and slot binds and queue messages are lines in
+  `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`.
+
+Not in this step (D8d): adopting a connection after the session restarts, the eject order (unmount
+on the queue, then the bind's busy check), Nano's transfer watch (OA-81) and its check of
+`umtprd`'s thread names, and the write buffer (`mtp_plan.md` 4.8). `umtprd` runs as root in Nano's
+jail until OA-27. Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
+the 2 s bind window, and that the slot binds reach the responder through the jail's slave
+namespace.
+
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 
 Custom Button Actions' Run Shell Command (W40-D5c; DECISIONS.md CU-W40-D5-10; `controls.md` 11.11).
@@ -1217,6 +1275,8 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
 | `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches) |
+| `/run/thimsy/usb/umtprd.conf`, `umtprd.pid`, `ffs/` | USB file transfer: the responder's config and pid, and FunctionFS (USB file transfer, above); `/run/thimsy/log/umtprd.log` its output |
+| `/run/thimsy/mtp/<slot>` | the 16 drive slots the responder serves, a read-only shared tmpfs with each mounted drive bound into its slot while a computer is connected |
 | `/run/thimsy/log/pad-shell.log` | a button action's shell command's output (Button actions' shell commands) |
 | `/run/thimsy/log/stage.log`, `/run/thimsy/log/game.log` | the stage's output; the game's when no stage passed it a pipe |
 | `/sys/fs/cgroup/thimsy/launch-<n>/{stage,game}` | the running launch's cgroups (cgroup v2, mounted by the session when init has not) |

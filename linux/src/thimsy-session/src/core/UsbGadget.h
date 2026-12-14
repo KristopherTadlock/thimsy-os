@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// USB file transfer's decisions (MTP-A, mtp_plan.md stage M4, sections 3.3 and 4.2 to 4.6; W40-D8c;
+// DECISIONS.md CU-W40-D8-3): the handheld is the USB device, uMTP-Responder (umtprd) answers the
+// computer, and thimsy-session owns the gadget and the responder. Pure: modules/Usb.cpp feeds it the
+// cable, the UDC's state, the drives and the responder's life, and does what it says through
+// io/UsbIo.h.
+//
+//   - The cable. On the ARC the device port's PHY reports the cable through extcon: SDP (a
+//     computer's port), CDP (a computer's charging port), DCP (a charger) [guess at the line names
+//     the RK3566's inno-usb2 PHY uses; M0 reads them]. Only SDP and CDP are a computer. A device
+//     whose cable source is "udc" (device.json usb.gadget.cable) reads its UDC's state instead: any
+//     state but "not attached" counts as a computer, so it never sees a charger.
+//   - One fresh umtprd per connection (section 4.2): at plug-in the module renders umtprd.conf from
+//     the slots as they are then, starts the responder, and binds the UDC, retried every 100 ms for
+//     up to 2 s while the kernel answers EBUSY (umtprd has not written its descriptors yet), then
+//     failed:bind. Unplug, a charger, sleep or the session's stop end it: unbind, then SIGTERM. A
+//     responder that ends while a computer is connected is started again after a back-off (1 s, 2 s,
+//     5 s, 10 s, then every 30 s; back to 1 s after a connection that lasted 60 s).
+//   - Always on, as nano-144 (CU-W40-D8-2, PARITY PA-71): there is no switch and no "waiting" or
+//     "off" state. Nano's usb:transfer:on (the File Transfer row) keeps a connection that is up and
+//     tries a failed one again at once. The connection starts only after Nano's first frame
+//     (section 4.2 "When"), so a cable in at boot costs the boot nothing.
+//   - Sixteen fixed slots (section 4.4): "Game card" (the boot card's games partition), "SD card",
+//     "SD card 2" to "SD card 4" (the slot-2 card's partitions), "USB drive 1" to "USB drive 11"
+//     (every other kind). A drive takes the lowest free slot of its kind and keeps it while it stays
+//     mounted; one that finds its kind full is not offered (logged) until a slot of its kind empties.
+//   - Slot changes reach the running responder as "mount:<name>" and "unmount:<name>" (unquoted),
+//     only while the UDC reads "configured" (SlotSync). A slot that changed drive is unmounted and
+//     mounted again, so the computer never shows one drive's files under another's handle.
+//
+// The published state (sys.thimsy.usb.state): unplugged, charger, connecting (a computer is
+// connected and the connection is coming up, or is due once Nano has drawn), connected (the UDC is
+// configured), failed:<why> (bind, responder, start), until the next try.
+#pragma once
+
+#include <sys/types.h>
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/Types.h"
+#include "thimsy/json.h"
+
+namespace thimsy {
+namespace session {
+namespace usb {
+
+// ---- The contract (linux/docs/session.md, "Usb") -----------------------------------------------
+
+constexpr const char kVerbPrefix[] = "usb:";
+constexpr const char kTransferOn[] = "transfer:on";   // the request's text after "usb:"
+constexpr const char kSupportedKey[] = "sys.thimsy.usb.supported";
+constexpr const char kStateKey[] = "sys.thimsy.usb.state";
+constexpr const char kResponderKey[] = "sys.thimsy.usb.responder";
+constexpr const char kSerialKey[] = "sys.thimsy.usb.serial";
+// Read: Nano's first frame, the drives, the device's name, the release.
+constexpr const char kFirstFrameKey[] = "sys.thimsy.nano.first_frame";
+constexpr const char kVolumesSerialKey[] = "sys.thimsy.volumes.serial";
+constexpr const char kVolumesJson[] = "/run/thimsy/volumes.json";
+constexpr const char kSystemNameKey[] = "sys.thimsy.system.name";
+constexpr const char kBuildVersionKey[] = "ro.thimsy.build.version";
+
+// ---- Paths ---------------------------------------------------------------------------------------
+
+constexpr const char kConfigfs[] = "/sys/kernel/config";
+constexpr const char kGadgetDir[] = "/sys/kernel/config/usb_gadget/thimsy";
+constexpr const char kRunDir[] = "/run/thimsy/usb";
+constexpr const char kFfsDir[] = "/run/thimsy/usb/ffs";
+constexpr const char kFfsName[] = "mtp";              // functions/ffs.mtp; mount -t functionfs mtp
+constexpr const char kConfFile[] = "/run/thimsy/usb/umtprd.conf";
+constexpr const char kPidFile[] = "/run/thimsy/usb/umtprd.pid";
+constexpr const char kSlotRoot[] = "/run/thimsy/mtp";
+constexpr const char kQueueName[] = "/umtprd";       // umtprd's POSIX message queue
+// Buildroot's umtprd.mk installs it here [guess until the first image; the E2E's tool directory
+// stands in for it].
+constexpr const char kResponderPath[] = "/usr/sbin/umtprd";
+constexpr const char kLogFile[] = "/run/thimsy/log/umtprd.log";
+constexpr const char kUnitSerialFiles[][40] = {"/run/thimsy/unit-serial", "/proc/device-tree/serial-number"};
+
+// The names a computer sees (nano-144 brand-8: the manufacturer is "Thimsy").
+constexpr const char kManufacturer[] = "Thimsy";
+constexpr const char kFallbackName[] = "Thimsy";
+// Linux Foundation's "PTP Gadget", as ROCKNIX (mtp_plan.md 3.3: for the alpha and Phase 0; a
+// pid.codes id for v1).
+constexpr unsigned kVendorId = 0x1d6b;
+constexpr unsigned kProductId = 0x0100;
+
+// ---- Timing --------------------------------------------------------------------------------------
+
+constexpr Ms kBindFirstMs = 100;     // the first bind try, after the responder starts
+constexpr Ms kBindRetryMs = 100;
+constexpr Ms kBindWindowMs = 2000;   // then failed:bind [guess; M0]
+constexpr Ms kPollMs = 1000;         // the UDC's state, while a connection is up or coming up
+constexpr Ms kSteadyMs = 60000;      // a connection this long resets the back-off
+// The back-off before the n-th try again (n from 1).
+Ms retryDelay(int failures);
+
+// ---- The cable -----------------------------------------------------------------------------------
+
+enum class Cable { None, Sdp, Cdp, Dcp };
+const char* toString(Cable c);
+inline bool isComputer(Cable c) { return c == Cable::Sdp || c == Cable::Cdp; }
+
+// An extcon device's state file ("USB=1\nUSB-HOST=0\nSDP=1\n..."): its USB cable. False when the
+// file has no USB device-side line (USB, SDP, CDP or DCP), so it is some other extcon (a jack, the
+// host port's). DCP wins over the others (a charger), then CDP, then SDP or USB.
+bool extconCable(std::string_view stateText, Cable* out);
+// A UDC's state file (/sys/class/udc/<udc>/state) as the cable, for usb.gadget.cable "udc".
+Cable udcCable(std::string_view udcState);
+
+// ---- device.json's usb.gadget (linux/schema/device.d/usb.schema.json) --------------------------
+
+struct Gadget {
+    std::string udc;                     // e.g. "fcc00000.usb"
+    std::string cable = "extcon";        // extcon or udc
+    std::string maxSpeed = "high-speed";
+};
+// False (with *why) when there is no block, its udc is missing or not a plain name, or it asks for
+// what is not built (a role other than peripheral, an unknown cable source or speed).
+bool gadgetFrom(const json::Value& device, Gadget* out, std::string* why);
+
+// ---- Slots ---------------------------------------------------------------------------------------
+
+enum class SlotKind { Game, Sd, Usb };
+struct SlotDef {
+    const char* dir;    // under kSlotRoot
+    const char* name;   // the storage's name on the computer, and in mount: and unmount:
+    SlotKind kind;
+};
+constexpr size_t kSlotCount = 16;   // all uMTP allows (MAX_STORAGE_NB)
+const std::array<SlotDef, kSlotCount>& slots();
+std::string slotPath(size_t slot);  // kSlotRoot + "/" + dir
+
+// A mounted drive from volumes.json (linux/docs/session.md): only state "mounted" with an id and a
+// /storage path. Everything else (checking, ejected, duplicate ...) is never offered.
+struct Drive {
+    std::string id;
+    std::string path;
+    std::string kind;     // sd, usb, virtio, other
+    bool bootDisk = false;
+    bool readOnly = false;
+};
+std::vector<Drive> mountedDrives(const json::Value& volumes);
+// The boot card's drive is the game card; another sd drive is an SD card; anything else a USB drive.
+SlotKind slotKindFor(const Drive& d);
+
+struct SlotFill {
+    std::string id;       // the drive's id; "" for an empty slot
+    std::string path;     // its /storage path
+    bool readOnly = false;
+    uint64_t gen = 0;     // which filling this is (0: empty); a new drive in the slot is a new gen
+    bool empty() const { return gen == 0; }
+};
+
+// Which drive is in which slot.
+class SlotTable {
+ public:
+    struct Change {
+        size_t slot;
+        SlotFill before;   // empty when the slot was empty
+        SlotFill after;    // empty when the slot empties
+    };
+    // The drives mounted now: a drive still mounted (same id, path and read-only flag) keeps its
+    // slot, one that went empties its slot, a new one takes the lowest free slot of its kind. The
+    // changes in slot order, emptyings before fillings; *unplaced gets the ids that found no slot.
+    std::vector<Change> update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced = nullptr);
+    const SlotFill& at(size_t slot) const { return fill_[slot]; }
+    // Each slot's generation, for SlotSync.
+    std::array<uint64_t, kSlotCount> gens() const;
+
+ private:
+    std::array<SlotFill, kSlotCount> fill_;
+    uint64_t nextGen_ = 1;
+};
+
+// What the running responder has in each slot against what the session wants (section 4.2).
+class SlotSync {
+ public:
+    struct Message {
+        size_t slot;
+        std::string text;   // "mount:SD card" or "unmount:SD card"
+        uint64_t then;      // the slot's state in the responder once it is handled
+    };
+    // A new responder starts with the slots as wanted (its config was rendered from them).
+    void started(const std::array<uint64_t, kSlotCount>& want) { have_ = want_ = want; }
+    void want(const std::array<uint64_t, kSlotCount>& want) { want_ = want; }
+    // The next message for each slot that differs: an unmount first when the slot had another
+    // drive, else a mount. Send them in order; after each one sent, sent(m). Ask again after: a slot
+    // that changed drive needs two rounds.
+    std::vector<Message> pending() const;
+    void sent(const Message& m) { have_[m.slot] = m.then; }
+    bool inStep() const { return have_ == want_; }
+
+ private:
+    std::array<uint64_t, kSlotCount> have_{};
+    std::array<uint64_t, kSlotCount> want_{};
+};
+
+// ---- umtprd.conf ---------------------------------------------------------------------------------
+
+struct ConfInfo {
+    std::string product;   // the name the computer shows: the system name, else "Thimsy"
+    std::string serial;    // serialFor's; "" leaves the line out
+    std::string version;   // the release
+};
+// uMTP's config: loop_on_disconnect 0 (one responder per connection), the sixteen slots in order
+// ("rw,removable", with ",notmounted" for an empty one), the strings, FunctionFS endpoints under
+// kFfsDir. sync_when_close is left out (0: nano-144 mtpjam-4, no fsync per file).
+std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>& filled);
+// A string fit for a quoted uMTP value: no '"' (it toggles quoting), no '#' (it ends the line even
+// inside quotes, mtp_cfg.c is_end_line), no control character; cut to 126 bytes at a whole UTF-8
+// character. "" stays "".
+std::string confString(std::string_view s);
+
+// The gadget's serial number: a hash of the unit's serial (FNV-1a, 64 bits, 16 upper-case hex
+// digits), so a computer keeps one identity per unit without the chip's serial going to it. ""
+// for "" (no serial: the gadget has none).
+std::string serialFor(std::string_view unitSerial);
+
+// ---- The connection ------------------------------------------------------------------------------
+
+enum class Act { StartResponder, Bind, Unbind, StopResponder, BumpSerial };
+enum class BindResult { Ok, Busy, Error };
+
+class Connection {
+ public:
+    // supported: device.json has a usable gadget block and its UDC exists. Unsupported, nothing
+    // ever starts.
+    explicit Connection(bool supported = false) : supported_(supported) {}
+
+    // Nano has drawn its first frame: connections may start (latched).
+    void setReady(Ms now);
+    void setCable(Cable c, Ms now);
+    // The UDC's state file, read while a connection is up.
+    void setUdcState(const std::string& state, Ms now);
+    // After Act::StartResponder: the responder's pid, or started(-1) when it could not start.
+    void started(pid_t pid, Ms now);
+    // A responder ended (any pid; one this connection no longer runs is ignored).
+    void exited(pid_t pid, Ms now);
+    // After Act::Bind.
+    void bindDone(BindResult r, Ms now);
+    // The device sleeps (the connection ends first) and wakes (setCable with a fresh read first).
+    void sleep(Ms now);
+    void wake(Ms now);
+    // Nano's usb:transfer:on: a failed connection is tried again now; anything else is kept.
+    void transferOn(Ms now);
+    // The session stops: the connection ends.
+    void stop(Ms now);
+    // Runs what is due at now (a bind try, a retry).
+    void tick(Ms now);
+
+    // What to do, in order, since the last call.
+    std::vector<Act> take();
+
+    bool supported() const { return supported_; }
+    std::string state() const;
+    // The responder this connection runs (0 for none).
+    pid_t responder() const { return responder_; }
+    bool configured() const { return phase_ == Phase::Up && configured_; }
+    // A connection is up or coming up (the module polls the UDC's state then).
+    bool active() const { return phase_ == Phase::Starting || phase_ == Phase::Binding || phase_ == Phase::Up; }
+    Cable cable() const { return cable_; }
+    // The next time tick has something to do, or kNever.
+    Ms nextDeadline() const;
+
+ private:
+    enum class Phase { Down, Starting, Binding, Up, Backoff };
+    void evaluate(Ms now);
+    void end(bool disconnect);
+    void fail(const char* why, Ms now);
+
+    bool supported_ = false;
+    bool ready_ = false;
+    bool asleep_ = false;
+    Cable cable_ = Cable::None;
+    Phase phase_ = Phase::Down;
+    bool configured_ = false;
+    bool bound_ = false;
+    pid_t responder_ = 0;
+    Ms bindAt_ = kNever;
+    Ms bindUntil_ = kNever;
+    Ms retryAt_ = kNever;
+    Ms upSince_ = 0;
+    int failures_ = 0;
+    std::string why_;
+    std::vector<Act> acts_;
+};
+
+}  // namespace usb
+}  // namespace session
+}  // namespace thimsy
