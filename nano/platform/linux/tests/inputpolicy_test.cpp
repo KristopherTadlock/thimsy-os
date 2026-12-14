@@ -515,12 +515,75 @@ TEST_F(InputPolicyTest, StandbyGivesBackALeaseNotTaken) {
     ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}}));
     EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);  // dropped; no summon, nothing to give back
     EXPECT_EQ(tap.recv(), "");
-    // The menu came up touch-only (drop_input not set): the summon's lease is given back.
+    // The menu came up touch-only (drop_input not set): the summon's lease is given back, at the
+    // read after the one that found it (I4: that read can come before the overlay saw its show key).
     ASSERT_TRUE(tap.send({{kTapSummonRecord, 2, 4}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_TRUE(evs.empty());
+    EXPECT_EQ(tap.recv(), "");  // held for one more read
     EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
     EXPECT_TRUE(evs.empty());
     EXPECT_EQ(tap.recv(), kTapLeaseOff);
     EXPECT_GE(p->tapFd(), 0);
+    // Given back once: later reads with nothing waiting send nothing.
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_EQ(tap.recv(), "");
+}
+
+// Stack review round 2, I4: padd writes the show key, then sends the summon's record; the parked
+// overlay reads the show key, then the feed. A summon between the two reads is found on the feed
+// before the overlay knows of it. The lease stays with this Nano until its next pass, where the
+// overlay shows and silences the pad: the lease is asked on the same connection and never given
+// back in between, so the game never gets the pad for that pass.
+TEST_F(InputPolicyTest, ASummonFoundBeforeTheShowKeyKeepsItsLease) {
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->standby(true);
+    ASSERT_TRUE(tap.accept());
+    const int standbyFd = p->tapFd();
+    std::vector<struct input_event> evs;
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 1, 9}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);  // the pass whose show key read 0
+    EXPECT_EQ(tap.recv(), "");                     // nothing given back
+    p->silenceGamePad(true);                       // the next pass: the overlay shows
+    EXPECT_TRUE(p->silenced());
+    EXPECT_EQ(p->tapFd(), standbyFd);
+    EXPECT_EQ(tap.recv(), kTapLeaseOn);
+    EXPECT_EQ(tap.recv(), "");
+    // The menu closes: the lease given back once, by the hide, and nothing held over to the
+    // reads that follow.
+    p->silenceGamePad(false);
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_EQ(tap.recv(), "");
+}
+
+// A second summon at the read that would give the first one's lease back holds it for one more read,
+// and a connection that closes with a lease held gives it back by closing.
+TEST_F(InputPolicyTest, AHeldSummonLeaseWaitsForAReadWithNoNewSummon) {
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->standby(true);
+    ASSERT_TRUE(tap.accept());
+    std::vector<struct input_event> evs;
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 1, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 1, 2}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_EQ(tap.recv(), "");
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    EXPECT_EQ(tap.recv(), kTapLeaseOff);
+
+    // Held, then the standby connection closed (the overlay stopped standing by): closing is what
+    // gives that lease back.
+    ASSERT_TRUE(tap.send({{kTapSummonRecord, 1, 3}, {EV_SYN, SYN_REPORT, 0}}));
+    EXPECT_EQ(nanoseam::readMenuFeed(&evs), 0u);
+    p->standby(false);
+    EXPECT_EQ(p->tapFd(), -1);
+    EXPECT_EQ(tap.recv(), "<eof>");
 }
 
 TEST_F(InputPolicyTest, StandbyWithoutPaddIsQuiet) {
