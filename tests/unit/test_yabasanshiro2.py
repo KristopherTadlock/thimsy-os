@@ -161,8 +161,8 @@ class YabaSanshiro2Hotkeys(util.TestCase):
                         ("F6", "thimsyToggleFastForward"), ("F8", "thimsyExit")):
             self.assertIn(f"KeyEvent.KEYCODE_{key} -> {fn}()", body)
 
-    def test_patch_is_last_in_the_series(self):
-        self.assertEqual(series()[-1][0], self.PATCH)
+    def test_patch_is_in_the_series_before_the_slot_fix(self):
+        self.assertEqual([name for name, _ in series()][-2:], [self.PATCH, "0006-one-render-request-at-a-time.sh"])
         self.assertGreaterEqual(int(var("THIMSY_BUILD")), 3)
 
     def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
@@ -187,6 +187,14 @@ class YabaSanshiro2Hotkeys(util.TestCase):
                    "    }\r\n"
                    "\r\n"
                    "    private var menuShowing = false\r\n"
+                   "\r\n"
+                   "    fun settingsClosed() {\r\n"
+                   "        YabauseRunnable.setFrameLimitMode(frameLimitMode)\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    private fun readPreferences() {\r\n"
+                   "        YabauseRunnable.setFrameLimitMode(frameLimitMode)\r\n"
+                   "    }\r\n"
                    "}\r\n")
             with open(kt, "w", encoding="utf-8", newline="") as f:
                 f.write(src)
@@ -197,10 +205,13 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             with open(kt, "rb") as f:
                 raw = f.read()
             self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "only CRLF line ends")
-            hook = out.index("if (thimsyIsHotkey(keyCode)) {")
+            hook = out.index("event.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD &&")
+            self.assertIn("if (benchmarkDisc == 0 && ", out)
             self.assertLess(out.index("if (menuShowing) {"), hook)
             self.assertLess(hook, out.index("private fun thimsyIsHotkey"))
             self.assertLess(out.index("private fun thimsyExit()"), out.index("private var menuShowing = false"))
+            # Applying the game's frame limit again ends fast forward, at both places.
+            self.assertEqual(raw.count(b"YabauseRunnable.setFrameLimitMode(frameLimitMode)\r\n        thimsyFastForward = false\r\n"), 2)
             # A second run refuses (already patched), and a file without the anchors is refused.
             r = subprocess.run(["bash", script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
@@ -231,3 +242,25 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             self.assertIn(cell, row)
         od = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
         self.assertIn("### yabahot52-1:", od)
+
+    def test_slot_fix_gives_answered_requests_their_own_slot(self):
+        """0006: save, load, screenshot, record and play wait for a free slot of their own and for their
+        own numbered answer; the loop serves that slot first and keeps a pending g_msg request; pause,
+        resume, window, tray, reset and exit keep g_msg as they were."""
+        body = read("patches", "0006-one-render-request-at-a-time.sh")
+        self.assertIn("set -euo pipefail", body)
+        for name in ("record", "play", "savestate_1compress", "loadstate_1compress", "savestate", "loadstate",
+                     "screenshot"):
+            self.assertIn(f'"{name}"', body)
+        for name in ("pause", "resume", "initViewport", "deinit", "reset", "openTray", "closeTray"):
+            self.assertNotIn(f'"{name}"', body, name)
+        for line in ('"    pthread_cond_wait(&g_cndReqFree, &g_mtxGlLock);"',
+                     '"const unsigned long thimsyTicket = ++s_replyAsked;"',
+                     '"while (s_replyDone < thimsyTicket)"',
+                     '"s_replyDone++;"',
+                     '"            thimsyHeld = g_msg;"',
+                     '"        g_msg = thimsyHeld;"',
+                     '"            pthread_cond_broadcast(&g_cndReqFree);"'):
+            self.assertIn(line.strip('"'), body, line)
+        self.assertIn('assert data.count(signal) == 7', body)
+        self.assertNotIn("timedwait", body)
