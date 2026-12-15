@@ -391,7 +391,13 @@ class SettleWaitIsMeasurable(dual.Sections):
         self.assertIn("main screen: settle wait %ld ms for this swap", mm)
         ov = self.left(OVERLAY)
         later = dual.function(ov, "void NanoMenu::swapResumeLater(const nanosuspend::Target& t) {")
-        self.assertIn("runs again, %ld ms after the answer (settle wait %ld ms); display 0 settled %ld ms after the answer", later)
+        self.assertIn("runs again, %ld ms after the answer (settle wait %ld ms)", later)
+        self.assertIn("display 0 settled %ld ms after the answer (negative: before it)", later)
+        # Stale state of an earlier swap (or a refused swap) must not reach the line (hold52 round 1).
+        self.assertIn("mSwapTryDoneMs.store(0);", mm)
+        self.assertIn("mDisplaySizeChangedMs.store(0);", mm)
+        self.assertLess(mm.index("mSwapAskedMs.store("), mm.index("mSwapTryDoneMs.store(0);"))
+        self.assertIn("answerMs > 0 && answerMs >= askedMs", later)
         self.assertIn("mDisplaySizeChangedMs.store((long)uptimeMillis());", ov)
         # In the resume thread and the one-time size change: no per-frame logging added.
         resize = dual.function(ov, "bool NanoMenu::resizeFlingerSurface(int lw, int lh) {")
