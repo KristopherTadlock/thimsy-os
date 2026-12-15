@@ -23,19 +23,35 @@ REL_PS3 = NANO + "NanoMenuPS3Menu.cpp"
 
 
 class CloseRow(dual.Sections):
-    def test_the_helper_rebuilds_an_open_quick_menu(self):
+    def test_the_rows_are_rebuilt_with_each_cursor_on_its_row(self):
         ps3 = self.left(REL_PS3)
-        helper = dual.function(ps3, "void NanoMenu::overlayLauncherRowsRefresh() {")
-        self.assertIn("if (quickMenuOpen()) {", helper)
-        self.assertIn("quickMenuRefresh();", helper)
-        self.assertIn("mDisplayDirty = true;", helper)
-        # The cursor keeps its row: below the Close row it moves up one with the rows, on it to row 0.
-        self.assertIn("if (!closeFirst || quickCloseRowShown()) return sel;", helper)
-        self.assertIn("return sel > 0 ? sel - 1 : 0;", helper)
-        self.assertLess(helper.index("mPs3CatItemSel[mPs3QuickCatIdx] = keep("), helper.index("quickMenuRefresh();"))
-        self.assertLess(helper.index('if (lvl.title == "Quick Menu") lvl.sel = keep(lvl.items, lvl.sel);'),
-                        helper.index("quickMenuRefresh();"))
-        self.assertIn("void overlayLauncherRowsRefresh();", self.left(REL_HEADER))
+        rebuild = dual.function(ps3, "void NanoMenu::quickMenuRebuildKeepCursor() {")
+        # Rebuilt whether the Quick Menu is open or not (ES-DE: esdeReturnHome emptied the stack).
+        self.assertNotIn("quickMenuOpen()", rebuild)
+        # The cursor's row is noted before the rebuild and found again after it, by what the row is;
+        # a row that went (the Close row) gives row 0.
+        self.assertLess(rebuild.index("const Pick catPick = pickOf("), rebuild.index("quickMenuRefresh();"))
+        self.assertLess(rebuild.index("levelPicks.push_back("), rebuild.index("quickMenuRefresh();"))
+        self.assertLess(rebuild.index("quickMenuRefresh();"), rebuild.index("const int sel = rowOf("))
+        self.assertIn("items[i].kind == p.kind && items[i].a == p.a && items[i].label == p.label", rebuild)
+        self.assertIn("return 0;", rebuild)
+        self.assertIn("mPs3Stack[i].sel = rowOf(mPs3Stack[i].items, levelPicks[i]);", rebuild)
+        self.assertIn("mNdsCamera = (float)ndsFocusSel();", rebuild)
+        self.assertIn("void quickMenuRebuildKeepCursor();", self.left(REL_HEADER))
+
+    def test_becoming_the_home_ends_the_focus_and_the_close_dialog(self):
+        ov = self.left(REL_OVERLAY)
+        home = dual.function(ov, "void NanoMenu::overlayBecameHome() {")
+        for line in ("mRaiseFocus = nanofocus::Focus();", "mRaiseFocusPid = 0;", "mRaiseFocusPidSeen = 0;",
+                     "mCloseConfirm.cancel(nanoconfirm::Cancel::TargetGone);",
+                     "if (mPs3DlgActive && mPs3DlgThemeKey == kDlgCloseApp) mPs3DlgActive = false;"):
+            self.assertLess(home.index(line), home.index("quickMenuRebuildKeepCursor();"), line)
+        self.assertIn("void overlayBecameHome();", self.left(REL_HEADER))
+
+    def test_the_focus_tick_keeps_the_cursor_too(self):
+        tick = dual.function(self.left(REL_OVERLAY), "void NanoMenu::overlayFocusTick() {")
+        self.assertIn("quickMenuRebuildKeepCursor();", tick)
+        self.assertNotIn("if (quickMenuOpen()) quickMenuRefresh();", tick)
 
     def test_the_close_row_is_never_shown_at_the_home(self):
         # What the rebuild relies on: the row needs the overlay over an app, not in wallpaper mode.
@@ -53,30 +69,30 @@ class CloseRow(dual.Sections):
         home = home[:home.index("\n    }\n")]
         # After the focus is cleared (above) and the overlay is in wallpaper mode, before it returns up.
         self.assertLess(close.index("mRaiseFocus = nanofocus::Focus();"), close.index("if (overlayHome) {"))
-        self.assertLess(home.index("mOverlayWallpaper = true;"), home.index("overlayLauncherRowsRefresh();"))
-        self.assertLess(home.index("esdeReturnHome();"), home.index("overlayLauncherRowsRefresh();"))
-        self.assertLess(home.index("overlayLauncherRowsRefresh();"), home.index("return;"))
+        self.assertLess(home.index("mOverlayWallpaper = true;"), home.index("overlayBecameHome();"))
+        self.assertLess(home.index("esdeReturnHome();"), home.index("overlayBecameHome();"))
+        self.assertLess(home.index("overlayBecameHome();"), home.index("return;"))
 
     def test_kill_all_apps_rebuilds_the_rows(self):
         # overlayKillAll is a GammaOS function: only its end is in the patch's hunk.
         self.assertRegex(self.left(REL_OVERLAY),
                          r"    unlink\(kOverlayFrozenMarker\);\n"
                          r"    esdeReturnHome\(\);\n"
-                         r"    overlayLauncherRowsRefresh\(\);[^\n]*\n"
+                         r"    overlayBecameHome\(\);[^\n]*\n"
                          r"    quickKillApps\(true\);")
 
     def test_stay_as_launcher_rebuilds_the_rows(self):
         ov = self.left(REL_OVERLAY)
         stay = dual.function(ov, "void NanoMenu::overlayStayAsLauncher(const char* why) {")
-        self.assertLess(stay.index("mRaiseFocus = nanofocus::Focus();"), stay.index("overlayLauncherRowsRefresh();"))
-        self.assertLess(stay.index("mOverlayWallpaper = true;"), stay.index("overlayLauncherRowsRefresh();"))
-        self.assertLess(stay.index("esdeReturnHome();"), stay.index("overlayLauncherRowsRefresh();"))
+        self.assertLess(stay.index("mRaiseFocus = nanofocus::Focus();"), stay.index("overlayBecameHome();"))
+        self.assertLess(stay.index("mOverlayWallpaper = true;"), stay.index("overlayBecameHome();"))
+        self.assertLess(stay.index("esdeReturnHome();"), stay.index("overlayBecameHome();"))
 
     def test_quit_to_home_rebuilds_the_rows(self):
         ov = self.left(REL_OVERLAY)
         self.assertRegex(ov, r"        esdeReturnHome\(\);\n"
                              r"        returnPlaceReadProp\(\);[^\n]*Close Game's way home[^\n]*\n"
-                             r"        overlayLauncherRowsRefresh\(\);\n"
+                             r"        overlayBecameHome\(\);\n"
                              r"        if \(keepAlive\) \{")
 
     def test_every_flip_to_the_launcher_rebuilds_the_rows(self):
@@ -87,7 +103,7 @@ class CloseRow(dual.Sections):
         self.assertGreaterEqual(len(flips), 2)
         for at in flips:
             block = ov[at:ov.index("\n}\n", at)]
-            self.assertIn("overlayLauncherRowsRefresh();", block, ov[at:at + 200])
+            self.assertIn("overlayBecameHome();", block, ov[at:at + 200])
 
 
 class Docs(util.TestCase):
