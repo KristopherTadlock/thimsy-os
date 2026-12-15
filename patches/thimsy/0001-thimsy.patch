@@ -269708,10 +269708,10 @@ index 02751bf7950..1c55f8eb998 100755
              // Ensure this button is visible even if hidden by default
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
 new file mode 100644
-index 00000000000..e7dcbb2850c
+index 00000000000..c3852245930
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,96 @@
 +package com.gammaos.shadercontrol;
 +
 +import java.util.List;
@@ -269777,13 +269777,43 @@ index 00000000000..e7dcbb2850c
 +    static boolean retryStart(boolean haveConnection, int tries) {
 +        return !haveConnection && tries >= 0 && tries < START_RETRIES;
 +    }
++
++    /**
++     * imefix52: the height NanoImeService gives its (see-through, untouchable) input view, in pixels of a
++     * w x h screen: the area Nano's keyboard covers at the bottom of the screen, so the app sees a keyboard
++     * of a real size. With the old 1 px view M64Plus FZ's game search dropped the keyboard one frame after
++     * it came up (SearchView.clearFocus in the layout that applied the IME's insets), and with the stock
++     * keyboard (384 px) it kept it.
++     *
++     * Mirrors Nano's touch keyboard panel (oskComputeTouchBox in NanoOsk.cpp) with its prompt line (an app's
++     * field has a hint): the keyboard a tap on a field opens, and on the Cube's square panel the taller of
++     * Nano's two (the controller keyboard is about 350 px there). 436 px of the Cube's 720.
++     */
++    static int coverHeight(int w, int h) {
++        if (w <= 0 || h <= 0) return 1;
++        final float sf = Math.max(0.5f, Math.min(w / 1080.0f, h / 720.0f));
++        final boolean portrait = (float) w / (float) h < 0.85f;
++        final float panelPad = 10.0f * sf, rowGap = 8.0f * sf, margin = 6.0f * sf;
++        final float promptH = FONT_CHAR_H * 1.5f * sf + 6.0f * sf;
++        final float previewH = FONT_CHAR_H * 2.0f * sf + 10.0f * sf + promptH;
++        final float tbH = Math.max(h * 0.065f, 28.0f * sf);
++        final float kbW = w - 2.0f * margin;
++        final float kbH = Math.min(h * (portrait ? 0.38f : 0.44f), kbW * 0.5f);
++        float innerH = previewH + rowGap + tbH + rowGap + kbH;
++        final float budget = 0.9f * h - 2.0f * panelPad;
++        if (innerH > budget) innerH = budget;   // Nano shrinks the keys to fit (oskComputeTouchBox)
++        return Math.max(1, Math.min(h, Math.round(innerH + 2.0f * panelPad)));
++    }
++
++    /** Nano's font cell height (FONT_CHAR_H in NanoMenuShaders.h), which its keyboard is laid out in. */
++    static final int FONT_CHAR_H = 16;
 +}
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
 new file mode 100644
-index 00000000000..42d32f9f1e6
+index 00000000000..1d04b1d6b8e
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,496 @@
 +package com.gammaos.shadercontrol;
 +
 +import android.content.pm.ApplicationInfo;
@@ -269794,9 +269824,11 @@ index 00000000000..42d32f9f1e6
 +import android.os.SystemProperties;
 +import android.text.InputType;
 +import android.util.Log;
++import android.util.DisplayMetrics;
 +import android.view.Display;
 +import android.view.View;
 +import android.view.ViewGroup;
++import android.view.WindowManager;
 +import android.view.inputmethod.EditorInfo;
 +import android.view.inputmethod.ExtractedText;
 +import android.view.inputmethod.ExtractedTextRequest;
@@ -269825,6 +269857,13 @@ index 00000000000..42d32f9f1e6
 + * controller. A game's own field on the main screen is Nano's keyboard as before. Switching keyboards
 + * is global, so the switch is noted in sys.gammaos.nano.ime_away and Nano gives its keyboard back
 + * once the second screen's app no longer has the input (NanoMenu::imeAwayTick).
++ *
++ * imefix52: while a field is with Nano the input view is as tall as the area Nano's keyboard covers
++ * (NanoImeChoice.coverHeight) instead of 1 px, so the app gets keyboard insets of a real size and makes
++ * room above it, as with any keyboard. It draws nothing (the window is see-through: Theme.Material.Light
++ * .Panel) and takes no touch (onComputeInsets): Nano's layer is above every window and Nano reads the touch
++ * screen itself, and a tap before Nano is up reaches the app. M64Plus FZ's game search dropped the 1 px
++ * keyboard one frame after it came up; with the stock keyboard it kept it (OWNER_DECISIONS_45 imefix52-1).
 + */
 +public class NanoImeService extends InputMethodService {
 +
@@ -269852,6 +269891,9 @@ index 00000000000..42d32f9f1e6
 +    private final Runnable mStartAgain = () -> {
 +        if (mInfo != null && isInputViewShown()) startWithNano(mInfo);
 +    };
++
++    private View mInputView;    // the see-through input view: 1 px, or Nano's keyboard area (setCover)
++    private int mCoverPx = 1;   // its height
 +
 +    private String mReq;        // the request Nano has open, or null
 +    private long mReqAt;        // when it was sent (uptime)
@@ -269894,9 +269936,51 @@ index 00000000000..42d32f9f1e6
 +
 +    @Override
 +    public View onCreateInputView() {
-+        View v = new View(this);
-+        v.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
-+        return v;
++        mInputView = new View(this);
++        mInputView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mCoverPx));
++        return mInputView;
++    }
++
++    /**
++     * The app's keyboard insets are the input view's area (the default computation: from the top of the
++     * input frame down), but the window takes no touch anywhere: it is see-through, Nano's keyboard is on
++     * Nano's own layer above it and Nano reads the touch screen itself (the app's input is dropped while
++     * Nano's keyboard is up), and a tap before Nano is up, or on the app above, goes to the app.
++     */
++    @Override
++    public void onComputeInsets(Insets outInsets) {
++        super.onComputeInsets(outInsets);
++        outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION;
++        outInsets.touchableRegion.setEmpty();
++    }
++
++    /** The input view as tall as Nano's keyboard (a field with Nano), or 1 px (a field handed elsewhere). */
++    private void setCover(boolean nano) {
++        int px = 1;
++        if (nano) {
++            int w = 0, h = 0;
++            try {
++                android.graphics.Rect b = getSystemService(WindowManager.class).getCurrentWindowMetrics().getBounds();
++                w = b.width();
++                h = b.height();
++            } catch (RuntimeException e) {
++                Log.w(TAG, "window metrics: " + e);
++            }
++            if (w <= 0 || h <= 0) {
++                DisplayMetrics dm = getResources().getDisplayMetrics();
++                w = dm.widthPixels;
++                h = dm.heightPixels;
++            }
++            px = NanoImeChoice.coverHeight(w, h);
++            if (px != mCoverPx) Log.i(TAG, "keyboard area " + px + " px of " + w + "x" + h);
++        }
++        mCoverPx = px;
++        if (mInputView == null) return;
++        ViewGroup.LayoutParams lp = mInputView.getLayoutParams();
++        if (lp != null && lp.height != px) {
++            lp.height = px;
++            mInputView.setLayoutParams(lp);
++        }
 +    }
 +
 +    @Override
@@ -269905,15 +269989,18 @@ index 00000000000..42d32f9f1e6
 +        mFieldPkg = info.packageName;
 +        Log.i(TAG, "start input view: " + info.packageName + " restarting=" + restarting + " open=" + mReq);
 +        if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) {
++            setCover(false);
 +            switchAway();
 +            return;
 +        }
 +        if (fieldOnSecondScreen(info)) {
 +            Log.i(TAG, "field on the second screen (Dual Screen): the system keyboard, not Nano's");
 +            SystemProperties.set(PROP + "ime_away", "1");
++            setCover(false);
 +            switchAway();
 +            return;
 +        }
++        setCover(true);
 +        mInfo = info;
 +        mStartTries = 0;
 +        mMain.removeCallbacks(mStartAgain);
