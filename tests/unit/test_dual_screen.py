@@ -357,7 +357,8 @@ class MainScreen(Sections):
         mm = self.added(NANO + "NanoMenuMonitorMode.cpp")
         self.assertIn("const long doneMs = (long)android::uptimeMillis();", mm)
         self.assertIn("mMainDoneMs = doneMs;", mm)
-        self.assertIn("const long end = doneMs + 1000L * std::min(std::max(secs - 1, 1), kTrialSecs);", mm)
+        # one formula for the prompt's end (swapPromptEndMs), shared with the refreeze time
+        self.assertIn("const long end = nanoscreen::swapPromptEndMs(secs, doneMs, kTrialSecs);", mm)
         self.assertIn("if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {", mm)
         self.assertIn("mMainTrialEndMs = endMs;", mm)
 

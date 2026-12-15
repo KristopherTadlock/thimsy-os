@@ -818,14 +818,19 @@ class HostTests(util.TestCase):
                       proc.stdout)
 
     def test_a_game_is_held_while_the_main_screen_changes(self):
-        """Item dualcrash52: a running game is suspended as the main screen swap is asked for and waits
-        for the screens to settle before it runs: Keep waits for the swap's own settling, a revert for
-        its late swap back, never longer than the hold's cap, and a menu that pauses a game keeps the
-        pause."""
+        """Item dualcrash52, hold52 (owner decision 2026-12-14): a running game is suspended as the main
+        screen swap is asked for and the hold ends at the settling (kSwapAfterTryMs after the answer,
+        as Keep does); the game then runs through the countdown and is held again kSwapRefreezeLeadMs
+        before the prompt ends and before Nano's revert (swapRefreezeAtTryResult,
+        swapRevertHoldAtTryResult, swapPromptEndMs), a revert holds for its late swap back, never
+        longer than the hold's cap, a game that runs is held again only while a swap back may still come
+        (swapSuspendWanted), and a menu that pauses a game keeps the pause."""
         proc = self.build_and_run("screenchoice")
         for name in ("AGameIsHeldWhileTheScreensChangeAndOnlyThen",
                      "KeepWaitsOnlyForTheSwapsOwnSettlingAndARevertForTheLateSwapBack",
                      "TheHoldIsSetWhereTheSwapIsAnsweredNotWhereTheOverlayDraws",
+                     "TheGameIsHeldStillAgainBeforeThePromptEndsAndTheSwapBack",
+                     "ARunningGameIsHeldAgainOnlyWhileASwapBackMayStillComeAndALeftOpenTrialIsClosed",
                      "WhenTheHoldEndsAMenuThatPausesTheGameKeepsThePause"):
             self.assertIn("[       OK ] ScreenChoice." + name + "\n", proc.stdout)
 
@@ -1238,7 +1243,18 @@ class UsbDockWiring(util.TestCase):
                       "                                           !mMtpStall.copyDevs(look.files).empty());\n", mtp)
         self.assertIn("    if (devsKnown) return false;", mtp)
         self.assertIn("        f.dev = st.st_dev;\n", mtp)
-        self.assertIn("    return writebuf::storageBusy(mWbufBusy, devs, nowMs);\n", mtp)
+        self.assertIn("    return writebuf::storageBusy(shared.busy, devs, nowMs);\n", mtp)
+        # nano-wbuf is detached and outlives the process's static teardown (the build 51 tombstone: "pthread_mutex_lock
+        # called on a destroyed mutex" in writeBufferLoop, wbufexit52): the mutex it locks is a heap object that is
+        # never freed, not a NanoMenu member or a static object, and the thread holds no other lock.
+        self.assertIn("    static WbufShared* const shared = new WbufShared;   // leaked on purpose\n", mtp)
+        self.assertIn("    WbufShared& shared = wbufShared();", loop)
+        self.assertEqual(loop.count("std::lock_guard<std::mutex>"), 1)
+        self.assertIn("std::lock_guard<std::mutex> g(shared.lock);", loop)
+        self.assertNotIn("mWbufLock", mtp)
+        self.assertNotIn("mWbufBusy", mtp)
+        self.assertNotIn("mWbufLock", SdAdoptWiring.added(patch, "NanoMenu.h"))
+        self.assertNotIn("static std::mutex", loop)
         # Only the copy's own storage: the watched files' devices, not those of files written lately.
         self.assertIn("    const std::vector<uint64_t> devs = mMtpStall.copyDevs(files);\n", mtp)
         # Writes in flight apart from reads, from each device's inflight file.
