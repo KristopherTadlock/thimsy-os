@@ -167,6 +167,33 @@ class RomSeedGrantList(util.TestCase):
         self.assertEqual({"com.rfandango.haku_x", "org.scummvm.scummvm", "com.joeysretro.joey64"} | needs, apps)
         self.assertIn('"/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb"', engine)
 
+    def test_flycast_is_seeded_in_its_own_emu_cfg(self):
+        """flycastlib52 (owner build 51: "The dreamcast roms folder is not preset when flycast opens"): Flycast's
+        game folder is [config] Dreamcast.ContentPath in emu.cfg in its home folder (home_directory of its own
+        preferences, on the card when its files are kept there), plain paths, no grant. Filled only while
+        empty or missing, joined with ';' from the folders of the systems Nano gives to Flycast (its table:
+        plan() groups by player, so any enabled system whose player is Flycast (Standalone) adds its folder:
+        offered for arcade, atomiswave, consolearcade, mame, naomi, naomi2 and naomigd, none of which uses it
+        by default; a mixed arcade or MAME folder would be added in full if the player picks it), through the same plan, guards, backup, offered record
+        and running check as the others. The file is never created (Flycast writes emu.cfg when it closes).
+        The merge and the sync are host-tested in NanoRomSeed_test.cpp (RomSeedFlycast, RomSeedSync)."""
+        header, engine, glue, app_files = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp", "NanoAppFiles.h")
+        self.assertIn('inline constexpr const char* kFlycastPkg = "com.flycast.emulator";', header)
+        self.assertIn('inline constexpr const char* kFlycastCfgName = "emu.cfg";', header)
+        self.assertIn("std::string flycastHomeAt(const std::string& root, std::string* prefs);", app_files)
+        self.assertIn("{kFlycastPkg, \"\", false, true, false, mergeFlycast},", engine)
+        self.assertIn('"Dreamcast.ContentPath"', engine)
+        # The home folder is Flycast's own (flycastHomeAt), reached through the raw mount; no file is made.
+        body = function_body(glue, "                env.fileOf = [](const std::string& pkg) {")
+        self.assertIn("pkg == nanoromseed::kFlycastPkg", body)
+        self.assertIn("flycastHomeAt(std::string(), &prefs)", body)
+        self.assertIn('nanora::raRawPath(home + "/" + nanoromseed::kFlycastCfgName)', body)
+        self.assertNotIn("O_CREAT", function_body(glue, "void NanoMenu::romSeedFollow() {"))
+        # The Dreamcast folder is the system's own (the same table and folder names as the other seeders): no
+        # second spelling of it in the engine or the glue.
+        self.assertNotIn("Sega Dreamcast", engine)
+        self.assertNotIn("Sega Dreamcast", glue)
+
 
 class RomSeedBuildAndDocs(util.TestCase):
     def test_android_bp_lists_the_sources_and_the_test_runs(self):

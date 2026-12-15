@@ -455,7 +455,8 @@ ROM directory changes (picked in ES-DE's settings), a ROMs folder is imported in
 Game Systems, or the ES-DE card's systems are imported, Nano adds each system's
 folder to the ROM folders of the emulator that plays the system: ARMSX2's game
 folders, Dolphin's game paths (GameCube and Wii folders), RetroArch's file
-browser start folder (the ROMs folder), Azahar's game folder, WatermelonDS's and
+browser start folder (the ROMs folder), Azahar's game folder, Flycast's game folder
+(`Dreamcast.ContentPath` in its `emu.cfg`, only while empty), WatermelonDS's and
 SeedlessDS's ROM folders (only when its file already lists folders). The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
 its per-game settings can be changed in the emulator's own menus without adding
 folders by hand. Nano only adds: a folder you named in an emulator stays, a
@@ -467,13 +468,13 @@ file that does not exist yet (the emulator never ran) is never created: the
 folders go in after its first start, which Nano waits for (it looks again every
 half minute for ten minutes after the home starts, then at each home start or
 closed game). On a fresh install the system folders do not exist yet, so for an
-installed emulator of its own (ARMSX2, Dolphin, Azahar, WatermelonDS, Joey64) Nano
+installed emulator of its own (ARMSX2, Dolphin, Azahar, WatermelonDS, Joey64, Flycast) Nano
 makes the system's folder (`ROMs/ps2`, `ROMs/n64`, in ES-DE's ROMs folder when it
 has one) and lists it, so the emulator is set up before the first game is copied
 in; a folder you delete is not made again. Joey64's folder list is seeded too.
 M64Plus FZ keeps no folder setting (its library comes from a scan you start in
 its menu, and from every game Nano starts in it), so there is nothing to seed.
-PPSSPP, Flycast and YabaSanshiro 2 are not seeded yet (see OWNER_DECISIONS_45.md,
+PPSSPP and YabaSanshiro 2 are not seeded yet (see OWNER_DECISIONS_45.md,
 romseed and romlib52).
 
 Without `ESDE_APK`, the 1.2 build has no game frontend: the home is
