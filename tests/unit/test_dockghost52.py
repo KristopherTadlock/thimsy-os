@@ -86,10 +86,13 @@ class DockGhost(dual.Sections):
         self.assertIn("gammaosDockConnectedLocked(device);", ad)
         self.assertRegex(ad, r"tryDisconnectDisplayLocked\(physicalDisplayId\);\n\s*"
                                    r"gammaosDockDisconnectedLocked\(physicalDisplayId\);")
-        # Event driven: armed only while a monitor device exists or one removed here waits; a 1 s timer.
+        # Armed only while a monitor device exists or one removed here waits; the interval comes from
+        # Watch.pollMs (1 s with a device, 30 s while a removed one waits). These asserts pin the
+        # wiring text; the interval's logic is run by GammaosDockGhostCheck.
         arm = method(ad, "    private void gammaosArmDockCheckLocked() {")
-        self.assertIn("if (!wanted) return;", arm)
-        self.assertIn("postDelayed(mGammaosDockCheck, 1000)", arm)
+        self.assertIn("if (delay == 0) return;", arm)
+        self.assertIn(".pollMs(reading, present)", arm)
+        self.assertIn("postDelayed(mGammaosDockCheck, delay)", arm)
 
     def test_the_choices_are_left_alone(self):
         # Nothing here writes the mode or the Main Screen: a re-plug is Dual Screen with the same roles.

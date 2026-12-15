@@ -202100,10 +202100,10 @@ index 00000000000..e1b0f837e4e
 +    main()
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosDockGhostCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosDockGhostCheck.java
 new file mode 100644
-index 00000000000..5f2eaf62082
+index 00000000000..c70be476fce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosDockGhostCheck.java
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,147 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -202225,6 +202225,24 @@ index 00000000000..5f2eaf62082
 +        check("readd", "READD", w.step(r("1@70000"), 70000 + B, false, true));
 +        check("device back, alt up", "NONE", w.step(r("1@70000"), 70000 + B + 1000, true, false));
 +        check("gone again", "REMOVE", w.step(r("0@100000"), 100000 + G, true, false));
++
++        // Poll interval: fast with a device or a possible re-add, slow while a removed one waits.
++        w = new GammaosDockGhost.Watch();
++        check("never watched: no poll", 0L, w.pollMs(r("1@1000"), false));
++        check("device: fast", GammaosDockGhost.FAST_POLL_MS, w.pollMs(r("0@1000"), true));
++        w.removedHere();
++        check("removed, flag 0: slow", GammaosDockGhost.SLOW_POLL_MS, w.pollMs(r("0@1000"), false));
++        check("removed, unknown: slow", GammaosDockGhost.SLOW_POLL_MS, w.pollMs(null, false));
++        check("removed, flag 1: fast", GammaosDockGhost.FAST_POLL_MS, w.pollMs(r("1@1000"), false));
++
++        // Poll interval: fast with a device or a possible re-add, slow while a removed one waits.
++        w = new GammaosDockGhost.Watch();
++        check("never watched: no poll", 0L, w.pollMs(r("1@1000"), false));
++        check("device: fast", GammaosDockGhost.FAST_POLL_MS, w.pollMs(r("0@1000"), true));
++        w.removedHere();
++        check("removed, flag 0: slow", GammaosDockGhost.SLOW_POLL_MS, w.pollMs(r("0@1000"), false));
++        check("removed, unknown: slow", GammaosDockGhost.SLOW_POLL_MS, w.pollMs(null, false));
++        check("removed, flag 1: fast", GammaosDockGhost.FAST_POLL_MS, w.pollMs(r("1@1000"), false));
 +
 +        if (sFailures > 0) {
 +            System.out.println(sFailures + " failed");
@@ -235830,10 +235848,10 @@ index a12d2481330..f18d3e89495 100644
      /**
 diff --git a/frameworks/base/services/core/java/com/android/server/display/GammaosDockGhost.java b/frameworks/base/services/core/java/com/android/server/display/GammaosDockGhost.java
 new file mode 100644
-index 00000000000..2f4f61495d6
+index 00000000000..a7c21f28b2d
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/display/GammaosDockGhost.java
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,145 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -235889,6 +235907,12 @@ index 00000000000..2f4f61495d6
 +
 +    /** How long the alternate mode must be back before the device is added without the composer. */
 +    static final long READD_AFTER_MS = 3000;
++
++    /** The look interval while a monitor device exists or a re-add may be due. */
++    static final long FAST_POLL_MS = 1000;
++
++    /** The look interval while a removed monitor waits for the dock (flag 0 or unknown). */
++    static final long SLOW_POLL_MS = 30000;
 +
 +    /** What Nano published: the flag, and when it took this value (the boot clock). */
 +    static final class Reading {
@@ -235952,6 +235976,18 @@ index 00000000000..2f4f61495d6
 +                return Action.READD;
 +            }
 +            return Action.NONE;
++        }
++
++        /**
++         * When to look next, in ms, or 0 for never. FAST while a device exists, or one removed here
++         * has the alternate mode back (a re-add may be due). A removed one whose flag is 0 or
++         * unknown only waits for the dock to return: SLOW, so a long single-screen day costs one
++         * property read every SLOW_POLL_MS.
++         */
++        long pollMs(Reading reading, boolean present) {
++            if (present) return FAST_POLL_MS;
++            if (!removed) return 0;
++            return reading != null && reading.alt ? FAST_POLL_MS : SLOW_POLL_MS;
 +        }
 +
 +        /** The device was removed here (Action.REMOVE done). */
@@ -237125,7 +237161,7 @@ index 00000000000..248954c7179
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java b/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java
-index c73e1bf593b..3dba5266b74 100644
+index c73e1bf593b..31a2a09aa6b 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 @@ -33,6 +33,7 @@ import android.os.Handler;
@@ -237144,7 +237180,7 @@ index c73e1bf593b..3dba5266b74 100644
                  // GammaOS: wake up SF early (if supported) and prime the display ON fast.
                  if (isGammaTweaksEnabled()) { maybeEarlyWakeUpSurfaceFlinger(); }
                  if (isGammaTweaksEnabled()) { maybePrimeDisplayOnHotplugLocked(device); }
-@@ -246,6 +248,101 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -246,6 +248,111 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          }
      }
  
@@ -237154,7 +237190,7 @@ index c73e1bf593b..3dba5266b74 100644
 +    // alternate mode (GammaosDockGhost.ALT_PROP); once a monitor that had it has been without it for
 +    // GONE_MS, its device is removed through tryDisconnectDisplayLocked, the path a real hotplug-out
 +    // takes, so LogicalDisplayMapper arranges the panel as display 0 again. The check runs once a
-+    // second, only while a monitor device exists or one removed here waits to come back.
++    // second while a monitor device exists, every 30 s while one removed here waits for the dock.
 +    private final LongSparseArray<GammaosDockGhost.Watch> mGammaosDockWatches =
 +            new LongSparseArray<>();
 +    private boolean mGammaosDockCheckPosted;
@@ -237190,14 +237226,24 @@ index c73e1bf593b..3dba5266b74 100644
 +
 +    private void gammaosArmDockCheckLocked() {
 +        if (mGammaosDockCheckPosted) return;
-+        boolean wanted = false;
-+        for (int i = 0; i < mGammaosDockWatches.size() && !wanted; i++) {
-+            wanted = mGammaosDockWatches.valueAt(i).removed
-+                    || mDevices.get(mGammaosDockWatches.keyAt(i)) != null;
++        long delay = 0;
++        GammaosDockGhost.Reading reading = null;
++        boolean read = false;
++        for (int i = 0; i < mGammaosDockWatches.size(); i++) {
++            final GammaosDockGhost.Watch w = mGammaosDockWatches.valueAt(i);
++            final boolean present = mDevices.get(mGammaosDockWatches.keyAt(i)) != null;
++            if (!present && !w.removed) continue;
++            if (!read && !present) {
++                reading = GammaosDockGhost.parse(
++                        SystemProperties.get(GammaosDockGhost.ALT_PROP, ""));
++                read = true;
++            }
++            final long d = w.pollMs(reading, present);
++            if (d > 0 && (delay == 0 || d < delay)) delay = d;
 +        }
-+        if (!wanted) return;
++        if (delay == 0) return;
 +        mGammaosDockCheckPosted = true;
-+        getHandler().postDelayed(mGammaosDockCheck, 1000);
++        getHandler().postDelayed(mGammaosDockCheck, delay);
 +    }
 +
 +    private void gammaosDockCheckLocked() {
@@ -237246,7 +237292,7 @@ index c73e1bf593b..3dba5266b74 100644
      static int getPowerModeForState(int state) {
          switch (state) {
              case Display.STATE_OFF:
-@@ -309,6 +406,170 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -309,6 +416,170 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          }
      }
  
@@ -237417,7 +237463,7 @@ index c73e1bf593b..3dba5266b74 100644
      private final class LocalDisplayDevice extends DisplayDevice {
          private final long mPhysicalDisplayId;
          private final SparseArray<DisplayModeRecord> mSupportedModes = new SparseArray<>();
-@@ -378,6 +639,17 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -378,6 +649,17 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  new DisplayEventReceiver.FrameRateOverride[0];
          private boolean triedSamsungHal = false;
          private ISehSysInputDev samsungSysinput = null;
@@ -237435,7 +237481,7 @@ index c73e1bf593b..3dba5266b74 100644
  
          LocalDisplayDevice(IBinder displayToken, long physicalDisplayId,
                  SurfaceControl.StaticDisplayInfo staticDisplayInfo,
-@@ -469,7 +741,15 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -469,7 +751,15 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          public boolean updateDisplayPropertiesLocked(SurfaceControl.StaticDisplayInfo staticInfo,
                  SurfaceControl.DynamicDisplayInfo dynamicInfo,
                  SurfaceControl.DesiredDisplayModeSpecs modeSpecs) {
@@ -237452,7 +237498,7 @@ index c73e1bf593b..3dba5266b74 100644
                      dynamicInfo.supportedDisplayModes, dynamicInfo.preferredBootDisplayMode,
                      dynamicInfo.activeDisplayModeId, dynamicInfo.renderFrameRate, modeSpecs);
              changed |= updateStaticInfo(staticInfo);
-@@ -497,8 +777,15 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -497,8 +787,15 @@ final class LocalDisplayAdapter extends DisplayAdapter {
              // Build an updated list of all existing modes.
              ArrayList<DisplayModeRecord> records = new ArrayList<>();
              boolean modesAdded = false;
@@ -237468,7 +237514,7 @@ index c73e1bf593b..3dba5266b74 100644
                  List<Float> alternativeRefreshRates = new ArrayList<>();
                  for (int j = 0; j < displayModes.length; j++) {
                      SurfaceControl.DisplayMode other = displayModes[j];
-@@ -686,6 +973,10 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -686,6 +983,10 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          private int getLogicalDensity() {
              DensityMapping densityMapping = getDisplayDeviceConfig().getDensityMapping();
              if (densityMapping == null) {
@@ -237479,7 +237525,7 @@ index c73e1bf593b..3dba5266b74 100644
                  return (int) (mStaticDisplayInfo.density * 160 + 0.5);
              }
  
-@@ -831,6 +1122,53 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -831,6 +1132,53 @@ final class LocalDisplayAdapter extends DisplayAdapter {
              }
          }
  
@@ -237533,7 +237579,7 @@ index c73e1bf593b..3dba5266b74 100644
          @Override
          public DisplayDeviceInfo getDisplayDeviceInfoLocked() {
              final boolean forceDesktop = isForceDesktopEnabledSafe();
-@@ -957,7 +1295,8 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -957,7 +1305,8 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  mInfo.flags |= DisplayDeviceInfo.FLAG_TRUSTED;
                  // GammaOS: Secondary fixed panel is its own group AND presentation-capable
                  // even if it's an INTERNAL local display (stock behaviour on dual-screen devices).
@@ -237543,7 +237589,7 @@ index c73e1bf593b..3dba5266b74 100644
                      mInfo.flags |= DisplayDeviceInfo.FLAG_OWN_DISPLAY_GROUP;
                      mInfo.flags |= DisplayDeviceInfo.FLAG_PRESENTATION;
                      // Also show system decor when dev toggle demands it (keeps previous behavior)
-@@ -1069,7 +1408,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -1069,7 +1418,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                          }
   
                          // GammaOS: Defer follower ON until the primary display has reported ON.
@@ -237554,7 +237600,7 @@ index c73e1bf593b..3dba5266b74 100644
                              boolean shouldDefer = false;
                              synchronized (getSyncRoot()) {
                                  shouldDefer = !LocalDisplayAdapter.this.mPrimaryReportedOn;
-@@ -1340,6 +1681,16 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -1340,6 +1691,16 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  // a valid mode.
                  return;
              }
@@ -237571,7 +237617,7 @@ index c73e1bf593b..3dba5266b74 100644
  
              // Find the mode Id based on the desired mode specs. In case there is more than one
              // mode matching the mode spec, prefer the one that is in the default mode group.
-@@ -1536,6 +1887,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -1536,6 +1897,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  pw.println("  " + mSupportedModes.valueAt(i));
              }
              pw.println("mSupportedColorModes=" + mSupportedColorModes);
@@ -237581,7 +237627,7 @@ index c73e1bf593b..3dba5266b74 100644
              pw.println("mDisplayDeviceConfig=" + mDisplayDeviceConfig);
          }
  
-@@ -1765,6 +2119,7 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -1765,6 +2129,7 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                      tryConnectDisplayLocked(physicalDisplayId);
                  } else {
                      tryDisconnectDisplayLocked(physicalDisplayId);
