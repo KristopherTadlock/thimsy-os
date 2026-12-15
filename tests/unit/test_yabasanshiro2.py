@@ -133,3 +133,101 @@ class YabaSanshiro2Patches(util.TestCase):
     def test_tools_parse(self):
         ast.parse(read("manifest.py"))
         self.assertTrue(build_sh().startswith("#!/usr/bin/env bash\n"))
+
+
+class YabaSanshiro2Hotkeys(util.TestCase):
+    """Thimsy's hotkeys in YabaSanshiro 2 (yabahot52): the app had no key for them, so its game screen
+    is patched (0005) to act on the keys the profile sends."""
+
+    PATCH = "0005-thimsy-hotkeys.sh"
+
+    def profile(self):
+        import json
+        with open(os.path.join(util.MODS, "hotkeys", "yabasanshiro2.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_profile_sends_the_keys_the_patch_reads(self):
+        p = self.profile()
+        self.assertEqual(p["packages"], [PACKAGE])
+        a = p["actions"]
+        self.assertEqual(a["save_state"], {"driver": "key", "key": "F2"})
+        self.assertEqual(a["load_state"], {"driver": "key", "key": "F4"})
+        self.assertEqual(a["fast_forward"], {"driver": "key_toggle", "key": "F6"})
+        self.assertEqual(a["quit"], {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000})
+        self.assertEqual(a["rewind"], {"driver": "none"})
+        self.assertEqual(a["disc_next"], {"driver": "none"})
+        body = read("patches", self.PATCH)
+        for key, fn in (("F2", "thimsySaveState"), ("F4", "thimsyLoadState"),
+                        ("F6", "thimsyToggleFastForward"), ("F8", "thimsyExit")):
+            self.assertIn(f"KeyEvent.KEYCODE_{key} -> {fn}()", body)
+
+    def test_patch_is_last_in_the_series(self):
+        self.assertEqual(series()[-1][0], self.PATCH)
+        self.assertGreaterEqual(int(var("THIMSY_BUILD")), 3)
+
+    def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
+        """Run the script on a stand-in Yabause.kt with the two anchors (CRLF, as the source)."""
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("python3") or not shutil.which("bash"):
+            self.skipTest("needs bash and python3")
+        top = tempfile.mkdtemp(prefix="thimsy-yaba-")
+        try:
+            d = os.path.join(top, "yabause/src/android/app/src/main/java/org/uoyabause/android")
+            os.makedirs(d)
+            kt = os.path.join(d, "Yabause.kt")
+            src = ("class Yabause {\r\n"
+                   "    override fun dispatchKeyEvent(event: KeyEvent): Boolean {\r\n"
+                   "        if (menuShowing) {\r\n"
+                   "            return super.dispatchKeyEvent(event)\r\n"
+                   "        }\r\n"
+                   "\r\n"
+                   "        return super.dispatchKeyEvent(event)\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    private var menuShowing = false\r\n"
+                   "}\r\n")
+            with open(kt, "w", encoding="utf-8", newline="") as f:
+                f.write(src)
+            script = os.path.join(PATCHES, self.PATCH)
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = util.slurp(kt, text=True)
+            with open(kt, "rb") as f:
+                raw = f.read()
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "only CRLF line ends")
+            hook = out.index("if (thimsyIsHotkey(keyCode)) {")
+            self.assertLess(out.index("if (menuShowing) {"), hook)
+            self.assertLess(hook, out.index("private fun thimsyIsHotkey"))
+            self.assertLess(out.index("private fun thimsyExit()"), out.index("private var menuShowing = false"))
+            # A second run refuses (already patched), and a file without the anchors is refused.
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            with open(kt, "w", encoding="utf-8", newline="") as f:
+                f.write("class Yabause {\r\n}\r\n")
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+    def test_save_and_load_run_off_the_ui_thread_and_load_respects_hardcore(self):
+        body = read("patches", self.PATCH)
+        save = body[body.index("private fun thimsySaveState()"):body.index("private fun thimsyLoadState()")]
+        load = body[body.index("private fun thimsyLoadState()"):body.index("private fun thimsyToggleFastForward()")]
+        for part in (save, load):
+            self.assertIn("Thread {", part)
+            self.assertIn("if (thimsyStateBusy) return", part)
+            self.assertIn("runOnUiThread {", part)
+        self.assertLess(save.index("Thread {"), save.index("YabauseRunnable.savestate("))
+        self.assertLess(load.index("isHardcoreEnabled()"), load.index("Thread {"))
+        self.assertIn('.endsWith(\\".yss\\")', load)
+        self.assertIn("onNavigationItemSelected(item)", body)
+
+    def test_docs(self):
+        hotkeys = util.slurp(os.path.join(util.ROOT, "HOTKEYS.md"), text=True)
+        row = next(line for line in hotkeys.splitlines() if line.startswith("| YabaSanshiro 2"))
+        for cell in ("F2", "F4", "F6", "F8"):
+            self.assertIn(cell, row)
+        od = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
+        self.assertIn("### yabahot52-1:", od)
