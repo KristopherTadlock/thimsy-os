@@ -1682,6 +1682,16 @@ OWNER_DECISIONS_45.md dockwake52-1 to -4. Look at `adb logcat -s GammaOSNano` fo
 - [ ] 5. Unplug while the device is awake (the earlier behaviour) and unplug with the screens just off (lid/power key a moment before): both end in a single screen, the menu reachable.
 - [ ] 6. If the Cube still shows the dock's picture or the game stays on a dead display after the wake: send the log lines above and `dumpsys SurfaceFlinger | grep -i display` (dockwake52-4: system_server may need to re-read the connector too).
 
+
+### The monitor goes when the composer says nothing (dockghost52, device log of build 51): done, host-tested only, not tried on the Cube
+OWNER_DECISIONS_45.md dockghost52-1. Nano publishes `sys.gammaos.dock.dpalt`; system_server removes a monitor that lost the DisplayPort alternate mode for 8 s while the composer stays silent. Logs: `adb logcat -s GammaOSNano LocalDisplayAdapter LogicalDisplayMapper SurfaceFlinger` (system_server tags `LocalDisplayAdapter`, `LogicalDisplayMapper`); `adb shell getprop sys.gammaos.dock.dpalt`.
+- [ ] 1. Dual Screen, dock plugged (`getprop sys.gammaos.dock.dpalt` gives `1@...`, Nano logs `DisplayPort alternate mode present`), power button to sleep, unplug at the dock end, wait 15 s, wake: single screen on the built-in panel with Nano or the game, menu reachable (Quick Menu hotkey, Back hold 3 s). Expect `dock: DisplayPort alternate mode gone (sys.gammaos.dock.dpalt=0@...)` at the unplug, then `GammaOS: monitor gone: DisplayPort link/alt mode lost for N ms while HWC reported nothing; removing it (display ...)`, then LogicalDisplayMapper's `GammaOS: display 0 is ...` for the panel. `dumpsys display` no longer lists "HDMI Screen"; the built-in screen is ON.
+- [ ] 2. The same, unplugged at the monitor end (the dock stays on the Cube: the alternate mode may stay, then nothing is removed by this code; note what the log shows and whether the composer reports it), and docked mode (not Dual Screen) with the same unplug.
+- [ ] 3. Unplug while awake: the composer's hotplug-out arrives first, single screen at once as before; no `monitor gone` line (the watch ends), nothing removed twice.
+- [ ] 4. Quick replug: unplug and replug the dock within 3 s while awake and asleep: Dual Screen stays or comes back with the same roles, no `monitor gone` line.
+- [ ] 5. Re-plug after the removal in step 1: Dual Screen returns with the same Main Screen choice and mode. Note which line shows it: `display ... is back after the monitor-gone removal` after a composer `HandleHotPlugReport` plug-in, or `monitor back: ... HWC reported no plug-in; adding display ...` (then the composer was silent about the plug-in too: say whether the monitor shows a picture). If the monitor stays black, send `dumpsys SurfaceFlinger`, `dumpsys display` and the log.
+- [ ] 6. After the removal in step 1 check SurfaceFlinger is not composing for the gone monitor (`dumpsys SurfaceFlinger | grep -i "powerMode"` for Display 1 gives Off) and no `no vsync from monitor` loop in `logcat -s SurfaceFlinger`.
+
 ## PPSSPP 2.0 (owner request 2026-12-13; OWNER_DECISIONS_45 ppsspp2up52-1..2)
 
 The lead does these before a build (nothing here is downloaded or uploaded by the code work):

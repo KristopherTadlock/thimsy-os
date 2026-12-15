@@ -640,7 +640,8 @@ class HostTests(util.TestCase):
                      "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
                      "UsbGuard.AControllerWakesADockedCube", "UsbGuard.TheMtpHostHasTheEndpointsOpen",
                      "UsbGuard.TheMtpHostIsLookedForSparingly", "UsbGuard.TheMtpAppsProcessIsMeasured",
-                     "UsbGuard.StallFilesAreLookedAtBelowFuse", "UsbGuard.AdbsUsbSideWaitsWhileDocked"):
+                     "UsbGuard.StallFilesAreLookedAtBelowFuse", "UsbGuard.AdbsUsbSideWaitsWhileDocked",
+                     "UsbGuard.TheAlternateModeFlagIsPublishedWhenItChanges"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_writebuffer(self):
