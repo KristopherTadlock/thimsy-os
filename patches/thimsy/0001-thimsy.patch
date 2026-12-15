@@ -269810,10 +269810,10 @@ index 00000000000..c3852245930
 +}
 diff --git a/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
 new file mode 100644
-index 00000000000..1d04b1d6b8e
+index 00000000000..6c8ea65eda0
 --- /dev/null
 +++ b/packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,510 @@
 +package com.gammaos.shadercontrol;
 +
 +import android.content.pm.ApplicationInfo;
@@ -269972,7 +269972,7 @@ index 00000000000..1d04b1d6b8e
 +                h = dm.heightPixels;
 +            }
 +            px = NanoImeChoice.coverHeight(w, h);
-+            if (px != mCoverPx) Log.i(TAG, "keyboard area " + px + " px of " + w + "x" + h);
++            Log.i(TAG, "keyboard area " + px + " px of " + w + "x" + h);   // once per field, not per frame
 +        }
 +        mCoverPx = px;
 +        if (mInputView == null) return;
@@ -270022,6 +270022,7 @@ index 00000000000..1d04b1d6b8e
 +                mMain.postDelayed(mStartAgain, NanoImeChoice.START_RETRY_MS);
 +            } else {
 +                Log.w(TAG, "no input connection");
++                giveUp();
 +            }
 +            return;
 +        }
@@ -270029,7 +270030,11 @@ index 00000000000..1d04b1d6b8e
 +        String text = info.inputType == InputType.TYPE_NULL ? "" : fieldText(ic);
 +        File dir = getFilesDir();
 +        new File(dir, "nano_osk_out.txt").delete();
-+        if (!write(new File(dir, "nano_osk_in.txt"), text)) { Log.w(TAG, "can't write nano_osk_in.txt"); return; }
++        if (!write(new File(dir, "nano_osk_in.txt"), text)) {
++            Log.w(TAG, "can't write nano_osk_in.txt");
++            giveUp();
++            return;
++        }
 +        mReqAt = SystemClock.uptimeMillis();
 +        mReq = "ime-" + mReqAt;   // Nano age-checks ids of this form
 +        mMain.postDelayed(mPoll, POLL_MS);
@@ -270038,6 +270043,15 @@ index 00000000000..1d04b1d6b8e
 +        SystemProperties.set(PROP + "osk_hint", hint(info));
 +        SystemProperties.set(PROP + "osk_req", mReq);
 +        Log.i(TAG, "asked Nano: " + mReq + " (" + text.length() + " chars)");
++    }
++
++    /**
++     * No Nano keyboard comes up for this field: shrink the keyboard area back to 1 px and hide, so the
++     * app is not left above an empty band (the area is set before Nano is asked, see onStartInputView).
++     */
++    private void giveUp() {
++        setCover(false);
++        requestHideSelf(0);
 +    }
 +
 +    @Override
@@ -270078,7 +270092,7 @@ index 00000000000..1d04b1d6b8e
 +                Log.w(TAG, (untaken ? "Nano never took " : "Nano never answered ") + mReq);
 +                if (untaken) SystemProperties.set(PROP + "osk_req", "");
 +                mReq = null;
-+                requestHideSelf(0);
++                giveUp();
 +                return;
 +            }
 +            mMain.postDelayed(mPoll, POLL_MS);

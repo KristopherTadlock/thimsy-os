@@ -146,6 +146,23 @@ class KeyboardOfARealSize(util.TestCase):
         self.assertLess(view.index("setCover(true);"), view.index("startWithNano(info);"))
         self.assertLess(view.rindex("switchAway();"), view.index("setCover(true);"))
 
+    def test_no_nano_keyboard_leaves_no_empty_area(self):
+        """imefix52 round 1: the area is set before Nano is asked, so every exit where no Nano keyboard comes up
+        (retries used up, the field text not written, Nano never took or never answered) shrinks it back to 1 px
+        and hides; the app is not left above an empty band. The area height is logged for every field."""
+        s = self.service
+        give = arrangement.block(s, "private void giveUp() {", "\n    }\n")
+        self.assertIn("setCover(false);", give)
+        self.assertLess(give.index("setCover(false);"), give.index("requestHideSelf(0);"))
+        start = arrangement.block(s, "private void startWithNano(", "public void onFinishInputView(")
+        self.assertIn('Log.w(TAG, "no input connection");\n                giveUp();', start)
+        self.assertIn('Log.w(TAG, "can\'t write nano_osk_in.txt");\n            giveUp();\n            return;', start)
+        poll = arrangement.block(s, "private void poll() {", "private static String fieldText(")
+        self.assertIn("mReq = null;\n                giveUp();\n                return;", poll)
+        cover = arrangement.block(s, "private void setCover(boolean nano) {", "public void onStartInputView(")
+        self.assertIn('Log.i(TAG, "keyboard area " + px + " px of "', cover)
+        self.assertNotIn("if (px != mCoverPx) Log", cover)
+
     def test_the_window_takes_no_touch(self):
         """Nano's layer (0x7FFFFFF0) is above every window and Nano reads the touch screen itself (the app's
         input is dropped while its keyboard is up): the see-through window must not swallow a tap meant for
