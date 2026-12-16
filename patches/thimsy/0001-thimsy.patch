@@ -35604,10 +35604,10 @@ index 00000000000..949271ecd4a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp
 new file mode 100644
-index 00000000000..df6eea779d6
+index 00000000000..e7fa88b1460
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,374 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35653,12 +35653,30 @@ index 00000000000..df6eea779d6
 +
 +// One folder name, as the ROM-folder seeding takes them (NanoRomSeed allowedRel, NanoUriGrant): any
 +// name but "." and "..", without control characters, ':', '|' (the grant command's separator), '\\'
-+// or '/'. Spaces and other cases are names users give folders: the RG Cube's card has
-+// "Roms/Microsoft Xbox", which hakuX was never given before (drives52).
++// or '/'. Spaces inside a name are names users give folders: the RG Cube's card has
++// "Roms/Microsoft Xbox", which hakuX was never given before (drives52). Not a space at either end
++// (the grant channel trims its argument, so another folder would be granted) and only UTF-8 (the
++// property it goes through refuses anything else, which would hold back every folder).
 +bool isFolderName(const std::string& s) {
-+    if (s.empty() || s == "." || s == "..") return false;
++    if (s.empty() || s == "." || s == ".." || s.front() == ' ' || s.back() == ' ') return false;
 +    for (unsigned char c : s)
 +        if (c < 0x20 || c == 0x7f || c == ':' || c == '|' || c == '\\' || c == '/') return false;
++    for (size_t i = 0; i < s.size();) {   // well-formed UTF-8, shortest forms, no surrogates
++        const unsigned char c = (unsigned char)s[i];
++        size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
++        if (n == 0 || i + n > s.size() || (n == 2 && c < 0xC2) || (n == 4 && c > 0xF4)) return false;
++        for (size_t k = 1; k < n; k++)
++            if (((unsigned char)s[i + k] & 0xC0) != 0x80) return false;
++        if (n == 3) {
++            const unsigned char d = (unsigned char)s[i + 1];
++            if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d >= 0xA0)) return false;
++        }
++        if (n == 4) {
++            const unsigned char d = (unsigned char)s[i + 1];
++            if ((c == 0xF0 && d < 0x90) || (c == 0xF4 && d >= 0x90)) return false;
++        }
++        i += n;
++    }
 +    return true;
 +}
 +
@@ -35703,10 +35721,10 @@ index 00000000000..df6eea779d6
 +    if (sl == std::string::npos || strcasecmp(rest.substr(0, sl).c_str(), "roms") != 0) return false;
 +    const std::string name = rest.substr(sl + 1);
 +    if (!isFolderName(name)) return false;
-+    // Any length: a grant too long for the command property goes in a file (sdUriCommand). The folders'
-+    // own spelling ("Roms/Microsoft Xbox" on the card), not "ROMs/": what the URI names is what is on
-+    // the drive, on a case-sensitive one too; folderKey compares them without case.
-+    *out = Folder{volume, rest.substr(0, sl) + "/" + name};
++    // Any length: a grant too long for the command property goes in a file (sdUriCommand). The parent is
++    // spelled "ROMs/" as before, so the folders earlier builds gave hakuX keep their grants (drives52
++    // review: another spelling of the same folder would be granted anew and the old one taken back).
++    *out = Folder{volume, "ROMs/" + name};
 +    return true;
 +}
 +
@@ -35719,8 +35737,8 @@ index 00000000000..df6eea779d6
 +    const size_t colon = id.find(':');
 +    if (colon == std::string::npos) return false;
 +    const Folder f{id.substr(0, colon), id.substr(colon + 1)};
-+    if ((f.volume != "primary" && !isVolumeUuid(f.volume)) || f.rel.size() < 6
-+        || strncasecmp(f.rel.c_str(), "ROMs/", 5) != 0 || !isFolderName(f.rel.substr(5)) || folderUri(f) != uri)
++    if ((f.volume != "primary" && !isVolumeUuid(f.volume)) || f.rel.compare(0, 5, "ROMs/") != 0
++        || !isFolderName(f.rel.substr(5)) || folderUri(f) != uri)
 +        return false;
 +    *out = f;
 +    return true;
@@ -101185,10 +101203,10 @@ index 00000000000..53ffbb14303
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
-index 00000000000..9df11023768
+index 00000000000..6393e1164ce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,445 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -101384,9 +101402,26 @@ index 00000000000..9df11023768
 +}
 +
 +// A folder name vold gives a volume: its file system's UUID (FAT and exFAT 1234-ABCD, NTFS sixteen hex
-+// digits, ext4 8-4-4-4-12), hex digits and '-' only.
++// digits, ext4 8-4-4-4-12), hex digits and '-' only, or the volume's id when it has no UUID
++// (public:179,1). vold makes the folder before its file system check, which can take a while.
 +static bool isVolumeName(const std::string& n) {
++    if (n.compare(0, 7, "public:") == 0) return n.size() > 7;
 +    return n.size() >= 4 && n.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos;
++}
++
++// A path as /proc/self/mounts writes it: a space, tab, newline or backslash as \\ooo.
++static std::string unescapeMountPath(const std::string& s) {
++    std::string out;
++    for (size_t i = 0; i < s.size(); i++) {
++        if (s[i] == '\\' && i + 3 < s.size() && s[i + 1] >= '0' && s[i + 1] <= '3'
++            && s[i + 2] >= '0' && s[i + 2] <= '7' && s[i + 3] >= '0' && s[i + 3] <= '7') {
++            out += (char)((s[i + 1] - '0') * 64 + (s[i + 2] - '0') * 8 + (s[i + 3] - '0'));
++            i += 3;
++        } else {
++            out += s[i];
++        }
++    }
++    return out;
 +}
 +
 +std::string driveNotServed(const std::string& mediaRw, const std::string& mounts) {
@@ -101398,7 +101433,7 @@ index 00000000000..9df11023768
 +        if (a != std::string::npos && a < eol) {
 +            size_t b = mounts.find(' ', a + 1);
 +            if (b == std::string::npos || b > eol) b = eol;
-+            points.insert(mounts.substr(a + 1, b - a - 1));
++            points.insert(unescapeMountPath(mounts.substr(a + 1, b - a - 1)));
 +        }
 +        pos = eol + 1;
 +    }
@@ -101414,6 +101449,8 @@ index 00000000000..9df11023768
 +        // or anything mounted there. A bare folder with another name is a mount point the vendor's init
 +        // makes and never mounts (the RG Cube's usbdisk, made at every boot): no drive, nothing to wait
 +        // for (drives52: it held back every ROM-folder seed, hakuX folder sync and split-folder repair).
++        // Known, as before: a drive vold mounts but does not show apps (a USB stick it does not treat as
++        // removable storage for apps) never gets its /storage mount and is waited for in vain.
 +        const bool mounted = points.count(mediaRw + "/" + name) > 0 || points.count("/mnt/media_rw/" + name) > 0;
 +        if (!mounted && !isVolumeName(name)) continue;
 +        if (points.count("/storage/" + name) == 0) waiting = name;
@@ -216921,10 +216958,10 @@ index 00000000000..6b857c3dd45
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp
 new file mode 100644
-index 00000000000..52b7038dba3
+index 00000000000..71fbfa838a5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,488 @@
 +// hakuX's games folders kept to Game Settings (NanoHakuxSetup): which folders the Xbox system's scan
 +// candidates make, what hakuX's settings become, and the whole sync on a scratch root.
 +
@@ -217023,22 +217060,21 @@ index 00000000000..52b7038dba3
 +  ASSERT_TRUE(folderOf("/data/media/0/ROMs/xbox", &f));
 +  EXPECT_EQ("primary", f.volume);
 +  EXPECT_EQ("ROMs/xbox", f.rel);
-+  for (const char* p : {"/sdcard/ROMs/xbox/", "/storage/self/primary/ROMs/xbox"}) {
++  for (const char* p : {"/sdcard/ROMs/xbox/", "/storage/emulated/0/roms/xbox", "/storage/self/primary/ROMs/xbox"}) {
 +    ASSERT_TRUE(folderOf(p, &f)) << p;
 +    EXPECT_EQ((Folder{"primary", "ROMs/xbox"}), f) << p;
 +  }
-+  // The folders' own spelling is kept (drives52): the URI names what is on the drive.
-+  ASSERT_TRUE(folderOf("/storage/emulated/0/roms/xbox", &f));
-+  EXPECT_EQ((Folder{"primary", "roms/xbox"}), f);
-+  ASSERT_TRUE(folderOf("/storage/1A2B-3C4D/ROMs/Xbox", &f));
-+  EXPECT_EQ((Folder{"1A2B-3C4D", "ROMs/Xbox"}), f);
-+  ASSERT_TRUE(folderOf("/mnt/media_rw/1A2B-3C4D/roms/Xbox", &f));
-+  EXPECT_EQ((Folder{"1A2B-3C4D", "roms/Xbox"}), f);
++  for (const char* p : {"/storage/1A2B-3C4D/ROMs/Xbox", "/mnt/media_rw/1A2B-3C4D/roms/Xbox"}) {
++    ASSERT_TRUE(folderOf(p, &f)) << p;
++    EXPECT_EQ((Folder{"1A2B-3C4D", "ROMs/Xbox"}), f) << p;
++  }
 +  for (const char* p : {"/storage/1A2B-3C4D/xbox", "/data/media/0/ROMs", "/data/media/0/ROMs/xbox/saves",
 +                        "/data/media/0/Games/xbox", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
 +                        "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/..", "/data/media/0/ROMs/.",
 +                        "/data/media/0/ROMs/a|b", "/data/media/0/ROMs/a:b", "/data/media/0/ROMs/a\\b",
-+                        "/data/media/0/ROMs/a\tb", "relative/ROMs/xbox", ""})
++                        "/data/media/0/ROMs/a\tb", "/data/media/0/ROMs/xbox ", "/data/media/0/ROMs/ xbox",
++                        "/data/media/0/ROMs/\xe9" "t\xe9", "/data/media/0/ROMs/a\xc0\xaf" "b", "/data/media/0/ROMs/\xed\xa0\x80",
++                        "relative/ROMs/xbox", ""})
 +    EXPECT_FALSE(folderOf(p, &f)) << p;
 +}
 +
@@ -217049,17 +217085,19 @@ index 00000000000..52b7038dba3
 +  ASSERT_TRUE(folderOf("/storage/" + cube + "/ROMs/xbox", &f));
 +  EXPECT_EQ((Folder{cube, "ROMs/xbox"}), f);
 +  ASSERT_TRUE(folderOf("/mnt/media_rw/" + cube + "/roms/" + n64, &f));
-+  EXPECT_EQ((Folder{cube, "roms/" + n64}), f);
-+  // The RG Cube's card (drives52): its folders have spaces and their own case; hakuX was never given
-+  // "Roms/Microsoft Xbox" before.
++  EXPECT_EQ((Folder{cube, "ROMs/" + n64}), f);
++  // The RG Cube's card (drives52): its folders have spaces; hakuX was never given "Roms/Microsoft Xbox"
++  // before. The parent is spelled ROMs/ as for every folder hakuX was given (the card ignores case).
 +  ASSERT_TRUE(folderOf("/storage/" + cube + "/Roms/Microsoft Xbox", &f));
-+  EXPECT_EQ((Folder{cube, "Roms/Microsoft Xbox"}), f);
-+  EXPECT_EQ(std::string(kTree) + cube + "%3ARoms%2FMicrosoft%20Xbox", folderUri(f));
++  EXPECT_EQ((Folder{cube, "ROMs/Microsoft Xbox"}), f);
++  EXPECT_EQ(std::string(kTree) + cube + "%3AROMs%2FMicrosoft%20Xbox", folderUri(f));
 +  Folder back;
 +  ASSERT_TRUE(uriFolder(folderUri(f), &back));
 +  EXPECT_EQ(f, back);
 +  ASSERT_TRUE(folderOf("/data/media/0/ROMs/x.box", &f));
 +  EXPECT_EQ((Folder{"primary", "ROMs/x.box"}), f);
++  ASSERT_TRUE(folderOf("/data/media/0/ROMs/\xc3\xa9t\xc3\xa9", &f));   // UTF-8 names are names
++  EXPECT_EQ((Folder{"primary", "ROMs/\xc3\xa9t\xc3\xa9"}), f);
 +  ASSERT_TRUE(folderOf("/data/media/0/ROMs/Microsoft_Xbox_Original_Games_Collection", &f));
 +  EXPECT_EQ((Folder{"primary", "ROMs/Microsoft_Xbox_Original_Games_Collection"}), f);
 +}
@@ -225700,10 +225738,10 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..a3f0920e323
+index 00000000000..08abea2bf2a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
-@@ -0,0 +1,653 @@
+@@ -0,0 +1,658 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -226351,11 +226389,16 @@ index 00000000000..a3f0920e323
 +    EXPECT_EQ("usbdisk", driveNotServed(rw.path(), usb));
 +    EXPECT_TRUE(drivesServed(rw.path(), usb + "/dev/fuse /storage/usbdisk fuse rw 0 0\n"));
 +    // Volume names: FAT/exFAT, NTFS and ext4 UUIDs are drives even before their mount.
-+    for (const char* v : {"ABCD-1234", "0123456789ABCDEF", "12345678-9abc-def0-1234-56789abcdef0"}) {
++    for (const char* v : {"ABCD-1234", "0123456789ABCDEF", "12345678-9abc-def0-1234-56789abcdef0", "public:179,1"}) {
 +        mkdirs(rw / v);
 +        EXPECT_EQ(v, driveNotServed(rw.path(), usb + "/dev/fuse /storage/usbdisk fuse rw 0 0\n")) << v;
 +        rmdir((rw / v).c_str());
 +    }
++    // A mount point with a space is written \040 in the mounts: still that folder.
++    mkdirs(rw / "my disk");
++    const std::string spaced = usb + "/dev/fuse /storage/usbdisk fuse rw 0 0\n/dev/block/sdb1 " + rw.path() + "/my\\040disk vfat rw 0 0\n";
++    EXPECT_EQ("my disk", driveNotServed(rw.path(), spaced));
++    EXPECT_TRUE(drivesServed(rw.path(), spaced + "/dev/fuse /storage/my\\040disk fuse rw 0 0\n"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTextWrap_test.cpp
 new file mode 100644
