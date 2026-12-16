@@ -408,8 +408,23 @@ class HostTests(util.TestCase):
                      "RomSeedFlycast.ContentPathOnlyWhileEmpty", "RomSeedFlycast.ThePlayersFoldersAreNeverTouched",
                      "RomSeedFlycast.KeyOrSectionMissingAndLineEnds",
                      "RomSeedSync.FlycastGetsItsContentPathFromItsOwnEmuCfg",
-                     "RomSeedSync.FlycastWithAFolderOfTheirsIsLeftAlone", "RomSeedPlan.FlycastPlaysEverySystemAssignedToIt"):
+                     "RomSeedSync.FlycastWithAFolderOfTheirsIsLeftAlone", "RomSeedPlan.FlycastPlaysEverySystemAssignedToIt",
+                     # romseed53: every emulator that can play a system, PPSSPP, RetroArch's launch config, grants
+                     # given again to a reinstalled emulator.
+                     "RomSeedSeeders.ThePlayerThenEveryOtherEmulatorThatCanPlayIt",
+                     "RomSeedPlan.EveryEmulatorOfASystemGetsItsFolders",
+                     "RomSeedPpsspp.TheOwnersFileGetsTheFolderPinnedAndOpened", "RomSeedPpsspp.AFolderThePlayerBrowsedToStays",
+                     "RomSeedPpsspp.PpssppsOwnDefaultPlacesCountAsUnset", "RomSeedPpsspp.PinsInAnySpellingGapsAndLineEnds",
+                     "RomSeedPpsspp.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedSync.PpssppIsSeededInTheIniOnItsMemoryStick",
+                     "RomSeedSync.RetroarchSeedsEveryConfigItsLaunchesUse",
+                     "RomSeedSync.AnEmulatorWithoutItsGrantsIsGivenItsListedFoldersAgain", "RomSeedWriters.TheTable",
+                     # romseed53 review: grants read from urigrants.xml, ES-DE's folder first, non-player emulators
+                     # never opened do not hold the run open, a single setting records only what it took.
+                     "RomSeedGrants.PersistedGrantsOfAPackage", "RomSeedPlan.TheFolderInEsdesRomFolderComesFirst",
+                     "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen",
+                     "RomSeedSync.ASingleSettingRecordsOnlyWhatItTook"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
 
     def test_sdadopt(self):
         """A card's ES-DE folder used whatever the moves do (all of test/unit/NanoSdAdopt_test.cpp): a

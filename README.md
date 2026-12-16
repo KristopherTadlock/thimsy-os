@@ -453,9 +453,12 @@ Magisk only if theme downloads fail with "Failed to lock file".
 Each emulator's own ROM folders follow the ROMs folder of ES-DE. When ES-DE's
 ROM directory changes (picked in ES-DE's settings), a ROMs folder is imported in
 Game Systems, or the ES-DE card's systems are imported, Nano adds each system's
-folder to the ROM folders of the emulator that plays the system: ARMSX2's game
+folder to the ROM folders of every installed emulator that can play the system
+(not only the one chosen to play it): ARMSX2's game
 folders, Dolphin's game paths (GameCube and Wii folders), RetroArch's file
-browser start folder (the ROMs folder), Azahar's game folder, Flycast's game folder
+browser start folder (the ROMs folder, in its default config and in the one its
+launches use on the card), PPSSPP's pinned folders and the folder its Games tab
+opens at (while that is one of PPSSPP's own default places), Azahar's game folder, Flycast's game folder
 (`Dreamcast.ContentPath` in its `emu.cfg`, only while empty), WatermelonDS's and
 SeedlessDS's ROM folders (only when its file already lists folders). The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
 its per-game settings can be changed in the emulator's own menus without adding
@@ -474,8 +477,11 @@ has one) and lists it, so the emulator is set up before the first game is copied
 in; a folder you delete is not made again. Joey64's folder list is seeded too.
 M64Plus FZ keeps no folder setting (its library comes from a scan you start in
 its menu, and from every game Nano starts in it), so there is nothing to seed.
-PPSSPP and YabaSanshiro 2 are not seeded yet (see OWNER_DECISIONS_45.md,
-romseed and romlib52).
+YabaSanshiro 2 is not seeded yet (see OWNER_DECISIONS_45.md, romseed, romlib52
+and romseed53). An emulator reinstalled, or its data cleared, with its settings brought back
+from the card is given its listed folders again (WatermelonDS, ARMSX2 and
+Dolphin list only folders they hold a grant for; Nano reads what they hold
+from Android's own record).
 
 Without `ESDE_APK`, the 1.2 build has no game frontend: the home is
 Trebuchet, and games start from RetroArch and the emulator apps.

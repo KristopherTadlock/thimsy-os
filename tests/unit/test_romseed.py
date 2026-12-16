@@ -124,7 +124,9 @@ class RomSeedGlue(util.TestCase):
         self.assertIn("constexpr int kLaterTries = 20;", glue)
         # review52: only for a settings file not there yet (a running emulator gets a run when its game
         # closes, not a look every 30 s while it is played), and each request has its own tries.
-        self.assertIn('waitSettings |= r.outcome == nanoromseed::Outcome::kLater && r.note == "no settings file yet";', glue)
+        # romseed53 review: a player's missing file only (another emulator never opened is looked for at the triggers).
+        self.assertIn("waitSettings |= r.outcome == nanoromseed::Outcome::kLater && r.note == nanoromseed::kNoSettingsYet &&\n"
+                      "                                    req.players.count(r.pkg);", glue)
         self.assertIn("} else if (waitSettings && laterTries++ < kLaterTries) {", glue)
         self.assertLess(glue.index("req = std::move(sNext);"), glue.index("laterTries = 0;   // the next request has its own tries"))
         # A folder is made, never a settings file: ARMSX2.xml is the MaliSX2 pack's (a file made earlier would
@@ -181,10 +183,11 @@ class RomSeedGrantList(util.TestCase):
         self.assertIn('inline constexpr const char* kFlycastPkg = "com.flycast.emulator";', header)
         self.assertIn('inline constexpr const char* kFlycastCfgName = "emu.cfg";', header)
         self.assertIn("std::string flycastHomeAt(const std::string& root, std::string* prefs);", app_files)
-        self.assertIn("{kFlycastPkg, \"\", false, true, false, mergeFlycast},", engine)
+        self.assertIn("{kFlycastPkg, \"\", false, true, false, mergeFlycast, nullptr, true},", engine)
         self.assertIn('"Dreamcast.ContentPath"', engine)
         # The home folder is Flycast's own (flycastHomeAt), reached through the raw mount; no file is made.
-        body = function_body(glue, "                env.fileOf = [](const std::string& pkg) {")
+        self.assertIn("env.fileOf = seedFileOf;", glue)
+        body = function_body(glue, "std::string seedFileOf(const std::string& pkg) {")
         self.assertIn("pkg == nanoromseed::kFlycastPkg", body)
         self.assertIn("flycastHomeAt(std::string(), &prefs)", body)
         # Review 52: the folder is resolved, and only shared storage or a card's raw mount is edited.
@@ -197,6 +200,88 @@ class RomSeedGrantList(util.TestCase):
         # second spelling of it in the engine or the glue.
         self.assertNotIn("Sega Dreamcast", engine)
         self.assertNotIn("Sega Dreamcast", glue)
+
+
+class RomSeed53(util.TestCase):
+    """romseed53 (owner build 52 findings, 2026-12-16). The rules are host-tested in NanoRomSeed_test.cpp
+    (RomSeedSeeders, RomSeedPpsspp, RomSeedSync.RetroarchSeedsEveryConfigItsLaunchesUse,
+    RomSeedSync.AnEmulatorWithoutItsGrantsIsGivenItsListedFoldersAgain, RomSeedGrants,
+    RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen, RomSeedSync.ASingleSettingRecordsOnlyWhatItTook);
+    these pin the device glue."""
+
+    def test_every_installed_emulator_that_can_play_a_system(self):
+        """romseed53-1 (owner): the follower takes each system's player and the other installed emulators with
+        a writer that can play it; a folder is made only for the player; the key follows the emulators."""
+        (glue,) = shipped(self, "NanoMenuRomSeed.cpp")
+        body = function_body(glue, "void NanoMenu::romSeedFollow() {")
+        self.assertIn("std::vector<std::string> seeders = seedersOf(s);", body)
+        self.assertIn("req.key += systemKey(s, pkgs);", body)
+        # The systems are copied only after the done key (review51: a library is not copied at every trigger).
+        self.assertLess(body.index("if (!awaitedSettingsArrived(await)) return;"), body.index("for (size_t i : which) req.systems.push_back(mXmbSystems[i]);"))
+        self.assertIn("if (playerSeeds && s.isStandalone() && s.scanSources.empty()", body)
+        self.assertIn("systems.push_back(nanoromseed::SystemFolders{s.id, other, dirs, std::string()});", body)
+        seeders = function_body(glue, "std::vector<std::string> seedersOf(const NanoMenu::XmbSystem& s) {")
+        self.assertIn("nanoromseed::seedersFor({s.id, s.romDir, esde}, player, raCan)", seeders)
+        self.assertIn('if (p == player || dirThere("/data/data/" + p)) out.push_back(p);', seeders)
+        self.assertIn('k.compare(0, 5, "core:") == 0', seeders)
+
+    def test_retroarch_every_config_and_its_folder_in_the_key(self):
+        """romseed53-5: the default config and the one launches pass are both seeded; RetroArch's folder setting
+        is in the key (the boot run came before Nano set it)."""
+        (glue,) = shipped(self, "NanoMenuRomSeed.cpp")
+        self.assertIn("return nanora::raRawPath(nanora::raLaunchConfig(std::string(), false, false));", glue)
+        self.assertIn("env.moreFilesOf = seedMoreFilesOf;", glue)
+        self.assertIn("more.push_back(nanora::raRawPath(nanora::raLaunchConfigNow(dir, nullptr)));",
+                      function_body(glue, "std::vector<std::string> seedMoreFilesOf(const std::string& pkg) {"))
+        self.assertIn('req.key += req.romsRoot + "\\n" + raDir + "\\n" + readSelfMounts();', glue)
+
+    def test_ppsspp_ini_on_its_memory_stick(self):
+        """romseed53-2: PPSSPP's ppsspp.ini on its memory stick (memstick_dir.txt), resolved and used only on
+        shared storage or a card's raw mount, plain paths, never made."""
+        header, engine, glue = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp")
+        self.assertIn('inline constexpr const char* kPpssppPkg = "org.ppsspp.ppsspp";', header)
+        self.assertIn('inline constexpr const char* kPpssppIniRel = "/PSP/SYSTEM/ppsspp.ini";', header)
+        self.assertIn("{kPpssppPkg, \"\", false, true, false, mergePpsspp, mergePpssppAt},", engine)
+        self.assertIn("env.fileOf = seedFileOf;", glue)
+        body = function_body(glue, "std::string seedFileOf(const std::string& pkg) {")
+        self.assertIn("pkg == nanoromseed::kPpssppPkg", body)
+        self.assertIn("const std::string stick = ppssppMemstickAt(std::string());", body)
+        self.assertIn("return r + nanoromseed::kPpssppIniRel;", body)
+        self.assertNotIn("O_CREAT", function_body(glue, "void NanoMenu::romSeedFollow() {"))
+
+    def test_grants_read_from_what_the_emulator_holds(self):
+        """romseed53-4 (review): what an emulator holds is read from system_server's urigrants.xml (a reinstall
+        and a data clear both drop its grants; an install id kept by Nano missed the data clear); its change
+        is in the key; a file Nano cannot read gives nothing again (said once)."""
+        (glue,) = shipped(self, "NanoMenuRomSeed.cpp")
+        self.assertIn('constexpr const char* kUriGrantsFile = "/data/system/urigrants.xml";', glue)
+        self.assertNotIn("nano_romseed_granted", glue)
+        self.assertNotIn("st_ino", glue)
+        body = function_body(glue, "std::set<std::string> grantedOf(const std::string& pkg) {")
+        self.assertIn("if (fd < 0 && errno == ENOENT) return keys;", body)
+        self.assertIn("nanoromseed::persistedGrants(text, pkg, &keys)", body)
+        self.assertIn("return offeredOf(pkg);", body)
+        self.assertIn("env.grantedOf = grantedOf;", glue)
+        follow = function_body(glue, "void NanoMenu::romSeedFollow() {")
+        self.assertIn("if (stat(kUriGrantsFile, &ug) == 0)", follow)
+
+    def test_only_players_settings_hold_the_run_open(self):
+        """romseed53 review: an emulator that is no player and never opened does not keep every trigger seeding;
+        its file is looked for at the triggers (sAwait) and the run repeats once it is there."""
+        (glue,) = shipped(self, "NanoMenuRomSeed.cpp")
+        follow = function_body(glue, "void NanoMenu::romSeedFollow() {")
+        self.assertIn("req.players.insert(playerOf(s));", follow)
+        self.assertIn("if (nanoromseed::allSettled(reports, req.players)) {", follow)
+        self.assertIn("sAwait = std::move(await);", follow)
+        self.assertIn("if (req.key == sDoneKey && !again) return;", follow)
+        self.assertIn("req.players.count(r.pkg);", follow)
+
+    def test_docs(self):
+        od = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
+        for n in range(1, 7):
+            self.assertIn(f"romseed53-{n}", od)
+        self.assertIn("romseed-2: which folders each emulator gets (the player-only rule superseded by romseed53-1)", od)
+        self.assertIn("romseed53", util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True))
 
 
 class RomSeedBuildAndDocs(util.TestCase):
