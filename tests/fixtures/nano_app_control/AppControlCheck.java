@@ -223,6 +223,83 @@ public final class AppControlCheck {
             expect(c.due("p", c.current("p"), false, held.holds("p")), "nothing held again");
             expect(c.due("q", c.current("q"), false, false), "another package");
         });
+        run("a_suspend_that_froze_everything_is_ok", () -> {
+            final int ok = NanoAppSuspendPolicy.suspendRound(1, 0, 1, 0, 0);
+            expect(ok == NanoAppSuspendPolicy.OK, "one process, frozen at once: " + ok);
+            expect(NanoAppSuspendPolicy.suspendRound(2, 0, 2, 3, 60) == NanoAppSuspendPolicy.OK,
+                    "frozen in a later round");
+            expect(NanoAppSuspendPolicy.suspendRound(1, 0, 1, 7, 500) == NanoAppSuspendPolicy.OK,
+                    "frozen however late");
+        });
+        run("a_busy_binder_is_tried_again_while_time_is_left", () -> {
+            // Dolphin, build 52: binder transactions in flight at the raise (EAGAIN).
+            expect(NanoAppSuspendPolicy.suspendRound(0, 1, 1, 0, 20) == NanoAppSuspendPolicy.ROUND_AGAIN,
+                    "the first round busy");
+            expect(NanoAppSuspendPolicy.suspendRound(1, 1, 2, 2, 90) == NanoAppSuspendPolicy.ROUND_AGAIN,
+                    "one of two frozen, the other busy");
+            expect(NanoAppSuspendPolicy.suspendRound(0, 1, 1, 0, NanoAppSuspendPolicy.FREEZE_BUDGET_MS
+                    - NanoAppSuspendPolicy.FREEZE_ROUND_GAP_MS) == NanoAppSuspendPolicy.ROUND_AGAIN,
+                    "the last round that still fits the budget");
+        });
+        run("a_busy_binder_with_no_time_or_round_left_is_not_frozen", () -> {
+            expect(NanoAppSuspendPolicy.suspendRound(0, 1, 1, 0, NanoAppSuspendPolicy.FREEZE_BUDGET_MS)
+                    == NanoAppSuspendPolicy.NOT_FROZEN, "the budget spent");
+            expect(NanoAppSuspendPolicy.suspendRound(0, 1, 1, NanoAppSuspendPolicy.FREEZE_ROUNDS - 1, 30)
+                    == NanoAppSuspendPolicy.NOT_FROZEN, "the rounds spent");
+            expect(NanoAppSuspendPolicy.FREEZE_ROUNDS >= 4 && NanoAppSuspendPolicy.FREEZE_BUDGET_MS <= 200,
+                    "a few tries within about 150 ms");
+            // Rounds are bounded however the clock runs: FREEZE_ROUNDS at most.
+            int rounds = 0;
+            while (NanoAppSuspendPolicy.suspendRound(0, 1, 1, rounds, 0) == NanoAppSuspendPolicy.ROUND_AGAIN) rounds++;
+            expect(rounds + 1 == NanoAppSuspendPolicy.FREEZE_ROUNDS, "rounds " + (rounds + 1));
+        });
+        run("a_failed_freeze_is_not_tried_again", () -> {
+            expect(NanoAppSuspendPolicy.suspendRound(0, 0, 1, 0, 0) == NanoAppSuspendPolicy.NOT_FROZEN,
+                    "nothing frozen, nothing busy");
+            expect(NanoAppSuspendPolicy.suspendRound(1, 0, 2, 0, 0) == NanoAppSuspendPolicy.PARTIAL,
+                    "one of two frozen, the other failed");
+            expect(NanoAppSuspendPolicy.suspendRound(1, 1, 2, NanoAppSuspendPolicy.FREEZE_ROUNDS - 1, 0)
+                    == NanoAppSuspendPolicy.PARTIAL, "one frozen, the other still busy at the end");
+        });
+        run("not_frozen_is_its_own_status", () -> {
+            final int[] all = {NanoAppSuspendPolicy.OK, NanoAppSuspendPolicy.PARTIAL, NanoAppSuspendPolicy.UNSUPPORTED,
+                    NanoAppSuspendPolicy.REFUSED, NanoAppSuspendPolicy.NOT_RUNNING, NanoAppSuspendPolicy.DENIED,
+                    NanoAppSuspendPolicy.SUPERSEDED, NanoAppSuspendPolicy.NOT_FROZEN};
+            for (int i = 0; i < all.length; i++) {
+                for (int j = i + 1; j < all.length; j++) expect(all[i] != all[j], all[i] + " twice");
+                expect(all[i] != NanoAppSuspendPolicy.ROUND_AGAIN, "ROUND_AGAIN is never a reply");
+            }
+            expect(NanoAppSuspendPolicy.FREEZE_FROZEN != NanoAppSuspendPolicy.FREEZE_BUSY
+                    && NanoAppSuspendPolicy.FREEZE_BUSY != NanoAppSuspendPolicy.FREEZE_FAILED
+                    && NanoAppSuspendPolicy.FREEZE_FROZEN != NanoAppSuspendPolicy.FREEZE_FAILED, "freeze results");
+        });
+        run("players_stay_paused_only_while_something_is_frozen", () -> {
+            expect(NanoAppSuspendPolicy.keepPlayersPaused(NanoAppSuspendPolicy.OK), "ok");
+            expect(NanoAppSuspendPolicy.keepPlayersPaused(NanoAppSuspendPolicy.PARTIAL), "partial");
+            for (int st : new int[] {NanoAppSuspendPolicy.NOT_FROZEN, NanoAppSuspendPolicy.SUPERSEDED,
+                    NanoAppSuspendPolicy.REFUSED, NanoAppSuspendPolicy.NOT_RUNNING, NanoAppSuspendPolicy.UNSUPPORTED}) {
+                expect(!NanoAppSuspendPolicy.keepPlayersPaused(st), "status " + st + ": started again");
+            }
+        });
+        run("a_resume_between_rounds_supersedes_the_next_round", () -> {
+            // A round admits the suspend again with the time it was made: the same time is admitted, a
+            // resume made later and carried out between rounds wins (the next round is SUPERSEDED).
+            final NanoAppSuspendPolicy.Ordering o = new NanoAppSuspendPolicy.Ordering();
+            expect(o.admit("p", 100, 0), "round 1");
+            expect(o.admit("p", 100, 0), "round 2, nothing since");
+            expect(o.admit("p", 150, 0), "the resume made after it");
+            expect(!o.admit("p", 100, 0), "round 3: superseded");
+        });
+        run("the_start_report_is_kept_for_the_logs", () -> {
+            final NanoAppSuspendPolicy.StartedPlayers s = new NanoAppSuspendPolicy.StartedPlayers();
+            expect(!s.hasReached(5), "nothing yet");
+            s.started(new int[] {5}, 0);
+            expect(!s.hasReached(5), "started, not reported");
+            s.reached(5);
+            expect(s.hasReached(5), "reported STARTED");
+            s.started(new int[] {5}, 10);
+            expect(!s.hasReached(5), "a new start clears it");
+        });
         if (sFails.isEmpty()) System.out.println("ALL PASSED");
     }
 }

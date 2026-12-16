@@ -41,7 +41,11 @@ CHECKS = ("apps_may_be_suspended", "never_suspended", "only_root_may_ask", "sync
           "an_old_resume_never_thaws_a_newer_suspend", "a_close_always_goes_ahead_and_supersedes_older_requests",
           "a_start_not_reported_yet_still_counts_as_playing", "a_player_still_paused_after_its_resume_is_started_again",
           "a_player_that_played_and_then_paused_itself_is_left_paused",
-          "a_check_of_an_earlier_resume_is_dropped_by_a_suspend_that_began_since")
+          "a_check_of_an_earlier_resume_is_dropped_by_a_suspend_that_began_since",
+          "a_suspend_that_froze_everything_is_ok", "a_busy_binder_is_tried_again_while_time_is_left",
+          "a_busy_binder_with_no_time_or_round_left_is_not_frozen", "a_failed_freeze_is_not_tried_again",
+          "not_frozen_is_its_own_status", "players_stay_paused_only_while_something_is_frozen",
+          "a_resume_between_rounds_supersedes_the_next_round", "the_start_report_is_kept_for_the_logs")
 
 
 def section(patch, path):
@@ -135,7 +139,7 @@ class Wiring(util.TestCase):
         """Binder first (calls into the app fail fast: the SIGSTOP deadlock), then the cgroup; sticky, so
         OomAdjuster leaves a TOP app frozen; the thaw is binder then cgroup and never kills (D6)."""
         text = added(self.patch, OPTIMIZER)
-        suspend = text[text.index("boolean thimsySuspendLSP"):text.index("boolean thimsyResumeLSP")]
+        suspend = text[text.index("int thimsySuspendLSP"):text.index("boolean thimsyResumeLSP")]
         self.assertIn("opt.setFreezeSticky(true);", suspend)
         self.assertLess(suspend.index("freezeBinder(pid, true"), suspend.index("Process.setProcessFrozen(pid, app.uid, true)"))
         resume = text[text.index("boolean thimsyResumeLSP"):]
@@ -185,7 +189,7 @@ class Wiring(util.TestCase):
         self.assertIn("NanoAppSuspendClient.h", rescue)
         # The status codes match, the new one included.
         policy = arrangement.new_file(self.patch, POLICY)
-        for name in ("OK", "PARTIAL", "UNSUPPORTED", "REFUSED", "NOT_RUNNING", "DENIED", "SUPERSEDED"):
+        for name in ("OK", "PARTIAL", "UNSUPPORTED", "REFUSED", "NOT_RUNNING", "DENIED", "SUPERSEDED", "NOT_FROZEN"):
             value = re.search(r"public static final int " + name + r" = (\d+);", policy).group(1)
             const = "k" + "".join(w.capitalize() for w in name.split("_"))
             self.assertRegex(header, r"constexpr int " + const + r" = " + value + ";")
@@ -234,7 +238,7 @@ class Wiring(util.TestCase):
         service = arrangement.new_file(self.patch, SERVICE)
         # Both places that start players (the resume, and a suspend that froze nothing) go through it.
         self.assertEqual(service.count("audio.thimsyStartPlayers("), 1)
-        self.assertEqual(service.count("startPlayers(pkg, uid, players);"), 2)
+        self.assertEqual(service.count("startPlayers(pkg, uid, players, "), 2)
         body = service[service.index("private void recheckPlayers("):service.index("private int terminate(")]
         self.assertIn("RECHECK_DELAYS_MS", body)
         # A suspend counts up before it pauses a player, and a check of an earlier resume is dropped by
@@ -255,6 +259,49 @@ class Wiring(util.TestCase):
         self.assertLess(body.index("synchronized (sAudioLock) {"), body.index("sChecks.due("))
         self.assertLess(body.index("sChecks.due("), body.index("done = audio.thimsyRecheckPlayers(uid, players);"))
         self.assertIn("BackgroundThread.getHandler()", body)
+
+    def test_a_busy_binder_is_tried_again_outside_the_locks(self):
+        """pause53 (Dolphin ran on under the Quick Menu, build 52 08:39): one binder freeze of at most 20 ms per
+        process under mAm, answered FROZEN, BUSY or FAILED; the service tries busy ones again in rounds with
+        the locks let go between them (the sleep outside synchronized (mAm)), each round admitting the
+        suspend again and checking its caller; the audio is paused once and started again only when
+        nothing is frozen in the end; NOT_FROZEN when nothing could be."""
+        opt = added(self.patch, OPTIMIZER)
+        lsp = opt[opt.index("int thimsySuspendLSP"):opt.index("boolean thimsyResumeLSP")]
+        self.assertEqual(lsp.count("freezeBinder(pid, true, THIMSY_FREEZE_BINDER_TIMEOUT_MS)"), 1)
+        self.assertIn("THIMSY_FREEZE_BINDER_TIMEOUT_MS = 20;", opt)
+        self.assertIn("return com.android.server.gammaos.NanoAppSuspendPolicy.FREEZE_BUSY;", lsp)
+        self.assertNotIn("return true", lsp)
+        self.assertNotIn("return false", lsp)
+        service = arrangement.new_file(self.patch, SERVICE)
+        freeze = service[service.index("private int suspendFreeze("):service.index("private void resumeFrozenLocked(")]
+        loop = freeze[freeze.index("for (int round = 0; ; round++)"):]
+        sleep = loop.index("SystemClock.sleep(NanoAppSuspendPolicy.FREEZE_ROUND_GAP_MS)")
+        self.assertLess(sleep, loop.index("synchronized (mAm)"))
+        self.assertLess(loop.index("synchronized (mAm)"), loop.index("sOrdering.admit("))
+        self.assertLess(sleep, loop.index("token.isBinderAlive()"))
+        self.assertIn("NanoAppSuspendPolicy.suspendRound(frozen, busy, total, round,", loop)
+        self.assertIn("if (outcome == NanoAppSuspendPolicy.NOT_FROZEN) return outcome;", loop)
+        self.assertIn('"suspend " + pkg + ": busy, try "', loop)
+        susp = service[service.index("private int suspend("):service.index("private int suspendFreeze(")]
+        self.assertEqual(susp.count("audio.thimsyPausePlayers(uid)"), 1)
+        self.assertEqual(susp.count("suspendFreeze("), 1)
+        self.assertIn("!NanoAppSuspendPolicy.keepPlayersPaused(status) || !sRegistry.isSuspended(pkg)", susp)
+        self.assertIn("} finally {", susp)
+
+    def test_audio_diagnostics_log_states_and_suspend_length(self):
+        """pause53 (PPSSPP's sound after the Button Map): the start and each check log every player's state,
+        and the service logs how long the app was suspended; only at a resume, never per frame."""
+        monitor = added(self.patch, MONITOR)
+        start = monitor[monitor.index("void thimsyStartPlayers("):monitor.index("boolean thimsyRecheckPlayers(")]
+        self.assertIn('"Thimsy: starting uid:"', start)
+        recheck = monitor[monitor.index("boolean thimsyRecheckPlayers("):]
+        self.assertIn('"Thimsy: check uid:"', recheck)
+        self.assertIn("mThimsyStarted.hasReached(piid)", recheck)
+        service = arrangement.new_file(self.patch, SERVICE)
+        self.assertIn("sSuspendedAtMs.putIfAbsent(pkg, SystemClock.uptimeMillis());", service)
+        self.assertIn("final Long at = sSuspendedAtMs.remove(pkg);", service)
+        self.assertIn('", suspended " + suspendedMs + " ms', service)
 
     def test_selinux_type_and_context(self):
         self.assertIn("type thimsy_app_control_service, system_server_service, service_manager_type;",

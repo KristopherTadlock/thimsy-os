@@ -105,6 +105,74 @@ class Programs(util.TestCase):
                            "SuspendPlan.CloseKillsFrozenWithoutAThawFirst",
                            "SuspendPlan.ASuspendWithNoAnswerStillGetsItsResume")
 
+    def test_a_suspend_that_froze_nothing_is_tried_again(self):
+        """pause53 (Dolphin ran on under the Quick Menu, build 52): NOT_FROZEN is a Retry for a suspend only; it
+        is tried again after 200, 400 and 800 ms and counts as suspended meanwhile (no duplicate); a Resume,
+        a Terminate or a close cancels it, so a game is never frozen after its menu closed; then it gives up;
+        the Button Map asks again only when the Quick Menu's suspend did not take."""
+        self.expect_passed(self.run_program("suspendplan"), "SuspendRetry.NotFrozenIsARetryForASuspendOnly",
+                           "SuspendRetry.ASuspendThatFrozeNothingIsTriedAgainAndCountsMeanwhile",
+                           "SuspendRetry.AResumeCancelsAScheduledRetryAndIsNotSent",
+                           "SuspendRetry.AResumeWhileTheRetryIsOnTheWireIsSentAndNoFurtherTryFollows",
+                           "SuspendRetry.TheTriesRunOutThenItIsNotSuspended",
+                           "SuspendRetry.ARetryForOneTargetDoesNotHoldBackAnother",
+                           "SuspendRetry.ATerminateOrACloseOutsideTheQueueCancelsARetry",
+                           "SuspendRetry.ARetryOfAForgottenSuspendOnTheWireIsNotScheduled",
+                           "SuspendRetry.TheButtonMapAsksAgainOnlyWhenTheFirstSuspendDidNotTake",
+                           "SuspendRetry.TheButtonMapFromASingleScreenQuickMenuAsksAgainNeverInDualScreen",
+                           "SuspendRetry.TheRevertWaitsOnlyForWhatCanBeSentWithinItsWait",
+                           "SuspendRetry.CloseKeyNamesForTheLogs")
+
+    def test_the_overlay_asks_again_and_the_worker_waits_for_retries(self):
+        """The wiring a host build can't run: overlayPauseApp's guard asks the queue, the worker sends a due
+        retry and logs a give-up, nano-rescue counts NOT_FROZEN as a failure, the closes are logged with
+        their key."""
+        from tests.unit import test_nano_app_control as appctl
+        patch = util.slurp(PATCH, text=True)
+
+        def text(rel):   # what the patch adds to rel (each of these files may be one the patch only changes)
+            return appctl.added(patch, rel)
+        overlay = text(NANO + "/NanoMenuOverlay.cpp")
+        body = overlay
+        self.assertIn("nanosuspend::needsSuspend(mRaiseSuspended,", body)
+        self.assertIn("nanoappctl::Client::get().suspended(overlaySuspendTarget())", body)
+        self.assertNotIn("if (mRaiseSuspended || !mRaiseFocus.any()) return;", body)
+        self.assertNotIn("if (mRaiseSuspended || !mRaiseFocus.any()) return;",
+                         arrangement.shipped_text(patch, NANO + "/NanoMenuOverlay.cpp") or "")
+        client = text(NANO + "/NanoAppSuspendClient.cpp")
+        self.assertIn("mQueue.promoteDue(workerNowMs());", client)
+        self.assertIn("mQueue.sent(r, how, workerNowMs())", client)
+        self.assertIn("nanosuspend::sentOutcome(r.op, status)", client)
+        self.assertIn("could not be suspended (busy)", client)
+        wait = client[client.index("bool Client::waitSent("):]
+        wait = wait[:wait.index("\n}\n")]
+        self.assertIn("mQueue.settledBy(deadlineMs)", wait)
+        # A Resume that cancels a scheduled retry wakes waitSent (review: it used to sit out its whole wait).
+        push = client[client.index("void Client::push("):]
+        push = push[:push.index("\n}\n")]
+        self.assertIn("const bool hadRetry = mQueue.retrying(t);", push)
+        self.assertLess(push.index("if (hadRetry && !mQueue.retrying(t)) mCv.notify_all();"), push.index("return;"))
+        rw = client[client.index("bool Client::resumeAndWait("):]
+        rw = rw[:rw.index("\n}\n")]
+        self.assertLess(rw.index("if (hadRetry && !mQueue.retrying(t)) mCv.notify_all();"), rw.index("return true;"))
+        # The Button Map opened in place from a single screen Quick Menu asks again (review: nothing on that
+        # path called overlayPauseApp); Dual Screen still goes through overlayMenuRaised (no pause, R2).
+        bmap_open = text(NANO + "/NanoMenuButtonMap.cpp")
+        bmap_open = bmap_open[bmap_open.index("bool NanoMenu::bmapChordKey("):]
+        bmap_open = bmap_open[:bmap_open.index("\n}\n")]
+        raised = bmap_open.index("if (mDualTouchOnly) overlayMenuRaised(nanosuspend::RaiseKind::ButtonMap);")
+        again = bmap_open.index("else if (nanosuspend::bmapAsksSuspendAgain(overGame, mDualTouchOnly, mSecondPadRaise, "
+                                "mRaiseSuspended))\n        overlayPauseApp(true);")
+        self.assertLess(bmap_open.index("ui->open = true;"), raised)
+        self.assertLess(raised, again)
+        header = text(NANO + "/NanoAppSuspendClient.h")
+        self.assertIn("constexpr int kNotFrozen = 7;", header)
+        rescue = text(RESCUE)
+        self.assertIn("status == nanoappctl::kOk || status == nanoappctl::kPartial) return CallResult::Ok;", rescue)
+        bmap = text(NANO + "/NanoMenuButtonMap.cpp")
+        self.assertIn('ALOGI("buttonmap: closed by %s', bmap)
+        self.assertIn("nanosuspend::closeKeyName(mLastKeyDownCode)", overlay)
+
     def test_dual_screen_touch_only_decision(self):
         """Dual Screen over a game (dualfocus48, D1, R1, R2): the Quick Menu, Applications and power-hold menus are
         touch-only, so they neither freeze the game nor drop its input nor read the pad; a single screen and a

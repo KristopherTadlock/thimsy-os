@@ -287,7 +287,10 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         self.assertLess(call.index("waitSent("), call.index("runDisplayCmd("))
         client = self.left(NANO + "NanoAppSuspendClient.cpp")
         wait = dual.function(client, "bool Client::waitSent(int timeoutMs) {")
-        self.assertIn("!mQueue.inFlight() && mQueue.empty()", wait)
+        self.assertIn("mQueue.settledBy(deadlineMs)", wait)
+        plan = self.left(NANO + "NanoSuspendPlan.h")
+        settled = plan[plan.index("bool settledBy(int64_t deadlineMs) const {"):]
+        self.assertIn("if (mHasInFlight || !mPending.empty()) return false;", settled[:settled.index("\n    }\n")])
         self.assertIn("bool waitSent(int timeoutMs);", self.left(NANO + "NanoAppSuspendClient.h"))
 
     def test_a_keep_needs_no_refreeze(self):
