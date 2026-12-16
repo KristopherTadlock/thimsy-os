@@ -232,7 +232,7 @@ class DualFocusReview49(dual.Sections):
     def test_the_controller_view_gives_the_pad_back_on_close(self):
         bmap = self.left(NANO + "NanoMenuButtonMap.cpp")
         self.assertIn("mBmapOverTouchOnly = mDualTouchOnly;", bmap)
-        close = dual.function(bmap, "void NanoMenu::bmapClose(bool resumeApp) {")
+        close = dual.function(bmap, "void NanoMenu::bmapClose(bool resumeApp, const char* why) {")
         self.assertIn("overlayMenuRaised(nanosuspend::RaiseKind::QuickMenu);", close)
         self.assertIn("if (applicationsViewOpen()) overlayMenuRaised(nanosuspend::RaiseKind::Applications);", close)
 
