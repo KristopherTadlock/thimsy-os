@@ -18693,10 +18693,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..d4c8df65241
+index 00000000000..9fcd58a8ef4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1640 @@
+@@ -0,0 +1,1652 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19425,6 +19425,7 @@ index 00000000000..d4c8df65241
 +        {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
 +        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
 +        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
++        {"yabasanshiro2", "saturn"},
 +    };
 +    for (const auto& f : kFirst) if (emulator == f.first) return f.second;
 +    return std::string();
@@ -19521,6 +19522,15 @@ index 00000000000..d4c8df65241
 +            c.systemId = in.launchSystem;
 +        else if (cm && !cm->systems.empty())
 +            c.systemId = cm->systems[0];
++        return c;
++    }
++    // Nano's launch record is this app's only when Nano launched it (or another package of the same
++    // emulator: DraStic's host); an app started outside Nano after a Nano launch of another game
++    // would get that game's console and ROM.
++    std::string launched = emulatorForPackage(in.profiles, in.launchApp);
++    if (launched == "drastic-nano") launched = "drastic";
++    if (in.fgPkg != in.launchApp && launched != (c.emulator == "drastic-nano" ? "drastic" : c.emulator)) {
++        c.systemId = defaultSystemFor(c.emulator);
 +        return c;
 +    }
 +    c.systemId = in.launchSystem.empty() ? defaultSystemFor(c.emulator) : in.launchSystem;
@@ -20273,7 +20283,8 @@ index 00000000000..d4c8df65241
 +        "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
 +        "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
 +        "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
-+        "Settings file not readable by WatermelonDS, defaults shown", "Left stick: %s mode",
++        "Settings file not readable by WatermelonDS, defaults shown",
++        "Settings file not readable by YabaSanshiro 2, defaults shown", "3D pad mode not shown", "Left stick: %s mode",
 +        "Right stick: %s mode", "This game may add its own keys", "Game remap: %s", "Folder remap: %s",
 +        "Core remap: %s", "Analog controller", "DualShock", "Buttons shifted clockwise (core option)", "Action",
 +        // the generic button names, and the readers' action and row names
@@ -20281,6 +20292,7 @@ index 00000000000..d4c8df65241
 +        "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
 +        "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
 +        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
++        "YabaSanshiro 2 menu",
 +        "Close game", "Close lid", "Swap screens", "Touch cursor",
 +        // retropad.json's console controls and notes (printed letters and symbols stay as they are)
 +        "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",
@@ -23480,10 +23492,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..4ac31f9f355
+index 00000000000..5d7d733e71e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,2503 @@
+@@ -0,0 +1,2677 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25960,6 +25972,179 @@ index 00000000000..4ac31f9f355
 +}
 +
 +// ============================================================================================
++// YabaSanshiro 2 (org.devmiyax.yabasanshioro2, Thimsy's build of 1.20.55)
++// ============================================================================================
++
++namespace {
++
++// keymap_v2.json's keys in the order PadManagerV16.kt loadSettings() puts them into its keymap
++// (input code -> Saturn button, a HashMap): a code two keys share presses only the later key's button.
++enum YabaSlot : int {
++    kYUp, kYDown, kYLeft, kYRight, kYLTrig, kYRTrig, kYStart, kYA, kYB, kYC, kYX, kYY, kYZ,
++    kYAnX, kYAnY, kYAnL, kYAnR, kYMenu, kYSlots
++};
++const char* const kYabaKeys[kYSlots] = {
++    "BUTTON_UP", "BUTTON_DOWN", "BUTTON_LEFT", "BUTTON_RIGHT", "BUTTON_LEFT_TRIGGER", "BUTTON_RIGHT_TRIGGER",
++    "BUTTON_START", "BUTTON_A", "BUTTON_B", "BUTTON_C", "BUTTON_X", "BUTTON_Y", "BUTTON_Z", "PERANALOG_AXIS_X",
++    "PERANALOG_AXIS_Y", "PERANALOG_AXIS_LTRIGGER", "PERANALOG_AXIS_RTRIGGER", "MENU"};
++// The Saturn pad's anchor each slot presses in the digital pad mode: a key on a 3D pad trigger slot is
++// the trigger (onKeyDown turns PERANALOG_AXIS_*TRIGGER into BUTTON_*_TRIGGER); the stick slots and
++// MENU press none.
++const char* const kYabaAnchor[kYSlots] = {
++    "dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-l", "btn-r", "btn-start", "btn-a", "btn-b", "btn-c",
++    "btn-x", "btn-y", "btn-z", "", "", "btn-l", "btn-r", ""};
++constexpr const char* kYabaKeymap =
++    "/storage/emulated/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json";
++
++// The file the app writes when there is none, by the player-1 pad's vendor and product
++// (PadManagerV16.kt loadSettings(); a keyboard's is left out: the map is opened from a pad).
++const char* yabaDeviceDefault(const DeviceId& dev) {
++    static const char kHead[] =
++        "{\"BUTTON_UP\":-2147450864,\"BUTTON_DOWN\":-2147483632,\"BUTTON_LEFT\":-2147450865,\"BUTTON_RIGHT\":-2147483633,";
++    static const std::string kRetroidPocketPro = std::string(kHead) +
++        "\"BUTTON_LEFT_TRIGGER\":-2147483625,\"BUTTON_RIGHT_TRIGGER\":-2147483626,\"BUTTON_START\":108,\"BUTTON_A\":96,"
++        "\"BUTTON_B\":97,\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
++        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048169,\"PERANALOG_AXIS_RTRIGGER\":-1879048170,"
++        "\"MENU\":109,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
++    static const std::string kOdin = std::string(kHead) +
++        "\"BUTTON_LEFT_TRIGGER\":65535,\"BUTTON_RIGHT_TRIGGER\":65535,\"BUTTON_START\":108,\"BUTTON_A\":96,\"BUTTON_B\":97,"
++        "\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
++        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":104,\"PERANALOG_AXIS_RTRIGGER\":105,\"MENU\":109,"
++        "\"IS_LTRIGGER_ANALOG\":false,\"IS_RTRIGGER_ANALOG\":false}";
++    static const std::string kPs4 = std::string(kHead) +
++        "\"BUTTON_LEFT_TRIGGER\":-2147483631,\"BUTTON_RIGHT_TRIGGER\":-2147483630,\"BUTTON_START\":108,\"BUTTON_A\":96,"
++        "\"BUTTON_B\":97,\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
++        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048175,\"PERANALOG_AXIS_RTRIGGER\":-1879048174,"
++        "\"MENU\":109,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
++    static const std::string kRg405v = std::string(kHead) +
++        "\"BUTTON_LEFT_TRIGGER\":-2147483625,\"BUTTON_RIGHT_TRIGGER\":-2147483626,\"BUTTON_START\":108,\"BUTTON_A\":97,"
++        "\"BUTTON_B\":96,\"BUTTON_C\":103,\"BUTTON_X\":100,\"BUTTON_Y\":99,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
++        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048169,\"PERANALOG_AXIS_RTRIGGER\":-1879048170,"
++        "\"MENU\":109,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
++    static const std::string kGenericXbox = std::string(kHead) +
++        "\"BUTTON_LEFT_TRIGGER\":-2147483625,\"BUTTON_RIGHT_TRIGGER\":-2147483626,\"BUTTON_START\":108,\"BUTTON_A\":96,"
++        "\"BUTTON_B\":97,\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
++        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048169,\"PERANALOG_AXIS_RTRIGGER\":-1879048170,"
++        "\"MENU\":4,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
++    if (dev.product == 12289 && dev.vendor == 8226) return kRetroidPocketPro.c_str();   // Retroid Pocket Pro
++    if (dev.product == 274 && dev.vendor == 8224) return kOdin.c_str();                  // AYN Odin
++    if (dev.product == 773 && dev.vendor == 12933) return kRetroidPocketPro.c_str();    // Nacon: the same text
++    if (dev.product == 2508 && dev.vendor == 1356) return kPs4.c_str();                 // PlayStation 4
++    if (dev.product == 4353 && dev.vendor == 18507) return kRg405v.c_str();             // Anbernic RG405V
++    return kGenericXbox.c_str();                                                        // anything else
++}
++
++// JSONObject.getInt as Android's org.json does it: an integer literal wraps to 32 bits (a Long's
++// intValue), a fraction or a numeric string is cut toward zero and clamped; anything else fails.
++bool yabaGetInt(const njson::Value& v, int* out) {
++    double d;
++    if (v.isNumber()) {
++        d = v.num;
++        if (d != d) return false;
++        // The range first: a cast of a double outside int64's is undefined (UBSan's float-cast-overflow).
++        if (d > -9.2e18 && d < 9.2e18 && d == (double)(int64_t)d) {
++            *out = (int)(int32_t)(uint32_t)(uint64_t)(int64_t)d;
++            return true;
++        }
++    } else if (v.isString()) {
++        const std::string s = trim(v.str);
++        if (s.empty()) return false;
++        char* end = nullptr;
++        d = strtod(s.c_str(), &end);
++        if (!end || *end || d != d) return false;
++    } else {
++        return false;
++    }
++    *out = d >= 2147483647.0 ? INT_MAX : d <= -2147483648.0 ? INT_MIN : (int)d;
++    return true;
++}
++
++// The keymap the app builds from the JSON text: code -> slot, later keys winning. False where
++// loadSettings() falls back to loadDefault(): text that does not parse or a key it lacks.
++bool yabaKeymap(const std::string& text, std::map<int, int>* map) {
++    njson::Value v;
++    if (!njson::parse(text, &v) || !v.isObject()) return false;
++    map->clear();
++    for (int s = 0; s < kYSlots; s++) {
++        const njson::Value* val = nullptr;
++        for (const auto& kv : v.obj)   // org.json keeps a repeated key's last value
++            if (kv.first == kYabaKeys[s]) val = &kv.second;
++        int code;
++        if (!val || !yabaGetInt(*val, &code)) return false;
++        (*map)[code] = s;
++    }
++    return true;
++}
++
++// loadDefault(): its stick and hat codes carry no axis flag, so they are key codes to the app.
++std::map<int, int> yabaLoadDefault() {
++    static const std::pair<int, int> kDefault[] = {
++        {aaxis::kHatY | 0x8000, kYUp}, {aaxis::kHatY, kYDown}, {aaxis::kHatX | 0x8000, kYLeft}, {aaxis::kHatX, kYRight},
++        {aaxis::kLTrigger, kYLTrig}, {aaxis::kRTrigger, kYRTrig}, {akey::kStart, kYStart}, {akey::kButtonA, kYA},
++        {akey::kButtonB, kYB}, {akey::kR1, kYC}, {akey::kButtonX, kYX}, {akey::kButtonY, kYY}, {akey::kL1, kYZ},
++        {aaxis::kX, kYAnX}, {aaxis::kY, kYAnY}, {aaxis::kLTrigger, kYAnL}, {aaxis::kRTrigger, kYAnR},
++        {akey::kSelect, kYMenu}};
++    std::map<int, int> m;
++    for (const auto& d : kDefault) m[d.first] = d.second;
++    return m;
++}
++
++}  // namespace
++
++ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
++    ReadResult res;
++    res.emulatorName = "YabaSanshiro 2";
++    res.console = "saturn";
++    std::map<int, int> map;
++    std::string text;
++    if (!readAppFile(env, kYabaKeymap, &text, 1u << 20)) {
++        res.source = Source::kDefaults;   // the app writes its pad's defaults on first use
++        if (!yabaKeymap(yabaDeviceDefault(env.dev), &map)) map = yabaLoadDefault();
++    } else if (yabaKeymap(text, &map)) {
++        res.source = Source::kConfig;
++    } else {
++        res.source = Source::kDefaults;
++        res.notes.push_back("Settings file not readable by YabaSanshiro 2, defaults shown");
++        map = yabaLoadDefault();
++    }
++    // The digital pad (the app's default): the 3D pad mode is a switch in its in-game menu, kept
++    // where Nano does not read it.
++    res.notes.push_back("3D pad mode not shown");
++    for (int s = 0; s < kYSlots; s++)
++        if (kYabaAnchor[s][0]) bindFor(&res.binds, kYabaAnchor[s]);
++    std::map<int, std::vector<int>> keysOf;   // slot -> the key codes on it, for the menu chord
++    for (const auto& kv : map) {
++        const int code = kv.first, slot = kv.second;
++        Input in;
++        if (code < 0) {
++            // An axis (the sign bit; 0x8000 the negative half). The digital pad skips the 3D pad's slots.
++            if (slot == kYAnX || slot == kYAnY || slot == kYAnL || slot == kYAnR || slot == kYMenu) continue;
++            in = Input::axis(code & 0x7FFF, (code & 0x8000) ? -1 : 1);
++        } else {
++            // A key code. Back never reaches the keymap; 65535 is the app's "not set".
++            if (code <= 0 || code >= 0x8000 || code == akey::kBack) continue;
++            if (slot == kYAnX || slot == kYAnY) continue;
++            in = Input::key(code);
++            keysOf[slot].push_back(code);
++        }
++        if (slot == kYMenu) {
++            res.hotkeys.push_back({"YabaSanshiro 2 menu", {in}});
++            continue;
++        }
++        addIn(&bindFor(&res.binds, kYabaAnchor[slot])->in, in);
++    }
++    // Start + X + Y + Z held together opens the menu too (BasicInputDevice.showMenuCode), keys only.
++    std::vector<Input> chord;
++    for (int s : {kYStart, kYX, kYY, kYZ}) {
++        auto it = keysOf.find(s);
++        if (it == keysOf.end()) { chord.clear(); break; }
++        chord.push_back(Input::key(it->second.front()));
++    }
++    if (chord.size() == 4) res.hotkeys.push_back({"YabaSanshiro 2 menu", chord});
++    return res;
++}
++
++// ============================================================================================
 +
 +ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog& cat) {
 +    const std::string& e = ctx.emulator;
@@ -25978,6 +26163,7 @@ index 00000000000..4ac31f9f355
 +    if (e == "seedlessds") return readSeedlessDs(env, ctx);
 +    if (e == "hakux") return readHakuX(env, ctx);
 +    if (e == "joey64") return readJoey64(env, ctx);
++    if (e == "yabasanshiro2") return readYabaSanshiro2(env, ctx);
 +    ReadResult res;
 +    res.emulatorName = e.empty() ? ctx.package : e;
 +    res.source = Source::kUnknown;
@@ -25989,10 +26175,10 @@ index 00000000000..4ac31f9f355
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 new file mode 100644
-index 00000000000..becfee4186b
+index 00000000000..2ed6b78d4a0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,99 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26064,6 +26250,7 @@ index 00000000000..becfee4186b
 +ReadResult readSeedlessDs(const ReaderEnv& env, const Context& ctx);
 +ReadResult readHakuX(const ReaderEnv& env, const Context& ctx);
 +ReadResult readJoey64(const ReaderEnv& env, const Context& ctx);
++ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context& ctx);
 +// The reader for ctx.emulator; source kUnknown with a note for an emulator it does not know.
 +ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog& cat);
 +
@@ -128161,7 +128348,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..9e8ea183f12 100644
+index 41460c4134e..286d3c61873 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -128527,7 +128714,7 @@ index 41460c4134e..9e8ea183f12 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1941,2071 @@
+@@ -1899,5 +1941,2074 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -130598,14 +130785,17 @@ index 41460c4134e..9e8ea183f12 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "ينقل إعدادات المحاكي وملفات الحفظ والحالات إلى بطاقة microSD. تبقى Vita3K وAzahar والقرص الصلب في hakuX في وحدة التخزين الداخلية. ملفات الحفظ الموجودة بجانب الألعاب تبقى في مكانها. لا يُستبدل أي شيء.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "لم تُنسخ ملفات Vita3K من بطاقة microSD إلى وحدة التخزين الداخلية: مجلده فيها ليس فارغًا. تبقى على البطاقة.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "تعذّر ضبط مجلد Vita3K على وحدة التخزين الداخلية. يبقى على بطاقة microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ينقل إعدادات المحاكيات وملفات الحفظ وحالاتها إلى emulator_config على بطاقة microSD ويضبط كل محاكٍ على استخدامها هناك. تبقى مجلدات Vita3K وAzahar (ألعابهما ونظامهما وملفات حفظهما) والقرص الصلب في hakuX في وحدة التخزين الداخلية، ويحتفظ WatermelonDS بملفات حفظه بجانب الألعاب. تبقى الملفات الموجودة على البطاقة."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ينقل إعدادات المحاكيات وملفات الحفظ وحالاتها إلى emulator_config على بطاقة microSD ويضبط كل محاكٍ على استخدامها هناك. تبقى مجلدات Vita3K وAzahar (ألعابهما ونظامهما وملفات حفظهما) والقرص الصلب في hakuX في وحدة التخزين الداخلية، ويحتفظ WatermelonDS بملفات حفظه بجانب الألعاب. تبقى الملفات الموجودة على البطاقة.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "لا يستطيع YabaSanshiro 2 قراءة ملف الإعدادات، تُعرض القيم الافتراضية",
++ "3D pad mode not shown": "وضع لوحة 3D غير معروض",
++ "YabaSanshiro 2 menu": "قائمة YabaSanshiro 2"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..ea70cc9f203
+index 00000000000..dc3b4153942
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4011 @@
+@@ -0,0 +1,4014 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -134615,10 +134805,13 @@ index 00000000000..ea70cc9f203
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Flytter emulatorindstillinger, gemte data og tilstande til microSD-kortet. Vita3K, Azahar og hakuX's harddisk bliver på det interne lager. Gemte data, der ligger ved siden af spillene, bliver, hvor de er. Intet overskrives.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Vita3K's filer på microSD-kortet blev ikke kopieret tilbage: dets mappe på det interne lager er ikke tom. De bliver på kortet.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K's mappe kunne ikke indstilles til det interne lager. Den bliver på microSD-kortet.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter dine emulatorers indstillinger, gemte data og gemte tilstande til emulator_config på microSD-kortet og indstiller hver emulator til at bruge dem der. Vita3K's og Azahar's mapper (deres spil, system og gemte data) og hakuX's harddisk bliver på det interne lager, og WatermelonDS beholder sine gemte data ved siden af spillene. Filer, der allerede er på kortet, bevares."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter dine emulatorers indstillinger, gemte data og gemte tilstande til emulator_config på microSD-kortet og indstiller hver emulator til at bruge dem der. Vita3K's og Azahar's mapper (deres spil, system og gemte data) og hakuX's harddisk bliver på det interne lager, og WatermelonDS beholder sine gemte data ved siden af spillene. Filer, der allerede er på kortet, bevares.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Indstillingsfilen kan ikke læses af YabaSanshiro 2, standarder vises",
++ "3D pad mode not shown": "3D-pad-tilstand vises ikke",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..324002c75f7 100644
+index 807f860d69d..8a87c1b6506 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -134984,7 +135177,7 @@ index 807f860d69d..324002c75f7 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -137057,14 +137250,17 @@ index 807f860d69d..324002c75f7 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Verschiebt Emulator-Einstellungen, Spielstände und Zustände auf die microSD-Karte. Vita3K, Azahar und die virtuelle Festplatte von hakuX bleiben im internen Speicher. Spielstände neben den Spielen bleiben dort. Es wird nichts überschrieben.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Die Dateien von Vita3K auf der microSD-Karte wurden nicht zurückkopiert: Sein Ordner im internen Speicher ist nicht leer. Sie bleiben auf der Karte.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Der Ordner von Vita3K konnte nicht auf den internen Speicher umgestellt werden. Er bleibt auf der microSD-Karte.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verschiebt Einstellungen, Spielstände und gespeicherte Zustände Ihrer Emulatoren nach emulator_config auf der microSD-Karte und stellt jeden Emulator so ein, dass er sie dort verwendet. Die Ordner von Vita3K und Azahar (ihre Spiele, ihr System und ihre Spielstände) und die virtuelle Festplatte von hakuX bleiben im internen Speicher, und WatermelonDS speichert seine Spielstände neben den Spielen. Dateien, die bereits auf der Karte sind, bleiben erhalten."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verschiebt Einstellungen, Spielstände und gespeicherte Zustände Ihrer Emulatoren nach emulator_config auf der microSD-Karte und stellt jeden Emulator so ein, dass er sie dort verwendet. Die Ordner von Vita3K und Azahar (ihre Spiele, ihr System und ihre Spielstände) und die virtuelle Festplatte von hakuX bleiben im internen Speicher, und WatermelonDS speichert seine Spielstände neben den Spielen. Dateien, die bereits auf der Karte sind, bleiben erhalten.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Einstellungsdatei für YabaSanshiro 2 nicht lesbar, Standardwerte angezeigt",
++ "3D pad mode not shown": "3D-Pad-Modus nicht angezeigt",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2-Menü"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..c839841f4a7
+index 00000000000..a5458ecb350
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4011 @@
+@@ -0,0 +1,4014 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -141074,10 +141270,13 @@ index 00000000000..c839841f4a7
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις καταστάσεις των εξομοιωτών στην κάρτα microSD. Τα Vita3K, Azahar και ο σκληρός δίσκος του hakuX παραμένουν στον εσωτερικό χώρο. Οι αποθηκεύσεις δίπλα στα παιχνίδια μένουν εκεί. Τίποτα δεν αντικαθίσταται.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Τα αρχεία του Vita3K στην κάρτα microSD δεν αντιγράφηκαν πίσω: ο φάκελός του στον εσωτερικό χώρο δεν είναι κενός. Παραμένουν στην κάρτα.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Ο φάκελος του Vita3K δεν μπόρεσε να οριστεί στον εσωτερικό χώρο. Παραμένει στην κάρτα microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις αποθηκευμένες καταστάσεις των εξομοιωτών σας στο emulator_config στην κάρτα microSD και ορίζει κάθε εξομοιωτή να τα χρησιμοποιεί εκεί. Οι φάκελοι του Vita3K και του Azahar (τα παιχνίδια, το σύστημα και οι αποθηκεύσεις τους) και ο σκληρός δίσκος του hakuX παραμένουν στον εσωτερικό χώρο, και το WatermelonDS κρατά τις αποθηκεύσεις του δίπλα στα παιχνίδια. Τα αρχεία που υπάρχουν ήδη στην κάρτα διατηρούνται."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Μετακινεί τις ρυθμίσεις, τις αποθηκεύσεις και τις αποθηκευμένες καταστάσεις των εξομοιωτών σας στο emulator_config στην κάρτα microSD και ορίζει κάθε εξομοιωτή να τα χρησιμοποιεί εκεί. Οι φάκελοι του Vita3K και του Azahar (τα παιχνίδια, το σύστημα και οι αποθηκεύσεις τους) και ο σκληρός δίσκος του hakuX παραμένουν στον εσωτερικό χώρο, και το WatermelonDS κρατά τις αποθηκεύσεις του δίπλα στα παιχνίδια. Τα αρχεία που υπάρχουν ήδη στην κάρτα διατηρούνται.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Το YabaSanshiro 2 δεν μπορεί να διαβάσει το αρχείο ρυθμίσεων, εμφανίζονται οι προεπιλογές",
++ "3D pad mode not shown": "Η λειτουργία 3D pad δεν εμφανίζεται",
++ "YabaSanshiro 2 menu": "Μενού YabaSanshiro 2"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..f3ecf771dc6 100644
+index 8735fdbe40f..db9263c10f3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -141443,7 +141642,7 @@ index 8735fdbe40f..f3ecf771dc6 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1953,2059 @@
+@@ -1911,5 +1953,2062 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -143502,14 +143701,17 @@ index 8735fdbe40f..f3ecf771dc6 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Mueve la configuración, las partidas guardadas y los estados de los emuladores a la tarjeta microSD. Vita3K, Azahar y el disco duro de hakuX se quedan en el almacenamiento interno. Las partidas guardadas junto a los juegos se quedan allí. No se sobrescribe nada.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Los archivos de Vita3K de la tarjeta microSD no se copiaron de vuelta: su carpeta del almacenamiento interno no está vacía. Se quedan en la tarjeta.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "No se pudo configurar la carpeta de Vita3K en el almacenamiento interno. Se queda en la tarjeta microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Mueve la configuración, las partidas guardadas y los estados guardados de tus emuladores a emulator_config en la tarjeta microSD y configura cada emulador para usarlos allí. Las carpetas de Vita3K y Azahar (sus juegos, sistema y partidas guardadas) y el disco duro de hakuX se quedan en el almacenamiento interno, y WatermelonDS guarda las suyas junto a los juegos. Los archivos que ya estén en la tarjeta se conservan."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Mueve la configuración, las partidas guardadas y los estados guardados de tus emuladores a emulator_config en la tarjeta microSD y configura cada emulador para usarlos allí. Las carpetas de Vita3K y Azahar (sus juegos, sistema y partidas guardadas) y el disco duro de hakuX se quedan en el almacenamiento interno, y WatermelonDS guarda las suyas junto a los juegos. Los archivos que ya estén en la tarjeta se conservan.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "YabaSanshiro 2 no puede leer el archivo de configuración, se muestran los valores predeterminados",
++ "3D pad mode not shown": "No se muestra el modo de mando 3D",
++ "YabaSanshiro 2 menu": "Menú de YabaSanshiro 2"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..9c7e50414ae
+index 00000000000..f8c565f0be0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4011 @@
+@@ -0,0 +1,4014 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -147519,10 +147721,13 @@ index 00000000000..9c7e50414ae
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Siirtää emulaattoriasetukset, tallennukset ja tallennustilat microSD-kortille. Vita3K, Azahar ja hakuX:n kiintolevy jäävät sisäiseen tallennustilaan. Pelien vieressä olevat tallennukset jäävät paikoilleen. Mitään ei korvata.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Vita3K: microSD-kortin tiedostoja ei kopioitu takaisin: sen kansio sisäisessä tallennustilassa ei ole tyhjä. Ne jäävät kortille.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K: kansiota ei voitu asettaa sisäiseen tallennustilaan. Se jää microSD-kortille.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Siirtää emulaattoreidesi asetukset, tallennukset ja tallennustilat microSD-kortin emulator_config-kansioon ja asettaa kunkin emulaattorin käyttämään niitä siellä. Vita3K:n ja Azaharin kansiot (niiden pelit, järjestelmä ja tallennukset) sekä hakuX:n kiintolevy jäävät sisäiseen tallennustilaan, ja WatermelonDS pitää tallennuksensa pelien vieressä. Kortilla jo olevat tiedostot säilyvät."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Siirtää emulaattoreidesi asetukset, tallennukset ja tallennustilat microSD-kortin emulator_config-kansioon ja asettaa kunkin emulaattorin käyttämään niitä siellä. Vita3K:n ja Azaharin kansiot (niiden pelit, järjestelmä ja tallennukset) sekä hakuX:n kiintolevy jäävät sisäiseen tallennustilaan, ja WatermelonDS pitää tallennuksensa pelien vieressä. Kortilla jo olevat tiedostot säilyvät.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "YabaSanshiro 2 ei voi lukea asetustiedostoa, näytetään oletukset",
++ "3D pad mode not shown": "3D-ohjaintilaa ei näytetä",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2 -valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..6bdc5365a5d 100644
+index 0ced4d0cba7..29ec0ba6431 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -147890,7 +148095,7 @@ index 0ced4d0cba7..6bdc5365a5d 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -149963,14 +150168,17 @@ index 0ced4d0cba7..6bdc5365a5d 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Déplace les paramètres, sauvegardes et sauvegardes d'état des émulateurs vers la carte microSD. Vita3K, Azahar et le disque dur de hakuX restent dans le stockage interne. Les sauvegardes placées à côté des jeux restent où elles sont. Rien n'est écrasé.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Les fichiers de Vita3K sur la carte microSD n'ont pas été recopiés : son dossier dans le stockage interne n'est pas vide. Ils restent sur la carte.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Le dossier de Vita3K n'a pas pu être réglé sur le stockage interne. Il reste sur la carte microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Déplace les paramètres, sauvegardes et sauvegardes d'état de vos émulateurs vers emulator_config sur la carte microSD et configure chaque émulateur pour les utiliser là-bas. Les dossiers de Vita3K et d'Azahar (leurs jeux, système et sauvegardes) et le disque dur de hakuX restent dans le stockage interne, et WatermelonDS garde ses sauvegardes à côté des jeux. Les fichiers déjà présents sur la carte sont conservés."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Déplace les paramètres, sauvegardes et sauvegardes d'état de vos émulateurs vers emulator_config sur la carte microSD et configure chaque émulateur pour les utiliser là-bas. Les dossiers de Vita3K et d'Azahar (leurs jeux, système et sauvegardes) et le disque dur de hakuX restent dans le stockage interne, et WatermelonDS garde ses sauvegardes à côté des jeux. Les fichiers déjà présents sur la carte sont conservés.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Fichier de paramètres illisible par YabaSanshiro 2, valeurs par défaut affichées",
++ "3D pad mode not shown": "Mode manette 3D non affiché",
++ "YabaSanshiro 2 menu": "Menu YabaSanshiro 2"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..414157089f9
+index 00000000000..0c30934a30a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4011 @@
+@@ -0,0 +1,4014 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -153980,10 +154188,13 @@ index 00000000000..414157089f9
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "מעביר את הגדרות האמולטורים, השמירות והמצבים לכרטיס microSD. Vita3K, Azahar והדיסק הקשיח של hakuX נשארים באחסון הפנימי. שמירות שנמצאות ליד המשחקים נשארות במקומן. שום דבר לא נדרס.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "הקבצים של Vita3K בכרטיס microSD לא הועתקו בחזרה: התיקייה שלו באחסון הפנימי אינה ריקה. הם נשארים בכרטיס.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "לא ניתן היה להגדיר את התיקייה של Vita3K לאחסון הפנימי. היא נשארת בכרטיס microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "מעביר את הגדרות האמולטורים, השמירות ומצבי השמירה שלך אל emulator_config בכרטיס microSD ומגדיר לכל אמולטור להשתמש בהם שם. התיקיות של Vita3K ושל Azahar (המשחקים, המערכת והשמירות שלהם) והדיסק הקשיח של hakuX נשארים באחסון הפנימי, ו-WatermelonDS שומר את השמירות שלו לצד המשחקים. קבצים שכבר בכרטיס נשמרים."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "מעביר את הגדרות האמולטורים, השמירות ומצבי השמירה שלך אל emulator_config בכרטיס microSD ומגדיר לכל אמולטור להשתמש בהם שם. התיקיות של Vita3K ושל Azahar (המשחקים, המערכת והשמירות שלהם) והדיסק הקשיח של hakuX נשארים באחסון הפנימי, ו-WatermelonDS שומר את השמירות שלו לצד המשחקים. קבצים שכבר בכרטיס נשמרים.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "YabaSanshiro 2 לא יכול לקרוא את קובץ ההגדרות, מוצגות ברירות המחדל",
++ "3D pad mode not shown": "מצב בקר 3D אינו מוצג",
++ "YabaSanshiro 2 menu": "תפריט YabaSanshiro 2"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..17612c2b837 100644
+index fabc43cd0d8..ebf036dc5ad 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -154349,7 +154560,7 @@ index fabc43cd0d8..17612c2b837 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1946,2066 @@
+@@ -1904,5 +1946,2069 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -156415,10 +156626,13 @@ index fabc43cd0d8..17612c2b837 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Sposta impostazioni, salvataggi e stati degli emulatori sulla scheda microSD. Vita3K, Azahar e il disco rigido di hakuX restano nella memoria interna. I salvataggi accanto ai giochi restano dove sono. Nulla viene sovrascritto.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "I file di Vita3K sulla scheda microSD non sono stati ricopiati: la sua cartella nella memoria interna non è vuota. Restano sulla scheda.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Impossibile impostare la cartella di Vita3K sulla memoria interna. Resta sulla scheda microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Sposta impostazioni, salvataggi e stati degli emulatori in emulator_config sulla scheda microSD e imposta ogni emulatore per usarli da lì. Le cartelle di Vita3K e Azahar (i loro giochi, sistema e salvataggi) e il disco rigido di hakuX restano nella memoria interna, e WatermelonDS tiene i suoi salvataggi accanto ai giochi. I file già presenti sulla scheda vengono mantenuti."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Sposta impostazioni, salvataggi e stati degli emulatori in emulator_config sulla scheda microSD e imposta ogni emulatore per usarli da lì. Le cartelle di Vita3K e Azahar (i loro giochi, sistema e salvataggi) e il disco rigido di hakuX restano nella memoria interna, e WatermelonDS tiene i suoi salvataggi accanto ai giochi. I file già presenti sulla scheda vengono mantenuti.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "File impostazioni non leggibile da YabaSanshiro 2, mostrati i predefiniti",
++ "3D pad mode not shown": "Modalità pad 3D non mostrata",
++ "YabaSanshiro 2 menu": "Menu YabaSanshiro 2"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..0f7c295a194 100644
+index 727476b8ab2..f2b236b7dab 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -156784,7 +156998,7 @@ index 727476b8ab2..0f7c295a194 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -158857,10 +159071,13 @@ index 727476b8ab2..0f7c295a194 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "エミュレーターの設定、セーブ、ステートを microSD カードに移動します。Vita3K、Azahar、hakuX のハードディスクは内部ストレージに残ります。ゲームの隣にあるセーブはそのまま残ります。何も上書きされません。",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD カード上の Vita3K のファイルはコピーして戻されませんでした。内部ストレージ側のフォルダーが空ではありません。ファイルはカードに残ります。",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K のフォルダーを内部ストレージに設定できませんでした。microSD カードに残ります。",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "エミュレーターの設定、セーブ、ステートを microSD カードの emulator_config に移動し、各エミュレーターがそこを使用するように設定します。Vita3K と Azahar のフォルダー (ゲーム、システム、セーブ) と hakuX のハードディスクは内部ストレージに残り、WatermelonDS はセーブをゲームの隣に保存します。カード上にすでにあるファイルは保持されます。"
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "エミュレーターの設定、セーブ、ステートを microSD カードの emulator_config に移動し、各エミュレーターがそこを使用するように設定します。Vita3K と Azahar のフォルダー (ゲーム、システム、セーブ) と hakuX のハードディスクは内部ストレージに残り、WatermelonDS はセーブをゲームの隣に保存します。カード上にすでにあるファイルは保持されます。",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "YabaSanshiro 2 が設定ファイルを読み込めないため、デフォルトを表示",
++ "3D pad mode not shown": "3D パッドモードは表示されません",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2 メニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..43b5f41c619 100644
+index 88e9a1716f1..fa0bb364284 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -159226,7 +159443,7 @@ index 88e9a1716f1..43b5f41c619 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -161299,14 +161516,17 @@ index 88e9a1716f1..43b5f41c619 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "에뮬레이터 설정, 저장 데이터, 상태 저장을 microSD 카드로 이동합니다. Vita3K, Azahar, hakuX의 하드 디스크는 내부 저장소에 그대로 남습니다. 게임 옆에 있는 저장 데이터는 그대로 남습니다. 아무것도 덮어쓰지 않습니다.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD 카드에 있는 Vita3K의 파일을 다시 복사하지 못했습니다. 내부 저장소의 폴더가 비어 있지 않습니다. 파일은 카드에 그대로 남습니다.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K의 폴더를 내부 저장소로 설정하지 못했습니다. microSD 카드에 그대로 남습니다.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "에뮬레이터의 설정, 저장 데이터, 상태 저장을 microSD 카드의 emulator_config로 이동하고 각 에뮬레이터가 그곳을 사용하도록 설정합니다. Vita3K와 Azahar의 폴더(게임, 시스템, 저장 데이터)와 hakuX의 하드 디스크는 내부 저장소에 그대로 남고, WatermelonDS는 저장 데이터를 게임 옆에 보관합니다. 카드에 이미 있는 파일은 유지됩니다."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "에뮬레이터의 설정, 저장 데이터, 상태 저장을 microSD 카드의 emulator_config로 이동하고 각 에뮬레이터가 그곳을 사용하도록 설정합니다. Vita3K와 Azahar의 폴더(게임, 시스템, 저장 데이터)와 hakuX의 하드 디스크는 내부 저장소에 그대로 남고, WatermelonDS는 저장 데이터를 게임 옆에 보관합니다. 카드에 이미 있는 파일은 유지됩니다.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "YabaSanshiro 2가 설정 파일을 읽을 수 없어 기본값 표시",
++ "3D pad mode not shown": "3D 패드 모드는 표시되지 않음",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2 메뉴"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..3994a61baa5
+index 00000000000..30c5ddb1977
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4011 @@
+@@ -0,0 +1,4014 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -165316,10 +165536,13 @@ index 00000000000..3994a61baa5
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Flytter emulatorinnstillinger, lagringer og tilstander til microSD-kortet. Vita3K, Azahar og hakuXs harddisk blir på intern lagring. Lagringer som ligger ved siden av spillene, blir der de er. Ingenting overskrives.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Filene til Vita3K på microSD-kortet ble ikke kopiert tilbake: mappen på intern lagring er ikke tom. De blir værende på kortet.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Mappen til Vita3K kunne ikke settes til intern lagring. Den blir værende på microSD-kortet.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter emulatorenes innstillinger, lagringer og lagrede tilstander til emulator_config på microSD-kortet og setter hver emulator til å bruke dem der. Mappene til Vita3K og Azahar (spillene, systemet og lagringene deres) og hakuXs harddisk blir på intern lagring, og WatermelonDS beholder lagringene ved siden av spillene. Filer som allerede er på kortet beholdes."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flytter emulatorenes innstillinger, lagringer og lagrede tilstander til emulator_config på microSD-kortet og setter hver emulator til å bruke dem der. Mappene til Vita3K og Azahar (spillene, systemet og lagringene deres) og hakuXs harddisk blir på intern lagring, og WatermelonDS beholder lagringene ved siden av spillene. Filer som allerede er på kortet beholdes.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Innstillingsfilen kan ikke leses av YabaSanshiro 2, viser standard",
++ "3D pad mode not shown": "3D-kontrollmodus vises ikke",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..1dddc993446 100644
+index 4b29a41811b..b80f039abfe 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -165685,7 +165908,7 @@ index 4b29a41811b..1dddc993446 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -167758,10 +167981,13 @@ index 4b29a41811b..1dddc993446 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Verplaatst emulatorinstellingen, saves en savestates naar de microSD-kaart. Vita3K, Azahar en de harde schijf van hakuX blijven in de interne opslag. Saves naast de games blijven waar ze zijn. Er wordt niets overschreven.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "De bestanden van Vita3K op de microSD-kaart zijn niet teruggekopieerd: de map in de interne opslag is niet leeg. Ze blijven op de kaart.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "De map van Vita3K kon niet worden ingesteld op de interne opslag. Hij blijft op de microSD-kaart.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verplaatst de instellingen, saves en savestates van je emulators naar emulator_config op de microSD-kaart en stelt elke emulator in om ze daar te gebruiken. De mappen van Vita3K en Azahar (hun games, systeem en saves) en de harde schijf van hakuX blijven in de interne opslag, en WatermelonDS bewaart zijn saves naast de games. Bestanden die al op de kaart staan blijven behouden."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Verplaatst de instellingen, saves en savestates van je emulators naar emulator_config op de microSD-kaart en stelt elke emulator in om ze daar te gebruiken. De mappen van Vita3K en Azahar (hun games, systeem en saves) en de harde schijf van hakuX blijven in de interne opslag, en WatermelonDS bewaart zijn saves naast de games. Bestanden die al op de kaart staan blijven behouden.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Instellingenbestand niet leesbaar voor YabaSanshiro 2, standaard getoond",
++ "3D pad mode not shown": "3D-padmodus niet getoond",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..5ed17aac00f 100644
+index 15afaff1086..e727d7c04fd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -168131,7 +168357,7 @@ index 15afaff1086..5ed17aac00f 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -170204,10 +170430,13 @@ index 15afaff1086..5ed17aac00f 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Przenosi ustawienia emulatorów, zapisy i stany na kartę microSD. Vita3K, Azahar i dysk twardy hakuX zostają w pamięci wewnętrznej. Zapisy przechowywane obok gier zostają na miejscu. Nic nie zostanie nadpisane.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Pliki Vita3K z karty microSD nie zostały skopiowane z powrotem: jego folder w pamięci wewnętrznej nie jest pusty. Zostają na karcie.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Nie udało się ustawić folderu Vita3K na pamięć wewnętrzną. Zostaje na karcie microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Przenosi ustawienia, zapisy i zapisane stany emulatorów do emulator_config na karcie microSD i ustawia każdy emulator tak, by używał ich stamtąd. Foldery Vita3K i Azahar (ich gry, system i zapisy) oraz dysk twardy hakuX zostają w pamięci wewnętrznej, a WatermelonDS trzyma zapisy obok gier. Pliki już obecne na karcie są zachowywane."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Przenosi ustawienia, zapisy i zapisane stany emulatorów do emulator_config na karcie microSD i ustawia każdy emulator tak, by używał ich stamtąd. Foldery Vita3K i Azahar (ich gry, system i zapisy) oraz dysk twardy hakuX zostają w pamięci wewnętrznej, a WatermelonDS trzyma zapisy obok gier. Pliki już obecne na karcie są zachowywane.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Plik ustawień nieczytelny dla YabaSanshiro 2, pokazano domyślne",
++ "3D pad mode not shown": "Tryb pada 3D nie jest pokazany",
++ "YabaSanshiro 2 menu": "Menu YabaSanshiro 2"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..568f6e26574 100644
+index 319c4a507b1..6f9e38a2a2e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -170573,7 +170802,7 @@ index 319c4a507b1..568f6e26574 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -172646,10 +172875,13 @@ index 319c4a507b1..568f6e26574 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Move as definições, os saves e os estados dos emuladores para o cartão microSD. O Vita3K, o Azahar e o disco rígido do hakuX ficam no armazenamento interno. Os saves guardados junto aos jogos ficam onde estão. Nada é sobrescrito.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Os ficheiros do Vita3K no cartão microSD não foram copiados de volta: a sua pasta no armazenamento interno não está vazia. Ficam no cartão.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Não foi possível configurar a pasta do Vita3K para o armazenamento interno. Fica no cartão microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Move as definições, os saves e os estados dos seus emuladores para emulator_config no cartão microSD e configura cada emulador para usá-los lá. As pastas do Vita3K e do Azahar (os seus jogos, sistema e saves) e o disco rígido do hakuX ficam no armazenamento interno, e o WatermelonDS guarda os saves ao lado dos jogos. Os ficheiros que já estão no cartão são mantidos."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Move as definições, os saves e os estados dos seus emuladores para emulator_config no cartão microSD e configura cada emulador para usá-los lá. As pastas do Vita3K e do Azahar (os seus jogos, sistema e saves) e o disco rígido do hakuX ficam no armazenamento interno, e o WatermelonDS guarda os saves ao lado dos jogos. Os ficheiros que já estão no cartão são mantidos.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Arquivo de definições do YabaSanshiro 2 ilegível, exibindo padrões",
++ "3D pad mode not shown": "Modo de controle 3D não exibido",
++ "YabaSanshiro 2 menu": "Menu do YabaSanshiro 2"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..13bf38a31be 100644
+index 82805fed7da..55a8ef571fd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -173015,7 +173247,7 @@ index 82805fed7da..13bf38a31be 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -175088,14 +175320,17 @@ index 82805fed7da..13bf38a31be 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Перемещает параметры эмуляторов, сохранения и состояния на карту microSD. Vita3K, Azahar и жёсткий диск hakuX остаются во внутренней памяти. Сохранения, лежащие рядом с играми, остаются на месте. Ничего не перезаписывается.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Файлы Vita3K с карты microSD не скопированы обратно: его папка во внутренней памяти не пуста. Они остаются на карте.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Не удалось настроить папку Vita3K на внутреннюю память. Остаётся на карте microSD.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Перемещает параметры, сохранения и сохранённые состояния ваших эмуляторов в emulator_config на карте microSD и настраивает каждый эмулятор на их использование оттуда. Папки Vita3K и Azahar (их игры, система и сохранения) и жёсткий диск hakuX остаются во внутренней памяти, а WatermelonDS хранит сохранения рядом с играми. Файлы, уже имеющиеся на карте, сохраняются."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Перемещает параметры, сохранения и сохранённые состояния ваших эмуляторов в emulator_config на карте microSD и настраивает каждый эмулятор на их использование оттуда. Папки Vita3K и Azahar (их игры, система и сохранения) и жёсткий диск hakuX остаются во внутренней памяти, а WatermelonDS хранит сохранения рядом с играми. Файлы, уже имеющиеся на карте, сохраняются.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Файл параметров YabaSanshiro 2 не читается, показаны значения по умолчанию",
++ "3D pad mode not shown": "Режим 3D-геймпада не показан",
++ "YabaSanshiro 2 menu": "Меню YabaSanshiro 2"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..e49911d02ba
+index 00000000000..b1c06867931
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4011 @@
+@@ -0,0 +1,4014 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -179105,14 +179340,17 @@ index 00000000000..e49911d02ba
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Flyttar emulatorinställningar, sparfiler och sparade lägen till microSD-kortet. Vita3K, Azahar och hakuX:s hårddisk stannar i det interna minnet. Sparfiler som ligger bredvid spelen stannar där. Ingenting skrivs över.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "Vita3K:s filer på microSD-kortet kopierades inte tillbaka: dess mapp i det interna minnet är inte tom. De stannar på kortet.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K:s mapp kunde inte ställas in för det interna minnet. Den stannar på microSD-kortet.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flyttar dina emulatorers inställningar, sparfiler och sparade lägen till emulator_config på microSD-kortet och ställer in varje emulator att använda dem där. Mapparna för Vita3K och Azahar (deras spel, system och sparfiler) och hakuX:s hårddisk stannar i det interna minnet, och WatermelonDS behåller sina sparfiler bredvid spelen. Filer som redan finns på kortet behålls."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Flyttar dina emulatorers inställningar, sparfiler och sparade lägen till emulator_config på microSD-kortet och ställer in varje emulator att använda dem där. Mapparna för Vita3K och Azahar (deras spel, system och sparfiler) och hakuX:s hårddisk stannar i det interna minnet, och WatermelonDS behåller sina sparfiler bredvid spelen. Filer som redan finns på kortet behålls.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "Inställningsfilen för YabaSanshiro 2 kan inte läsas, standardvärden visas",
++ "3D pad mode not shown": "3D-handkontrollläge visas inte",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..1c637855b34
+index 00000000000..48943b7a889
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4011 @@
+@@ -0,0 +1,4014 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -183122,10 +183360,13 @@ index 00000000000..1c637855b34
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "ย้ายการตั้งค่า เซฟ และสเตตของอีมูเลเตอร์ไปยังการ์ด microSD ส่วน Vita3K, Azahar และฮาร์ดดิสก์ของ hakuX จะอยู่บนที่เก็บข้อมูลภายในต่อไป เซฟที่อยู่ข้างเกมจะยังอยู่ที่เดิม จะไม่เขียนทับสิ่งใด",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "ไม่ได้คัดลอกไฟล์ของ Vita3K บนการ์ด microSD กลับมา: โฟลเดอร์ของมันบนที่เก็บข้อมูลภายในไม่ว่างเปล่า ไฟล์จึงคงอยู่บนการ์ด",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "ตั้งค่าโฟลเดอร์ของ Vita3K ให้ใช้ที่เก็บข้อมูลภายในไม่สำเร็จ จึงคงอยู่บนการ์ด microSD",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ย้ายการตั้งค่า เซฟ และเซฟสเตตของอีมูเลเตอร์ไปยัง emulator_config บนการ์ด microSD และตั้งให้อีมูเลเตอร์แต่ละตัวใช้จากที่นั่น โฟลเดอร์ของ Vita3K และ Azahar (เกม ระบบ และเซฟของทั้งสอง) กับฮาร์ดดิสก์ของ hakuX จะอยู่บนที่เก็บข้อมูลภายในต่อไป ส่วน WatermelonDS เก็บเซฟไว้ข้างเกม ไฟล์ที่มีอยู่แล้วบนการ์ดจะคงไว้"
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "ย้ายการตั้งค่า เซฟ และเซฟสเตตของอีมูเลเตอร์ไปยัง emulator_config บนการ์ด microSD และตั้งให้อีมูเลเตอร์แต่ละตัวใช้จากที่นั่น โฟลเดอร์ของ Vita3K และ Azahar (เกม ระบบ และเซฟของทั้งสอง) กับฮาร์ดดิสก์ของ hakuX จะอยู่บนที่เก็บข้อมูลภายในต่อไป ส่วน WatermelonDS เก็บเซฟไว้ข้างเกม ไฟล์ที่มีอยู่แล้วบนการ์ดจะคงไว้",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "อ่านไฟล์การตั้งค่าของ YabaSanshiro 2 ไม่ได้ จึงแสดงค่าเริ่มต้น",
++ "3D pad mode not shown": "ไม่แสดงโหมดจอย 3D",
++ "YabaSanshiro 2 menu": "เมนู YabaSanshiro 2"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..ee4d1ce617b 100644
+index 858e735ad3e..e45ab6dfdb0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -183491,7 +183732,7 @@ index 858e735ad3e..ee4d1ce617b 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1939,2073 @@
+@@ -1897,5 +1939,2076 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -185564,10 +185805,13 @@ index 858e735ad3e..ee4d1ce617b 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "Emülatör ayarlarını, kayıtları ve durumları microSD karta taşır. Vita3K, Azahar ve hakuX'un sabit diski dahili depolamada kalır. Oyunların yanında tutulan kayıtlar yerinde kalır. Hiçbir şeyin üzerine yazılmaz.",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD karttaki Vita3K dosyaları geri kopyalanmadı: dahili depolamadaki klasörü boş değil. Kartta kalıyorlar.",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "Vita3K klasörü dahili depolamaya ayarlanamadı. microSD kartta kalıyor.",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Emülatörlerinizin ayarlarını, kayıtlarını ve kayıt durumlarını microSD karttaki emulator_config klasörüne taşır ve her emülatörü oradakileri kullanacak şekilde ayarlar. Vita3K ve Azahar klasörleri (oyunları, sistemi ve kayıtları) ile hakuX'un sabit diski dahili depolamada kalır, WatermelonDS ise kayıtlarını oyunların yanında tutar. Karttaki mevcut dosyalar korunur."
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "Emülatörlerinizin ayarlarını, kayıtlarını ve kayıt durumlarını microSD karttaki emulator_config klasörüne taşır ve her emülatörü oradakileri kullanacak şekilde ayarlar. Vita3K ve Azahar klasörleri (oyunları, sistemi ve kayıtları) ile hakuX'un sabit diski dahili depolamada kalır, WatermelonDS ise kayıtlarını oyunların yanında tutar. Karttaki mevcut dosyalar korunur.",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "YabaSanshiro 2 ayar dosyası okunamıyor, varsayılanlar gösteriliyor",
++ "3D pad mode not shown": "3D kumanda modu gösterilmiyor",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2 menüsü"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..f6a7b97c6bd 100644
+index cfdda019e0b..3edc01de53c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -185934,7 +186178,7 @@ index cfdda019e0b..f6a7b97c6bd 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1955,2057 @@
+@@ -1913,5 +1955,2060 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -187991,10 +188235,13 @@ index cfdda019e0b..f6a7b97c6bd 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "将模拟器设置、存档和即时存档移至microSD卡。Vita3K、Azahar和hakuX的硬盘仍留在内部存储。放在游戏旁边的存档保留在原处。不会覆盖任何内容。",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD卡上的Vita3K文件未复制回来：其在内部存储中的文件夹不是空的。文件将保留在卡上。",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "无法将Vita3K的文件夹设为内部存储，将保留在microSD卡上。",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "将各模拟器的设置、存档和即时存档移至microSD卡上的emulator_config，并设置每个模拟器使用该位置的数据。Vita3K和Azahar的文件夹（游戏、系统和存档）以及hakuX的硬盘仍留在内部存储，WatermelonDS的存档则保存在游戏旁边。卡上已有的文件会保留。"
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "将各模拟器的设置、存档和即时存档移至microSD卡上的emulator_config，并设置每个模拟器使用该位置的数据。Vita3K和Azahar的文件夹（游戏、系统和存档）以及hakuX的硬盘仍留在内部存储，WatermelonDS的存档则保存在游戏旁边。卡上已有的文件会保留。",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "无法读取 YabaSanshiro 2 的设置文件，显示默认值",
++ "3D pad mode not shown": "未显示 3D 手柄模式",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..1e7d8fd68de 100644
+index dfca5685285..a213475f883 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -188361,7 +188608,7 @@ index dfca5685285..1e7d8fd68de 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1955,2057 @@
+@@ -1913,5 +1955,2060 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -190418,7 +190665,10 @@ index dfca5685285..1e7d8fd68de 100644
 + "Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's hard disk stay on internal storage. Saves kept beside the games stay there. Nothing is overwritten.": "將模擬器設定、存檔和即時存檔移至 microSD 卡。Vita3K、Azahar 和 hakuX 的硬碟仍留在內部儲存空間。放在遊戲旁邊的存檔保留在原處。不會覆寫任何內容。",
 + "Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card.": "microSD 卡上的 Vita3K 檔案未複製回來：其在內部儲存空間中的資料夾不是空的。檔案將保留在卡上。",
 + "Vita3K's folder could not be set to internal storage. It stays on the microSD card.": "無法將 Vita3K 的資料夾設為內部儲存空間，將保留在 microSD 卡上。",
-+ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "將各模擬器的設定、存檔和即時存檔移至 microSD 卡上的 emulator_config，並設定每個模擬器使用該位置的資料。Vita3K 和 Azahar 的資料夾（遊戲、系統和存檔）以及 hakuX 的硬碟仍留在內部儲存空間，WatermelonDS 的存檔則儲存在遊戲旁邊。卡上已有的檔案會保留。"
++ "Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.": "將各模擬器的設定、存檔和即時存檔移至 microSD 卡上的 emulator_config，並設定每個模擬器使用該位置的資料。Vita3K 和 Azahar 的資料夾（遊戲、系統和存檔）以及 hakuX 的硬碟仍留在內部儲存空間，WatermelonDS 的存檔則儲存在遊戲旁邊。卡上已有的檔案會保留。",
++ "Settings file not readable by YabaSanshiro 2, defaults shown": "無法讀取 YabaSanshiro 2 的設定檔，顯示預設值",
++ "3D pad mode not shown": "未顯示 3D 手把模式",
++ "YabaSanshiro 2 menu": "YabaSanshiro 2 選單"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
@@ -201460,6 +201710,22 @@ index 00000000000..efe062df353
 @@ -0,0 +1 @@
 +{"inputMapper": [{"input": "A", "assignment": {"type": "key", "keyCode": 100}}, {"input": "TURBO_A", "assignment": {"type": "key", "keyCode": 99}}]}
 \ No newline at end of file
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/yaba2/earlier/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/yaba2/earlier/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json
+new file mode 100644
+index 00000000000..f42026301b9
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/yaba2/earlier/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json
+@@ -0,0 +1 @@
++{"BUTTON_UP":-2147450864,"BUTTON_DOWN":-2147483632,"BUTTON_LEFT":-2147450865,"BUTTON_RIGHT":-2147483633,"BUTTON_LEFT_TRIGGER":-2147483631,"BUTTON_RIGHT_TRIGGER":-2147483630,"BUTTON_START":108,"BUTTON_A":99,"BUTTON_B":96,"BUTTON_C":97,"BUTTON_X":100,"BUTTON_Y":102,"BUTTON_Z":103,"PERANALOG_AXIS_X":-1879048192,"PERANALOG_AXIS_Y":-1879048191,"PERANALOG_AXIS_LTRIGGER":104,"PERANALOG_AXIS_RTRIGGER":105,"MENU":109,"IS_LTRIGGER_ANALOG":false,"IS_RTRIGGER_ANALOG":false}
+\ No newline at end of file
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/yaba2/owner/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/yaba2/owner/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json
+new file mode 100644
+index 00000000000..4e401487212
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/yaba2/owner/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json
+@@ -0,0 +1 @@
++{"BUTTON_UP":-2147450864,"BUTTON_DOWN":-2147483632,"BUTTON_LEFT":-2147450865,"BUTTON_RIGHT":-2147483633,"BUTTON_LEFT_TRIGGER":-2147483631,"BUTTON_RIGHT_TRIGGER":-2147483630,"BUTTON_START":108,"BUTTON_A":96,"BUTTON_B":97,"BUTTON_C":103,"BUTTON_X":99,"BUTTON_Y":100,"BUTTON_Z":102,"PERANALOG_AXIS_X":-1879048192,"PERANALOG_AXIS_Y":-1879048191,"PERANALOG_AXIS_LTRIGGER":104,"PERANALOG_AXIS_RTRIGGER":105,"MENU":109,"IS_LTRIGGER_ANALOG":false,"IS_RTRIGGER_ANALOG":false}
+\ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
 index 00000000000..ecaabd747a1
@@ -208521,10 +208787,10 @@ index 00000000000..dfbe848abf0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
 new file mode 100644
-index 00000000000..a064121d604
+index 00000000000..8a639a37f10
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
-@@ -0,0 +1,636 @@
+@@ -0,0 +1,643 @@
 +// The button map's pure pieces Nano, PhoneWindowManager and drastic-nano feed (button_map_overlay_plan.md
 +// phases 3-5): the handheld's pad table, the chord button per device (the same cases as
 +// ThimsyDeviceKeys.buttonMapKeycode), the "no two hotkeys share a button" rule with the Button Map row,
@@ -208968,12 +209234,19 @@ index 00000000000..a064121d604
 +TEST(ButtonMapOverApp, StandalonesBrowsersAndTheRest) {
 +    OverAppState s;
 +    s.fgPkg = "org.dolphinemu.dolphinemu";
++    s.launchApp = "org.dolphinemu.dolphinemu";
 +    s.launchSystem = "wii";
 +    s.launchGame = "/sdcard/ROMs/wii/g.rvz";
 +    Context c = overApp(s);
 +    EXPECT_EQ("dolphin", c.emulator);
 +    EXPECT_EQ("wii", c.systemId);
 +    EXPECT_EQ("/sdcard/ROMs/wii/g.rvz", c.romPath);
++    // bmapyaba53: Nano launched another app last (Dolphin was started outside Nano): not its record.
++    s.launchApp = "org.ppsspp.ppsspp";
++    c = overApp(s);
++    EXPECT_EQ("gc", c.systemId);
++    EXPECT_EQ("", c.romPath);
++    s.launchApp = "org.dolphinemu.dolphinemu";
 +    s.launchSystem.clear();
 +    EXPECT_EQ("gc", overApp(s).systemId);   // the emulator's first system
 +    s = OverAppState();
@@ -209163,10 +209436,10 @@ index 00000000000..a064121d604
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..b307a1dc25b
+index 00000000000..6874cb34689
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,2185 @@
+@@ -0,0 +1,2452 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -210436,6 +210709,270 @@ index 00000000000..b307a1dc25b
 +    EXPECT_EQ("B", rows(r, pad)["Left click"]);
 +}
 +
++// ---- YabaSanshiro 2 (bmapyaba53) ----
++
++namespace {
++
++const char kYabaKeymapPath[] = "/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json";
++// The owner's keymap_v2.json with some keys changed (key -> its value as JSON text).
++std::string yabaKeymap(const std::map<std::string, std::string>& change) {
++    std::map<std::string, std::string> v = {
++        {"BUTTON_UP", "-2147450864"}, {"BUTTON_DOWN", "-2147483632"}, {"BUTTON_LEFT", "-2147450865"},
++        {"BUTTON_RIGHT", "-2147483633"}, {"BUTTON_LEFT_TRIGGER", "-2147483631"}, {"BUTTON_RIGHT_TRIGGER", "-2147483630"},
++        {"BUTTON_START", "108"}, {"BUTTON_A", "96"}, {"BUTTON_B", "97"}, {"BUTTON_C", "103"}, {"BUTTON_X", "99"},
++        {"BUTTON_Y", "100"}, {"BUTTON_Z", "102"}, {"PERANALOG_AXIS_X", "-1879048192"}, {"PERANALOG_AXIS_Y", "-1879048191"},
++        {"PERANALOG_AXIS_LTRIGGER", "104"}, {"PERANALOG_AXIS_RTRIGGER", "105"}, {"MENU", "109"}};
++    for (const auto& kv : change) {
++        if (kv.second.empty()) v.erase(kv.first);
++        else v[kv.first] = kv.second;
++    }
++    std::string s = "{";
++    for (const auto& kv : v) s += (s.size() > 1 ? "," : "") + ("\"" + kv.first + "\":" + kv.second);
++    return s + ",\"IS_LTRIGGER_ANALOG\":false,\"IS_RTRIGGER_ANALOG\":false}";
++}
++
++ReaderEnv yabaEnv(const nanotest::TempDir& t, const std::string* text, DeviceId d = cubeDev()) {
++    ReaderEnv e;
++    e.root = realDir(t);
++    e.dev = d;
++    if (text) writeFile(e.root + kYabaKeymapPath, *text);
++    return e;
++}
++
++Context yabaGame() { return game("yabasanshiro2", "saturn"); }
++
++bool hasInput(const ReadResult& r, const std::string& id, const Input& in) {
++    const EmuBind* b = bind(r, id);
++    return b && std::find(b->in.begin(), b->in.end(), in) != b->in.end();
++}
++
++}  // namespace
++
++// The owner's file from the Cube (2026-12-15: the Saturn buttons by position, as Beetle Saturn has them).
++TEST(ButtonMapYabaSanshiro2, OwnersBeetleLayout) {
++    const PadModel pad = cube();
++    const MapResult r = build(env("yaba2/owner"), yabaGame(), pad, cat());
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_EQ("YabaSanshiro 2", r.emulatorName);
++    EXPECT_EQ("saturn", r.console);
++    EXPECT_EQ("Saturn", r.consoleName);
++    EXPECT_EQ("saturn", r.drawing);
++    EXPECT_EQ((std::vector<std::string>{"3D pad mode not shown"}), r.notes);
++    auto m = rows(r, pad);
++    EXPECT_EQ("B", m["btn-a"]);       // 96: the bottom button, printed B on the Cube
++    EXPECT_EQ("A", m["btn-b"]);       // 97: the right one
++    EXPECT_EQ("R1", m["btn-c"]);
++    EXPECT_EQ("Y", m["btn-x"]);       // 99: the left one
++    EXPECT_EQ("X", m["btn-y"]);       // 100: the top one
++    EXPECT_EQ("L1", m["btn-z"]);
++    EXPECT_EQ("L2", m["btn-l"]);      // the trigger's axis and its key (PERANALOG_AXIS_LTRIGGER 104)
++    EXPECT_EQ("R2", m["btn-r"]);
++    EXPECT_EQ("Start", m["btn-start"]);
++    EXPECT_EQ("D-pad", m["dpad"]);    // the hat, each way
++    const ReadResult rr = readEmulator(env("yaba2/owner"), yabaGame(), cat());
++    EXPECT_TRUE(hasInput(rr, "dpad-up", Input::axis(aaxis::kHatY, -1)));
++    EXPECT_TRUE(hasInput(rr, "dpad-down", Input::axis(aaxis::kHatY, 1)));
++    EXPECT_TRUE(hasInput(rr, "dpad-left", Input::axis(aaxis::kHatX, -1)));
++    EXPECT_TRUE(hasInput(rr, "dpad-right", Input::axis(aaxis::kHatX, 1)));
++    EXPECT_TRUE(hasInput(rr, "btn-l", Input::axis(aaxis::kLTrigger, 1)));
++    EXPECT_TRUE(hasInput(rr, "btn-l", Input::key(akey::kL2)));
++    EXPECT_TRUE(hasInput(rr, "btn-r", Input::axis(aaxis::kRTrigger, 1)));
++    EXPECT_TRUE(hasInput(rr, "btn-r", Input::key(akey::kR2)));
++    // MENU on Select, and Start + X + Y + Z (the app's own chord) as the Saturn buttons sit.
++    auto h = hotkeys(r);
++    EXPECT_EQ("Select / Start + Y + X + L1", h["YabaSanshiro 2 menu"]);
++    // F2, F4, F6 and F8 are Thimsy's hotkeys (the profile's chord rows), not the reader's.
++    EXPECT_EQ(1u, h.size());
++}
++
++// The same file with gammapad on: the face buttons by position, ABXY Swap or not (controller position rule).
++TEST(ButtonMapYabaSanshiro2, ByPositionThroughGammapad) {
++    for (bool swap : {false, true}) {
++        SCOPED_TRACE(swap ? "swap" : "no swap");
++        const PadModel pad = cube(true, swap);
++        const MapResult r = build(env("yaba2/owner", gammapadDev()), yabaGame(), pad, cat());
++        for (const auto& row : r.rows) {
++            if (row.consoleId == "btn-a") EXPECT_EQ((std::vector<Phys>{swap ? Phys::East : Phys::South}), row.phys);
++            if (row.consoleId == "btn-b") EXPECT_EQ((std::vector<Phys>{swap ? Phys::South : Phys::East}), row.phys);
++            if (row.consoleId == "btn-x") EXPECT_EQ((std::vector<Phys>{swap ? Phys::North : Phys::West}), row.phys);
++            if (row.consoleId == "btn-y") EXPECT_EQ((std::vector<Phys>{swap ? Phys::West : Phys::North}), row.phys);
++            if (row.consoleId == "btn-z") EXPECT_EQ((std::vector<Phys>{Phys::L1}), row.phys);
++        }
++    }
++}
++
++// An earlier layout (the file before the owner's change): read as it stands.
++TEST(ButtonMapYabaSanshiro2, EarlierLayout) {
++    const PadModel pad = cube();
++    const MapResult r = build(env("yaba2/earlier"), yabaGame(), pad, cat());
++    EXPECT_EQ(Source::kConfig, r.source);
++    auto m = rows(r, pad);
++    EXPECT_EQ("Y", m["btn-a"]);    // 99
++    EXPECT_EQ("B", m["btn-b"]);    // 96
++    EXPECT_EQ("A", m["btn-c"]);    // 97
++    EXPECT_EQ("X", m["btn-x"]);    // 100
++    EXPECT_EQ("L1", m["btn-y"]);   // 102
++    EXPECT_EQ("R1", m["btn-z"]);   // 103
++}
++
++// No file yet: the defaults the app writes for the player-1 pad. gammapad's pad (045e:0b13) and the Cube's
++// own get the generic Xbox text: the triggers on BRAKE and GAS, the menu on Back, which the app never
++// maps (no row), and the 3D pad's trigger slots, axes, do nothing in the digital pad.
++TEST(ButtonMapYabaSanshiro2, NoFileGammapadGetsGenericXbox) {
++    nanotest::TempDir t("bmapyaba");
++    const ReaderEnv e = yabaEnv(t, nullptr, gammapadDev());
++    const ReadResult rr = readEmulator(e, yabaGame(), cat());
++    EXPECT_EQ(Source::kDefaults, rr.source);
++    EXPECT_EQ((std::vector<std::string>{"3D pad mode not shown"}), rr.notes);
++    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kBrake, 1)}), bind(rr, "btn-l")->in);
++    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kGas, 1)}), bind(rr, "btn-r")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-a")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kR1)}), bind(rr, "btn-c")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL1)}), bind(rr, "btn-z")->in);
++    ASSERT_EQ(1u, rr.hotkeys.size());   // Start + X + Y + Z only
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kStart), Input::key(akey::kButtonX), Input::key(akey::kButtonY),
++                                  Input::key(akey::kL1)}),
++              rr.hotkeys[0].chord);
++    const MapResult r = build(e, yabaGame(), cube(true), cat());
++    EXPECT_NE(Source::kUnknown, r.source);
++    EXPECT_EQ("saturn", r.drawing);
++    EXPECT_FALSE(r.rows.empty());
++}
++
++TEST(ButtonMapYabaSanshiro2, NoFileRg405vSwapsFaces) {
++    nanotest::TempDir t("bmapyaba");
++    DeviceId d;
++    d.vendor = 18507;
++    d.product = 4353;
++    const ReadResult rr = readEmulator(yabaEnv(t, nullptr, d), yabaGame(), cat());
++    EXPECT_EQ(Source::kDefaults, rr.source);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonB)}), bind(rr, "btn-a")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-b")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonY)}), bind(rr, "btn-x")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonX)}), bind(rr, "btn-y")->in);
++    ASSERT_EQ(2u, rr.hotkeys.size());   // MENU on Select, and the chord
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kSelect)}), rr.hotkeys[0].chord);
++    // The Odin's has no trigger axes; its triggers are the 3D pad slots' keys, the digital L and R.
++    d.vendor = 8224;
++    d.product = 274;
++    const ReadResult odin = readEmulator(yabaEnv(t, nullptr, d), yabaGame(), cat());
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL2)}), bind(odin, "btn-l")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kR2)}), bind(odin, "btn-r")->in);
++}
++
++// A file the app cannot read, or one missing a key: loadDefault(), whose hat and trigger codes carry no
++// axis flag (keys to the app), and the note.
++TEST(ButtonMapYabaSanshiro2, BrokenJsonAndMissingKeyGiveLoadDefault) {
++    for (const std::string& text : {std::string("{\"BUTTON_UP\":"), yabaKeymap({{"MENU", ""}}),
++                                    yabaKeymap({{"BUTTON_A", "true"}}), std::string()}) {
++        SCOPED_TRACE(text);
++        nanotest::TempDir t("bmapyaba");
++        const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
++        EXPECT_EQ(Source::kDefaults, rr.source);
++        EXPECT_EQ((std::vector<std::string>{"Settings file not readable by YabaSanshiro 2, defaults shown",
++                                            "3D pad mode not shown"}),
++                  rr.notes);
++        EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-a")->in);
++        EXPECT_EQ((std::vector<Input>{Input::key(akey::kR1)}), bind(rr, "btn-c")->in);
++        EXPECT_EQ((std::vector<Input>{Input::key(aaxis::kHatY)}), bind(rr, "dpad-down")->in);   // KEYCODE_9
++        EXPECT_TRUE(bind(rr, "dpad-up")->in.empty());       // 0x8010: no key
++        // 17 is BUTTON_LEFT_TRIGGER's and then the 3D pad's L: a key code (KEYCODE_STAR) that presses L.
++        EXPECT_EQ((std::vector<Input>{Input::key(aaxis::kLTrigger)}), bind(rr, "btn-l")->in);
++        ASSERT_FALSE(rr.hotkeys.empty());
++        EXPECT_EQ((std::vector<Input>{Input::key(akey::kSelect)}), rr.hotkeys[0].chord);
++    }
++}
++
++// The app's keymap maps a code to one button: of two keys with the same code the later (in its order) wins;
++// a key the text repeats is its last value (org.json); a numeric string is read as its number.
++TEST(ButtonMapYabaSanshiro2, DuplicateCodeLaterKeyWins) {
++    nanotest::TempDir t("bmapyaba");
++    std::string text = yabaKeymap({{"BUTTON_B", "96"}, {"BUTTON_C", "\"103\""}});
++    text.insert(1, "\"BUTTON_Z\":99,");   // repeated: the later 102 stands
++    const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
++    EXPECT_EQ(Source::kConfig, rr.source);
++    EXPECT_TRUE(bind(rr, "btn-a")->in.empty());
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-b")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kR1)}), bind(rr, "btn-c")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL1)}), bind(rr, "btn-z")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonX)}), bind(rr, "btn-x")->in);
++    // A trigger key on both its slots, the 3D pad's (later) one taking it, is still L in the digital pad.
++    text = yabaKeymap({{"BUTTON_LEFT_TRIGGER", "104"}});
++    const ReadResult l = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL2)}), bind(l, "btn-l")->in);
++}
++
++// 65535 is the app's "not set", Back (4) never reaches its keymap: unbound rows, no menu row.
++TEST(ButtonMapYabaSanshiro2, Unbound65535) {
++    nanotest::TempDir t("bmapyaba");
++    const std::string text = yabaKeymap({{"BUTTON_A", "65535"}, {"BUTTON_C", "4"}, {"MENU", "4"},
++                                         {"BUTTON_LEFT_TRIGGER", "65535"}, {"PERANALOG_AXIS_LTRIGGER", "65535"}});
++    const PadModel pad = cube();
++    const MapResult r = build(yabaEnv(t, &text), yabaGame(), pad, cat());
++    EXPECT_EQ(Source::kConfig, r.source);
++    auto m = rows(r, pad);
++    EXPECT_EQ("—", m["btn-a"]);
++    EXPECT_EQ("—", m["btn-c"]);
++    EXPECT_EQ("—", m["btn-l"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("Start + Y + X + L1", h["YabaSanshiro 2 menu"]);
++}
++
++// Start + X + Y + Z counts keys only: with X on an axis there is no chord row.
++TEST(ButtonMapYabaSanshiro2, StartXYZMenuChord) {
++    nanotest::TempDir t("bmapyaba");
++    std::string text = yabaKeymap({});
++    ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
++    ASSERT_EQ(2u, rr.hotkeys.size());
++    EXPECT_EQ("YabaSanshiro 2 menu", rr.hotkeys[1].action);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kStart), Input::key(akey::kButtonX), Input::key(akey::kButtonY),
++                                  Input::key(akey::kL1)}),
++              rr.hotkeys[1].chord);
++    text = yabaKeymap({{"BUTTON_X", "-2147483637"}});   // the right stick's Z axis, positive
++    rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
++    ASSERT_EQ(1u, rr.hotkeys.size());
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kSelect)}), rr.hotkeys[0].chord);
++    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kZ, 1)}), bind(rr, "btn-x")->in);
++}
++
++// Numbers past int64's range clamp as org.json's getInt does (a Double's intValue), without the cast that
++// would be undefined (UBSan in gammaos_nano_unit_tests): 1e30 and 1e19 are INT_MAX (not a key), -1e19 is
++// INT_MIN (0x80000000, the X axis' positive half). An integer literal past 32 bits wraps (a Long's intValue).
++TEST(ButtonMapYabaSanshiro2, NumbersPastInt64Clamp) {
++    nanotest::TempDir t("bmapyaba");
++    const std::string text = yabaKeymap({{"BUTTON_A", "1e30"}, {"BUTTON_Z", "1e19"}, {"BUTTON_C", "-1e19"},
++                                         {"BUTTON_B", "4294967392"}});   // 2^32 + 96
++    const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
++    EXPECT_EQ(Source::kConfig, rr.source);
++    EXPECT_TRUE(bind(rr, "btn-a")->in.empty());
++    EXPECT_TRUE(bind(rr, "btn-z")->in.empty());
++    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kX, 1)}), bind(rr, "btn-c")->in);
++    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-b")->in);
++}
++
++// Over the game: the context the chord resolves (the yabasanshiro2 profile, started from Nano or not)
++// has a reader, the Saturn drawing and rows (it was "No reader for yabasanshiro2" in build 52).
++TEST(ButtonMapYabaSanshiro2, OverTheGameHasAReader) {
++    for (bool fromNano : {true, false}) {
++        SCOPED_TRACE(fromNano ? "from Nano" : "outside Nano");
++        ContextInputs in;
++        in.where = Where::kOverGame;
++        in.fgPkg = "org.devmiyax.yabasanshioro2";
++        in.profiles = {{"ppsspp", {"org.ppsspp.ppsspp"}}, {"yabasanshiro2", {"org.devmiyax.yabasanshioro2"}}};
++        in.launchApp = fromNano ? in.fgPkg : "org.ppsspp.ppsspp";
++        in.launchSystem = fromNano ? "saturn" : "psp";
++        const Context c = resolveContext(in, cat());
++        ASSERT_EQ(Context::kGame, c.kind);
++        EXPECT_EQ("saturn", c.systemId);
++        const MapResult r = build(env("yaba2/owner"), c, cube(), cat());
++        EXPECT_EQ(Source::kConfig, r.source);
++        EXPECT_EQ("saturn", r.drawing);
++        EXPECT_EQ("Saturn", r.consoleName);
++        for (const auto& n : r.notes) EXPECT_EQ(std::string::npos, n.find("No reader")) << n;
++        EXPECT_GE(r.rows.size(), 10u);
++    }
++}
++
 +TEST(ButtonMapReaders, UnknownEmulator) {
 +    const MapResult r = build(env("retroarch/shipped"), game("whatever", "snes"), cube(), cat());
 +    EXPECT_EQ(Source::kUnknown, r.source);
@@ -210450,7 +210987,8 @@ index 00000000000..b307a1dc25b
 +    e.root = r;
 +    e.dev = cubeDev();
 +    const char* const kEmus[] = {"retroarch", "ppsspp", "dolphin", "azahar", "flycast", "armsx2", "vita3k", "watermelonds",
-+                                 "drastic-nano", "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux", "joey64"};
++                                 "drastic-nano", "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux", "joey64",
++                                 "yabasanshiro2"};
 +    for (const char* emu : kEmus) {
 +        const MapResult m = build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
 +        EXPECT_NE(Source::kUnknown, m.source) << emu;
@@ -210465,7 +211003,8 @@ index 00000000000..b307a1dc25b
 +                          "/data/data/org.scummvm.scummvm/files/scummvm.ini", "/data/data/com.seedlessds.app/shared_prefs/keymap.xml",
 +                          "/data/data/com.rfandango.haku_x/files/controllers.json",
 +                          "/data/data/com.joeysretro.joey64/files/controls/all.json", "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json",
-+                          "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml"})
++                          "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml",
++                          "/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json"})
 +        writeFile(r + f, junk);
 +    for (const char* emu : kEmus)
 +        build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
@@ -210484,7 +211023,8 @@ index 00000000000..b307a1dc25b
 +        {"retroarch", {"retroarch"}}, {"ppsspp", {"ppsspp"}}, {"dolphin", {"dolphin"}}, {"azahar", {"azahar"}},
 +        {"flycast", {"flycast"}}, {"armsx2", {"armsx2"}}, {"vita3k", {"vita3k"}}, {"watermelonds", {"watermelonds"}},
 +        {"drastic-nano", {"drastic-nano", "drastic"}}, {"m64", {"mupen64plus-fz"}}, {"scummvm", {"scummvm"}},
-+        {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}, {"joey64", {"joey64"}}};
++        {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}, {"joey64", {"joey64"}},
++        {"yaba2", {"yabasanshiro2"}}};
 +    const std::vector<std::pair<std::string, std::string>> raCores = {
 +        {"snes9x", "snes"}, {"mgba", "gba"}, {"mesen", "nes"}, {"genesis_plus_gx", "genesis"},
 +        {"mednafen_psx_hw", "psx"}, {"fbneo", "arcade"}};
@@ -211354,10 +211894,10 @@ index 00000000000..b307a1dc25b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..03efe897bd3
+index 00000000000..d641d2b251c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1009 @@
+@@ -0,0 +1,1084 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -211639,6 +212179,7 @@ index 00000000000..03efe897bd3
 +        {"dolphin", {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"}},
 +        {"drastic", {"com.dsemu.drastic", "com.gammaos.drasticsf"}},
 +        {"watermelonds", {"me.magnum.melondualds"}},
++        {"yabasanshiro2", {"org.devmiyax.yabasanshioro2"}},
 +        {"fallback", {"*"}},
 +    };
 +}
@@ -211732,6 +212273,7 @@ index 00000000000..03efe897bd3
 +
 +    EXPECT_EQ("psp", resolveContext(over("org.ppsspp.ppsspp"), catalog()).systemId);
 +    in = over("org.dolphinemu.dolphinemu");
++    in.launchApp = "org.dolphinemu.dolphinemu";
 +    in.launchSystem = "wii";
 +    EXPECT_EQ("wii", resolveContext(in, catalog()).systemId);
 +    EXPECT_EQ("gc", resolveContext(over("org.dolphinemu.dolphinemu"), catalog()).systemId);
@@ -211803,6 +212345,72 @@ index 00000000000..03efe897bd3
 +    launchStateFrom([&](const std::string& k) { return k == "sys.gammaos.nano.launch_app" ? std::string(kSwan) : std::string(); }, &s);
 +    EXPECT_EQ(kSwan, s.launchApp);
 +    EXPECT_EQ(kSwan, overAppContextInputs(s).launchApp);
++}
++
++// bmapyaba53: YabaSanshiro 2 over its game is the Saturn, started from Nano or outside it.
++TEST(ButtonMapContext, YabaSanshiro2IsTheSaturn) {
++    EXPECT_EQ("saturn", defaultSystemFor("yabasanshiro2"));
++    ContextInputs in = over("org.devmiyax.yabasanshioro2");
++    Context c = resolveContext(in, catalog());
++    ASSERT_EQ(Context::kGame, c.kind);
++    EXPECT_EQ("yabasanshiro2", c.emulator);
++    EXPECT_EQ("saturn", c.systemId);
++    in.launchApp = "org.devmiyax.yabasanshioro2";
++    in.launchSystem = "saturn";
++    in.launchGame = "/storage/emulated/0/ROMs/saturn/Nights.chd";
++    c = resolveContext(in, catalog());
++    EXPECT_EQ("saturn", c.systemId);
++    EXPECT_EQ("/storage/emulated/0/ROMs/saturn/Nights.chd", c.romPath);
++    in = menus(ContextInputs::kFocusSystem, "saturn");
++    in.launchPkg = "org.devmiyax.yabasanshioro2";
++    c = resolveContext(in, catalog());
++    EXPECT_EQ("yabasanshiro2", c.emulator);
++    EXPECT_EQ("saturn", c.systemId);
++}
++
++// bmapyaba53: Nano's launch record (launch_system, launch_game) is that of the app Nano launched last.
++// Over an app started outside Nano afterwards it is not this app's: the emulator's own console, no ROM.
++TEST(ButtonMapContext, StaleLaunchSystemIgnoredForOtherApp) {
++    ContextInputs in = over("org.devmiyax.yabasanshioro2");
++    in.launchApp = "org.ppsspp.ppsspp";
++    in.launchSystem = "psp";
++    in.launchGame = "/storage/emulated/0/ROMs/psp/game.iso";
++    Context c = resolveContext(in, catalog());
++    EXPECT_EQ("yabasanshiro2", c.emulator);
++    EXPECT_EQ("saturn", c.systemId);
++    EXPECT_EQ("", c.romPath);
++    // Dolphin started by hand after Nano launched a Wii game in it is still Dolphin: the record stands
++    // while the app is the one launched.
++    in = over("org.dolphinemu.dolphinemu");
++    in.launchApp = "org.dolphinemu.dolphinemu";
++    in.launchSystem = "wii";
++    EXPECT_EQ("wii", resolveContext(in, catalog()).systemId);
++    // ... and is not when another app was launched since: its first console.
++    in.launchApp = "org.ppsspp.ppsspp";
++    in.launchSystem = "psp";
++    EXPECT_EQ("gc", resolveContext(in, catalog()).systemId);
++    // No launch record at all (a Quick Resume boot): the first console, as before.
++    in.launchApp.clear();
++    in.launchSystem.clear();
++    EXPECT_EQ("gc", resolveContext(in, catalog()).systemId);
++    // DraStic's host activity (drastic-nano) and stock DraStic are one profile: Nano's launch stands.
++    in = over("com.gammaos.drasticsf");
++    in.launchApp = "com.gammaos.drasticsf";
++    in.launchSystem = "nds";
++    EXPECT_EQ("nds", resolveContext(in, catalog()).systemId);
++    in = over("com.gammaos.drasticsf");
++    in.launchApp = "com.dsemu.drastic";
++    in.launchSystem = "nds";
++    in.launchGame = "/storage/emulated/0/ROMs/nds/game.nds";
++    c = resolveContext(in, catalog());
++    EXPECT_EQ("nds", c.systemId);
++    EXPECT_EQ("/storage/emulated/0/ROMs/nds/game.nds", c.romPath);
++    // RetroArch keeps its own rule (its core from the launch or content_history.lpl).
++    in = over("com.retroarch.aarch64");
++    in.launchApp = "org.ppsspp.ppsspp";
++    in.launchCore = "/x/mgba_libretro_android.so";
++    in.launchSystem = "gb";
++    EXPECT_EQ("gb", resolveContext(in, catalog()).systemId);
 +}
 +
 +TEST(ButtonMapContext, ComboDoesNothingOverAGame) {
@@ -212089,6 +212697,13 @@ index 00000000000..03efe897bd3
 +                    if (ok) { readyCore = cso; readyPkg = pk; break; }
 +                }
 +            if (!readyCore.empty() || !readyPkg.empty()) check(alias, readyCore, readyPkg, true);
++            // bmapyaba53: any player with a hotkey profile, not only the first ready one (YabaSanshiro 2
++            // for the Saturn, whose system plays on RetroArch), has a reader.
++            for (const auto& p : pp->second) {
++                std::string cso, pk;
++                launchOf(p, &cso, &pk);
++                if (cso.empty() && !pk.empty() && profiled.count(pk)) check(alias, "", pk, true);
++            }
 +        }
 +    }
 +    EXPECT_GE(n, 40);

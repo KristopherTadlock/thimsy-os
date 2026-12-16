@@ -90,6 +90,12 @@ READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "Nan
                    "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
+# The button map's core (NanoButtonMap_test, NanoButtonMapNano_test: the pad model, the context, build();
+# bmapyaba53): the readers' program with the device-key table (NanoDeviceKeys.cpp, through libbase stand-ins).
+BMAPCORE_HELPERS = READERS_HELPERS + ("NanoDeviceKeys.cpp",)
+BMAPCORE_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h",)
+BMAPCORE_DATA = READERS_DATA + ("test/fixtures/devkeys",)
+BMAPCORE_STUBS = os.path.join(util.TESTS, "fixtures", "nano_buttonmap", "stubs")
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
@@ -211,12 +217,13 @@ class HostTests(util.TestCase):
         headers, helpers, test = PLAIN[name]
         return self.build_and_run_sources(name, headers, helpers, test, list(libs))
 
-    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None):
+    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None,
+                              includes=()):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
         that the patch creates, put in place with git apply (binary files too), the test reading
         them as its fixtures (NANO_TEST_FIXTURES). ENV_EXTRA: more environment variables for the
         test. DEPRECATED: sources that call OpenSSL functions OpenSSL 3 deprecates (BoringSSL keeps
-        them), built with that warning off."""
+        them), built with that warning off. INCLUDES: more stub folders, ahead of the usual ones."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -247,12 +254,16 @@ class HostTests(util.TestCase):
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
                 extra = (["-Wno-deprecated-declarations"]
                          if rel == "NanoBiosCatalog.cpp" or rel in deprecated else [])
+                if rel == "NanoDeviceKeys.cpp":   # its key table leaves a member to its default (no -Wextra in Soong)
+                    extra.append("-Wno-missing-field-initializers")
                 self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
+                                       + [a for i in includes for a in ("-I", i)]
                                        + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
                 objs.append(obj)
             exe = os.path.join(work, name)
             extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + extra
+                                   + [a for i in includes for a in ("-I", i)]
                                    + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
                                    + libs + ["-pthread", "-o", exe], timeout=300))
@@ -349,9 +360,38 @@ class HostTests(util.TestCase):
                      "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots",
                      "ButtonMapArcade.MameSf2ProfilesOnAndOff", "ButtonMapArcade.MameCfgOverTheLayout",
                      "ButtonMapArcade.ThimsysNamesInEachCore", "ButtonMapArcade.MameDefaultCfgButtonTheGameLacks",
-                     "ButtonMapArcade.DeviceTypeFromAnOverride"):
+                     "ButtonMapArcade.DeviceTypeFromAnOverride",
+                     # bmapyaba53: YabaSanshiro 2's keymap_v2.json (build 52 had no reader for it), and the
+                     # context over an app started outside Nano after a Nano launch of another game.
+                     "ButtonMapYabaSanshiro2.OwnersBeetleLayout", "ButtonMapYabaSanshiro2.ByPositionThroughGammapad",
+                     "ButtonMapYabaSanshiro2.EarlierLayout", "ButtonMapYabaSanshiro2.NoFileGammapadGetsGenericXbox",
+                     "ButtonMapYabaSanshiro2.NoFileRg405vSwapsFaces",
+                     "ButtonMapYabaSanshiro2.BrokenJsonAndMissingKeyGiveLoadDefault",
+                     "ButtonMapYabaSanshiro2.DuplicateCodeLaterKeyWins", "ButtonMapYabaSanshiro2.Unbound65535",
+                     "ButtonMapYabaSanshiro2.StartXYZMenuChord", "ButtonMapYabaSanshiro2.OverTheGameHasAReader",
+                     "ButtonMapYabaSanshiro2.NumbersPastInt64Clamp"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
-        self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 60)
+        self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 70)
+
+    def test_button_map_core(self):
+        """The button map's core (all of test/unit/NanoButtonMap_test.cpp and NanoButtonMapNano_test.cpp,
+        which only Soong's unit test module built before bmapyaba53): the pad model, what the chord is over
+        and build(). YabaSanshiro 2 over its game is the Saturn; Nano's launch record (launch_system,
+        launch_game) counts only for the app Nano launched (or another package of its emulator), so an
+        app started outside Nano after a Nano launch of another game gets its own console. The shipped
+        systems' check (EveryShippedSystemHasAMap) needs the AOSP tree's emulator catalogue: skipped here."""
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        for test, names in (("test/unit/NanoButtonMap_test.cpp",
+                             ("ButtonMapContext.OverAnApp", "ButtonMapContext.YabaSanshiro2IsTheSaturn",
+                              "ButtonMapContext.StaleLaunchSystemIgnoredForOtherApp")),
+                            ("test/unit/NanoButtonMapNano_test.cpp",
+                             ("ButtonMapOverApp.StandalonesBrowsersAndTheRest",))):
+            proc = self.build_and_run_sources("bmapcore", BMAPCORE_HEADERS, BMAPCORE_HELPERS, test, ["-lcrypto", "-lz"],
+                                              data=BMAPCORE_DATA, deprecated=("NanoButtonMapReaders.cpp",),
+                                              includes=(BMAPCORE_STUBS,))
+            for name in names:
+                self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_appfiles(self):
         """Where a move takes an emulator's files from (all of test/unit/NanoAppFiles_test.cpp): the
