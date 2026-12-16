@@ -2,7 +2,7 @@
 # Pre-installs the MaliSX2 driver in Dolphin and selects it with the Vulkan
 # video backend, so a new Dolphin starts on them. Runs after 40-added-apps.sh.
 #
-# Dolphin 2609-197 keeps one custom driver, unzipped in its files/GPUDrivers/
+# Dolphin (2609-197, 2609-382) keeps one custom driver, unzipped in its files/GPUDrivers/
 # Extracted (GpuDriverHelper.installDriver), and loads the library GFX.ini's
 # [Settings] DriverLibName names (the driver's meta.json libraryName) when
 # /dev/mali0 exists. Its video backend is Dolphin.ini's [Core] GFXBackend,

@@ -6,8 +6,22 @@
 #   file  <file>  dest=<folder on /sdcard>   url=<download>  sha256=<of the file>  source=<source code>
 #       Copied to that folder.
 
-# Dolphin 2609-197 (GameCube / Wii), a development build. GPL-2.0-or-later.
-apk  dolphin-master-2609-197.apk  name=Dolphin GameCube and Wii emulator  package=org.dolphinemu.dolphinemu  url=https://dl.dolphin-emu.org/builds/03/02/dolphin-master-2609-197.apk  sha256=b3e109bd864cda3bde39ef03a620b044ca2b3a49da25e238c3bf4267482b4937  source=https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61
+# Dolphin 2609-382 (GameCube / Wii), a development build: master at a33da0457
+# (2026-12-14). GPL-2.0-or-later.
+# Thimsy build 3, built from source by tools/dolphin (release variant,
+# arm64-v8a, with the fixes in tools/dolphin/patches: no state saved before a
+# game has started, VSync kept on while the speed limit is off) and mirrored in
+# this repo's releases with its -source.tar.xz and -build-manifest.json.
+# Signed with this project's key: the owner runs the release build with
+# KEY_PROPERTIES (README: "Dolphin from source"); the -testkey APK is only for
+# trying on a Cube, never mirrored. Thimsy shipped upstream's 2609-197 before,
+# signed with Dolphin's key, which Android does not update from this APK:
+# setup replaces it, keeping all its data (mods/45-replace-dolphin.sh,
+# mods/dolphin-replace.hook).
+# TO FILL AFTER BUILD: the mirror release (TO-FILL-AFTER-BUILD in url= and
+# source=) and sha256= of the signed APK. tests/unit/test_dolphin.py and
+# 40-added-apps.sh fail until then.
+apk  dolphin-2609-382-a33da0457-thimsy3.apk  name=Dolphin GameCube and Wii emulator  package=org.dolphinemu.dolphinemu  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/TO-FILL-AFTER-BUILD/dolphin-2609-382-a33da0457-thimsy3.apk  sha256=TO-FILL-AFTER-BUILD  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/TO-FILL-AFTER-BUILD/dolphin-2609-382-a33da0457-thimsy3-source.tar.xz
 
 # ARMSX2 2.9.2 (PlayStation 2), Android 13+ ARMv8.2 build. GPL-3.0.
 apk  ARMSX2-2.9.2.apk  name=ARMSX2 PS2 emulator  package=com.armsx2  url=https://github.com/ARMSX2/ARMSX2/releases/download/2.9.2/ARMSX2-2.9.2-a13-armv8.2-sdk33.apk  sha256=f0234a6cf40adcaed231cd46f5d27110ece1a42c45a07bd3710df9207e1e9eab  source=https://github.com/ARMSX2/ARMSX2/tree/2.9.2
@@ -82,7 +96,7 @@ apk  ShatteredPD-v4.0.2-Android.apk  name=Shattered Pixel Dungeon  package=com.s
 
 # MaliSX2 0.6.1, a Vulkan driver for Mali GPUs (it supports the Mali-G57 of the
 # T820). MIT. 45-armsx2-malisx2.sh and 45-dolphin-malisx2.sh pre-install and
-# select it in ARMSX2 and Dolphin 2609-197; 47-hakux-folder.sh lists it in
+# select it in ARMSX2 and Dolphin 2609-382; 47-hakux-folder.sh lists it in
 # hakuX's GPU driver screen.
 file  malisx2-0.6.1.zip  dest=GPU Drivers  url=https://github.com/bmdhacks/malisx2/releases/download/v0.6.1/malisx2-0.6.1-9fbc7da290.zip  sha256=1fbdb5dee1217d0f97190a60844f83c4504567c8c6bc6399b5a8843840e99206  source=https://github.com/bmdhacks/malisx2/tree/v0.6.1
 
