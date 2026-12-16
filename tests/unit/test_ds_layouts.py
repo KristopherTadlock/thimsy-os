@@ -38,7 +38,8 @@ class Rules(util.TestCase):
         """Keep DS ratio on, Same screen size off (it uses the displays' wrong dpi), no delay, and
         Landscape x:1 then Vertical (ds_layouts_plan.md D2): never a portrait window on a monitor.
         Only missing keys are set, each with the type SeedlessDS reads it as."""
-        rules = rules_for("seedlessds", SEEDLESS_CONFIG)
+        # _AnalogTriggers (Xbox-style triggers) has its own rule and test (test_trigger_pins.py).
+        rules = [r for r in rules_for("seedlessds", SEEDLESS_CONFIG) if "_AnalogTriggers" not in r["values"]]
         self.assertTrue(rules)
         values = {}
         for r in rules:

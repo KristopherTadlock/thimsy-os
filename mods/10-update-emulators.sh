@@ -245,6 +245,60 @@ for path, prefix in zip(sys.argv[1:], ("input_", "input_player1_")):
     open(path, "w").write(text)
 PY
 
+# The built-in controller's triggers are axes only, as an Xbox controller's
+# (xbox_triggers_plan.md): the trigger keys (L2 104, R2 105) never come. Player
+# binds pinned to them go to "nul", so the pad's autoconfig decides (the stock
+# "Xbox Wireless Controller 2020.cfg": L2 +6, R2 +7; the raw pad's
+# retrogame_joypad.cfg keeps 104/105 for gammapad off), and any other bind on
+# them with no axis bind (Select + L2 / R2, load and save state) moves to the
+# axis, +6 or +7. Nano moves them once on an install that has them
+# (NanoTriggerPins.cpp, the same rule).
+python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PY'
+import os, re, sys
+path = sys.argv[1]
+with open(path, newline="") as f:
+    lines = f.read().splitlines(keepends=True)
+kv = re.compile(r'^\s*([^=#;\s][^=]*?)\s*=\s*"?(.*?)"?\s*$')
+def parse(line):
+    m = kv.match(line.rstrip("\r\n"))
+    return (m.group(1), m.group(2)) if m else (None, None)
+at = {}
+for i, line in enumerate(lines):
+    k = parse(line)[0]
+    if k is not None and k not in at:
+        at[k] = i
+moved, inserts = 0, []
+for i, line in enumerate(lines):
+    k, v = parse(line)
+    if k is None or v not in ("104", "105") or len(k) <= 10 or not (k.startswith("input_") and k.endswith("_btn")):
+        continue
+    base = k[:-4]
+    ak = base + "_axis"
+    if ak in at and parse(lines[at[ak]])[1] not in ("", "nul"):
+        continue   # an axis bind of its own
+    eol = line[len(line.rstrip("\r\n")):]
+    lines[i] = f'{k} = "nul"' + (eol or "\n")
+    moved += 1
+    player = re.match(r"^input_player\d+_(.+)$", base)
+    if player and (player.group(1), v) in (("l2", "104"), ("r2", "105")):
+        continue
+    axis = f'{ak} = "{"+6" if v == "104" else "+7"}"'
+    if ak in at:
+        j = at[ak]
+        lines[j] = axis + lines[j][len(lines[j].rstrip("\r\n")):]
+    else:
+        inserts.append((i + 1, axis + eol))
+for pos, line in reversed(inserts):
+    lines.insert(pos, line)
+name = os.path.basename(path)
+if moved:
+    with open(path, "w", newline="") as f:
+        f.write("".join(lines))
+    print("%s: %d trigger key binds moved to the trigger axes" % (name, moved))
+else:
+    print("%s: no trigger key binds" % name)
+PY
+
 # The payload's app folder already holds what the APK bundles, and the core info
 # files pinned above: marked as extracted for this APK, RetroArch's first start
 # from its icon doesn't extract the APK's assets over them.

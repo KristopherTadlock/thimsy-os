@@ -7,7 +7,8 @@ import subprocess
 import tarfile
 import zipfile
 
-# The stock PPSSPP and RetroArch binds, set for the buttons' print (Android key codes).
+# The stock PPSSPP and RetroArch binds, set for the buttons' print (Android key codes), and
+# PPSSPP's hotkeys on the trigger keys (10-104/10-105) beside the trigger axes.
 CONTROLS_INI = """[ControlMapping]
 Up = 10-19
 Down = 10-20
@@ -16,6 +17,8 @@ Cross = 10-97
 Square = 10-100
 Triangle = 10-99
 Start = 10-108
+Fast-forward = 10-4036,10-105,1-62
+Pause = 10-4034,10-104
 """
 
 SETUP_12 = """#!/system/bin/sh

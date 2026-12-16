@@ -240,7 +240,7 @@ class Framework(Sections):
         chord = pwm[start:pwm.index("told to Nano", start)]
         self.assertNotIn("sys.gammaos.nano.focus.display", chord)
         self.assertNotIn("screenChordOverApp", chord)
-        self.assertIn("&& nanoFunctionOverApp(policyFlags, mNanoChordArmed && mNanoChordHome)\n", chord)
+        self.assertIn("&& nanoFunctionOverApp(policyFlags, mNanoFnHoldHome)\n", chord)
 
 
 class MainScreen(Sections):

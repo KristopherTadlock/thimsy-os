@@ -73,7 +73,7 @@ TEST(Provision, SeedlessDsGetsItsDisplayDefaults) {
     ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
     const std::string file = app + "/shared_prefs/seedless_config.xml";
     // SeedlessDS writes its settings only once they are saved: a new file, from the rule's start.
-    ASSERT_EQ(provision("seedlessds", kSeedless, file), 2);
+    ASSERT_EQ(provision("seedlessds", kSeedless, file), 3);
     const std::string want = std::string(kHead) +
                              "<map>\n"
                              "    <boolean name=\"_DsKeepRatio\" value=\"true\" />\n"
@@ -81,6 +81,8 @@ TEST(Provision, SeedlessDsGetsItsDisplayDefaults) {
                              "    <int name=\"_DefaultLayout\" value=\"1\" />\n"
                              "    <int name=\"_ScreenLayout2\" value=\"2\" />\n"
                              "    <int name=\"_ExtDisplayDelay\" value=\"0\" />\n"
+                             // Xbox-style triggers: DS L/R from the trigger axes (its default, made sure of).
+                             "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n"
                              "</map>\n";
     EXPECT_EQ(slurp(file), want);
     // Again: nothing changes.
@@ -105,6 +107,7 @@ TEST(Provision, TheOwnersSeedlessDsChoicesStay) {
                               "    <int name=\"_DefaultLayout\" value=\"2\" />\n"
                               "    <int name=\"_ExtDisplayDelay\" value=\"1\" />\n"
                               "    <boolean name=\"_DsKeepRatio\" value=\"false\" />\n"
+                              "    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n"   // owner decision D7: kept
                               "</map>\n";
     spit(file, saved);
     provision("seedlessds", kSeedless, file);
@@ -120,6 +123,7 @@ TEST(Provision, TheOwnersSeedlessDsChoicesStay) {
                                "    <boolean name=\"_DsSameSize\" value=\"false\" />\n"
                                "    <int name=\"_ScreenLayout2\" value=\"2\" />\n"
                                "    <int name=\"_ExtDisplayDelay\" value=\"0\" />\n"
+                               "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n"
                                "</map>\n");
 }
 

@@ -9,7 +9,14 @@ the daemon's changed files compile against the stand-ins when the AOSP tree hold
 leaves there, and reads the patch's sections for the wiring: the guard runs first in main, Auto's
 rumble follows the pad pressed last, a press wakes a docked Cube when Nano arms it, the Vibration
 Device never resolves to gammapad's own pad, and the per-event logs are quiet. The README says what ABXY Swap does.
+
+The triggers as a real Xbox pad reports them (owner, 2026-12-16, "the simpler plan";
+xbox_triggers_plan.md): the shared threshold (TriggerThreshold.h), the policy keys and the chord
+block (TriggerGate.h), which identities lose BTN_TL2/BTN_TR2, which source pads have analog triggers
+and the one-time rewrite of L2/R2 rules (AnalogTriggers.h), the transformer's L2/R2 cases, and the
+wiring in GamepadManager.
 """
+import re
 import os
 import shutil
 import tempfile
@@ -27,15 +34,19 @@ PROGRAMS = {
     "rumble": (("RumbleRoute.h",), "test/RumbleRoute_test.cpp"),
     "instance": (("InstanceLock.h",), "test/InstanceLock_test.cpp"),
     "dockwake": (("DockWake.h",), "test/DockWake_test.cpp"),
-    "transformer": (("KeyLayoutParser.h", "InputTransformer.h", "InputTransformer.cpp"),
+    "transformer": (("KeyLayoutParser.h", "AnalogTriggers.h", "InputTransformer.h", "InputTransformer.cpp"),
                     "test/InputTransformer_test.cpp"),
+    "triggergate": (("TriggerThreshold.h", "TriggerGate.h"), "test/TriggerGate_test.cpp"),
+    "analogtriggers": (("AnalogTriggers.h",), "test/AnalogTriggers_test.cpp"),
 }
 # The daemon's files this fix changes, compiled against the stand-ins (-fsyntax-only), with what
 # they include.
-DAEMON = ("main.cpp", "ForceFeedback.cpp", "GamepadManager.cpp")
-HEADERS = ("BrowserMode.h", "DockWake.h", "ForceFeedback.h", "GamepadManager.h", "InputTransformer.h", "InstanceLock.h",
-           "KeyLayoutParser.h", "MouseMode.h", "RumbleRoute.h", "ScreenMapMode.h", "VirtualGamepad.h",
-           "VirtualKeyboard.h", "VirtualMouse.h", "VirtualTouchscreen.h")
+DAEMON = ("main.cpp", "ForceFeedback.cpp", "GamepadManager.cpp", "InputTransformer.cpp", "BrowserMode.cpp",
+          "ScreenMapMode.cpp", "VirtualKeyboard.cpp")
+HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "ForceFeedback.h", "GamepadManager.h",
+           "InputTransformer.h", "InstanceLock.h", "KeyLayoutParser.h", "MouseMode.h", "RumbleRoute.h",
+           "ScreenMapMode.h", "TriggerGate.h", "TriggerThreshold.h", "VirtualGamepad.h", "VirtualKeyboard.h",
+           "VirtualMouse.h", "VirtualTouchscreen.h")
 
 
 def texts_or_skip(case, rels):
@@ -98,6 +109,47 @@ class HostTests(util.TestCase):
         """An EasySMX X05 (Xbox layout, Generic.kl) by position with ABXY Swap off; the built-in pad
         swapped to position; ABXY Swap swapping every pad."""
         self.assertIn("AnXboxLayoutPadPassesByPositionWithSwapOff", self.build_and_run("transformer").stdout)
+
+    def test_trigger_keys_in_the_transformer(self):
+        """The switch inside an analog trigger dropped before btn_axis (no 312:10 flapping); a pad
+        with digital L2/R2 only pulls the axis fully; remaps, combos and axis_btn around L2/R2;
+        digital_triggers=1 as before."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("TheSwitchInsideAnAnalogTriggerIsDropped",
+                     "ABtnAxisRuleOnL2NoLongerWritesAFullPullOverTheAxis",
+                     "APadWithDigitalTriggersOnlyPullsTheAxisFully", "RemapsAroundL2KeepWorking",
+                     "CombosWithL2", "AnAxisBtnRuleMakingL2IsIgnored", "TheSwitchOnBringsTheOldBehaviourBack"):
+            self.assertIn(f"[       OK ] InputTransformerTriggers.{name}", out)
+
+    def test_trigger_gate(self):
+        """The shared threshold; one policy key press and release per pull; the chord block for the
+        Anbernic button and the combo (a trigger held before the chord stays the game's, one pulled during
+        it is the chord's); the combo's other-button rule; reset; the 0x02fd layout; the combo setting as
+        PhoneWindowManager reads it."""
+        out = self.build_and_run("triggergate").stdout
+        for name in ("TriggerThreshold.HalfAndThreeEighths", "TriggerGate.OnePressAndOneReleasePerPull",
+                     "TriggerGate.APullDuringTheChordIsHeldBackUntilLetGo",
+                     "TriggerGate.ATriggerHeldBeforeTheChordStaysTheGames",
+                     "TriggerGate.AHeldTriggerLetGoDuringTheChordIsTheChordsThen",
+                     "TriggerGate.APartPulledTriggerIsNotHeldThroughTheChord",
+                     "TriggerGate.HeldIsByTheThresholdWithoutPolicyKeysToo",
+                     "TriggerGate.ATriggerHeldBackFromAChordStaysHeldBackAtTheNext",
+                     "TriggerGate.AnotherButtonOrAPulledTriggerKeepsTheComboOff",
+                     "TriggerGate.ResetReleasesHeldKeysAndClearsBlocks", "TriggerGate.HotkeyComboParsing",
+                     "TriggerGate.ARemappedFunctionButtonChords", "TriggerGate.TheRgRotateMatch",
+                     "TriggerGate.AHeldTriggerAfterAResetStaysTheGamesThroughAChord", "TriggerGate.AResetEndsAChord",
+                     "TriggerGate.TheChordGatesMatchPhoneWindowManager"):
+            self.assertIn(f"[       OK ] {name}", out)
+
+    def test_analog_triggers(self):
+        """Only the default identity loses the trigger keys; the key set; source pads with analog
+        triggers; the one-time rewrite of btn_axis / axis_btn rules on L2/R2 (remap_btn is never
+        rewritten: btn_axis is looked up after it, so an A<->L2 swap or a chain would break)."""
+        out = self.build_and_run("analogtriggers").stdout
+        for name in ("OnlyIdentitiesWhoseLayoutSeesTheTriggerAxes", "TheKeySetLosesOnlyTheTriggerKeys",
+                     "RemapsAreNeverRewritten", "BtnAxisRulesOnL2R2",
+                     "NothingToDoIsNoChangeAndRunningTwiceChangesNothing", "RulesWithL2R2AsTheirSourceAreListed"):
+            self.assertIn(f"[       OK ] AnalogTriggers.{name}", out)
 
     def test_the_daemons_changed_files_compile(self):
         gxx = shutil.which("g++")
@@ -177,6 +229,172 @@ class Sections(dual.Sections):
         self.assertIn('"test/*_test.cpp"', bp)
         for _, test in PROGRAMS.values():
             self.assertIn(f"diff --git a/{GP}/{test} b/{GP}/{test}", util.slurp(PATCH, text=True))
+
+
+class TriggerWiring(dual.Sections):
+    """GamepadManager's side of the analog triggers, read from the patch's sections."""
+
+    MANAGER = f"{GP}/GamepadManager.cpp"
+
+    def test_the_keys_are_stripped_last_in_both_builders(self):
+        left = self.left(self.MANAGER)
+        # createVirtualGamepadFromDiscovery: right after the blacklist, the last change to the set.
+        self.assertRegex(left, r"buttons\.erase\(code\);\n    \}\n\n    // Last, after every source of key codes[^\n]*\n"
+                               r"    stripDigitalTriggers\(buttons, mTriggerAxesOnly\);\n")
+        # computeRequiredCodes: after every other source, right before it returns.
+        self.assertRegex(left, r"stripDigitalTriggers\(buttons, mTriggerAxesOnly\);\n\n    return \{buttons, axes\};")
+        self.assertEqual(2, self.added(self.MANAGER).count("stripDigitalTriggers(buttons, mTriggerAxesOnly);"))
+
+    def test_the_switch_and_the_identity_are_read_when_the_pad_is_made(self):
+        added = self.added(self.MANAGER)
+        read = dual.function(added + "\n}\n", "void GamepadManager::readTriggerMode() {")
+        self.assertIn('GetIntProperty("persist.gammaos.gamepad.digital_triggers", 0) != 0', read)
+        self.assertIn("triggerAxesFor(pid, &mTriggerLt, &mTriggerRt);", read)
+        self.assertIn("identityTriggersAreAxes(found, layoutAbs, mTriggerLt, mTriggerRt)", read)
+        self.assertLess(read.index("if (!mDigitalTriggers) {"), read.index("KeyLayoutParser::parse("))
+        left = self.left(self.MANAGER)
+        # createVirtualGamepadFromDiscovery reads them first.
+        self.assertRegex(left, r"using android::base::GetIntProperty;\n\n    // digital_triggers and the identity, "
+                               r"read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // Build axis setup")
+        # Every create path configures the gate and the Trigger Keys device afterwards.
+        self.assertEqual(3, added.count("    applyTriggerMode();"))
+        self.assertRegex(left, r"readTriggerMode\(\);\n\s*migrateUserTriggerRules\(\);\n\n\s*mTransformer->loadConfig\(\);")
+
+    def test_the_trigger_keys_device(self):
+        added = self.added(self.MANAGER)
+        apply = dual.function(added + "\n}\n", "void GamepadManager::applyTriggerMode() {")
+        self.assertIn("c.enabled = !mDigitalTriggers;", apply)
+        self.assertIn("c.keyL = c.enabled && !buttons.count(BTN_TL2);", apply)
+        self.assertIn("c.keyR = c.enabled && !buttons.count(BTN_TR2);", apply)
+        self.assertIn("if (c.keyL || c.keyR) {", apply)
+        self.assertIn("mTriggerKeys->create({kTriggerKeyL, kTriggerKeyR}, kTriggerKeysName, kTriggerKeysProduct,\n"
+                      "                                      kTriggerKeysPhys)", apply)
+        self.assertIn("mTriggerKeys->destroy();", apply)
+        self.assertIn("mTransformer->setAnalogTriggers(mTriggerAxesOnly, mTriggerLt, mTriggerRt);", apply)
+        keyboard = self.left(f"{GP}/VirtualKeyboard.cpp")
+        self.assertIn("ioctl(mFd, UI_SET_PHYS, phys);", keyboard)
+        self.assertNotIn("EV_REP", keyboard)   # no autorepeat
+        self.assertIn('const char* phys = "gammapad-keyboard"', self.left(f"{GP}/VirtualKeyboard.h"))
+
+    def test_the_gate_runs_on_every_path_before_routing(self):
+        left = self.left(self.MANAGER)
+        self.assertIn("if (mTransformer->transform(ev, deviceAbsInfo) && gateEvent(ev)) {", left)
+        self.assertIn("if (!mTransformer->triggerKeyToAxis(out) || !gateEvent(out)) continue;\n"
+                      "            routeExtra(out);\n            routeGateSynth();", left)
+        self.assertIn("mTransformer->setSourceTriggers(devIt->second.triggerL, devIt->second.triggerR);", left)
+        # The policy keys go out right after the frame's SYN on the pad, and once more at the end.
+        self.assertRegex(left, r"drainMouseFlushEvents\(\);\n(\s*//.*\n)*\s*flushTriggerKeys\(\);\n\s*continue;")
+        self.assertRegex(left, r"mTransformer->clearExtraEvents\(\);\n    \}\n    flushTriggerKeys\(\);\n\}")
+        gate = dual.function(self.added(self.MANAGER) + "\n}\n", "bool GamepadManager::gateEvent(")
+        # The chord's gates are read only at a chord key's press.
+        self.assertIn("if (ev.value == 1 && mTriggerGate.isChordKey(ev.code)) triggerChordAllowed(", gate)
+        # ACT_KEY L2/R2 become a pull too; input lost and reloads reset the gate.
+        self.assertIn("if (!mTransformer->triggerKeyToAxis(e)) continue;", left)
+        # releaseDevice ends with it, next to BrowserMode's inputLost.
+        self.assertRegex(left, r"mBrowserMode->inputLost\(\);\n\s*drainBrowserPadEvents\(\);\n    \}\n(\s*//.*\n)*"
+                               r"\s*resetTriggerGate\(\);\n\}")
+        self.assertRegex(left, r"mTransformer->loadConfig\(\);\n\s*resetTriggerGate\(\);")
+
+    def test_the_chord_is_allowed_where_phone_window_manager_chords(self):
+        header = self.left(f"{GP}/GamepadManager.h")
+        for prop in ("sys.gammaos.minimal_boot", "persist.gammaos.nano.overlay", "sys.gammaos.nano.app_launched",
+                     "sys.gammaos.nano.show_overlay", "sys.gammaos.drastic_nano.session",
+                     "sys.gammaos.nano.rescue_active", "sys.gammaos.nano.killing", "sys.gammaos.nano.drop_input",
+                     "sys.gammaos.nano.touch_only", "persist.gammaos.hotkeys.enable",
+                     "persist.gammaos.nano.mode_quick_settings", "persist.gammaos.hotkeys.combo",
+                     "persist.gammaos.hotkeys.startselect", "sys.gammaos.gamepad.fg_pkg",
+                     "init.svc.gammaos-nano-overlay", "init.svc.gammaos-nano", "sys.gammaos.hotkeys.stick_clicks"):
+            self.assertRegex(header, r'android::base::CachedProperty m\w+\{"%s"\};' % re.escape(prop), prop)
+        allowed = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::triggerChordAllowed(")
+        self.assertIn("&& !is1(mShowOverlayProp) && !is1(mDrasticSessionProp)", allowed)
+        self.assertIn("!is1(mRescueProp) && !is1(mKillingProp) && !is1(mDropInputProp) && !is1(mTouchOnlyProp)",
+                      allowed)
+        # nanoAppHasFocus: an app Nano launched, or one in front while the overlay runs hidden
+        self.assertIn("&& (is1(mAppLaunchedProp)\n"
+                      "                || appHasFocus(false, mFgPkgProp.Get(), running(mOverlaySvcProp), running(mNanoSvcProp)));",
+                      allowed)
+        # a HOME function key is the system's whatever mode_quick_settings says (functionToSystem)
+        self.assertIn("*fnAllowed = hotkeys && functionToSystem(code, propBool(mQuickSettingsProp.Get(), true));",
+                      allowed)
+        self.assertIn("triggerChordAllowed(ev.code, &fnAllowed, &comboAllowed);", self.left(self.MANAGER))
+        self.assertIn('*comboAllowed = hotkeys && strcmp(mBindingsProp.Get(), "0") != 0;', allowed)
+        # The combo is parsed again only when it changes, once a second.
+        combo = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::refreshHotkeyCombo(")
+        self.assertIn("if (mComboParsed && !comboChanged && !legacyChanged && !sticksChanged) return;", combo)
+        # The stick-click rule (ThimsyDeviceKeys.hotkeyCombo), from what PhoneWindowManager publishes.
+        self.assertIn("parseHotkeyCombo(combo, legacy, propBool(sticks, true), &a, &b);", combo)
+        patch = util.slurp(PATCH, text=True)
+        keys = arrangement.shipped_text(patch, "frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java")
+        pwm = arrangement.shipped_text(patch, "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
+        if keys is not None:
+            self.assertIn('static final String STICK_CLICKS_PROP = "sys.gammaos.hotkeys.stick_clicks";', keys)
+            self.assertIn("if (comboWindow(pair) && !stickClicks) return new int[] {0, 1};", keys)
+        if pwm is not None:
+            self.assertIn('SystemProperties.set(ThimsyDeviceKeys.STICK_CLICKS_PROP, k.stickClicks ? "1" : "0");', pwm)
+        self.assertRegex(self.left(self.MANAGER), r"updateBrowserMode\(\);\n\s*refreshHotkeyCombo\(\);")
+
+    def test_the_one_time_rewrite_has_a_marker(self):
+        migrate = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::migrateUserTriggerRules(")
+        self.assertIn('"persist.gammaos.gamepad.triggers_v2"', migrate)
+        self.assertLess(migrate.index("if (!mTriggerAxesOnly) return;"), migrate.index("SetProperty(kMarker"))
+        # A failed write leaves the marker unset, so it runs again.
+        self.assertLess(migrate.index("if (!ok) {"), migrate.index('SetProperty(kMarker, "1");'))
+        # remap_btn is never rewritten (btn_axis is looked up after it).
+        self.assertNotIn('SetProperty("persist.gammaos.gamepad.remap_btn"', migrate)
+        # Rules with L2/R2 as their source (combos, actions, per-app ones, btn_axis) are logged once,
+        # before the marker: step 2t drops the built-in pad's switch before them.
+        for want in ('"persist.gammaos.gamepad.combo_map"', '"persist.gammaos.gamepad.act_count"',
+                     '"persist.gammaos.gamepad.pa_count"', 'sources.combos.push_back({pa + "_combo"',
+                     "sources.btnAxis = rules.btnAxis;", "gammapad::triggerSourceRules(sources)"):
+            self.assertIn(want, migrate)
+        self.assertLess(migrate.index("gammapad::triggerSourceRules(sources)"), migrate.index('SetProperty(kMarker, "1");'))
+        rules = arrangement.shipped_text(util.slurp(PATCH, text=True), f"{GP}/AnalogTriggers.h")
+        body = dual.function(rules, "inline bool migrateTriggerRules(")
+        self.assertNotIn("r.remapBtn =", body)
+
+    def test_the_function_keys_are_device_keys_jsons(self):
+        """The gate's function keys (after remap_btn, as PhoneWindowManager sees them) cover every
+        function entry of mods/device-keys.json; F9 counts only on the RG Rotate, matched as there."""
+        import json
+        gate = arrangement.shipped_text(util.slurp(PATCH, text=True), f"{GP}/TriggerGate.h")
+        listed = re.search(r"constexpr int kFunctionKeys\[\] = \{([^}]*)\};", gate).group(1)
+        # inline: one table for every file including the header (fnBit indexes it at run time).
+        self.assertIn("inline constexpr int kFunctionKeys[] = {", gate)
+        names = [n.strip() for n in listed.split(",")]
+        codes = {"KEY_F10": 68, "BTN_MODE": 316, "KEY_DASHBOARD": 204, "KEY_HOMEPAGE": 172, "KEY_F9": 67}
+        self.assertEqual(set(codes), set(names))
+        with open(os.path.join(util.MODS, "device-keys.json"), encoding="utf-8") as f:
+            table = json.load(f)
+        always = {codes[n] for n in names if n != "KEY_F9"}
+        for dev in [table["default"]] + table["devices"]:
+            for entry in dev.get("function", []):
+                if not entry.get("android"):
+                    continue   # a raw code with no Android key (AYANEO's 753): reached only via remap_btn
+                code = entry["linux"]
+                if code == codes["KEY_F9"]:
+                    self.assertEqual("anbernic-rgrotate", dev.get("id"), entry)
+                else:
+                    self.assertIn(code, always, (dev.get("id"), entry))
+        rotate = next(d for d in table["devices"] if d["id"] == "anbernic-rgrotate")
+        for match in rotate["match"]:
+            ((prop, value),) = match.items()
+            arg = {"ro.gammaos.device": 'gammaosDevice == "%s"', "ro.product.vendor.model": 'vendorModel == "%s"'}
+            self.assertIn(arg[prop] % value, gate)
+        apply = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::applyTriggerMode() {")
+        self.assertIn('c.f9Function = rotateF9IsFunction(android::base::GetProperty("ro.gammaos.device", ""),\n'
+                      '                                      android::base::GetProperty("ro.product.vendor.model", ""));',
+                      apply)
+
+    def test_browser_mode_and_the_screen_mapper_use_the_shared_threshold(self):
+        browser = self.left(f"{GP}/BrowserMode.cpp")
+        self.assertIn('#include "TriggerThreshold.h"', browser)
+        self.assertIn("mLtAxis = triggerPressed(mLtAxis, value);", browser)
+        self.assertIn("mRtAxis = triggerPressed(mRtAxis, value);", browser)
+        self.assertNotIn("TRIGGER_PRESS = 16000", browser)
+        screen = self.left(f"{GP}/ScreenMapMode.cpp")
+        self.assertIn("bool pressed = ev.value >= kTriggerPress;", screen)
+        self.assertIn("bool released = ev.value < kTriggerRelease;", screen)
+        self.assertNotIn("ev.value > 8000", screen)
 
 
 class Docs(util.TestCase):
