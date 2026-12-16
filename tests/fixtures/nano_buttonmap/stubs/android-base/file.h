@@ -1,23 +1,9 @@
-<<<<<<< HEAD
-// Host stand-in for <android-base/file.h>: only what NanoDeviceKeys.cpp calls (test_nano_units' button
-// map programs). Reads the whole file, as libbase does.
-=======
-// Host stand-in (tests/unit/test_nano_units.py test_button_map_core): NanoDeviceKeys.cpp reads the
-// device table through libbase. The host tests pass the table themselves; properties are unset.
->>>>>>> bmapyaba53
+// Host stand-in for libbase (tests/unit/test_nano_units.py: the button map programs, xboxpad52 and
+// bmapyaba53): NanoDeviceKeys.cpp reads the device table through it; properties are unset on the host.
 #pragma once
 #include <fstream>
 #include <sstream>
 #include <string>
-<<<<<<< HEAD
-namespace android { namespace base {
-inline bool ReadFileToString(const std::string& p, std::string* out) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return false;
-    std::stringstream s; s << f.rdbuf(); *out = s.str(); return true;
-}
-}}
-=======
 namespace android {
 namespace base {
 inline bool ReadFileToString(const std::string& p, std::string* out, bool = false) {
@@ -30,4 +16,3 @@ inline bool ReadFileToString(const std::string& p, std::string* out, bool = fals
 }
 }  // namespace base
 }  // namespace android
->>>>>>> bmapyaba53

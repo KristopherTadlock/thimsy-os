@@ -104,7 +104,7 @@ BMAP_FLAGS = {"NanoDeviceKeys.cpp": ["-Wno-missing-field-initializers"]}
 BMAPCORE_HELPERS = READERS_HELPERS + ("NanoDeviceKeys.cpp",)
 BMAPCORE_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h",)
 BMAPCORE_DATA = READERS_DATA + ("test/fixtures/devkeys",)
-BMAPCORE_STUBS = os.path.join(util.TESTS, "fixtures", "nano_buttonmap", "stubs")
+BMAPCORE_STUBS = BMAP_STUBS
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
@@ -228,14 +228,12 @@ class HostTests(util.TestCase):
 
     def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None,
                               includes=(), flags=None):
-                              includes=()):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
         that the patch creates, put in place with git apply (binary files too), the test reading
         them as its fixtures (NANO_TEST_FIXTURES). ENV_EXTRA: more environment variables for the
         test. DEPRECATED: sources that call OpenSSL functions OpenSSL 3 deprecates (BoringSSL keeps
         them), built with that warning off. INCLUDES: more stand-in folders, searched before
         FILEJOB_STUBS. FLAGS: more compiler flags per helper (its path)."""
-        them), built with that warning off. INCLUDES: more stub folders, ahead of the usual ones."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -267,10 +265,8 @@ class HostTests(util.TestCase):
                 extra = (["-Wno-deprecated-declarations"]
                          if rel == "NanoBiosCatalog.cpp" or rel in deprecated else [])
                 extra += (flags or {}).get(rel, [])
-                inc = [a for d in includes for a in ("-I", d)]
-                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra + inc
-                if rel == "NanoDeviceKeys.cpp":   # its key table leaves a member to its default (no -Wextra in Soong)
-                    extra.append("-Wno-missing-field-initializers")
+                if rel == "NanoDeviceKeys.cpp" and "-Wno-missing-field-initializers" not in extra:
+                    extra.append("-Wno-missing-field-initializers")   # its key table (no -Wextra in Soong)
                 self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
                                        + [a for i in includes for a in ("-I", i)]
                                        + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
@@ -278,7 +274,6 @@ class HostTests(util.TestCase):
             exe = os.path.join(work, name)
             extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + extra
-                                   + ["-I", GTEST] + [a for d in includes for a in ("-I", d)] + ["-I", FILEJOB_STUBS, "-I", work,
                                    + [a for i in includes for a in ("-I", i)]
                                    + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
@@ -383,7 +378,7 @@ class HostTests(util.TestCase):
                      "ButtonMapXboxPad.AzaharAxisAndLeftoverKey", "ButtonMapXboxPad.AzaharZlZrMovedToTheAxesByTheTriggerPins",
                      "ButtonMapXboxPad.PpssppDefaultsUseTheTriggerAxes",
                      "ButtonMapXboxPad.EmulatorsThatPressTheKeyFromTheAxis",
-                     "ButtonMapXboxPad.DrasticAppLosesItsTriggerKeys"):
+                     "ButtonMapXboxPad.DrasticAppLosesItsTriggerKeys",
                      # bmapyaba53: YabaSanshiro 2's keymap_v2.json (build 52 had no reader for it), and the
                      # context over an app started outside Nano after a Nano launch of another game.
                      "ButtonMapYabaSanshiro2.OwnersBeetleLayout", "ButtonMapYabaSanshiro2.ByPositionThroughGammapad",
@@ -431,7 +426,7 @@ class HostTests(util.TestCase):
         gammapad reads it, brings the keys back, and only the default 045e:0b13 identity loses them
         (DigitalTriggersProperty); the hotkey settings' BUTTON_L2/BUTTON_R2 still name the triggers
         (TriggerNamesOnAnAxesOnlyPad)."""
-        proc = self.build_and_run_bmap("bmap", "test/unit/NanoButtonMap_test.cpp", READERS_DATA)
+        proc = self.build_and_run_bmap("bmap", "test/unit/NanoButtonMap_test.cpp", BMAPCORE_DATA)
         for name in ("ButtonMapPad.VirtualPadTriggersAreAxesOnly", "ButtonMapPad.DigitalTriggersProperty",
                      "ButtonMapSetting.TriggerNamesOnAnAxesOnlyPad", "ButtonMapPad.AxesHatAndTriggers",
                      "ButtonMapPad.SpecParsesTheCubesTable", "ButtonMapHotkeys.ChordRowsFollowTheProfileAndProperties"):
