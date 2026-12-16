@@ -1521,6 +1521,11 @@ Strings audit (Nano, i18n in 21 languages, Settings and framework resources, pro
 - Also seen: Nano's player passes `--activity-no-history`, so the game ends when any other Android screen comes to the front (Settings, a browser); Nano's own menus are not activities and do not end it. Left as it is. And the app's "load the auto saved state?" offer never shows on this version (it asks the emulator for the game code before the game is loaded); F4 loads the state saved on exit.
 - **To change:** drop 0007 from the series; Nano would then have to pass the game code itself.
 
+### yabahot52-3: the picture centred on the RG Cube's square screen (owner, 2026-12-15: "is there a setting to center the game on the screen")
+- Found in the source: the app has no such setting. Its OpenGL renderer (`vidogl.c`, SetSaturnResolution) centres a 4:3 or 16:9 picture only when the screen is wider than tall; otherwise it takes a phone held upright and puts the picture at the top, for its touch pad below. 720x720 is not wider, so the picture was at the top with a 180-pixel band below. The Aspect ratio setting's Full stretches it; the Vulkan renderer centres but is not in this build.
+- Now (`patches/0008-center-on-a-square-screen.sh`, build 4): a square screen centres it (90 pixels above and below). Wider screens (a monitor) and taller ones are unchanged.
+- **To change:** drop 0008 from the series.
+
 ## sndresume52: the game's sound after opening and closing the Quick Menu (owner report, build 51: "can fail to start back up", seen with PPSSPP)
 
 ### sndresume52-1: a player Nano started again counts as playing for the next suspend, and is checked after the resume
