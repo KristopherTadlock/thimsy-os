@@ -67,6 +67,9 @@ NO_SYNC = os.path.join(util.TESTS, "fixtures", "nano_filejob", "nosync.cpp")
 MULTI = {
     "filejob": (ENGINE_HELPERS + ("NanoFileJob.cpp",), "test/e2e/NanoFileJob_e2e_test.cpp"),
     "appfiles": (ENGINE_HELPERS, "test/unit/NanoAppFiles_test.cpp"),
+    # hakuX's ROM folders (NanoHakuxSetup: which folders it is given and their grants; drives52 added it
+    # here for the card's folder names, "Roms/Microsoft Xbox").
+    "hakuxsetup": (ENGINE_HELPERS + ("NanoHakuxSetup.cpp",), "test/unit/NanoHakuxSetup_test.cpp"),
     # The BIOS installer: its catalogue and matchers, its path helpers, and its worker end to end
     # (gammaos_nano_bios_e2e_tests: with Nano's own translations and JSON, as Soong builds it).
     "bioscatalog": (ENGINE_HELPERS, "test/unit/NanoBiosCatalog_test.cpp"),
@@ -75,7 +78,7 @@ MULTI = {
                    "test/e2e/NanoBiosWorker_e2e_test.cpp"),
 }
 # Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
-MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h")}
+MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h"), "hakuxsetup": ("NanoHakuxSetup.h",)}
 # The button map's per-emulator readers (gammaos_nano_unit_tests' NanoButtonMapReaders_test, run here
 # since review44 round 1): its helpers and headers, the arcade tables' reader among them (arcade44;
 # the ES-DE tables are the AOSP tree's, which the patch leaves alone), and the data it reads, which
@@ -126,6 +129,10 @@ PLAIN = {
                    ("NanoLaunch.cpp",), "test/unit/NanoLaunchDisk_test.cpp"),
     # Item flycastapp52-1: opening an app itself (NanoLaunch's plainApp functions).
     "applaunch": (("NanoLaunch.h",), ("NanoLaunch.cpp",), "test/unit/NanoAppLaunch_test.cpp"),
+    # The drives the folder workers wait for, and the rest of the systems' repair (NanoSystemsHeal; drives52).
+    "systemsheal": (("NanoSystemsHeal.h", "NanoEsdeSystemName.h", "NanoEsdeSystemNames.inc", "NanoEsdeEmulators.inc", "test/unit/nano_test_fs.h",
+                     "test/unit/nano_test_util.h"), ("NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp"),
+                    "test/unit/NanoSystemsHeal_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
     "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
@@ -357,6 +364,25 @@ class HostTests(util.TestCase):
                      "SdCardPlace.AFakeRootsCard", "AzaharMove.OnlyItsOwnFolders",
                      "AzaharMove.GameExtensions"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_hakux_setup(self):
+        """hakuX's ROM folders (all of test/unit/NanoHakuxSetup_test.cpp; drives52): a folder below a ROMs
+        folder by any name a user gives one (spaces, its own case: the RG Cube's "Roms/Microsoft Xbox"), never
+        ".", "..", a control character, ':', '|' or '\\'; its URI and back; which folders are given and taken."""
+        proc = self.build_and_run_multi("hakuxsetup")
+        for name in ("HakuxSetup.FolderOf", "HakuxSetup.LongFolderNamesAndTheCubesCardAreGiven", "HakuxSetup.Uris"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+
+    def test_drives_served(self):
+        """The wait for the drives (NanoSystemsHeal drivesServed / driveNotServed; drives52): a drive named like a
+        volume, or anything mounted under /mnt/media_rw, is waited for until apps see it; the RG Cube's bare
+        vendor folder (usbdisk) is not, so the ROM-folder seeding, hakuX's folders and the split-folder repair
+        run there."""
+        proc = self.build_and_run_plain("systemsheal")
+        for name in ("NanoSystemsSplitHeal.DrivesServed", "NanoSystemsSplitHeal.BareVendorMountPointIsNoDrive"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
 
     def test_romseed(self):
         """Item romseed49 (all of test/unit/NanoRomSeed_test.cpp): which folders each emulator is seeded with
