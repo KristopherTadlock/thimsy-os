@@ -1526,6 +1526,19 @@ Strings audit (Nano, i18n in 21 languages, Settings and framework resources, pro
 - Now (`patches/0008-center-on-a-square-screen.sh`, build 4): a square screen centres it (90 pixels above and below). Wider screens (a monitor) and taller ones are unchanged.
 - **To change:** drop 0008 from the series.
 
+## drives52: the folder workers never ran on the RG Cube (owner, 2026-12-15: "check the seeding handles the card folder names", then "Yes, fix both")
+
+### drives52-1: an empty vendor mount point held back every ROM-folder seed, hakuX folder sync and split-folder repair
+- Found on the owner's Cube (build 51) and in the code: the card's folder names were never the problem. Two host harnesses ran the real seeding code (NanoRomSeed.cpp plan and sync) on the Cube's own files: ARMSX2 gets "Roms/Sony Playstation 2", WatermelonDS "Roms/Nintendo DS", and so on. But the seeding never ran: no "romseed:" line in hours of logs, no nano_romseed_offered.txt. The Cube's vendor init (/vendor/etc/init/hw/init.storage.rc) makes /mnt/media_rw/usbdisk at every boot and never mounts it. Nano's wait for the drives (nanosys::drivesServed) took every folder there as a drive that apps must see, and /storage/usbdisk never comes, so every run of the seeding, hakuX's folder sync and the systems' split-folder repair waited 120 s and gave up without a word. On every RG Cube, so romlib52's seeding would have done nothing either.
+- Now: a drive is a folder named like a volume (vold names them by the file system's UUID: hex digits and '-', or public:<major>,<minor> for one without a UUID) or one something is mounted on (the mounts' \040 escapes read back); any other bare folder is not waited for. A card that vold has made the folder of but not yet mounted (its file system check, which vold runs after making the folder) is still waited for. Known and unchanged: a drive vold mounts but does not show apps (a USB stick it does not treat as storage for apps) gets no /storage mount and is still waited for in vain. The seeding and hakuX's waits now log which condition held them back when they give up ("romseed: not ready after 120 s ... drive not served: <name>").
+- Host tests: NanoSystemsHeal_test (DrivesServed, BareVendorMountPointIsNoDrive) and NanoHakuxSetup_test now run in tests/unit/test_nano_units.py (test_drives_served needs AOSP=/aosp/gammaos for the ES-DE tables).
+- **To change:** nanosys::driveNotServed and isVolumeName (NanoSystemsHeal.cpp).
+
+### drives52-2: hakuX's folders by any name
+- hakuX's folder sync took only names of letters, digits, '_' and '-', so the Cube's "Roms/Microsoft Xbox" was never given to hakuX. It now takes the names the seeding takes (any but ".", "..", control characters, ':', '|', '\\' or '/'), except a space at either end (the grant channel trims its argument, so another folder would be granted) and anything but UTF-8 (the property the grant goes through refuses it, which would hold back every folder). The parent stays spelled "ROMs/" as before (review: keeping the drive's spelling would grant every existing folder anew under another spelling and take the old grant back).
+- **To change:** isFolderName, folderOf and uriFolder (NanoHakuxSetup.cpp).
+- Linux: the Linux port has no Android grants and no vendor usbdisk; its drive wait (catch-up) should take the same rule when it reads /mnt/media_rw-like mount points.
+
 ## sndresume52: the game's sound after opening and closing the Quick Menu (owner report, build 51: "can fail to start back up", seen with PPSSPP)
 
 ### sndresume52-1: a player Nano started again counts as playing for the next suspend, and is checked after the resume
