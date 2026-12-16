@@ -294,6 +294,12 @@ class YabaSanshiro2Hotkeys(util.TestCase):
                    "        }\r\n"
                    "    }\r\n"
                    "\r\n"
+                   "    private fun thimsyToggleFastForward() {\r\n"
+                   "                val gamecode = YabauseRunnable.getCurrentGameCode()\r\n"
+                   "                if (gamecode.isNullOrEmpty()) {\r\n"
+                   "                }\r\n"
+                   "    }\r\n"
+                   "\r\n"
                    "    private var menuShowing = false\r\n"
                    "}\r\n")
             with open(kt, "w", encoding="utf-8", newline="") as f:
@@ -312,6 +318,10 @@ class YabaSanshiro2Hotkeys(util.TestCase):
                             (".mds", "genGameInfoFromMDS"), (".ccd", "genGameInfoFromCCD")):
                 self.assertIn(f'lower.endsWith("{ext}") -> GameInfo.{fn}(path)', out)
             self.assertIn("else -> GameInfo.genGameInfoFromIso(path)", out)
+            # A name with nothing before its extension still gets a settings key, and F6 restores the
+            # frame limit of the settings that were read.
+            self.assertIn('nameWithoutExtension.ifEmpty { "default" }', out)
+            self.assertIn("val gamecode = thimsyPrefsKey ?: YabauseRunnable.getCurrentGameCode()", out)
             r = subprocess.run(["bash", script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0, "a second run refuses")
         finally:

@@ -35,7 +35,10 @@ setup = lines(
     '            val thimsyPath = intent.getStringExtra("org.uoyabause.android.FileNameEx")',
     "            if (thimsyPath != null) {",
     "                gameCode = thimsyGameCodeFromFile(thimsyPath)",
-    "                if (gameCode == null) thimsyFallbackKey = File(thimsyPath).nameWithoutExtension",
+    "                if (gameCode == null) {",
+    '                    thimsyFallbackKey = File(thimsyPath).nameWithoutExtension.ifEmpty { "default" }',
+    "                    thimsyPrefsKey = thimsyFallbackKey",
+    "                }",
     "            }",
     "        }",
     "",
@@ -59,6 +62,9 @@ data = data.replace(anchor, anchor + lines(
 anchor = lines("    private var menuShowing = false")
 assert data.count(anchor) == 1, "Yabause.kt: no menuShowing field"
 reader = lines(
+    "    // Thimsy: the key the settings were read under when the file's game code could not be read.",
+    "    private var thimsyPrefsKey: String? = null",
+    "",
     "    // Thimsy: the game code of a disc image, as the game list reads it; null when it cannot be read.",
     "    private fun thimsyGameCodeFromFile(path: String): String? {",
     "        val lower = path.lowercase()",
@@ -82,5 +88,9 @@ reader = lines(
     "",
 )
 data = data.replace(anchor, reader + anchor)
+# F6 (0005) restores the frame limit of the settings that were read: under that key.
+old = b"                val gamecode = YabauseRunnable.getCurrentGameCode()\r\n                if (gamecode.isNullOrEmpty()) {"
+assert data.count(old) == 1, "Yabause.kt: no F6 from 0005"
+data = data.replace(old, b"                val gamecode = thimsyPrefsKey ?: YabauseRunnable.getCurrentGameCode()\r\n                if (gamecode.isNullOrEmpty()) {")
 open(path, "wb").write(data)
 PY
