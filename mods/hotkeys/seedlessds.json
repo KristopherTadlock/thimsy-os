@@ -44,6 +44,16 @@
         "_ScreenLayout2": "2",
         "_ExtDisplayDelay": "0"
       }
+    },
+    {
+      "file": "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
+      "format": "xml_prefs",
+      "type": "boolean",
+      "mode": "ifUnset",
+      "always": true,
+      "values": {
+        "_AnalogTriggers": "true"
+      }
     }
   ]
 }

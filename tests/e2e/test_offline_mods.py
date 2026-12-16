@@ -97,6 +97,8 @@ class OfflineMods(ModCase):
             controls = files["sdcard/PSP/SYSTEM/controls.ini"].decode()
             self.assertIn("Circle = 10-97\nCross = 10-96\nSquare = 10-99\nTriangle = 10-100\n", controls)
             self.assertIn("Up = 10-19\n", controls)
+            # The triggers are axes only: the trigger keys' tokens go (the axes are there already).
+            self.assertIn("Fast-forward = 10-4036,1-62\nPause = 10-4034\n", controls)
             self.assertEqual(files["sdcard/PSP/SYSTEM/ppsspp.ini"], b"[General]\n")
             self.assertEqual(set(files), {"sdcard/PSP", "sdcard/PSP/SYSTEM", "sdcard/PSP/SYSTEM/controls.ini",
                                           "sdcard/PSP/SYSTEM/ppsspp.ini", "data/data/org.ppsspp.ppsspp"})

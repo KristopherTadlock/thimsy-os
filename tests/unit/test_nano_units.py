@@ -52,6 +52,7 @@ PROGRAMS = {
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
+    "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -90,6 +91,14 @@ READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "Nan
                    "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
+# The button map's pad model and Nano's own pads (NanoButtonMap_test, NanoButtonMapNano_test; xboxpad52):
+# the readers' program with the device keys (NanoDeviceKeys, which reads Android's properties and the
+# key table through libbase: tests/fixtures/nano_buttonmap/stubs has the two libbase headers it takes).
+# Soong builds NanoDeviceKeys.cpp without -Wextra's missing-field-initializers (its Key{} lists).
+BMAP_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h",)
+BMAP_HELPERS = READERS_HELPERS + ("NanoDeviceKeys.cpp",)
+BMAP_STUBS = os.path.join(util.TESTS, "fixtures", "nano_buttonmap", "stubs")
+BMAP_FLAGS = {"NanoDeviceKeys.cpp": ["-Wno-missing-field-initializers"]}
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
@@ -211,12 +220,14 @@ class HostTests(util.TestCase):
         headers, helpers, test = PLAIN[name]
         return self.build_and_run_sources(name, headers, helpers, test, list(libs))
 
-    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None):
+    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None,
+                              includes=(), flags=None):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
         that the patch creates, put in place with git apply (binary files too), the test reading
         them as its fixtures (NANO_TEST_FIXTURES). ENV_EXTRA: more environment variables for the
         test. DEPRECATED: sources that call OpenSSL functions OpenSSL 3 deprecates (BoringSSL keeps
-        them), built with that warning off."""
+        them), built with that warning off. INCLUDES: more stand-in folders, searched before
+        FILEJOB_STUBS. FLAGS: more compiler flags per helper (its path)."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -247,13 +258,15 @@ class HostTests(util.TestCase):
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
                 extra = (["-Wno-deprecated-declarations"]
                          if rel == "NanoBiosCatalog.cpp" or rel in deprecated else [])
-                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
+                extra += (flags or {}).get(rel, [])
+                inc = [a for d in includes for a in ("-I", d)]
+                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra + inc
                                        + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
                 objs.append(obj)
             exe = os.path.join(work, name)
             extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + extra
-                                   + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
+                                   + ["-I", GTEST] + [a for d in includes for a in ("-I", d)] + ["-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
                                    + libs + ["-pthread", "-o", exe], timeout=300))
             proc = self.assertOk(util.run([exe], env=env, timeout=300))
@@ -349,9 +362,48 @@ class HostTests(util.TestCase):
                      "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots",
                      "ButtonMapArcade.MameSf2ProfilesOnAndOff", "ButtonMapArcade.MameCfgOverTheLayout",
                      "ButtonMapArcade.ThimsysNamesInEachCore", "ButtonMapArcade.MameDefaultCfgButtonTheGameLacks",
-                     "ButtonMapArcade.DeviceTypeFromAnOverride"):
+                     "ButtonMapArcade.DeviceTypeFromAnOverride",
+                     # xboxpad52: the virtual pad's triggers are axes only
+                     "ButtonMapXboxPad.RetroArchTriggersAndStateHotkeysOnTheAxes",
+                     "ButtonMapXboxPad.RetroArchLeftoverPinsOnTheVirtualPad", "ButtonMapXboxPad.DolphinAxisTokens",
+                     "ButtonMapXboxPad.AzaharAxisAndLeftoverKey", "ButtonMapXboxPad.AzaharZlZrMovedToTheAxesByTheTriggerPins",
+                     "ButtonMapXboxPad.PpssppDefaultsUseTheTriggerAxes",
+                     "ButtonMapXboxPad.EmulatorsThatPressTheKeyFromTheAxis",
+                     "ButtonMapXboxPad.DrasticAppLosesItsTriggerKeys"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 60)
+
+    def build_and_run_bmap(self, name, test, data):
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        return self.build_and_run_sources(name, BMAP_HEADERS, BMAP_HELPERS, test, ["-lcrypto", "-lz"], data=data,
+                                          deprecated=("NanoButtonMapReaders.cpp",), includes=(BMAP_STUBS,),
+                                          flags=BMAP_FLAGS)
+
+    def test_button_map_pad_model(self):
+        """The button map's pad model (all of test/unit/NanoButtonMap_test.cpp, which only Soong's unit
+        test module built before xboxpad52). xboxpad52: gammapad's virtual pad has the triggers as axes
+        only, LTRIGGER/BRAKE and RTRIGGER/GAS with no key 104/105, Nano's BTN_TL2/BTN_TR2 kept
+        (VirtualPadTriggersAreAxesOnly); persist.gammaos.gamepad.digital_triggers non-zero, read as
+        gammapad reads it, brings the keys back, and only the default 045e:0b13 identity loses them
+        (DigitalTriggersProperty); the hotkey settings' BUTTON_L2/BUTTON_R2 still name the triggers
+        (TriggerNamesOnAnAxesOnlyPad)."""
+        proc = self.build_and_run_bmap("bmap", "test/unit/NanoButtonMap_test.cpp", READERS_DATA)
+        for name in ("ButtonMapPad.VirtualPadTriggersAreAxesOnly", "ButtonMapPad.DigitalTriggersProperty",
+                     "ButtonMapSetting.TriggerNamesOnAnAxesOnlyPad", "ButtonMapPad.AxesHatAndTriggers",
+                     "ButtonMapPad.SpecParsesTheCubesTable", "ButtonMapHotkeys.ChordRowsFollowTheProfileAndProperties"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_button_map_nano_pads(self):
+        """Nano's own pads in the button map (all of test/unit/NanoButtonMapNano_test.cpp): the built-in
+        pad's table, the model per device, the chord keys PhoneWindowManager and Nano take (the devkeys
+        cases), and the hotkeys that take a button from the map."""
+        proc = self.build_and_run_bmap("bmapnano", "test/unit/NanoButtonMapNano_test.cpp",
+                                       READERS_DATA + ("test/fixtures/devkeys",))
+        for name in ("ButtonMapPads.TableIsTheBuiltInPad", "ButtonMapPads.ModelPerDevice",
+                     "ButtonMapPads.ChordKeycodeSameCasesAsPhoneWindowManager", "ButtonMapPads.ChordEvdevForNanoAndDrasticNano",
+                     "ButtonMapTake.FollowsGammapadAndTheSwap"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_appfiles(self):
         """Where a move takes an emulator's files from (all of test/unit/NanoAppFiles_test.cpp): the
@@ -785,6 +837,34 @@ class HostTests(util.TestCase):
                      "LaunchGuard.TheDualScreenPanelAppIsNeverEscClosedAndKeepsItsRule", "LaunchGuard.WhatTheOldAppDrew",
                      "LaunchGuard.TheLaunchedAppIsUsedOnlyWhereTheOverlayHasNoRecord",
                      "LaunchGuard.AStuckLaunchIsGivenUpAfterTwelveSeconds", "LaunchGuard.TheOverlayDropsOnlyOnAnAppThatDrew"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_trigger_keys(self):
+        """Xbox-style triggers (xbox_triggers_plan.md step 2, 2026-12-16): the L2/R2 press Nano's menus, the Quick
+        Resume runner and drastic-nano make from a trigger axis (NanoTriggerKeys.h, a header only, shared with the
+        Linux build): one press at 50% and one release below 37.5% (16384 / 12288 of 32767, 128 / 96 of 255),
+        only for a side whose pad has no trigger key, never from a bipolar Z/RZ (the virtual pad's right stick)
+        or a unipolar one on a pad without RX/RY, the analog pull for libretro, the key right after its axis
+        event and before the SYN, and gammapad's policy keys never read as buttons."""
+        proc = self.build_and_run("triggerkeys")
+        for name in ("TriggerKeys.OneThresholdEverywhere",
+                     "TriggerKeys.AnAxisOnlyPadPressesOnceAtHalfAndLetsGoBelowThreeEighths",
+                     "TriggerKeys.TheSidesAreIndependent", "TriggerKeys.APadThatSendsTheKeyItselfGetsNoSecondPress",
+                     "TriggerKeys.OnlyTheSideWithoutItsKeyIsMade",
+                     "TriggerKeys.TheVirtualPadsBipolarRightStickIsNeverATrigger",
+                     "TriggerKeys.AUnipolarZIsATriggerWhenTheRightStickIsElsewhere",
+                     "TriggerKeys.AUnipolarZOnAPadWithoutRxIsItsRightStick", "TriggerKeys.BrakeAndGasWinOverZ",
+                     "TriggerKeys.AnEmptyOrBrokenRangeMakesNothing", "TriggerKeys.TheAnalogPullForLibretro",
+                     "TriggerKeys.TheKeyKeepsTheAxisEventsTime", "TriggerKeys.ForgetStartsOver",
+                     "TriggerKeys.ReadEventPutsTheKeyRightAfterTheAxisAndBeforeTheSyn",
+                     "TriggerKeys.ADeviceIsProbedOnlyOnItsFirstTriggerLikeAxis",
+                     "TriggerKeys.ThePolicyKeysAreNotButtons",
+                     # Review finding: a drain's thrown-away release is not still held; SYN_DROPPED resyncs.
+                     "TriggerKeys.AReleaseThrownAwayByADrainIsNotStillHeld",
+                     "TriggerKeys.APullThrownAwayByADrainIsNotAPressLater",
+                     "TriggerKeys.ObserveTouchesOnlyTriggerAxesAndKeepsWaitingKeys",
+                     "TriggerKeys.ResyncReadsTheTriggerAgainWithTheSamePoints",
+                     "TriggerKeys.ResyncOnADeviceThatCannotBeReadLetsGo"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_return_place(self):
@@ -2436,6 +2516,112 @@ def section_new_side(patch, rel):
         elif inside and hunk and line[:1] in (" ", "+"):
             out.append(line[1:])
     return "\n".join(out)
+
+
+class TriggerKeysWiring(util.TestCase):
+    """Xbox-style triggers (xbox_triggers_plan.md step 2): every evdev reader of Nano's and drastic-nano's that acts
+    on BTN_TL2/BTN_TR2 takes its events through NanoTriggerKeys.h's readEvent, so a pad with only trigger axes
+    (gammapad's virtual pad) still pages the menus, plays L2/R2 in the Quick Resume runner and swaps screens
+    and fast forwards in drastic-nano (source pins on the new side of the patch's sections; the logic is
+    host-tested in HostTests.test_trigger_keys)."""
+    DRASTIC = "frameworks/base/cmds/drastic-nano"
+    GAMMAPAD = "frameworks/native/services/gammapad"
+
+    def setUp(self):
+        self.patch = util.slurp(PATCH, text=True)
+
+    def side(self, rel):
+        text = section_new_side(self.patch, rel)
+        self.assertTrue(text, f"the patch has no section for {rel}")
+        return text
+
+    def test_the_header_is_shipped_and_has_no_android_calls(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoTriggerKeys.h")
+        self.assertIsNotNone(header)
+        self.assertIsNotNone(arrangement.shipped_text(self.patch, f"{NANO}/test/unit/NanoTriggerKeys_test.cpp"))
+        # Nano's Linux build (nanoplat) can share it.
+        for banned in ("property_", "android/", "utils/", "cutils/", "namespace android"):
+            self.assertNotIn(banned, header)
+        self.assertNotRegex(header, r"\bALOG")
+        self.assertIn("constexpr int kPress32767 = 16384;", header)
+        self.assertIn("constexpr int kRelease32767 = 12288;", header)
+        # A table indexed at run time from inline functions: one definition for every file (no ODR split).
+        self.assertIn("inline constexpr int kKey[2] = {BTN_TL2, BTN_TR2};", header)
+
+    def test_the_menus_read_the_pads_through_it(self):
+        menu = self.side(f"{NANO}/NanoMenuInput.cpp")
+        self.assertIn('#include "NanoTriggerKeys.h"', menu)
+        start = menu.index("bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {")
+        body = menu[start:menu.index("        return false;\n    }\n", start)]
+        # Only the device's own events go through it; a held-back key is still a replay.
+        self.assertIn("while (nanotrig::readEvent(fd, &ev))", body)
+        self.assertIn("if (!nanotrig::isPolicyKey(ev)) return true;", body)
+        self.assertNotIn("read(fd, &ev, sizeof(ev))", body)
+        self.assertLess(body.index("if (!mKeyReplaying) {"), body.index("nanotrig::readEvent"))
+        # Every open forgets the fd number's old device, as nanoabxy does.
+        self.assertEqual(menu.count("nanoabxy::forget(fd);\n        nanotrig::forget(fd);"), 2)
+        self.assertEqual(menu.count("nanoabxy::forget(fd);\n                    nanotrig::forget(fd);"), 1)
+        # The menus' trigger cases stay as they are.
+        self.assertIn("case BTN_TL2:", menu)
+
+    def test_the_quick_resume_runner_gets_the_press_and_the_pull(self):
+        menu = self.side(f"{NANO}/NanoMenu.cpp")
+        self.assertIn('#include "NanoTriggerKeys.h"', menu)
+        self.assertIn("while (nanotrig::readEvent(fd, &ev)) {", menu)
+        self.assertIn("nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)", menu)
+        self.assertIn("runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2", menu)
+        runner = self.side(f"{NANO}/LibretroRunner.cpp")
+        self.assertIn("static constexpr unsigned kIndexAnalogButton = 2;", runner)
+        self.assertIn("if (index == kIndexAnalogButton && id <= 15) {", runner)
+        self.assertIn("return ((sInstance->mButtons[port] >> id) & 1) ? 0x7fff : 0;", runner)
+        self.assertIn("void setAnalogButton(unsigned port, unsigned id, int16_t value);",
+                      self.side(f"{NANO}/LibretroRunner.h"))
+
+    def test_drastic_nano_reads_the_pads_through_it(self):
+        imap = self.side(f"{self.DRASTIC}/InputMap.cpp")
+        self.assertIn('#include "NanoTriggerKeys.h"', imap)
+        self.assertIn("nanoabxy::forget(fd);\n        nanotrig::forget(fd);", imap)
+        self.assertIn("while (nanotrig::readEvent(fd, &ev)) {", imap)
+        self.assertIn("case ABS_BRAKE: case ABS_GAS: break;", imap)
+        # The made press goes the BTN_TL2/BTN_TR2 way: slots 16/17 (104/105), the hotkeys, the cheats page.
+        self.assertIn('{"BUTTON_L2", BTN_TL2}, {"BUTTON_R2", BTN_TR2}', imap)
+        self.assertIn('hotkeyButton("fastforward", BTN_TR2)', imap)
+
+    def test_every_raw_drain_of_a_pad_keeps_the_trigger_state(self):
+        """Review finding (2026-12-16): the loops that read the pads raw and throw their events away (overlay raise
+        and qs_summon raise, pop-up, DrasticPark unpark, Quick Resume splash, launch wait, in-process DS loops,
+        boot screen, sleep and wake, power hold, the Control Center's All Apps poll, drastic-nano's sleep and
+        wake) pass each event to nanotrig::observe, so a trigger let go during one is not still held and the next
+        pull is one press; the SYN_REPORT that ends a kernel drop reads the triggers again (nanotrig::resync)."""
+        wants = {
+            f"{NANO}/NanoMenuOverlay.cpp": 2,
+            f"{NANO}/NanoMenuPrompt.cpp": 1,
+            f"{NANO}/NanoMenuDrasticPark.cpp": 1,
+            f"{NANO}/NanoMenu.cpp": 4,
+            f"{NANO}/NanoMenuInput.cpp": 4,
+            f"{NANO}/NanoControlCenter.cpp": 1,
+            f"{self.DRASTIC}/main.cpp": 2,
+        }
+        for rel, count in wants.items():
+            text = self.side(rel)
+            self.assertIn('#include "NanoTriggerKeys.h"', text, rel)
+            self.assertEqual(text.count("nanotrig::observe("), count, rel)
+        menu = self.side(f"{NANO}/NanoMenuInput.cpp")
+        end = menu.index("mInputResync.erase(fd);\n", menu.index("if (ev.type == EV_SYN && ev.code == SYN_REPORT) {"))
+        self.assertIn("nanotrig::resync(fd);", menu[end:end + 400])
+
+    def test_the_thresholds_match_gammapads(self):
+        """The two AOSP copies of the one threshold (gammapad's TriggerThreshold.h, from its component) agree, and
+        its policy keys are the ones Nano skips."""
+        texts = [arrangement.shipped_text(self.patch, f"{self.GAMMAPAD}/{rel}")
+                 for rel in ("TriggerThreshold.h", "TriggerGate.h")]
+        if None in texts:
+            self.skipTest("the patch does not ship gammapad's TriggerThreshold.h and TriggerGate.h yet")
+        gate = "\n".join(texts)
+        for name, value in (("kTriggerPress", "16384"), ("kTriggerRelease", "12288"),
+                            ("kTriggerKeyL", "0x290"), ("kTriggerKeyR", "0x291")):
+            self.assertRegex(gate, rf"\b{name}\s*=\s*{value}\b")
+        self.assertIn('"gammapad-triggers"', gate)
 
 
 class GlyphAtlasWiring(util.TestCase):
