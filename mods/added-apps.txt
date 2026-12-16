@@ -70,7 +70,7 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # (README: "YabaSanshiro 2 from source"), which changes the sha256 below, and
 # a copy installed from the first key must then be uninstalled before the
 # re-signed one installs.
-apk  YabaSanshiro2-1.20.55-thimsy4.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy4.apk  sha256=912a629ef308ffd7e303a15fb7f26a1fd635ae3935397942197a91991a783950  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy4-source.tar.xz
+apk  YabaSanshiro2-1.20.55-thimsy5.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy5.apk  sha256=0f51e129b80e943218df079492a7ef04ddf57afbebf442592e31e55f6dbdaa3a  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy5-source.tar.xz
 
 # ScummVM 2026.3.0 (point-and-click adventure games). GPL-3.0-or-later.
 # 2026.4.0 has no Android build yet.
