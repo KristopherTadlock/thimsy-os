@@ -61,7 +61,8 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # with the same throwaway key, so it updates build 1 in place.
 # Build 3 adds Thimsy's hotkeys (patches/0005, F2 save, F4 load, F6 fast
 # forward, F8 exit; mods/hotkeys/yabasanshiro2.json) and one render request
-# at a time (patches/0006), signed with build 2's key (Docker volume
+# at a time (patches/0006), the game code read from a launched file
+# (patches/0007), signed with build 2's key (Docker volume
 # yaba2work), so it updates build 2 in place.
 # SIGNED WITH A THROWAWAY DEBUG KEY made in the build container, not this
 # project's key: the owner can re-sign the mirrored APK with the project key

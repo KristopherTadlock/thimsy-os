@@ -6,7 +6,7 @@
 # nothing to send. The game screen now acts on the keys Thimsy uses for its
 # other emulators, sent by its virtual keyboard: F2 saves a state as the menu's
 # Save State does, F4 loads this game's newest state (as the auto state load
-# picks it), F6 turns the frame limiter off and back to the game's setting, and
+# picks it), F6 runs at double speed and back to the game's setting, and
 # F8 exits as the menu's Exit does (with its state save when "auto state save"
 # is on). Only while the game runs: with the menu, a list or a dialog of the app
 # up the keys go where they went before. The save and the load run on their own
@@ -134,12 +134,14 @@ helpers = lines(
     "        }.start()",
     "    }",
     "",
-    "    // Unlimited (1 in entryValuesFrameLimit) and back to this game's frame limit setting.",
+    "    // Double speed (2 in entryValuesFrameLimit: 120 Hz with frame skipping) and back to this game's",
+    "    // frame limit setting. Unlimited (1) only stops the 60 Hz pacing: each frame still waits for the",
+    "    // screen's refresh, so on the Cube it runs at normal speed (build 51 test, 2026-12-15).",
     "    private fun thimsyToggleFastForward() {",
     "        thimsyFastForward = !thimsyFastForward",
     "        val mode =",
     "            if (thimsyFastForward) {",
-    "                1",
+    "                2",
     "            } else {",
     "                val gamecode = YabauseRunnable.getCurrentGameCode()",
     "                if (gamecode.isNullOrEmpty()) {",

@@ -162,7 +162,8 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             self.assertIn(f"KeyEvent.KEYCODE_{key} -> {fn}()", body)
 
     def test_patch_is_in_the_series_before_the_slot_fix(self):
-        self.assertEqual([name for name, _ in series()][-2:], [self.PATCH, "0006-one-render-request-at-a-time.sh"])
+        self.assertEqual([name for name, _ in series()][-3:],
+                         [self.PATCH, "0006-one-render-request-at-a-time.sh", "0007-game-code-from-the-file.sh"])
         self.assertGreaterEqual(int(var("THIMSY_BUILD")), 3)
 
     def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
@@ -264,3 +265,54 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             self.assertIn(line.strip('"'), body, line)
         self.assertIn('assert data.count(signal) == 7', body)
         self.assertNotIn("timedwait", body)
+
+    def test_fast_forward_is_double_speed(self):
+        """F6 uses the app's Double mode (2): Unlimited (1) only drops the 60 Hz pacing, and each frame
+        still waits for the screen's refresh (build 51 test)."""
+        body = read("patches", self.PATCH)
+        ff = body[body.index("private fun thimsyToggleFastForward()"):body.index("private fun thimsyExit()")]
+        self.assertRegex(ff, r'"            if \(thimsyFastForward\) \{",\n\s*"                2",')
+
+    def test_game_code_is_read_from_the_file(self):
+        """0007, on a stand-in Yabause.kt: a FileNameEx path with no game code gets the file's code
+        before the game is set up; one whose code cannot be read still gets the settings."""
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("python3") or not shutil.which("bash"):
+            self.skipTest("needs bash and python3")
+        top = tempfile.mkdtemp(prefix="thimsy-yaba7-")
+        try:
+            d = os.path.join(top, "yabause/src/android/app/src/main/java/org/uoyabause/android")
+            os.makedirs(d)
+            kt = os.path.join(d, "Yabause.kt")
+            src = ("class Yabause {\r\n"
+                   "    fun onCreate() {\r\n"
+                   "        testCase = intent.getStringExtra(\"TestCase\")\r\n"
+                   "        if (gameCode != null) {\r\n"
+                   "            setupGameContext(gameCode!!)\r\n"
+                   "        }\r\n"
+                   "    }\r\n"
+                   "\r\n"
+                   "    private var menuShowing = false\r\n"
+                   "}\r\n")
+            with open(kt, "w", encoding="utf-8", newline="") as f:
+                f.write(src)
+            script = os.path.join(PATCHES, "0007-game-code-from-the-file.sh")
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(kt, "rb") as f:
+                raw = f.read()
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "only CRLF line ends")
+            out = raw.decode()
+            read_code = out.index("gameCode = thimsyGameCodeFromFile(thimsyPath)")
+            self.assertLess(read_code, out.index('testCase = intent.getStringExtra("TestCase")'))
+            self.assertLess(out.index("setupGameContext(gameCode!!)"), out.index("readPreferences(thimsyFallbackKey)"))
+            for ext, fn in ((".chd", "genGameInfoFromCHD"), (".cue", "genGameInfoFromCUE"),
+                            (".mds", "genGameInfoFromMDS"), (".ccd", "genGameInfoFromCCD")):
+                self.assertIn(f'lower.endsWith("{ext}") -> GameInfo.{fn}(path)', out)
+            self.assertIn("else -> GameInfo.genGameInfoFromIso(path)", out)
+            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, "a second run refuses")
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
