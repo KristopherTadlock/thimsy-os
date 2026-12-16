@@ -220,7 +220,9 @@ class NoAppLeft(dual.Sections):
         fg_live and left_pkg let Nano and nano-rescue drop it (NanoFocus.h fgGone, leftBehind)."""
         bridge = self.added("frameworks/base/services/core/java/com/android/server/gamepad/GammapadVibrationBridge.java")
         self.assertIn('SystemProperties.set("sys.gammaos.gamepad.fg_live", live);', bridge)
-        self.assertIn("} else if (!top.isVisible && !top.isVisibleRequested) {", bridge)
+        self.assertIn("} else if (!top.isVisible && !top.isVisibleRequested && !asleepLately()) {", bridge)
+        # Review 52: a top task made not visible by the sleeping display is not gone.
+        self.assertIn("if (pm != null && !pm.isInteractive()) mAsleepSeenMs = now;", bridge)
         # fg_live goes out before fg_pkg.
         self.assertLess(bridge.index("publishLive(pkg, top);"), bridge.index('SystemProperties.set("sys.gammaos.gamepad.fg_pkg", pkg);'))
         self.assertIn('SystemProperties.set("sys.gammaos.nano.left_pkg", "");', bridge)

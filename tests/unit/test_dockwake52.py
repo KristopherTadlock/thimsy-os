@@ -19,7 +19,7 @@ RESCUE = NANO + "rescue/nano_rescue.cpp"
 class DockWake(dual.Sections):
     def test_a_listed_monitor_with_nothing_on_its_connector_is_a_ghost_not_a_panel(self):
         sf = self.left(SF)
-        self.assertIn("d.ghost = isGhostMonitor(external, connected, hasInfo, dual);", sf)
+        self.assertIn("d.ghost = isGhostMonitor(external, connected, hasInfo, dual) || (external && ghostNamed(ghostProp, id.value));", sf)
         self.assertIn("&& !d.ghost;", sf)
         # It does not count as a monitor in use either.
         self.assertIn("if (!d.internal && !d.ghost) return true;", sf)

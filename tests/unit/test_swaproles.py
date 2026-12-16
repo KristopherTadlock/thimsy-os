@@ -155,7 +155,7 @@ class SwapRolesReview(dual.Sections):
         rec = dual.function(self.left(OVERLAY), "void NanoMenu::overlayTouchOnlyReconcile() {")
         self.assertIn("if (mSecondPadRaise && mOverlayShown && !mDualTouchOnly) {", rec)
         self.assertIn("nanoroles::secondPadMenuEnds(", rec)
-        self.assertIn("overlayPauseApp(true)", rec[rec.index("secondPadMenuEnds"):rec.index("if (!mDualTouchOnly) return;")])
+        self.assertIn("overlayPauseApp(true)", rec[rec.index("secondPadMenuEnds"):rec.index("if (!mDualTouchOnly) {")])
 
     def test_the_touch_routing_uses_the_second_screens_display_id_and_a_mouse_is_not_a_pad(self):
         sync = dual.function(self.left(OVERLAY), "void NanoMenu::panelTouchSync() {")

@@ -99,7 +99,9 @@ class DockGhost(dual.Sections):
         text = self.left(REL_ADAPTER)
         start = text.index("// GammaOS (dockghost52")
         block = text[start:text.index("static int getPowerModeForState", start)]
-        self.assertNotIn("SystemProperties.set", block)
+        # The only property written is the ghost's name for Nano (review 52), never a choice.
+        self.assertEqual(re.findall(r"SystemProperties\.set\(([A-Za-z_.]+)", block),
+                         ["GammaosDockGhost.GHOST_PROP", "GammaosDockGhost.GHOST_PROP"])
         self.assertNotRegex(block, r"persist\.gammaos\.display")
         ghost = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), REL_GHOST)
         self.assertIsNotNone(ghost)
@@ -107,5 +109,18 @@ class DockGhost(dual.Sections):
 
     def test_the_ghost_handling_in_nano_stays(self):
         # dockwake52's Nano side is the second line of defence.
-        self.assertIn("d.ghost = isGhostMonitor(external, connected, hasInfo, dual);",
+        self.assertIn("d.ghost = isGhostMonitor(external, connected, hasInfo, dual) || (external && ghostNamed(ghostProp, id.value));",
                       self.left(NANO + "NanoDisplayTargetSf.h"))
+
+
+class GhostAcrossRestart(dual.Sections):
+    def test_a_removed_monitor_stays_removed_after_a_system_server_restart(self):
+        """Review 52: SurfaceFlinger outlives system_server, so a monitor removed here is still listed at the next
+        start: while Nano's flag shows no monitor (0, or 1: the dock alone, READD's rule) it is not added, and is
+        watched as removed; otherwise the stale property is cleared."""
+        text = self.left(REL_ADAPTER)
+        start = text.index("final String ghost = SystemProperties.get(GammaosDockGhost.GHOST_PROP, \"\");")
+        body = text[start:text.index("if (ghostKept) gammaosArmDockCheckLocked();", start)]
+        self.assertIn("if (!ghostKept && reading != null && !reading.monitor", body)
+        self.assertIn("watch.removedHere();", body)
+        self.assertIn('if (!ghostKept && !ghost.isEmpty()) SystemProperties.set(GammaosDockGhost.GHOST_PROP, "");', body)

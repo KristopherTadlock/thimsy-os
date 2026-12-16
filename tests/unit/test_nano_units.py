@@ -865,6 +865,15 @@ class HostTests(util.TestCase):
                      "WhenTheHoldEndsAMenuThatPausesTheGameKeepsThePause"):
             self.assertIn("[       OK ] ScreenChoice." + name + "\n", proc.stdout)
 
+    def test_a_touch_only_menu_waits_for_the_second_screen_over_a_swap(self):
+        """review52b: while the screens swap (a swap or revert out, or answered less than its fixed change time and a
+        grace ago, screensSwapping) a touch-only menu waits for the second screen (touchOnlyWaitsForSecond, bounded)
+        instead of taking the controller."""
+        proc = self.build_and_run("screenchoice")
+        for name in ("TheScreensAreSwappingFromTheAskToTheSettling",
+                     "ATouchOnlyMenuWaitsForTheSecondScreenOnlyWhileTheScreensSwap"):
+            self.assertIn("[       OK ] ScreenChoice." + name + "\n", proc.stdout)
+
     def test_swapped_second_screen(self):
         """Dual Screen with the built-in screen as the main screen (swaproles49): the monitor beside it
         is the second screen and takes Nano's surfaces (the second screen is the panel beside a monitor,

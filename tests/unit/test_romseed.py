@@ -187,7 +187,11 @@ class RomSeedGrantList(util.TestCase):
         body = function_body(glue, "                env.fileOf = [](const std::string& pkg) {")
         self.assertIn("pkg == nanoromseed::kFlycastPkg", body)
         self.assertIn("flycastHomeAt(std::string(), &prefs)", body)
-        self.assertIn('nanora::raRawPath(home + "/" + nanoromseed::kFlycastCfgName)', body)
+        # Review 52: the folder is resolved, and only shared storage or a card's raw mount is edited.
+        self.assertIn("if (realpath(nanora::raRawPath(home).c_str(), real) == nullptr) return std::string();", body)
+        self.assertIn('const bool shared = rs.compare(0, 14, "/data/media/0/") == 0;', body)
+        self.assertIn('const bool card = rs.compare(0, 14, "/mnt/media_rw/") == 0 && rs.size() > 15;', body)
+        self.assertIn('return r + "/" + nanoromseed::kFlycastCfgName;', body)
         self.assertNotIn("O_CREAT", function_body(glue, "void NanoMenu::romSeedFollow() {"))
         # The Dreamcast folder is the system's own (the same table and folder names as the other seeders): no
         # second spelling of it in the engine or the glue.

@@ -209,3 +209,20 @@ class KeyboardOfARealSize(util.TestCase):
                      "final float budget = 0.9f * h - 2.0f * panelPad;",
                      "static final int FONT_CHAR_H = 16;"):
             self.assertIn(line, c)
+
+    def test_a_next_that_starts_no_field_gives_the_area_up(self):
+        """Review 52: Next / Previous on the last field (or to a button) starts no input view, so nothing would
+        shrink the keyboard area: unless a field starts within MOVE_CHECK_MS, it is given up. The check is
+        declared after mReq, which it reads (an earlier lambda reading a later field did not compile)."""
+        s = self.service
+        self.assertLess(s.index("private String mReq;"), s.index("private final Runnable mMoveCheck = () -> {"))
+        check = arrangement.block(s, "private final Runnable mMoveCheck = () -> {", "\n    };\n")
+        self.assertIn("if (mReq == null && mStartSeq == mMoveSeq) {", check)
+        self.assertIn("setCover(false);", check)   # 1 px, not hidden: a late focus move still starts its field
+        self.assertNotIn("requestHideSelf", check)
+        view = arrangement.block(s, "public void onStartInputView(", "private void startWithNano(")
+        self.assertIn("mStartSeq++;\n        mMain.removeCallbacks(mMoveCheck);", view)
+        poll = arrangement.block(s, "private void poll() {", "private static String fieldText(")
+        self.assertIn("mMoveSeq = mStartSeq;", poll)
+        self.assertIn("mMain.postDelayed(mMoveCheck, MOVE_CHECK_MS);", poll)
+        self.assertIn("mMain.removeCallbacks(mMoveCheck);\n        super.onDestroy();", s)
