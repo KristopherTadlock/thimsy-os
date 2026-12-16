@@ -50,7 +50,7 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # is .pro and must never be mirrored), an alternative to the default Beetle
 # Saturn core (nano-systems.txt). GPL (the source files say version 2 or any
 # later; https://www.yabasanshiro.com/download).
-# Thimsy build 3: its author publishes no APK (only Google Play, the App
+# Thimsy build 4: its author publishes no APK (only Google Play, the App
 # Store and the GPL source), so it is built from that source by
 # tools/yabasanshiro2 (release variant, arm64-v8a, with the edits in
 # tools/yabasanshiro2/patches) and mirrored in this repo's releases with its
@@ -63,7 +63,8 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # forward, F8 exit; mods/hotkeys/yabasanshiro2.json) and one render request
 # at a time (patches/0006), the game code read from a launched file
 # (patches/0007), signed with build 2's key (Docker volume
-# yaba2work), so it updates build 2 in place.
+# yaba2work), so it updates build 2 in place. Build 4 centres the picture
+# on a square screen (patches/0008), same key.
 # SIGNED WITH A THROWAWAY DEBUG KEY made in the build container, not this
 # project's key: the owner can re-sign the mirrored APK with the project key
 # (README: "YabaSanshiro 2 from source"), which changes the sha256 below, and

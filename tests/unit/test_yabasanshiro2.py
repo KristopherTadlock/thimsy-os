@@ -162,9 +162,10 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             self.assertIn(f"KeyEvent.KEYCODE_{key} -> {fn}()", body)
 
     def test_patch_is_in_the_series_before_the_slot_fix(self):
-        self.assertEqual([name for name, _ in series()][-3:],
-                         [self.PATCH, "0006-one-render-request-at-a-time.sh", "0007-game-code-from-the-file.sh"])
-        self.assertGreaterEqual(int(var("THIMSY_BUILD")), 3)
+        self.assertEqual([name for name, _ in series()][-4:],
+                         [self.PATCH, "0006-one-render-request-at-a-time.sh", "0007-game-code-from-the-file.sh",
+                          "0008-center-on-a-square-screen.sh"])
+        self.assertGreaterEqual(int(var("THIMSY_BUILD")), 4)
 
     def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
         """Run the script on a stand-in Yabause.kt with the two anchors (CRLF, as the source)."""
@@ -326,3 +327,11 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             self.assertNotEqual(r.returncode, 0, "a second run refuses")
         finally:
             shutil.rmtree(top, ignore_errors=True)
+
+    def test_square_screen_centres_the_picture(self):
+        """0008: the OpenGL renderer centres the picture on a square screen (the RG Cube's), as on a
+        wide one; a tall one still puts it at the top. Only that comparison changes."""
+        body = read("patches", "0008-center-on-a-square-screen.sh")
+        self.assertIn('b"              if (GlWidth > GlHeight) {\\r\\n"', body)
+        self.assertIn('b"              if (GlWidth >= GlHeight) {   /* Thimsy: a square screen centres too */\\r\\n"', body)
+        self.assertIn('assert data.count(old) == 1', body)
