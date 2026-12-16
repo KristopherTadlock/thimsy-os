@@ -8,3 +8,6 @@
 # Third-party license texts stay byte for byte as published.
 mods/rom-licenses/** -text
 mods/buttonmap-arcade/LICENSE.fbneo.txt -text
+# The Thimsy patch is applied to AOSP files, some with CRLF lines
+# (LineageParts GamepadTestFragment.java): keep its bytes as they are.
+patches/thimsy/0001-thimsy.patch -text
