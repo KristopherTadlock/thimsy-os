@@ -280,7 +280,7 @@ the app is on the All files access lists. Setup's BIOS installer copies the
 Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
 without it the app runs a built-in BIOS that cannot start most games.
 
-The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
+The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.7.1) 0.7.1 Vulkan
 driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's
 choice, 2026-12-06): first-boot setup pre-installs and selects it, with
 ARMSX2's Vulkan renderer and Dolphin's Vulkan video backend, so both start
@@ -297,13 +297,34 @@ while its `Config` folder is moved to a microSD card. hakuX starts with
 PanVK instead (see below); pick MaliSX2 or import the ZIP in hakuX's
 Settings > Graphics > GPU driver.
 
+Thimsy ships MaliSX2 0.7.1 since 2026-12-16 (owner's choice: the latest
+release; 0.6.1 before). What it brings
+([0.7.0](https://github.com/bmdhacks/malisx2/releases/tag/v0.7.0),
+[0.7.1](https://github.com/bmdhacks/malisx2/releases/tag/v0.7.1)): 4x MSAA,
+many more Vulkan features (geometry and tessellation shaders, more formats
+and dynamic state), ARMSX2 about 3% faster on average at 2x resolution on
+the Mali-G57 family (up to 8-10% in some games, none slower in its authors'
+16 games; unchanged at native resolution), and a fresh speed profile for
+Android. ARMSX2 throws away and rebuilds its pipeline cache once after the
+update, so the first moments of the first game may be slower. An install
+updated from an earlier build moves to 0.7.1 by itself: when the home starts
+after the update, Nano replaces the 0.6.1 files Thimsy put in Dolphin,
+ARMSX2 and hakuX (and ARMSX2's 0.4.0 from older builds) with 0.7.1, in
+place, so a game that used MaliSX2 still does, and puts `malisx2-0.7.1.zip`
+in place of Thimsy's `malisx2-0.6.1.zip` in hakuX's driver list and in
+`/sdcard/GPU Drivers/`. Only Thimsy's own files are changed: a driver you
+installed yourself, or the system driver you picked, stays. Nothing is done
+while the app is open, or while a game is starting or running: it is done the
+next time you are back at the home. Nano does not run in Android mode, so an
+install kept in Android mode moves to 0.7.1 at its first start in Nano mode.
+
 Dolphin loads custom drivers on Mali GPUs since upstream commit
 [`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
 ("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
 build Thimsy ships has it, so Dolphin can load MaliSX2 on the RG Cube, and
 Thimsy's PanVK build from `/sdcard/GPU Drivers/` too (see below). Dolphin
 keeps one custom driver: importing PanVK there replaces MaliSX2 (import
-`malisx2-0.6.1.zip` from the same folder to get it back). The stable
+`malisx2-0.7.1.zip` from the same folder to get it back). The stable
 2609a and 2609b releases don't have it: they load custom drivers on Adreno
 GPUs only.
 

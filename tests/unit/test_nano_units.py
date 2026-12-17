@@ -71,6 +71,9 @@ MULTI = {
     # hakuX's ROM folders (NanoHakuxSetup: which folders it is given and their grants; drives52 added it
     # here for the card's folder names, "Roms/Microsoft Xbox").
     "hakuxsetup": (ENGINE_HELPERS + ("NanoHakuxSetup.cpp",), "test/unit/NanoHakuxSetup_test.cpp"),
+    # An earlier build's MaliSX2 moved to the image's release in Dolphin, ARMSX2, hakuX and GPU Drivers
+    # (NanoMaliSx2Upgrade; malisx2up53): zips read with the BIOS catalogue's zip reader, meta.json with NanoJson.
+    "malisx2up": (ENGINE_HELPERS + ("NanoMaliSx2Upgrade.cpp", "NanoJson.cpp"), "test/unit/NanoMaliSx2Upgrade_test.cpp"),
     # The BIOS installer: its catalogue and matchers, its path helpers, and its worker end to end
     # (gammaos_nano_bios_e2e_tests: with Nano's own translations and JSON, as Soong builds it).
     "bioscatalog": (ENGINE_HELPERS, "test/unit/NanoBiosCatalog_test.cpp"),
@@ -79,7 +82,8 @@ MULTI = {
                    "test/e2e/NanoBiosWorker_e2e_test.cpp"),
 }
 # Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
-MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h"), "hakuxsetup": ("NanoHakuxSetup.h",)}
+MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h"), "hakuxsetup": ("NanoHakuxSetup.h",),
+                 "malisx2up": ("NanoMaliSx2Upgrade.h", "NanoJson.h")}
 # The button map's per-emulator readers (gammaos_nano_unit_tests' NanoButtonMapReaders_test, run here
 # since review44 round 1): its helpers and headers, the arcade tables' reader among them (arcade44;
 # the ES-DE tables are the AOSP tree's, which the patch leaves alone), and the data it reads, which
@@ -463,6 +467,62 @@ class HostTests(util.TestCase):
         for name in ("HakuxSetup.FolderOf", "HakuxSetup.LongFolderNamesAndTheCubesCardAreGiven", "HakuxSetup.Uris"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
+
+    def test_malisx2_upgrade(self):
+        """Owner 2026-12-16, "update to the latest MaliSX2" (all of test/unit/NanoMaliSx2Upgrade_test.cpp): an install
+        updated from an earlier build has its MaliSX2 0.6.1 (or ARMSX2's 0.4.0) moved to the image's 0.7.1 in place:
+        Dolphin's driver (GFX.ini untouched, a pick of the system driver kept), ARMSX2's folders under their old
+        names (so the picks that name them keep working), hakuX's list and the driver in use when it came from that
+        package, and the copy in /sdcard/GPU Drivers. A fresh install has nothing to move; a driver the user chose
+        (PanVK, a MaliSX2 release Thimsy never shipped, a zip of the same name with other contents) is left; a
+        second run changes nothing; a running app (Dolphin, ARMSX2 or hakuX) is left for the next run; a game
+        starting stops the run before its next write; a run cut off part way is finished and the temp files it left
+        are removed (only appFileWrite's for the driver's files); a write that fails is tried again; hakuX's driver in
+        use is moved only with the new zip in its list (copied there when the list's old zip was missing or not
+        Thimsy's; left when another malisx2-0.7.1.zip is there); a 0.4.0 zip in /sdcard/GPU Drivers is replaced;
+        the three real releases' meta.json texts parse and match the CRC-32s in the release table."""
+        proc = self.build_and_run_multi("malisx2up")
+        for name in ("MaliSx2Meta.VersionOnlyOfMaliSx2sOwnMeta", "MaliSx2Meta.EarlierReleasesAreThimsysShippedOnes",
+                     "MaliSx2Package.TheImagesOneNewRelease", "MaliSx2Upgrade.FreshInstallHasNothingToMove",
+                     "MaliSx2Upgrade.DolphinsThimsyDriverMovesInPlaceAndStaysPicked",
+                     "MaliSx2Upgrade.DolphinTheUsersChoiceStays",
+                     "MaliSx2Upgrade.Armsx2ThimsyFoldersMoveInPlaceKeepingTheirNames",
+                     "MaliSx2Upgrade.HakuxListAndTheDriverInUse", "MaliSx2Upgrade.HakuxOnAnotherDriverKeepsIt",
+                     "MaliSx2Upgrade.GpuDriversCopyIsReplaced", "MaliSx2Upgrade.ASecondRunChangesNothing",
+                     "MaliSx2Upgrade.ARunningAppIsLeftForTheNextRun", "MaliSx2Upgrade.ARunCutOffPartWayIsFinished",
+                     "MaliSx2Upgrade.AWriteThatFailsIsTriedAgain", "MaliSx2Meta.RealReleasesMetaText",
+                     "MaliSx2Meta.LeftoverTempNames", "MaliSx2Upgrade.LeftoverTempFilesAreRemoved",
+                     "MaliSx2Upgrade.Armsx2RunningIsLeftForTheNextRun", "MaliSx2Upgrade.GpuDriversOlderZipIsReplaced",
+                     "MaliSx2Upgrade.AGameStartingStopsTheRun",
+                     "MaliSx2Upgrade.HakuxInUseMovesOnlyWithTheNewZipInItsList"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+
+    def test_malisx2_upgrade_runs_at_home_start(self):
+        """The move runs when the home starts and each time the overlay home is back at the home after a game
+        (review of malisx2up53: the overlay process starts at the first game launch and stays the home until
+        reboot), beside hakuX's folders and the ROM-folder seeding, with Nano's restorecon and running-app check;
+        it never starts while a game is starting (app_launched) and a run stops writing when one starts; Soong
+        builds it into Nano and its unit tests."""
+        patch = util.slurp(PATCH, text=True)
+        menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
+        self.assertIn('#include "NanoMaliSx2Upgrade.h"', menu)
+        self.assertIn("        hakuxFoldersFollow();\n        romSeedFollow();\n        malisx2up::maliSx2UpgradeFollow();",
+                      menu)
+        # Back at the home in the overlay (app_launched 1 -> 0): the same three.
+        self.assertIn("            if (mOverlayMode && sAlPrev && !sAlVal) {\n                hakuxFoldersFollow();\n"
+                      "                romSeedFollow();\n                malisx2up::maliSx2UpgradeFollow();\n            }\n",
+                      menu)
+        glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuMaliSx2.cpp")
+        self.assertIsNotNone(glue)
+        for want in ("nanohakux::packageRunning(pkg)", "runArgv(args, out, timeoutMs)", "isPrimaryStorageReady()",
+                     "nanoThreadNormalPriority();", "if (sBusy || sSettled || sFailures >= kMaxFailures) return;",
+                     'return property_get_bool("sys.gammaos.nano.app_launched", false);',
+                     "if (gameStarting()) return;", "env.stop = gameStarting;"):
+            self.assertIn(want, glue)
+        bp = SdAdoptWiring.added(patch, "Android.bp")
+        self.assertEqual(bp.count('"NanoMaliSx2Upgrade.cpp"'), 2)   # gammaos-nano and gammaos_nano_unit_tests
+        self.assertEqual(bp.count('"NanoMenuMaliSx2.cpp"'), 1)
 
     def test_drives_served(self):
         """The wait for the drives (NanoSystemsHeal drivesServed / driveNotServed; drives52): a drive named like a
