@@ -44,8 +44,6 @@
       "type": "int",
       "mode": "ifUnset",
       "values": {
-        "_DefaultLayout": "1",
-        "_ScreenLayout2": "2",
         "_ExtDisplayDelay": "0"
       }
     },

@@ -32,6 +32,7 @@
 
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
+#include "NanoOwnedFiles.h"
 
 using namespace android;
 
@@ -141,15 +142,24 @@ const char kMelonControls[] = "/data/data/me.magnum.melondualds/files/controller
 const char kSeedlessKeymap[] = "/data/data/com.seedlessds.app/shared_prefs/keymap.xml";
 
 // WatermelonDS 0.8.0.rc3's defaults (DefaultControllerConfigurationFactory) with the profile's
-// binds on their inputs, in the form Nano writes the file (compact, one line).
+// binds on their inputs, in the form Nano writes the file (compact, one line): the F-keys, and L3/R3
+// for Swap Screens and Cycle Layout (dslayout53-8: bound while the hotkey combo is not L3 + R3, as
+// with the default ProvisionState).
 std::string melonWant() {
     const njson::Value r = ruleOf("watermelonds", kMelonControls);
     njson::Value root;
     if (!njson::parse(r.getString("template"), &root)) return "";
+    njson::Value profile;
+    if (!loadProfile("watermelonds", &profile)) return "";
+    std::vector<const njson::Value*> binds;
+    for (const auto& rule : profile.find("provision")->arr)
+        if (rule.getString("file") == kMelonControls && rule.find("binds")) binds.push_back(rule.find("binds"));
     for (auto& kv : root.obj) {
         if (kv.first != "inputMapper") continue;
         for (auto& e : kv.second.arr) {
-            const njson::Value* b = r.find("binds")->find(e.getString("input"));
+            const njson::Value* b = nullptr;
+            for (const njson::Value* bs : binds)
+                if (!b) b = bs->find(e.getString("input"));
             if (!b) continue;
             njson::Value a = njson::Value::makeObject();
             a.set("type") = njson::Value::makeString("key");
@@ -178,10 +188,11 @@ std::string melonAssignment(const std::string& text, const std::string& input, c
     return "missing";
 }
 
+// The Dual screen preset is no longer provisioned (dslayout53): the screen profile writes it at each
+// launch (NanoDsLayout.h), after these rules have made the preferences.
 const char kMelonPrefsMade[] =
     "<map>\n"
     "    <long name=\"last_version\" value=\"34\" />\n"
-    "    <string name=\"dual_screen_preset\">internal_top_external_bottom</string>\n"
     "</map>\n";
 
 }  // namespace
@@ -189,11 +200,11 @@ const char kMelonPrefsMade[] =
 TEST(FirstGame, WatermelonDsFromNothing) {
     // Just installed or its data cleared: no shared_prefs, no files. Its preferences get the mark
     // that its updates up to version 34 are done (else its first start would delete the controls as
-    // an old-format file, Migration33to34) and the Dual Screen preset; its controls are its own
-    // defaults plus the hotkeys.
+    // an old-format file, Migration33to34); its controls are its own defaults plus the hotkeys and
+    // the L3/R3 screen keys.
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
-    ASSERT_EQ(runProfile("watermelonds", app), 3);
+    ASSERT_EQ(runProfile("watermelonds", app), 3);   // the update mark, the controls, L3/R3
     EXPECT_EQ(std::string(kHead) + kMelonPrefsMade,
               slurp(app + "/shared_prefs/me.magnum.melondualds_preferences.xml"));
     const std::string controls = slurp(app + "/files/controller_config.json");
@@ -212,7 +223,9 @@ TEST(FirstGame, WatermelonDsFromNothing) {
     EXPECT_EQ("axis:0:NEGATIVE", melonAssignment(controls, "LEFT", "altAssignment"));
     EXPECT_EQ("axis:16:POSITIVE", melonAssignment(controls, "DOWN"));
     EXPECT_EQ("key:110", melonAssignment(controls, "PAUSE"));
-    EXPECT_EQ("none", melonAssignment(controls, "SWAP_SCREENS"));
+    EXPECT_EQ("key:106", melonAssignment(controls, "SWAP_SCREENS"));   // L3 (dslayout53-8)
+    EXPECT_EQ("key:107", melonAssignment(controls, "CYCLE_LAYOUT"));   // R3
+    EXPECT_EQ("none", melonAssignment(controls, "RESET"));
     // The folders and files as the app's own: its owner, the folder's mode, 0660.
     struct stat top, prefs, files, file;
     ASSERT_EQ(0, stat(app.c_str(), &top));
@@ -624,6 +637,57 @@ TEST(FirstGame, LaunchWithHotkeysOffRunsOnlyAlwaysRules) {
     const std::string cfg = slurp(l.root + "/com.seedlessds.app/shared_prefs/seedless_config.xml");
     EXPECT_NE(std::string::npos, cfg.find("_AnalogTriggers"));
     EXPECT_EQ(std::string::npos, cfg.find("_DsKeepRatio"));
+}
+
+TEST(FirstGame, LaunchL3R3FollowTheCombo) {
+    // The launch-time run gives the "stickClicks" rule the same state as the background run
+    // (dslayout53-8): with the hotkey combo on L3 + R3 nothing is bound on the first game; once it is
+    // not, L3/R3 are bound and recorded in the sidecar, and taken off again when it is.
+    Launch l({"me.magnum.melondualds"});
+    ASSERT_TRUE(!l.root.empty());
+    const std::string sidecar = l.root + "/owned.json";
+    nanoowned::testOwnedFiles().erase(sidecar);
+    bool onSticks = true;
+    int read = 0;
+    l.in.state = [&]() {
+        read++;
+        nanohotkeys::ProvisionState s;
+        s.comboOnSticks = onSticks;
+        s.sidecar = sidecar;
+        return s;
+    };
+    const std::string file = l.root + "/me.magnum.melondualds/files/controller_config.json";
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("me.magnum.melondualds"));
+    EXPECT_EQ(1, read);
+    std::string got = slurp(file);
+    EXPECT_EQ("key:132", melonAssignment(got, "QUICK_SAVE"));
+    EXPECT_EQ("none", melonAssignment(got, "SWAP_SCREENS"));
+    EXPECT_EQ("none", melonAssignment(got, "CYCLE_LAYOUT"));
+    nanoowned::FileRecord rec;
+    EXPECT_FALSE(nanoowned::fileRecord(sidecar, file + "#l3r3", &rec));
+    onSticks = false;
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("me.magnum.melondualds"));
+    got = slurp(file);
+    EXPECT_EQ("key:106", melonAssignment(got, "SWAP_SCREENS"));
+    EXPECT_EQ("key:107", melonAssignment(got, "CYCLE_LAYOUT"));
+    ASSERT_TRUE(nanoowned::fileRecord(sidecar, file + "#l3r3", &rec));
+    EXPECT_EQ("106", rec.values["SWAP_SCREENS"]);
+    onSticks = true;
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("me.magnum.melondualds"));
+    got = slurp(file);
+    EXPECT_EQ("none", melonAssignment(got, "SWAP_SCREENS"));
+    EXPECT_EQ("key:132", melonAssignment(got, "QUICK_SAVE"));
+    EXPECT_FALSE(nanoowned::fileRecord(sidecar, file + "#l3r3", &rec));
+    // Read only when rules run: not for a running or kept app, nor for one without rules.
+    l.procs = {"me.magnum.melondualds"};
+    EXPECT_EQ(nanohotkeys::LaunchRun::kRunning, l.run("me.magnum.melondualds"));
+    l.procs.clear();
+    l.in.kept = true;
+    EXPECT_EQ(nanohotkeys::LaunchRun::kKept, l.run("me.magnum.melondualds"));
+    l.in.kept = false;
+    EXPECT_EQ(nanohotkeys::LaunchRun::kNoRules, l.run("com.rfandango.haku_x"));
+    EXPECT_EQ(3, read);
+    nanoowned::testOwnedFiles().erase(sidecar);
 }
 
 TEST(FirstGame, LaunchOfAnAppWithoutPrivateRulesDoesNothing) {

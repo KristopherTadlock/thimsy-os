@@ -50,6 +50,13 @@ def rules_for(name, file):
     return [r for r in profile(name).get("provision", []) if r.get("file") == file]
 
 
+def melon_controls_rule():
+    """WatermelonDS's controls rule: the one that makes the file and binds the F-keys (the other rule on
+    the file is the L3/R3 one, "stickClicks", dslayout53-8)."""
+    (r,) = [r for r in rules_for("watermelonds", MELON_CONTROLS) if not r.get("stickClicks")]
+    return r
+
+
 def shipped(rel):
     patch = util.slurp(units.PATCH, text=True)
     text = units.nano_sources([rel], patch)[0]
@@ -67,7 +74,7 @@ class WatermelonDs(util.TestCase):
         not written: no altAssignment where it is none, slot2AnalogMapping only useDeviceFilter): every
         configurable input in its order, so no pad input is left unbound (an input missing from an
         existing file is unbound, ControllerConfiguration)."""
-        (r,) = rules_for("watermelonds", MELON_CONTROLS)
+        r = melon_controls_rule()
         t = r["template"]
         self.assertNotIn(" ", t)
         doc = json.loads(t)
@@ -86,7 +93,7 @@ class WatermelonDs(util.TestCase):
                 self.assertEqual(e, {"input": i, "assignment": {"type": "none"}})
 
     def test_binds_are_the_profiles_keys(self):
-        (r,) = rules_for("watermelonds", MELON_CONTROLS)
+        r = melon_controls_rule()
         a = profile("watermelonds")["actions"]
         want = {"QUICK_SAVE": a["save_state"]["key"], "QUICK_LOAD": a["load_state"]["key"],
                 "FAST_FORWARD": a["fast_forward"]["key"], "REWIND": a["rewind"]["key"], "EXIT_GAME": a["quit"]["key"]}
@@ -108,14 +115,16 @@ class WatermelonDs(util.TestCase):
         self.assertEqual(m["template"], EMPTY_PREFS)
         self.assertIs(m["mkdir"], True)
         self.assertNotIn("always", m)
-        (c,) = rules_for("watermelonds", MELON_CONTROLS)
+        c = melon_controls_rule()
         self.assertEqual(c["requires"], {"file": MELON_PREFS, "contains": 'name="last_version"'})
         self.assertIs(c["mkdir"], True)
         self.assertLess(rules.index(m), rules.index(c))
-        # The Dual Screen preset is set in the file the mark's rule may have made.
-        (preset,) = [r for r in prefs if "dual_screen_preset" in r["values"]]
-        self.assertLess(rules.index(m), rules.index(preset))
-        self.assertNotIn("template", preset)
+        # No Dual Screen preset rule (dslayout53): the screen profile writes it after these rules.
+        self.assertEqual(prefs, [m])
+        # The L3/R3 rule edits the file the controls rule made: after it, with no template of its own.
+        (sticks,) = [r for r in rules_for("watermelonds", MELON_CONTROLS) if r.get("stickClicks")]
+        self.assertLess(rules.index(c), rules.index(sticks))
+        self.assertNotIn("template", sticks)
 
 
 class SeedlessDs(util.TestCase):
@@ -173,9 +182,11 @@ class Wiring(util.TestCase):
         """emuSettingsSyncLaunch (every launch path of both homes: Quick Resume's two handoffs,
         armAppLaunchTrigger, the overlay's launch worker) runs the launched app's rules after the
         card's settings sync, with or without the card mode; a kept app is named as possibly running
-        (review: a process list can miss a process named otherwise)."""
+        (review: a process list can miss a process named otherwise). The DS/3DS screen profile comes
+        after it (dslayout53 merge): these rules make the files the profile needs on a first game."""
         sync = function(shipped("NanoSdMove.cpp"), "void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {")
-        self.assertIn("    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));\n}\n", sync)
+        self.assertIn("    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));\n"
+                      "    nanodsl::beforeLaunch(pkg);\n}\n", sync)
         self.assertLess(sync.index("emuSettingsSync(card, pkg, true, false)"), sync.index("provisionBeforeLaunch"))
         self.assertNotIn("!emuSdMode()) return", sync)
         self.assertIn('#include "NanoHotkeys.h"', shipped("NanoSdMove.cpp"))
@@ -196,7 +207,9 @@ class Wiring(util.TestCase):
         self.assertLess(fn.index("if (in.kept) return LaunchRun::kKept;"), fn.index("open(in.lockPath"))
         self.assertIn("lockWithin(lock, in.waitMs)", fn)
         self.assertNotIn("flock(lock, LOCK_EX)", fn)
-        self.assertIn("provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), in.appRoot)", fn)
+        self.assertIn("provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot)", fn)
+        # The L3/R3 screen keys' state (dslayout53-8), read only when the app's rules run.
+        self.assertIn("const ProvisionState state = !todo.empty() && in.state ? in.state() : ProvisionState();", fn)
         for heavy in ("raComboSyncLocked", "mameProfilesOnce", "triggerPinsLocked", "dolphinWiiLocked", "movedFolders()",
                       "raLaunchConfigNow"):
             self.assertNotIn(heavy, fn)
@@ -204,13 +217,14 @@ class Wiring(util.TestCase):
         self.assertIn("int waitMs = 500;", shipped("NanoHotkeys.h"))
         wrap = function(src, "void provisionBeforeLaunch(const std::string& pkg, bool kept) {")
         self.assertIn("in.running = runningPackages;", wrap)
+        self.assertIn("in.state = provisionState;", wrap)
         self.assertIn("if (ms >= 50) ALOGW(", wrap)
         # provision() and the launch run the same per-profile rules, hotkeys switch included.
         rules = function(src, "void provisionProfileRules(")
         self.assertIn('if (!hotkeysOn && !rule.getBool("always")) continue;', rules)
-        self.assertIn("provisionFile(real, rule);", rules)
+        self.assertIn("provisionFile(real, rule, state);", rules)
         prov = function(src, "void provision(const std::string& skipPkg) {")
-        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig);", prov)
+        self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);", prov)
         # ...and the background run leaves an app being launched alone (the launch mark).
         self.assertLess(prov.index("launchMarkCovers(mark, p, bootMs())"), prov.index("provisionProfileRules(p,"))
 

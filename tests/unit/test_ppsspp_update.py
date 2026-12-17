@@ -54,9 +54,9 @@ class PpssppUpdate(util.TestCase):
         # No return before the rules with hotkeys off: only the rules not marked "always" are skipped
         # (in provisionProfileRules, which the launch-time provisioning shares, hkfirst53).
         self.assertIn('const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);', body)
-        self.assertLess(body.index("const bool hotkeysOn"), body.index("provisionProfileRules(p, hotkeysOn, moved, raConfig);"))
+        self.assertLess(body.index("const bool hotkeysOn"), body.index("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);"))
         self.assertEqual(body.count("return;"), 2)   # a run already waiting, and a lock that could not be taken
         start = src.index("void provisionProfileRules(")
         rules = src[start:src.index("\n}\n", start) + 3]
         self.assertIn('if (!hotkeysOn && !rule.getBool("always")) continue;', rules)
-        self.assertLess(rules.index("!rule.getBool(\"always\")"), rules.index("provisionFile(real, rule);"))
+        self.assertLess(rules.index("!rule.getBool(\"always\")"), rules.index("provisionFile(real, rule, state);"))

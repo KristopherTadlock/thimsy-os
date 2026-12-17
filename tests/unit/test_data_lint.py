@@ -153,8 +153,15 @@ class Lists(util.TestCase):
             self.assertLessEqual(set(rule["values"]), self.AZAHAR_HOTKEYS)
             for value in rule["values"].values():
                 self.assertRegex(value, r"^engine:gamepad,code:\d+$")
-        # The profile's keys are the ones bound: F2 save, F4 load, F6 fast forward, F8 quit.
-        bound = {k: int(v.rsplit(":", 1)[1]) for r in rules for k, v in r["values"].items()}
+        # The profile's keys are the ones bound: F2 save, F4 load, F6 fast forward, F8 quit; and
+        # (dslayout53-8, not a universal hotkey) L3 Swap Screens and R3 Cycle Layout, in a rule of
+        # their own that follows the hotkey combo and leaves a button in use alone.
+        sticks = [r for r in rules if r.get("stickClicks")]
+        self.assertEqual(len(sticks), 1)
+        self.assertEqual((sticks[0].get("always"), sticks[0].get("freeKey")), (True, True))
+        self.assertEqual({k: int(v.rsplit(":", 1)[1]) for k, v in sticks[0]["values"].items()},
+                         {"hotkey_swap": 106, "hotkey_cycle_layout": 107})
+        bound = {k: int(v.rsplit(":", 1)[1]) for r in rules if not r.get("stickClicks") for k, v in r["values"].items()}
         self.assertEqual(bound, {"hotkey_quicksave": 132, "hotkey_quickload": 134, "hotkey_turbo_toggle": 136,
                                  "hotkey_close": 138})
         self.assertEqual([profile["actions"][a]["key"] for a in ("save_state", "load_state", "fast_forward", "quit")],

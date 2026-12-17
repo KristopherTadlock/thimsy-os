@@ -100,10 +100,10 @@ class NanoStep(util.TestCase):
         call = prov.find("dolphinWiiLocked(runningNow());")   # running looked at again (review53)
         self.assertGreater(call, prov.find("triggerPinsLocked(runningNow(), raConfig, moved);"))
         self.assertIn("const std::set<std::string> now = runningPackages();", prov)
-        self.assertLess(call, prov.find("if (!hotkeysOn && !rule.getBool(\"always\")) continue;"))
-        call = prov.find("dolphinWiiLocked(skip);")
-        self.assertGreater(call, prov.find("triggerPinsLocked(skip, raConfig, moved);"))
-        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig);"))
+        # Before the rules, whose Universal Hotkeys check is in provisionProfileRules (hkfirst53).
+        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);"))
+        rules = re.search(r"\nvoid provisionProfileRules\(.*?\n\}\n", src, re.S).group(0)
+        self.assertIn("if (!hotkeysOn && !rule.getBool(\"always\")) continue;", rules)
         fn = re.search(r"\nvoid dolphinWiiLocked\(.*?\n\}\n", src, re.S).group(0)
         for want in ('"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files"',
                      '"/storage/emulated/0/dolphin-emu"', '+ "/Config", isCardEmulatorFolder)',

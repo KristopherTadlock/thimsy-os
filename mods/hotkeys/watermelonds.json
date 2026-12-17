@@ -2,7 +2,7 @@
   "id": "watermelonds",
   "name": "WatermelonDS",
   "packages": ["me.magnum.melondualds"],
-  "note": "Rewind opens WatermelonDS's rewind screen, once Rewind is turned on in its settings.",
+  "note": "Rewind opens WatermelonDS's rewind screen, once Rewind is turned on in its settings. L3 swaps the screens and R3 goes to the next screen profile (not with the L3 + R3 hotkey combo).",
   "actions": {
     "save_state": {"driver": "key", "key": "F2"},
     "load_state": {"driver": "key", "key": "F4"},
@@ -41,12 +41,13 @@
       }
     },
     {
-      "file": "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml",
-      "format": "xml_prefs",
-      "type": "string",
-      "mode": "ifUnset",
-      "values": {
-        "dual_screen_preset": "internal_top_external_bottom"
+      "file": "/data/data/me.magnum.melondualds/files/controller_config.json",
+      "format": "melonds_mapper",
+      "always": true,
+      "stickClicks": true,
+      "binds": {
+        "SWAP_SCREENS": "106",
+        "CYCLE_LAYOUT": "107"
       }
     }
   ]
