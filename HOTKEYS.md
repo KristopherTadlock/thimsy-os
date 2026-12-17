@@ -256,6 +256,11 @@ Bindings come from each emulator's source code at the shipped version.
 | Vita3K | — | — | — | — | `exit` | — | No save states or fast forward |
 | Any other app | — | — | — | — | `exit` | — | `fallback.json` |
 
+Dolphin's Wii controls (wiictl53, README "Wii controls in Dolphin") leave these hotkeys alone: no
+Thimsy Wii layout binds the Anbernic button, Mode, L2/R2 as keys, or the virtual F2/F4/F6 keys. The
+Wii Remote's Home is **Select held, then R3**, not Start + Select: the hotkey combo (Start + Select by
+default) reaches the game, so a combo hotkey would have opened the Wii's Home menu too.
+
 ## Rewind
 
 Rewind works on every system whose emulator or core can rewind; performance is not a concern. The hotkey never turns rewind on in an emulator's settings. If the user enabled it there, the button works; if not, the emulator ignores the key. RetroArch's `rewind_enable` stays as the user set it (off in the shipped config).

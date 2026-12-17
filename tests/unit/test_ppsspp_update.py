@@ -49,7 +49,8 @@ class PpssppUpdate(util.TestCase):
         from tests.unit import test_screen_arrangement as arrangement
         src = arrangement.new_file(util.slurp(arrangement.PATCH, text=True),
                                    "frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp")
-        body = src[src.index("void provision(const std::string& skipPkg) {"):src.index("void arcadeRemap(")]
+        start = src.index("void provision(const std::string& skipPkg) {")
+        body = src[start:src.index("\n}\n", start) + 3]   # provision() alone (wiictl53 put a function after it)
         # No return before the rules with hotkeys off: only the rules not marked "always" are skipped.
         self.assertIn('const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);', body)
         self.assertIn('if (!hotkeysOn && !rule.getBool("always")) continue;', body)

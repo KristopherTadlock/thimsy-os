@@ -94,7 +94,7 @@ READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "Nan
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
-READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
+READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/dolphinwii")
 # The button map's pad model and Nano's own pads (NanoButtonMap_test, NanoButtonMapNano_test; xboxpad52):
 # the readers' program with the device keys (NanoDeviceKeys, which reads Android's properties and the
 # key table through libbase: tests/fixtures/nano_buttonmap/stubs has the two libbase headers it takes).
@@ -391,7 +391,19 @@ class HostTests(util.TestCase):
                      "ButtonMapYabaSanshiro2.BrokenJsonAndMissingKeyGiveLoadDefault",
                      "ButtonMapYabaSanshiro2.DuplicateCodeLaterKeyWins", "ButtonMapYabaSanshiro2.Unbound65535",
                      "ButtonMapYabaSanshiro2.StartXYZMenuChord", "ButtonMapYabaSanshiro2.OverTheGameHasAReader",
-                     "ButtonMapYabaSanshiro2.NumbersPastInt64Clamp"):
+                     "ButtonMapYabaSanshiro2.NumbersPastInt64Clamp",
+                     # wiictl53: Dolphin's Wii Remote through Thimsy's profiles (test/fixtures/dolphinwii), the
+                     # GameSettings -> profile chain, Wii or GameCube by the disc, the expression forms, and the
+                     # owner's unbound Wii Remote 1 as dimmed rows instead of a blank drawing.
+                     "ButtonMapDolphin.WiiUnbound", "ButtonMapDolphin.WiiNunchuk", "ButtonMapDolphin.WiiSideways",
+                     "ButtonMapDolphin.WiiUpright", "ButtonMapDolphin.WiiClassic", "ButtonMapDolphin.WiiSkywardSwordLayers",
+                     "ButtonMapDolphin.WiiMarioGalaxyUprightToggle", "ButtonMapDolphin.WiiMetroidOtherMFirstPerson",
+                     "ButtonMapDolphin.WiiMetroidPrime3Gestures", "ButtonMapDolphin.WiiGesturesGrip",
+                     "ButtonMapDolphin.WiiSluggersSwing", "ButtonMapDolphin.WiiNunchukPlusPulls",
+                     "ButtonMapDolphin.WiiProfileThroughGameSettings", "ButtonMapDolphin.WiiSourceNoneAndReal",
+                     "ButtonMapDolphin.WiiGameCubePortView", "ButtonMapDolphin.DiscMagic",
+                     "ButtonMapDolphin.ExpressionForms", "ButtonMapDolphin.EveryShippedProfileParses",
+                     "ButtonMapDolphin.WiiMotionSensorRow"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 70)
 

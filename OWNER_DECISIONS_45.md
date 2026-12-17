@@ -1861,3 +1861,61 @@ The owner's request: "can we update to the latest malisx2 driver". The latest re
 
 ### malisx2up53-5: hakuX keeps PanVK as its default driver (owner 2026-12-16: "hakux should use panvk as the default")
 - Already so: `47-hakux-folder.sh` unpacks PanVK (thimsy8) as hakuX's driver on a fresh install, with MaliSX2 only listed beside it, and the owner's Cube runs PanVK (`files/gpu_driver/.hakux_package` names `Mesa-PanVK-26.3.1-thimsy8.zip`). The 0.7.1 move only replaces MaliSX2 in hakuX's list, and moves hakuX's driver in use only when that driver is Thimsy's MaliSX2 (never PanVK). No change.
+## wiictl53: Wii controls in Dolphin (TODO.md, "Wii controls in Dolphin")
+
+Dolphin binds no Wii Remote button on Android, so Wii games ignored the controller and the button map showed a bare drawing. Thimsy now ships Wii Remote layouts (README, "Wii controls in Dolphin"). Each choice below was the recommended one; nothing here ran on a Cube.
+
+### wiictl53-1: the Wii Remote's Home is Select held, then R3 (changed from the design's Select + Start)
+- Chosen: ``Buttons/Home = @(Select+`Button R3`)`` (and `Classic/Buttons/Home`). The design's Select then Start would also fire whenever the hotkey combo (Start + Select by default) is used in a Wii game: the game sees the combo's two buttons (HOTKEYS.md), so Start + Select + R1 (save state) and the 3 s combo hold (quit) would have opened the Wii's Home menu. While Select is held Dolphin keeps R3 from its other uses, so the chord does nothing else (no pointer recenter, no Prime 3 shake, no Skyward Sword thrust). The cost: the game sees "−" (Select) before R3, which in some games opens their own menu just before the Home menu appears (a Cube check).
+- Alternatives: R3 alone (an accidental click opens the Home menu), or Select + Start if you never use the hotkey combo in Wii games.
+- To change: `Buttons/Home` and `Classic/Buttons/Home` in `tools/dolphin-wii/wii_layouts.py`, then `--write`.
+
+### wiictl53-2: Wii games not in the table use the Nunchuk layout
+- Chosen: Wii Remote 1 is filled with Thimsy Nunchuk (Dolphin's own default extension), once, only when it binds nothing. Alternative: Thimsy Sideways.
+- To change: `kDefaultProfile` in NanoDolphinWii.h.
+
+### wiictl53-3: games with both a Classic Controller and GameCube pad support use the Classic Controller, with the GameCube pad unplugged for that game
+- Chosen: their 3-letter file has `[Core] SIDevice0 = 0`: the same layout everywhere and no press counted twice. Alternative: the GameCube pad with your own GCPad1 binds (delete the game's line in games.json).
+
+### wiictl53-4: Wii B on R2 and on the right face button
+- Chosen: B is R2 (the remote's trigger) and the right face button. Some game layouts use the right face button for a motion instead: the Twilight Princess sword, the Gestures games' shake, Skyward Sword's tilt toggle.
+
+### wiictl53-5: per-game Wii layouts are on by default, with a switch
+- Chosen: Settings → Gamepad Settings → Buttons → **Wii Layouts** (`persist.gammaos.dolphin.wii_layouts`, on). Off deletes only Thimsy's 3-letter files (recognised by their hash); on writes them again. Dolphin for Android has no per-game profile screen. The profiles and Wii Remote 1 do not depend on the switch.
+
+### wiictl53-6: Dolphin's default motion-sensor lines are removed from Wii Remote 1
+- Chosen: the 12 `IMUAccelerometer/*` and `IMUGyroscope/*` lines are dropped only where they are exactly Dolphin's Android default text (the Cube has no motion sensor, and their polling stops). A line you changed stays.
+
+### wiictl53-7: Skyward Sword ships its experimental layered layout
+- Chosen: right stick swings, R1 + right stick aims, the right face button toggles tilt, R3 thrusts. The sword will misfire at times (Dolphin bug 11750); the Switch HD version is the button-only alternative. To drop it: set SOU's profile to "default" in games.json.
+
+### wiictl53-8: "Not mapped" screens show the controller's buttons, dimmed
+- Chosen: for every emulator, a not-mapped map shows each control of the drawing dimmed with "—", and the hint says where to map it ("Map it in Dolphin > Settings > Wii Input"), instead of a bare drawing.
+
+### wiictl53-9: Wii motion bound to a motion sensor the Cube lacks shows one dimmed row
+- Chosen: "Motion: Needs a motion sensor", dimmed (pads.json `motionSensor`, false for the Cube). Alternative: hide it.
+
+### wiictl53-card: Thimsy writes its Wii files on the card too (an exception to gpudef-dolphin-3)
+- Chosen: after Move Emulator Files to microSD, Dolphin's `Config` and `GameSettings` are links to the card; the step follows them (only to `<card>/emulator_config`, `throughMoveLinks`) and writes there. gpudef-dolphin-3 leaves a card-linked Config alone for the GPU driver; here Thimsy only adds files named "Thimsy ..." and its own 3-letter files, and fills a Wii Remote 1 that binds nothing. A card that is out is skipped.
+
+### wiictl53-files: profile files in the repository have plain names
+- Chosen: `mods/dolphin-wii/profiles/nunchuk.ini` and so on (games.json names each profile and its file); Dolphin gets them as `Thimsy Nunchuk.ini`. Soong's test data cannot have spaces in file names, and the unit tests read the same files. The profiles hold `@PAD@` for the pad's name (`persist.gammaos.gamepad.device_name`, "Xbox Wireless Controller" on the Cube), filled in when Nano writes them.
+
+### wiictl53-leak: Wii Remote 1 is put back only after the game Nano launched, once (review fix)
+- Chosen: opening Dolphin's settings during a game saves that game's Thimsy layout into Wii Remote 1. Thimsy puts the Nunchuk layout back only when Wii Remote 1 holds exactly the layout of the game Nano launched last (its disc id is read at the launch), and only at the next run after that launch. Any other change of a Wii Remote 1 Thimsy filled (a bind you changed, or a Thimsy layout such as Thimsy Sideways you chose in Dolphin's settings) makes it yours: Thimsy never touches it again. A Wii Remote 1 still exactly as Thimsy filled it gets later versions of the layout.
+- Alternative: never repair (a game's layout would stay on Wii Remote 1 for every other game until you change it back).
+
+### wiictl53-copies: Dolphin's copies of Thimsy's per-game lines are cleaned up (review fix)
+- Chosen: when you save any per-game setting in Dolphin for a game in the table, Dolphin copies Thimsy's lines into that game's own `GameSettings/<6-letter id>.ini` (`WiimoteProfile1 = Thimsy <name>`, and for a Classic Controller game `PadType0 = 0`). With Wii Layouts off, or when that Thimsy profile was deleted, Thimsy takes exactly those lines out of that file (never another line, never a profile name of your own), so the switch keeps working and Dolphin never stops at "No profiles found". Not while Dolphin is open (it writes that file).
+
+### wiictl53-pointer: the pointer stays on screen (review fix)
+- Chosen: `IR/Auto-Hide = False` in every layout but Gestures. Dolphin hides the pointer 2.5 s after it last moved, and with the pointer on a stick, holding still is how you aim (House of the Dead's crosshair, Silent Hill's flashlight). Gestures keeps it on: its pointer is only used while L1 is held.
+
+### wiictl53-running: profiles and per-game files are written while Dolphin is open (review fix)
+- Chosen: Dolphin reads the profiles and the 3-letter files when a game starts and never writes them, so they are written even while Dolphin has a process (a cached Dolphin no longer delays them). Wii Remote 1 (`WiimoteNew.ini`) and the 6-letter files, which Dolphin writes, still wait until Dolphin is closed.
+
+### wiictl53-fillext: the fill sets the Nunchuk as the extension (review fix)
+- Chosen: an unbound Wii Remote 1 set to another extension (None, Classic) or held sideways gets the Nunchuk and upright with the fill: with nothing bound those settings were no choice of yours, and Nunchuk buttons on another extension would do nothing.
+
+### wiictl53-fresh: a Dolphin installed again gets everything again
+- Chosen (not in the design): when `Config/Profiles/Wiimote` is not there at all (Dolphin reinstalled, its data gone), the records of files you deleted and of the one-time Wii Remote 1 fill do not count, so the profiles, game files and the fill come back. Without this a reinstalled Dolphin would stay unbound for good.
