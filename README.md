@@ -2169,9 +2169,17 @@ fails an APK without `assets/Sys`. Each run deletes the last run's files in
   the APK's package, versions and signer, the tool versions and the output
   sha256s.
 
-The project's key is the owner's: the owner (or the lead, with the owner's
-key) runs the release build with `KEY_PROPERTIES` (keep the key outside
-`tools/dolphin`, for example in `keys/`; the build refuses one inside it).
+Thimsy's Dolphin is signed with its own release key, made on 2026-12-16
+(owner: "use our own key"; certificate SHA-256
+`1f7911be9580bde27d1214b593ebfad308b94d73dc7037b07fccc3b5e131d037`, alias
+`thimsy-dolphin`). It is kept outside git with its `key.properties` and
+backed up by the owner. Every later Dolphin build must be signed with this
+same key, or it will not update installed copies. To build: copy the key and
+its properties into a plain clone's `keys/` (gitignored; a git worktree does
+not work, as the source tarball step reads the checkout with git inside the
+container), run the release build with `KEY_PROPERTIES` (the build refuses a
+key inside `tools/dolphin`), then delete the copy. 2609-382 thimsy3 is in
+`app-mirror-2`.
 
 Earlier Thimsy builds shipped upstream's 2609-197, signed with Dolphin's
 own key, and Android does not update an app from an APK signed with another
@@ -2201,8 +2209,8 @@ To ship a new build:
    hakuX (each one upstream commit, or `thimsy:` for Thimsy's own). Bump
    `THIMSY_BUILD` in `tools/dolphin/build.sh` with each new patch set; for a
    new commit set `DOLPHIN_COMMIT` and `DOLPHIN_VERSION`.
-2. Try the test build or the `-testkey` release on a Cube, then have the
-   owner build the release with `KEY_PROPERTIES`.
+2. Try the test build or the `-testkey` release on a Cube, then build the
+   release with `KEY_PROPERTIES` and Thimsy's Dolphin key (above).
 3. Mirror the signed APK with its `-source.tar.xz` and `-build-manifest.json`
    in an `app-mirror-<n>` release, and fill Dolphin's line in
    `mods/added-apps.txt` (the file name build.sh gives, the release in `url=`

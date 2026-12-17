@@ -12,16 +12,16 @@
 # arm64-v8a, with the fixes in tools/dolphin/patches: no state saved before a
 # game has started, VSync kept on while the speed limit is off) and mirrored in
 # this repo's releases with its -source.tar.xz and -build-manifest.json.
-# Signed with this project's key: the owner runs the release build with
-# KEY_PROPERTIES (README: "Dolphin from source"); the -testkey APK is only for
-# trying on a Cube, never mirrored. Thimsy shipped upstream's 2609-197 before,
+# Signed with Thimsy's own Dolphin release key (made 2026-12-16, owner: "use
+# our own key"; certificate SHA-256
+# 1f7911be9580bde27d1214b593ebfad308b94d73dc7037b07fccc3b5e131d037), kept
+# outside git; every later Dolphin build must use the same key (README:
+# "Dolphin from source"). The -testkey APK is only for trying on a Cube,
+# never mirrored. Thimsy shipped upstream's 2609-197 before,
 # signed with Dolphin's key, which Android does not update from this APK:
 # setup replaces it, keeping all its data (mods/45-replace-dolphin.sh,
 # mods/dolphin-replace.hook).
-# TO FILL AFTER BUILD: the mirror release (TO-FILL-AFTER-BUILD in url= and
-# source=) and sha256= of the signed APK. tests/unit/test_dolphin.py and
-# 40-added-apps.sh fail until then.
-apk  dolphin-2609-382-a33da0457-thimsy3.apk  name=Dolphin GameCube and Wii emulator  package=org.dolphinemu.dolphinemu  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/TO-FILL-AFTER-BUILD/dolphin-2609-382-a33da0457-thimsy3.apk  sha256=TO-FILL-AFTER-BUILD  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/TO-FILL-AFTER-BUILD/dolphin-2609-382-a33da0457-thimsy3-source.tar.xz
+apk  dolphin-2609-382-a33da0457-thimsy3.apk  name=Dolphin GameCube and Wii emulator  package=org.dolphinemu.dolphinemu  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/dolphin-2609-382-a33da0457-thimsy3.apk  sha256=15cc15d16b0b365f6fca2b457e4e058fec53ef5ba05d603621fed22e1dfe649a  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/dolphin-2609-382-a33da0457-thimsy3-source.tar.xz
 
 # ARMSX2 2.9.2 (PlayStation 2), Android 13+ ARMv8.2 build. GPL-3.0.
 apk  ARMSX2-2.9.2.apk  name=ARMSX2 PS2 emulator  package=com.armsx2  url=https://github.com/ARMSX2/ARMSX2/releases/download/2.9.2/ARMSX2-2.9.2-a13-armv8.2-sdk33.apk  sha256=f0234a6cf40adcaed231cd46f5d27110ece1a42c45a07bd3710df9207e1e9eab  source=https://github.com/ARMSX2/ARMSX2/tree/2.9.2
