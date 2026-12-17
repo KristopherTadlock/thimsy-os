@@ -256,7 +256,7 @@ linked below.
 |---|---|---|---|---|
 | Dolphin | GameCube, Wii | 2609-197 (development build) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61 |
 | ARMSX2 | PlayStation 2 | 2.9.2 | GPL-3.0 | https://github.com/ARMSX2/ARMSX2/tree/2.9.2 |
-| Azahar | Nintendo 3DS | 2126.2 | GPL-3.0 | https://github.com/azahar-emu/azahar/tree/2126.2 |
+| Azahar | Nintendo 3DS | 2127.1.1 | GPL-3.0+ | https://github.com/azahar-emu/azahar/tree/2127.1.1 |
 | Joey64 | Nintendo 64 (the default; M64Plus FZ stays as a choice) | 0.2.14 | GPL-3.0+ | https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14 |
 | WatermelonDS | Nintendo DS | 0.8.0.rc3 | GPL-3.0 | https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3 |
 | SeedlessDS | Nintendo DS | 1.0.1 | GPL-3.0+ | https://github.com/SapphireRhodonite/SeedlessDS/tree/1.0.1 |
@@ -264,6 +264,22 @@ linked below.
 | YabaSanshiro 2 | Saturn (an alternative to the default Beetle Saturn core) | 1.20.55, the free build (built from source) | GPL-2.0+ | https://www.yabasanshiro.com/download |
 | Vita3K | PS Vita | 0.2.1 (build 4277, mirrored) | GPL-2.0 | https://github.com/Vita3K/Vita3K/tree/2f68c1bf0d44753eddc8263b6a4dd23fcd928f22 |
 | ScummVM | Adventure games | 2026.3.0 | GPL-3.0+ | https://github.com/scummvm/scummvm/tree/v2026.3.0 |
+
+Azahar 2127.1.1 updates the 2126.2 of earlier builds in place (same package,
+same upstream signature): games, saves and settings stay. Since 2127.0 Azahar
+keeps its button maps and settings in `config/config.ini` inside its user
+folder instead of its Android preferences; it moves the old button maps there
+by itself the first time it starts. Thimsy's F-key hotkeys (save, load, fast
+forward, close) and the move of ZL/ZR to the trigger axes now write that file
+(only empty hotkey settings are filled, and never while Azahar runs), and the
+Button Map reads it. Per-game settings (long-press a game in Azahar's list)
+are stored beside it in `config/custom` and win over the global ones for that
+game, button maps included. 2127.0 also throws away the old shader cache:
+the first minutes of each game may stutter again until it is rebuilt. It plays
+the new ROM bundles (`.bcci`, `.bcxi`: a game with its updates and DLC in one
+file; `.bcia` installs). Nano lists `.bcci` and `.bcxi` games after a fresh
+setup; an install updated from an earlier build keeps its old 3DS file list
+for now (TODO.md).
 
 YabaSanshiro 2 (package `org.devmiyax.yabasanshioro2`, the free build) is
 installed on the Heavy and Medium profiles as an alternative for the Saturn:
@@ -306,6 +322,12 @@ keeps one custom driver: importing PanVK there replaces MaliSX2 (import
 `malisx2-0.6.1.zip` from the same folder to get it back). The stable
 2609a and 2609b releases don't have it: they load custom drivers on Adreno
 GPUs only.
+
+Azahar 2127.0 and later can load a custom Vulkan driver on non-Adreno GPUs
+too (upstream #2767; its GPU driver manager shows a warning first). Thimsy
+does not pre-install one for Azahar: it starts on the system's Mali driver.
+MaliSX2 or PanVK from `/sdcard/GPU Drivers/` can be imported there by hand;
+whether either helps Azahar on the RG Cube is not checked yet.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for

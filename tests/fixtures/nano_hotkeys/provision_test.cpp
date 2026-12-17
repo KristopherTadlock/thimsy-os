@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
@@ -160,6 +161,71 @@ TEST(Provision, WatermelonDsGetsTheTopOnTheMonitorPreset) {
     spit(file, off);
     provision("watermelonds", kMelon, file);
     EXPECT_EQ(slurp(file), off);
+}
+
+// Azahar 2127.0 on: the F-key hotkeys go in [Controls] of config/config.ini in its user folder
+// (${azahar}), on its own empty "hotkey_... =" lines. THIMSY_AZAHAR_INI is 2127.1.1's own default
+// config.ini (default_ini.h, the patch's test/fixtures/azahar). A hotkey the user bound stays; no
+// file is made before Azahar made its own.
+TEST(Provision, AzaharHotkeysInItsConfig2127) {
+    const char* def = getenv("THIMSY_AZAHAR_INI");
+    ASSERT_TRUE(def && *def);
+    const std::string defaults = slurp(def);
+    ASSERT_NE(std::string::npos, defaults.find("\nhotkey_quicksave =\n"));
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/config").c_str(), 0771), 0);
+    const std::string file = app + "/config/config.ini";
+    const char kRule[] = "${azahar}/config/config.ini";
+    EXPECT_EQ(provision("azahar", kRule, file), 1);
+    EXPECT_FALSE(exists(file));
+    spit(file, defaults);
+    ASSERT_EQ(provision("azahar", kRule, file), 1);
+    std::string want = defaults;
+    for (const auto& kv : {std::make_pair("hotkey_close", "138"), std::make_pair("hotkey_quickload", "134"),
+                           std::make_pair("hotkey_quicksave", "132"), std::make_pair("hotkey_turbo_toggle", "136")}) {
+        const std::string from = std::string("\n") + kv.first + " =\n";
+        const size_t at = want.find(from);
+        ASSERT_NE(std::string::npos, at) << kv.first;
+        want.replace(at, from.size(), std::string("\n") + kv.first + " = engine:gamepad,code:" + kv.second + "\n");
+    }
+    EXPECT_EQ(slurp(file), want);
+    provision("azahar", kRule, file);
+    EXPECT_EQ(slurp(file), want);
+    // The user's own quick save button (Azahar wrote it, ini4j's way): kept.
+    std::string mine = defaults;
+    mine.replace(mine.find("\nhotkey_quicksave =\n"), 20, "\nhotkey_quicksave = engine:gamepad,code:99\n");
+    spit(file, mine);
+    provision("azahar", kRule, file);
+    EXPECT_NE(std::string::npos, slurp(file).find("\nhotkey_quicksave = engine:gamepad,code:99\n"));
+    EXPECT_NE(std::string::npos, slurp(file).find("\nhotkey_quickload = engine:gamepad,code:134\n"));
+}
+
+// The same file as Azahar re-saves it after Auto-map (ini4j: "key = value", an unset key "key = " with a
+// trailing space, no blank lines): the four empty hotkey lines get the F-keys, nothing else changes.
+TEST(Provision, AzaharHotkeysInItsResavedConfig2127) {
+    const char* path = getenv("THIMSY_AZAHAR_INI_RESAVED");
+    ASSERT_TRUE(path && *path);
+    const std::string resaved = slurp(path);
+    ASSERT_NE(std::string::npos, resaved.find("\nhotkey_quicksave = \n"));
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/config").c_str(), 0771), 0);
+    const std::string file = app + "/config/config.ini";
+    const char kRule[] = "${azahar}/config/config.ini";
+    spit(file, resaved);
+    ASSERT_EQ(provision("azahar", kRule, file), 1);
+    std::string want = resaved;
+    for (const auto& kv : {std::make_pair("hotkey_close", "138"), std::make_pair("hotkey_quickload", "134"),
+                           std::make_pair("hotkey_quicksave", "132"), std::make_pair("hotkey_turbo_toggle", "136")}) {
+        const std::string from = std::string("\n") + kv.first + " = \n";
+        const size_t at = want.find(from);
+        ASSERT_NE(std::string::npos, at) << kv.first;
+        want.replace(at, from.size(), std::string("\n") + kv.first + " = engine:gamepad,code:" + kv.second + "\n");
+    }
+    EXPECT_EQ(slurp(file), want);
+    provision("azahar", kRule, file);
+    EXPECT_EQ(slurp(file), want);
 }
 
 TEST(Provision, SeedlessDsShortcutsStillBind) {

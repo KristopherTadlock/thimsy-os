@@ -5627,10 +5627,10 @@ index 00000000000..669ac292159
 +}  // namespace nanoabxy
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
 new file mode 100644
-index 00000000000..9255eb18083
+index 00000000000..2e4caeec163
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,680 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5801,7 +5801,8 @@ index 00000000000..9255eb18083
 +}
 +
 +std::vector<std::string> sdGameExts(const std::string& emulator) {
-+    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi"};
++    // Azahar 2127.0 added ROM bundles (a game with its updates and DLC in one file): .bcci, .bcxi, .bcia.
++    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi", "bcci", "bcxi", "bcia"};
 +    if (emulator == "ppsspp") return {"iso", "cso", "chd", "zso"};
 +    if (emulator == "armsx2") return {"iso", "chd", "cso", "zso"};
 +    if (emulator == "drastic") return {"nds", "dsi", "srl", "zip", "7z", "rar"};
@@ -23681,10 +23682,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..c8f8eed71bd
+index 00000000000..d30ad91a2d7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,2732 @@
+@@ -0,0 +1,2809 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25069,12 +25070,89 @@ index 00000000000..c8f8eed71bd
 +// Azahar
 +// ============================================================================================
 +
++namespace {
++
++// Azahar 2127.0 on: one host input for each 3DS button, in [Controls] of config/config.ini in its user
++// folder (InputMappingSetting.kt): "engine:gamepad,code:<keycode>" or "engine:gamepad,axis:<axis>,
++// threshold:<t>,direction:<1|-1>"; empty is unbound. An axis binding without direction 1 or -1 presses
++// nothing (InputMappingManager.register looks axes up by axis and direction), so it is not shown. Only
++// [Controls] is read; Azahar's own reader takes these keys from any section, but it always writes them
++// there, so this differs only for a hand-edited file. Whether the file has any such binding.
++bool readAzaharIni(const std::string& text, ReadResult* res) {
++    static const std::pair<const char*, const char*> kSettings[] = {
++        {"button_a", "btn-a"}, {"button_b", "btn-b"}, {"button_x", "btn-x"}, {"button_y", "btn-y"},
++        {"button_start", "btn-start"}, {"button_select", "btn-select"}, {"button_home", "btn-home"},
++        {"button_zl", "btn-zl"}, {"button_zr", "btn-zr"}, {"button_l", "btn-l"}, {"button_r", "btn-r"},
++        {"dpad_up", "dpad-up"}, {"dpad_down", "dpad-down"}, {"dpad_left", "dpad-left"}, {"dpad_right", "dpad-right"},
++        {"circlepad_up", "stick-l:up"}, {"circlepad_down", "stick-l:down"}, {"circlepad_left", "stick-l:left"},
++        {"circlepad_right", "stick-l:right"}, {"cstick_up", "stick-r:up"}, {"cstick_down", "stick-r:down"},
++        {"cstick_left", "stick-r:left"}, {"cstick_right", "stick-r:right"}};
++    const Ini ini = parseIni(text);
++    auto sec = ini.find("Controls");
++    if (sec == ini.end()) return false;
++    bool any = false;
++    for (const auto& s : kSettings) {
++        auto kv = sec->second.find(s.first);
++        if (kv == sec->second.end()) continue;
++        std::map<std::string, std::string> params;
++        size_t from = 0;
++        const std::string& v = kv->second;
++        for (;;) {   // valueFromString: parts split by ',', each key:value
++            const size_t comma = v.find(',', from);
++            const std::string part = v.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
++            const size_t colon = part.find(':');
++            if (colon != std::string::npos) params[trim(part.substr(0, colon))] = trim(part.substr(colon + 1));
++            if (comma == std::string::npos) break;
++            from = comma + 1;
++        }
++        if (params["engine"] != "gamepad") continue;
++        // A hand-made binding with both a code and an axis presses on either (register adds both).
++        int code, axis, dir = 0;
++        if (parseInt(params["code"], &code)) {
++            addIn(&bindFor(&res->binds, s.second)->in, Input::key(code));
++            any = true;
++        }
++        if (parseInt(params["axis"], &axis) && parseInt(params["direction"], &dir) && (dir == 1 || dir == -1)) {
++            addIn(&bindFor(&res->binds, s.second)->in, Input::axis(axis, dir));
++            any = true;
++        }
++    }
++    return any;
++}
++
++}  // namespace
++
 +ReadResult readAzahar(const ReaderEnv& env, const Context&) {
 +    ReadResult res;
 +    res.emulatorName = "Azahar";
 +    res.console = "n3ds";
 +    std::string xml;
 +    const Prefs p = readAppFile(env, appdef::kAzaharPrefs, &xml, 1u << 20) ? parsePrefs(xml) : Prefs();
++    // 2127.0 on: config.ini in the user folder. Its own binds once 2127 has run (it moved the
++    // SharedPreferences' ones there: InputMapping_Migrated); before that the SharedPreferences below.
++    {
++        std::string uri, ini;
++        const std::string dir = azaharDir(xml, &uri);
++        const bool haveIni = !dir.empty() && readAppFile(env, dir + "/config/config.ini", &ini, 1u << 20);
++        if (haveIni || p.get("InputMapping_Migrated") == "true") {
++            ReadResult r2127 = res;
++            static const char* const kIds[] = {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "btn-select",
++                                               "btn-home", "btn-zl", "btn-zr", "dpad-up", "dpad-down", "dpad-left",
++                                               "dpad-right", "btn-l", "btn-r"};
++            for (const char* id : kIds) bindFor(&r2127.binds, id);
++            for (const char* st : {"stick-l", "stick-r"})
++                for (const char* d : kDirs) bindFor(&r2127.binds, std::string(st) + ":" + d);
++            if (haveIni && readAzaharIni(ini, &r2127)) {
++                r2127.source = Source::kConfig;
++                return r2127;
++            }
++            if (p.get("InputMapping_Migrated") == "true") {   // moved, and nothing bound
++                r2127.source = Source::kNotMapped;
++                r2127.notMappedWhere = "Azahar > Settings > Controls > Auto-map";
++                return r2127;
++            }
++        }
++    }
 +    static const std::pair<int, const char*> kButtons[] = {
 +        {700, "btn-a"}, {701, "btn-b"}, {702, "btn-x"}, {703, "btn-y"}, {704, "btn-start"}, {705, "btn-select"},
 +        {706, "btn-home"}, {707, "btn-zl"}, {708, "btn-zr"}, {709, "dpad-up"}, {710, "dpad-down"},
@@ -29506,10 +29584,10 @@ index 00000000000..3501a77ae1c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..66f6928346a
+index 00000000000..c5e04c22ded
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,668 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -29573,7 +29651,9 @@ index 00000000000..66f6928346a
 +        {"scummvm", "org.scummvm.scummvm", false, "files/scummvm.ini", {}, false, true},   // settings, games, key maps
 +        {"vita3k", "org.vita3k.emulator", false, "shared_prefs", {}},
 +        {"vita3k", "org.vita3k.emulator", true, "config.yml", {}},
-+        {"azahar", "org.azahar_emu.azahar", false, "shared_prefs", {}},   // its Android settings and button maps
++        // Azahar's Android settings: its user folder (CITRA_DIRECTORY), game folder and theme. Since 2127.0 its
++        // button maps and emulator settings are in config/config.ini of the user folder, which stays internal.
++        {"azahar", "org.azahar_emu.azahar", false, "shared_prefs", {}},
 +        {"watermelonds", "me.magnum.melondualds", false, "shared_prefs", {}},
 +        {"watermelonds", "me.magnum.melondualds", false, "files/controller_config.json", {}},
 +        // Its layouts (a copy for each screen size). Not files/backgrounds.json: each background's
@@ -37129,10 +37209,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..6f31a016443
+index 00000000000..42cab135aeb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,829 @@
+@@ -0,0 +1,847 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -37283,10 +37363,21 @@ index 00000000000..6f31a016443
 +    return s.substr(a, b - a + 1);
 +}
 +
++// ${sdcard} is /storage/emulated/0. ${azahar} is Azahar's user folder (CITRA_DIRECTORY, a folder
++// picked through Android, where 2127.0 on keeps config/config.ini with its button and hotkey binds);
++// with none set (Azahar not set up yet) the path is "", and the rule waits.
 +std::string expandPath(std::string p) {
 +    const std::string var = "${sdcard}";
 +    size_t at = p.find(var);
 +    if (at != std::string::npos) p.replace(at, var.size(), "/storage/emulated/0");
++    const std::string az = "${azahar}";
++    at = p.find(az);
++    if (at != std::string::npos) {
++        std::string prefs, uri;
++        const std::string dir = readFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
++        if (dir.empty()) return std::string();
++        p.replace(at, az.size(), dir);
++    }
 +    return p;
 +}
 +
@@ -37725,6 +37816,11 @@ index 00000000000..6f31a016443
 +        if (!real.empty()) p.yabaKeymaps.push_back(nanora::raRawPath(real));
 +    }
 +    p.azaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
++    {   // 2127.0 on: config/config.ini (and config/custom/*.ini) in its user folder, when one is set
++        std::string prefs, uri;
++        const std::string dir = readFile(p.azaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
++        if (!dir.empty()) p.azaharConfigDir = nanora::raRawPath(dir + "/config");
++    }
 +    char pad[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
 +    p.padName = pad;
@@ -37803,7 +37899,9 @@ index 00000000000..6f31a016443
 +        if (!rules || !rules->isArray()) continue;
 +        for (const auto& rule : rules->arr) {
 +            if (!hotkeysOn && !rule.getBool("always")) continue;
-+            for (const auto& path : ruleFiles(relocatedFile(expandPath(rule.getString("file")), moved), raConfig)) {
++            const std::string file = expandPath(rule.getString("file"));
++            if (file.empty()) continue;   // ${azahar} with no user folder yet
++            for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig)) {
 +                // Dolphin's moved folders are links to the card: written there, by the card's own path.
 +                const std::string real = throughMoveLinks(path, isCardEmulatorFolder);
 +                if (!real.empty()) provisionFile(real, rule);
@@ -107960,10 +108058,10 @@ index 00000000000..60848246e41
 +}  // namespace nanotrig
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
 new file mode 100644
-index 00000000000..56513c2b34d
+index 00000000000..f4d20e31f80
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,823 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -107997,6 +108095,7 @@ index 00000000000..56513c2b34d
 +#include <cctype>
 +#include <functional>
 +#include <initializer_list>
++#include <iterator>
 +#include <map>
 +#include <utility>
 +
@@ -108490,6 +108589,103 @@ index 00000000000..56513c2b34d
 +    return changed;
 +}
 +
++namespace {
++
++// An Azahar 2127 binding ("engine:gamepad,code:104", "engine:gamepad,axis:17,threshold:0.5,direction:1"):
++// its parameters, InputMappingSetting.valueFromString's way. Empty for anything but a gamepad binding.
++std::map<std::string, std::string> azaharParams(const std::string& value) {
++    std::map<std::string, std::string> out;
++    for (const auto& part : split(value, ',')) {
++        const size_t colon = part.find(':');
++        if (colon == std::string::npos) continue;
++        out[part.substr(0, colon)] = part.substr(colon + 1);
++    }
++    if (out["engine"] != "gamepad") out.clear();
++    return out;
++}
++
++// Whether params[name] is a whole number, as Kotlin's toIntOrNull takes it (an optional sign, digits).
++bool isInt(const std::map<std::string, std::string>& params, const char* name) {
++    auto it = params.find(name);
++    if (it == params.end()) return false;
++    const std::string& v = it->second;
++    size_t i = !v.empty() && (v[0] == '-' || v[0] == '+') ? 1 : 0;
++    if (i == v.size() || v.size() - i > 9) return false;
++    for (; i < v.size(); i++) if (!isdigit((unsigned char)v[i])) return false;
++    return true;
++}
++
++}  // namespace
++
++bool azaharIniPins(std::string* text, std::vector<std::string>* left) {
++    // The four settings a trigger can press (InputMappingSetting.kt), in the order they are tried.
++    static const char* const kMovable[] = {"button_zl", "button_zr", "button_l", "button_r"};
++    std::vector<Line> lines = splitLines(*text);
++    struct Bind {
++        size_t line;
++        std::string key;
++        std::map<std::string, std::string> params;
++    };
++    std::vector<Bind> binds;   // every [Controls] gamepad binding
++    bool controls = false;
++    for (size_t i = 0; i < lines.size(); i++) {
++        if (isHeader(lines[i].body)) {
++            controls = trim(lines[i].body) == "[Controls]";
++            continue;
++        }
++        std::string key, value;
++        if (!controls || !keyValue(lines[i].body, &key, &value)) continue;
++        auto params = azaharParams(value);
++        if (!params.empty()) binds.push_back({i, key, std::move(params)});
++    }
++    // Whether another setting already has the axis pressed the trigger's way (direction 1). An axis
++    // binding without a direction presses nothing in Azahar (InputMappingManager.register keys axes by
++    // axis and direction), so it takes nothing.
++    auto axisTakenBy = [&binds](const std::string& axis, const std::string& self) -> std::string {
++        for (const auto& b : binds) {
++            if (b.key == self) continue;
++            auto a = b.params.find("axis");
++            if (a == b.params.end() || a->second != axis) continue;
++            auto d = b.params.find("direction");
++            if (d != b.params.end() && isInt(b.params, "direction") && std::stol(d->second) == 1) return b.key;
++        }
++        return std::string();
++    };
++    bool changed = false;
++    for (const char* name : kMovable) {
++        for (auto& b : binds) {
++            if (b.key != name) continue;
++            auto c = b.params.find("code");
++            if (c == b.params.end() || (c->second != std::to_string(kKeyL2) && c->second != std::to_string(kKeyR2))) continue;
++            const std::string axis = std::to_string(c->second == std::to_string(kKeyL2) ? kAxisL : kAxisR);
++            const std::string other = axisTakenBy(axis, b.key);
++            if (!other.empty()) {
++                if (left) left->push_back(b.key + " stays on key " + c->second + ": axis " + axis + " presses " + other);
++                continue;
++            }
++            Line& l = lines[b.line];
++            const size_t eq = l.body.find('=');
++            size_t vs = eq + 1;
++            while (vs < l.body.size() && (l.body[vs] == ' ' || l.body[vs] == '\t')) vs++;
++            // InputMappingSetting.valueToString's order; 0.5 is what its migration and Azahar's axis
++            // binding dialog use.
++            l.body = l.body.substr(0, vs) + "engine:gamepad,axis:" + axis + ",threshold:0.5,direction:1";
++            b.params = azaharParams("engine:gamepad,axis:" + axis + ",threshold:0.5,direction:1");
++            changed = true;
++        }
++    }
++    if (left) {
++        for (const auto& b : binds) {
++            auto c = b.params.find("code");
++            if (c != b.params.end() && (c->second == std::to_string(kKeyL2) || c->second == std::to_string(kKeyR2))
++                && std::find_if(std::begin(kMovable), std::end(kMovable), [&](const char* n) { return b.key == n; }) == std::end(kMovable))
++                left->push_back(b.key + " is on key " + c->second + ", which the triggers no longer send");
++        }
++    }
++    if (changed) *text = joinLines(lines);
++    return changed;
++}
++
 +bool seedlessPins(std::string* text, std::vector<std::string>* left) {
 +    std::string t = *text;
 +    bool changed = false;
@@ -108653,26 +108849,35 @@ index 00000000000..56513c2b34d
 +    r.yaba = once(p, kYabaId, anyRunning(p, {"org.devmiyax.yabasanshioro2"}), [&p]() { return p.yabaKeymaps; },
 +                  [](const std::string&, std::string* t) { return yabaPins(t); }, &r);
 +
-+    // Azahar: every time (its Auto-map puts ZL/ZR back on the keys), never while it runs.
++    // Azahar: every time (its Auto-map puts ZL/ZR back on the keys), never while it runs. Its
++    // SharedPreferences (2126, and 2127 until its first run moves them), then its config.ini and the
++    // per-game files beside it (2127.0 on).
 +    if (anyRunning(p, {"org.azahar_emu.azahar"})) {
 +        r.azahar = Ran::kRunning;
-+    } else if (!p.azaharPrefs.empty()) {
-+        bool did = false;
-+        std::vector<std::string> left;
-+        const int err = nanora::raEditFile(p.azaharPrefs, [&](std::string* t) {
-+            left.clear();
-+            did = azaharPins(t, &left);
-+            return did;
-+        });
-+        noted(p.azaharPrefs, left);
-+        if (err == ENOENT || err == ENOTDIR) {
-+            r.azahar = Ran::kNoFile;
-+        } else if (err) {
-+            r.azahar = Ran::kFailed;
-+            r.notes.push_back(p.azaharPrefs + ": could not be rewritten (" + std::to_string(err) + ")");
-+        } else {
-+            r.azahar = Ran::kDone;
-+            if (did) r.changed.push_back(p.azaharPrefs);
++    } else {
++        auto one = [&](const std::string& file, bool (*step)(std::string*, std::vector<std::string>*)) {
++            bool did = false;
++            std::vector<std::string> left;
++            const int err = nanora::raEditFile(file, [&](std::string* t) {
++                left.clear();
++                did = step(t, &left);
++                return did;
++            });
++            noted(file, left);
++            if (err == ENOENT || err == ENOTDIR) return Ran::kNoFile;
++            if (err) {
++                r.notes.push_back(file + ": could not be rewritten (" + std::to_string(err) + ")");
++                return Ran::kFailed;
++            }
++            if (did) r.changed.push_back(file);
++            return Ran::kDone;
++        };
++        if (!p.azaharPrefs.empty()) r.azahar = worse(r.azahar, one(p.azaharPrefs, azaharPins));
++        if (!p.azaharConfigDir.empty()) {
++            // Not counted in looked (the one-time steps' reads): like the preferences, read at every run.
++            std::vector<std::string> inis{p.azaharConfigDir + "/config.ini"};
++            for (const auto& f : listed(p.azaharConfigDir + "/custom", false, ".ini")) inis.push_back(f);
++            for (const auto& f : inis) r.azahar = worse(r.azahar, one(f, azaharIniPins));
 +        }
 +    }
 +    return r;
@@ -108682,10 +108887,10 @@ index 00000000000..56513c2b34d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
 new file mode 100644
-index 00000000000..f089345661e
+index 00000000000..c13308fa768
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,162 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -108727,8 +108932,13 @@ index 00000000000..f089345661e
 +//    button, 0x90000000 | axis for the analog L/R). A fresh install needs no seed: the app's own
 +//    default for an Xbox pad already puts L/R on AXIS_BRAKE/GAS (PadManagerV16.kt loadSettings).
 +//  - Azahar: a ZL/ZR (or L/R) bound to key 104/105 (its Auto-map does that every time it runs) moves
-+//    to InputMapping_HostAxis_17/18. Not one-time: run at every provisioning, which is Nano's re-check
-+//    after the user ran Auto-map (the home screen comes back before the next game).
++//    to the axis 17/18. Since 2127.0 its binds are in config/config.ini of its user folder ([Controls]
++//    button_zl = engine:gamepad,code:104 becomes engine:gamepad,axis:17,threshold:0.5,direction:1), and
++//    in the per-game files beside it (config/custom/<title id>.ini, which override it); before that, and
++//    until 2127 has run once and moved them (GamepadHelper.migrateGamepadSharedPrefsToActiveSettings),
++//    in its SharedPreferences (InputMapping_HostAxis_17/18, which the move reads). Both are done. Not
++//    one-time: run at every provisioning, which is Nano's re-check after the user ran Auto-map (the
++//    home screen comes back before the next game).
 +// Each one-time step is recorded in the ownership sidecar (NanoOwnedFiles.h) once its files were
 +// there and none failed, so it never runs again and a later choice of the user's stays. Never while
 +// the emulator runs (it writes its settings back when it closes). A recorded step costs only the
@@ -108773,9 +108983,14 @@ index 00000000000..f089345661e
 +bool dolphinPins(std::string* text, const std::string& padName);
 +// A PPSSPP controls.ini or per-game ini ([ControlMapping] only; a byte order mark is kept).
 +bool ppssppPins(std::string* text);
-+// Azahar's SharedPreferences. *left gets what could not move (an axis already bound to another
-+// button, a hotkey on 104/105).
++// Azahar's SharedPreferences (2126 and before). *left gets what could not move (an axis already bound
++// to another button, a hotkey on 104/105).
 +bool azaharPins(std::string* text, std::vector<std::string>* left);
++// Azahar's config.ini or a per-game config/custom/*.ini (2127.0 on, InputMappingSetting.kt): in
++// [Controls], button_zl/zr/l/r on "engine:gamepad,code:104|105" become the axis 17/18 pressed past
++// half way. *left gets what could not move (the axis already bound to another of its settings, a
++// hotkey on 104/105).
++bool azaharIniPins(std::string* text, std::vector<std::string>* left);
 +// SeedlessDS's keymap.xml. *left gets the other keys and specials on 104/105 (they cannot be pressed
 +// any more, and SeedlessDS captures keys only).
 +bool seedlessPins(std::string* text, std::vector<std::string>* left);
@@ -108797,6 +109012,9 @@ index 00000000000..f089345661e
 +    std::string seedlessConfig;            // SeedlessDS's shared_prefs/seedless_config.xml
 +    std::vector<std::string> yabaKeymaps;  // YabaSanshiro 2's keymap_v2.json, keymap_player2_v2.json
 +    std::string azaharPrefs;               // Azahar's default SharedPreferences
++    // The config folder of Azahar's user folder (CITRA_DIRECTORY/config), as root reaches it; "" when
++    // no user folder is set. Its config.ini and custom/*.ini.
++    std::string azaharConfigDir;
 +    std::string padName = "Xbox Wireless Controller";
 +    std::string sidecar;                   // the ownership sidecar (nanoowned::kOwnedFile)
 +    std::set<std::string> running;         // packages with a process
@@ -128459,18 +128677,34 @@ index c0dc2404150..c45e1d1ec86 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo3DS.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo3DS.json
-index 1246c65ae29..65ae1dea538 100644
+index 1246c65ae29..2e935926588 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo3DS.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo3DS.json
-@@ -24,7 +24,7 @@
+@@ -24,10 +24,10 @@
    },
    "playerList": [
      {
 -      "name": "3ds - azahar",
 +      "name": "3ds - azahar (Google Play)",
        "uniqueId": "3ds.azahar",
-       "description": "Supported extensions: cci, cxi, zcci, zcxi.",
-       "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds)$",
+-      "description": "Supported extensions: cci, cxi, zcci, zcxi.",
+-      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds)$",
++      "description": "Supported extensions: cci, cxi, zcci, zcxi, bcci, bcxi.",
++      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds|bcci|bcxi)$",
+       "amStartArguments": "-n io.github.lime3ds.android/org.citra.citra_emu.activities.EmulationActivity\n -a android.intent.action.VIEW\n -d {file.uri}\n --activity-clear-task\n --activity-clear-top\n",
+       "killPackageProcesses": false,
+       "killPackageProcessesWarning": true,
+@@ -36,8 +36,8 @@
+     {
+       "name": "3ds - azahar (vanilla)",
+       "uniqueId": "3ds.azahar.vanilla",
+-      "description": "Supported extensions: cci, cxi, zcci, zcxi.",
+-      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds)$",
++      "description": "Supported extensions: cci, cxi, zcci, zcxi, bcci, bcxi.",
++      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds|bcci|bcxi)$",
+       "amStartArguments": "-n org.azahar_emu.azahar/org.citra.citra_emu.activities.EmulationActivity\n -a android.intent.action.VIEW\n -d {file.uri}\n --activity-clear-task\n --activity-clear-top\n",
+       "killPackageProcesses": false,
+       "killPackageProcessesWarning": true,
 @@ -113,26 +113,6 @@
        "killPackageProcessesWarning": true,
        "extra": ""
@@ -201945,6 +202179,1118 @@ CY*11F
 literal 0
 KcmV+b0RR6000031
 
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/azahar/config-2127.1.1-automap-resaved.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/azahar/config-2127.1.1-automap-resaved.ini
+new file mode 100644
+index 00000000000..cf511f68608
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/azahar/config-2127.1.1-automap-resaved.ini
+@@ -0,0 +1,494 @@
++[Controls]
++# for motion input, the following devices are available:
++#  - "motion_emu" (default) for emulating motion input from mouse input. Required parameters:
++#      - "update_period": update period in milliseconds (default to 100)
++#      - "sensitivity": the coefficient converting mouse movement to tilting angle (default to 0.01)
++#      - "tilt_clamp": the max value of the tilt angle in degrees (default to 90)
++#  - "cemuhookudp" reads motion input from a udp server that uses cemuhook's udp protocol
++motion_device = 
++# for touch input, the following devices are available:
++#  - "emu_window" (default) for emulating touch input from mouse input to the emulation window. No parameters required
++#  - "cemuhookudp" reads touch input from a udp server that uses cemuhook's udp protocol
++#      - "min_x", "min_y", "max_x", "max_y": defines the udp device's touch screen coordinate system
++touch_device = 
++# IPv4 address of the udp input server (Default "127.0.0.1")
++udp_input_address = 
++# Port of the udp input server. (Default 26760)
++udp_input_port = 
++# The pad to request data on. Should be between 0 (Pad 1) and 3 (Pad 4). (Default 0)
++udp_pad_index = 
++# Use Artic Controller when connected to Artic Base Server. (Default 0)
++use_artic_base_controller = 
++# List of buttons which will be triggered by the combo button. (Default [] or empty)
++combo_button_buttons = 
++# Configuration strings for 3ds buttons and axes. On Android, all such strings use "engine:gamepad" once bound. Default unbound.
++button_a = engine:gamepad,code:97
++button_b = engine:gamepad,code:96
++button_x = engine:gamepad,code:100
++button_y = engine:gamepad,code:99
++button_l = engine:gamepad,code:102
++button_r = engine:gamepad,code:103
++button_zl = engine:gamepad,code:104
++button_zr = engine:gamepad,code:105
++button_start = engine:gamepad,code:108
++button_select = engine:gamepad,code:109
++button_home = 
++dpad_up = engine:gamepad,code:19
++dpad_down = engine:gamepad,code:20
++dpad_left = engine:gamepad,code:21
++dpad_right = engine:gamepad,code:22
++circlepad_up = engine:gamepad,axis:1,direction:-1
++circlepad_down = engine:gamepad,axis:1,direction:1
++circlepad_left = engine:gamepad,axis:0,direction:-1
++circlepad_right = engine:gamepad,axis:0,direction:1
++cstick_up = engine:gamepad,axis:14,direction:-1
++cstick_down = engine:gamepad,axis:14,direction:1
++cstick_left = engine:gamepad,axis:11,direction:-1
++cstick_right = engine:gamepad,axis:11,direction:1
++hotkey_close = 
++hotkey_cycle_layout = 
++hotkey_enable = 
++hotkey_pause_resume = 
++hotkey_quickload = 
++hotkey_quicksave = 
++hotkey_swap = 
++hotkey_turbo_toggle = 
++hotkey_turbo_hold = 
++hotkey_combo_button = 
++
++[Core]
++# Whether to use the Just-In-Time (JIT) compiler for CPU emulation
++# 0: Interpreter (slow), 1 (default): JIT (fast)
++use_cpu_jit = 
++# Whether to use the fast interpreter or the legacy interpreter when JIT is disabled
++# 0: Legacy, 1 (default): Fast
++use_fastinterp = 
++# Change the Clock Frequency of the emulated 3DS CPU.
++# Underclocking can increase the performance of the game at the risk of freezing.
++# Overclocking may fix lag that happens on console, but also comes with the risk of freezing.
++# Range is any positive integer (but we suspect 25 - 400 is a good idea) Default is 100
++cpu_clock_percentage = 
++
++[Renderer]
++# Whether to render using OpenGL
++# 1: OpenGL ES, 2: Vulkan (default)
++graphics_api = 
++# Whether to compile shaders on multiple worker threads (Vulkan only)
++# 0: Off, 1: On (default)
++async_shader_compilation = 
++# Whether to emit PICA fragment shader using SPIRV or GLSL (Vulkan only)
++# 0: GLSL, 1: SPIR-V (default)
++spirv_shader_gen = 
++# Whether to disable the SPIRV optimizer. Disabling it reduces stutter, but may slightly worsen performance
++# 0: Enabled, 1: Disabled (default)
++disable_spirv_optimizer = 
++# Whether to use hardware shaders to emulate 3DS shaders
++# 0: Software, 1 (default): Hardware
++use_hw_shader = 
++# Whether to use accurate multiplication in hardware shaders
++# 0: Off (Default. Faster, but causes issues in some games) 1: On (Slower, but correct)
++shaders_accurate_mul = 
++# Whether to use the Just-In-Time (JIT) compiler for shader emulation
++# 0: Interpreter (slow), 1 (default): JIT (fast)
++use_shader_jit = 
++# Overrides the sampling filter used by games. This can be useful in certain
++# cases with poorly behaved games when upscaling.
++# 0 (default): Game Controlled, 1: Nearest Neighbor, 2: Linear
++texture_sampling = 
++# Forces VSync on the display thread. Can cause input delay, so only turn this on
++# if you have screen tearing, which is unusual on Android
++# 0 (default): Off, 1: On
++use_vsync = 
++# Limits the frames ahead of the GPU. May decrease latency, but may also decrease performance for some systems.
++# 0 (default): Off, 1: On
++use_limit_frames_ahead_of_gpu = 
++# Skips display of duplicated frames in 30 fps games
++# 0: Off, 1 (default): On
++use_skip_duplicate_frames = 
++# Reduce stuttering by storing and loading generated shaders to disk
++# 0: Off, 1 (default. On)
++use_disk_shader_cache = 
++# Resolution scale factor
++# 0: Auto (scales resolution to window size), 1: Native 3DS screen resolution, Otherwise a scale
++# factor for the 3DS resolution
++resolution_factor = 
++# Antialiasing mode
++# 0 (default): None, 1: MSAAx2, 2: MSAAx4, 3: MSAAx8, 4: MSAAx16
++antialiasing = 
++# Use Integer Scaling when the layout allows
++# 0: Off (default), 1: On
++use_integer_scaling = 
++# Turns on the frame limiter, which will limit frames output to the target game speed
++# 0: Off, 1: On (default)
++use_frame_limit = 
++# Limits the speed of the game to run no faster than this value as a percentage of target speed
++# 1 - 9999: Speed limit as a percentage of target game speed. 100 (default)
++frame_limit = 
++# Alternative frame limit which can be triggered by the user
++# 1 - 9999: Speed limit as a percentage of target game speed. 100 (default)
++turbo_limit = 
++# The clear color for the renderer. What shows up on the sides of the bottom screen.
++# Must be in range of 0.0-1.0. Defaults to 0.0 for all.
++bg_red = 
++bg_blue = 
++bg_green = 
++# Opacity of second layer when using custom layout option (bottom screen unless swapped). Useful if positioning on top of the first layer.
++custom_second_layer_opacity = 
++# Whether and how Stereoscopic 3D should be rendered
++# 0: Off, 1: Half Width Side by Side, 2 (default): Full Width Side by Side, 3: Anaglyph, 4: Interlaced, 5: Reverse Interlaced, 6: Cardboard VR
++# 0 is no longer supported in the interface, as using render_3d_which_display = 0 has the same effect, but supported here for backwards compatibility
++render_3d = 
++# Change 3D Intensity
++# 0 - 255: Intensity. 0 (default)
++factor_3d = 
++# Swap Eyes in 3d
++# true: Swap eyes, false (default): Do not swap eyes
++swap_eyes_3d = 
++# Which Display to render 3d mode to
++# 0 (default) - None. Equivalent to render_3d=0
++# 1: Both, 2: Primary Only, 3: Secondary Only
++render_3d_which_display = 
++# The name of the post processing shader to apply.
++# Loaded from shaders if render_3d is off or side by side.
++pp_shader_name = 
++# The name of the shader to apply when render_3d is anaglyph.
++# Loaded from shaders/anaglyph
++anaglyph_shader_name = 
++# Whether to enable linear filtering or not
++# This is required for some shaders to work correctly
++# 0: Nearest, 1 (default): Linear
++filter_mode = 
++# Delays the game render thread by the specified amount of microseconds
++# Set to 0 for no delay, only useful in dynamic-fps games to simulate GPU delay.
++delay_game_render_thread_us = 
++# Delays GPU completion events based on measurements taken from real hardware
++# 0: No delay, 1 (default): Enable delay
++simulate_3ds_gpu_timings = 
++# Disables rendering the right eye image
++# Greatly improves performance in some games, but can cause flickering in others.
++# 0 : Enable right eye rendering, 1: Disable right eye rendering
++disable_right_eye_render = 
++# Perform presentation on separate threads
++# Improves performance when using Vulkan in most applications.
++# Adds ~1 frame of input lag.
++# 0: Enable async presentation, 1 (default): Disable async presentation
++async_presentation = 
++# Which texture filter should be used
++# 0 (default): NoFilter
++# 1: Anime4K
++# 2: Bicubic
++# 3: ScaleForce
++# 4: xBRZ
++# 5: MMPX
++texture_filter = 
++
++[Layout]
++# Layout for the screen inside the render window, landscape mode
++# 0: Original (screens vertically aligned)
++# 1: Single Screen Only,
++# 2: Large Screen (Default on android)
++# 3: Side by Side
++# 4: Hybrid
++# 5: Custom Layout
++layout_option = 
++# Whether or not the screens should be rotated upright
++# 0 (default): Not rotated, 1: Rotated upright
++upright_screen = 
++# Which aspect ratio should be used by the emulated 3DS screens
++# 0: (default): Default
++# 1: 16:9
++# 2: 4:3
++# 3: 21:9
++# 4: 16:10
++# 5: Stretch
++aspect_ratio = 
++# Whether or not the performance overlay should be displayed
++# 0 (default): Hidden, 1: Shown
++performance_overlay_enable = 
++# Whether or not the emulation framerate should be displayed in the performance overlay
++# 0: Hidden, 1 (default): Shown
++performance_overlay_show_fps = 
++# Whether or not the emulation frame time should be displayed in the performance overlay
++# 0 (default): Hidden, 1: Shown
++performance_overlay_show_frame_time = 
++# Whether or not the emulation speed should be displayed as a percentage in the performance overlay
++performance_overlay_show_speed = 
++# Whether or not Azahar's RAM usage should be displayed in the performance overlay
++performance_overlay_show_app_ram_usage = 
++# Whether or not the amount of available RAM should be displayed in the performance overlay
++performance_overlay_show_available_ram = 
++# Whether or not the battery's current temperature should be displayed in the performance overlay
++performance_overlay_show_battery_temp = 
++# Whether or not the performance overlay should have a transparent background to aid visibility
++performance_overlay_background = 
++
++[Storage]
++# Whether to compress the installed CIA contents
++# 0 (default): Do not compress, 1: Compress
++compress_cia_installs = 
++# Whether to enable async filesystem operations
++# 0: Disabled, 1 (default): Enabled
++async_fs_operations = 
++# Position of the performance overlay
++# 0: Top Left
++# 1: Center Top
++# 2: Top Right
++# 3: Bottom Left
++# 4: Center Bottom
++# 5: Bottom Right
++performance_overlay_position = 
++# Screen Gap - adds a gap between screens in all two-screen modes
++# Measured in pixels relative to the 240px default height of the screens
++# Scales with the larger screen (so 24 is 10% of the larger screen height)
++# Default value is 0.0
++screen_gap = 
++# Large Screen Proportion - Relative size of large:small in large screen mode
++# Default value is 2.25
++large_screen_proportion = 
++# Small Screen Position - where is the small screen relative to the large
++# Default value is 0
++# 0: Top Right    1: Middle Right    2: Bottom Right
++# 3: Top Left     4: Middle left     5: Bottom Left
++# 6: Above the large screen          7: Below the large screen
++small_screen_position = 
++# Screen placement when using Custom layout option
++# 0x, 0y is the top left corner of the render window.
++# suggested aspect ratio for top screen is 5:3
++# suggested aspect ratio for bottom screen is 4:3
++custom_top_x = 
++custom_top_y = 
++custom_top_width = 
++custom_top_height = 
++custom_bottom_x = 
++custom_bottom_y = 
++custom_bottom_width = 
++custom_bottom_height = 
++# Orientation option for the emulator
++# 2 (default): Automatic
++# 0: Landscape
++# 8: Landscape (Flipped)
++# 1: Portrait
++# 9: Portrait (Flipped)
++screen_orientation = 
++# Layout for the portrait mode
++# 0 (default): Top and bottom screens at top, full width
++# 1: Custom Layout
++portrait_layout_option = 
++# Screen placement when using Portrait Custom layout option
++# 0x, 0y is the top left corner of the render window.
++custom_portrait_top_x = 
++custom_portrait_top_y = 
++custom_portrait_top_width = 
++custom_portrait_top_height = 
++custom_portrait_bottom_x = 
++custom_portrait_bottom_y = 
++custom_portrait_bottom_width = 
++custom_portrait_bottom_height = 
++# Swaps the prominent screen with the other screen.
++# For example, if Single Screen is chosen, setting this to 1 will display the bottom screen instead of the top screen.
++# 0 (default): Top Screen is prominent, 1: Bottom Screen is prominent
++swap_screen = 
++# Expands the display area to include the cutout (or notch) area
++# 0 (default): Off, 1: On
++expand_to_cutout_area = 
++# Allows Azahar to use externally connected displays
++# 0: Off, 1: On (default)
++enable_secondary_display = 
++# Secondary Display Layout
++# What the game should do if a secondary display is connected physically or using
++# Miracast / Chromecast screen mirroring
++# 0 (default) - Use System Default (mirror)
++# 1 - Show Top Screen Only
++# 2 - Show Bottom Screen Only
++# 3 - Show both screens side by side
++secondary_display_layout = 
++# Screen placement settings when using Cardboard VR (render3d = 4)
++# 30 - 100: Screen size as a percentage of the viewport. 85 (default)
++cardboard_screen_size = 
++# -100 - 100: Screen X-Coordinate shift as a percentage of empty space. 0 (default)
++cardboard_x_shift = 
++# -100 - 100: Screen Y-Coordinate shift as a percentage of empty space. 0 (default)
++cardboard_y_shift = 
++# Which of the available layouts should be cycled by Cycle Layouts
++# A list of any values from 0 to 5 inclusive (e.g. 0, 1, 2, 5)
++# Default: 0, 1, 2, 3, 4, 5
++# 0: Default,
++# 1: Single Screen,
++# 2: Large Screen,
++# 3: Side by Side,
++# 4: Hybrid Screens,
++# 5: Custom Layout,
++layouts_to_cycle = 
++
++[Utility]
++# Dumps textures as PNG to dump/textures/[Title ID]/.
++# 0 (default): Off, 1: On
++dump_textures = 
++# Reads PNG files from load/textures/[Title ID]/ and replaces textures.
++# 0 (default): Off, 1: On
++custom_textures = 
++# Loads all custom textures into memory before booting.
++# 0 (default): Off, 1: On
++preload_textures = 
++# Loads custom textures asynchronously with background threads.
++# 0: Off, 1 (default): On
++async_custom_loading = 
++
++[Audio]
++# Whether or not audio emulation should be enabled
++# 0: Disabled, 1 (default): Enabled
++audio_emulation = 
++# Whether or not to enable the audio-stretching post-processing effect
++# This effect adjusts audio speed to match emulation speed and helps prevent audio stutter,
++# at the cost of increasing audio latency.
++# 0 (default): No, 1: Yes
++enable_audio_stretching = 
++# Scales audio playback speed to account for drops in emulation framerate
++# 0 (default): No, 1: Yes
++enable_realtime_audio = 
++# Simulates whether headphones are plugged in to the emulated 3DS system
++# 0 (default): No, 1: Yes
++simulate_headphones_plugged = 
++# Output volume.
++# 1.0 (default): 100%, 0.0; mute
++volume = 
++# Which audio output type to use.
++# 0 (default): Auto-select, 1: No audio output, 2: Cubeb (if available), 3: OpenAL (if available), 4: SDL2 (if available)
++output_type = 
++# Which audio output device to use.
++# auto (default): Auto-select
++output_device = 
++# Which audio input type to use.
++# 0 (default): Auto-select, 1: No audio input, 2: Static noise, 3: Cubeb (if available), 4: OpenAL (if available)
++input_type = 
++# Which audio input device to use.
++# auto (default): Auto-select
++input_device = 
++
++[Data Storage]
++# Whether to create a virtual SD card.
++# 1 (default): Yes, 0: No
++use_virtual_sd = 
++
++[System]
++# The system model that Citra will try to emulate
++# 0: Old 3DS (default), 1: New 3DS
++is_new_3ds = 
++# Whether to use LLE system applets, if installed
++# 0: No, 1 (default): Yes
++lle_applets = 
++# Whether to enable LLE modules for online play
++# 0 (default): No, 1: Yes
++enable_required_online_lle_modules = 
++# The system region that Citra will use during emulation
++# -1: Auto-select (default), 0: Japan, 1: USA, 2: Europe, 3: Australia, 4: China, 5: Korea, 6: Taiwan
++region_value = 
++# The system language that Citra will use during emulation
++# 0: Japanese, 1: English (default), 2: French, 3: German, 4: Italian, 5: Spanish,
++# 6: Simplified Chinese, 7: Korean, 8: Dutch, 9: Portuguese, 10: Russian, 11: Traditional Chinese
++language = 
++# The clock to use when citra starts
++# 0: System clock (default), 1: fixed time
++init_clock = 
++# Time used when init_clock is set to fixed_time in the format %Y-%m-%d %H:%M:%S
++# set to fixed time. Default 2000-01-01 00:00:01
++# Note: 3DS can only handle times later then Jan 1 2000
++init_time = 
++# The system ticks count to use when citra starts
++# 0: Random (default), 1: Fixed
++init_ticks_type = 
++# Tick count to use when init_ticks_type is set to Fixed.
++# Defaults to 0.
++init_ticks_override = 
++# Number of steps per hour reported by the pedometer. Range from 0 to 65,535.
++# Defaults to 0.
++steps_per_hour = 
++# Plugin loader state, if enabled plugins will be loaded from the SD card.
++# You can also set if homebrew apps are allowed to enable the plugin loader
++plugin_loader = 
++allow_plugin_loader = 
++# Apply region free patch to installed applications
++# Patches the region of installed applications to be region free, so that they always appear on the home menu.
++# 0: Disabled, 1 (default): Enabled
++apply_region_free_patch = 
++# How the system's battery state is determined
++# 0: System (default), 1: Fixed (based on below settings)
++battery_state_source = 
++# The charge level of the virtual 3DS Battery
++# 0: Critical (default), 1: 25%, 2: 50%, 3: 75%, 4: 100%
++battery_level = 
++# The charging status of the virtual 3DS battery
++# 0: Not Charging, 1 (default): Charging
++battery_charging = 
++
++[Camera]
++# Which camera engine to use for the right outer camera
++# blank: a dummy camera that always returns black image
++# image: loads a still image from the storage. When the camera is started, you will be prompted
++#        to select an image.
++# ndk (Default): uses the device camera. You can specify the camera ID to use in the config field.
++#                If you don't specify an ID, the default setting will be used. For outer cameras,
++#                the back-facing camera will be used. For the inner camera, the front-facing
++#                camera will be used. Please note that 'Legacy' cameras are not supported.
++camera_outer_right_name = 
++# A config string for the right outer camera. Its meaning is defined by the camera engine
++camera_outer_right_config = 
++# The image flip to apply
++# 0: None (default), 1: Horizontal, 2: Vertical, 3: Reverse
++camera_outer_right_flip = 
++# ... for the left outer camera
++camera_outer_left_name = 
++camera_outer_left_config = 
++camera_outer_left_flip = 
++# ... for the inner camera
++camera_inner_name = 
++camera_inner_config = 
++camera_inner_flip = 
++
++[Miscellaneous]
++# A filter which removes logs below a certain logging level.
++# Examples: *:Debug Kernel.SVC:Trace Service.*:Critical
++log_filter = 
++# Whether or not Azahar-related images should be hidden from the Android gallery
++# 0 (default): No, 1: Yes
++android_hide_images = 
++# Whether or not an in-app notification should be displayed when an update is available for Azahar
++# 0: No, 1 (default): Yes
++check_for_update_on_start = 
++# Which update channel should be used by the update checker
++# 0 (default): Stable, 1: Prerelease
++update_check_channel = 
++
++[Debugging]
++# Record frame time data, can be found in the log directory. Boolean value
++record_frame_times = 
++# Whether to enable additional debugging information during emulation
++# 0 (default): Off, 1: On
++renderer_debug = 
++# Whether to enable PICA200 debugging (does nothing on Android)
++# 0 (default): Off, 1: On
++pica_debugging = 
++# Flush log output on every message
++# Immediately commits the debug log to file. Use this if Azahar crashes and the log output is being cut.
++instant_debug_log = 
++# Enable RPC server for scripting purposes. Allows accessing guest memory remotely.
++# 0 (default): Off, 1: On
++enable_rpc_server = 
++# Enables toggling the unique data console type (Old 3DS <-> New 3DS) to be able to download the opposite system firmware type from system settings.
++# 0 (default): Off, 1: On
++toggle_unique_data_console_type = 
++# Delay the start of apps when LLE modules are enabled
++# 0: Off, 1 (default): On
++delay_start_for_lle_modules = 
++# Force deterministic async operations
++# Only needed for debugging, makes performance worse if enabled
++# 0: Off (default), 1: On
++deterministic_async_operations = 
++
++# To LLE a service module add "LLE\<module name>=true"
++[WebService]
++# URL for Web API
++web_api_url = 
++# Token for Web Service
++network_token = 
++
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/azahar/config-2127.1.1-default.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/azahar/config-2127.1.1-default.ini
+new file mode 100644
+index 00000000000..58dc3474cf6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/azahar/config-2127.1.1-default.ini
+@@ -0,0 +1,606 @@
++
++[Controls]
++# for motion input, the following devices are available:
++#  - "motion_emu" (default) for emulating motion input from mouse input. Required parameters:
++#      - "update_period": update period in milliseconds (default to 100)
++#      - "sensitivity": the coefficient converting mouse movement to tilting angle (default to 0.01)
++#      - "tilt_clamp": the max value of the tilt angle in degrees (default to 90)
++#  - "cemuhookudp" reads motion input from a udp server that uses cemuhook's udp protocol
++motion_device =
++
++# for touch input, the following devices are available:
++#  - "emu_window" (default) for emulating touch input from mouse input to the emulation window. No parameters required
++#  - "cemuhookudp" reads touch input from a udp server that uses cemuhook's udp protocol
++#      - "min_x", "min_y", "max_x", "max_y": defines the udp device's touch screen coordinate system
++touch_device =
++
++# Most desktop operating systems do not expose a way to poll the motion state of the controllers
++# so as a way around it, cemuhook created a udp client/server protocol to broadcast the data directly
++# from a controller device to the client program. Citra has a client that can connect and read
++# from any cemuhook compatible motion program.
++
++# IPv4 address of the udp input server (Default "127.0.0.1")
++udp_input_address =
++
++# Port of the udp input server. (Default 26760)
++udp_input_port =
++
++# The pad to request data on. Should be between 0 (Pad 1) and 3 (Pad 4). (Default 0)
++udp_pad_index =
++
++# Use Artic Controller when connected to Artic Base Server. (Default 0)
++use_artic_base_controller =
++
++# List of buttons which will be triggered by the combo button. (Default [] or empty)
++combo_button_buttons =
++
++# Configuration strings for 3ds buttons and axes. On Android, all such strings use "engine:gamepad" once bound. Default unbound.
++button_a =
++button_b =
++button_x =
++button_y =
++button_l =
++button_r =
++button_zl =
++button_zr =
++button_start =
++button_select =
++button_home =
++dpad_up =
++dpad_down =
++dpad_left =
++dpad_right =
++circlepad_up =
++circlepad_down =
++circlepad_left =
++circlepad_right =
++cstick_up =
++cstick_down =
++cstick_left =
++cstick_right =
++hotkey_close =
++hotkey_cycle_layout =
++hotkey_enable =
++hotkey_pause_resume =
++hotkey_quickload =
++hotkey_quicksave =
++hotkey_swap =
++hotkey_turbo_toggle =
++hotkey_turbo_hold =
++hotkey_combo_button =
++
++[Core]
++# Whether to use the Just-In-Time (JIT) compiler for CPU emulation
++# 0: Interpreter (slow), 1 (default): JIT (fast)
++use_cpu_jit =
++
++[Core]
++# Whether to use the fast interpreter or the legacy interpreter when JIT is disabled
++# 0: Legacy, 1 (default): Fast
++use_fastinterp =
++
++# Change the Clock Frequency of the emulated 3DS CPU.
++# Underclocking can increase the performance of the game at the risk of freezing.
++# Overclocking may fix lag that happens on console, but also comes with the risk of freezing.
++# Range is any positive integer (but we suspect 25 - 400 is a good idea) Default is 100
++cpu_clock_percentage =
++
++[Renderer]
++# Whether to render using OpenGL
++# 1: OpenGL ES, 2: Vulkan (default)
++graphics_api =
++
++# Whether to compile shaders on multiple worker threads (Vulkan only)
++# 0: Off, 1: On (default)
++async_shader_compilation =
++
++# Whether to emit PICA fragment shader using SPIRV or GLSL (Vulkan only)
++# 0: GLSL, 1: SPIR-V (default)
++spirv_shader_gen =
++
++# Whether to disable the SPIRV optimizer. Disabling it reduces stutter, but may slightly worsen performance
++# 0: Enabled, 1: Disabled (default)
++disable_spirv_optimizer =
++
++# Whether to use hardware shaders to emulate 3DS shaders
++# 0: Software, 1 (default): Hardware
++use_hw_shader =
++
++# Whether to use accurate multiplication in hardware shaders
++# 0: Off (Default. Faster, but causes issues in some games) 1: On (Slower, but correct)
++shaders_accurate_mul =
++
++# Whether to use the Just-In-Time (JIT) compiler for shader emulation
++# 0: Interpreter (slow), 1 (default): JIT (fast)
++use_shader_jit =
++
++# Overrides the sampling filter used by games. This can be useful in certain
++# cases with poorly behaved games when upscaling.
++# 0 (default): Game Controlled, 1: Nearest Neighbor, 2: Linear
++texture_sampling =
++
++# Forces VSync on the display thread. Can cause input delay, so only turn this on
++# if you have screen tearing, which is unusual on Android
++# 0 (default): Off, 1: On
++use_vsync =
++
++# Limits the frames ahead of the GPU. May decrease latency, but may also decrease performance for some systems.
++# 0 (default): Off, 1: On
++use_limit_frames_ahead_of_gpu =
++
++# Skips display of duplicated frames in 30 fps games
++# 0: Off, 1 (default): On
++use_skip_duplicate_frames =
++
++# Reduce stuttering by storing and loading generated shaders to disk
++# 0: Off, 1 (default. On)
++use_disk_shader_cache =
++
++# Resolution scale factor
++# 0: Auto (scales resolution to window size), 1: Native 3DS screen resolution, Otherwise a scale
++# factor for the 3DS resolution
++resolution_factor =
++
++# Antialiasing mode
++# 0 (default): None, 1: MSAAx2, 2: MSAAx4, 3: MSAAx8, 4: MSAAx16
++antialiasing =
++
++# Use Integer Scaling when the layout allows
++# 0: Off (default), 1: On
++use_integer_scaling =
++
++# Turns on the frame limiter, which will limit frames output to the target game speed
++# 0: Off, 1: On (default)
++use_frame_limit =
++
++# Limits the speed of the game to run no faster than this value as a percentage of target speed
++# 1 - 9999: Speed limit as a percentage of target game speed. 100 (default)
++frame_limit =
++
++# Alternative frame limit which can be triggered by the user
++# 1 - 9999: Speed limit as a percentage of target game speed. 100 (default)
++turbo_limit =
++
++# The clear color for the renderer. What shows up on the sides of the bottom screen.
++# Must be in range of 0.0-1.0. Defaults to 0.0 for all.
++bg_red =
++bg_blue =
++bg_green =
++
++# Opacity of second layer when using custom layout option (bottom screen unless swapped). Useful if positioning on top of the first layer.
++custom_second_layer_opacity =
++
++# Whether and how Stereoscopic 3D should be rendered
++# 0: Off, 1: Half Width Side by Side, 2 (default): Full Width Side by Side, 3: Anaglyph, 4: Interlaced, 5: Reverse Interlaced, 6: Cardboard VR
++# 0 is no longer supported in the interface, as using render_3d_which_display = 0 has the same effect, but supported here for backwards compatibility
++render_3d =
++
++# Change 3D Intensity
++# 0 - 255: Intensity. 0 (default)
++factor_3d =
++
++# Swap Eyes in 3d
++# true: Swap eyes, false (default): Do not swap eyes
++swap_eyes_3d =
++
++# Which Display to render 3d mode to
++# 0 (default) - None. Equivalent to render_3d=0
++# 1: Both, 2: Primary Only, 3: Secondary Only
++render_3d_which_display =
++
++# The name of the post processing shader to apply.
++# Loaded from shaders if render_3d is off or side by side.
++pp_shader_name =
++
++# The name of the shader to apply when render_3d is anaglyph.
++# Loaded from shaders/anaglyph
++anaglyph_shader_name =
++
++# Whether to enable linear filtering or not
++# This is required for some shaders to work correctly
++# 0: Nearest, 1 (default): Linear
++filter_mode =
++
++# Delays the game render thread by the specified amount of microseconds
++# Set to 0 for no delay, only useful in dynamic-fps games to simulate GPU delay.
++delay_game_render_thread_us =
++
++# Delays GPU completion events based on measurements taken from real hardware
++# 0: No delay, 1 (default): Enable delay
++simulate_3ds_gpu_timings =
++
++# Disables rendering the right eye image
++# Greatly improves performance in some games, but can cause flickering in others.
++# 0 : Enable right eye rendering, 1: Disable right eye rendering
++disable_right_eye_render =
++
++# Perform presentation on separate threads
++# Improves performance when using Vulkan in most applications.
++# Adds ~1 frame of input lag.
++# 0: Enable async presentation, 1 (default): Disable async presentation
++async_presentation =
++
++# Which texture filter should be used
++# 0 (default): NoFilter
++# 1: Anime4K
++# 2: Bicubic
++# 3: ScaleForce
++# 4: xBRZ
++# 5: MMPX
++texture_filter =
++
++[Layout]
++# Layout for the screen inside the render window, landscape mode
++# 0: Original (screens vertically aligned)
++# 1: Single Screen Only,
++# 2: Large Screen (Default on android)
++# 3: Side by Side
++# 4: Hybrid
++# 5: Custom Layout
++layout_option =
++
++# Whether or not the screens should be rotated upright
++# 0 (default): Not rotated, 1: Rotated upright
++upright_screen =
++
++# Which aspect ratio should be used by the emulated 3DS screens
++# 0: (default): Default
++# 1: 16:9
++# 2: 4:3
++# 3: 21:9
++# 4: 16:10
++# 5: Stretch
++aspect_ratio =
++
++# Whether or not the performance overlay should be displayed
++# 0 (default): Hidden, 1: Shown
++performance_overlay_enable =
++
++# Whether or not the emulation framerate should be displayed in the performance overlay
++# 0: Hidden, 1 (default): Shown
++performance_overlay_show_fps =
++
++# Whether or not the emulation frame time should be displayed in the performance overlay
++# 0 (default): Hidden, 1: Shown
++performance_overlay_show_frame_time =
++
++# Whether or not the emulation speed should be displayed as a percentage in the performance overlay
++performance_overlay_show_speed =
++
++# Whether or not Azahar's RAM usage should be displayed in the performance overlay
++performance_overlay_show_app_ram_usage =
++
++# Whether or not the amount of available RAM should be displayed in the performance overlay
++performance_overlay_show_available_ram =
++
++# Whether or not the battery's current temperature should be displayed in the performance overlay
++performance_overlay_show_battery_temp =
++
++# Whether or not the performance overlay should have a transparent background to aid visibility
++performance_overlay_background =
++
++[Storage]
++# Whether to compress the installed CIA contents
++# 0 (default): Do not compress, 1: Compress
++compress_cia_installs =
++
++# Whether to enable async filesystem operations
++# 0: Disabled, 1 (default): Enabled
++async_fs_operations =
++
++# Position of the performance overlay
++# 0: Top Left
++# 1: Center Top
++# 2: Top Right
++# 3: Bottom Left
++# 4: Center Bottom
++# 5: Bottom Right
++performance_overlay_position =
++
++# Screen Gap - adds a gap between screens in all two-screen modes
++# Measured in pixels relative to the 240px default height of the screens
++# Scales with the larger screen (so 24 is 10% of the larger screen height)
++# Default value is 0.0
++screen_gap =
++
++# Large Screen Proportion - Relative size of large:small in large screen mode
++# Default value is 2.25
++large_screen_proportion =
++
++# Small Screen Position - where is the small screen relative to the large
++# Default value is 0
++# 0: Top Right    1: Middle Right    2: Bottom Right
++# 3: Top Left     4: Middle left     5: Bottom Left
++# 6: Above the large screen          7: Below the large screen
++small_screen_position =
++
++# Screen placement when using Custom layout option
++# 0x, 0y is the top left corner of the render window.
++# suggested aspect ratio for top screen is 5:3
++# suggested aspect ratio for bottom screen is 4:3
++custom_top_x =
++custom_top_y =
++custom_top_width =
++custom_top_height =
++custom_bottom_x =
++custom_bottom_y =
++custom_bottom_width =
++custom_bottom_height =
++
++# Orientation option for the emulator
++# 2 (default): Automatic
++# 0: Landscape
++# 8: Landscape (Flipped)
++# 1: Portrait
++# 9: Portrait (Flipped)
++screen_orientation =
++
++# Layout for the portrait mode
++# 0 (default): Top and bottom screens at top, full width
++# 1: Custom Layout
++portrait_layout_option =
++
++# Screen placement when using Portrait Custom layout option
++# 0x, 0y is the top left corner of the render window.
++custom_portrait_top_x =
++custom_portrait_top_y =
++custom_portrait_top_width =
++custom_portrait_top_height =
++custom_portrait_bottom_x =
++custom_portrait_bottom_y =
++custom_portrait_bottom_width =
++custom_portrait_bottom_height =
++
++# Swaps the prominent screen with the other screen.
++# For example, if Single Screen is chosen, setting this to 1 will display the bottom screen instead of the top screen.
++# 0 (default): Top Screen is prominent, 1: Bottom Screen is prominent
++swap_screen =
++
++# Expands the display area to include the cutout (or notch) area
++# 0 (default): Off, 1: On
++expand_to_cutout_area =
++
++# Allows Azahar to use externally connected displays
++# 0: Off, 1: On (default)
++enable_secondary_display =
++
++# Secondary Display Layout
++# What the game should do if a secondary display is connected physically or using
++# Miracast / Chromecast screen mirroring
++# 0 (default) - Use System Default (mirror)
++# 1 - Show Top Screen Only
++# 2 - Show Bottom Screen Only
++# 3 - Show both screens side by side
++secondary_display_layout =
++
++# Screen placement settings when using Cardboard VR (render3d = 4)
++# 30 - 100: Screen size as a percentage of the viewport. 85 (default)
++cardboard_screen_size =
++# -100 - 100: Screen X-Coordinate shift as a percentage of empty space. 0 (default)
++cardboard_x_shift =
++# -100 - 100: Screen Y-Coordinate shift as a percentage of empty space. 0 (default)
++cardboard_y_shift =
++
++# Which of the available layouts should be cycled by Cycle Layouts
++# A list of any values from 0 to 5 inclusive (e.g. 0, 1, 2, 5)
++# Default: 0, 1, 2, 3, 4, 5
++# 0: Default,
++# 1: Single Screen,
++# 2: Large Screen,
++# 3: Side by Side,
++# 4: Hybrid Screens,
++# 5: Custom Layout,
++layouts_to_cycle =
++
++[Utility]
++# Dumps textures as PNG to dump/textures/[Title ID]/.
++# 0 (default): Off, 1: On
++dump_textures =
++
++# Reads PNG files from load/textures/[Title ID]/ and replaces textures.
++# 0 (default): Off, 1: On
++custom_textures =
++
++# Loads all custom textures into memory before booting.
++# 0 (default): Off, 1: On
++preload_textures =
++
++# Loads custom textures asynchronously with background threads.
++# 0: Off, 1 (default): On
++async_custom_loading =
++
++[Audio]
++
++# Whether or not audio emulation should be enabled
++# 0: Disabled, 1 (default): Enabled
++audio_emulation =
++
++# Whether or not to enable the audio-stretching post-processing effect
++# This effect adjusts audio speed to match emulation speed and helps prevent audio stutter,
++# at the cost of increasing audio latency.
++# 0 (default): No, 1: Yes
++enable_audio_stretching =
++
++# Scales audio playback speed to account for drops in emulation framerate
++# 0 (default): No, 1: Yes
++enable_realtime_audio =
++
++# Simulates whether headphones are plugged in to the emulated 3DS system
++# 0 (default): No, 1: Yes
++simulate_headphones_plugged =
++
++# Output volume.
++# 1.0 (default): 100%, 0.0; mute
++volume =
++
++# Which audio output type to use.
++# 0 (default): Auto-select, 1: No audio output, 2: Cubeb (if available), 3: OpenAL (if available), 4: SDL2 (if available)
++output_type =
++
++# Which audio output device to use.
++# auto (default): Auto-select
++output_device =
++
++# Which audio input type to use.
++# 0 (default): Auto-select, 1: No audio input, 2: Static noise, 3: Cubeb (if available), 4: OpenAL (if available)
++input_type =
++
++# Which audio input device to use.
++# auto (default): Auto-select
++input_device =
++
++[Data Storage]
++# Whether to create a virtual SD card.
++# 1 (default): Yes, 0: No
++use_virtual_sd =
++
++[System]
++# The system model that Citra will try to emulate
++# 0: Old 3DS (default), 1: New 3DS
++is_new_3ds =
++
++# Whether to use LLE system applets, if installed
++# 0: No, 1 (default): Yes
++lle_applets =
++
++# Whether to enable LLE modules for online play
++# 0 (default): No, 1: Yes
++enable_required_online_lle_modules =
++
++# The system region that Citra will use during emulation
++# -1: Auto-select (default), 0: Japan, 1: USA, 2: Europe, 3: Australia, 4: China, 5: Korea, 6: Taiwan
++region_value =
++
++# The system language that Citra will use during emulation
++# 0: Japanese, 1: English (default), 2: French, 3: German, 4: Italian, 5: Spanish,
++# 6: Simplified Chinese, 7: Korean, 8: Dutch, 9: Portuguese, 10: Russian, 11: Traditional Chinese
++language =
++
++# The clock to use when citra starts
++# 0: System clock (default), 1: fixed time
++init_clock =
++
++# Time used when init_clock is set to fixed_time in the format %Y-%m-%d %H:%M:%S
++# set to fixed time. Default 2000-01-01 00:00:01
++# Note: 3DS can only handle times later then Jan 1 2000
++init_time =
++
++# The system ticks count to use when citra starts
++# 0: Random (default), 1: Fixed
++init_ticks_type =
++
++# Tick count to use when init_ticks_type is set to Fixed.
++# Defaults to 0.
++init_ticks_override =
++
++# Number of steps per hour reported by the pedometer. Range from 0 to 65,535.
++# Defaults to 0.
++steps_per_hour =
++
++# Plugin loader state, if enabled plugins will be loaded from the SD card.
++# You can also set if homebrew apps are allowed to enable the plugin loader
++plugin_loader =
++allow_plugin_loader =
++
++# Apply region free patch to installed applications
++# Patches the region of installed applications to be region free, so that they always appear on the home menu.
++# 0: Disabled, 1 (default): Enabled
++apply_region_free_patch =
++
++# How the system's battery state is determined
++# 0: System (default), 1: Fixed (based on below settings)
++battery_state_source =
++
++# The charge level of the virtual 3DS Battery
++# 0: Critical (default), 1: 25%, 2: 50%, 3: 75%, 4: 100%
++battery_level =
++
++# The charging status of the virtual 3DS battery
++# 0: Not Charging, 1 (default): Charging
++battery_charging =
++
++[Camera]
++# Which camera engine to use for the right outer camera
++# blank: a dummy camera that always returns black image
++# image: loads a still image from the storage. When the camera is started, you will be prompted
++#        to select an image.
++# ndk (Default): uses the device camera. You can specify the camera ID to use in the config field.
++#                If you don't specify an ID, the default setting will be used. For outer cameras,
++#                the back-facing camera will be used. For the inner camera, the front-facing
++#                camera will be used. Please note that 'Legacy' cameras are not supported.
++camera_outer_right_name =
++
++# A config string for the right outer camera. Its meaning is defined by the camera engine
++camera_outer_right_config =
++
++# The image flip to apply
++# 0: None (default), 1: Horizontal, 2: Vertical, 3: Reverse
++camera_outer_right_flip =
++
++# ... for the left outer camera
++camera_outer_left_name =
++camera_outer_left_config =
++camera_outer_left_flip =
++
++# ... for the inner camera
++camera_inner_name =
++camera_inner_config =
++camera_inner_flip =
++
++[Miscellaneous]
++# A filter which removes logs below a certain logging level.
++# Examples: *:Debug Kernel.SVC:Trace Service.*:Critical
++log_filter =
++
++# Whether or not Azahar-related images should be hidden from the Android gallery
++# 0 (default): No, 1: Yes
++android_hide_images =
++
++# Whether or not an in-app notification should be displayed when an update is available for Azahar
++# 0: No, 1 (default): Yes
++check_for_update_on_start =
++
++# Which update channel should be used by the update checker
++# 0 (default): Stable, 1: Prerelease
++update_check_channel =
++
++[Debugging]
++# Record frame time data, can be found in the log directory. Boolean value
++record_frame_times =
++
++# Whether to enable additional debugging information during emulation
++# 0 (default): Off, 1: On
++renderer_debug =
++
++# Whether to enable PICA200 debugging (does nothing on Android)
++# 0 (default): Off, 1: On
++pica_debugging =
++
++# Flush log output on every message
++# Immediately commits the debug log to file. Use this if Azahar crashes and the log output is being cut.
++instant_debug_log =
++
++# Enable RPC server for scripting purposes. Allows accessing guest memory remotely.
++# 0 (default): Off, 1: On
++enable_rpc_server =
++
++# Enables toggling the unique data console type (Old 3DS <-> New 3DS) to be able to download the opposite system firmware type from system settings.
++# 0 (default): Off, 1: On
++toggle_unique_data_console_type =
++
++# Delay the start of apps when LLE modules are enabled
++# 0: Off, 1 (default): On
++delay_start_for_lle_modules =
++
++# Force deterministic async operations
++# Only needed for debugging, makes performance worse if enabled
++# 0: Off (default), 1: On
++deterministic_async_operations =
++
++# To LLE a service module add "LLE\<module name>=true"
++
++[WebService]
++# URL for Web API
++web_api_url =
++# Token for Web Service
++network_token =
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
 new file mode 100644
 index 00000000000..88f57c1cc48
@@ -202135,6 +203481,631 @@ index 00000000000..79f108e7df7
 +<map>
 +    <string name="button_a">A</string>
 +</map>
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/azahar/v2127/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/azahar/v2127/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml
+new file mode 100644
+index 00000000000..f041dff88a6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/azahar/v2127/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml
+@@ -0,0 +1,7 @@
++<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <string name="CITRA_DIRECTORY">content://com.android.externalstorage.documents/tree/primary%3Aazahar</string>
++    <boolean name="InputMapping_Migrated" value="true" />
++    <int name="InputMapping_HostAxis_96" value="700" />
++    <int name="InputMapping_HostAxis_104" value="707" />
++</map>
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/azahar/v2127/data/media/0/azahar/config/config.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/azahar/v2127/data/media/0/azahar/config/config.ini
+new file mode 100644
+index 00000000000..3a68665ef32
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/azahar/v2127/data/media/0/azahar/config/config.ini
+@@ -0,0 +1,606 @@
++
++[Controls]
++# for motion input, the following devices are available:
++#  - "motion_emu" (default) for emulating motion input from mouse input. Required parameters:
++#      - "update_period": update period in milliseconds (default to 100)
++#      - "sensitivity": the coefficient converting mouse movement to tilting angle (default to 0.01)
++#      - "tilt_clamp": the max value of the tilt angle in degrees (default to 90)
++#  - "cemuhookudp" reads motion input from a udp server that uses cemuhook's udp protocol
++motion_device =
++
++# for touch input, the following devices are available:
++#  - "emu_window" (default) for emulating touch input from mouse input to the emulation window. No parameters required
++#  - "cemuhookudp" reads touch input from a udp server that uses cemuhook's udp protocol
++#      - "min_x", "min_y", "max_x", "max_y": defines the udp device's touch screen coordinate system
++touch_device =
++
++# Most desktop operating systems do not expose a way to poll the motion state of the controllers
++# so as a way around it, cemuhook created a udp client/server protocol to broadcast the data directly
++# from a controller device to the client program. Citra has a client that can connect and read
++# from any cemuhook compatible motion program.
++
++# IPv4 address of the udp input server (Default "127.0.0.1")
++udp_input_address =
++
++# Port of the udp input server. (Default 26760)
++udp_input_port =
++
++# The pad to request data on. Should be between 0 (Pad 1) and 3 (Pad 4). (Default 0)
++udp_pad_index =
++
++# Use Artic Controller when connected to Artic Base Server. (Default 0)
++use_artic_base_controller =
++
++# List of buttons which will be triggered by the combo button. (Default [] or empty)
++combo_button_buttons =
++
++# Configuration strings for 3ds buttons and axes. On Android, all such strings use "engine:gamepad" once bound. Default unbound.
++button_a = engine:gamepad,code:97
++button_b = engine:gamepad,code:96
++button_x = engine:gamepad,code:100
++button_y = engine:gamepad,code:99
++button_l = engine:gamepad,code:102
++button_r = engine:gamepad,code:103
++button_zl = engine:gamepad,axis:17,threshold:0.5,direction:1
++button_zr = engine:gamepad,axis:18,threshold:0.5,direction:1
++button_start = engine:gamepad,code:108
++button_select = engine:gamepad,code:109
++button_home =
++dpad_up = engine:gamepad,code:19
++dpad_down = engine:gamepad,code:20
++dpad_left = engine:gamepad,code:21
++dpad_right = engine:gamepad,code:22
++circlepad_up = engine:gamepad,axis:1,direction:-1
++circlepad_down = engine:gamepad,axis:1,direction:1
++circlepad_left = engine:gamepad,axis:0,direction:-1
++circlepad_right = engine:gamepad,axis:0,direction:1
++cstick_up = engine:gamepad,axis:14,direction:-1
++cstick_down = engine:gamepad,axis:14,direction:1
++cstick_left = engine:gamepad,axis:11,direction:-1
++cstick_right = engine:gamepad,axis:11,direction:1
++hotkey_close = engine:gamepad,code:138
++hotkey_cycle_layout =
++hotkey_enable =
++hotkey_pause_resume =
++hotkey_quickload = engine:gamepad,code:134
++hotkey_quicksave = engine:gamepad,code:132
++hotkey_swap =
++hotkey_turbo_toggle = engine:gamepad,code:136
++hotkey_turbo_hold =
++hotkey_combo_button =
++
++[Core]
++# Whether to use the Just-In-Time (JIT) compiler for CPU emulation
++# 0: Interpreter (slow), 1 (default): JIT (fast)
++use_cpu_jit =
++
++[Core]
++# Whether to use the fast interpreter or the legacy interpreter when JIT is disabled
++# 0: Legacy, 1 (default): Fast
++use_fastinterp =
++
++# Change the Clock Frequency of the emulated 3DS CPU.
++# Underclocking can increase the performance of the game at the risk of freezing.
++# Overclocking may fix lag that happens on console, but also comes with the risk of freezing.
++# Range is any positive integer (but we suspect 25 - 400 is a good idea) Default is 100
++cpu_clock_percentage =
++
++[Renderer]
++# Whether to render using OpenGL
++# 1: OpenGL ES, 2: Vulkan (default)
++graphics_api =
++
++# Whether to compile shaders on multiple worker threads (Vulkan only)
++# 0: Off, 1: On (default)
++async_shader_compilation =
++
++# Whether to emit PICA fragment shader using SPIRV or GLSL (Vulkan only)
++# 0: GLSL, 1: SPIR-V (default)
++spirv_shader_gen =
++
++# Whether to disable the SPIRV optimizer. Disabling it reduces stutter, but may slightly worsen performance
++# 0: Enabled, 1: Disabled (default)
++disable_spirv_optimizer =
++
++# Whether to use hardware shaders to emulate 3DS shaders
++# 0: Software, 1 (default): Hardware
++use_hw_shader =
++
++# Whether to use accurate multiplication in hardware shaders
++# 0: Off (Default. Faster, but causes issues in some games) 1: On (Slower, but correct)
++shaders_accurate_mul =
++
++# Whether to use the Just-In-Time (JIT) compiler for shader emulation
++# 0: Interpreter (slow), 1 (default): JIT (fast)
++use_shader_jit =
++
++# Overrides the sampling filter used by games. This can be useful in certain
++# cases with poorly behaved games when upscaling.
++# 0 (default): Game Controlled, 1: Nearest Neighbor, 2: Linear
++texture_sampling =
++
++# Forces VSync on the display thread. Can cause input delay, so only turn this on
++# if you have screen tearing, which is unusual on Android
++# 0 (default): Off, 1: On
++use_vsync =
++
++# Limits the frames ahead of the GPU. May decrease latency, but may also decrease performance for some systems.
++# 0 (default): Off, 1: On
++use_limit_frames_ahead_of_gpu =
++
++# Skips display of duplicated frames in 30 fps games
++# 0: Off, 1 (default): On
++use_skip_duplicate_frames =
++
++# Reduce stuttering by storing and loading generated shaders to disk
++# 0: Off, 1 (default. On)
++use_disk_shader_cache =
++
++# Resolution scale factor
++# 0: Auto (scales resolution to window size), 1: Native 3DS screen resolution, Otherwise a scale
++# factor for the 3DS resolution
++resolution_factor =
++
++# Antialiasing mode
++# 0 (default): None, 1: MSAAx2, 2: MSAAx4, 3: MSAAx8, 4: MSAAx16
++antialiasing =
++
++# Use Integer Scaling when the layout allows
++# 0: Off (default), 1: On
++use_integer_scaling =
++
++# Turns on the frame limiter, which will limit frames output to the target game speed
++# 0: Off, 1: On (default)
++use_frame_limit =
++
++# Limits the speed of the game to run no faster than this value as a percentage of target speed
++# 1 - 9999: Speed limit as a percentage of target game speed. 100 (default)
++frame_limit =
++
++# Alternative frame limit which can be triggered by the user
++# 1 - 9999: Speed limit as a percentage of target game speed. 100 (default)
++turbo_limit =
++
++# The clear color for the renderer. What shows up on the sides of the bottom screen.
++# Must be in range of 0.0-1.0. Defaults to 0.0 for all.
++bg_red =
++bg_blue =
++bg_green =
++
++# Opacity of second layer when using custom layout option (bottom screen unless swapped). Useful if positioning on top of the first layer.
++custom_second_layer_opacity =
++
++# Whether and how Stereoscopic 3D should be rendered
++# 0: Off, 1: Half Width Side by Side, 2 (default): Full Width Side by Side, 3: Anaglyph, 4: Interlaced, 5: Reverse Interlaced, 6: Cardboard VR
++# 0 is no longer supported in the interface, as using render_3d_which_display = 0 has the same effect, but supported here for backwards compatibility
++render_3d =
++
++# Change 3D Intensity
++# 0 - 255: Intensity. 0 (default)
++factor_3d =
++
++# Swap Eyes in 3d
++# true: Swap eyes, false (default): Do not swap eyes
++swap_eyes_3d =
++
++# Which Display to render 3d mode to
++# 0 (default) - None. Equivalent to render_3d=0
++# 1: Both, 2: Primary Only, 3: Secondary Only
++render_3d_which_display =
++
++# The name of the post processing shader to apply.
++# Loaded from shaders if render_3d is off or side by side.
++pp_shader_name =
++
++# The name of the shader to apply when render_3d is anaglyph.
++# Loaded from shaders/anaglyph
++anaglyph_shader_name =
++
++# Whether to enable linear filtering or not
++# This is required for some shaders to work correctly
++# 0: Nearest, 1 (default): Linear
++filter_mode =
++
++# Delays the game render thread by the specified amount of microseconds
++# Set to 0 for no delay, only useful in dynamic-fps games to simulate GPU delay.
++delay_game_render_thread_us =
++
++# Delays GPU completion events based on measurements taken from real hardware
++# 0: No delay, 1 (default): Enable delay
++simulate_3ds_gpu_timings =
++
++# Disables rendering the right eye image
++# Greatly improves performance in some games, but can cause flickering in others.
++# 0 : Enable right eye rendering, 1: Disable right eye rendering
++disable_right_eye_render =
++
++# Perform presentation on separate threads
++# Improves performance when using Vulkan in most applications.
++# Adds ~1 frame of input lag.
++# 0: Enable async presentation, 1 (default): Disable async presentation
++async_presentation =
++
++# Which texture filter should be used
++# 0 (default): NoFilter
++# 1: Anime4K
++# 2: Bicubic
++# 3: ScaleForce
++# 4: xBRZ
++# 5: MMPX
++texture_filter =
++
++[Layout]
++# Layout for the screen inside the render window, landscape mode
++# 0: Original (screens vertically aligned)
++# 1: Single Screen Only,
++# 2: Large Screen (Default on android)
++# 3: Side by Side
++# 4: Hybrid
++# 5: Custom Layout
++layout_option =
++
++# Whether or not the screens should be rotated upright
++# 0 (default): Not rotated, 1: Rotated upright
++upright_screen =
++
++# Which aspect ratio should be used by the emulated 3DS screens
++# 0: (default): Default
++# 1: 16:9
++# 2: 4:3
++# 3: 21:9
++# 4: 16:10
++# 5: Stretch
++aspect_ratio =
++
++# Whether or not the performance overlay should be displayed
++# 0 (default): Hidden, 1: Shown
++performance_overlay_enable =
++
++# Whether or not the emulation framerate should be displayed in the performance overlay
++# 0: Hidden, 1 (default): Shown
++performance_overlay_show_fps =
++
++# Whether or not the emulation frame time should be displayed in the performance overlay
++# 0 (default): Hidden, 1: Shown
++performance_overlay_show_frame_time =
++
++# Whether or not the emulation speed should be displayed as a percentage in the performance overlay
++performance_overlay_show_speed =
++
++# Whether or not Azahar's RAM usage should be displayed in the performance overlay
++performance_overlay_show_app_ram_usage =
++
++# Whether or not the amount of available RAM should be displayed in the performance overlay
++performance_overlay_show_available_ram =
++
++# Whether or not the battery's current temperature should be displayed in the performance overlay
++performance_overlay_show_battery_temp =
++
++# Whether or not the performance overlay should have a transparent background to aid visibility
++performance_overlay_background =
++
++[Storage]
++# Whether to compress the installed CIA contents
++# 0 (default): Do not compress, 1: Compress
++compress_cia_installs =
++
++# Whether to enable async filesystem operations
++# 0: Disabled, 1 (default): Enabled
++async_fs_operations =
++
++# Position of the performance overlay
++# 0: Top Left
++# 1: Center Top
++# 2: Top Right
++# 3: Bottom Left
++# 4: Center Bottom
++# 5: Bottom Right
++performance_overlay_position =
++
++# Screen Gap - adds a gap between screens in all two-screen modes
++# Measured in pixels relative to the 240px default height of the screens
++# Scales with the larger screen (so 24 is 10% of the larger screen height)
++# Default value is 0.0
++screen_gap =
++
++# Large Screen Proportion - Relative size of large:small in large screen mode
++# Default value is 2.25
++large_screen_proportion =
++
++# Small Screen Position - where is the small screen relative to the large
++# Default value is 0
++# 0: Top Right    1: Middle Right    2: Bottom Right
++# 3: Top Left     4: Middle left     5: Bottom Left
++# 6: Above the large screen          7: Below the large screen
++small_screen_position =
++
++# Screen placement when using Custom layout option
++# 0x, 0y is the top left corner of the render window.
++# suggested aspect ratio for top screen is 5:3
++# suggested aspect ratio for bottom screen is 4:3
++custom_top_x =
++custom_top_y =
++custom_top_width =
++custom_top_height =
++custom_bottom_x =
++custom_bottom_y =
++custom_bottom_width =
++custom_bottom_height =
++
++# Orientation option for the emulator
++# 2 (default): Automatic
++# 0: Landscape
++# 8: Landscape (Flipped)
++# 1: Portrait
++# 9: Portrait (Flipped)
++screen_orientation =
++
++# Layout for the portrait mode
++# 0 (default): Top and bottom screens at top, full width
++# 1: Custom Layout
++portrait_layout_option =
++
++# Screen placement when using Portrait Custom layout option
++# 0x, 0y is the top left corner of the render window.
++custom_portrait_top_x =
++custom_portrait_top_y =
++custom_portrait_top_width =
++custom_portrait_top_height =
++custom_portrait_bottom_x =
++custom_portrait_bottom_y =
++custom_portrait_bottom_width =
++custom_portrait_bottom_height =
++
++# Swaps the prominent screen with the other screen.
++# For example, if Single Screen is chosen, setting this to 1 will display the bottom screen instead of the top screen.
++# 0 (default): Top Screen is prominent, 1: Bottom Screen is prominent
++swap_screen =
++
++# Expands the display area to include the cutout (or notch) area
++# 0 (default): Off, 1: On
++expand_to_cutout_area =
++
++# Allows Azahar to use externally connected displays
++# 0: Off, 1: On (default)
++enable_secondary_display =
++
++# Secondary Display Layout
++# What the game should do if a secondary display is connected physically or using
++# Miracast / Chromecast screen mirroring
++# 0 (default) - Use System Default (mirror)
++# 1 - Show Top Screen Only
++# 2 - Show Bottom Screen Only
++# 3 - Show both screens side by side
++secondary_display_layout =
++
++# Screen placement settings when using Cardboard VR (render3d = 4)
++# 30 - 100: Screen size as a percentage of the viewport. 85 (default)
++cardboard_screen_size =
++# -100 - 100: Screen X-Coordinate shift as a percentage of empty space. 0 (default)
++cardboard_x_shift =
++# -100 - 100: Screen Y-Coordinate shift as a percentage of empty space. 0 (default)
++cardboard_y_shift =
++
++# Which of the available layouts should be cycled by Cycle Layouts
++# A list of any values from 0 to 5 inclusive (e.g. 0, 1, 2, 5)
++# Default: 0, 1, 2, 3, 4, 5
++# 0: Default,
++# 1: Single Screen,
++# 2: Large Screen,
++# 3: Side by Side,
++# 4: Hybrid Screens,
++# 5: Custom Layout,
++layouts_to_cycle =
++
++[Utility]
++# Dumps textures as PNG to dump/textures/[Title ID]/.
++# 0 (default): Off, 1: On
++dump_textures =
++
++# Reads PNG files from load/textures/[Title ID]/ and replaces textures.
++# 0 (default): Off, 1: On
++custom_textures =
++
++# Loads all custom textures into memory before booting.
++# 0 (default): Off, 1: On
++preload_textures =
++
++# Loads custom textures asynchronously with background threads.
++# 0: Off, 1 (default): On
++async_custom_loading =
++
++[Audio]
++
++# Whether or not audio emulation should be enabled
++# 0: Disabled, 1 (default): Enabled
++audio_emulation =
++
++# Whether or not to enable the audio-stretching post-processing effect
++# This effect adjusts audio speed to match emulation speed and helps prevent audio stutter,
++# at the cost of increasing audio latency.
++# 0 (default): No, 1: Yes
++enable_audio_stretching =
++
++# Scales audio playback speed to account for drops in emulation framerate
++# 0 (default): No, 1: Yes
++enable_realtime_audio =
++
++# Simulates whether headphones are plugged in to the emulated 3DS system
++# 0 (default): No, 1: Yes
++simulate_headphones_plugged =
++
++# Output volume.
++# 1.0 (default): 100%, 0.0; mute
++volume =
++
++# Which audio output type to use.
++# 0 (default): Auto-select, 1: No audio output, 2: Cubeb (if available), 3: OpenAL (if available), 4: SDL2 (if available)
++output_type =
++
++# Which audio output device to use.
++# auto (default): Auto-select
++output_device =
++
++# Which audio input type to use.
++# 0 (default): Auto-select, 1: No audio input, 2: Static noise, 3: Cubeb (if available), 4: OpenAL (if available)
++input_type =
++
++# Which audio input device to use.
++# auto (default): Auto-select
++input_device =
++
++[Data Storage]
++# Whether to create a virtual SD card.
++# 1 (default): Yes, 0: No
++use_virtual_sd =
++
++[System]
++# The system model that Citra will try to emulate
++# 0: Old 3DS (default), 1: New 3DS
++is_new_3ds =
++
++# Whether to use LLE system applets, if installed
++# 0: No, 1 (default): Yes
++lle_applets =
++
++# Whether to enable LLE modules for online play
++# 0 (default): No, 1: Yes
++enable_required_online_lle_modules =
++
++# The system region that Citra will use during emulation
++# -1: Auto-select (default), 0: Japan, 1: USA, 2: Europe, 3: Australia, 4: China, 5: Korea, 6: Taiwan
++region_value =
++
++# The system language that Citra will use during emulation
++# 0: Japanese, 1: English (default), 2: French, 3: German, 4: Italian, 5: Spanish,
++# 6: Simplified Chinese, 7: Korean, 8: Dutch, 9: Portuguese, 10: Russian, 11: Traditional Chinese
++language =
++
++# The clock to use when citra starts
++# 0: System clock (default), 1: fixed time
++init_clock =
++
++# Time used when init_clock is set to fixed_time in the format %Y-%m-%d %H:%M:%S
++# set to fixed time. Default 2000-01-01 00:00:01
++# Note: 3DS can only handle times later then Jan 1 2000
++init_time =
++
++# The system ticks count to use when citra starts
++# 0: Random (default), 1: Fixed
++init_ticks_type =
++
++# Tick count to use when init_ticks_type is set to Fixed.
++# Defaults to 0.
++init_ticks_override =
++
++# Number of steps per hour reported by the pedometer. Range from 0 to 65,535.
++# Defaults to 0.
++steps_per_hour =
++
++# Plugin loader state, if enabled plugins will be loaded from the SD card.
++# You can also set if homebrew apps are allowed to enable the plugin loader
++plugin_loader =
++allow_plugin_loader =
++
++# Apply region free patch to installed applications
++# Patches the region of installed applications to be region free, so that they always appear on the home menu.
++# 0: Disabled, 1 (default): Enabled
++apply_region_free_patch =
++
++# How the system's battery state is determined
++# 0: System (default), 1: Fixed (based on below settings)
++battery_state_source =
++
++# The charge level of the virtual 3DS Battery
++# 0: Critical (default), 1: 25%, 2: 50%, 3: 75%, 4: 100%
++battery_level =
++
++# The charging status of the virtual 3DS battery
++# 0: Not Charging, 1 (default): Charging
++battery_charging =
++
++[Camera]
++# Which camera engine to use for the right outer camera
++# blank: a dummy camera that always returns black image
++# image: loads a still image from the storage. When the camera is started, you will be prompted
++#        to select an image.
++# ndk (Default): uses the device camera. You can specify the camera ID to use in the config field.
++#                If you don't specify an ID, the default setting will be used. For outer cameras,
++#                the back-facing camera will be used. For the inner camera, the front-facing
++#                camera will be used. Please note that 'Legacy' cameras are not supported.
++camera_outer_right_name =
++
++# A config string for the right outer camera. Its meaning is defined by the camera engine
++camera_outer_right_config =
++
++# The image flip to apply
++# 0: None (default), 1: Horizontal, 2: Vertical, 3: Reverse
++camera_outer_right_flip =
++
++# ... for the left outer camera
++camera_outer_left_name =
++camera_outer_left_config =
++camera_outer_left_flip =
++
++# ... for the inner camera
++camera_inner_name =
++camera_inner_config =
++camera_inner_flip =
++
++[Miscellaneous]
++# A filter which removes logs below a certain logging level.
++# Examples: *:Debug Kernel.SVC:Trace Service.*:Critical
++log_filter =
++
++# Whether or not Azahar-related images should be hidden from the Android gallery
++# 0 (default): No, 1: Yes
++android_hide_images =
++
++# Whether or not an in-app notification should be displayed when an update is available for Azahar
++# 0: No, 1 (default): Yes
++check_for_update_on_start =
++
++# Which update channel should be used by the update checker
++# 0 (default): Stable, 1: Prerelease
++update_check_channel =
++
++[Debugging]
++# Record frame time data, can be found in the log directory. Boolean value
++record_frame_times =
++
++# Whether to enable additional debugging information during emulation
++# 0 (default): Off, 1: On
++renderer_debug =
++
++# Whether to enable PICA200 debugging (does nothing on Android)
++# 0 (default): Off, 1: On
++pica_debugging =
++
++# Flush log output on every message
++# Immediately commits the debug log to file. Use this if Azahar crashes and the log output is being cut.
++instant_debug_log =
++
++# Enable RPC server for scripting purposes. Allows accessing guest memory remotely.
++# 0 (default): Off, 1: On
++enable_rpc_server =
++
++# Enables toggling the unique data console type (Old 3DS <-> New 3DS) to be able to download the opposite system firmware type from system settings.
++# 0 (default): Off, 1: On
++toggle_unique_data_console_type =
++
++# Delay the start of apps when LLE modules are enabled
++# 0: Off, 1 (default): On
++delay_start_for_lle_modules =
++
++# Force deterministic async operations
++# Only needed for debugging, makes performance worse if enabled
++# 0: Off (default), 1: On
++deterministic_async_operations =
++
++# To LLE a service module add "LLE\<module name>=true"
++
++[WebService]
++# URL for Web API
++web_api_url =
++# Token for Web Service
++network_token =
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/dolphin/axis/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/dolphin/axis/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini
 new file mode 100644
 index 00000000000..745ad16102b
@@ -208116,10 +210087,10 @@ index 00000000000..951c97497b6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
-index 00000000000..76ae3e46627
+index 00000000000..11e575e0fe6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,617 @@
 +// The microSD move's source allowlist (audit H4) and the emulator settings parsers it reads.
 +
 +#include <gtest/gtest.h>
@@ -208728,6 +210699,7 @@ index 00000000000..76ae3e46627
 +    return std::find(v.begin(), v.end(), ext) != v.end();
 +  };
 +  for (const char* x : {"3ds", "cci", "cia", "cxi"}) EXPECT_TRUE(has("azahar", x)) << x;
++  for (const char* x : {"bcci", "bcxi", "bcia"}) EXPECT_TRUE(has("azahar", x)) << x;   // 2127.0's ROM bundles
 +  EXPECT_FALSE(has("azahar", "3dsx"));   // homebrew in sdmc/3ds moves with it
 +  for (const char* x : {"iso", "cso", "chd"}) EXPECT_TRUE(has("ppsspp", x) && has("armsx2", x)) << x;
 +  for (const char* x : {"nds", "zip"}) EXPECT_TRUE(has("drastic", x)) << x;
@@ -212002,10 +213974,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..0c7be63348f
+index 00000000000..580b9530477
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,2702 @@
+@@ -0,0 +1,2823 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -212884,6 +214856,127 @@ index 00000000000..0c7be63348f
 +    const MapResult none = build(env("azahar/unbound"), game("azahar", "n3ds"), pad, cat());
 +    EXPECT_EQ(Source::kNotMapped, none.source);
 +    EXPECT_EQ("Azahar > Settings > Controls > Auto-map", none.notMappedWhere);
++}
++
++// Azahar 2127.0 on: the binds are in config/config.ini of its user folder (CITRA_DIRECTORY), one host input
++// for each 3DS button. azahar/v2127 is 2127.1.1's own default config.ini (default_ini.h) after Auto-map on the
++// Xbox pad, Thimsy's trigger pins (ZL/ZR on the axes) and its F-key hotkeys; its SharedPreferences still hold
++// 2126's old entries, which 2127 no longer reads (InputMapping_Migrated).
++TEST(ButtonMapAzahar, Config2127IniIsRead) {
++    const Context c = game("azahar", "n3ds");
++    for (const bool viaGammapad : {true, false}) {
++        const PadModel pad = cube(viaGammapad);
++        const MapResult r = build(env("azahar/v2127", viaGammapad ? gammapadDev() : cubeDev()), c, pad, cat());
++        EXPECT_EQ(Source::kConfig, r.source);
++        auto m = rows(r, pad);
++        EXPECT_EQ("A", m["btn-a"]);
++        EXPECT_EQ("B", m["btn-b"]);
++        EXPECT_EQ("X", m["btn-x"]);
++        EXPECT_EQ("Left stick", m["stick-l"]);
++        EXPECT_EQ("L2", m["btn-zl"]);   // the axis, not 2126's key 104 left in the preferences
++        EXPECT_EQ("R2", m["btn-zr"]);
++        EXPECT_NE("L2", m["btn-l"]);
++    }
++}
++
++// A ZL still on key 104 in config.ini (Auto-map before Nano's trigger pins ran) shows as that key; an
++// axis with direction -1 is the axis pulled the other way. An axis with no direction, or one other than
++// 1 / -1, presses nothing in Azahar (InputMappingManager.register) and is not shown. A hand-made binding
++// with both a code and an axis presses on either. Only [Controls] is read: Azahar's reader would take a
++// key from any section, but it always writes them there, so this is a deliberate difference that only
++// a hand-edited file shows.
++TEST(ButtonMapAzahar, Config2127KeyAndAxisDirections) {
++    nanotest::TempDir t("bmapaz2127");
++    const std::string root = realDir(t);
++    writeFile(root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
++              "<map>\n    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
++              "primary%3Aazahar</string>\n</map>\n");
++    writeFile(root + "/data/media/0/azahar/config/config.ini",
++              "[Controls]\nbutton_a = engine:gamepad,code:97\nbutton_zl = engine:gamepad,code:104\n"
++              "button_zr = engine:gamepad,axis:18,threshold:0.5\ncirclepad_up = junk\n"
++              "button_l = engine:gamepad,axis:17,threshold:0.5,direction:2\n"
++              "button_r = engine:gamepad,code:103,axis:18,threshold:0.5,direction:1\n"
++              "cstick_up = engine:gamepad,axis:14,direction:-1\n"
++              "button_x = engine:keyboard,code:100\n[Core]\nbutton_y = engine:gamepad,code:99\n");
++    ReaderEnv e;
++    e.root = root;
++    e.dev = gammapadDev();
++    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
++    EXPECT_EQ(Source::kConfig, rr.source);
++    auto has = [&](const char* id, const Input& in) {
++        for (const auto& b : rr.binds)
++            if (b.id == id) return std::find(b.in.begin(), b.in.end(), in) != b.in.end();
++        return false;
++    };
++    EXPECT_TRUE(has("btn-a", Input::key(97)));
++    EXPECT_TRUE(has("btn-zl", Input::key(104)));
++    auto bound = [&](const char* id) {
++        for (const auto& b : rr.binds)
++            if (b.id == id) return !b.in.empty();
++        return false;
++    };
++    EXPECT_FALSE(bound("btn-zr"));                    // no direction: Azahar ignores it
++    EXPECT_FALSE(bound("btn-l"));                     // direction 2: never matches a pushed axis
++    EXPECT_TRUE(has("btn-r", Input::key(103)));       // code and axis: both press it
++    EXPECT_TRUE(has("btn-r", Input::axis(18, 1)));
++    EXPECT_TRUE(has("stick-r:up", Input::axis(14, -1)));
++    EXPECT_FALSE(has("btn-x", Input::key(100)));      // not a gamepad binding
++    EXPECT_FALSE(has("btn-y", Input::key(99)));       // not in [Controls] (deliberate, see above)
++}
++
++// config.ini as Azahar re-saves it after Auto-map on the Xbox pad (ini4j's "key = value", every unset
++// key as "key = " with a trailing space, blank lines gone): read the same as the hand-shaped files. ZL/ZR
++// are still on keys 104/105 here (Nano's trigger pins have not run yet).
++TEST(ButtonMapAzahar, Config2127AsAzaharResavesIt) {
++    nanotest::TempDir t("bmapaz2127r");
++    const std::string root = realDir(t);
++    writeFile(root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
++              "<map>\n    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
++              "primary%3Aazahar</string>\n    <boolean name=\"InputMapping_Migrated\" value=\"true\" />\n</map>\n");
++    writeFile(root + "/data/media/0/azahar/config/config.ini",
++              slurp(nanotest::fixture("azahar/config-2127.1.1-automap-resaved.ini")));
++    ReaderEnv e;
++    e.root = root;
++    e.dev = cubeDev();
++    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
++    EXPECT_EQ(Source::kConfig, rr.source);
++    auto has = [&](const char* id, const Input& in) {
++        for (const auto& b : rr.binds)
++            if (b.id == id) return std::find(b.in.begin(), b.in.end(), in) != b.in.end();
++        return false;
++    };
++    EXPECT_TRUE(has("btn-a", Input::key(97)));
++    EXPECT_TRUE(has("btn-zl", Input::key(104)));
++    EXPECT_TRUE(has("btn-zr", Input::key(105)));
++    EXPECT_TRUE(has("stick-l:up", Input::axis(1, -1)));
++    EXPECT_TRUE(has("stick-r:right", Input::axis(11, 1)));
++    for (const auto& b : rr.binds)
++        if (b.id == "btn-home") EXPECT_TRUE(b.in.empty());   // "button_home = ": unbound
++}
++
++// 2127 has run (InputMapping_Migrated) and nothing is bound in config.ini (2127.1.1's default file): not
++// mapped, even with 2126's old entries left in the preferences. Before 2127's first run (no
++// InputMapping_Migrated), the preferences are still what it will take over.
++TEST(ButtonMapAzahar, Config2127NothingBoundAndBeforeTheFirstRun) {
++    nanotest::TempDir t("bmapaz2127n");
++    const std::string root = realDir(t);
++    const std::string prefs = root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
++    const std::string dir = "    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
++                            "primary%3Aazahar</string>\n";
++    writeFile(root + "/data/media/0/azahar/config/config.ini", slurp(nanotest::fixture("azahar/config-2127.1.1-default.ini")));
++    writeFile(prefs, "<map>\n" + dir + "    <boolean name=\"InputMapping_Migrated\" value=\"true\" />\n"
++                     "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
++    ReaderEnv e;
++    e.root = root;
++    e.dev = cubeDev();
++    const PadModel pad = cube();
++    MapResult r = build(e, game("azahar", "n3ds"), pad, cat());
++    EXPECT_EQ(Source::kNotMapped, r.source);
++    EXPECT_EQ("Azahar > Settings > Controls > Auto-map", r.notMappedWhere);
++    writeFile(prefs, "<map>\n" + dir + "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
++    r = build(e, game("azahar", "n3ds"), pad, cat());
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_EQ("A", rows(r, pad)["btn-a"]);
 +}
 +
 +// ---- Flycast ----
@@ -231841,10 +233934,10 @@ index 00000000000..a8da110cd76
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
 new file mode 100644
-index 00000000000..7eec619b290
+index 00000000000..ae2d8974893
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,803 @@
 +// Xbox-style triggers (NanoTriggerPins.h): the emulators' saved L2/R2 key pins (104/105) moved to the
 +// trigger axes, each case on its own, with the owner's Cube files of 2026-12-15 (the l2dump) where
 +// there is one; then the run over a scratch folder: once per emulator (recorded in the sidecar),
@@ -231858,10 +233951,13 @@ index 00000000000..7eec619b290
 +#include <fstream>
 +#include <sstream>
 +#include <string>
++#include <utility>
++#include <vector>
 +
 +#include "NanoOwnedFiles.h"
 +#include "NanoTriggerPins.h"
 +#include "nano_test_fs.h"
++#include "nano_test_util.h"
 +
 +using namespace android;
 +
@@ -231974,9 +234070,26 @@ index 00000000000..7eec619b290
 +    p.seedlessConfig = t / "seedless/seedless_config.xml";
 +    p.yabaKeymaps = {t / "yaba/keymap_v2.json", t / "yaba/keymap_player2_v2.json"};
 +    p.azaharPrefs = t / "azahar/prefs.xml";
++    p.azaharConfigDir = t / "azahar/user/config";
 +    p.sidecar = t / "owned.json";
 +    return p;
 +}
++
++// Azahar 2127.1.1's own default config.ini (default_ini.h) with `binds` ("key = value" lines) put on its
++// "key =" lines, as Azahar's settings writer leaves them.
++std::string azaharIni(const std::vector<std::pair<std::string, std::string>>& binds) {
++    std::string t = slurp(nanotest::fixture("azahar/config-2127.1.1-default.ini"));
++    for (const auto& b : binds) {
++        const size_t at = t.find("\n" + b.first + " =\n");
++        if (at == std::string::npos) return std::string();
++        t.replace(at + 1, b.first.size() + 2, b.first + " = " + b.second);
++    }
++    return t;
++}
++const char kZlKey[] = "engine:gamepad,code:104";
++const char kZrKey[] = "engine:gamepad,code:105";
++const char kZlAxis[] = "engine:gamepad,axis:17,threshold:0.5,direction:1";
++const char kZrAxis[] = "engine:gamepad,axis:18,threshold:0.5,direction:1";
 +
 +}  // namespace
 +
@@ -232186,6 +234299,93 @@ index 00000000000..7eec619b290
 +    EXPECT_EQ(in, t);
 +}
 +
++// Azahar 2127.0 on: config.ini's [Controls] (InputMappingSetting.kt). Auto-map on the Xbox pad
++// (GamepadHelper.commonButtonMappings) puts ZL/ZR on KEYCODE_BUTTON_L2/R2.
++TEST(TriggerPinsAzahar, Config2127AutoMappedZlZrGoToTheAxes) {
++    const std::string in = azaharIni({{"button_a", "engine:gamepad,code:97"}, {"button_zl", kZlKey}, {"button_zr", kZrKey},
++                                      {"hotkey_quicksave", "engine:gamepad,code:132"}});
++    ASSERT_FALSE(in.empty());
++    std::string t = in;
++    std::vector<std::string> left;
++    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
++    EXPECT_EQ(azaharIni({{"button_a", "engine:gamepad,code:97"}, {"button_zl", kZlAxis}, {"button_zr", kZrAxis},
++                         {"hotkey_quicksave", "engine:gamepad,code:132"}}), t);
++    EXPECT_TRUE(left.empty());
++    EXPECT_FALSE(trigpins::azaharIniPins(&t, &left));   // nothing on the keys any more
++    // The default file (nothing bound) and the file before 2127 (no [Controls] binds) are left alone.
++    std::string def = azaharIni({});
++    EXPECT_FALSE(trigpins::azaharIniPins(&def, &left));
++    EXPECT_EQ(azaharIni({}), def);
++}
++
++TEST(TriggerPinsAzahar, Config2127AnAxisTheUserBoundElsewhereKeepsTheKey) {
++    // The left trigger already presses L by the user's choice: ZL stays on key 104, named. The other
++    // way (direction -1) is not the trigger's, so ZR moves; a hotkey on 105 is named, not moved.
++    const std::string in = azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5,direction:1"},
++                                      {"button_zl", kZlKey}, {"button_zr", kZrKey},
++                                      {"cstick_up", "engine:gamepad,axis:18,direction:-1"},
++                                      {"hotkey_swap", "engine:gamepad,code:105"}});
++    std::string t = in;
++    std::vector<std::string> left;
++    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
++    EXPECT_EQ(azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5,direction:1"},
++                         {"button_zl", kZlKey}, {"button_zr", kZrAxis},
++                         {"cstick_up", "engine:gamepad,axis:18,direction:-1"},
++                         {"hotkey_swap", "engine:gamepad,code:105"}}), t);
++    ASSERT_EQ(2u, left.size());
++    EXPECT_EQ("button_zl stays on key 104: axis 17 presses button_l", left[0]);
++    EXPECT_EQ("hotkey_swap is on key 105, which the triggers no longer send", left[1]);
++}
++
++TEST(TriggerPinsAzahar, Config2127LineEndsAndOtherSections) {
++    // CRLF kept; only [Controls] counts (a key of that name elsewhere is not a binding). Azahar's own
++    // reader would take the key from any section, but it always writes these keys under [Controls], so
++    // the difference is deliberate and only a hand-edited file shows it.
++    std::string t = "[Core]\r\nbutton_zl = engine:gamepad,code:104\r\n[Controls]\r\nbutton_zl =engine:gamepad,code:104\r\n"
++                    "button_zr = engine:keyboard,code:105";
++    EXPECT_TRUE(trigpins::azaharIniPins(&t, nullptr));
++    EXPECT_EQ(std::string("[Core]\r\nbutton_zl = engine:gamepad,code:104\r\n[Controls]\r\nbutton_zl =") + kZlAxis +
++              "\r\nbutton_zr = engine:keyboard,code:105", t);
++}
++
++TEST(TriggerPinsAzahar, Config2127AnAxisWithNoDirectionTakesNothing) {
++    // Azahar ignores an axis binding without a direction (InputMappingManager.register keys axes by axis
++    // and direction), and direction 2 never matches a pushed axis: neither keeps ZL / ZR off the axes.
++    const std::string in = azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5"},
++                                      {"button_r", "engine:gamepad,axis:18,threshold:0.5,direction:2"},
++                                      {"button_zl", kZlKey}, {"button_zr", kZrKey}});
++    std::string t = in;
++    std::vector<std::string> left;
++    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
++    EXPECT_EQ(azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5"},
++                         {"button_r", "engine:gamepad,axis:18,threshold:0.5,direction:2"},
++                         {"button_zl", kZlAxis}, {"button_zr", kZrAxis}}), t);
++    EXPECT_TRUE(left.empty());
++    // "+1" is direction 1 to Azahar (toIntOrNull): that one does keep ZL on its key.
++    t = azaharIni({{"button_l", "engine:gamepad,axis:17,threshold:0.5,direction:+1"}, {"button_zl", kZlKey}});
++    left.clear();
++    EXPECT_FALSE(trigpins::azaharIniPins(&t, &left));
++    ASSERT_EQ(1u, left.size());
++    EXPECT_EQ("button_zl stays on key 104: axis 17 presses button_l", left[0]);
++}
++
++TEST(TriggerPinsAzahar, Config2127AsAzaharResavesIt) {
++    // config.ini as Azahar re-saves it after Auto-map on the Xbox pad (ini4j: "key = value", every unset
++    // key "key = " with a trailing space, blank lines gone): only the ZL / ZR lines change.
++    const std::string in = slurp(nanotest::fixture("azahar/config-2127.1.1-automap-resaved.ini"));
++    ASSERT_NE(std::string::npos, in.find("\nbutton_zl = engine:gamepad,code:104\n"));
++    ASSERT_NE(std::string::npos, in.find("\nhotkey_quicksave = \n"));
++    std::string want = in;
++    want.replace(want.find("\nbutton_zl = engine:gamepad,code:104\n"), 37, std::string("\nbutton_zl = ") + kZlAxis + "\n");
++    want.replace(want.find("\nbutton_zr = engine:gamepad,code:105\n"), 37, std::string("\nbutton_zr = ") + kZrAxis + "\n");
++    std::string t = in;
++    std::vector<std::string> left;
++    EXPECT_TRUE(trigpins::azaharIniPins(&t, &left));
++    EXPECT_EQ(want, t);
++    EXPECT_TRUE(left.empty());
++    EXPECT_FALSE(trigpins::azaharIniPins(&t, &left));
++}
++
 +// ---- SeedlessDS ----
 +
 +TEST(TriggerPinsSeedless, LAndROnTheTriggerKeysAreCleared) {
@@ -232306,6 +234506,40 @@ index 00000000000..7eec619b290
 +    EXPECT_EQ(std::string(kAzaharOnAxes), slurp(t / "azahar/prefs.xml"));
 +    ASSERT_EQ(1u, r.changed.size());
 +    EXPECT_EQ(p.azaharPrefs, r.changed[0]);
++}
++
++// Azahar 2127: its config.ini and each per-game file in config/custom are done at every run, beside the
++// SharedPreferences (2127 takes them over at its first run); never while Azahar runs; no user folder
++// set yet (no config dir) is not a failure.
++TEST(TriggerPinsRun, Azahar2127ConfigAndPerGameFiles) {
++    nanotest::TempDir t("trigpins");
++    trigpins::Places p = places(t);
++    const std::string automap = azaharIni({{"button_zl", kZlKey}, {"button_zr", kZrKey}});
++    const std::string onAxes = azaharIni({{"button_zl", kZlAxis}, {"button_zr", kZrAxis}});
++    const std::string game = "[Controls]\nbutton_zl = engine:gamepad,code:104\n";
++    put(t / "azahar/user/config/config.ini", automap);
++    put(t / "azahar/user/config/custom/0004000000055D00.ini", game);
++    put(t / "azahar/user/config/custom/notes.txt", game);
++    p.running = {"org.azahar_emu.azahar"};
++    trigpins::Result r = trigpins::run(p);
++    EXPECT_TRUE(r.azahar == trigpins::Ran::kRunning);
++    EXPECT_EQ(automap, slurp(t / "azahar/user/config/config.ini"));
++    p.running.clear();
++    r = trigpins::run(p);
++    EXPECT_TRUE(r.azahar == trigpins::Ran::kDone);
++    EXPECT_EQ(onAxes, slurp(t / "azahar/user/config/config.ini"));
++    EXPECT_EQ(std::string("[Controls]\nbutton_zl = ") + kZlAxis + "\n", slurp(t / "azahar/user/config/custom/0004000000055D00.ini"));
++    EXPECT_EQ(game, slurp(t / "azahar/user/config/custom/notes.txt"));
++    ASSERT_EQ(2u, r.changed.size());
++    // Auto-map again: moved again.
++    put(t / "azahar/user/config/config.ini", automap);
++    r = trigpins::run(p);
++    EXPECT_TRUE(r.azahar == trigpins::Ran::kDone);
++    EXPECT_EQ(onAxes, slurp(t / "azahar/user/config/config.ini"));
++    // No user folder set: only the preferences are looked at.
++    p.azaharConfigDir.clear();
++    r = trigpins::run(p);
++    EXPECT_TRUE(r.azahar == trigpins::Ran::kNoFile);
 +}
 +
 +// The pad still has its L2/R2 keys (the Switch Pro, Xbox 360/One or DualShock identity, digital_triggers

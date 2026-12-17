@@ -156,11 +156,24 @@ class Engine(util.TestCase):
                                 os.path.join(work, "NanoJson.cpp"), "-o", exe], timeout=300))
         apps = self.path("apps")
         os.makedirs(apps)
-        env = dict(os.environ, THIMSY_HOTKEYS=HOTKEYS, THIMSY_WORK=os.path.realpath(apps))
+        # Azahar 2127.1.1's own default config.ini, as the patch ships it among Nano's test fixtures.
+        # And the same after Auto-map, as Azahar re-saves it (ini4j: "key = " for every unset key).
+        ini, resaved = units.nano_sources(["test/fixtures/azahar/config-2127.1.1-default.ini",
+                                           "test/fixtures/azahar/config-2127.1.1-automap-resaved.ini"], patch)
+        self.assertIsNotNone(ini)
+        self.assertIsNotNone(resaved)
+        ini_path = self.write("azahar-config.ini", ini)
+        resaved_path = self.write("azahar-config-resaved.ini", resaved)
+        env = dict(os.environ, THIMSY_HOTKEYS=HOTKEYS, THIMSY_WORK=os.path.realpath(apps), THIMSY_AZAHAR_INI=ini_path,
+                   THIMSY_AZAHAR_INI_RESAVED=resaved_path)
         proc = self.assertOk(util.run([exe], env=env))
         self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
         for name in ("Provision.SeedlessDsGetsItsDisplayDefaults", "Provision.TheOwnersSeedlessDsChoicesStay",
                      "Provision.NoFolderNoSettingsFile", "Provision.WatermelonDsGetsTheTopOnTheMonitorPreset",
-                     "Provision.SeedlessDsShortcutsStillBind"):
+                     "Provision.SeedlessDsShortcutsStillBind",
+                     # azahar53: Azahar 2127's F-key hotkeys in its config.ini
+                     "Provision.AzaharHotkeysInItsConfig2127",
+                     # review: the file as Azahar re-saves it ("hotkey_... = " with a trailing space)
+                     "Provision.AzaharHotkeysInItsResavedConfig2127"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertFalse(re.search(r"FAILED", proc.stdout))
