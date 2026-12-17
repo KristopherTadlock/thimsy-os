@@ -113,6 +113,27 @@ class Lists(util.TestCase):
         self.assertEqual(driver_id, re.sub(r"[^A-Za-z0-9._-]", "_", f"armsx2libmali-{tag}-{asset}").lower())
         self.assertEqual(entry["source"], f"https://github.com/bmdhacks/malisx2/tree/{tag}")
 
+    def test_malisx2_earlier_releases(self):
+        """Owner 2026-12-16 (malisx2up53): Nano moves the MaliSX2 an earlier build unpacked to the image's release
+        (NanoMaliSx2Upgrade.cpp). Its table of earlier releases has the ones Thimsy shipped before (0.4.0 and
+        0.6.1), each with the zip name, packageVersion and ARMSX2 folder that build used (makeId, as above), and
+        never the release added-apps.txt ships now (that would move a driver onto itself). When the MaliSX2 line
+        of added-apps.txt changes, the release it replaces goes into that table."""
+        from tests.unit import test_screen_arrangement as arrangement
+        src = arrangement.new_file(util.slurp(arrangement.PATCH, text=True),
+                                   "frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp")
+        self.assertIsNotNone(src)
+        rows = re.findall(r'\{"([0-9.]+)\+([0-9a-f]{10})", "(malisx2-[0-9.]+\.zip)", "([^"]+)", 0x([0-9a-f]{8})u,\s*'
+                          r'0x([0-9a-f]{8})u\}', src)
+        self.assertEqual([r[0] for r in rows], ["0.4.0", "0.6.1"])
+        for version, commit, zip_name, armsx2_id, _, _ in rows:
+            self.assertEqual(zip_name, f"malisx2-{version}.zip")
+            tag, asset = f"v{version}", f"malisx2-{version}-{commit}"
+            self.assertEqual(armsx2_id, re.sub(r"[^A-Za-z0-9._-]", "_", f"armsx2libmali-{tag}-{asset}").lower())
+        (shipped,) = [file for _, kind, file, f in added_apps() if file.startswith("malisx2-")]
+        self.assertNotIn(shipped, [r[2] for r in rows])
+        self.assertEqual(shipped, "malisx2-0.7.1.zip")
+
     def test_dolphin_malisx2_mod(self):
         """45-dolphin-malisx2.sh selects the MaliSX2 zip 45-armsx2-malisx2.sh does, finds Dolphin by the file
         added-apps.txt installs, and writes the setting names of the Dolphin checked for them (DriverLibName in

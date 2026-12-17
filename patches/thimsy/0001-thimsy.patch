@@ -4577,7 +4577,7 @@ index 2ff1dad7970..06af0f512d4 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..cf27193890d 100644
+index 0f747c9a45c..f3df5fa7d8d 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -69,23 +69,31 @@ cc_binary {
@@ -4613,7 +4613,7 @@ index 0f747c9a45c..cf27193890d 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +119,54 @@ cc_binary {
+@@ -111,13 +119,56 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -4624,6 +4624,8 @@ index 0f747c9a45c..cf27193890d 100644
 +        "NanoSdAdopt.cpp",       // a card's ES-DE folder used whatever the moves do (host-tested)
 +        "NanoAppFiles.cpp",      // emulator settings parsers + microSD move source allowlist
 +        "NanoHakuxSetup.cpp",    // hakuX's games folder, set up for it (host-tested)
++        "NanoMaliSx2Upgrade.cpp", // an earlier build's MaliSX2 moved to the image's (host-tested)
++        "NanoMenuMaliSx2.cpp",
 +        "NanoScummvmList.cpp",   // ScummVM's games, as its own game list has them (host-tested)
 +        "NanoMenuHakux.cpp",
 +        "NanoRomSeed.cpp",       // emulators' ROM folders seeded from the system folders (host-tested)
@@ -4668,7 +4670,7 @@ index 0f747c9a45c..cf27193890d 100644
          "LibretroRunner.cpp",
          "FakeJNI.cpp",
          "DrasticRunner.cpp",
-@@ -133,6 +182,7 @@ cc_binary {
+@@ -133,6 +184,7 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -4676,7 +4678,7 @@ index 0f747c9a45c..cf27193890d 100644
          // Share storage + credential encoding, shared with the gammaos-sharefs daemon so a share
          // added in the menu is written exactly as the daemon expects to read it.
          "libgammaos_sharecfg",
-@@ -143,14 +193,13 @@ cc_binary {
+@@ -143,14 +195,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -4692,7 +4694,7 @@ index 0f747c9a45c..cf27193890d 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +221,29 @@ cc_binary {
+@@ -172,21 +223,29 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -4726,7 +4728,7 @@ index 0f747c9a45c..cf27193890d 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,13 +261,64 @@ cc_binary {
+@@ -204,13 +263,64 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -4792,7 +4794,7 @@ index 0f747c9a45c..cf27193890d 100644
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
  // Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-@@ -249,6 +357,7 @@ cc_library_static {
+@@ -249,6 +359,7 @@ cc_library_static {
  // source is not clean under Soong's warning set (same treatment as liba52_nano).
  cc_library_static {
      name: "libnanosvg_nano",
@@ -4800,7 +4802,7 @@ index 0f747c9a45c..cf27193890d 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +432,75 @@ sh_binary {
+@@ -323,14 +434,75 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -4877,7 +4879,7 @@ index 0f747c9a45c..cf27193890d 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +510,6 @@ prebuilt_etc {
+@@ -340,18 +512,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -4896,7 +4898,7 @@ index 0f747c9a45c..cf27193890d 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +546,6 @@ prebuilt_etc {
+@@ -388,12 +548,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -4909,7 +4911,7 @@ index 0f747c9a45c..cf27193890d 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +575,27 @@ prebuilt_etc {
+@@ -423,7 +577,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -4938,7 +4940,7 @@ index 0f747c9a45c..cf27193890d 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +682,13 @@ prebuilt_etc {
+@@ -510,6 +684,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -4952,7 +4954,7 @@ index 0f747c9a45c..cf27193890d 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +722,12 @@ prebuilt_etc {
+@@ -543,7 +724,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -4966,7 +4968,7 @@ index 0f747c9a45c..cf27193890d 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +742,32 @@ prebuilt_etc {
+@@ -558,6 +744,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -4999,7 +5001,7 @@ index 0f747c9a45c..cf27193890d 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -573,5 +783,409 @@ filegroup {
+@@ -573,5 +785,410 @@ filegroup {
          "FakeJNI.cpp",
          "NanoJson.cpp",
          "NanoI18n.cpp",
@@ -5071,6 +5073,7 @@ index 0f747c9a45c..cf27193890d 100644
 +        "NanoHotkeys.cpp",
 +        "NanoSystemsHeal.cpp",
 +        "NanoHakuxSetup.cpp",
++        "NanoMaliSx2Upgrade.cpp",
 +        "NanoRomSeed.cpp",
 +        "NanoScummvmList.cpp",
 +        "NanoDisplayTarget.cpp",
@@ -39535,8 +39538,449 @@ index 00000000000..7d4d21ad102
 +}
 +
 +}  // namespace nanolaunchguard
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp b/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp
+new file mode 100644
+index 00000000000..66ffa13ec5c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp
+@@ -0,0 +1,301 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The MaliSX2 driver an earlier build put in the emulators, moved to the image's release
++// (NanoMaliSx2Upgrade.h has what and why).
++
++#define LOG_TAG "GammaOSNano"
++
++#include "NanoMaliSx2Upgrade.h"
++
++#include <dirent.h>
++#include <errno.h>
++#include <log/log.h>
++#include <string.h>
++#include <sys/stat.h>
++
++#include "NanoBiosCatalog.h"
++#include "NanoJson.h"
++
++namespace android {
++namespace malisx2up {
++
++const std::vector<Release>& earlierReleases() {
++    // Taken from each release's zip (unzip -v): the CRC-32 of meta.json, then of the library.
++    static const std::vector<Release> kReleases = {
++        // Builds up to 2026-11-23: ARMSX2 only.
++        {"0.4.0+63e307e63a", "malisx2-0.4.0.zip", "armsx2libmali-v0.4.0-malisx2-0.4.0-63e307e63a", 0xb2e475bdu,
++         0x80638fbau},
++        // Builds 2026-11-23 to 2026-12-16: ARMSX2, Dolphin (build 45 on) and hakuX's list.
++        {"0.6.1+9fbc7da290", "malisx2-0.6.1.zip", "armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290", 0x5237d9a5u,
++         0x4fe7b5fcu},
++    };
++    return kReleases;
++}
++
++const Release* releaseByVersion(const std::string& version) {
++    for (const auto& r : earlierReleases()) if (version == r.version) return &r;
++    return nullptr;
++}
++
++const Release* releaseByZip(const std::string& zipName) {
++    for (const auto& r : earlierReleases()) if (zipName == r.zip) return &r;
++    return nullptr;
++}
++
++std::string metaVersion(const std::string& metaJson) {
++    njson::Value v;
++    if (metaJson.size() > 65536 || !njson::parse(metaJson, &v) || !v.isObject()) return "";
++    if (v.getString("vendor") != "malisx2" || v.getString("libraryName") != kLib) return "";
++    return v.getString("packageVersion");
++}
++
++namespace {
++
++// The zip's meta.json and library entries: false unless it holds exactly those two.
++bool driverEntries(const std::string& path, nanobios::ZipEntry* meta, nanobios::ZipEntry* lib) {
++    std::vector<nanobios::ZipEntry> dir;
++    if (!nanobios::zipDirectory(path, &dir) || dir.size() != 2) return false;
++    bool m = false, l = false;
++    for (const auto& e : dir) {
++        if (e.name == kMeta) { *meta = e; m = true; }
++        else if (e.name == kLib) { *lib = e; l = true; }
++    }
++    return m && l;
++}
++
++bool isFile(const std::string& p) {
++    struct stat st;
++    return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
++}
++
++// The temp files a run cut off part way left in dir (an app's own driver folder) removed: only
++// isLeftoverTemp's, only regular files.
++void removeLeftovers(const std::string& dir) {
++    std::vector<std::string> gone;
++    if (DIR* d = opendir(dir.c_str())) {
++        while (const dirent* e = readdir(d))
++            if (isLeftoverTemp(e->d_name) && isFile(dir + "/" + e->d_name)) gone.push_back(dir + "/" + e->d_name);
++        closedir(d);
++    }
++    for (const auto& p : gone) {
++        nanobios::removeAt(p, 0);
++        ALOGI("malisx2: removed a leftover %s", p.c_str());
++    }
++}
++
++}  // namespace
++
++bool isLeftoverTemp(const std::string& n) {
++    static const char kSuffix[] = ".nanotmp";
++    const size_t sl = sizeof(kSuffix) - 1;
++    for (const char* base : {kLib, kMeta, kHakuxMarker}) {
++        const std::string b = std::string(base) + ".";
++        if (n.size() <= b.size() + sl || n.compare(0, b.size(), b) != 0 || n.compare(n.size() - sl, sl, kSuffix) != 0)
++            continue;
++        const std::string mid = n.substr(b.size(), n.size() - b.size() - sl);   // <pid>-<tid>
++        const size_t dash = mid.find('-');
++        if (dash == std::string::npos || dash == 0 || dash + 1 == mid.size()) continue;
++        bool digits = true;
++        for (size_t i = 0; i < mid.size(); i++)
++            if (i != dash && (mid[i] < '0' || mid[i] > '9')) digits = false;
++        if (digits) return true;
++    }
++    return false;
++}
++
++bool zipIs(const std::string& path, uint32_t metaCrc, uint32_t libCrc) {
++    nanobios::ZipEntry meta, lib;
++    return isFile(path) && driverEntries(path, &meta, &lib) && meta.crc == metaCrc && lib.crc == libCrc;
++}
++
++Package findPackage(const std::string& etcDir) {
++    Package found;
++    int count = 0;
++    DIR* d = opendir(etcDir.c_str());
++    if (!d) return found;
++    while (const dirent* e = readdir(d)) {
++        const std::string name = e->d_name;
++        if (name.size() <= 12 || name.compare(0, 8, "malisx2-") != 0 || name.compare(name.size() - 4, 4, ".zip") != 0)
++            continue;
++        if (releaseByZip(name)) continue;   // an earlier release is never the one to move to
++        Package p;
++        p.path = etcDir + "/" + name;
++        p.name = name;
++        nanobios::ZipEntry meta;
++        if (!isFile(p.path) || !driverEntries(p.path, &meta, &p.lib) || !nanobios::zipMemberRead(p.path, meta, &p.meta))
++            continue;
++        p.version = metaVersion(p.meta);
++        if (p.version.empty() || releaseByVersion(p.version)) continue;
++        p.metaCrc = meta.crc;
++        p.libCrc = p.lib.crc;
++        p.ok = true;
++        found = p;
++        count++;
++    }
++    closedir(d);
++    if (count != 1) return Package();   // none, or which one would be a guess
++    return found;
++}
++
++Result upgrade(const Env& env) {
++    Result r;
++    const Package np = findPackage(env.root + env.etc);
++    if (!np.ok) {
++        r.notes.push_back("no MaliSX2 release in " + env.etc + " to move to");
++        return r;
++    }
++    bool waiting = false, failed = false;
++    std::string lib;   // the new library, inflated the first time it is needed (about 13 MB)
++    bool libTried = false;
++    auto newLib = [&]() -> const std::string* {
++        if (!libTried) {
++            libTried = true;
++            if (!nanobios::zipMemberRead(np.path, np.lib, &lib)) lib.clear();
++        }
++        return lib.empty() ? nullptr : &lib;
++    };
++    auto running = [&](const char* pkg) { return env.running && env.running(pkg); };
++    // A game starting or running: nothing more is written, the rest left for the next run.
++    bool stopped = false;
++    auto stop = [&](const std::string& what) {
++        if (!stopped && env.stop && env.stop()) {
++            stopped = true;
++            r.notes.push_back("a game is starting: " + what + " and the rest left for the next run");
++        }
++        if (stopped) waiting = true;
++        return stopped;
++    };
++    // The driver unpacked in dir (an app's own folder) replaced: its library, then meta.json.
++    auto replaceUnpacked = [&](const std::string& dir) {
++        const std::string* l = newLib();
++        if (!l) {
++            r.notes.push_back(np.name + ": its library could not be read");
++            return false;
++        }
++        removeLeftovers(dir);
++        return nanobios::appFileWrite(dir + "/" + kLib, *l, env.run, env.root)
++               && nanobios::appFileWrite(dir + "/" + kMeta, np.meta, env.run, env.root);
++    };
++    // An earlier release unpacked in dir (Dolphin's and ARMSX2's own folders) moved in place.
++    auto unpacked = [&](const char* pkg, const std::string& dir) {
++        std::string meta;
++        if (!nanobios::appFileRead(dir + "/" + kMeta, &meta, env.root) || !releaseByVersion(metaVersion(meta))) return;
++        if (running(pkg)) {
++            r.notes.push_back(std::string(pkg) + " is running: " + dir + " left for the next run");
++            waiting = true;
++        } else if (stop(dir)) {
++        } else if (replaceUnpacked(dir)) {
++            r.changed.push_back(dir);
++        } else {
++            r.notes.push_back(dir + " could not be written");
++            failed = true;
++        }
++    };
++
++    nanobios::Packages pk;
++    pk.load(env.root + "/data/system/packages.list");
++
++    // Dolphin: its one custom driver.
++    unpacked(kDolphin, env.root + "/data/data/" + kDolphin + "/files/GPUDrivers/Extracted");
++
++    // ARMSX2: the folders named for the releases Thimsy shipped.
++    for (const auto& rel : earlierReleases())
++        unpacked(kArmsx2, env.root + "/data/data/" + kArmsx2 + "/files/drivers/" + rel.armsx2Id);
++
++    // A zip of an earlier release in folder (hakuX's list, or GPU Drivers) replaced by the image's:
++    // the new one copied beside it (owned as its place wants), then the old one removed.
++    auto zips = [&](const std::string& folder, const std::string& pkg) {
++        for (const auto& rel : earlierReleases()) {
++            const std::string old = folder + "/" + rel.zip, dst = folder + "/" + np.name;
++            if (!zipIs(old, rel.metaCrc, rel.libCrc)) continue;
++            if (!pkg.empty() && running(pkg.c_str())) {
++                r.notes.push_back(pkg + " is running: " + old + " left for the next run");
++                waiting = true;
++                continue;
++            }
++            if (stop(old)) continue;
++            std::string top;
++            const int err = nanobios::copyNew(np.path, dst, pkg, pk, nullptr, &top, env.root);
++            // Already there from a run cut off before the removal: kept when it is the new release.
++            if (err != 0 && !(err == EEXIST && zipIs(dst, np.metaCrc, np.libCrc))) {
++                r.notes.push_back(dst + " could not be written: " + strerror(err));
++                failed = true;
++                continue;
++            }
++            if (env.run) env.run({"/system/bin/restorecon", dst}, nullptr, 15000);
++            nanobios::removeAt(old, 0);
++            if (isFile(old)) {
++                r.notes.push_back(old + " could not be removed");
++                failed = true;
++                continue;
++            }
++            r.changed.push_back(old);
++        }
++    };
++
++    // hakuX: its list of packages (first: the driver in use is moved only with the new zip in it).
++    const std::string hakuxList = env.root + "/data/media/0/Android/data/" + kHakux + "/files/gpu_drivers";
++    zips(hakuxList, kHakux);
++    // hakuX: the driver in use, when it came from an earlier release's package (also one this ran on
++    // part way: meta.json moved, the marker not yet).
++    const std::string hakuxDrv = env.root + "/data/data/" + kHakux + "/files/gpu_driver";
++    std::string marker, meta;
++    if (nanobios::appFileRead(hakuxDrv + "/" + kHakuxMarker, &marker, env.root) && releaseByZip(marker)
++        && nanobios::appFileRead(hakuxDrv + "/" + kMeta, &meta, env.root)) {
++        const std::string v = metaVersion(meta);
++        if (releaseByVersion(v) || v == np.version) {
++            // The marker names the new zip only with it in hakuX's list (else hakuX would say the
++            // driver's package is gone): copied there when the list's old zip was not Thimsy's or not there.
++            const std::string inList = hakuxList + "/" + np.name;
++            auto ensureInList = [&]() {
++                if (zipIs(inList, np.metaCrc, np.libCrc)) return 0;
++                std::string top;
++                const int err = nanobios::copyNew(np.path, inList, kHakux, pk, nullptr, &top, env.root);
++                if (err == 0 && env.run) env.run({"/system/bin/restorecon", inList}, nullptr, 15000);
++                return err;
++            };
++            int listErr = 0;
++            if (running(kHakux)) {
++                r.notes.push_back(std::string(kHakux) + " is running: " + hakuxDrv + " left for the next run");
++                waiting = true;
++            } else if (stop(hakuxDrv)) {
++            } else if ((listErr = ensureInList()) == EEXIST) {   // another file of that name: the user's
++                r.notes.push_back(inList + " is not " + np.version + ": " + hakuxDrv + " left as it is");
++            } else if (listErr != 0) {
++                r.notes.push_back(inList + " could not be written: " + strerror(listErr));
++                failed = true;
++            } else if ((v == np.version ? (removeLeftovers(hakuxDrv), true) : replaceUnpacked(hakuxDrv))
++                       && nanobios::appFileWrite(hakuxDrv + "/" + kHakuxMarker, np.name, env.run, env.root)) {
++                r.changed.push_back(hakuxDrv);
++            } else {
++                r.notes.push_back(hakuxDrv + " could not be written");
++                failed = true;
++            }
++        }
++    }
++    // The copy setup put in /sdcard/GPU Drivers on a fresh install (40-added-apps.sh).
++    zips(env.root + "/data/media/0/GPU Drivers", "");
++
++    for (const auto& c : r.changed) ALOGI("malisx2: %s moved to %s", c.c_str(), np.version.c_str());
++    for (const auto& n : r.notes) ALOGW("malisx2: %s", n.c_str());
++    r.outcome = failed ? Outcome::kFailed : waiting ? Outcome::kWaiting
++                                                   : r.changed.empty() ? Outcome::kNothing : Outcome::kDone;
++    return r;
++}
++
++}  // namespace malisx2up
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.h b/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.h
+new file mode 100644
+index 00000000000..7d1e7e7eab5
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.h
+@@ -0,0 +1,128 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The MaliSX2 Vulkan driver an earlier build put in the emulators, moved to the release this system
++// image ships (owner 2026-12-16: "update to the latest MaliSX2"). First-boot setup puts the image's
++// release in place on a fresh install (mods/45-dolphin-malisx2.sh, 45-armsx2-malisx2.sh,
++// 47-hakux-folder.sh, 40-added-apps.sh); an install updated from an earlier build keeps what that
++// build unpacked, as setup changes nothing an app already has. This does it for them, in place:
++//
++//   Dolphin  files/GPUDrivers/Extracted (its one custom driver): the library and meta.json replaced.
++//            GFX.ini's DriverLibName stays as it is (every release's library is libvulkan_malisx2.so).
++//   ARMSX2   files/drivers/<id>, the folder named for a release Thimsy shipped: its library and
++//            meta.json replaced, the folder name kept, so the global and per-game customDriverId that
++//            name it (and their copies on the card, NanoEmuSync) keep working with no settings edit.
++//   hakuX    the package in its GPU driver list (Android/data/<pkg>/files/gpu_drivers) replaced by the
++//            new zip; the driver in use (files/gpu_driver) moved too when it came from that package
++//            (.hakux_package names it), its .hakux_package then naming the new zip.
++//   /sdcard/GPU Drivers   Thimsy's copy of the earlier zip replaced by the new one.
++//
++// Only what is exactly a release Thimsy shipped is changed: a driver unpacked in place by its
++// meta.json's packageVersion (with MaliSX2's vendor and library), a zip by its two members' CRC-32s.
++// Anything else is the user's choice (another driver, a MaliSX2 release they added themselves, the
++// system driver: no driver unpacked, or one unpacked but not picked) and is left as it is; a driver
++// the user picked stays picked, as no setting is written. An app that is running is left until the
++// next run (it may hold the driver open, and writes its own settings when it closes); so is the rest
++// once a game starts (Env::stop), so nothing is written while a game is starting or running. Each file
++// is written to a temp file and renamed over the old one, the library before meta.json and the hakuX
++// marker last, so a run cut off part way is finished by the next; a temp file such a run left
++// (appFileWrite's <name>.<pid>-<tid>.nanotmp, up to 13 MB) is removed by the next.
++//
++// No Android code: host tested (test/unit/NanoMaliSx2Upgrade_test.cpp). Nano runs it when the home
++// starts and each time it is back at the home after a game (maliSx2UpgradeFollow, NanoMenuMaliSx2.cpp).
++// Not in Android mode (Nano does not run there): such an install moves at its first start in Nano mode.
++#pragma once
++
++#include <stdint.h>
++
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "NanoBiosCatalog.h"   // ZipEntry
++#include "NanoBiosUtil.h"
++
++namespace android {
++namespace malisx2up {
++
++inline constexpr const char* kLib = "libvulkan_malisx2.so";   // every release's libraryName
++inline constexpr const char* kMeta = "meta.json";
++inline constexpr const char* kDolphin = "org.dolphinemu.dolphinemu";
++inline constexpr const char* kArmsx2 = "com.armsx2";
++inline constexpr const char* kHakux = "com.rfandango.haku_x";
++inline constexpr const char* kHakuxMarker = ".hakux_package";   // hakuX's GpuDriverHelper PACKAGE_MARKER
++
++// A MaliSX2 release an earlier Thimsy build shipped (mods/added-apps.txt's file line and
++// 45-armsx2-malisx2.sh's DRIVER_ID of that build).
++struct Release {
++    const char* version;    // meta.json's packageVersion
++    const char* zip;        // the zip's name in /system/etc, /sdcard/GPU Drivers and hakuX's list
++    const char* armsx2Id;   // the folder ARMSX2 gives it (CustomDriver.makeId), under files/drivers
++    uint32_t metaCrc;       // the CRC-32 of the zip's meta.json
++    uint32_t libCrc;        // and of its library
++};
++const std::vector<Release>& earlierReleases();   // oldest first
++const Release* releaseByVersion(const std::string& version);
++const Release* releaseByZip(const std::string& zipName);
++
++// The packageVersion a meta.json names when it is MaliSX2's (vendor "malisx2", library kLib); "" else.
++std::string metaVersion(const std::string& metaJson);
++
++// The release the image ships: the one malisx2-*.zip in etcDir that is not an earlier release, with a
++// MaliSX2 meta.json and its library (ok false when there is none, or more than one).
++struct Package {
++    bool ok = false;
++    std::string path, name, version, meta;
++    uint32_t metaCrc = 0, libCrc = 0;
++    nanobios::ZipEntry lib;
++};
++Package findPackage(const std::string& etcDir);
++
++// Whether the zip at path holds exactly meta.json and kLib with these CRC-32s (from its directory).
++bool zipIs(const std::string& path, uint32_t metaCrc, uint32_t libCrc);
++
++struct Env {
++    std::string root;                          // every fixed path is taken under it: "" on the device
++    std::string etc = "/system/etc";           // under root
++    std::function<bool(const std::string& pkg)> running;   // the app has a process
++    nanobios::RunFn run;                       // restorecon after each write (unset: none)
++    std::function<bool()> stop;                // a game is starting or running: write nothing more (kWaiting)
++};
++
++enum class Outcome {
++    kNothing,   // nothing of an earlier release is left (or the image ships none to move to)
++    kDone,      // moved what there was
++    kWaiting,   // an app that has some is running: tried again at the next run
++    kFailed,    // a write failed: tried again at the next run
++};
++struct Result {
++    Outcome outcome = Outcome::kNothing;
++    std::vector<std::string> changed;   // what was moved (the folder or zip, under root)
++    std::vector<std::string> notes;     // why something was left
++};
++Result upgrade(const Env& env);
++
++// Whether a leftover temp file of appFileWrite's for one of the driver's files (libvulkan_malisx2.so,
++// meta.json, .hakux_package): <name>.<digits>-<digits>.nanotmp.
++bool isLeftoverTemp(const std::string& fileName);
++
++// On the device (NanoMenuMaliSx2.cpp): upgrade() in a thread, once storage is up, when the home starts
++// with no game starting, and each time the overlay home is back at the home after a game, until a run
++// finds nothing left or moves it all.
++void maliSx2UpgradeFollow();
++
++}  // namespace malisx2up
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..9af8b426d10 100644
+index dcd7bbaf475..7347dfb4643 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -39556,17 +40000,18 @@ index dcd7bbaf475..9af8b426d10 100644
  #include "NanoMenuDrm.h"
  // Shared utility functions (path helpers, containsInsensitive)
  #include "NanoMenuUtils.h"
-@@ -75,7 +78,9 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -75,7 +78,10 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <aidl/android/hardware/light/HwLight.h>
  
  #include "LibretroRunner.h"
 +#include "NanoHotkeys.h"
++#include "NanoMaliSx2Upgrade.h"   // an earlier build's MaliSX2 moved to the image's, at home start
  #include "DrasticRunner.h"
 +#include "NanoTriggerKeys.h"
  #include <aidl/android/hardware/light/HwLightState.h>
  #include <aidl/android/hardware/light/LightType.h>
  #include <android/binder_manager.h>
-@@ -84,11 +89,14 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -84,11 +90,14 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <android/hardware/light/2.0/ILight.h>
  
  #include "NanoMenu.h"
@@ -39581,7 +40026,7 @@ index dcd7bbaf475..9af8b426d10 100644
  #include "NanoBtStable.h"
  #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
  
-@@ -135,7 +143,7 @@ NanoMenu::NanoMenu()
+@@ -135,7 +144,7 @@ NanoMenu::NanoMenu()
        mMenuScrollTop(0),
        mStickYTriggered(false),
        mStickXTriggered(false),
@@ -39590,7 +40035,7 @@ index dcd7bbaf475..9af8b426d10 100644
        mBrightness(128), mMaxBrightness(255),
        mShowBrightnessBar(false), mBrightnessBarTimer(0),
        mVolume(10), mMaxVolume(15),
-@@ -217,7 +225,7 @@ NanoMenu::NanoMenu()
+@@ -217,7 +226,7 @@ NanoMenu::NanoMenu()
      }
      // Load Quick Resume toggle from persistent property
      mQuickResumeEnabled = android::base::GetBoolProperty(
@@ -39599,7 +40044,7 @@ index dcd7bbaf475..9af8b426d10 100644
  }
  
  void NanoMenu::initSurfaceFlingerPath() {
-@@ -240,18 +248,9 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -240,18 +249,9 @@ void NanoMenu::initSurfaceFlingerPath() {
          return;
      }
  
@@ -39621,7 +40066,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
      mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
      if (mDisplayToken == nullptr) {
-@@ -280,7 +279,8 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -280,7 +280,8 @@ void NanoMenu::initSurfaceFlingerPath() {
      SurfaceComposerClient::Transaction t;
      Rect forcedRes(0, 0, resolution.width, resolution.height);
      Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
@@ -39631,7 +40076,7 @@ index dcd7bbaf475..9af8b426d10 100644
      t.setLayer(control, 0x40000001);
      t.setLayerStack(control, chosenLayerStack);
      t.apply();
-@@ -290,7 +290,7 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -290,7 +291,7 @@ void NanoMenu::initSurfaceFlingerPath() {
      // for the full rationale (phase-bistable dequeue pacing under the SF client
      // composite).
      if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
@@ -39640,7 +40085,7 @@ index dcd7bbaf475..9af8b426d10 100644
      EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
      eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
      // Overlay: don't vsync-block in eglSwapBuffers. SurfaceFlinger latches on
-@@ -326,6 +326,10 @@ NanoMenu::~NanoMenu() {
+@@ -326,6 +327,10 @@ NanoMenu::~NanoMenu() {
      // codec first so the wedged worker unblocks and the join finishes), so this only turns a
      // spurious abort into a clean, if slightly slow, exit; it is never reset (we are exiting).
      mVidTeardownExempt.store(true, std::memory_order_relaxed);
@@ -39651,7 +40096,7 @@ index dcd7bbaf475..9af8b426d10 100644
      // Background workers that are only cleaned up "before the next operation" (a Wi-Fi
      // rescan detaches the previous scan thread, a net test joins the previous one, etc.)
      // are left JOINABLE for the rest of the session once used. This home instance exits
-@@ -432,12 +436,31 @@ static bool nanoForceSfPath() {
+@@ -432,12 +437,31 @@ static bool nanoForceSfPath() {
             strstr(platform, "sharkl") != nullptr;
  }
  
@@ -39683,7 +40128,7 @@ index dcd7bbaf475..9af8b426d10 100644
      // Release any stale "nano_music" kernel wakelock left behind by a previous nano
      // instance that died (LMK / watchdog / crash) while holding it for screen-off
      // playback. Named /sys/power/wake_lock entries persist past process death, and a
-@@ -456,7 +479,9 @@ status_t NanoMenu::readyToRun() {
+@@ -456,7 +480,9 @@ status_t NanoMenu::readyToRun() {
          wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
          if (wl >= 0) { ssize_t n = write(wl, "nano_ota", 8); (void)n; close(wl); }
          property_set("sys.gammaos.nano.ota_busy", "0");
@@ -39693,7 +40138,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
      // On non-Qualcomm SoCs, main() already grabbed DRM master early.
      // On Qualcomm, gEarlyDrmFd is -1 (grab deferred to after skip_nano).
-@@ -620,7 +645,7 @@ status_t NanoMenu::readyToRun() {
+@@ -620,7 +646,7 @@ status_t NanoMenu::readyToRun() {
          // the launch_app/launch_intent props: it runs at every boot and setting
          // launch_intent would make RootWindowContainer auto-launch an app on boot
          // (the user only wants quick-resume to launch, and only when they set it).
@@ -39702,7 +40147,7 @@ index dcd7bbaf475..9af8b426d10 100644
          if (sDrasticQrFastPath) {
              ALOGW("NanoMenu: drastic QR fast-path ACTIVE "
                    "(smoke=%d qr_primed=%d), skipping heavy init",
-@@ -635,6 +660,20 @@ status_t NanoMenu::readyToRun() {
+@@ -635,6 +661,20 @@ status_t NanoMenu::readyToRun() {
          }
      }
  
@@ -39723,7 +40168,7 @@ index dcd7bbaf475..9af8b426d10 100644
      // GammaOS: Nano mode is confirmed active (skip_nano check passed).
      // Run DRM splash now - before any SF/HWC setup. This replaces the
      // bootloader logo with NanoMenu's DRM direct rendering. Skip on
-@@ -688,7 +727,7 @@ status_t NanoMenu::readyToRun() {
+@@ -688,7 +728,7 @@ status_t NanoMenu::readyToRun() {
      // so it can be running alongside us with the same z-layer.
      //
      // CRITICAL: only the HOME nano may do this. The resident OVERLAY process also
@@ -39732,7 +40177,7 @@ index dcd7bbaf475..9af8b426d10 100644
      // service.bootanim.exit and EXITS when it flips to 1 (it reads that as the
      // app-handoff signal). If the overlay set it, the home nano would exit into a
      // blank screen the moment the overlay service starts. The overlay is not the
-@@ -831,7 +870,7 @@ status_t NanoMenu::readyToRun() {
+@@ -831,7 +871,7 @@ status_t NanoMenu::readyToRun() {
                  eglTerminate(display);
                  display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
                  eglInitialize(display, nullptr, nullptr);
@@ -39741,7 +40186,7 @@ index dcd7bbaf475..9af8b426d10 100644
              }
              if (config == nullptr) {
                  ALOGE("NanoMenu: EGL config still null after polling %dms, "
-@@ -892,7 +931,49 @@ status_t NanoMenu::readyToRun() {
+@@ -892,7 +932,50 @@ status_t NanoMenu::readyToRun() {
          initXmbSystems();
          loadXmbRecent();
          loadCollections();
@@ -39789,10 +40234,11 @@ index dcd7bbaf475..9af8b426d10 100644
 +        retroarchHealStart(false);   // the home starts at boot and after every game
 +        hakuxFoldersFollow();
 +        romSeedFollow();
++        malisx2up::maliSx2UpgradeFollow();   // not at the overlay's start at a game launch (it checks)
      }
      openInputDevices();
      if (!sDrasticQrFastPath) {
-@@ -1088,18 +1169,14 @@ status_t NanoMenu::readyToRun() {
+@@ -1088,18 +1171,14 @@ status_t NanoMenu::readyToRun() {
          }
          if (ids.empty()) { ALOGE("No displays found"); return NAME_NOT_FOUND; }
  
@@ -39819,7 +40265,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
          mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
          if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
-@@ -1130,7 +1207,7 @@ status_t NanoMenu::readyToRun() {
+@@ -1130,7 +1209,7 @@ status_t NanoMenu::readyToRun() {
          Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
          // Overlay must not retarget the display projection (the running app
          // owns it); only the home instance forces the projection/size.
@@ -39828,7 +40274,7 @@ index dcd7bbaf475..9af8b426d10 100644
              t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
          }
          // A very high Z so the overlay sits above app + system windows.
-@@ -1261,6 +1338,15 @@ void NanoMenu::nanoRestorePerfClock() {
+@@ -1261,6 +1340,15 @@ void NanoMenu::nanoRestorePerfClock() {
      nanoApplyPerfClock(mode);
  }
  
@@ -39844,7 +40290,7 @@ index dcd7bbaf475..9af8b426d10 100644
  // drastic-nano parks the user's global performance mode in persist.gammaos.drastic.perf_restore
  // while a game with a per-game mode runs and restores it at exit. The home repeats the restore
  // whenever it takes over (a fresh start after session_done, a crashed or killed session, a
-@@ -1464,8 +1550,11 @@ bool NanoMenu::threadLoop() {
+@@ -1464,8 +1552,11 @@ bool NanoMenu::threadLoop() {
  
      // readyToRun() sets service.bootanim.exit=1 to kill the vendor bootanim.
      // Reset it here so our own exit check (further below) doesn't immediately
@@ -39858,7 +40304,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
      // Wait for persistent properties to load before reading any persist.*
      // values. readyToRun() used to wait for ro.persistent_properties.ready
-@@ -1538,10 +1627,9 @@ bool NanoMenu::threadLoop() {
+@@ -1538,10 +1629,9 @@ bool NanoMenu::threadLoop() {
          }
      }
  
@@ -39871,7 +40317,7 @@ index dcd7bbaf475..9af8b426d10 100644
      mXmbMode = android::base::GetBoolProperty(
              "persist.gammaos.nano.xmb_mode", false);
      // PS3 XMB layout (NanoMenuPS3Menu.cpp). Dev-gated during build-up; takes
-@@ -1549,11 +1637,11 @@ bool NanoMenu::threadLoop() {
+@@ -1549,11 +1639,11 @@ bool NanoMenu::threadLoop() {
      mPs3Xmb = android::base::GetBoolProperty(
              "persist.gammaos.nano.ps3xmb", true);   // default on when the prop is unset
      // DSi System Menu theme: an optional home theme that takes priority over the PS3
@@ -39886,7 +40332,7 @@ index dcd7bbaf475..9af8b426d10 100644
      // The separate persist.gammaos.nano.minima bool is still honoured as a fallback so a device already
      // toggled to Minima stays there across the enum migration.
      int homeTheme = android::base::GetIntProperty("persist.gammaos.nano.ndstheme", 0);
-@@ -1597,38 +1685,7 @@ bool NanoMenu::threadLoop() {
+@@ -1597,38 +1687,7 @@ bool NanoMenu::threadLoop() {
              "persist.gammaos.nano.ps3xmb.controlcenter", false);
      ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
            mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
@@ -39926,7 +40372,7 @@ index dcd7bbaf475..9af8b426d10 100644
      // Re-read wallpaper effect (constructor ran before persist props loaded)
      {
          char wallpaper[PROPERTY_VALUE_MAX] = {};
-@@ -1741,7 +1798,8 @@ bool NanoMenu::threadLoop() {
+@@ -1741,7 +1800,8 @@ bool NanoMenu::threadLoop() {
          // window) and hand off to the DrasticSf host activity, which renders the real
          // preview through SurfaceFlinger. This does not depend on the (persist, factory-
          // reset-clearable) backend/gate props being set. No effect on DRM-direct SoCs.
@@ -39936,7 +40382,7 @@ index dcd7bbaf475..9af8b426d10 100644
          bool splashHandoff = nanoForceSfPath() || (dnGate && (dnBackend == "sf" || dnBackend == "auto"));
          void maybeNanoScreenshot();   // defined in NanoMenuRender.cpp
          if (splashHandoff) {
-@@ -1837,7 +1895,10 @@ bool NanoMenu::threadLoop() {
+@@ -1837,7 +1897,10 @@ bool NanoMenu::threadLoop() {
                      const bool isTouch = (itn != mInputFdNames.end()
                                            && itn->second == touchDev);
                      while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {
@@ -39947,7 +40393,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          if (isTouch) {
                              // Bottom digitizer -> DS touchscreen.
                              if (ie.type == EV_ABS) {
-@@ -1870,14 +1931,15 @@ bool NanoMenu::threadLoop() {
+@@ -1870,14 +1933,15 @@ bool NanoMenu::threadLoop() {
                              continue;
                          }
                          // Gamepad -> DS buttons (Nintendo face layout, same mapping as
@@ -39965,7 +40411,7 @@ index dcd7bbaf475..9af8b426d10 100644
                              case BTN_SOUTH:  bit(DrasticRunner::kDsBtnA);      break;
                              case BTN_EAST:   bit(DrasticRunner::kDsBtnB);      break;
                              case BTN_NORTH:  bit(DrasticRunner::kDsBtnX);      break;
-@@ -1909,6 +1971,7 @@ bool NanoMenu::threadLoop() {
+@@ -1909,6 +1973,7 @@ bool NanoMenu::threadLoop() {
                          }
                      }
                  }
@@ -39973,7 +40419,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  // Recompute the DS stylus position when a touch frame closed. Map the
                  // raw digitizer (its real ABS range) to DS coords 0..255 x 0..191,
                  // applying the CC's per-panel swap/flip calibration.
-@@ -2423,12 +2486,15 @@ bool NanoMenu::threadLoop() {
+@@ -2423,12 +2488,15 @@ bool NanoMenu::threadLoop() {
                  for (int fd : mInputFds) {
                      struct input_event ev;
                      while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -39990,7 +40436,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                  if (pressed && !backWasDown) {
                                      backPressStartMs =
                                              elapsedRealtime();
-@@ -2457,10 +2523,10 @@ bool NanoMenu::threadLoop() {
+@@ -2457,10 +2525,10 @@ bool NanoMenu::threadLoop() {
                                  if (pressed) dsBtnMask |=  mask;
                                  else         dsBtnMask &= ~mask;
                              };
@@ -40005,7 +40451,7 @@ index dcd7bbaf475..9af8b426d10 100644
                              case BTN_SOUTH:   bit(DrasticRunner::kDsBtnA);     break;
                              case BTN_EAST:    bit(DrasticRunner::kDsBtnB);     break;
                              case BTN_NORTH:   bit(DrasticRunner::kDsBtnX);     break;
-@@ -2497,6 +2563,7 @@ bool NanoMenu::threadLoop() {
+@@ -2497,6 +2565,7 @@ bool NanoMenu::threadLoop() {
                      }
                      if (qrCancelled) break;
                  }
@@ -40013,7 +40459,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  if (qrCancelled) break;
  
                  // Long-press BACK (3s) exits to XMB. Checked every
-@@ -3284,6 +3351,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3284,6 +3353,11 @@ if (sRingPrimedCount >= 2) {
                  ALOGW("Quick Resume: qr_core=drastic reached libretro "
                        "branch unexpectedly (sDrasticQrFastPath=%d) -- "
                        "skipping libretro launch", sDrasticQrFastPath ? 1 : 0);
@@ -40025,7 +40471,7 @@ index dcd7bbaf475..9af8b426d10 100644
              } else if (!qrRom.empty() && !qrCore.empty()) {
                  // GammaOS: Ensure rotation uniforms are set for the QR screens.
                  // The QR path runs before render(), which uploads the matrix
-@@ -3579,13 +3651,17 @@ if (sRingPrimedCount >= 2) {
+@@ -3579,13 +3653,17 @@ if (sRingPrimedCount >= 2) {
                                  // to the libretro core.
                                  for (int fd : mInputFds) {
                                      struct input_event ev;
@@ -40045,7 +40491,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                                  if (pressed && !backWasDown) {
                                                      backPressStartMs =
                                                              elapsedRealtime();
-@@ -3607,7 +3683,8 @@ if (sRingPrimedCount >= 2) {
+@@ -3607,7 +3685,8 @@ if (sRingPrimedCount >= 2) {
                                                  backWasDown = pressed;
                                                  continue;
                                              }
@@ -40055,7 +40501,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                              case BTN_A:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_A, pressed); break;
                                              case BTN_B:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_B, pressed); break;
                                              case BTN_X:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_X, pressed); break;
-@@ -3626,7 +3703,13 @@ if (sRingPrimedCount >= 2) {
+@@ -3626,7 +3705,13 @@ if (sRingPrimedCount >= 2) {
                                              case KEY_RIGHT:  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_RIGHT, pressed); break;
                                              }
                                          } else if (ev.type == EV_ABS) {
@@ -40070,7 +40516,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                                  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_LEFT, ev.value < 0);
                                                  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_RIGHT, ev.value > 0);
                                              } else if (ev.code == ABS_HAT0Y) {
-@@ -3649,6 +3732,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3649,6 +3734,7 @@ if (sRingPrimedCount >= 2) {
                                      }
                                      if (qrCancelled) break;
                                  }
@@ -40078,7 +40524,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
                                  // Long-press BACK (3s) exits to XMB -- but only before the
                                  // handoff has fired. Once do_launch is out and RetroArch is
-@@ -3706,7 +3790,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3706,7 +3792,7 @@ if (sRingPrimedCount >= 2) {
                                      if (!handoffFired) {
                                          if (handoffStorageWaitMs == 0)
                                              handoffStorageWaitMs = elapsedRealtime();
@@ -40087,7 +40533,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                          // Bounded: after 30s of storage never
                                          // reporting ready, hand off anyway. The
                                          // relaunch monitor in SystemServer holds
-@@ -3732,6 +3816,14 @@ if (sRingPrimedCount >= 2) {
+@@ -3732,6 +3818,14 @@ if (sRingPrimedCount >= 2) {
                                              // bypass the slow init property-trigger chain.
                                              ALOGI("Quick Resume: handoff to RetroArch, "
                                                    "holding preview until app_drawn");
@@ -40102,7 +40548,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                              handoffFade = true;
                                              // Clear app_drawn so a stale =1 from a previous boot
                                              // cannot make us exit before RetroArch actually draws.
-@@ -3752,6 +3844,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3752,6 +3846,7 @@ if (sRingPrimedCount >= 2) {
                                              }
                                              property_set("sys.gammaos.nano.return_recent", "0");
                                              property_set("sys.gammaos.nano.drop_input", "1");
@@ -40110,7 +40556,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                              // Direct: trigger the relaunch monitor immediately.
                                              property_set("sys.gammaos.nano.do_launch", "1");
                                              nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
-@@ -3967,7 +4060,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3967,7 +4062,7 @@ if (sRingPrimedCount >= 2) {
                                      // conditions already true at entry) does not present
                                      // an undefined (black) SF window buffer.
                                      if (frame > 0 && bc[0] == '1'
@@ -40119,7 +40565,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                          break;
                                  }
                                  // Drain input; the splash is inert.
-@@ -3975,8 +4068,10 @@ if (sRingPrimedCount >= 2) {
+@@ -3975,8 +4070,10 @@ if (sRingPrimedCount >= 2) {
                                  for (int fd : mInputFds) {
                                      if (fd < 0) continue;
                                      while (read(fd, &iev, sizeof(iev)) ==
@@ -40131,7 +40577,7 @@ index dcd7bbaf475..9af8b426d10 100644
                                  drmFrameBegin();
                                  // Dark-blue loading backdrop (matches the exit
                                  // "Loading..." splash) instead of pure black, so a
-@@ -4026,9 +4121,13 @@ if (sRingPrimedCount >= 2) {
+@@ -4026,9 +4123,13 @@ if (sRingPrimedCount >= 2) {
                          // init action-queue latency, and the legacy
                          // nano_retroarch prop keeps its init side effects
                          // (bootanim exit).
@@ -40145,7 +40591,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          property_set("sys.gammaos.nano.do_launch", "1");
                          nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                          property_set("service.bootanim.nano_retroarch", "1");
-@@ -4045,6 +4144,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4045,6 +4146,7 @@ if (sRingPrimedCount >= 2) {
      bool stockClocksApplied = false;
      int64_t bootCompletedDetectedMs = 0;
      while (!exitPending() && !mExitRequested) {
@@ -40153,7 +40599,7 @@ index dcd7bbaf475..9af8b426d10 100644
          // Render-thread liveness for the watchdog. Bump the heartbeat once per loop
          // iteration (not only inside render()). EVERY intentional render-thread park
          // below - the overlay screen-off idle poll, the hidden-overlay prop-wait, the
-@@ -4057,7 +4157,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4057,7 +4159,11 @@ if (sRingPrimedCount >= 2) {
          // (This is the structural fix for the overlay audio dying ~8s into sleep:
          // the screen-off park at ~3455 used to skip render() and freeze the heartbeat.)
          mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -40165,7 +40611,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
          // GammaOS hardware-rotate (force-SF): SurfaceFlinger is pinned at ROTATION_0 for nano's
          // layer (DisplayRotation forces the angle from sys.gammaos.rotate.state whenever nano is
-@@ -4156,6 +4260,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4156,6 +4262,7 @@ if (sRingPrimedCount >= 2) {
                  // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                  // thrash. overlayGpuUnpark rebuilds it before the next raise.
                  if (!mOverlayGpuParked) overlayGpuPark();
@@ -40173,7 +40619,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  // KEY_ALL_APPLICATIONS: toggle the Control Center visible over ANY running app. Drained here
                  // (before the controlCenterActive() gate) so it works from every park sub-case, including a
                  // dual-stack app where the CC is otherwise inactive - toggling it on flips controlCenterActive()
-@@ -4340,7 +4445,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4340,7 +4447,10 @@ if (sRingPrimedCount >= 2) {
                          property_set("sys.gammaos.nano.cc.active", "1");
                      // Seed the idle timer on the activation edge so a freshly shown CC does not instantly
                      // auto-sleep. mCcActiveSeeded is cleared on teardown, so it re-arms per activation.
@@ -40185,7 +40631,7 @@ index dcd7bbaf475..9af8b426d10 100644
                      // System IME up on the bottom panel: on a dual-screen device the soft keyboard is pinned
                      // to display 0, exactly where the CC renders, so the CC occludes it. HIDE the CC and stop
                      // rendering it while the keyboard is shown so it appears and is touchable (drop_input is
-@@ -4392,6 +4500,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4392,6 +4502,7 @@ if (sRingPrimedCount >= 2) {
                      if (ccIdleMs > 0 && !mCcSleeping && mCcSleepDir >= 0 && (ccNowMs - mCcLastTouchMs) >= ccIdleMs) {
                          ccBeginSleep();
                      }
@@ -40193,7 +40639,7 @@ index dcd7bbaf475..9af8b426d10 100644
                      renderControlCenterFrame();
                      // Focus ring over the TOP app: here the CC pins the controller to the top, so a focus
                      // change fires a top-panel ring. The CC just rendered the bottom; present the ring on
-@@ -4486,11 +4595,32 @@ if (sRingPrimedCount >= 2) {
+@@ -4486,11 +4597,32 @@ if (sRingPrimedCount >= 2) {
                      static unsigned sParkOrientCounter = 0;
                      if ((sParkOrientCounter++ & 3u) == 0) orientationTick();
                  }
@@ -40227,7 +40673,7 @@ index dcd7bbaf475..9af8b426d10 100644
              overlayUpdateSurfaceSize();
          }
  
-@@ -4502,7 +4632,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4502,7 +4634,7 @@ if (sRingPrimedCount >= 2) {
          // Its own prop: sys.gammaos.nano.launch_rom is the quick-resume hand-off
          // nano itself sets for every libretro launch, and reading that here sent
          // every RetroArch game into drastic-nano.
@@ -40236,7 +40682,7 @@ index dcd7bbaf475..9af8b426d10 100644
              char lr[PROPERTY_VALUE_MAX] = {};
              property_get("sys.gammaos.nano.drastic_launch_rom", lr, "");
              if (lr[0]) {
-@@ -4555,8 +4685,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4555,8 +4687,11 @@ if (sRingPrimedCount >= 2) {
              // renders its SF layer. Opt-in via the backend property; the
              // dual-display RG DS and every DRM-direct default keep
              // backend=auto/drm and take the unchanged handshake below.
@@ -40249,7 +40695,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  ALOGW("drastic nano: SF mode -- launching DrasticSf via launch_app");
                  // Launch the DrasticSf host activity through the SAME path a
                  // normal app (e.g. the store) uses: set launch_app and let the
-@@ -4615,7 +4748,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4615,7 +4750,7 @@ if (sRingPrimedCount >= 2) {
              // fade->mExitRequested handoff never run, and the occlusion guard below is
              // not reached. A fixed 260ms here used to cut the DSi card lift short.
              if (mLaunchFadeStart == 0) mLaunchFadeStart = uptimeMillis();
@@ -40258,7 +40704,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  render();
                  mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
                  continue;
-@@ -4623,7 +4756,9 @@ if (sRingPrimedCount >= 2) {
+@@ -4623,7 +4758,9 @@ if (sRingPrimedCount >= 2) {
              // DSi theme: persist the carousel nav path so the fresh return process comes back
              // to the launched card (pollInput does this for every other launch; this path
              // exits below without ever reaching it).
@@ -40268,19 +40714,24 @@ index dcd7bbaf475..9af8b426d10 100644
              // Clear the stale stock-DraStic launch state the standalone XMB launch
              // path set (launch_app=com.dsemu.drastic + launch_intent=file). This
              // DRM-direct path runs the drastic-nano BINARY via start=1 and never uses
-@@ -4731,6 +4866,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4731,6 +4868,16 @@ if (sRingPrimedCount >= 2) {
              if (!sAlPi) sAlPi = __system_property_find("sys.gammaos.nano.app_launched");
              if (sAlPi) { uint32_t s = __system_property_serial(sAlPi); if (s != sAlSer) { sAlSer = s; sAlVal = property_get_bool("sys.gammaos.nano.app_launched", false); } }
              else sAlVal = false;
 +            // Back at the home after a game or app: the overlay stays the home until reboot, so hakuX's
-+            // folders follow a card put in meanwhile here, as the home's start does.
++            // folders follow a card put in meanwhile here, as the home's start does; so does the
++            // MaliSX2 upgrade (an app that was running, or a game that started, left it waiting).
 +            static bool sAlPrev = false;
-+            if (mOverlayMode && sAlPrev && !sAlVal) { hakuxFoldersFollow(); romSeedFollow(); }
++            if (mOverlayMode && sAlPrev && !sAlVal) {
++                hakuxFoldersFollow();
++                romSeedFollow();
++                malisx2up::maliSx2UpgradeFollow();
++            }
 +            sAlPrev = sAlVal;
              if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");
              if (sSoPi) { uint32_t s = __system_property_serial(sSoPi); if (s != sSoSer) { sSoSer = s; sSoVal = property_get_bool("sys.gammaos.nano.show_overlay", false); } }
              else sSoVal = false;
-@@ -4825,6 +4965,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4825,6 +4972,11 @@ if (sRingPrimedCount >= 2) {
                  // Parked (occluded by the foreground app): render() is skipped, so
                  // keep the watchdog heartbeat alive or it aborts this process after 8s.
                  mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -40292,7 +40743,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  // Occluded by a foreground app. If the music player was minimized into the
                  // background, free any Canyon/Globe visualizer GL now (a leave fade may have
                  // been interrupted mid-ramp before musicTick could free it), so the vis GL
-@@ -4835,12 +4980,18 @@ if (sRingPrimedCount >= 2) {
+@@ -4835,12 +4987,18 @@ if (sRingPrimedCount >= 2) {
                  // a foreground app). Idempotent.
                  videoHardFree();
                  scraperFreeBoxart();   // never let scraped cover textures linger behind an app
@@ -40312,7 +40763,7 @@ index dcd7bbaf475..9af8b426d10 100644
          checkInputHotplug();
          // Offer the "Run on primary screen" prompt when system_server has flagged a dual-screen
          // app. Self-guards to the home root with no other modal up and no app foreground.
-@@ -4863,7 +5014,17 @@ if (sRingPrimedCount >= 2) {
+@@ -4863,7 +5021,17 @@ if (sRingPrimedCount >= 2) {
              mLaunchPending = false;
              mShowLaunchBusy = false;
              mLaunchBusyTimer = 0;
@@ -40331,7 +40782,7 @@ index dcd7bbaf475..9af8b426d10 100644
          }
  
          // Adaptive framerate:
-@@ -4908,10 +5069,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4908,10 +5076,10 @@ if (sRingPrimedCount >= 2) {
          bool ps3Settled = mPs3Xmb && !mPs3CatAnimActive
                         && mPs3ItemAnimStart < 0.0f && mPs3SubAnimStart < 0.0f
                         && mOverlayEnterStart < 0.0f
@@ -40344,7 +40795,7 @@ index dcd7bbaf475..9af8b426d10 100644
                         && !pspClockActive
                         && !ps3bg::themeFading();
          int frameTimeUs;
-@@ -4944,6 +5105,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4944,6 +5112,7 @@ if (sRingPrimedCount >= 2) {
          } else {
              frameTimeUs = 100000; // 10fps idle
          }
@@ -40352,7 +40803,7 @@ index dcd7bbaf475..9af8b426d10 100644
          // Measure real frame delta for animations
          {
              struct timespec ts;
-@@ -5046,15 +5208,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5046,15 +5215,14 @@ if (sRingPrimedCount >= 2) {
              // user's mode when it returns (the framework drives display standby for the
              // overlay, but not the CPU clocks). Also fully close the home audio: the DSi
              // menu_ambiance BGM must NOT keep playing behind a dark screen, and a merely
@@ -40372,7 +40823,7 @@ index dcd7bbaf475..9af8b426d10 100644
              }
              else if (!screenOff && sOvlPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sOvlPwrSave = false; }
              // The framework drives suspend for the overlay; release the BT bluesleep
-@@ -5079,13 +5240,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5079,13 +5247,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sOvlAudioWake = true;
                  }
@@ -40387,7 +40838,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track promptly)
                  continue;
              }
-@@ -5095,6 +5250,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5095,6 +5257,7 @@ if (sRingPrimedCount >= 2) {
                  sOvlAudioWake = false;
              }
              if (screenOff) {
@@ -40395,7 +40846,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  usleep(250000);   // 4Hz idle poll while the panel is off (no audio)
                  continue;
              }
-@@ -5119,17 +5275,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5119,17 +5282,14 @@ if (sRingPrimedCount >= 2) {
              static bool sSfPwrSave = false;
              if (screenOff && !sSfPwrSave) {
                  // Fully close nano's home audio behind the dark panel. Stopping the
@@ -40417,7 +40868,7 @@ index dcd7bbaf475..9af8b426d10 100644
              }
              else if (!screenOff && sSfPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sSfPwrSave = false; }
              // Release the BT bluesleep wakelock (BT off) on framework-driven screen-off
-@@ -5145,12 +5298,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5145,12 +5305,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sSfAudioWake = true;
                  }
@@ -40431,7 +40882,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track)
                  continue;
              }
-@@ -5162,10 +5310,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5162,10 +5317,14 @@ if (sRingPrimedCount >= 2) {
              if (screenOff) {
                  // The screen stays on during a system update: wake it again (see otaScreenOffTick).
                  if (mOtaFlowActive) otaScreenOffTick();
@@ -40446,7 +40897,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
          // GammaOS: DSi theme idle. The DSi home has no continuous animation once the
          // carousel has landed, yet the loop above paces it like the XMB wave (60 fps,
-@@ -5176,9 +5328,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5176,9 +5335,12 @@ if (sRingPrimedCount >= 2) {
          // identical frames. When nothing on either panel is in motion and there has
          // been no input for 1.5 s, skip the render and the present (the scanout keeps
          // the last frame), wait on the input fds so a press wakes the loop at once,
@@ -40462,7 +40913,7 @@ index dcd7bbaf475..9af8b426d10 100644
          bool ndsIdleSkip = false;
          {
              static int64_t sNdsLastDrawMs = 0;
-@@ -5204,53 +5359,113 @@ if (sRingPrimedCount >= 2) {
+@@ -5204,53 +5366,113 @@ if (sRingPrimedCount >= 2) {
              const bool esdeQuiet = mEsdeTheme && !mNdsTheme && !mMinimaTheme && !mEsdeWantsFastFrame
                  && !mPs3OptActive && !mPs3OptClosing;
              const bool ndsSettled = (ndsQuiet || minimaQuiet || esdeQuiet) && mPs3Xmb && !mOverlayMode && sNdsIdleRedrawMs > 0
@@ -40555,16 +41006,16 @@ index dcd7bbaf475..9af8b426d10 100644
 +                if (mEsdeTheme) {   // a theme dropped on the card (it polls every 1.5 s; no GL)
 +                    esdeSdcardThemesTick();
 +                    waitMs = std::min<int64_t>(waitMs, 1500);
-                 }
--                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
--                if (nf > 0) poll(pfds, nf, (int)waitMs);
--                else usleep((useconds_t)(waitMs * 1000));
++                }
 +                if (ambiance) waitMs = std::min<int64_t>(waitMs, 50);
 +                if (!mMpQueue.empty() && mMusicPlayer.isPlaying()) {   // wake for mpAutoAdvance at the track's end
 +                    const double dur = mMusicPlayer.duration(), left = dur - mMusicPlayer.position();
 +                    if (dur > 0.0 && left > -1.0)
 +                        waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(20, (int64_t)(left * 1000.0) + 20));
-+                }
+                 }
+-                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
+-                if (nf > 0) poll(pfds, nf, (int)waitMs);
+-                else usleep((useconds_t)(waitMs * 1000));
 +                if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
 +                if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
 +                    waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
@@ -40603,7 +41054,7 @@ index dcd7bbaf475..9af8b426d10 100644
              ndsSfxPreload(NDS_SFX_LAUNCH);
          }
  
-@@ -5315,7 +5530,11 @@ if (sRingPrimedCount >= 2) {
+@@ -5315,7 +5537,11 @@ if (sRingPrimedCount >= 2) {
              int64_t frameStartUs = mLastFrameNs / 1000LL;
              int64_t elapsedUs = nowUs - frameStartUs;
              int64_t remainUs = (int64_t)frameTimeUs - elapsedUs;
@@ -40616,7 +41067,7 @@ index dcd7bbaf475..9af8b426d10 100644
          }
  
          // Check every ~0.5s if an external trigger requested exit
-@@ -5324,13 +5543,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5324,13 +5550,13 @@ if (sRingPrimedCount >= 2) {
          if (++exitCheckCounter >= exitCheckInterval) {
              exitCheckCounter = 0;
              // Test hook: sys.gammaos.nano.direct_test=<wav> plays that file through the direct
@@ -40632,7 +41083,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  }
              }
              // GammaOS Nano orientation: publish the foreground-aware orientation
-@@ -5406,7 +5625,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5406,7 +5632,7 @@ if (sRingPrimedCount >= 2) {
                      // skipped while the setup wizard runs (below), so applyBrightness ran here every
                      // tick for the whole wizard: each call forked a shell on the render thread that
                      // ran a Java `settings put` (measured 4 forks a second, 70 to 100 ms frames, the
@@ -40641,7 +41092,7 @@ index dcd7bbaf475..9af8b426d10 100644
                      // already asserted by the first call; a changed value re-asserts through it.
                      static int sBootAssertedValue = -1;
                      if (sBootAssertedValue != mBrightness) {
-@@ -5525,7 +5744,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5525,7 +5751,12 @@ if (sRingPrimedCount >= 2) {
                          // into view; otherwise keep the cursor where it was.
                          if (!mPs3Stack.empty() && mPs3Stack.back().title == "Applications") {
                              int keep = mPs3Stack.back().sel;
@@ -40654,7 +41105,7 @@ index dcd7bbaf475..9af8b426d10 100644
                              int n = (int)mPs3Stack.back().items.size();
                              int target = -1;
                              if (!newPkg.empty())
-@@ -5546,6 +5770,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5546,6 +5777,7 @@ if (sRingPrimedCount >= 2) {
                              else if (n <= 0) mPs3Stack.back().sel = 0;
                              else { if (keep < 0) keep = 0; if (keep > n - 1) keep = n - 1;
                                     mPs3Stack.back().sel = keep; }
@@ -40662,7 +41113,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          }
                          // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                          if (mMenuState == MENU_APPS) {
-@@ -5585,26 +5810,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5585,26 +5817,12 @@ if (sRingPrimedCount >= 2) {
              if (sDrmActive && sDrmZeroCopy && drmSuspendCycleDetected()) {
                  ALOGW("NanoMenu DRM: resumed from suspend, re-committing the modeset");
                  drmResumeRecommit();
@@ -40694,7 +41145,7 @@ index dcd7bbaf475..9af8b426d10 100644
              // GammaOS: Defensive recovery for the secondary (wallpaper-only)
              // displays. After exiting a DualStack app, DualStackController
              // tears down its forced tall size via clearForcedDisplaySize,
-@@ -5618,7 +5829,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5618,7 +5836,12 @@ if (sRingPrimedCount >= 2) {
              // secondary display states each ~0.5s and re-apply ROTATION_0
              // whenever the rotation drifts. Cheap: bounded by the number of
              // secondary displays (typically one).
@@ -40708,7 +41159,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  const sp<IBinder>& token = mSecondaryDisplayTokens[i];
                  if (token == nullptr) continue;
                  ui::DisplayState state;
-@@ -5680,6 +5896,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5680,6 +5903,7 @@ if (sRingPrimedCount >= 2) {
                      property_get("sys.boot_completed", val, "0");
                      if (!strcmp(val, "1")) {
                          mXmbBootCompleted = true;
@@ -40716,7 +41167,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          // During the first-run setup wizard the device is under heavy memory
                          // pressure (RetroArch/ROM extraction). Defer the initial ROM scan, which
                          // reads and caches every share, until setup finishes. finishSetupWizard()
-@@ -5701,6 +5918,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5701,6 +5925,7 @@ if (sRingPrimedCount >= 2) {
                              auto& sys = mXmbSystems[i];
                              auto& res = mBgScanResults[i];
                              if (!sys.enabled) continue;   // disabled systems are never scanned
@@ -40724,7 +41175,7 @@ index dcd7bbaf475..9af8b426d10 100644
                              // Guard: don't replace with fewer ROMs when storage
                              // is partially mounted. Two checks:
                              // 1. Path count: if fewer source dirs, storage not ready
-@@ -5830,6 +6048,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5830,6 +6055,13 @@ if (sRingPrimedCount >= 2) {
                  // the media drains below) because a scrape runs while the user is
                  // deep in the Settings submenu with the progress modal up.
                  scraperDrainResults();
@@ -40738,7 +41189,7 @@ index dcd7bbaf475..9af8b426d10 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5854,9 +6079,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5854,9 +6086,12 @@ if (sRingPrimedCount >= 2) {
                      // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                      // setup.sh extraction I/O). Already unreachable in setup because the initial
                      // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
@@ -40753,7 +41204,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          forceRescanAllSystems();
                      }
                  }
-@@ -5890,7 +6118,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +6125,7 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -40762,7 +41213,7 @@ index dcd7bbaf475..9af8b426d10 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5899,10 +6127,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5899,10 +6134,13 @@ if (sRingPrimedCount >= 2) {
                      // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                      // so all content is discovered/loaded then instead of during the memory-critical window.
                      // The reload waits out a running scan thread (it reads
@@ -40780,7 +41231,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          && systemsConfigStamp() != mSystemsCfgStamp) {
                          ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
                          {
-@@ -5934,8 +6165,9 @@ if (sRingPrimedCount >= 2) {
+@@ -5934,8 +6172,9 @@ if (sRingPrimedCount >= 2) {
                      // Mouse mode must not survive an app's exit or crash into the home.
                      mouseModeHomeGuard();
                      // A scan deferred because external storage was not mounted yet
@@ -40792,7 +41243,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          musicScanAsync();
                      if (mMusicLoaded && !mMusicScanRunning
                          && musicConfigStamp() != mMusicCfgStamp) {
-@@ -5944,7 +6176,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5944,7 +6183,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Photo library: same drain / pending-retry / external-reload as music.
                      photoDrainScanResults();
@@ -40801,7 +41252,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          photoScanAsync();
                      if (mPhotoLoaded && !mPhotoScanRunning
                          && photoConfigStamp() != mPhotoCfgStamp) {
-@@ -5953,7 +6185,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5953,7 +6192,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Video library: same drain / pending-retry / external-reload as music.
                      videoDrainScanResults();
@@ -40810,7 +41261,7 @@ index dcd7bbaf475..9af8b426d10 100644
                          videoScanAsync();
                      if (mVideoLoaded && !mVideoScanRunning
                          && videoConfigStamp() != mVideoCfgStamp) {
-@@ -5967,6 +6199,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5967,6 +6206,7 @@ if (sRingPrimedCount >= 2) {
                          mMusicCatsStale = false;
                          mPhotoCatsStale = false;
                          mVideoCatsStale = false;
@@ -40818,7 +41269,7 @@ index dcd7bbaf475..9af8b426d10 100644
                      }
                  }
              }
-@@ -5991,11 +6224,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +6231,13 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -40832,7 +41283,7 @@ index dcd7bbaf475..9af8b426d10 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +6239,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +6246,12 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -40851,7 +41302,7 @@ index dcd7bbaf475..9af8b426d10 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6066,8 +6300,10 @@ if (sRingPrimedCount >= 2) {
+@@ -6066,8 +6307,10 @@ if (sRingPrimedCount >= 2) {
              char launched[PROPERTY_VALUE_MAX] = {};
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
@@ -40863,7 +41314,7 @@ index dcd7bbaf475..9af8b426d10 100644
                  drmFrameBegin();
                  if (sDrmGlRotation && sDrmZeroCopy) {
                      glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-@@ -6102,6 +6338,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6102,6 +6345,11 @@ if (sRingPrimedCount >= 2) {
          }
      }
  
@@ -40875,7 +41326,7 @@ index dcd7bbaf475..9af8b426d10 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6157,7 +6398,140 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +6405,140 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
@@ -50372,6 +50823,114 @@ index 7cd46bc48d1..4d312ba4a82 100644
          it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
          out.items.push_back(std::move(it));
      }
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMaliSx2.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMaliSx2.cpp
+new file mode 100644
+index 00000000000..d420efc6f9e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMaliSx2.cpp
+@@ -0,0 +1,102 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The MaliSX2 driver an earlier build put in Dolphin, ARMSX2 and hakuX moved to the image's release
++// (NanoMaliSx2Upgrade.h), at the home: when the home starts (the boot home) and each time the overlay
++// home is back at the home after a game (NanoMenu.cpp, beside hakuxFoldersFollow). The overlay
++// process starts as the first game launches (app_launched=1): then it does nothing until the home is
++// back, and a run stops writing as soon as a game starts (Env::stop), so it never writes while a game
++// starts or runs (at most the one file it is writing is finished, under a second). The boot home
++// exits at the first game launch: a copy it was making is left as a temp file the next run removes.
++// One run at a time, in a thread of its own: it reads a few small files, and only when there is
++// something to move reads and writes about 13 MB, once (never anything per frame). Once a run finds
++// nothing left to move, or moves it all, it does not run again in this process; an app that was
++// running, a game that started, or a write that failed, is tried again the next time the home is
++// back (at most kMaxFailures failed runs a process).
++
++#define LOG_TAG "NanoMenu"
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <mutex>
++#include <string>
++#include <thread>
++
++#include <cutils/properties.h>
++#include <utils/Log.h>
++
++#include "NanoHakuxSetup.h"
++#include "NanoMaliSx2Upgrade.h"
++#include "NanoMenu.h"
++#include "NanoMenuUtils.h"
++#include "NanoSdMove.h"
++
++namespace android {
++namespace malisx2up {
++
++namespace {
++
++constexpr int kMaxFailures = 3;
++std::mutex sLock;
++bool sBusy = false;      // guarded by sLock
++bool sSettled = false;   // guarded by sLock: nothing left to move
++int sFailures = 0;       // guarded by sLock
++
++// Internal storage served (the hakuX list and GPU Drivers are on it): a cold boot starts the home first.
++// A game is starting or running: app_launched is set as Nano hands off to it and cleared back at the home.
++bool gameStarting() { return property_get_bool("sys.gammaos.nano.app_launched", false); }
++
++bool storageReady() {
++    for (int i = 0; i < 120; i++) {
++        if (gameStarting()) return false;
++        if (property_get_bool("sys.boot_completed", false) && isPrimaryStorageReady()) return true;
++        sleep(1);
++    }
++    ALOGW("malisx2: storage not ready after 120 s; tried again at the next home start");
++    return false;
++}
++
++}  // namespace
++
++void maliSx2UpgradeFollow() {
++    {
++        std::lock_guard<std::mutex> lk(sLock);
++        if (sBusy || sSettled || sFailures >= kMaxFailures) return;
++        if (gameStarting()) return;   // the overlay's start at a game launch: left until the home is back
++        sBusy = true;
++    }
++    std::thread([]() {
++        nanoThreadNormalPriority();
++        Outcome outcome = Outcome::kWaiting;
++        if (storageReady()) {
++            Env env;
++            env.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };
++            env.run = [](const std::vector<std::string>& args, std::string* out, int timeoutMs) {
++                return runArgv(args, out, timeoutMs);
++            };
++            env.stop = gameStarting;
++            outcome = upgrade(env).outcome;
++        }
++        std::lock_guard<std::mutex> lk(sLock);
++        sBusy = false;
++        if (outcome == Outcome::kNothing || outcome == Outcome::kDone) sSettled = true;
++        if (outcome == Outcome::kFailed) sFailures++;
++    }).detach();
++}
++
++}  // namespace malisx2up
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
 index 78cc078e59c..76e90988d92 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
@@ -223090,6 +223649,595 @@ index 00000000000..1acbd1e2efd
 +    // Text with no placeholder in a quoted token needs no span.
 +    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
 +    EXPECT_EQ(toks.back(), "-ui simple");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp
+new file mode 100644
+index 00000000000..2fbaa4ee4d2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMaliSx2Upgrade_test.cpp
+@@ -0,0 +1,583 @@
++// An earlier build's MaliSX2 moved to the image's release (NanoMaliSx2Upgrade): which files are
++// Thimsy's earlier release, and the whole run on a scratch root (Dolphin, ARMSX2, hakuX, GPU Drivers).
++
++#include <gtest/gtest.h>
++
++#include <dirent.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <functional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "NanoMaliSx2Upgrade.h"
++#include "nano_test_fs.h"
++#include "nano_test_zip.h"
++
++using namespace android::malisx2up;
++using nanotest::TempDir;
++
++namespace {
++
++const char kNewVersion[] = "0.7.1+11f03ca291";
++const char kNewZip[] = "malisx2-0.7.1.zip";
++const char kNewLib[] = "\x7f" "ELF malisx2 0.7.1";
++const char kOldLib[] = "\x7f" "ELF malisx2 0.6.1";
++
++std::string metaOf(const std::string& version, const std::string& vendor = "malisx2",
++                   const std::string& lib = "libvulkan_malisx2.so") {
++    return "{\n  \"schemaVersion\": 1,\n  \"name\": \"malisx2 " + version + "\",\n  \"author\": \"malisx2\",\n"
++           "  \"packageVersion\": \"" + version + "\",\n  \"vendor\": \"" + vendor + "\",\n"
++           "  \"driverVersion\": \"44.1.0\",\n  \"minApi\": 29,\n  \"libraryName\": \"" + lib + "\"\n}\n";
++}
++
++void mkdirs(const std::string& p) {
++    for (size_t i = 1; i <= p.size(); i++)
++        if (i == p.size() || p[i] == '/') mkdir(p.substr(0, i).c_str(), 0771);
++}
++
++void put(const std::string& p, const std::string& text, mode_t mode = 0660) {
++    mkdirs(p.substr(0, p.rfind('/')));
++    const int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
++    ASSERT_GE(fd, 0) << p;
++    ASSERT_EQ((ssize_t)text.size(), write(fd, text.data(), text.size()));
++    close(fd);
++    chmod(p.c_str(), mode);
++}
++
++std::string get(const std::string& p) {
++    std::string out;
++    const int fd = open(p.c_str(), O_RDONLY);
++    if (fd < 0) return "<none>";
++    char buf[4096];
++    for (ssize_t n; (n = read(fd, buf, sizeof(buf))) > 0;) out.append(buf, (size_t)n);
++    close(fd);
++    return out;
++}
++
++bool exists(const std::string& p) {
++    struct stat st;
++    return lstat(p.c_str(), &st) == 0;
++}
++
++std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
++
++// A driver zip: meta.json and the library (deflated, as MaliSX2's), with real CRC-32s unless given.
++void zipAt(const std::string& path, const std::string& meta, const std::string& lib, const Release* fake = nullptr,
++           bool extra = false) {
++    mkdirs(path.substr(0, path.rfind('/')));
++    nanotest::ZipMember m{"meta.json", bytes(meta), 8, fake != nullptr, fake ? fake->metaCrc : 0};
++    nanotest::ZipMember l{"libvulkan_malisx2.so", bytes(lib), 8, fake != nullptr, fake ? fake->libCrc : 0};
++    std::vector<nanotest::ZipMember> members = {m, l};
++    if (extra) members.push_back({"README.md", bytes("x"), 0});
++    ASSERT_TRUE(nanotest::writeFile(path, nanotest::makeZip(members)));
++}
++
++// Thimsy's earlier zip as its directory has it (the CRC-32s of the real release).
++void oldZipAt(const std::string& path, const char* version = "0.6.1+9fbc7da290") {
++    zipAt(path, metaOf(version), kOldLib, releaseByVersion(version));
++}
++
++std::string newZipBytes(const TempDir& t) { return get(t / "system/etc/malisx2-0.7.1.zip"); }
++
++// A device root: the image with 0.7.1 (and, as on a real image, nothing of the earlier releases), the
++// three apps installed.
++struct Device {
++    TempDir t{"malisx2up"};
++    std::set<std::string> running;
++    std::function<bool()> stop;
++    Device() {
++        zipAt(t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion), kNewLib);
++        put(t / "system/etc/Mesa-PanVK-26.3.1-thimsy8.zip", "panvk");
++        std::string list;
++        for (const char* pkg : {kDolphin, kArmsx2, kHakux}) {
++            mkdirs(t / "data/data/" + pkg);
++            list += std::string(pkg) + " " + std::to_string(getuid()) + " 0 /data/user/0/" + pkg + " default:targetSdkVersion=34 none 0 1\n";
++        }
++        put(t / "data/system/packages.list", list);
++        mkdirs(t / "data/media/0/Android/data");
++    }
++    Result run() {
++        Env env;
++        env.root = t.path();
++        env.running = [this](const std::string& pkg) { return running.count(pkg) > 0; };
++        env.stop = stop;
++        return upgrade(env);
++    }
++    std::string dolphin() const { return t / "data/data/org.dolphinemu.dolphinemu/files/GPUDrivers/Extracted"; }
++    std::string gfx() const { return t / "data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GFX.ini"; }
++    std::string armsx2(const char* id) const { return t / "data/data/com.armsx2/files/drivers/" + id; }
++    std::string hakuxDrv() const { return t / "data/data/com.rfandango.haku_x/files/gpu_driver"; }
++    std::string hakuxStore() const { return t / "data/media/0/Android/data/com.rfandango.haku_x/files/gpu_drivers"; }
++    std::string gpuDrivers() const { return t / "data/media/0/GPU Drivers"; }
++};
++
++const char kOldId[] = "armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290";
++const char kOlderId[] = "armsx2libmali-v0.4.0-malisx2-0.4.0-63e307e63a";
++
++void unpackOld(const std::string& dir, const char* version = "0.6.1+9fbc7da290") {
++    put(dir + "/meta.json", metaOf(version));
++    put(dir + "/libvulkan_malisx2.so", kOldLib);
++}
++
++void expectNew(const std::string& dir) {
++    EXPECT_EQ(metaOf(kNewVersion), get(dir + "/meta.json")) << dir;
++    EXPECT_EQ(std::string(kNewLib), get(dir + "/libvulkan_malisx2.so")) << dir;
++}
++
++}  // namespace
++
++TEST(MaliSx2Meta, VersionOnlyOfMaliSx2sOwnMeta) {
++    EXPECT_EQ("0.6.1+9fbc7da290", metaVersion(metaOf("0.6.1+9fbc7da290")));
++    EXPECT_EQ(kNewVersion, metaVersion(metaOf(kNewVersion)));
++    EXPECT_EQ("", metaVersion(metaOf("0.6.1+9fbc7da290", "Mesa")));                  // PanVK, Turnip
++    EXPECT_EQ("", metaVersion(metaOf("0.6.1+9fbc7da290", "malisx2", "libvulkan_panfrost.so")));
++    EXPECT_EQ("", metaVersion("{\"vendor\": \"malisx2\""));                           // cut short
++    EXPECT_EQ("", metaVersion(""));
++}
++
++TEST(MaliSx2Meta, EarlierReleasesAreThimsysShippedOnes) {
++    ASSERT_EQ(2u, earlierReleases().size());
++    const Release* r = releaseByVersion("0.6.1+9fbc7da290");
++    ASSERT_TRUE(r != nullptr);
++    EXPECT_EQ(r, releaseByZip("malisx2-0.6.1.zip"));
++    EXPECT_STREQ(kOldId, r->armsx2Id);
++    EXPECT_EQ(0x5237d9a5u, r->metaCrc);
++    EXPECT_EQ(0x4fe7b5fcu, r->libCrc);
++    r = releaseByVersion("0.4.0+63e307e63a");
++    ASSERT_TRUE(r != nullptr);
++    EXPECT_STREQ(kOlderId, r->armsx2Id);
++    EXPECT_TRUE(releaseByVersion(kNewVersion) == nullptr);
++    EXPECT_TRUE(releaseByVersion("0.7.0+7ff78affed") == nullptr);   // never shipped: a user's own
++    EXPECT_TRUE(releaseByZip(kNewZip) == nullptr);
++}
++
++TEST(MaliSx2Package, TheImagesOneNewRelease) {
++    Device d;
++    oldZipAt(d.t / "system/etc/malisx2-0.6.1.zip");   // an earlier release beside it is never the one
++    Package p = findPackage(d.t / "system/etc");
++    ASSERT_TRUE(p.ok);
++    EXPECT_EQ(kNewZip, p.name);
++    EXPECT_EQ(kNewVersion, p.version);
++    EXPECT_EQ(metaOf(kNewVersion), p.meta);
++    EXPECT_TRUE(zipIs(p.path, p.metaCrc, p.libCrc));
++    // Two new ones: which would be a guess.
++    zipAt(d.t / "system/etc/malisx2-0.8.0.zip", metaOf("0.8.0+abc"), kNewLib);
++    EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
++    unlink((d.t / "system/etc/malisx2-0.8.0.zip").c_str());
++    // A zip with more than the driver, or a meta.json that is not MaliSX2's: none.
++    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion), kNewLib, nullptr, true);
++    EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
++    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", metaOf(kNewVersion, "Mesa"), kNewLib);
++    EXPECT_FALSE(findPackage(d.t / "system/etc").ok);
++    // An image that ships an earlier release only: nothing to move to, and nothing is touched.
++    unlink((d.t / "system/etc/malisx2-0.7.1.zip").c_str());
++    unpackOld(d.dolphin());
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kNothing, r.outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.dolphin() + "/libvulkan_malisx2.so"));
++}
++
++TEST(MaliSx2Upgrade, FreshInstallHasNothingToMove) {
++    Device d;
++    // Setup's own 0.7.1, as a fresh install has it.
++    put(d.dolphin() + "/meta.json", metaOf(kNewVersion));
++    put(d.dolphin() + "/libvulkan_malisx2.so", kNewLib);
++    put(d.armsx2("armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291") + "/meta.json", metaOf(kNewVersion));
++    put(d.hakuxStore() + "/malisx2-0.7.1.zip", newZipBytes(d.t));
++    put(d.gpuDrivers() + "/malisx2-0.7.1.zip", newZipBytes(d.t));
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kNothing, r.outcome);
++    EXPECT_TRUE(r.changed.empty());
++    // No app data at all: nothing either, and nothing made.
++    Device bare;
++    EXPECT_EQ(Outcome::kNothing, bare.run().outcome);
++    EXPECT_FALSE(exists(bare.dolphin()));
++    EXPECT_FALSE(exists(bare.hakuxStore()));
++    EXPECT_FALSE(exists(bare.gpuDrivers()));
++}
++
++TEST(MaliSx2Upgrade, DolphinsThimsyDriverMovesInPlaceAndStaysPicked) {
++    Device d;
++    unpackOld(d.dolphin());
++    put(d.gfx(), "[Settings]\nDriverLibName = libvulkan_malisx2.so\n");
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.dolphin());
++    struct stat st;
++    ASSERT_EQ(0, stat((d.dolphin() + "/libvulkan_malisx2.so").c_str(), &st));
++    EXPECT_EQ(0660u, st.st_mode & 0777);   // the old file's mode
++    EXPECT_EQ("[Settings]\nDriverLibName = libvulkan_malisx2.so\n", get(d.gfx()));   // no settings edit
++    // Nothing else in the folder.
++    int n = 0;
++    if (DIR* dir = opendir(d.dolphin().c_str())) {
++        while (const dirent* e = readdir(dir)) if (e->d_name[0] != '.') n++;
++        closedir(dir);
++    }
++    EXPECT_EQ(2, n);
++}
++
++TEST(MaliSx2Upgrade, DolphinTheUsersChoiceStays) {
++    // The system driver picked over Thimsy's MaliSX2 (an empty DriverLibName): the files move (so
++    // picking MaliSX2 again gets 0.7.1), the choice stays.
++    Device d;
++    unpackOld(d.dolphin());
++    put(d.gfx(), "[Settings]\nDriverLibName = \n");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.dolphin());
++    EXPECT_EQ("[Settings]\nDriverLibName = \n", get(d.gfx()));
++    // A driver the user imported (PanVK, or a MaliSX2 release Thimsy never shipped): left as it is.
++    for (const std::string& meta : {metaOf("26.3.1", "Mesa", "vulkan.panfrost.so"), metaOf("0.7.0+7ff78affed")}) {
++        Device u;
++        put(u.dolphin() + "/meta.json", meta);
++        put(u.dolphin() + "/libvulkan_malisx2.so", kOldLib);
++        const Result r = u.run();
++        EXPECT_EQ(Outcome::kNothing, r.outcome);
++        EXPECT_EQ(meta, get(u.dolphin() + "/meta.json"));
++        EXPECT_EQ(std::string(kOldLib), get(u.dolphin() + "/libvulkan_malisx2.so"));
++    }
++}
++
++TEST(MaliSx2Upgrade, Armsx2ThimsyFoldersMoveInPlaceKeepingTheirNames) {
++    Device d;
++    unpackOld(d.armsx2(kOldId));
++    put(d.armsx2(kOldId) + "/cache/pipeline.bin", "cache");        // the driver's own cache folder stays
++    unpackOld(d.armsx2(kOlderId), "0.4.0+63e307e63a");            // an install from before 2026-11-23
++    unpackOld(d.armsx2("armsx2libmali-v0.7.0-malisx2-0.7.0-7ff78affed"), "0.7.0+7ff78affed");   // the user's own
++    put(d.armsx2("armsx2turnip-v25-turnip") + "/meta.json", metaOf("25", "Mesa", "libvulkan_freedreno.so"));
++    const std::string prefs = "<map>\n    <string name=\"customDriverId\">" + std::string(kOldId) + "</string>\n</map>\n";
++    put(d.t / "data/data/com.armsx2/shared_prefs/ARMSX2.xml", prefs);
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.armsx2(kOldId));
++    expectNew(d.armsx2(kOlderId));
++    EXPECT_EQ("cache", get(d.armsx2(kOldId) + "/cache/pipeline.bin"));
++    EXPECT_EQ(metaOf("0.7.0+7ff78affed"), get(d.armsx2("armsx2libmali-v0.7.0-malisx2-0.7.0-7ff78affed") + "/meta.json"));
++    EXPECT_EQ(std::string(kOldLib), get(d.armsx2("armsx2libmali-v0.7.0-malisx2-0.7.0-7ff78affed") + "/libvulkan_malisx2.so"));
++    EXPECT_EQ(metaOf("25", "Mesa", "libvulkan_freedreno.so"), get(d.armsx2("armsx2turnip-v25-turnip") + "/meta.json"));
++    EXPECT_FALSE(exists(d.armsx2("armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291")));   // no second entry
++    EXPECT_EQ(prefs, get(d.t / "data/data/com.armsx2/shared_prefs/ARMSX2.xml"));      // the pick names it still
++}
++
++TEST(MaliSx2Upgrade, HakuxListAndTheDriverInUse) {
++    Device d;
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    put(d.hakuxStore() + "/Mesa-PanVK-26.3.1-thimsy8.zip", "panvk");
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    const Result r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.hakuxDrv());
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));   // no newline, as hakuX writes it
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    EXPECT_EQ("panvk", get(d.hakuxStore() + "/Mesa-PanVK-26.3.1-thimsy8.zip"));
++    struct stat st;
++    ASSERT_EQ(0, stat((d.hakuxStore() + "/malisx2-0.7.1.zip").c_str(), &st));
++    EXPECT_EQ(0660u, st.st_mode & 0777);   // as vold gives an app's own files there
++}
++
++TEST(MaliSx2Upgrade, HakuxOnAnotherDriverKeepsIt) {
++    // PanVK in use (setup's default) or the system driver: the list moves, the driver in use stays.
++    Device d;
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    put(d.hakuxDrv() + "/meta.json", metaOf("26.3.1", "Mesa", "vulkan.panfrost.so"));
++    put(d.hakuxDrv() + "/.hakux_package", "Mesa-PanVK-26.3.1-thimsy8.zip");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_EQ("Mesa-PanVK-26.3.1-thimsy8.zip", get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_EQ(metaOf("26.3.1", "Mesa", "vulkan.panfrost.so"), get(d.hakuxDrv() + "/meta.json"));
++    EXPECT_TRUE(exists(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    // A zip of that name that is not Thimsy's release (the user's own build): left, and so is its driver.
++    Device u;
++    zipAt(u.hakuxStore() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), "\x7f" "ELF someone else's build");
++    put(u.hakuxDrv() + "/meta.json", metaOf("0.6.1-custom"));
++    put(u.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    EXPECT_EQ(Outcome::kNothing, u.run().outcome);
++    EXPECT_TRUE(exists(u.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_FALSE(exists(u.hakuxStore() + "/malisx2-0.7.1.zip"));
++    EXPECT_EQ("malisx2-0.6.1.zip", get(u.hakuxDrv() + "/.hakux_package"));
++}
++
++TEST(MaliSx2Upgrade, GpuDriversCopyIsReplaced) {
++    Device d;
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    put(d.gpuDrivers() + "/Mesa-PanVK-26.3.1-thimsy8.zip", "panvk");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
++    EXPECT_EQ("panvk", get(d.gpuDrivers() + "/Mesa-PanVK-26.3.1-thimsy8.zip"));
++}
++
++TEST(MaliSx2Upgrade, ASecondRunChangesNothing) {
++    Device d;
++    unpackOld(d.dolphin());
++    unpackOld(d.armsx2(kOldId));
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    const Result first = d.run();
++    EXPECT_EQ(Outcome::kDone, first.outcome);
++    EXPECT_EQ(5u, first.changed.size());
++    struct stat before, after;
++    ASSERT_EQ(0, stat((d.dolphin() + "/libvulkan_malisx2.so").c_str(), &before));
++    const Result second = d.run();
++    EXPECT_EQ(Outcome::kNothing, second.outcome);
++    EXPECT_TRUE(second.changed.empty());
++    ASSERT_EQ(0, stat((d.dolphin() + "/libvulkan_malisx2.so").c_str(), &after));
++    EXPECT_EQ(before.st_ino, after.st_ino);   // not written again
++}
++
++TEST(MaliSx2Upgrade, ARunningAppIsLeftForTheNextRun) {
++    Device d;
++    unpackOld(d.dolphin());
++    unpackOld(d.armsx2(kOldId));
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    d.running = {kDolphin, kHakux};
++    Result r = d.run();
++    EXPECT_EQ(Outcome::kWaiting, r.outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.dolphin() + "/libvulkan_malisx2.so"));
++    EXPECT_EQ("malisx2-0.6.1.zip", get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_TRUE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    expectNew(d.armsx2(kOldId));                                    // ARMSX2 was not running
++    EXPECT_TRUE(exists(d.gpuDrivers() + "/malisx2-0.7.1.zip"));       // no app's
++    d.running.clear();
++    r = d.run();
++    EXPECT_EQ(Outcome::kDone, r.outcome);
++    expectNew(d.dolphin());
++    expectNew(d.hakuxDrv());
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(Outcome::kNothing, d.run().outcome);
++}
++
++TEST(MaliSx2Upgrade, ARunCutOffPartWayIsFinished) {
++    Device d;
++    // hakuX: its meta.json moved, its marker not yet; the list's new zip copied, the old not yet removed.
++    put(d.hakuxDrv() + "/meta.json", metaOf(kNewVersion));
++    put(d.hakuxDrv() + "/libvulkan_malisx2.so", kNewLib);
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    put(d.hakuxStore() + "/malisx2-0.7.1.zip", newZipBytes(d.t));
++    // Dolphin: its library written, its meta.json not yet.
++    put(d.dolphin() + "/meta.json", metaOf("0.6.1+9fbc7da290"));
++    put(d.dolphin() + "/libvulkan_malisx2.so", kNewLib);
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    expectNew(d.dolphin());
++    // A zip of the new name that is something else: the old one stays, and the run says it failed.
++    Device u;
++    oldZipAt(u.gpuDrivers() + "/malisx2-0.6.1.zip");
++    put(u.gpuDrivers() + "/malisx2-0.7.1.zip", "not a zip");
++    EXPECT_EQ(Outcome::kFailed, u.run().outcome);
++    EXPECT_TRUE(exists(u.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ("not a zip", get(u.gpuDrivers() + "/malisx2-0.7.1.zip"));
++}
++
++TEST(MaliSx2Upgrade, AWriteThatFailsIsTriedAgain) {
++    Device d;
++    put(d.dolphin() + "/meta.json", metaOf("0.6.1+9fbc7da290"));
++    mkdirs(d.dolphin() + "/libvulkan_malisx2.so");   // a folder in the library's place: never written through
++    unpackOld(d.armsx2(kOldId));
++    EXPECT_EQ(Outcome::kFailed, d.run().outcome);
++    EXPECT_EQ(metaOf("0.6.1+9fbc7da290"), get(d.dolphin() + "/meta.json"));   // meta.json last: still the old
++    expectNew(d.armsx2(kOldId));                                               // the others still move
++    rmdir((d.dolphin() + "/libvulkan_malisx2.so").c_str());
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.dolphin());
++}
++
++namespace {
++
++uint32_t crc32Of(const std::string& s) {
++    uint32_t c = 0xffffffffu;
++    for (unsigned char b : s) {
++        c ^= b;
++        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
++    }
++    return ~c;
++}
++
++const char kDesc061[] = "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G620/G720 (v12), Mali-G615/G715 "
++                        "(v11), Mali-G310/G510/G610/G710 (v10), Mali-G57/G68/G77/G78/G78AE (v9) and Mali-G31/G51/G52/G76 (v7).";
++
++// The meta.json a release zip holds, byte for byte (unzip -p of the published zips).
++std::string realMeta(const std::string& ver, const std::string& hash, const std::string& desc) {
++    std::string d = desc;
++    d.replace(d.find("VER"), 3, ver + "+" + hash);
++    return "{\n  \"schemaVersion\": 1,\n  \"name\": \"malisx2 " + ver + " (" + hash + ")\",\n  \"description\": \"" + d +
++           "\",\n  \"author\": \"malisx2\",\n  \"packageVersion\": \"" + ver + "+" + hash +
++           "\",\n  \"vendor\": \"malisx2\",\n  \"driverVersion\": \"44.1.0\",\n  \"minApi\": 29,\n"
++           "  \"libraryName\": \"libvulkan_malisx2.so\"\n}\n";
++}
++
++}  // namespace
++
++TEST(MaliSx2Meta, RealReleasesMetaText) {
++    // The real meta.json of each release: its version read, and (for the earlier ones) its CRC-32 the table's,
++    // which shows the text here is the zip's own.
++    const std::string m040 = realMeta("0.4.0", "63e307e63a",
++        "Clean-room Vulkan driver for Arm Mali on kbase (malisx2 VER): Mali-G615/G715 (v11), Mali-G57/G68/G77/G78/G78AE "
++        "(v9) and Mali-G52/G76 (v7).");
++    const std::string m061 = realMeta("0.6.1", "9fbc7da290", kDesc061);
++    const std::string m071 = realMeta("0.7.1", "11f03ca291", kDesc061);
++    EXPECT_EQ("0.4.0+63e307e63a", metaVersion(m040));
++    EXPECT_EQ("0.6.1+9fbc7da290", metaVersion(m061));
++    EXPECT_EQ("0.7.1+11f03ca291", metaVersion(m071));
++    EXPECT_EQ(releaseByVersion("0.4.0+63e307e63a")->metaCrc, crc32Of(m040));
++    EXPECT_EQ(releaseByVersion("0.6.1+9fbc7da290")->metaCrc, crc32Of(m061));
++    EXPECT_EQ(0x638ce4edu, crc32Of(m071));   // 0.7.1's zip directory
++    // The image's real 0.7.1 meta.json makes it the release to move to.
++    Device d;
++    zipAt(d.t / "system/etc/malisx2-0.7.1.zip", m071, kNewLib);
++    const Package pkg = findPackage(d.t / "system/etc");
++    ASSERT_TRUE(pkg.ok);
++    EXPECT_EQ("0.7.1+11f03ca291", pkg.version);
++    EXPECT_EQ(0x638ce4edu, pkg.metaCrc);
++}
++
++TEST(MaliSx2Meta, LeftoverTempNames) {
++    EXPECT_TRUE(isLeftoverTemp("libvulkan_malisx2.so.1234-1240.nanotmp"));
++    EXPECT_TRUE(isLeftoverTemp("meta.json.9-9.nanotmp"));
++    EXPECT_TRUE(isLeftoverTemp(".hakux_package.77-78.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.nanotmp"));          // no pid-tid
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.12.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.a-1.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("libvulkan_malisx2.so.-1.nanotmp"));
++    EXPECT_FALSE(isLeftoverTemp("other.so.12-13.nanotmp"));                // not one of the driver's files
++    EXPECT_FALSE(isLeftoverTemp("meta.json.12-13.tmp"));
++}
++
++TEST(MaliSx2Upgrade, LeftoverTempFilesAreRemoved) {
++    // A run cut off mid-write (the boot home exiting at the first game, a power loss): its temp files go at the
++    // next run; anything else in the folder stays.
++    Device d;
++    unpackOld(d.dolphin());
++    put(d.dolphin() + "/libvulkan_malisx2.so.812-830.nanotmp", "half a library");
++    put(d.dolphin() + "/notes.nanotmp", "not ours");
++    unpackOld(d.armsx2(kOldId));
++    put(d.armsx2(kOldId) + "/meta.json.812-831.nanotmp", "{");
++    // hakuX: meta.json moved, its marker cut off mid-write.
++    put(d.hakuxDrv() + "/meta.json", metaOf(kNewVersion));
++    put(d.hakuxDrv() + "/libvulkan_malisx2.so", kNewLib);
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    put(d.hakuxDrv() + "/.hakux_package.812-832.nanotmp", "malisx2-0.7");
++    oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.dolphin());
++    expectNew(d.armsx2(kOldId));
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_FALSE(exists(d.dolphin() + "/libvulkan_malisx2.so.812-830.nanotmp"));
++    EXPECT_FALSE(exists(d.armsx2(kOldId) + "/meta.json.812-831.nanotmp"));
++    EXPECT_FALSE(exists(d.hakuxDrv() + "/.hakux_package.812-832.nanotmp"));
++    EXPECT_EQ("not ours", get(d.dolphin() + "/notes.nanotmp"));
++}
++
++TEST(MaliSx2Upgrade, Armsx2RunningIsLeftForTheNextRun) {
++    Device d;
++    unpackOld(d.armsx2(kOldId));
++    unpackOld(d.dolphin());
++    d.running = {kArmsx2};
++    EXPECT_EQ(Outcome::kWaiting, d.run().outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.armsx2(kOldId) + "/libvulkan_malisx2.so"));
++    EXPECT_EQ(metaOf("0.6.1+9fbc7da290"), get(d.armsx2(kOldId) + "/meta.json"));
++    expectNew(d.dolphin());   // Dolphin was not running
++    d.running.clear();
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.armsx2(kOldId));
++}
++
++TEST(MaliSx2Upgrade, GpuDriversOlderZipIsReplaced) {
++    // Builds before 2026-11-23 put malisx2-0.4.0.zip in /sdcard/GPU Drivers.
++    Device d;
++    oldZipAt(d.gpuDrivers() + "/malisx2-0.4.0.zip", "0.4.0+63e307e63a");
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.4.0.zip"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
++    // Both earlier zips there: both go, one new zip.
++    Device b;
++    oldZipAt(b.gpuDrivers() + "/malisx2-0.4.0.zip", "0.4.0+63e307e63a");
++    oldZipAt(b.gpuDrivers() + "/malisx2-0.6.1.zip");
++    EXPECT_EQ(Outcome::kDone, b.run().outcome);
++    EXPECT_FALSE(exists(b.gpuDrivers() + "/malisx2-0.4.0.zip"));
++    EXPECT_FALSE(exists(b.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(b.t), get(b.gpuDrivers() + "/malisx2-0.7.1.zip"));
++}
++
++TEST(MaliSx2Upgrade, AGameStartingStopsTheRun) {
++    auto fill = [](Device& d) {
++        unpackOld(d.dolphin());
++        unpackOld(d.armsx2(kOldId));
++        unpackOld(d.hakuxDrv());
++        put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++        oldZipAt(d.hakuxStore() + "/malisx2-0.6.1.zip");
++        oldZipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip");
++    };
++    // A game already starting: nothing written at all.
++    Device d;
++    fill(d);
++    d.stop = []() { return true; };
++    EXPECT_EQ(Outcome::kWaiting, d.run().outcome);
++    EXPECT_EQ(std::string(kOldLib), get(d.dolphin() + "/libvulkan_malisx2.so"));
++    EXPECT_EQ(std::string(kOldLib), get(d.armsx2(kOldId) + "/libvulkan_malisx2.so"));
++    EXPECT_EQ("malisx2-0.6.1.zip", get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_TRUE(exists(d.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
++    // One starting after Dolphin's step: Dolphin moved, the rest not, and once it is back home the rest moves.
++    Device g;
++    fill(g);
++    int asked = 0;
++    g.stop = [&asked]() { return ++asked > 1; };
++    EXPECT_EQ(Outcome::kWaiting, g.run().outcome);
++    expectNew(g.dolphin());
++    EXPECT_EQ(std::string(kOldLib), get(g.armsx2(kOldId) + "/libvulkan_malisx2.so"));
++    EXPECT_TRUE(exists(g.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    g.stop = []() { return false; };
++    EXPECT_EQ(Outcome::kDone, g.run().outcome);
++    expectNew(g.armsx2(kOldId));
++    expectNew(g.hakuxDrv());
++    EXPECT_FALSE(exists(g.gpuDrivers() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(Outcome::kNothing, g.run().outcome);
++}
++
++TEST(MaliSx2Upgrade, HakuxInUseMovesOnlyWithTheNewZipInItsList) {
++    // Thimsy's 0.6.1 in use, its zip gone from the list: the new zip is put in the list, so the marker names a
++    // package hakuX has.
++    Device d;
++    unpackOld(d.hakuxDrv());
++    put(d.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    mkdirs(d.hakuxStore());
++    EXPECT_EQ(Outcome::kDone, d.run().outcome);
++    expectNew(d.hakuxDrv());
++    EXPECT_EQ(kNewZip, get(d.hakuxDrv() + "/.hakux_package"));
++    EXPECT_EQ(newZipBytes(d.t), get(d.hakuxStore() + "/malisx2-0.7.1.zip"));
++    // The list's malisx2-0.6.1.zip is not Thimsy's: it stays, and the new zip is put beside it.
++    Device f;
++    unpackOld(f.hakuxDrv());
++    put(f.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    zipAt(f.hakuxStore() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), "\x7f" "ELF someone else's build");
++    EXPECT_EQ(Outcome::kDone, f.run().outcome);
++    expectNew(f.hakuxDrv());
++    EXPECT_EQ(kNewZip, get(f.hakuxDrv() + "/.hakux_package"));
++    EXPECT_TRUE(exists(f.hakuxStore() + "/malisx2-0.6.1.zip"));
++    EXPECT_EQ(newZipBytes(f.t), get(f.hakuxStore() + "/malisx2-0.7.1.zip"));
++    // Another file already named malisx2-0.7.1.zip in the list (the user's): their driver in use stays as it is.
++    Device u;
++    unpackOld(u.hakuxDrv());
++    put(u.hakuxDrv() + "/.hakux_package", "malisx2-0.6.1.zip");
++    put(u.hakuxStore() + "/malisx2-0.7.1.zip", "the user's own");
++    const Result r = u.run();
++    EXPECT_EQ(Outcome::kNothing, r.outcome);
++    EXPECT_EQ("malisx2-0.6.1.zip", get(u.hakuxDrv() + "/.hakux_package"));
++    EXPECT_EQ(std::string(kOldLib), get(u.hakuxDrv() + "/libvulkan_malisx2.so"));
++    EXPECT_EQ("the user's own", get(u.hakuxStore() + "/malisx2-0.7.1.zip"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
 new file mode 100644
