@@ -84,6 +84,8 @@ def disassemble(addr, w):
         return "%s %s, [%s], #%d" % (name, _reg(rd, wide), _reg(rn, True, sp=True), _signed((w >> 12) & 0x1ff, 9))
     if w & 0x1f800000 == 0x12800000:                       # movn, movz, movk
         opc, hw, imm = (w >> 29) & 3, (w >> 21) & 3, (w >> 5) & 0xffff
+        if opc == 0 and (imm or not hw) and (sf or imm != 0xffff):   # movn, as its mov alias
+            return "mov %s, #0x%x" % (_reg(rd, sf), ~(imm << (16 * hw)) & ((1 << (64 if sf else 32)) - 1))
         if opc == 2:
             return "mov %s, #0x%x" % (_reg(rd, sf), imm << (16 * hw))
         if opc == 3:

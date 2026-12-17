@@ -444,13 +444,14 @@ TEST41_SHA256 = "489154a1964a890dc682ed8bd5c87cf618e55d005188d1b32390277e2df3a92
 class SprdDrm(util.TestCase):
     """The patch without the 4K switches: UHD and Y420 are pinned off here, so "the default" in
     these tests is MOD-M's family. The shipped default (UHD and Y420 on) is SprdDrmUhdY420's.
-    Fix F (IRQ_LOCK) is pinned off too, so these are the modules test 42 built; SprdDrmIrqLock
+    Fix F (IRQ_LOCK) and fix G (DP_GONE) are pinned off too, so these are the modules test 42 built; SprdDrmIrqLock
     tests fix F on top of them. EDID1440 (build 44 test) is pinned off as well;
     test_sprd_drm_edid1440.py tests it."""
 
     def setUp(self):
         super().setUp()
-        pin = mock.patch.multiple(sprd_drm, UHD=False, Y420=False, IRQ_LOCK=False, EDID1440=False)
+        pin = mock.patch.multiple(sprd_drm, UHD=False, Y420=False, IRQ_LOCK=False, EDID1440=False,
+                                  DP_GONE=False)
         pin.start()
         self.addCleanup(pin.stop)
 
@@ -1792,7 +1793,7 @@ class SprdDrmUhdY420(util.TestCase):
 
     def setUp(self):
         super().setUp()
-        pin = mock.patch.multiple(sprd_drm, IRQ_LOCK=False, EDID1440=False)
+        pin = mock.patch.multiple(sprd_drm, IRQ_LOCK=False, EDID1440=False, DP_GONE=False)
         pin.start()
         self.addCleanup(pin.stop)
         # The release's module whatever the caller's THIMSY_DP_REFRESH and THIMSY_DP_EDID1440 (build.sh
@@ -1972,10 +1973,17 @@ MUTEX_LOCK, MUTEX_UNLOCK = 0x37528 + 0x400000, 0x37924 - 0x8000
 
 class SprdDrmIrqLock(util.TestCase):
     """Fix F: pd_event off holds the threaded handler's mutex while it powers DisplayPort down
-    (build 43, the panic when a dock was pulled during link training)."""
+    (build 43, the panic when a dock was pulled during link training). Fix G (DP_GONE, build 53)
+    is pinned off here, so these are the modules up to build 52; SprdDrmDpGone tests it."""
 
     def setUp(self):
         super().setUp()
+        pre = sprd_drm.PREGONE_SHA256
+        pin = mock.patch.multiple(sprd_drm, DP_GONE=False, RELEASE_SHA256=pre["release"],
+                                  TABLE1440_SHA256=pre["table1440"], REFRESH_SHA256=pre["refresh"],
+                                  REFRESH_TABLE1440_SHA256=pre["refresh_table1440"])
+        pin.start()
+        self.addCleanup(pin.stop)
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
@@ -2223,9 +2231,10 @@ class SprdDrmIrqLock(util.TestCase):
                 b = sprd_drm.patch_module(ko, all_modes, **kw)
                 self.assertEqual({i - sprd_drm.TEXT_OFFSET for i in range(0, len(a), 4) if a[i:i + 4] != b[i:i + 4]},
                                  IRQ_LOCK_SITES, (kw, all_modes))
+        # MOD-Y1-E is test 42's module: before fix F, EDID1440 (build 44) and fix G (pinned off above).
         built = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "irqfix", "sprd-drm-MOD-Y1-E.ko")
         if os.path.isfile(built):
-            self.assertEqual(util.slurp(built), sprd_drm.patch_module(ko, True, irq_lock=False))
+            self.assertEqual(util.slurp(built), sprd_drm.patch_module(ko, True, irq_lock=False, edid1440=False))
         # The stock code: the handler calls mutex_lock(x19) and mutex_unlock(x19), x19 its dptx
         # (dev_id, x1); dptx_init initialises that mutex at +0; pd_event's flag clear and its branch
         # to the printk, whose first word loads its argument from the stack.

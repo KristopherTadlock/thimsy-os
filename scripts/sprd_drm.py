@@ -102,6 +102,19 @@ irq_lock=False leaves it out, for the modules up to build 42):
     dptx_core_program_ssc, a kernel panic (build 43, test43 reboot3). Now a
     running handler finishes first, and one that starts meanwhile finds the
     flags clear once it gets the mutex, as fix B's guard expects.
+sprd_dp_pd_event and the DisplayPort audio ops (fix G, DP_GONE; every variant,
+recovery too; dp_gone=False leaves it out, for the modules up to build 52):
+  - pd_event off with the encoder off (a dock pulled while the Cube sleeps)
+    reports the unplug as the threaded handler's unplug path does, without
+    the controller's registers: the link state and its "trained" byte
+    cleared, extcon HDMI 0 and a DRM hotplug event, so the composer reports
+    the monitor gone and Android drops its audio. Before, no interrupt could
+    tell (fix E's IEN 0), the state stayed "connected" and "trained", and a
+    game that later opened DisplayPort audio read the powered-down
+    controller: a kernel panic (build 53, the owner's Cube).
+  - hw_params, shutdown and digital_mute touch the controller only while
+    DisplayPort holds a clock (one of fix B's flags) and the link is trained;
+    hw_params refuses with -ENODEV otherwise, the others return.
 sprd_crtc_atomic_enable / _disable (MODE_CHANGE_PATCHES, all_modes only):
   - a mode change on the DisplayPort CRTC (active stays on) runs the second
     display controller's disable and enable, as an unplug and a plug do. The
@@ -164,14 +177,17 @@ MODULE_SHA256 = "4d60c3c021bdd779cd55502b73fbe849eb2e773f7b9671dbd843444d8ce5f93
 # yet: fix F changes 15 words of each, EDID1440 64 more words of the first.
 # The first's pin changed on 2026-12-08 (was 807b35cb...): EDID1440's mark moved from type bit 0 to
 # bit 5, because the core pruned every mode with bit 0 (see EDID1440 below). REFRESH_SHA256 too.
+# Since build 53 every release module has fix G too (DP_GONE: an unplug while DisplayPort is off
+# is reported, and its audio refuses while the controller holds no clock); the pins before it are
+# in PREGONE below. Neither has run on a Cube yet.
 RELEASE_SHA256 = {
-    True: "a26a8f8229cbcd793eb754946ab34176a5a35e5c7dd874c4d28384ea67e62d9e",
-    False: "ffa6102f671fc91bd6391e6752ab687a8ce2fc0b964ac7f214b348295f34730c",
+    True: "3576c5d6eea305e3b19a5c4796f26c1bc6125da31577e287789b8260172c47a7",
+    False: "2af6bc5da7209810b99ee259d29ddb399753626eca88eefb2deea2e405ad9a49",
 }
 # The release's all_modes module with EDID1440 off (build.sh EDID_1440=0): build 43's module, the
 # table's 2560x1440 at 59.93 Hz (MOD-Y1-E with fix F). Without all_modes EDID1440 changes nothing.
-TABLE1440_SHA256 = "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e"
-# The same without fix F (IRQ_LOCK = False), the pins up to build 42. True: test 42's MOD-Y1-E, the
+TABLE1440_SHA256 = "2afb8274f0f1ccb240104ab18255dd7c6f2365630a4df6c9da0e42d47f3bf3c1"
+# The same without fix F (IRQ_LOCK = False) and fix G, the pins up to build 42. True: test 42's MOD-Y1-E, the
 # module on the RG Cube in test 42 (out/dp-evidence/test42/irqfix/NOTES.md). False: the plain module
 # before fix F, which replaced test 41's recovery module (4c2b7eb7..., before the IRQ guard and fix
 # E) and has not run on a Cube.
@@ -183,8 +199,17 @@ RELEASE_NOLOCK_SHA256 = {
 # REFRESH (1080p50 and 1080p100, refresh_matching_plan.md phase 2), fix F and EDID1440 included
 # (f9a237f2, REFRESH_TABLE1440_SHA256, with EDID_1440=0; 8d85f3fc without fix F either). It has not
 # run on a Cube.
-REFRESH_SHA256 = "6e1f349f4e55e5cdfa220eefd99007fa88abcc831ce2974ad59e491632934ec2"
-REFRESH_TABLE1440_SHA256 = "f9a237f27c6371f3d37b22282a9938f6224fa564586b2732e9b92f19639c00b0"
+REFRESH_SHA256 = "67073ef74666420921e9bb7c965e31a75f36515e2740b98ba1d7aef50945b590"
+REFRESH_TABLE1440_SHA256 = "90b5f036526f521039d83cbb8bb573aaae5a622c01ec81bacef3fe6f3d990048"
+# The same four without fix G (DP_GONE = False): build 44 to 52's pins, in the order above
+# (RELEASE_SHA256 by all_modes, TABLE1440, REFRESH, REFRESH_TABLE1440).
+PREGONE_SHA256 = {
+    "release": {True: "a26a8f8229cbcd793eb754946ab34176a5a35e5c7dd874c4d28384ea67e62d9e",
+                False: "ffa6102f671fc91bd6391e6752ab687a8ce2fc0b964ac7f214b348295f34730c"},
+    "table1440": "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e",
+    "refresh": "6e1f349f4e55e5cdfa220eefd99007fa88abcc831ce2974ad59e491632934ec2",
+    "refresh_table1440": "f9a237f27c6371f3d37b22282a9938f6224fa564586b2732e9b92f19639c00b0",
+}
 TEXT_OFFSET = 0x30000   # .text in the module file
 NOP = 0xd503201f
 
@@ -543,6 +568,105 @@ IRQ_LOCK_PATCHES = [
 # after detect(0), goes to the mutex first.
 IRQ_LOCK_WORDS = [
     (0x8a94, 0, 0x1400a7b5, 0x1400a794),    # b 0x32968 -> b 0x328e4
+]
+
+# Fix G (build 53, dock53; the owner's Cube on 2026-12-16): an unplug while DisplayPort is off.
+# The dock was pulled while the Cube slept with the monitor as its main screen. The composer's
+# sleep had turned the encoder off (DPMS), so fix E's IEN was 0 and pd_event off (hpd_status 3)
+# powered the controller down with no HPD interrupt: dptx_threaded_irq never ran its unplug path,
+# so the link state (dptx + 0x1156, and its "trained" byte at + 0x1161) stayed set, extcon kept
+# HDMI=1 (Android's monitor-audio evidence, /sys/class/extcon/audio3), the connector kept reading
+# connected and DRM sent no hotplug: the composer never reported the monitor gone. 13 minutes
+# later a game opened DisplayPort audio (the audio route still went there):
+# sprd_dp_audio_hw_params saw "trained" and ran dptx_audio_core_config, whose first register read
+# on the powered-down controller was a synchronous external abort (pc dptx_audio_core_config+0x1c),
+# a kernel panic (crash53/dmesg-ramoops-0).
+#
+# G1 (root, DP_GONE_UNPLUG): pd_event off, with the encoder off, now does what the threaded
+# handler's unplug path does without the controller's registers, after fix F's flag clear and
+# mutex_unlock: the link state and its "trained" byte cleared, the link-check request (+0xddc)
+# cleared, extcon_set_state_sync(dptx->extcon, EXTCON_DISP_HDMI (40), 0), and
+# drm_helper_hpd_irq_event(dptx->drm) when there is one, so the connector reads disconnected
+# (sprd_dp_connector_detect reads only the link state) and the composer gets its hotplug. With
+# the encoder on, the unplug's HPD interrupt runs the vendor path as before (nothing changes).
+# The calls go through fix F's helper at 0x328d4 and the handler's own bl words (0x37888
+# extcon_set_state_sync, 0x37894 drm_helper_hpd_irq_event), so no relocation is added; x20 (the
+# struct sprd_dp) is callee-saved, and 0x8b1c, where it returns, loads what it uses. The cave is
+# dpu_init.1724 (sharkl5pro, dead on the Cube; the mode table uses its head), 0x24ae0-0x24b28: no
+# relocation or alternative there. It needs fix F (its cave's last word branches here).
+#
+# G2 (defensive, DP_AUDIO_PATCHES): the DisplayPort codec's three ops (hw_params, shutdown,
+# digital_mute) touched the controller whenever "trained" was set. Each now also needs one of
+# the two power flags fix B keeps (+0xb90 encoder, +0xbb9 pd_event; the controller is clocked
+# only while one is set). hw_params refuses with -ENODEV (-19) when DisplayPort holds no clock or
+# the link is not trained (the vendor returned 0 there and the stream played into nothing), so
+# the audio HAL's pcm open fails instead of the kernel; shutdown and digital_mute just return.
+# A glb->disable that starts between the check and the register access is not covered (the
+# codec ops take no DisplayPort lock); G1 closes the case the evidence showed. Caves:
+# dpu_init.1724 0x24b2c-0x24b6c and 0x24b7c-0x24b90. Every variant, recovery too, as B, E and F.
+DP_GONE = True   # fix G; False gives the modules before build 53
+DP_GONE_UNPLUG = [
+    (0x24ae0, [0xaa1f03e9, 0x5100050a, 0x8b0b018d, 0x1280000e, 0xaa0b03ef, 0xf9400270, 0x2a090111,
+               0x7102023f, 0x91141210, 0xb9000209, 0x540006c2, 0xd350fdf0, 0xb50006d0, 0xf9400270,
+               0xb86979b1, 0x7101fd5f, 0x91142210, 0xb9000211, 0xf9400270],
+              [0x396e4289,              # ldrb w9, [x20, #2960]    (encoder enabled)
+               0x35000229,              # cbnz w9, 0x24b28         (on: the HPD interrupt reports it)
+               0xf945d689,              # ldr  x9, [x20, #2984]    (dptx)
+               0x52822aca,              # mov  w10, #0x1156
+               0x8b0a012a,              # add  x10, x9, x10        (the link state, as at 0x3758c)
+               0x3900015f,              # strb wzr, [x10]          (no link)
+               0x39002d5f,              # strb wzr, [x10, #11]     (0x1161: not trained)
+               0xb90ddd3f,              # str  wzr, [x9, #3548]    (0xddc: no link check pending)
+               0xf9439920,              # ldr  x0, [x9, #1840]     (dptx->extcon)
+               0x52800501,              # mov  w1, #0x28           (EXTCON_DISP_HDMI)
+               0x2a1f03e2,              # mov  w2, wzr             (unplugged)
+               0x10096be9,              # adr  x9, 0x37888         (the handler's bl extcon_set_state_sync)
+               0x94003771,              # bl   0x328d4
+               0xf945d689,              # ldr  x9, [x20, #2984]
+               0xf9401920,              # ldr  x0, [x9, #48]       (dptx->drm)
+               0xb4000060,              # cbz  x0, 0x24b28
+               0x10096ba9,              # adr  x9, 0x37894         (its bl drm_helper_hpd_irq_event)
+               0x9400376c,              # bl   0x328d4
+               0x17ff8ffd]),            # b    0x8b1c              (its printk, return)
+]
+# Fix F's cave ends at G1 instead of 0x8b1c (index 4 of the 0x32a10 patch).
+DP_GONE_WORDS = [
+    (0x32a10, 4, 0x17ff583f, 0x17ffc830),   # b 0x8b1c -> b 0x24ae0
+]
+DP_AUDIO_PATCHES = [
+    # hw_params, after its params are stored (x8 the struct sprd_dp, x19 the dptx).
+    (0x24b2c, [0x91144210, 0xb9000209, 0x54000568, 0x0b0e0110, 0x8b304971, 0xd350fe31, 0xb5000531,
+               0xf9400260, 0x91000529, 0x8b082591, 0x910011ef],
+              [0x396e4109,              # ldrb w9, [x8, #2960]     (encoder enabled)
+               0x396ee50a,              # ldrb w10, [x8, #3001]    (pd_event on)
+               0x2a0a0129,              # orr  w9, w9, w10
+               0x340000a9,              # cbz  w9, 0x24b4c         (not clocked)
+               0x91400668,              # add  x8, x19, #0x1, lsl #12
+               0x39458508,              # ldrb w8, [x8, #353]      (0x1161: trained)
+               0x34000048,              # cbz  w8, 0x24b4c
+               0x14005028,              # b    0x38be8             (dptx_audio_core_config, as before)
+               0xf9400bf3,              # 0x24b4c: ldr x19, [sp, #16]
+               0x12800240,              # mov  w0, #0xffffffed     (-ENODEV)
+               0x1400504d]),            # b    0x38c88             (its epilogue)
+    # shutdown (x8 the struct sprd_dp, w9 0x1161).
+    (0x24b58, [0xeb09011f, 0xd10005ce, 0xb8707a30, 0x91145011, 0xb9000230, 0x54fffc41],
+              [0x396e410a,              # ldrb w10, [x8, #2960]
+               0x396ee50b,              # ldrb w11, [x8, #3001]
+               0x2a0b014a,              # orr  w10, w10, w11
+               0x340a01aa,              # cbz  w10, 0x38b98        (ret)
+               0xf945d508,              # ldr  x8, [x8, #2984]     (0x38afc's word)
+               0x14004fe5]),            # b    0x38b00
+    # digital_mute (x8 the struct sprd_dp, w9 0x1161, w1 the mute flag).
+    (0x24b7c, [0xf9400269, 0x32008108, 0x91140129, 0xb9000128, 0x528003e1, 0x72b78001],
+              [0x396e410a,              # ldrb w10, [x8, #2960]
+               0x396ee50b,              # ldrb w11, [x8, #3001]
+               0x2a0b014a,              # orr  w10, w10, w11
+               0x340a0b2a,              # cbz  w10, 0x38cec        (return 0)
+               0xf945d508,              # ldr  x8, [x8, #2984]     (0x38ca0's word)
+               0x14005045]),            # b    0x38ca4
+    (0x38afc, [0xf945d508], [0x17ffb017]),                  # b    0x24b58
+    (0x38bdc, [0x52822c28], [0x17ffafd4]),                  # b    0x24b2c (was mov w8, #0x1161)
+    (0x38ca0, [0xf945d508], [0x17ffafb7]),                  # b    0x24b7c
 ]
 
 # A mode change on the DisplayPort CRTC. sprd_crtc_atomic_enable/_disable (shared by
@@ -1311,7 +1435,7 @@ EDID1440_WORDS = [
 
 
 def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=None,
-            irq_mask=None, refresh=None, irq_lock=None, edid1440=None):
+            irq_mask=None, refresh=None, irq_lock=None, edid1440=None, dp_gone=None):
     """Every (address, original words, patched words), in address order.
 
     wide, wide_mp, uhd and y420 default to WIDE, WIDE_MP, UHD and Y420; wide needs all_modes,
@@ -1322,8 +1446,10 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     1080p100 (an untested test module) and needs y420. irq_lock defaults to IRQ_LOCK (fix F, in
     every variant); False gives the modules before it. edid1440 defaults to EDID1440 (on) and needs
     wide: the EDID's own 2560x1440 at about 60 Hz instead of the table's, when the EDID lists one;
-    False gives the table's timing (build 43's modules). So patches(True) is MOD-Y1-E with fix F and
-    EDID1440, patches(False) recovery's."""
+    False gives the table's timing (build 43's modules). dp_gone defaults to DP_GONE (fix G, in
+    every variant): G2's audio guard always, G1's unplug report with fix F only (its cave ends
+    there); False gives the modules before build 53. So patches(True) is MOD-Y1-E with fixes F
+    and G and EDID1440, patches(False) recovery's."""
     y420_guard = Y420_GUARDED if y420_guard is None else y420_guard
     wide = WIDE if wide is None else wide
     wide_mp = WIDE_MP if wide_mp is None else wide_mp
@@ -1337,11 +1463,14 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     irq_lock = IRQ_LOCK if irq_lock is None else irq_lock
     edid1440 = EDID1440 if edid1440 is None else edid1440
     edid1440 = bool(edid1440 and all_modes and wide)
+    dp_gone = DP_GONE if dp_gone is None else dp_gone
     table = PATCHES + HPD_PATCHES + IRQ_GUARD_PATCHES
     if irq_mask:
         table = [t for t in table if t[0] != IRQ_MASK_OFF[0]] + IRQ_MASK_PATCHES
     if irq_lock:
         table = table + IRQ_LOCK_PATCHES
+    if dp_gone:
+        table = table + DP_AUDIO_PATCHES + (DP_GONE_UNPLUG if irq_lock else [])
     if all_modes:
         table = table + ALL_MODES_PATCHES
         if wide:
@@ -1355,6 +1484,8 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
                                  + (Y420_GUARD_PATCHES if y420_guard else [])
                                  + (REFRESH_PATCHES if refresh else []))
     swaps = IRQ_LOCK_WORDS if irq_lock else []
+    if irq_lock and dp_gone:
+        swaps = swaps + DP_GONE_WORDS
     if all_modes:
         swaps = swaps + (ALL_MODES_WORDS + ([] if wide else NREC_WORDS) + (UHD_WORDS if uhd else [])
                  + (Y420_WORDS if y420 else []) + (Y420_GUARD_WORDS if y420 and y420_guard else [])
@@ -1372,14 +1503,15 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
 
 
 def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=None,
-                 y420_guard=None, irq_mask=None, refresh=None, irq_lock=None, edid1440=None):
+                 y420_guard=None, irq_mask=None, refresh=None, irq_lock=None, edid1440=None,
+                 dp_gone=None):
     if all_modes is None:
         all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
     if hashlib.sha256(ko).hexdigest() != MODULE_SHA256:
         sys.exit("sprd-drm.ko is not the 1.2 module this patch is for")
     ko = bytearray(ko)
     for addr, old, new in patches(all_modes, wide, wide_mp, uhd, y420, y420_guard, irq_mask,
-                                  refresh, irq_lock, edid1440):
+                                  refresh, irq_lock, edid1440, dp_gone):
         off = TEXT_OFFSET + addr
         n = len(old)
         if list(struct.unpack_from("<%dI" % n, ko, off)) != old:
@@ -1402,6 +1534,8 @@ def release_choice(all_modes=None, refresh=None, edid1440=None):
     all_modes = bool(all_modes)
     refresh = bool(refresh and all_modes)
     edid1440 = bool(edid1440 and all_modes)
+    # Every pin has fix G (DP_GONE); without it (or with fix G and IRQ_LOCK off) nothing matches and
+    # patch_release stops: PREGONE_SHA256 holds the pins before it, for the record and the tests.
     pins = RELEASE_SHA256 if IRQ_LOCK else RELEASE_NOLOCK_SHA256
     if refresh:
         want = REFRESH_SHA256 if edid1440 else REFRESH_TABLE1440_SHA256

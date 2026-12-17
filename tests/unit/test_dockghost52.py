@@ -72,14 +72,18 @@ class DockGhost(dual.Sections):
     def test_the_adapter_removes_through_the_hotplug_out_path_and_adds_through_the_hotplug_in_path(self):
         ad = self.left(REL_ADAPTER)
         check = method(ad, "    private void gammaosDockCheckLocked() {")
-        self.assertIn("tryDisconnectDisplayLocked(id);", check)
         self.assertIn("tryConnectDisplayLocked(id);", check)
-        self.assertIn("monitor gone: DisplayPort link/alt mode lost for", check)
-        self.assertIn("while HWC reported nothing; ", check)
-        self.assertIn("removing it (display", check)
+        self.assertIn('gammaosDockRemoveLocked(id, device, watch, "DisplayPort link/alt mode lost for "', check)
+        self.assertIn("while HWC reported nothing", check)
+        # dock53: the flag path, the detach check and the wake gate share one removal.
+        remove = method(ad, "    private void gammaosDockRemoveLocked(")
+        self.assertIn("tryDisconnectDisplayLocked(id);", remove)
+        self.assertIn('"GammaOS: monitor gone: " + why + "; removing it (display "', remove)
+        self.assertIn("watch.removedHere();", remove)
+        self.assertIn("gammaosDockGhostLocked(id, true);", remove)
         # The panel's frames are not composed twice: the gone monitor is switched off, off the lock.
-        self.assertIn("getHandler().post(() -> {", check)
-        self.assertIn("SurfaceControl.POWER_MODE_OFF", check)
+        self.assertIn("getHandler().post(() -> {", remove)
+        self.assertIn("SurfaceControl.POWER_MODE_OFF", remove)
         # The boot clock, as Nano stamps it.
         self.assertIn("SystemClock.elapsedRealtime()", check)
         # A monitor is watched from the device's add; the composer's own hotplug-out ends the watch.
