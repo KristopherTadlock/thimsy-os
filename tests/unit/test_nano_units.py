@@ -94,8 +94,8 @@ READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "Nan
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
-READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/dolphinwii")
-READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/azahar")
+READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/dolphinwii",
+                "test/fixtures/azahar")
 # The button map's pad model and Nano's own pads (NanoButtonMap_test, NanoButtonMapNano_test; xboxpad52):
 # the readers' program with the device keys (NanoDeviceKeys, which reads Android's properties and the
 # key table through libbase: tests/fixtures/nano_buttonmap/stubs has the two libbase headers it takes).

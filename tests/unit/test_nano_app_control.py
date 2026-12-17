@@ -39,6 +39,7 @@ CHECKS = ("apps_may_be_suspended", "never_suspended", "only_root_may_ask", "sync
           "status_codes_distinct", "caller_death_resumes_what_it_suspended", "a_resume_ends_it_for_everyone",
           "terminate_ends_it_too", "app_has_focus", "a_late_suspend_never_refreezes_after_its_resume",
           "an_old_resume_never_thaws_a_newer_suspend", "a_close_always_goes_ahead_and_supersedes_older_requests",
+          "a_superseded_suspend_leaves_its_players_to_a_newer_suspend",
           "a_start_not_reported_yet_still_counts_as_playing", "a_player_still_paused_after_its_resume_is_started_again",
           "a_player_that_played_and_then_paused_itself_is_left_paused",
           "a_check_of_an_earlier_resume_is_dropped_by_a_suspend_that_began_since",
@@ -210,7 +211,8 @@ class Wiring(util.TestCase):
             body = service[service.index(method):]
             body = body[:body.index("\n    private ", 1)] if "\n    private " in body[1:] else body
             sync = body.index("synchronized (mAm)")
-            self.assertLess(sync, body.index("sOrdering.admit("), method)
+            self.assertLess(sync, body.index("sOrdering.admitSuspend(" if "suspendFreeze" in method else "sOrdering.admit("),
+                            method)
             self.assertIn("NanoAppSuspendPolicy.SUPERSEDED", body, method)
         term = service[service.index("private int terminate("):]
         self.assertLess(term.index("synchronized (mAm)"), term.index("sOrdering.closed("))
@@ -239,6 +241,18 @@ class Wiring(util.TestCase):
         # Both places that start players (the resume, and a suspend that froze nothing) go through it.
         self.assertEqual(service.count("audio.thimsyStartPlayers("), 1)
         self.assertEqual(service.count("startPlayers(pkg, uid, players, "), 2)
+        # review53: every hand-over of held players is one step under sAudioLock, and a suspend in
+        # flight (from its pause to its end) keeps a resume or an older suspend from starting them.
+        for sig, start in (("private int suspend(", "startPlayers(pkg, uid, players, -1);"),
+                           ("private int resumeInternal(String pkg, long requestNs)",
+                            "startPlayers(pkg, uid, players, suspendedMs);")):
+            body = service[service.index(sig):]
+            at = body.index(start)
+            lock = body.rindex("synchronized (sAudioLock) {", 0, at)
+            self.assertLess(body.index("newestInFlight(pkg)", lock), at, sig)
+        susp = service[service.index("private int suspend("):service.index("private int suspendFreeze(")]
+        self.assertLess(susp.index("audio.thimsyPausePlayers(uid)"), susp.index("sSuspendsInFlight.computeIfAbsent(pkg"))
+        self.assertLess(susp.index("} finally {"), susp.index("inFlightDone(pkg, whenNs);"))
         body = service[service.index("private void recheckPlayers("):service.index("private int terminate(")]
         self.assertIn("RECHECK_DELAYS_MS", body)
         # A suspend counts up before it pauses a player, and a check of an earlier resume is dropped by
@@ -278,7 +292,7 @@ class Wiring(util.TestCase):
         loop = freeze[freeze.index("for (int round = 0; ; round++)"):]
         sleep = loop.index("SystemClock.sleep(NanoAppSuspendPolicy.FREEZE_ROUND_GAP_MS)")
         self.assertLess(sleep, loop.index("synchronized (mAm)"))
-        self.assertLess(loop.index("synchronized (mAm)"), loop.index("sOrdering.admit("))
+        self.assertLess(loop.index("synchronized (mAm)"), loop.index("sOrdering.admitSuspend("))
         self.assertLess(sleep, loop.index("token.isBinderAlive()"))
         self.assertIn("NanoAppSuspendPolicy.suspendRound(frozen, busy, total, round,", loop)
         self.assertIn("if (outcome == NanoAppSuspendPolicy.NOT_FROZEN) return outcome;", loop)

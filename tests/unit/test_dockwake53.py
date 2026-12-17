@@ -49,8 +49,14 @@ class DockWake53(dual.Sections):
         self.assertIn("getHandler().post(() -> {", watch)
         self.assertIn("android.hardware.usb.UsbManager.ACTION_USB_PORT_CHANGED", watch)
         self.assertIn("null, getHandler(), Context.RECEIVER_EXPORTED);", watch)
-        # A failed registration (too early in boot) is tried again at the next monitor.
+        # A failed registration (too early in boot: a monitor attached at boot is added before
+        # ActivityManagerService is published) is tried again later, by itself (review53).
         self.assertIn("mGammaosUsbWatched = false;", watch)
+        self.assertIn("getHandler().postDelayed(mGammaosUsbWatchRetry, delay);", watch)
+        self.assertIn("mGammaosUsbWatchTries = 0;", watch)
+        retry = ad[ad.index("    private final Runnable mGammaosUsbWatchRetry = () -> {"):]
+        retry = retry[:retry.index("};") + 2]
+        self.assertIn("if (mGammaosDockWatches.size() > 0) gammaosWatchUsbLocked();", retry)
         read = method(ad, "    private Boolean gammaosReadPorts() {")
         self.assertIn("usb.getPorts()", read)
         self.assertIn("status.isConnected()", read)

@@ -153,6 +153,11 @@ class Box:
     def steps(self):
         return [c[len("step "):] for c in self.calls() if c.startswith("step ")]
 
+    def flag_uninstalling(self):
+        """The marker a run writes before pm uninstall: the path of the APK being uninstalled."""
+        with open(f"{self.stash}/uninstalling", "w") as f:
+            f.write(f"{self.state}/base.apk\n")
+
     def installed(self):
         p = f"{self.state}/base.apk"
         return text(p) if os.path.exists(p) else None
@@ -315,6 +320,69 @@ class DolphinReplace(util.TestCase):
             f.write(f"{OLD_UID}\n")
         box.run()
         self.assertReplaced(box)
+
+    def test_cut_off_during_the_uninstall(self):
+        """Power lost while Android uninstalled the old Dolphin: it deletes the app's data before the package,
+        so the old Dolphin is still listed with part of its data gone. The copy (made before the uninstall
+        started) is the whole data: it is not made again from what is left, and it is what comes back."""
+        box = Box(self).old_dolphin()
+        os.makedirs(box.stash)
+        box.put(f"{box.stash}/data", OLD_DATA)
+        box.put(f"{box.stash}/ext", OLD_EXT)
+        os.symlink(f"/mnt/media_rw/1234-ABCD/emulator_config/dolphin/GC", f"{box.stash}/ext/files/GC")
+        with open(f"{box.stash}/stashed", "w") as f:
+            f.write(f"{OLD_UID}\n")
+        box.flag_uninstalling()
+        subprocess.run(["rm", "-rf", f"{box.ext}/files/Config", f"{box.ext}/files/StateSaves"], check=True)
+        box.run()
+        self.assertEqual(box.pm(), [f"pm install -r {APK}", f"pm uninstall {PKG}", f"pm install {APK}"])
+        self.assertReplaced(box)
+
+    def test_cut_off_after_the_uninstall_then_installed_by_hand_keeps_both(self):
+        """The uninstall went through but power went before its marker; the user then installed upstream's
+        Dolphin by hand (another user id) and played: its data is its own, the copy is kept aside."""
+        box = Box(self).old_dolphin()
+        os.makedirs(box.stash)
+        box.put(f"{box.stash}/data", OLD_DATA)
+        with open(f"{box.stash}/stashed", "w") as f:
+            f.write(f"{OLD_UID}\n")
+        box.flag_uninstalling()
+        box.flag("uid", str(OLD_UID + 1))
+        box.put(box.data, {"shared_prefs/org.dolphinemu.dolphinemu_preferences.xml": "<map>by hand</map>"})
+        box.run()
+        kept = [n for n in os.listdir(f"{box.root}/data/thimsy_replace") if n.startswith(f"{PKG}.kept-")]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(tree(f"{box.root}/data/thimsy_replace/{kept[0]}/data"), OLD_DATA)
+        self.assertEqual(box.installed(), "thimsy-apk")
+        self.assertEqual(text(f"{box.data}/shared_prefs/org.dolphinemu.dolphinemu_preferences.xml"), "<map>by hand</map>")
+
+    def test_a_hand_install_that_got_the_same_user_id_back_keeps_both(self):
+        """After a reboot Android can hand the freed user id out again: the marker's APK path (a new
+        install gets a new folder) tells the hand-installed Dolphin from the half-uninstalled one."""
+        box = Box(self).old_dolphin()
+        os.makedirs(box.stash)
+        box.put(f"{box.stash}/data", OLD_DATA)
+        with open(f"{box.stash}/stashed", "w") as f:
+            f.write(f"{OLD_UID}\n")
+        with open(f"{box.stash}/uninstalling", "w") as f:
+            f.write("/data/app/~~old==/org.dolphinemu.dolphinemu-old==/base.apk\n")
+        box.put(box.data, {"shared_prefs/org.dolphinemu.dolphinemu_preferences.xml": "<map>by hand</map>"})
+        box.run()
+        kept = [n for n in os.listdir(f"{box.root}/data/thimsy_replace") if n.startswith(f"{PKG}.kept-")]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(text(f"{box.data}/shared_prefs/org.dolphinemu.dolphinemu_preferences.xml"), "<map>by hand</map>")
+
+    def test_cut_off_during_the_uninstall_and_refused_again_keeps_the_copy(self):
+        box = Box(self).old_dolphin()
+        os.makedirs(box.stash)
+        box.put(f"{box.stash}/data", OLD_DATA)
+        with open(f"{box.stash}/stashed", "w") as f:
+            f.write(f"{OLD_UID}\n")
+        box.flag_uninstalling()
+        box.flag("uninstall_fails")
+        box.run()
+        self.assertEqual(tree(f"{box.stash}/data"), OLD_DATA)
+        self.assertTrue(any("next setup run tries again" in s for s in box.steps()))
 
     def test_a_dolphin_installed_by_hand_meanwhile_keeps_the_copy_aside(self):
         """The old Dolphin was uninstalled, then (before setup ran again) another Dolphin with another key was

@@ -44,7 +44,9 @@ class RomSeedTriggers(util.TestCase):
         self.assertIn("    hakuxFoldersFollow();\n    romSeedFollow();\n    esdeStoreSaveSystems();",
                       function_body(xmb, "void NanoMenu::saveSystemsConfig(bool quiet) {"))
         self.assertIn("        hakuxFoldersFollow();\n        romSeedFollow();\n", menu)
-        self.assertIn("{ hakuxFoldersFollow(); romSeedFollow(); }", menu)
+        # At the overlay's return to the home (malisx2up53 added its own follower beside them).
+        self.assertIn("            if (mOverlayMode && sAlPrev && !sAlVal) {\n                hakuxFoldersFollow();\n"
+                      "                romSeedFollow();\n", menu)
 
     def test_only_those_places_and_never_per_frame(self):
         names = ["NanoEsdeStore.cpp", "NanoMenuXmb.cpp", "NanoMenu.cpp", "NanoMenuRomSeed.cpp", "NanoSdMove.cpp",
@@ -56,7 +58,10 @@ class RomSeedTriggers(util.TestCase):
         # The work runs on a worker thread and a repeat is stopped by the key before one starts.
         glue = texts["NanoMenuRomSeed.cpp"]
         body = function_body(glue, "void NanoMenu::romSeedFollow() {")
-        self.assertLess(body.index("if (req.key == sDoneKey) return;"), body.index("std::thread("))
+        # The same key returns before any work, unless a settings file the last run waited for is there now.
+        self.assertLess(body.index("if (req.key == sDoneKey) {\n                if (sAwait.empty()) return;"),
+                        body.index("std::thread("))
+        self.assertLess(body.index("if (!awaitedSettingsArrived(await)) return;"), body.index("std::thread("))
         self.assertIn("nanoThreadNormalPriority();", body)
         self.assertIn("readyForSeeding()", body)
 

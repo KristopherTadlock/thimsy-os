@@ -97,8 +97,9 @@ class NanoStep(util.TestCase):
         src = shipped("NanoHotkeys.cpp")
         self.assertIn('#include "NanoDolphinWii.h"', src)
         prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
-        call = prov.find("dolphinWiiLocked(skip);")
-        self.assertGreater(call, prov.find("triggerPinsLocked(skip, raConfig, moved);"))
+        call = prov.find("dolphinWiiLocked(runningNow());")   # running looked at again (review53)
+        self.assertGreater(call, prov.find("triggerPinsLocked(runningNow(), raConfig, moved);"))
+        self.assertIn("const std::set<std::string> now = runningPackages();", prov)
         self.assertLess(call, prov.find("if (!hotkeysOn && !rule.getBool(\"always\")) continue;"))
         fn = re.search(r"\nvoid dolphinWiiLocked\(.*?\n\}\n", src, re.S).group(0)
         for want in ('"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files"',

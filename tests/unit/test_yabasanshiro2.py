@@ -1315,10 +1315,13 @@ class YabaSanshiro2CustomShader(util.TestCase):
         if os.path.exists(exe):
             return exe
         driver = self.write("test_preset.c", PRESET_TEST_C)
-        base = [gcc, "-std=c99", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-I", crt,
+        # -Wno-restrict: gcc 11 at -O1 warns falsely on match_varyings' two snprintf calls between fields of
+        # one struct (the NDK's clang builds the app; review53).
+        base = [gcc, "-std=c99", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror", "-Wno-restrict", "-O1",
+                "-g", "-I", crt,
                 os.path.join(crt, "crt_preset.c"), driver, "-o", exe]
         r = subprocess.run(base[:1] + ["-fsanitize=address,undefined"] + base[1:], capture_output=True, text=True)
-        if r.returncode != 0 and "sanitize" in r.stderr:
+        if r.returncode != 0 and any(w in r.stderr for w in ("sanitize", "libasan", "libubsan")):
             r = subprocess.run(base, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return exe

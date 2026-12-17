@@ -541,7 +541,7 @@ folders by hand. Nano only adds: a folder you named in an emulator stays, a
 RetroArch or Azahar folder you set is not changed, nothing is added twice, a folder you
 remove in an emulator is not added back (Nano keeps a record of what it offered),
 an emulator that is running is left until it closes, and a settings file is copied
-once to `Nano Backup/emulator-seed/<app>/` before its first edit. A settings
+once to `Nano Backup/emulator-seed/<app>/<its folder, / as _>/` before its first edit. A settings
 file that does not exist yet (the emulator never ran) is never created: the
 folders go in after its first start, which Nano waits for (it looks again every
 half minute for ten minutes after the home starts, then at each home start or

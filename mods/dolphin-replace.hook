@@ -30,7 +30,8 @@
 #
 # Safe to cut off anywhere (power loss, a reboot): the copy is deleted only after everything is back,
 # and the next setup run finishes the job. A copy made while the old Dolphin is still installed is
-# made again (Dolphin may have changed its data since). If the old Dolphin is gone but another one
+# made again (Dolphin may have changed its data since), unless its uninstall had started (the marker
+# "uninstalling"): Android deletes the data first, so that copy is the whole one and is put back. If the old Dolphin is gone but another one
 # was installed by hand meanwhile, the copy is kept aside (/data/thimsy_replace/<pkg>.kept-<time>),
 # never deleted, and the log says so. The same when putting the data back fails (an error, not a run
 # cut off): Dolphin is then used, and its newer saves must never be overwritten by the old copy at a
@@ -118,34 +119,72 @@ dolphin_replace() {
             dolphin_replace_log "Dolphin is running: it is updated at the next setup run."
             return 0
         fi
+        local resume=
         if [ -e "$r/uninstalled" ]; then
             # The old Dolphin was uninstalled by an earlier run, and another one installed since.
             mv "$r" "$r.kept-$(date +%s)"
             dolphin_replace_log "warning: a Dolphin was installed by hand while Thimsy replaced it;" \
                 "the data kept from before is in $r.kept-*."
+        elif [ -e "$r/uninstalling" ] && [ -e "$r/stashed" ]; then
+            # An uninstall cut off (power loss): Android deletes the app's data before it forgets the
+            # package, so the old Dolphin can still be listed with part of its data gone. The copy is
+            # the whole data: never made again or deleted here, it is what comes back. Only for that
+            # same install: its APK file (the marker holds its path; a new install gets a new folder
+            # under /data/app, while a user id can be handed out again after a reboot) and its user
+            # id. One installed by hand after the uninstall went through has its own data, and the
+            # copy is kept aside as above.
+            local u
+            u=$(stat -c %u $DOLPHIN_REPLACE_DATA 2>/dev/null)
+            if [ "$(cat "$r/uninstalling" 2>/dev/null)" = "$cur" ] \
+                    && { [ -z "$u" ] || [ "$u" = "$(cat "$r/stashed" 2>/dev/null)" ]; }; then
+                resume=1
+            else
+                mv "$r" "$r.kept-$(date +%s)"
+                dolphin_replace_log "warning: a Dolphin was installed by hand while Thimsy replaced it;" \
+                    "the data kept from before is in $r.kept-*."
+            fi
         fi
         # A copy left by a run cut off before the uninstall: older than Dolphin's data now.
-        rm -rf "$r"
+        [ -n "$resume" ] || rm -rf "$r"
         out=$(pm install -r $apk 2>&1)
         case "$out" in
             *Success*)
+                if [ -n "$resume" ]; then
+                    mv "$r" "$r.kept-$(date +%s)"
+                    dolphin_replace_log "warning: Dolphin's data from before an uninstall that was cut off" \
+                        "is kept in $r.kept-* and is not put back by itself."
+                fi
                 dolphin_replace_log "Dolphin updated to the image's build."
                 return 0 ;;
             *INSTALL_FAILED_UPDATE_INCOMPATIBLE*) ;;
             *)
+                [ -z "$resume" ] || dolphin_replace_log "warning: Dolphin's data is kept in $r."
                 dolphin_replace_log "Dolphin left as it is (not updated): $out"
                 return 0 ;;
         esac
-        dolphin_replace_log "Replacing Dolphin with Thimsy's build (signed with another key); its data is kept."
-        if ! dolphin_replace_stash; then
-            rm -rf "$r"
-            dolphin_replace_log "warning: Dolphin's data could not be copied; Dolphin is left as it is."
-            return 0
+        if [ -z "$resume" ]; then
+            dolphin_replace_log "Replacing Dolphin with Thimsy's build (signed with another key); its data is kept."
+            if ! dolphin_replace_stash; then
+                rm -rf "$r"
+                dolphin_replace_log "warning: Dolphin's data could not be copied; Dolphin is left as it is."
+                return 0
+            fi
+        else
+            dolphin_replace_log "Replacing Dolphin with Thimsy's build again (its uninstall was cut off);" \
+                "its data comes back from the copy."
         fi
+        # Before the uninstall starts deleting Dolphin's data: from here the copy is the only whole one.
+        # The marker names the install being uninstalled (its APK file).
+        echo "$cur" >"$r/uninstalling" || return 0
         out=$(pm uninstall $DOLPHIN_REPLACE_PKG 2>&1)
         case "$out" in
             *Success*) : >"$r/uninstalled" ;;
             *)
+                if [ -n "$resume" ]; then
+                    dolphin_replace_log "warning: Dolphin could not be uninstalled ($out); its data is kept" \
+                        "in $r and the next setup run tries again."
+                    return 0
+                fi
                 rm -rf "$r"
                 dolphin_replace_log "warning: Dolphin could not be uninstalled ($out); it is left as it is."
                 return 0 ;;

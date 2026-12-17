@@ -141,6 +141,27 @@ public final class AppControlCheck {
             expect(o.admit("com.retroarch.aarch64", 0, 1002), "no time: now");
             expect(!o.admit("com.retroarch.aarch64", 500, 1003), "older than that now");
         });
+        run("a_superseded_suspend_leaves_its_players_to_a_newer_suspend", () -> {
+            // review53: suspend S1 (100) paused the players and lost to suspend S2 (200), which may still
+            // be freezing in rounds: S1's players go with S2 (its resume starts them), not started now.
+            final NanoAppSuspendPolicy.Ordering o = new NanoAppSuspendPolicy.Ordering();
+            expect(o.admitSuspend("com.retroarch.aarch64", 200, 1000), "the newer suspend");
+            expect(!o.admitSuspend("com.retroarch.aarch64", 100, 1001), "the older suspend loses");
+            expect(o.newerSuspendNs("com.retroarch.aarch64", 100) == 200, "a newer suspend won");
+            expect(o.newerSuspendNs("com.retroarch.aarch64", 200) == -1, "a suspend is not newer than itself");
+            // Lost to a resume (or a close): nothing newer to keep them for, they play on.
+            expect(o.admit("com.retroarch.aarch64", 300, 1002), "a resume");
+            expect(o.newerSuspendNs("com.retroarch.aarch64", 100) == -1, "the latest is a resume");
+            expect(o.admitSuspend("com.retroarch.aarch64", 400, 1003), "a suspend again");
+            o.closed("com.retroarch.aarch64", 500, 1004);
+            expect(o.newerSuspendNs("com.retroarch.aarch64", 100) == -1, "the latest is a close");
+            // PausedPlayers: moved to the newer suspend's time, a resume after it takes them.
+            final NanoAppSuspendPolicy.PausedPlayers p = new NanoAppSuspendPolicy.PausedPlayers();
+            p.paused("com.retroarch.aarch64", 100, new int[] {7});
+            p.paused("com.retroarch.aarch64", 200, p.takeUpTo("com.retroarch.aarch64", 100));
+            expect(p.takeUpTo("com.retroarch.aarch64", 150).length == 0, "an older resume leaves them");
+            expect(p.takeUpTo("com.retroarch.aarch64", 250).length == 1, "the newer suspend's resume starts them");
+        });
         run("a_close_always_goes_ahead_and_supersedes_older_requests", () -> {
             final NanoAppSuspendPolicy.Ordering o = new NanoAppSuspendPolicy.Ordering();
             expect(o.admit("com.retroarch.aarch64", 500, 1000), "a suspend");

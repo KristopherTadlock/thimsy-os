@@ -129,6 +129,7 @@ class HostTests(util.TestCase):
         out = self.build_and_run("triggergate").stdout
         for name in ("TriggerThreshold.HalfAndThreeEighths", "TriggerGate.OnePressAndOneReleasePerPull",
                      "TriggerGate.APullDuringTheChordIsHeldBackUntilLetGo",
+                     "TriggerGate.AStickClickComboChordsOnlyWithinItsWindow", "TriggerGate.APadGoneLetsGoOfItsPolicyKeys",
                      "TriggerGate.ATriggerHeldBeforeTheChordStaysTheGames",
                      "TriggerGate.AHeldTriggerLetGoDuringTheChordIsTheChordsThen",
                      "TriggerGate.APartPulledTriggerIsNotHeldThroughTheChord",
@@ -292,6 +293,7 @@ class TriggerWiring(dual.Sections):
         self.assertIn("if (!mTransformer->triggerKeyToAxis(e)) continue;", left)
         # releaseDevice ends with it, next to BrowserMode's inputLost.
         self.assertRegex(left, r"mBrowserMode->inputLost\(\);\n\s*drainBrowserPadEvents\(\);\n    \}\n(\s*//.*\n)*"
+                               r"\s*if \(droveTrigger\) mTriggerGate\.releasePolicyKeys\(&mPendingTriggerKeys\);\n"
                                r"\s*resetTriggerGate\(\);\n\}")
         self.assertRegex(left, r"mTransformer->loadConfig\(\);\n\s*resetTriggerGate\(\);")
 
