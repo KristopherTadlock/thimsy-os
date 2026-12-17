@@ -109,7 +109,9 @@ class Programs(util.TestCase):
         """pause53 (Dolphin ran on under the Quick Menu, build 52): NOT_FROZEN is a Retry for a suspend only; it
         is tried again after 200, 400 and 800 ms and counts as suspended meanwhile (no duplicate); a Resume,
         a Terminate or a close cancels it, so a game is never frozen after its menu closed; then it gives up;
-        the Button Map asks again only when the Quick Menu's suspend did not take."""
+        a later ask in the same raise is sent only when the first suspend did not take. single53 (one overlay
+        at a time): one raise is one suspend and its close one resume, also when raises and closes come
+        fast."""
         self.expect_passed(self.run_program("suspendplan"), "SuspendRetry.NotFrozenIsARetryForASuspendOnly",
                            "SuspendRetry.ASuspendThatFrozeNothingIsTriedAgainAndCountsMeanwhile",
                            "SuspendRetry.AResumeCancelsAScheduledRetryAndIsNotSent",
@@ -118,8 +120,9 @@ class Programs(util.TestCase):
                            "SuspendRetry.ARetryForOneTargetDoesNotHoldBackAnother",
                            "SuspendRetry.ATerminateOrACloseOutsideTheQueueCancelsARetry",
                            "SuspendRetry.ARetryOfAForgottenSuspendOnTheWireIsNotScheduled",
-                           "SuspendRetry.TheButtonMapAsksAgainOnlyWhenTheFirstSuspendDidNotTake",
-                           "SuspendRetry.TheButtonMapFromASingleScreenQuickMenuAsksAgainNeverInDualScreen",
+                           "SuspendRetry.TheOverlayAsksAgainOnlyWhenTheFirstSuspendDidNotTake",
+                           "SuspendRetry.OneOverlayOneSuspendOneResume",
+                           "SuspendRetry.RapidRaisesAndClosesEndRunning",
                            "SuspendRetry.TheRevertWaitsOnlyForWhatCanBeSentWithinItsWait",
                            "SuspendRetry.CloseKeyNamesForTheLogs")
 
@@ -155,16 +158,14 @@ class Programs(util.TestCase):
         rw = client[client.index("bool Client::resumeAndWait("):]
         rw = rw[:rw.index("\n}\n")]
         self.assertLess(rw.index("if (hadRetry && !mQueue.retrying(t)) mCv.notify_all();"), rw.index("return true;"))
-        # The Button Map opened in place from a single screen Quick Menu asks again (review: nothing on that
-        # path called overlayPauseApp); Dual Screen still goes through overlayMenuRaised (no pause, R2).
-        bmap_open = text(NANO + "/NanoMenuButtonMap.cpp")
+        # single53 (one overlay at a time, owner 2026-12-16): the Button Map never opens over the Quick Menu,
+        # so pause53's "the map asks again" is gone: bmapChordKey neither suspends nor raises anything.
+        bmap_open = arrangement.shipped_text(patch, NANO + "/NanoMenuButtonMap.cpp")
         bmap_open = bmap_open[bmap_open.index("bool NanoMenu::bmapChordKey("):]
         bmap_open = bmap_open[:bmap_open.index("\n}\n")]
-        raised = bmap_open.index("if (mDualTouchOnly) overlayMenuRaised(nanosuspend::RaiseKind::ButtonMap);")
-        again = bmap_open.index("else if (nanosuspend::bmapAsksSuspendAgain(overGame, mDualTouchOnly, mSecondPadRaise, "
-                                "mRaiseSuspended))\n        overlayPauseApp(true);")
-        self.assertLess(bmap_open.index("ui->open = true;"), raised)
-        self.assertLess(raised, again)
+        self.assertNotIn("overlayPauseApp(", bmap_open)
+        self.assertNotIn("overlayMenuRaised(", bmap_open)
+        self.assertNotIn("bmapAsksSuspendAgain", arrangement.shipped_text(patch, NANO + "/NanoSuspendPlan.h"))
         header = text(NANO + "/NanoAppSuspendClient.h")
         self.assertIn("constexpr int kNotFrozen = 7;", header)
         rescue = text(RESCUE)

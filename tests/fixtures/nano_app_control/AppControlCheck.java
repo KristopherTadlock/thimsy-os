@@ -321,6 +321,49 @@ public final class AppControlCheck {
             s.started(new int[] {5}, 10);
             expect(!s.hasReached(5), "a new start clears it");
         });
+        run("audioflinger_is_told_which_uid_is_frozen", () -> {
+            // armsnd53: AudioFlinger keeps a frozen app's tracks (ThimsyFrozenUids.h parses these).
+            expect("thimsy_frozen_uid=10090".equals(NanoAppSuspendPolicy.audioFlingerFrozenParameter(10090, true)),
+                    "frozen");
+            expect("thimsy_thawed_uid=10090".equals(NanoAppSuspendPolicy.audioFlingerFrozenParameter(10090, false)),
+                    "thawed");
+            expect("thimsy_thawed_uid=all".equals(NanoAppSuspendPolicy.AUDIOFLINGER_THAW_ALL), "thaw all");
+        });
+        run("a_late_thawed_never_follows_a_newer_suspends_frozen", () -> {
+            // armsnd53 review: resume R thaws, a new suspend S2 begins (frozen) before R tells
+            // AudioFlinger; R's thawed must not be sent.
+            final NanoAppSuspendPolicy.AudioFlingerHold h = new NanoAppSuspendPolicy.AudioFlingerHold();
+            expect(h.begin("g"), "S1 says frozen");
+            expect(h.end("g", true), "S1 froze it: still frozen");
+            // R: registry ended, thawed...
+            expect(h.begin("g"), "S2 begins before R tells AudioFlinger");
+            expect(h.frozen("g", false), "R stays quiet: S2 is under way");
+            expect(h.end("g", true), "S2 froze it: frozen");
+            // ...and the next resume, with nothing under way, says thawed.
+            expect(!h.frozen("g", false), "the next resume says thawed");
+        });
+        run("a_superseded_older_suspend_never_says_thawed_under_a_newer_freeze", () -> {
+            final NanoAppSuspendPolicy.AudioFlingerHold h = new NanoAppSuspendPolicy.AudioFlingerHold();
+            expect(h.begin("g"), "older S1 begins");
+            expect(h.begin("g"), "newer S2 begins");
+            expect(h.end("g", true), "S2 froze it");
+            expect(h.end("g", true), "S1 ends SUPERSEDED while S2 holds it frozen: frozen, not thawed");
+            expect(!h.frozen("g", false), "resumed: thawed");
+        });
+        run("a_suspend_that_froze_nothing_says_thawed", () -> {
+            final NanoAppSuspendPolicy.AudioFlingerHold h = new NanoAppSuspendPolicy.AudioFlingerHold();
+            expect(h.begin("g"), "begins");
+            expect(!h.end("g", false), "busy every round / refused: thawed");
+            expect(h.begin("a") && !h.frozen("b", false), "another package is its own");
+        });
+        run("rapid_raises_end_thawed", () -> {
+            final NanoAppSuspendPolicy.AudioFlingerHold h = new NanoAppSuspendPolicy.AudioFlingerHold();
+            for (int i = 0; i < 50; i++) {
+                expect(h.begin("g"), "begin " + i);
+                expect(h.end("g", true), "frozen " + i);
+                expect(!h.frozen("g", false), "resume " + i + " says thawed");
+            }
+        });
         if (sFails.isEmpty()) System.out.println("ALL PASSED");
     }
 }

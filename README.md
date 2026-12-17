@@ -643,7 +643,10 @@ It also changes Nano:
   menu closes. Its sound is paused before the freeze and started again after
   the thaw, and checked twice (0.3 s and 1 s later) that it really plays;
   opening the menu again right after closing it pauses the sound that was
-  just started, so the game's sound comes back every time. Wi-Fi offers On, Off and Scan, and the row under it
+  just started, so the game's sound comes back every time. A game whose sound
+  cannot be paused this way (AAudio: ARMSX2, Dolphin) keeps its sound stream
+  in Android's mixer, playing silence, while it is frozen, so its sound also
+  comes back at once. Wi-Fi offers On, Off and Scan, and the row under it
   shows the network you are connected to, with its signal bars. Android's own
   Settings app is in **Settings → System Settings → Android Settings**, and
   GammaRGB and GammaEQ are named RGB and EQ.
@@ -1591,9 +1594,11 @@ then the hotkeys (the universal chords and the emulator's own).
   game's own emulator (Game Options → Emulator) or a Recently Played entry's
   (nothing at the DSi or Minima category list, or with a dialog or a settings
   screen up); Start + Select, or the hotkey combo, + the Button Map Button
-  opens it there too. With
-  the Quick Menu up over a game it shows that game's map, and closing it goes
-  back to the Quick Menu. Over a game it is the emulator in front: the
+  opens it there too. Over a game only one of Nano's overlays is up at a
+  time: with the Quick Menu, Applications, the keyboard or a pop-up up over a
+  game the chord does nothing (close that first), and with the map up the
+  Quick Menu and Applications chords do nothing either. Over a game it is the
+  emulator in front: the
   RetroArch core Nano launched, or the one RetroArch's own history names when
   content was loaded inside RetroArch. Over a game or app the chord needs the
   Anbernic button to be Nano's (Toolbox → Anbernic Button Opens Quick Menu
