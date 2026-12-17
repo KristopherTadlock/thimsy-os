@@ -105,7 +105,11 @@ class CacheMods(ModCase):
         self.assertIn("|com.armsx2|/system/etc/ARMSX2-2.9.2.apk||post_armsx2", self.apps())
         # The real MaliSX2 zip's meta.json is one Dolphin installs.
         self.assertOk(self.run_mod("45-dolphin"))
-        self.assertIn("|org.dolphinemu.dolphinemu|/system/etc/dolphin-master-2609-197.apk||post_dolphin", self.apps())
+        dolphin = re.search(r"^apk  (dolphin-\S+\.apk)  ", util.slurp(f"{util.MODS}/added-apps.txt", text=True), re.M).group(1)
+        self.assertIn(f"|org.dolphinemu.dolphinemu|/system/etc/{dolphin}||post_dolphin", self.apps())
+        # The replace step runs first in Dolphin's hook, then MaliSX2's.
+        self.assertOk(self.run_mod("45-replace"))
+        self.assertIn(f"|org.dolphinemu.dolphinemu|/system/etc/{dolphin}||post_dolphin_replace", self.apps())
         bass = "sdcard/ROMs/scummvm/Beneath a Steel Sky"
         systree.payload(f"{self.system}/etc/roms.tar.zst", {bass: None, f"{bass}/sky.dsk": b"dsk",
                                                             f"{bass}.scummvm": b"sky\n"})
@@ -117,6 +121,7 @@ class CacheMods(ModCase):
         before = util.manifest(self.system)
         self.assertOk(self.run_mod("45-armsx2"))
         self.assertOk(self.run_mod("45-dolphin"))
+        self.assertOk(self.run_mod("45-replace"))
         self.assertOk(self.run_mod("46"))
         self.assertEqual(util.manifest(self.system), before)
         self.assertFails(self.run_mod("40"), "is already listed")

@@ -12,7 +12,7 @@ from tests import util
 from tests.e2e.modrun import ModCase
 from tests.fixtures import setup_sandbox, systree
 
-OFFLINE = ("05", "12", "25", "27", "37", "45-armsx2", "45-dolphin", "47", "51", "55", "58")
+OFFLINE = ("05", "12", "25", "27", "37", "45-armsx2", "45-dolphin", "45-replace", "47", "51", "55", "58")
 
 
 class OfflineMods(ModCase):
@@ -281,6 +281,94 @@ class OfflineMods(ModCase):
             before = util.manifest(self.system)
             self.assertIn("Dolphin or malisx2-0.7.1.zip isn't in added-apps.txt; skipping",
                           self.assertOk(self.run_mod("45-dolphin")).stdout)
+            self.assertEqual(util.manifest(self.system), before)
+
+    def test_45_replace_dolphin_nano(self):
+        """Dolphin's post-install hook becomes the replace step, then the hook that was there (MaliSX2), with
+        Dolphin's owner read again in between (a replaced Dolphin has a new user id). A second run changes
+        nothing; without MaliSX2's hook the replace step is the whole hook."""
+        apk = "/system/etc/dolphin-master-2609-197.apk"
+        self.build(True)
+        self.assertOk(self.run_mod("45-dolphin"))
+        proc = self.assertOk(self.run_mod("45-replace"))
+        self.assertIn(f"Setup replaces a Dolphin signed with another key by {apk}, keeping its data", proc.stdout)
+        self.assertIn(f"Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|{apk}||post_dolphin_replace",
+                      util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+        setup = self.setup_sh()
+        self.assertIn(f"\nDOLPHIN_REPLACE_APK={apk}\n", setup)
+        self.assertIn("\npost_dolphin_replace() {\n    dolphin_replace\n"
+                      "    APP_U=$(stat -c %U /data/data/org.dolphinemu.dolphinemu 2>/dev/null)\n"
+                      "    APP_G=$(stat -c %G /data/data/org.dolphinemu.dolphinemu 2>/dev/null)\n"
+                      "    post_dolphin\n}\n", setup)
+        self.assertLess(setup.index("post_dolphin_replace() {"),
+                        setup.index('step "Starting configuration of the Thimsy system..."'))
+        before = util.manifest(self.system)
+        self.assertIn("already post_dolphin_replace", self.assertOk(self.run_mod("45-replace")).stdout)
+        self.assertOk(self.run_mod("45-dolphin"))
+        self.assertEqual(util.manifest(self.system), before)
+        # No MaliSX2 hook before it.
+        self.build(True)
+        self.assertOk(self.run_mod("45-replace"))
+        self.assertIn("    APP_G=$(stat -c %G /data/data/org.dolphinemu.dolphinemu 2>/dev/null)\n}\n", self.setup_sh())
+        self.assertIn(f"|{apk}||post_dolphin_replace", util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+
+    def test_45_replace_dolphin_hook_in_first_boot_setup(self):
+        """GammaOS's real setup.sh with both of Dolphin's hooks: install_apps installs Dolphin, then the replace
+        step runs (the sandbox's pm takes any APK, so it updates in place) and MaliSX2's hook after it."""
+        if not setup_sandbox.available():
+            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.build(True)
+        self.assertOk(self.run_mod("45-dolphin"))
+        self.assertOk(self.run_mod("45-replace"))
+        text = self.hook_in_setup("# Whether Dolphin's INI file FILE sets KEY", "post_dolphin_replace")
+        self.assertLess(text.index("post_dolphin() {"), text.index("post_dolphin_replace() {"))
+        # The sandbox shares the build machine's /dev.
+        text = text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        box = setup_sandbox.Sandbox(self.path("dolphin-replace"), text)
+        apk = "/system/etc/dolphin-master-2609-197.apk"
+        box.apps([f"Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|{apk}||post_dolphin_replace"])
+        with open(os.path.join(box.root, "system/etc/dolphin-malisx2.tar.gz"), "wb") as f:
+            f.write(util.slurp(f"{self.system}/etc/dolphin-malisx2.tar.gz"))
+        box._write("state/mali0", "")
+        result = box.run()
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertNotIn("unknown post-install hook", result.log)
+        self.assertNotIn("not found", result.output + result.log)
+        self.assertEqual(result.installs(), [apk, apk])           # install_apps, then the replace step's -r
+        self.assertIn("Dolphin updated to the image's build.", result.log)
+        config = os.path.join(box.root, self.DOLPHIN_CONFIG)
+        self.assertEqual(util.slurp(f"{config}/Dolphin.ini", text=True), "[Core]\nGFXBackend = Vulkan\n")
+        self.assertEqual(util.slurp(f"{config}/GFX.ini", text=True), "[Settings]\nDriverLibName = libvulkan_malisx2.so\n")
+
+    def test_45_replace_dolphin_12(self):
+        """1.2: the replace lines go right after Dolphin's install line, before MaliSX2's."""
+        self.build(False)
+        self.assertOk(self.run_mod("45-dolphin"))
+        self.assertOk(self.run_mod("45-replace"))
+        setup = self.setup_sh()
+        self.assertRegex(setup, r"pm install /system/etc/dolphin-master-2609-197\.apk\n\n# thimsy: 45-replace-dolphin\.sh "
+                                r"[0-9a-f]{16}\n# Thimsy's own Dolphin in place of one signed with another key")
+        self.assertLess(setup.index("\ndolphin_replace\n"), setup.index("# thimsy: 45-dolphin-malisx2.sh"))
+        self.assertIn("\nDOLPHIN_REPLACE_APK=/system/etc/dolphin-master-2609-197.apk\n", setup)
+        before = util.manifest(self.system)
+        self.assertIn("left as it is", self.assertOk(self.run_mod("45-replace")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
+
+    def test_45_replace_dolphin_skips_without_dolphin(self):
+        for nano in (True, False):
+            self.build(nano)
+            if nano:
+                apps = f"{self.system}/etc/gammaos/apps.list"
+                lines = util.slurp(apps, text=True).splitlines(True)
+                with open(apps, "w") as f:
+                    f.writelines(a for a in lines if "|org.dolphinemu.dolphinemu|" not in a)
+            else:
+                setup = util.slurp(f"{self.system}/bin/setup.sh", text=True)
+                with open(f"{self.system}/bin/setup.sh", "w") as f:
+                    f.write(setup.replace("pm install /system/etc/dolphin-master-2609-197.apk\n", ""))
+            before = util.manifest(self.system)
+            self.assertIn("Dolphin isn't installed by setup (added-apps.txt); skipping",
+                          self.assertOk(self.run_mod("45-replace")).stdout)
             self.assertEqual(util.manifest(self.system), before)
 
     def test_45_dolphin_refuses_a_driver_dolphin_would_not_take(self):

@@ -11,6 +11,8 @@ br = util.load_script("bundled_roms")
 esde = util.load_script("esde_config")
 ns = util.load_script("nano_systems")
 M = util.MODS
+# What a line of added-apps.txt prepared before its build carries until it is filled in.
+PLACEHOLDER = "TO-FILL-AFTER-BUILD"
 SHA = re.compile(r"[0-9a-f]{64}")
 CATALOG = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou")
 HOTKEY_ACTIONS = {"save_state", "load_state", "fast_forward", "rewind", "quit", "disc_next"}
@@ -27,6 +29,20 @@ def added_apps():
         kind, file, *pairs = re.split(r" {2,}", line)
         out.append((n, kind, file, dict(p.split("=", 1) for p in pairs)))
     return out
+
+
+def dolphin_commit(file, fields):
+    """The Dolphin commit an added-apps.txt line installs: upstream's APK names it in its source
+    (github.com/dolphin-emu/dolphin/tree/<commit>); tools/dolphin's build names its first 9
+    characters in the file name, and tools/dolphin/build.sh pins it in full."""
+    m = re.fullmatch(r"https://github\.com/dolphin-emu/dolphin/tree/([0-9a-f]{40})", fields["source"])
+    if m:
+        return m.group(1)
+    pinned = re.search(r"^DOLPHIN_COMMIT=([0-9a-f]{40})$",
+                       util.slurp(os.path.join(util.ROOT, "tools", "dolphin", "build.sh"), text=True), re.M).group(1)
+    m = re.fullmatch(r"dolphin-[\d-]+-([0-9a-f]{9})-thimsy\d+\.apk", file)
+    assert m and pinned.startswith(m.group(1)), (file, pinned)
+    return pinned
 
 
 def wanted_cores_awk(path):
@@ -82,7 +98,9 @@ class Lists(util.TestCase):
         for n, kind, file, f in apps:
             where = f"added-apps.txt:{n}"
             self.assertIn(kind, ("apk", "file"), where)
-            self.assertRegex(f.get("sha256", ""), SHA, where)
+            if PLACEHOLDER not in f.get("sha256", ""):
+                # A line prepared before its build fails its own test until filled (test_dolphin).
+                self.assertRegex(f.get("sha256", ""), SHA, where)
             self.assertRegex(f.get("url", ""), r"^https://", where)
             self.assertIn("source", f, where)
             self.assertNotIn("/", file, where)
@@ -187,7 +205,7 @@ class Lists(util.TestCase):
         self.assertEqual(zip_of(mod), zip_of(armsx2))
         (entry,) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
         self.assertRegex(entry[0], r"^dolphin-.*\.apk$")
-        self.assertIn(entry[1]["source"].rsplit("/", 1)[1], self.DOLPHIN_MALI_DRIVERS)
+        self.assertIn(dolphin_commit(entry[0], entry[1]), self.DOLPHIN_MALI_DRIVERS)
         for text in ('drv="/$app/files/GPUDrivers/Extracted"', "dolphin_ini_add $cfg/GFX.ini Settings DriverLibName $lib",
                      "dolphin_ini_add $cfg/Dolphin.ini Core GFXBackend Vulkan",
                      'cfg="/sdcard/Android/data/$PKG/files/Config"'):
@@ -197,20 +215,25 @@ class Lists(util.TestCase):
     # devices", 2026-10-28): SupportsCustomDriver() is true with /dev/mali0 as well as kgsl.
     # 2609-197 is 69 commits after it. The stable 2609a and 2609b releases don't have it. Each build here
     # is also checked for the driver folder and settings 45-dolphin-malisx2.sh writes.
-    DOLPHIN_MALI_DRIVERS = {"41799046d68b2e5ea7cfde91f122320a472b7a61": "2609-197"}
+    # 2609-382 (a33da0457, tools/dolphin's build, checked 2026-12-16) also has 847ac88a9f ("Android:
+    # Allow custom drivers regardless of GPU vendor": SupportsCustomDriver() is API 28+ on arm64), the
+    # driver folder files/GPUDrivers/Extracted (DirectoryInitialization.kt), GFX.ini [Settings]
+    # DriverLibName (GraphicsSettings.cpp) and Dolphin.ini [Core] GFXBackend (MainSettings.cpp).
+    DOLPHIN_MALI_DRIVERS = {"41799046d68b2e5ea7cfde91f122320a472b7a61": "2609-197",
+                            "a33da0457293a4eafff6f7f2aabd86c739f4b58c": "2609-382"}
 
     def test_dolphin_loads_custom_drivers_on_mali(self):
         """The README says Dolphin can load MaliSX2 and PanVK from /sdcard/GPU Drivers. That holds only
         for a Dolphin with a8fc326a6; a new Dolphin pin must be checked and added above. No doc or mod
         comment may say Dolphin loads custom drivers on Adreno only."""
-        (entry,) = [f for _, kind, _, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
-        commit = entry["source"].rsplit("/", 1)[1]
+        ((file, entry),) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
+        commit = dolphin_commit(file, entry)
         self.assertIn(commit, self.DOLPHIN_MALI_DRIVERS,
                       "a new Dolphin: check that it has upstream a8fc326a6 (custom drivers on Mali), "
                       "else fix the README's GPU driver text")
         version = self.DOLPHIN_MALI_DRIVERS[commit]
         readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
-        self.assertIn(f"| {version} (development build) |", readme)
+        self.assertRegex(readme, rf"\n\| Dolphin \| GameCube, Wii \| {re.escape(version)} \(development build\)[^|\n]*\|")
         self.assertIn("a8fc326a6", readme)
         self.assertRegex(readme, rf"The {re.escape(version)}\s+build Thimsy ships has it")
         stale = re.compile(r"Dolphin only loads\s+custom\s+drivers|can't use (it|MaliSX2) on (the RG Cube|this device)")

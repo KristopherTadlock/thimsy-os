@@ -254,7 +254,7 @@ linked below.
 
 | App | Systems | Version | License | Source |
 |---|---|---|---|---|
-| Dolphin | GameCube, Wii | 2609-197 (development build) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61 |
+| Dolphin | GameCube, Wii | 2609-382 (development build) at `a33da0457` with two fixes (built from source) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/a33da0457293a4eafff6f7f2aabd86c739f4b58c |
 | ARMSX2 | PlayStation 2 | 2.9.2 | GPL-3.0 | https://github.com/ARMSX2/ARMSX2/tree/2.9.2 |
 | Azahar | Nintendo 3DS | 2127.1.1 | GPL-3.0+ | https://github.com/azahar-emu/azahar/tree/2127.1.1 |
 | Joey64 | Nintendo 64 (the default; M64Plus FZ stays as a choice) | 0.2.14 | GPL-3.0+ | https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14 |
@@ -367,8 +367,9 @@ install kept in Android mode moves to 0.7.1 at its first start in Nano mode.
 
 Dolphin loads custom drivers on Mali GPUs since upstream commit
 [`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
-("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
-build Thimsy ships has it, so Dolphin can load MaliSX2 on the RG Cube, and
+("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-382
+build Thimsy ships has it (and `847ac88a9f`, custom drivers on any GPU), so
+Dolphin can load MaliSX2 on the RG Cube, and
 Thimsy's PanVK build from `/sdcard/GPU Drivers/` too (see below). Dolphin
 keeps one custom driver: importing PanVK there replaces MaliSX2 (import
 `malisx2-0.7.1.zip` from the same folder to get it back). The stable
@@ -2256,69 +2257,124 @@ has thimsy1 and thimsy2, and a `SHA256SUMS` listing both), then put the APK's fi
 
 ### Dolphin from source
 
-`tools/dolphin` builds Dolphin's Android app in Docker, for arm64-v8a only.
-It is a test build: Thimsy still ships upstream's prebuilt Dolphin
-(`mods/added-apps.txt`).
+Thimsy ships Dolphin built from source by `tools/dolphin` (owner's decision,
+2026-12-16, OWNER_DECISIONS_45.md dolphinsrc53), in Docker, for arm64-v8a only.
 
 ```sh
-docker compose run --rm dolphin
+docker compose run --rm dolphin                                                   # test build (Dolphin Debug)
+docker compose run --rm -e VARIANT=release -e KEY_PROPERTIES=keys/<file> dolphin   # the build Thimsy ships
 ```
 
 It checks out [Dolphin](https://github.com/dolphin-emu/dolphin) at the
-commit `tools/dolphin/build.sh` names (`c241bf33a`, master on 2026-12-01,
-135 commits after the shipped 2609-197), with its submodules but the
-Windows-only ones, and applies the patches in `tools/dolphin/patches`.
-Custom Vulkan drivers on Mali GPUs (`a8fc326a6`) are in both builds. The
-only patch is a build fix: Dolphin's CMake dropped a compile option when
-the source path starts with `/w`, as `/workspaces` does. The app's code is
-upstream's. The patch is applied without a commit, so the app's
-versionName stays `2609-332`, but the emulator's own version (About, logs)
-reads `2609-332-dirty`. The script copies Dolphin's `Data/Sys` into the
-app's assets before Gradle runs (Dolphin's CMake does it only while it
-configures, after Gradle has merged the assets on a clean checkout, so the
-first build, `thimsy1`, had no Sys folder and its GameCube games no fonts),
-and its check fails an APK without `assets/Sys`. Each run deletes the last
-run's files in `out/dolphin/` and writes:
+commit `tools/dolphin/build.sh` names (`a33da0457`, 2609-382, master on
+2026-12-14, the newest development build on 2026-12-16), with its
+submodules but the Windows-only ones and the libraries Dolphin's CMake
+would otherwise download while it configures (cubeb, and mGBA since
+`8a4bd4bc21`), and applies the patches in `tools/dolphin/patches`:
 
-- `dolphin-<version>-<commit>-thimsy<N>-debug.apk`: Dolphin's own debug build
-  type. It installs as `org.dolphinemu.dolphinemu.debug` ("Dolphin Debug"),
-  beside the installed Dolphin, with its own data, so the two can be
-  compared. Its native code (the emulator) is optimised as the release's
-  is; Android runs a debug app's Java code less optimised, so its menus can
-  be a little slower. Gradle signs
-  it with its debug key, which stays in the work volume, never in git;
+- 0001, a build fix: Dolphin's CMake dropped a compile option when the
+  source path starts with `/w`, as `/workspaces` does;
+- 0002, crash fix: Dolphin crashed (a null pointer in its native code) when
+  the screen turned off while a game was still starting: Android asks the
+  app to save its state then, and Dolphin saved a game state before the
+  game had started. It now saves one only for a running or paused game;
+- 0003, fast forward with VSync on: fast forward turned Dolphin's VSync
+  off and on, which rebuilds the Vulkan swap chain and crashed on every
+  Vulkan driver. VSync now stays as set, and while the speed limit is off
+  Dolphin shows a frame only once the game's frame time at full speed plus
+  5% has passed (at least 17.5 ms, at most 50 ms), drawing the others
+  without showing them, so fast forward runs as fast as before.
+  Nothing changes with VSync off (Thimsy's setting for now) or at normal
+  speed. Thimsy can turn Dolphin's VSync on later (GFX.ini `[Hardware]
+  VSync = True`) once this is checked on the Cube.
+
+Dolphin's new Emulation Menu hotkey is not added (Thimsy does not support
+it). The patches are applied without a commit, so the app's versionName
+stays `2609-382`; the emulator's own version (About, logs) reads
+`2609-382-dirty`. `build.sh` pins that version (`DOLPHIN_VERSION`) and stops
+if git gives another. The script copies Dolphin's `Data/Sys` into the app's
+assets before Gradle runs (Dolphin's CMake does it only while it configures,
+after Gradle has merged the assets on a clean checkout, so the first test
+build had no Sys folder and its GameCube games no fonts), and its check
+fails an APK without `assets/Sys`. Each run deletes the last run's files in
+`out/dolphin/` and writes (`<commit>` is 9 characters, as `a33da0457`):
+
+- `dolphin-<version>-<commit>-thimsy<N>-debug.apk` (the default): Dolphin's
+  own debug build type. It installs as `org.dolphinemu.dolphinemu.debug`
+  ("Dolphin Debug"), beside the installed Dolphin, with its own data, so the
+  two can be compared. Its native code (the emulator) is optimised as the
+  release's is; Android runs a debug app's Java code less optimised, so its
+  menus can be a little slower. Gradle signs it with its debug key, which
+  stays in the work volume, never in git;
+- with `VARIANT=release`, `org.dolphinemu.dolphinemu`: signed with the key
+  `KEY_PROPERTIES` names as `dolphin-<version>-<commit>-thimsy<N>.apk`
+  (the copy Thimsy ships), else unsigned plus a `-testkey.apk` signed with a
+  throwaway key, only for trying on a Cube;
 - `...-source.tar.xz`: the source it was built from;
-- `...-build-manifest.json`: every source revision, the APK's package,
-  versions and signer, the tool versions and the output sha256s.
+- `...-build-manifest.json`: every source revision, the libraries fetched,
+  the APK's package, versions and signer, the tool versions and the output
+  sha256s.
+
+Thimsy's Dolphin is signed with its own release key, made on 2026-12-16
+(owner: "use our own key"; certificate SHA-256
+`1f7911be9580bde27d1214b593ebfad308b94d73dc7037b07fccc3b5e131d037`, alias
+`thimsy-dolphin`). It is kept outside git with its `key.properties` and
+backed up by the owner. Every later Dolphin build must be signed with this
+same key, or it will not update installed copies. To build: copy the key and
+its properties into a plain clone's `keys/` (gitignored; a git worktree does
+not work, as the source tarball step reads the checkout with git inside the
+container), run the release build with `KEY_PROPERTIES` (the build refuses a
+key inside `tools/dolphin`), then delete the copy. 2609-382 thimsy3 is in
+`app-mirror-2`.
+
+Earlier Thimsy builds shipped upstream's 2609-197, signed with Dolphin's
+own key, and Android does not update an app from an APK signed with another
+key. So setup replaces that Dolphin (`mods/45-replace-dolphin.sh`, set out in
+`mods/dolphin-replace.hook`): while Dolphin is not running, it copies
+Dolphin's app folder and its `Android/data` folder (settings, `Hotkeys.ini`,
+`GFX.ini`, game settings, saves, states, the MaliSX2 driver, and the links
+Move Emulator Files made to the card, kept as links) to `/data/thimsy_replace`,
+uninstalls Dolphin, installs Thimsy's and puts everything back with the new
+install's owner and SELinux labels. It needs room on internal storage for
+the copy (plus 256 MB), else Dolphin is left as it is. A run cut off
+anywhere is finished by the next setup run; the copy is deleted only once
+everything is back. Android's own records for the app are not kept: a
+folder picked by hand in Dolphin must be picked again (Nano gives back the
+folders it set up), and so must permissions given by hand. Setup runs on a
+fresh install and when switching between Nano and Android mode, not after
+an Update install (TODO.md, "Dolphin from source"). A Dolphin with
+Thimsy's key is updated in place.
 
 Sources, Gradle's cache and the native build stay in `work/dolphin` (the
 `thimsy-os-nano-work` volume). `THIMSY_JOBS` (12) and `THIMSY_LINK_JOBS` (2)
 cap the native build's jobs.
 
-To build a Dolphin to ship instead:
+To ship a new build:
 
 1. Put the fixes in `tools/dolphin/patches` and list them in `series`, as for
    hakuX (each one upstream commit, or `thimsy:` for Thimsy's own). Bump
-   `THIMSY_BUILD` in `tools/dolphin/build.sh` with each new patch set.
-2. Build the release variant (`org.dolphinemu.dolphinemu`):
-   `docker compose run --rm -e VARIANT=release dolphin`. It writes an
-   unsigned APK and a copy signed with a throwaway key. With
-   `-e KEY_PROPERTIES=keys/<file>` it signs with that key instead (keep it
-   outside `tools/dolphin`). The installed Dolphin is signed with Dolphin's
-   own key, so an APK with Thimsy's key does not update it in place: it has
-   to be uninstalled first, which deletes its data.
-3. Mirror the APK with its `-source.tar.xz` and `-build-manifest.json`, and
-   update Dolphin's line in `mods/added-apps.txt` and
-   `tests/unit/test_dolphin.py`. Check the new build first: it must have
-   upstream `a8fc326a6` (custom drivers on Mali), the driver folder
-   `files/GPUDrivers/Extracted`, and the `Config/GFX.ini` `[Settings]
-   DriverLibName` and `Config/Dolphin.ini` `[Core] GFXBackend` settings that
-   `mods/45-dolphin-malisx2.sh` writes. Then add `"<full commit>":
-   "<version>"` to `DOLPHIN_MALI_DRIVERS` in `tests/unit/test_data_lint.py`,
-   and change the version in Dolphin's Emulators table row
-   (`| <version> (development build) |`) and in the sentence "The <version>
-   build Thimsy ships has it" in this README. The lint fails for a Dolphin
-   commit not listed there, and checks both README strings.
+   `THIMSY_BUILD` in `tools/dolphin/build.sh` with each new patch set; for a
+   new commit set `DOLPHIN_COMMIT` and `DOLPHIN_VERSION`.
+2. Try the test build or the `-testkey` release on a Cube, then build the
+   release with `KEY_PROPERTIES` and Thimsy's Dolphin key (above).
+3. Mirror the signed APK with its `-source.tar.xz` and `-build-manifest.json`
+   in an `app-mirror-<n>` release, and fill Dolphin's line in
+   `mods/added-apps.txt` (the file name build.sh gives, the release in `url=`
+   and `source=`, and `sha256=`; a line still `TO-FILL-AFTER-BUILD` fails
+   `tests/unit/test_dolphin.py` and stops the image build). For a new commit,
+   check it first: it must have upstream `a8fc326a6` (custom drivers on
+   Mali), the driver folder `files/GPUDrivers/Extracted`, and the
+   `Config/GFX.ini` `[Settings] DriverLibName` and `Config/Dolphin.ini`
+   `[Core] GFXBackend` settings that `mods/45-dolphin-malisx2.sh` writes.
+   Then add `"<full commit>": "<version>"` to `DOLPHIN_MALI_DRIVERS` in
+   `tests/unit/test_data_lint.py`, and change the version in Dolphin's
+   Emulators table row (`| <version> (development build)...`) and in the
+   sentence "The <version> build Thimsy ships has it" in this README. The
+   lint fails for a Dolphin commit not listed there, and checks both README
+   strings.
+
+With a Dolphin clone at the pinned commit, `THIMSY_DOLPHIN_SRC=<clone>
+tests/run.sh` also checks that the patch series applies to it.
 
 The source tarball does not build again by itself yet: Dolphin takes its
 version from git, and the tarball has no `.git`. It carries

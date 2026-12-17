@@ -11,7 +11,8 @@
 # 45-dolphin-malisx2.sh does the same for Dolphin, and 47-hakux-folder.sh
 # lists it in hakuX's GPU driver screen. Dolphin 2609-197 loads custom
 # drivers when /dev/kgsl-3d0 (Adreno) or /dev/mali0 (Mali) exists (upstream
-# a8fc326a6); the stable 2609a and 2609b releases need Adreno.
+# a8fc326a6), 2609-382 on any GPU (847ac88a9f); the stable 2609a and 2609b
+# releases need Adreno.
 #
 # Usage: 45-armsx2-malisx2.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail
