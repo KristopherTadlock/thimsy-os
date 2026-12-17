@@ -53,6 +53,7 @@ PROGRAMS = {
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
     "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
+    "overlaygate": ("NanoOverlayGate.h", None, "test/unit/NanoOverlayGate_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -995,6 +996,36 @@ class HostTests(util.TestCase):
                      "TriggerKeys.ObserveTouchesOnlyTriggerAxesAndKeepsWaitingKeys",
                      "TriggerKeys.ResyncReadsTheTriggerAgainWithTheSamePoints",
                      "TriggerKeys.ResyncOnADeviceThatCannotBeReadLetsGo"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_overlay_gate(self):
+        """single53 (owner decision 2026-12-16, "only a single overlay should be allowed at a time"): over a game
+        the chord of another overlay does nothing while one is up (the Quick Menu, Applications, the button map,
+        the keyboard, a pop-up), each overlay's own chord still closes it, a dialog belongs to its menu, a pop-up
+        still yields to the Quick Menu, Nano's home is unchanged, a new pop-up waits for Applications, another
+        category and the map over a game. The OverlaySequences tests drive the gate table through a model of
+        raises and closes kept in the test (the suspend/resume counts are the model's own, not overlayPauseApp
+        and overlayHide): Quick Menu then Button Map then close (the owner's report), every order of two chords,
+        rapid toggles, the Back hold, Dual Screen. The real wiring is OverlayGateWiring's source checks and
+        NanoSuspendPlan's RequestQueue tests; the real sequences are the Cube checks."""
+        proc = self.build_and_run("overlaygate")
+        self.assertRegex(proc.stdout, r"\n23 tests, 0 failed\n$")
+        for name in ("OverlayGate.NothingUpOpensEveryChord", "OverlayGate.EachOverlaysOwnChordClosesIt",
+                     "OverlayGate.TheQuickMenuTakesNoOtherOverlay", "OverlayGate.ApplicationsTakesNoOtherOverlay",
+                     "OverlayGate.TheButtonMapTakesNoOtherOverlay", "OverlayGate.TheKeyboardTakesNoOverlay",
+                     "OverlayGate.APopUpYieldsToTheQuickMenuOnly", "OverlayGate.ACloseGameDialogIsPartOfTheQuickMenu",
+                     "OverlayGate.TheSameOverlayMovedToAnotherCategory", "OverlayGate.ThePriorityOfWhatIsUp",
+                     "OverlayGate.NanosOwnHomeIsUnchanged", "OverlayGate.ALayerUpForAPopUpAloneHasNoMenu",
+                     "OverlayGate.SummonsMapToChords", "OverlayGate.NamesForTheLogs",
+                     "OverlayGate.APopUpWaitsForEveryOverlayOverAGame",
+                     "OverlaySequences.QuickMenuThenButtonMapThenCloseBoth",
+                     "OverlaySequences.ButtonMapThenQuickMenuThenCloseBoth",
+                     "OverlaySequences.ApplicationsOverTheQuickMenuNeverOpens",
+                     "OverlaySequences.EveryOrderOfTwoChordsEndsRunningAfterOneClose",
+                     "OverlaySequences.RapidTogglesNeverStackAndAlwaysEndRunning",
+                     "OverlaySequences.BackHoldClosesWhateverIsUp",
+                     "OverlaySequences.DualScreenSameRuleAndTheGameKeepsRunning",
+                     "OverlaySequences.ThePopUpStillYieldsToTheQuickMenu"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_return_place(self):
@@ -2818,3 +2849,104 @@ class GlyphAtlasWiring(util.TestCase):
         self.assertIn('#include "NanoGlyphPack.h"', self.render)
         for banned in ("GLES", "glTex", "android/", "utils/", "ALOG"):
             self.assertNotIn(banned, header)
+
+
+class OverlayGateWiring(util.TestCase):
+    """single53: every place a chord or summon opens an overlay over a game asks the gate (NanoOverlayGate.h), and
+    the stacking paths are gone (pause53's map-over-the-Quick-Menu suspend, the map over a touch-only menu)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.slurp(PATCH, text=True)
+
+    def side(self, rel):
+        text = section_new_side(self.patch, rel)
+        self.assertTrue(text, f"the patch has no section for {rel}")
+        return text
+
+    def body(self, text, sig):
+        start = text.index(sig)
+        return text[start:text.index("\n}\n", start)]
+
+    def test_the_header_is_shipped_and_has_no_android_calls(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoOverlayGate.h")
+        self.assertIsNotNone(header)
+        for banned in ("property_", "android/", "utils/", "cutils/", "namespace android"):
+            self.assertNotIn(banned, header)
+        self.assertNotRegex(header, r"\bALOG")
+        self.assertIn('#include "NanoOverlayGate.h"', self.side(f"{NANO}/NanoMenu.h"))
+
+    def test_the_state_comes_from_what_is_on_screen(self):
+        ov = self.side(f"{NANO}/NanoMenuOverlay.cpp")
+        state = self.body(ov, "nanogate::State NanoMenu::overlayGateState() const {")
+        for line in ("s.overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;",
+                     "s.buttonMap = bmapActive();", "s.prompt = mPromptUp;",
+                     "s.keyboard = mOskActive && !mAppGridOskOpen;",
+                     "s.menuShown = mPs3Xmb && !mOverlayXmbDeferred;",
+                     "s.applications = s.menuShown && mAppsSummoned && applicationsViewOpen();",
+                     "s.quickMenu = s.menuShown && quickMenuOpen();"):
+            self.assertIn(line, state)
+        gate = self.body(ov, "nanogate::Verdict NanoMenu::overlayGate(nanogate::Chord chord) const {")
+        self.assertIn("chord ignored: %s is up (one overlay at a time, close it first)", gate)
+
+    def test_the_button_map_chord_asks_the_gate_and_never_suspends(self):
+        bm = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
+        gate = bm.index("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) {")
+        # The map's own chord still closes it first; the swallow takes the release too.
+        self.assertLess(bm.index('bmapClose(true, "the chord again");'), gate)
+        self.assertIn("ui->swallowUp.insert(code);\n        return true;", bm[gate:])
+        self.assertLess(gate, bm.index("ui->open = true;"))
+        self.assertNotIn("overlayPauseApp(", bm)
+        self.assertNotIn("overlayMenuRaised(", bm)
+        self.assertNotIn("bmapAsksSuspendAgain", bm)
+        close = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "void NanoMenu::bmapClose(bool resumeApp, const char* why) {")
+        self.assertNotIn("mBmapOverTouchOnly", close)
+        for rel in ("NanoMenu.h", "NanoMenuOverlay.cpp", "NanoMenuButtonMap.cpp"):
+            self.assertNotIn("mBmapOverTouchOnly", self.side(f"{NANO}/{rel}"), rel)
+        self.assertNotIn("bmapAsksSuspendAgain", self.side(f"{NANO}/NanoSuspendPlan.h"))
+
+    def test_anbernic_start_asks_the_gate_over_a_game_only(self):
+        inp = self.side(f"{NANO}/NanoMenuInput.cpp")
+        self.assertIn("const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)\n"
+                      "                                                         : nanogate::Verdict::Open;", inp)
+        self.assertIn("if (v == nanogate::Verdict::Swallow) {", inp)
+
+    def test_the_quick_menu_button_asks_the_gate(self):
+        inp = self.side(f"{NANO}/NanoMenuInput.cpp")
+        rel = self.body(inp, "void NanoMenu::quickMenuButtonReleased() {")
+        self.assertLess(rel.index("if (overlayGate(nanogate::Chord::QuickMenu) == nanogate::Verdict::Swallow) return;"),
+                        rel.index("toggleQuickMenu();"))
+
+    def test_a_summon_on_the_raised_layer_asks_the_gate(self):
+        ov = self.side(f"{NANO}/NanoMenuOverlay.cpp")
+        at = ov.index("if (overlayGate(nanogate::chordForSummon(summon)) == nanogate::Verdict::Swallow) {")
+        self.assertLess(ov.index('property_set("sys.gammaos.nano.qs_summon", "0");'), at)
+        self.assertLess(at, ov.index("if (!mOverlayWallpaper && !bmapActive()) bmapOpenOverApp();", at))
+        self.assertLess(at, ov.index("if (!mOverlayWallpaper && menuOpen) overlayMenuRaised(", at))
+        # Review: a swallowed summon on a pop-up's layer keeps the pop-up standalone (answering it still
+        # lowers the layer and resumes the game); only a menu that opens clears it.
+        drained = ov[ov.rindex('property_set("sys.gammaos.nano.qs_summon", "0");', 0, at):at]
+        self.assertNotIn("mPromptStandalone = false;", drained)
+        opened = ov.index("} else {\n            mPromptStandalone = false;   // the menu opens on the layer", at)
+        self.assertLess(opened, ov.index("if (!mOverlayWallpaper && !bmapActive()) bmapOpenOverApp();", at))
+
+    def test_a_pop_up_waits_for_every_overlay_over_a_game(self):
+        """Review: a pop-up over Applications was two layers on screen; it waits as for the Quick Menu."""
+        prompt = self.side(f"{NANO}/NanoMenuPrompt.cpp")
+        busy = self.body(prompt, "const char* NanoMenu::promptBusyReason() {")
+        self.assertLess(busy.index('if (quickMenuShowing()) return "Quick Menu";'),
+                        busy.index("if (const char* up = nanogate::popUpWaitsFor(nanogate::current(overlayGateState()))) "
+                                   "return up;"))
+
+    def test_the_power_hold_replaces_the_map(self):
+        ps3 = self.side(f"{NANO}/NanoMenuPS3Menu.cpp")
+        power = self.body(ps3, "void NanoMenu::openQuickPowerMenu() {")
+        self.assertLess(power.index('bmapClose(false, "a power hold");'), power.index("mPs3Stack.push_back(lvl);"))
+        self.assertIn("if (mOverlayXmbDeferred) overlayPrepareXmb(0);", power)
+
+    def test_the_back_hold_still_closes_everything(self):
+        ov = self.side(f"{NANO}/NanoMenuOverlay.cpp")
+        home = self.body(ov, "void NanoMenu::overlayGoToLauncher() {")
+        self.assertIn('bmapClose(false, "Back held 3 s");', home)
+        self.assertIn('overlayStayAsLauncher("Back held");', home)
+        self.assertNotIn("overlayGate(", home)

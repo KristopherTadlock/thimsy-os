@@ -45,7 +45,10 @@ CHECKS = ("apps_may_be_suspended", "never_suspended", "only_root_may_ask", "sync
           "a_suspend_that_froze_everything_is_ok", "a_busy_binder_is_tried_again_while_time_is_left",
           "a_busy_binder_with_no_time_or_round_left_is_not_frozen", "a_failed_freeze_is_not_tried_again",
           "not_frozen_is_its_own_status", "players_stay_paused_only_while_something_is_frozen",
-          "a_resume_between_rounds_supersedes_the_next_round", "the_start_report_is_kept_for_the_logs")
+          "a_resume_between_rounds_supersedes_the_next_round", "the_start_report_is_kept_for_the_logs",
+          "audioflinger_is_told_which_uid_is_frozen", "a_late_thawed_never_follows_a_newer_suspends_frozen",
+          "a_superseded_older_suspend_never_says_thawed_under_a_newer_freeze",
+          "a_suspend_that_froze_nothing_says_thawed", "rapid_raises_end_thawed")
 
 
 def section(patch, path):
