@@ -245,7 +245,10 @@ DS_HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoDsLayout.h", "test/unit/nan
               "test/unit/nano_test_util.h")
 DS_HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoDsLayout.cpp")
 DS_DATA = os.path.join(util.MODS, "ds-layouts")
-GLSLANG_PREBUILT = "/aosp/gammaos/prebuilts/android-emulator/linux-x86_64/lib64/vulkan/glslangValidator"
+GLSLANG_REL = "prebuilts/android-emulator/linux-x86_64/lib64/vulkan/glslangValidator"
+# The AOSP tree the run names (AOSP), else the WSL build's (review54: a fixed path skipped both shader
+# tests on any other machine).
+GLSLANG_PREBUILTS = (os.path.join(util.AOSP, GLSLANG_REL), os.path.join("/aosp/gammaos", GLSLANG_REL))
 # The strings the menu adds (Game Options, the system's editor, the values), in every language.
 DS_STRINGS = ("Screen Layout", "Swap Top and Bottom", "Applies the next time the game starts", "Emulator's Own",
               "Emulator's Own (changed in %s)", "Set in WatermelonDS (%s)", "Stacked Big + Little", "Side by Side Big + Little", "Auto",
@@ -269,11 +272,12 @@ def glslang():
     found = shutil.which("glslangValidator")
     if found:
         return [found]
-    if os.access(GLSLANG_PREBUILT, os.X_OK):
-        return [GLSLANG_PREBUILT]
     loader = "/lib64/ld-linux-x86-64.so.2"
-    if os.path.isfile(GLSLANG_PREBUILT) and os.access(loader, os.X_OK):
-        return [loader, GLSLANG_PREBUILT]
+    for prebuilt in GLSLANG_PREBUILTS:
+        if os.access(prebuilt, os.X_OK):
+            return [prebuilt]
+        if os.path.isfile(prebuilt) and os.access(loader, os.X_OK):
+            return [loader, prebuilt]
     return None
 
 

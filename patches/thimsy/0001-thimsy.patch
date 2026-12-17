@@ -19343,10 +19343,10 @@ index 00000000000..3ceee483af3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
 new file mode 100644
-index 00000000000..9391483060c
+index 00000000000..73a4e0aae0e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,487 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19373,6 +19373,9 @@ index 00000000000..9391483060c
 +#include <algorithm>
 +#include <cctype>
 +#include <cstring>
++#include <set>
++#include <string>
++#include <vector>
 +
 +#include "NanoButtonMapArcade.h"
 +#include "NanoButtonMapReaders.h"
@@ -19663,17 +19666,37 @@ index 00000000000..9391483060c
 +    if (!items.isArray()) items = njson::Value::makeArray();
 +    const std::string label = e.resetGame ? std::string() : cleanLabel(e.text);
 +    // The game's item (the first; a second copy of the same game, from a hand edit, is merged into it).
++    // One pass (review54: erasing and starting over for each copy was quadratic, a crafted file on the
++    // card froze the menu for minutes); the copies are dropped together afterwards.
 +    njson::Value* item = nullptr;
-+    for (size_t i = 0; i < items.arr.size();) {
++    size_t first = 0;
++    std::vector<bool> drop;
++    njson::Value* keepLabels = nullptr;
++    std::set<std::string> have;
++    for (size_t i = 0; i < items.arr.size(); i++) {
 +        njson::Value& it = items.arr[i];
-+        if (!it.isObject() || it.getString("game") != e.game) { i++; continue; }
-+        if (!item) { item = &it; i++; continue; }
-+        if (const njson::Value* l = it.find("labels"); l && l->isObject())
-+            for (const auto& kv : l->obj)
-+                if (!item->find("labels") || !item->find("labels")->find(kv.first)) item->set("labels").set(kv.first) = kv.second;
-+        items.arr.erase(items.arr.begin() + (long)i);
-+        item = nullptr;   // pointers into arr moved: find it again
-+        i = 0;
++        if (!it.isObject() || it.getString("game") != e.game) continue;
++        if (!item) { item = &it; first = i; continue; }
++        if (drop.empty()) drop.assign(items.arr.size(), false);
++        drop[i] = true;
++        const njson::Value* l = it.find("labels");
++        if (!l || !l->isObject()) continue;
++        for (const auto& kv : l->obj) {
++            if (!keepLabels) {
++                keepLabels = &item->set("labels");
++                if (!keepLabels->isObject()) *keepLabels = njson::Value::makeObject();
++                for (const auto& h : keepLabels->obj) have.insert(h.first);
++            }
++            if (have.insert(kv.first).second) keepLabels->obj.emplace_back(kv.first, kv.second);
++        }
++    }
++    if (!drop.empty()) {
++        std::vector<njson::Value> kept;
++        kept.reserve(items.arr.size());
++        for (size_t i = 0; i < items.arr.size(); i++)
++            if (!drop[i]) kept.push_back(std::move(items.arr[i]));
++        items.arr.swap(kept);
++        item = &items.arr[first];   // nothing before it was dropped
 +    }
 +    if (!item) {
 +        if (e.resetGame || label.empty() || e.control.empty()) {
@@ -33275,10 +33298,10 @@ index 00000000000..9b543164cb1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
 new file mode 100644
-index 00000000000..581f23a9774
+index 00000000000..8d8ca4c3f45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
-@@ -0,0 +1,2107 @@
+@@ -0,0 +1,2135 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33427,6 +33450,23 @@ index 00000000000..581f23a9774
 +    if (a == std::string::npos) return std::string();
 +    const size_t b = s.find_last_not_of(" \t\r");
 +    return s.substr(a, b - a + 1);
++}
++
++// Whether a part of PATH below BASE that exists is a symbolic link (lstat, part by part; what does not
++// exist yet Nano makes itself). A PATH not under BASE counts as one.
++bool linkOnTheWay(const std::string& base, const std::string& path) {
++    if (path.size() <= base.size() || path.compare(0, base.size(), base) != 0 || path[base.size()] != '/')
++        return true;
++    size_t pos = base.size();
++    while (pos < path.size()) {
++        size_t next = path.find('/', pos + 1);
++        if (next == std::string::npos) next = path.size();
++        struct stat st;
++        if (lstat(path.substr(0, next).c_str(), &st) != 0) return false;
++        if (S_ISLNK(st.st_mode)) return true;
++        pos = next;
++    }
++    return false;
 +}
 +
 +}  // namespace
@@ -35002,9 +35042,20 @@ index 00000000000..581f23a9774
 +            if (p.io.read(p.melonData + "/files/retroarch-shaders/installed.json", &manifest) && njson::parse(manifest, &mj))
 +                sub = mj.getString("rootSubdirectory");
 +            if (sub.find("..") != std::string::npos || (!sub.empty() && sub[0] == '/')) sub.clear();
++            // Only a plain folder name (review54): the name is the app's, and Nano writes as root.
++            if (!std::all_of(sub.begin(), sub.end(), [](char c) {
++                    return std::isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.' || c == '/' || c == ' ';
++                }))
++                sub.clear();
 +            copyDir = p.melonData + "/files/retroarch-shaders/installed" + (sub.empty() ? "" : "/" + sub) + "/thimsy";
-+            for (const char* f : {"sharp-bilinear.slangp", "sharp-bilinear.slang"})
-+                copies.push_back({p.dataDir + "/watermelonds/thimsy/" + f, copyDir + "/" + f});
++            // Never through a link in the app's folders on the way (one could lead Nano's folders and
++            // files anywhere): checked while the app is not running, so it cannot swap one in after.
++            if (linkOnTheWay(p.melonData, copyDir)) {
++                r.notes.push_back(copyDir + ": a link on the way; the shader is not copied");
++            } else {
++                for (const char* f : {"sharp-bilinear.slangp", "sharp-bilinear.slang"})
++                    copies.push_back({p.dataDir + "/watermelonds/thimsy/" + f, copyDir + "/" + f});
++            }
 +        }
 +        std::string id;
 +        if (prefGet(text, "input_layout_id", &id) && !id.empty() && id != kMelonDefaultId && !isMelonThimsyId(id))
@@ -35786,10 +35837,10 @@ index 00000000000..95f91d54df1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp
 new file mode 100644
-index 00000000000..b9b1d982d75
+index 00000000000..15b15be4abe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,342 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35837,6 +35888,7 @@ index 00000000000..b9b1d982d75
 +#include "NanoDsLayout.h"
 +#include "NanoOwnedFiles.h"
 +#include "NanoRaConfig.h"
++#include "NanoSdMove.h"
 +
 +namespace android {
 +namespace nanodsl {
@@ -36014,11 +36066,14 @@ index 00000000000..b9b1d982d75
 +    }
 +    if (code >= 0) {
 +        const std::string text = others + key + "\t" + std::to_string(code) + "\n";
++        // A fresh temp, never through a link planted in /data/system (Nano writes it as root; review54).
 +        const std::string tmp = std::string(kVersionCache) + ".tmp";
-+        if (FILE* f = fopen(tmp.c_str(), "we")) {
-+            fwrite(text.data(), 1, text.size(), f);
-+            fclose(f);
-+            rename(tmp.c_str(), kVersionCache);
++        unlink(tmp.c_str());
++        const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++        if (fd >= 0) {
++            const bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
++            close(fd);
++            if (!ok || rename(tmp.c_str(), kVersionCache) != 0) unlink(tmp.c_str());
 +        }
 +    }
 +    return code;
@@ -36095,14 +36150,26 @@ index 00000000000..b9b1d982d75
 +    p.io = deviceIo();
 +    const Result r = run(p);
 +    close(lock);
-+    // A shader folder Nano made in the app's own data: the app's own SELinux label.
-+    for (const auto& f : r.written)
-+        if (f.find("/retroarch-shaders/") != std::string::npos) {
-+            const std::string dir = f.substr(0, f.find("/retroarch-shaders/") + 18);
-+            const std::string cmd = "restorecon -R '" + dir + "' >/dev/null 2>&1";
-+            if (system(cmd.c_str()) != 0) ALOGW("ds layouts: restorecon %s failed", dir.c_str());
-+            break;
++    // What Nano wrote in the app's own data gets the app's own SELinux label: every file is a new one
++    // (a temporary renamed over the old), made with Nano's label, which lacks the app's categories
++    // (review54), and a shader folder Nano made. No shell: a folder name comes from the app's files.
++    // Each by name, no -R: restorecon does not go into an app's data folders without -D (and -D would
++    // walk the whole shader pack at every launch), so a shader file's folders are named too.
++    std::vector<std::string> relabel = {"/system/bin/restorecon"};
++    std::set<std::string> named;
++    for (const auto& f : r.written) {
++        if (f.rfind("/data/data/", 0) != 0 && f.rfind("/data/user/", 0) != 0 && f.rfind("/data/user_de/", 0) != 0)
++            continue;
++        const size_t at = f.find("/retroarch-shaders/");
++        if (at != std::string::npos) {
++            for (size_t slash = at + 18; slash != std::string::npos && slash < f.size(); slash = f.find('/', slash + 1)) {
++                const std::string dir = f.substr(0, slash);
++                if (named.insert(dir).second) relabel.push_back(dir);
++            }
 +        }
++        if (named.insert(f).second) relabel.push_back(f);
++    }
++    if (relabel.size() > 1 && runArgv(relabel, nullptr, 60000) != 0) ALOGW("ds layouts: restorecon failed");
 +    clock_gettime(CLOCK_MONOTONIC, &t1);
 +    const long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
 +    ALOGI("ds layouts: %s %s, %s %dx%d%s, %s%s, %ld ms", pkg.c_str(), ranName(r.ran),
@@ -43788,10 +43855,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..785687f5824
+index 00000000000..105f8839302
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1365 @@
+@@ -0,0 +1,1371 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -44036,10 +44103,15 @@ index 00000000000..785687f5824
 +    nanoowned::FileRecord r;
 +    r.file = stickRecordKey(path);
 +    r.owner = kStickOwner;
++    std::string text;
 +    for (const auto& kv : owned) {
 +        r.keys.push_back(kv.first);
 +        r.values[kv.first] = kv.second;
++        text += kv.first + "=" + kv.second + "\n";
 +    }
++    // The sidecar keeps only records with a SHA-256 (NanoOwnedFiles.cpp recordFile, fileRecord): of the
++    // binds recorded here, which is all this record stands for (review54).
++    r.sha256 = nanoowned::sha256Hex(text);
 +    if (!nanoowned::recordFile(st.sidecar, r)) ALOGW("hotkeys: %s: the L3/R3 binds could not be recorded", path.c_str());
 +}
 +
@@ -44051,9 +44123,10 @@ index 00000000000..785687f5824
 +}
 +
 +// Replaces the file through a temporary one in the same open folder. The new file belongs to the
-+// folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
-+// new file, which also takes the folder's SELinux label (with Nano's own, the app could not open a
-+// file made from a template on a device that enforces SELinux). Best effort, as for the BIOS files
++// folder's owner, with the old file's permission bits (rw only; 0660 for a new file), and the
++// folder's SELinux label, new file or not (review54), so the app can still open it on a device that
++// enforces SELinux: with Nano's own label it could not, and a file an earlier build rewrote with
++// Nano's label gets the app's back at the next write. Best effort, as for the BIOS files
 +// (NanoBiosUtil.cpp): a folder on shared storage may refuse labels, and its files are still made.
 +// Otherwise nothing is written if the emulator changed the file since it was read.
 +bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = false) {
@@ -44078,7 +44151,7 @@ index 00000000000..785687f5824
 +        const mode_t mode = haveBefore ? (t.readSt.st_mode & 0666) : 0660;
 +        if ((mine.st_mode & 07777) != mode) fchmod(fileno(o), mode);
 +    }
-+    if (fresh && !copyFolderLabel(t.dfd, fileno(o))) ALOGW("hotkeys: label %s failed: %s", t.path.c_str(), strerror(errno));
++    if (!copyFolderLabel(t.dfd, fileno(o))) ALOGW("hotkeys: label %s failed: %s", t.path.c_str(), strerror(errno));
 +    ok = fclose(o) == 0 && ok;
 +    struct stat now;
 +    if (ok && haveBefore && (fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0
@@ -46812,10 +46885,10 @@ index 00000000000..7d4d21ad102
 +}  // namespace nanolaunchguard
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoM64Library.cpp b/frameworks/base/cmds/gammaos-nano/NanoM64Library.cpp
 new file mode 100644
-index 00000000000..f89efbc748c
+index 00000000000..93be74bc0fc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoM64Library.cpp
-@@ -0,0 +1,1320 @@
+@@ -0,0 +1,1356 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -47308,6 +47381,12 @@ index 00000000000..f89efbc748c
 +            } else {
 +                out->kind = 'Z';
 +                int misses = 0;
++                // Bounds (review54): the largest N64 cartridge is 64 MB, so an entry inflating past 128 MB,
++                // or a zip past 1 GB in all, is not a ROM collection (entries can share one deflate bomb):
++                // listed by the app's own scan only, and cached, so it is not read again at every run.
++                constexpr uint64_t kMaxEntryBytes = 128ull << 20, kMaxZipBytes = 1ull << 30;
++                uint64_t zipBytes = 0;
++                bool tooBig = false;
 +                for (const auto& e : entries) {
 +                    if (misses >= 10) break;   // cacheZipFast's maxChances
 +                    if ((e.flags & 1) || (e.method != 0 && e.method != 8)) {
@@ -47319,7 +47398,14 @@ index 00000000000..f89efbc748c
 +                    Header hdr;
 +                    RomMd5 md5;
 +                    bool rom = false, decided = false;
++                    uint64_t entryBytes = 0;
 +                    const Feed f = zipRead(fd, st.st_size, e, stop, [&](const uint8_t* d, size_t n) {
++                        entryBytes += n;
++                        zipBytes += n;
++                        if (entryBytes > kMaxEntryBytes || zipBytes > kMaxZipBytes) {
++                            tooBig = true;
++                            return false;
++                        }
 +                        if (!decided) {
 +                            const size_t take = std::min(n, kHeaderSize - first.size());
 +                            first.append((const char*)d, take);
@@ -47336,6 +47422,11 @@ index 00000000000..f89efbc748c
 +                        return true;
 +                    });
 +                    if (f == Feed::kStopped) { ok = false; break; }
++                    if (tooBig) {
++                        out->items.clear();
++                        out->kind = 'U';
++                        break;
++                    }
 +                    if (f == Feed::kBad) {
 +                        if (out->items.empty()) out->kind = 'U';
 +                        break;
@@ -47350,6 +47441,13 @@ index 00000000000..f89efbc748c
 +                        if (rom) md5.update((const uint8_t*)first.data(), first.size());
 +                    }
 +                    if (!rom) { misses++; continue; }
++                    // The entry's name goes into romInfoCache.cfg as a value on one line: a name with a
++                    // line break or another control character would break the file (review54).
++                    if (std::any_of(e.name.begin(), e.name.end(),
++                                    [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; })) {
++                        misses++;
++                        continue;
++                    }
 +                    misses = 0;
 +                    Item it;
 +                    it.entry = baseName(e.name);
@@ -47682,22 +47780,24 @@ index 00000000000..f89efbc748c
 +    for (const auto& key : ownedKeys()) {
 +        const std::string v = wantValue(w, key, appArtDir);
 +        bool placed = false;
-+        for (size_t i = 1; i < s->lines.size();) {
++        // One pass, the lines kept moved into a new list: erasing each extra copy in place was quadratic
++        // in a section padded with copies of a key (review54: minutes of the seeding worker per run).
++        std::vector<std::string> kept;
++        kept.reserve(s->lines.size());
++        for (size_t i = 0; i < s->lines.size(); i++) {
 +            std::string k, val;
 +            std::string line = s->lines[i];
 +            if (!line.empty() && line.back() == '\r') line.pop_back();
-+            if (classify(line, &k, &val) == LineKind::kParam && k == key) {
++            if (i > 0 && classify(line, &k, &val) == LineKind::kParam && k == key) {
 +                if (!placed && !v.empty()) {
-+                    s->lines[i] = key + "=" + v;
++                    kept.push_back(key + "=" + v);
 +                    placed = true;
-+                    i++;
-+                } else {
-+                    s->lines.erase(s->lines.begin() + (long)i);
 +                }
 +                continue;
 +            }
-+            i++;
++            kept.push_back(std::move(s->lines[i]));
 +        }
++        s->lines.swap(kept);
 +        if (!placed && !v.empty()) {
 +            // Before the blank lines at the section's end, if any.
 +            size_t at = s->lines.size();
@@ -48096,8 +48196,11 @@ index 00000000000..f89efbc748c
 +    }
 +
 +    // Covers: copied for the sections Nano writes, when the place is free or holds Nano's earlier copy.
-+    std::vector<std::pair<std::string, std::string>> retry;   // (md5, bytes) not written: no files/ yet
++    std::vector<std::string> retry;   // md5s not written: no files/ yet (read again then, not held: review54)
++    bool stopped = false;
 +    for (const auto& w : wants) {
++        // No work during a game (review54): the covers stop with the rest; the next run copies them.
++        if (env.stop && env.stop()) { stopped = true; break; }
 +        const auto rec = m.record.find(w.md5);
 +        const auto a = art.find(w.md5);
 +        if (rec == m.record.end() || rec->second.state != 'W' || a == art.end() || rec->second.artName != w.artName) continue;
@@ -48107,7 +48210,7 @@ index 00000000000..f89efbc748c
 +        std::string bytes;
 +        if (!readAll(a->second.src, &bytes)) continue;
 +        if (env.writeArt(dest, bytes)) rec->second.artSig = a->second.sig;
-+        else retry.emplace_back(w.md5, bytes);
++        else retry.push_back(w.md5);
 +    }
 +
 +    if (changed) {
@@ -48117,15 +48220,21 @@ index 00000000000..f89efbc748c
 +        if (!env.writeApp(env.cfgFile, have ? cfg : std::string(), m.text))
 +            return done(nanoromseed::Outcome::kLater, "write failed");
 +    }
-+    for (const auto& rt : retry) {
-+        auto rec = m.record.find(rt.first);
-+        const auto a = art.find(rt.first);
-+        if (rec != m.record.end() && a != art.end() && env.writeArt(env.artDir + "/" + rec->second.artName, rt.second))
++    for (const auto& md5 : retry) {
++        if (stopped || (env.stop && env.stop())) { stopped = true; break; }
++        auto rec = m.record.find(md5);
++        const auto a = art.find(md5);
++        std::string bytes;
++        if (rec != m.record.end() && a != art.end() && readAll(a->second.src, &bytes)
++            && env.writeArt(env.artDir + "/" + rec->second.artName, bytes))
 +            rec->second.artSig = a->second.sig;
 +    }
 +    for (const auto& g : m.artGone)
 +        if (!g.empty() && g.find('/') == std::string::npos && env.removeArt) env.removeArt(env.artDir + "/" + g);
 +    if (env.writeRecord) env.writeRecord(recordText(m.record));
++    // Stopped among the covers: the rest is written; "later", so the run is made again at the home and
++    // copies the covers left (their record has no signature yet; review54).
++    if (stopped) return done(nanoromseed::Outcome::kLater, kStopped);
 +    if (!changed) return done(nanoromseed::Outcome::kUnchanged, "");
 +    std::string again;
 +    const bool verified = env.readApp(env.cfgFile, &again) && again == m.text;
@@ -53636,10 +53745,10 @@ index 88e7cae6699..cc1f5e2680a 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..23686283045
+index 00000000000..7d6dd35d7ff
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1425 @@
+@@ -0,0 +1,1444 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -54736,6 +54845,17 @@ index 00000000000..23686283045
 +        return false;
 +    }
 +    if (isTouchCode(type, code)) return false;
++    // A touch-only menu over a game in Dual Screen (the map opened from Nano's menus there, as Game
++    // Options > Button Labels): the pad is the game's, so the map and its editor leave it to the pad gate
++    // after this, as a pop-up does; touch drives them. The map raised over the game alone keeps the pad,
++    // and a press with the Anbernic button held is still a chord.
++    if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && !mAnbernicHeld && nanosuspend::isPadEvent(type, code)) {
++        // A direction taken with the Anbernic button held, which was let go first, ends here: its release
++        // is the game's, so nothing else would stop it repeating (review54).
++        ui->input = bmap::NavInput(bmap::NavConfig());
++        ui->stickX = ui->stickY = 0;
++        return false;
++    }
 +    // The editor's keyboard is up (wiibmap53): its keys are the keyboard's (Back its backspace), but not
 +    // the release of the button that opened it.
 +    if (ui->editOsk && mOskActive) {
@@ -54932,7 +55052,13 @@ index 00000000000..23686283045
 +        float tx = 0, ty = 0;
 +        if (ui->editing) {   // edit mode (wiibmap53): a tap selects a row, a tap on the selected row edits it
 +            using K = bmap::labels::Editor::Key;
-+            if (ui->nav.tapped(&tx, &ty)) {
++            const bool tapped = ui->nav.tapped(&tx, &ty);
++            // A tap on the footer (its keys' row, "Done" among them) or outside the map leaves edit mode, as
++            // Back does: on a touch-only screen over a game the pad is the game's, and touch must always find
++            // the way out (review54; the panel fills a square screen but for a thin edge).
++            if (a == bmap::NavAction::kClose && !ui->editor.confirmOpen()) {
++                bmapEditCommand((int)ui->editor.key(K::Back));
++            } else if (tapped) {
 +                const bmart::Layout& L = ui->layout;
 +                auto in = [&](const bmart::Rect& r) { return tx >= r.x && ty >= r.y && tx < r.r() && ty < r.b(); };
 +                if (ui->editor.confirmOpen()) {
@@ -54942,6 +55068,8 @@ index 00000000000..23686283045
 +                    } else if (in(L.noBox) || !in(L.confirmBox)) {
 +                        bmapEditCommand((int)ui->editor.key(K::Back));
 +                    }
++                } else if (in(L.footer)) {
++                    bmapEditCommand((int)ui->editor.key(K::Back));
 +                } else if (in(L.body)) {
 +                    const float cy = ty - L.body.y + ui->nav.scroll();
 +                    int row = -1;
@@ -86009,10 +86137,10 @@ index b0e278f3bc0..c326597e94d 100644
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..deead7b4ef2
+index 00000000000..39f6e69a972
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,744 @@
+@@ -0,0 +1,757 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -86044,10 +86172,12 @@ index 00000000000..deead7b4ef2
 +#include <fcntl.h>
 +#include <limits.h>
 +#include <stdlib.h>
++#include <signal.h>
 +#include <string.h>
 +#include <sys/resource.h>
 +#include <sys/stat.h>
 +#include <sys/syscall.h>
++#include <sys/system_properties.h>
 +#include <time.h>
 +#include <unistd.h>
 +
@@ -86385,6 +86515,13 @@ index 00000000000..deead7b4ef2
 +    char fg[PROPERTY_VALUE_MAX] = {}, left[PROPERTY_VALUE_MAX] = {};
 +    property_get("sys.gammaos.gamepad.fg_pkg", fg, "");
 +    if (nanofocus::isSystemPkg(fg)) return false;
++    // fg_pkg can keep naming a stopped app, or one whose task is not in front (fg_live, NanoFocus.h fgGone):
++    // nothing is in front then (review54).
++    char live[PROPERTY_VALUE_MAX] = {};
++    property_get("sys.gammaos.gamepad.fg_live", live, "");
++    if (nanofocus::fgGone(__system_property_find("sys.gammaos.gamepad.fg_live") != nullptr, live,
++                          [](int pid) { return pid > 1 && kill(pid, 0) == 0; }))
++        return false;
 +    property_get("sys.gammaos.nano.left_pkg", left, "");
 +    return !nanofocus::leftBehind(fg, left, property_get_bool("sys.gammaos.nano.app_launched", false));
 +}
@@ -86642,6 +86779,10 @@ index 00000000000..deead7b4ef2
 +                        // sdCreateAppFile moves its file into place only while the name is free, so a file the
 +                        // app saves meanwhile is kept); it makes the app's shared_prefs folder as the app would
 +                        // (its owner and label) when it never made it.
++                        // With RetroArch's configs' lock held, as every other writer of these files (hotkeys,
++                        // DS layouts, trigger pins) holds it: a launch's edit between the read and the rename
++                        // would be lost otherwise (review54). Nothing holds it while waiting on this thread.
++                        nanora::RaConfigLock lock;
 +                        if (original.empty()) return prefsAbsent(p) && sdCreateAppFile(p, updated);
 +                        std::string cur;
 +                        return sdReadPrefs(p, &cur) && cur == original && sdWriteAppFile(p, updated);
@@ -246270,10 +246411,10 @@ index 00000000000..1acbd1e2efd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
 new file mode 100644
-index 00000000000..16ad26438f8
+index 00000000000..e76e086c54a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoM64Library_test.cpp
-@@ -0,0 +1,1033 @@
+@@ -0,0 +1,1070 @@
 +// M64Plus FZ's game library written by Nano (NanoM64Library, romseed53-3 option (b)): the ROM header and MD5
 +// as the app computes them in each byte order, zipped ROMs, Nano's cache, romInfoCache.cfg as the app reads
 +// it (fixtures from the owner's own file, build 52), the merge rules and the whole run on a scratch folder.
@@ -247094,6 +247235,43 @@ index 00000000000..16ad26438f8
 +    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
 +    EXPECT_EQ(writes, b.writes);
 +    chmod((b.n64() + "/Super Mario 64 (USA).z64").c_str(), 0644);
++}
++
++TEST(M64Run, AGameStartedAmongTheCoversLeavesTheRestForLater) {
++    // Review54: no work during a game, the covers included. Stopped after the first cover: the library
++    // and the record are written, the run says "later" (so it runs again at the home), and that run
++    // copies the cover left.
++    Box b;
++    const std::string mario = z64Rom("SUPER MARIO 64", 0x45, 0x30000), kart = z64Rom("MARIOKART64", 0x50, 0x10000, 9, 10);
++    ASSERT_TRUE(put(b.n64() + "/Super Mario 64 (USA).z64", mario));
++    ASSERT_TRUE(put(b.n64() + "/Mario Kart 64 (USA).z64", kart));
++    ASSERT_TRUE(put(b.t / "media/mario.png", png(1)));
++    ASSERT_TRUE(put(b.t / "media/kart.png", png(2)));
++    std::map<std::string, Game> games;
++    games[gameKey("/storage/emulated/0/ROMs/n64/Super Mario 64 (USA).z64")] = Game{"Super Mario 64", {b.t / "media/mario.png"}};
++    games[gameKey("/storage/emulated/0/ROMs/n64/Mario Kart 64 (USA).z64")] = Game{"Mario Kart 64", {b.t / "media/kart.png"}};
++    int covers = 0;
++    LibEnv e = b.env();
++    const auto writeArt = e.writeArt;
++    e.writeArt = [&](const std::string& p, const std::string& bytes) {
++        const bool ok = writeArt(p, bytes);
++        if (ok) covers++;
++        return ok;
++    };
++    e.stop = [&] { return covers > 0; };   // a game comes to the front once a cover is copied
++    auto r = syncLibrary(e, b.folders(), games);
++    EXPECT_EQ((int)Outcome::kLater, (int)r.outcome) << r.note;
++    EXPECT_EQ(1, covers);
++    const std::string cfg = get(b.cfgPath());
++    EXPECT_EQ("Super Mario 64", cfgValue(section(cfg, md5Of(mario)), "goodName"));
++    EXPECT_EQ("Mario Kart 64", cfgValue(section(cfg, md5Of(kart)), "goodName"));
++    // At the home again: the cover left is copied, the library stays as it is.
++    e.stop = [] { return false; };
++    r = syncLibrary(e, b.folders(), games);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r.outcome) << r.note;
++    EXPECT_EQ(2, covers);
++    EXPECT_EQ(png(1), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(mario) + ".png")));
++    EXPECT_EQ(png(2), get(b.t / ("app/files/CoverArt/thimsy_" + md5Of(kart) + ".png")));
 +}
 +
 +TEST(M64Run, TheOwnersLibraryKeepsItsGamesAndANewRomJoins) {
@@ -294942,7 +295120,7 @@ index 22c715c2d83..26cfbb4320e 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b9aa0..599b8158745 100644
+index 77d0b8b9aa0..64af1077d1b 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -294955,7 +295133,15 @@ index 77d0b8b9aa0..599b8158745 100644
  
  #include <android-base/logging.h>
  #include <android-base/properties.h>
-@@ -44,6 +47,7 @@ enum EpollTag : uint32_t {
+@@ -15,6 +18,7 @@
+ #include <sys/sysmacros.h>
+ #include <sys/wait.h>
+ #include <signal.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include <cctype>
+@@ -44,6 +48,7 @@ enum EpollTag : uint32_t {
      TAG_UINPUT          = 0xFFFF0002,
      TAG_MOUSE_TIMER     = 0xFFFF0003,
      TAG_SCREENMAP_TIMER = 0xFFFF0004,
@@ -294963,7 +295149,7 @@ index 77d0b8b9aa0..599b8158745 100644
      // Physical device fds use the fd value directly
  };
  
-@@ -58,13 +62,8 @@ static const std::set<int> kDefaultButtons = {
+@@ -58,13 +63,8 @@ static const std::set<int> kDefaultButtons = {
      BTN_THUMBL, BTN_THUMBR,
  };
  
@@ -294979,7 +295165,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
  GamepadManager::GamepadManager()
      : mEpollFd(-1),
-@@ -94,7 +93,9 @@ bool GamepadManager::init() {
+@@ -94,7 +94,9 @@ bool GamepadManager::init() {
      mForceFeedback = std::make_unique<ForceFeedback>();
      mVirtualGamepad = std::make_unique<VirtualGamepad>();
      mVirtualKeyboard = std::make_unique<VirtualKeyboard>();
@@ -294989,7 +295175,7 @@ index 77d0b8b9aa0..599b8158745 100644
      mScreenMapMode = std::make_unique<ScreenMapMode>();
  
      // Fire button actions (key emit / launch / setprop / shell) via this manager.
-@@ -118,6 +119,8 @@ bool GamepadManager::init() {
+@@ -118,6 +120,8 @@ bool GamepadManager::init() {
          LOG(ERROR) << "Failed to create virtual gamepad";
          return false;
      }
@@ -294998,7 +295184,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
      // Monitor uinput fd for FF events
      struct epoll_event ev = {};
-@@ -157,6 +160,19 @@ bool GamepadManager::init() {
+@@ -157,6 +161,19 @@ bool GamepadManager::init() {
          mForceFeedback->sendToast(msg);
      });
  
@@ -295018,7 +295204,7 @@ index 77d0b8b9aa0..599b8158745 100644
      // Initialize screen map mode
      int screenMapTimerFd = mScreenMapMode->init();
      if (screenMapTimerFd >= 0) {
-@@ -260,6 +276,13 @@ void GamepadManager::loadConfig() {
+@@ -260,6 +277,13 @@ void GamepadManager::loadConfig() {
          }
      }
  
@@ -295032,7 +295218,7 @@ index 77d0b8b9aa0..599b8158745 100644
      mTransformer->loadConfig();
      mForceFeedback->loadConfig();
      if (mMouseMode) mMouseMode->loadConfig();
-@@ -309,6 +332,10 @@ void GamepadManager::run() {
+@@ -309,6 +333,10 @@ void GamepadManager::run() {
                  if (mMouseMode) mMouseMode->tick();
              } else if (tag == TAG_SCREENMAP_TIMER) {
                  if (mScreenMapMode) mScreenMapMode->tick();
@@ -295043,7 +295229,7 @@ index 77d0b8b9aa0..599b8158745 100644
              } else {
                  // Physical device input — tag holds the fd
                  handleInputEvent(static_cast<int>(tag));
-@@ -351,6 +378,8 @@ void GamepadManager::run() {
+@@ -351,6 +379,8 @@ void GamepadManager::run() {
          if (elapsed >= CONFIG_CHECK_INTERVAL_MS) {
              checkConfigChange();
              checkForegroundApp();
@@ -295052,7 +295238,7 @@ index 77d0b8b9aa0..599b8158745 100644
              // Check for external mouse mode toggle (QS tile) and combo timeout
              if (mMouseMode) {
                  if (mMouseMode->checkExternalToggle()) {
-@@ -503,10 +532,11 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -503,10 +533,11 @@ bool GamepadManager::grabDevice(const std::string& path) {
  
      // Get vendor/product ID
      struct input_id devId = {};
@@ -295065,7 +295251,23 @@ index 77d0b8b9aa0..599b8158745 100644
          LOG(INFO) << "Device ID: vendor=0x" << std::hex << vendor
                    << " product=0x" << product << std::dec;
      }
-@@ -543,10 +573,14 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -526,6 +557,15 @@ bool GamepadManager::grabDevice(const std::string& path) {
+         return false;
+     }
+ 
++    // Event times on the monotonic clock (this fd only): the built-in sticks' rest timer
++    // (PadAxes.h learnRestCentre) reads them, and the default CLOCK_REALTIME steps with the wall
++    // clock (a network time fix at boot would keep a stick from ever settling). Nothing else here
++    // reads event times; the virtual pad's events are stamped by the kernel.
++    int clockId = CLOCK_MONOTONIC;
++    if (ioctl(fd, EVIOCSCLOCKID, &clockId) < 0) {
++        LOG(WARNING) << "EVIOCSCLOCKID failed on " << path << ": " << strerror(errno);
++    }
++
+     // Add to epoll — use fd as the tag
+     struct epoll_event ev = {};
+     ev.events = EPOLLIN;
+@@ -543,10 +583,14 @@ bool GamepadManager::grabDevice(const std::string& path) {
      dev.name = nameStr;
      dev.vendor = vendor;
      dev.product = product;
@@ -295080,7 +295282,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
      mDevices[fd] = std::move(dev);
  
-@@ -579,6 +613,7 @@ void GamepadManager::discoverDeviceCapabilities(int fd, PhysicalDevice& dev) {
+@@ -579,6 +623,7 @@ void GamepadManager::discoverDeviceCapabilities(int fd, PhysicalDevice& dev) {
                  ai.max = info.maximum;
                  ai.fuzz = info.fuzz;
                  ai.flat = info.flat;
@@ -295088,7 +295290,7 @@ index 77d0b8b9aa0..599b8158745 100644
                  dev.absInfo[code] = ai;
                  LOG(INFO) << "  Axis sc=" << code << " min=" << ai.min
                            << " max=" << ai.max << " fuzz=" << ai.fuzz
-@@ -622,24 +657,32 @@ void GamepadManager::rebuildGlobalMaps() {
+@@ -622,24 +667,32 @@ void GamepadManager::rebuildGlobalMaps() {
          for (int code : dev.discoveredKeys) dev.keyMap[code] = code;
  
          // Parse .kl for this device's VID/PID
@@ -295136,7 +295338,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
          LOG(INFO) << "Device " << dev.name << " maps: "
                    << dev.absMap.size() << " abs, " << dev.keyMap.size() << " key";
-@@ -648,6 +691,7 @@ void GamepadManager::rebuildGlobalMaps() {
+@@ -648,6 +701,7 @@ void GamepadManager::rebuildGlobalMaps() {
          mDiscoveredAxes.insert(dev.discoveredAxes.begin(), dev.discoveredAxes.end());
          mDiscoveredKeys.insert(dev.discoveredKeys.begin(), dev.discoveredKeys.end());
          for (const auto& [sc, fc] : dev.absMap) {
@@ -295144,7 +295346,7 @@ index 77d0b8b9aa0..599b8158745 100644
              if (mAbsMap.find(sc) == mAbsMap.end()) mAbsMap[sc] = fc;
          }
          for (const auto& [sc, fc] : dev.keyMap) {
-@@ -748,6 +792,18 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -748,6 +802,18 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
      using android::base::GetProperty;
      using android::base::GetIntProperty;
  
@@ -295163,7 +295365,7 @@ index 77d0b8b9aa0..599b8158745 100644
      // Build axis setup list from discovered+mapped axes
      std::set<int> finalAxes;
      std::vector<VirtualGamepad::AxisSetup> axisSetups;
-@@ -784,6 +840,7 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -784,6 +850,7 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          if (finalCode < 0 || finalCode > ABS_MAX) continue;
          if (!mDiscoveredAxes.count(sc)) continue;
          if (finalAxes.count(finalCode)) continue; // already added
@@ -295171,7 +295373,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
          // Skip HAT1X/HAT1Y — these are non-standard axes from some source
          // controllers that real Xbox controllers don't have.
-@@ -803,8 +860,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -803,8 +870,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
              setup.min = -1; setup.max = 1;
              setup.fuzz = 0; setup.flat = 0;
          } else {
@@ -295182,7 +295384,7 @@ index 77d0b8b9aa0..599b8158745 100644
          }
  
          // Detect trigger axes: set virtual device range to 0..32767 for triggers.
-@@ -871,37 +928,27 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -871,37 +938,27 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          axisSetups.push_back(setup);
      }
  
@@ -295232,7 +295434,7 @@ index 77d0b8b9aa0..599b8158745 100644
      }
  
      // Add button-to-axis (btn_axis) target axes so the virtual pad advertises
-@@ -912,11 +959,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -912,11 +969,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
  
          VirtualGamepad::AxisSetup setup;
          setup.code = ax;
@@ -295246,7 +295448,7 @@ index 77d0b8b9aa0..599b8158745 100644
          axisSetups.push_back(setup);
      }
  
-@@ -944,11 +988,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -944,11 +998,8 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          buttons.erase(code);
      }
  
@@ -295260,7 +295462,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
      // Remove old uinput fd from epoll
      if (mVirtualGamepad->isValid()) {
-@@ -979,13 +1020,211 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -979,13 +1030,211 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
                << axisSetups.size() << " axes, "
                << "name=\"" << deviceName << "\" "
                << "vid=0x" << std::hex << vid << " pid=0x" << pid << std::dec;
@@ -295473,7 +295675,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
      // Restore hidden device node before closing
      restoreDeviceNode(it->second);
-@@ -996,7 +1235,20 @@ void GamepadManager::releaseDevice(int fd) {
+@@ -996,7 +1245,20 @@ void GamepadManager::releaseDevice(int fd) {
  
      LOG(INFO) << "Released device: " << it->second.path
                << " (" << it->second.name << ")";
@@ -295494,7 +295696,7 @@ index 77d0b8b9aa0..599b8158745 100644
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1024,10 +1276,41 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1024,10 +1286,41 @@ void GamepadManager::handleInputEvent(int fd) {
      if (!devIt->second.absMap.empty() || !devIt->second.keyMap.empty()) {
          mTransformer->setDeviceMaps(devIt->second.absMap, devIt->second.keyMap);
      }
@@ -295537,7 +295739,7 @@ index 77d0b8b9aa0..599b8158745 100644
      while (true) {
          ssize_t n = read(fd, &ev, sizeof(ev));
          if (n < 0) {
-@@ -1047,26 +1330,42 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,26 +1340,42 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
@@ -295585,7 +295787,7 @@ index 77d0b8b9aa0..599b8158745 100644
                  // Event consumed by screen map mode
              } else if (mMouseMode && mMouseMode->processEvent(ev)) {
                  // Event consumed by mouse mode
-@@ -1074,25 +1373,26 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1074,25 +1383,26 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Update mouseActive flag in case mode just toggled
                  mouseActive = mMouseMode->isActive();
                  screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
@@ -295620,7 +295822,7 @@ index 77d0b8b9aa0..599b8158745 100644
  }
  
  void GamepadManager::drainMouseFlushEvents() {
-@@ -1104,6 +1404,29 @@ void GamepadManager::drainMouseFlushEvents() {
+@@ -1104,6 +1414,29 @@ void GamepadManager::drainMouseFlushEvents() {
      mMouseMode->clearFlushEvents();
  }
  
@@ -295650,7 +295852,7 @@ index 77d0b8b9aa0..599b8158745 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1199,14 +1522,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1532,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -295667,7 +295869,7 @@ index 77d0b8b9aa0..599b8158745 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1249,6 +1572,7 @@ void GamepadManager::checkConfigChange() {
+@@ -1249,6 +1582,7 @@ void GamepadManager::checkConfigChange() {
          } else {
              LOG(INFO) << "Lightweight config reload (calibration/transform only)";
              mTransformer->loadConfig();
@@ -295675,7 +295877,7 @@ index 77d0b8b9aa0..599b8158745 100644
              if (mMouseMode) mMouseMode->loadConfig();
              if (mScreenMapMode) mScreenMapMode->loadConfig();
          }
-@@ -1428,11 +1752,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +1762,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -295694,7 +295896,7 @@ index 77d0b8b9aa0..599b8158745 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1525,7 +1851,10 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1525,7 +1861,10 @@ void GamepadManager::refreshVirtualKeyboard() {
  std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() const {
      // Start with default sets
      std::set<int> buttons(kDefaultButtons);
@@ -295706,7 +295908,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
      // Include all EV_KEY codes discovered from physical devices
      buttons.insert(mDiscoveredKeys.begin(), mDiscoveredKeys.end());
-@@ -1534,9 +1863,7 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
+@@ -1534,9 +1873,7 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
      for (const auto& [from, to] : mTransformer->getButtonRemaps()) {
          buttons.insert(to);
      }
@@ -295717,7 +295919,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
      // Add combo emit target buttons
      for (int btn : mTransformer->getComboEmitCodes()) {
-@@ -1553,12 +1880,9 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
+@@ -1553,12 +1890,9 @@ std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes() c
      }
      buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
  
@@ -295733,7 +295935,7 @@ index 77d0b8b9aa0..599b8158745 100644
  
      return {buttons, axes};
  }
-@@ -1588,6 +1912,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +1922,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -295868,7 +296070,7 @@ index 2e09a0836ee..9fb2ccbfe85 100644
      void discoverDeviceKeys(int fd, std::set<int>& keys);
  
 diff --git a/frameworks/native/services/gammapad/InputTransformer.cpp b/frameworks/native/services/gammapad/InputTransformer.cpp
-index a3876776e21..95e0f8bc973 100644
+index a3876776e21..841fdca624d 100644
 --- a/frameworks/native/services/gammapad/InputTransformer.cpp
 +++ b/frameworks/native/services/gammapad/InputTransformer.cpp
 @@ -2,6 +2,9 @@
@@ -295973,7 +296175,7 @@ index a3876776e21..95e0f8bc973 100644
              ev.code = klIt->second;
          }
          int code = ev.code;
-@@ -383,6 +409,50 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -383,6 +409,58 @@ bool InputTransformer::transform(struct input_event& ev,
                  // Standard axis: rescale full range to signed 16-bit
                  value = (int)((int64_t)(value - pMin) * 65535 / pRange) - 32768;
              }
@@ -295987,9 +296189,17 @@ index a3876776e21..95e0f8bc973 100644
 +            if (info.restStick && code >= 0 && code < ABS_CNT) {
 +                RestAxis& rest = mRest[code];
 +                if (rest.learn.epoch != info.restEpoch || rest.learn.epoch == 0) {
-+                    rest.learn = RestCentre{};
-+                    rest.learn.epoch = info.restEpoch;
-+                    rest.learn.centre = info.restCentre;
++                    if (rest.learn.epoch != 0 && rest.learn.openCentre == info.restCentre
++                        && rest.sourceCode == physicalCode) {
++                        // The maps were made again (a pad came or went) from the same reading at
++                        // open, the same stick axis: what it has settled to since stays (review54).
++                        rest.learn.epoch = info.restEpoch;
++                    } else {
++                        rest.learn = RestCentre{};
++                        rest.learn.epoch = info.restEpoch;
++                        rest.learn.centre = info.restCentre;
++                        rest.learn.openCentre = info.restCentre;
++                    }
 +                }
 +                rest.sourceCode = physicalCode;
 +                rest.sourceValue = sourceValue;
@@ -296024,7 +296234,7 @@ index a3876776e21..95e0f8bc973 100644
          }
  
          // 3. Process axis-to-button triggers (after normalization, before calibration)
-@@ -484,10 +554,23 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -484,10 +562,23 @@ bool InputTransformer::transform(struct input_event& ev,
      return true;
  }
  
@@ -296194,435 +296404,37 @@ index 00000000000..6d3d7b7851f
 +
 +} // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/KeyLayoutParser.cpp b/frameworks/native/services/gammapad/KeyLayoutParser.cpp
-index 421381cdbf2..ff371808b86 100644
+index 421381cdbf2..ee99c4caad9 100644
 --- a/frameworks/native/services/gammapad/KeyLayoutParser.cpp
 +++ b/frameworks/native/services/gammapad/KeyLayoutParser.cpp
-@@ -1,397 +1,446 @@
--#define LOG_TAG "gammapad"
--
--#include "KeyLayoutParser.h"
--
--#include <android-base/logging.h>
--#include <algorithm>
--#include <cstdio>
--#include <cstdlib>
--#include <cstring>
--#include <fstream>
--#include <set>
--#include <sstream>
--#include <vector>
--
--namespace gammapad {
--
--static const char* kBaseDirs[] = {
--    "/system/usr/keylayout",
--    "/vendor/usr/keylayout",
--};
--
--bool KeyLayoutParser::parse(uint16_t vendor, uint16_t product,
--                            std::unordered_map<int, int>& absMap,
+@@ -1,6 +1,7 @@
+ #define LOG_TAG "gammapad"
+ 
+ #include "KeyLayoutParser.h"
++#include "PadAxes.h"
+ 
+ #include <android-base/logging.h>
+ #include <algorithm>
+@@ -21,21 +22,26 @@ static const char* kBaseDirs[] = {
+ 
+ bool KeyLayoutParser::parse(uint16_t vendor, uint16_t product,
+                             std::unordered_map<int, int>& absMap,
 -                            std::unordered_map<int, int>& keyMap) {
 -    // Try vendor/product-specific .kl first
 -    char filename[64];
 -    snprintf(filename, sizeof(filename), "Vendor_%04x_Product_%04x.kl",
 -             vendor, product);
 -
--    std::ifstream file;
--    std::string klPath;
--
++                            std::unordered_map<int, int>& keyMap, uint16_t version) {
+     std::ifstream file;
+     std::string klPath;
+ 
 -    for (const char* baseDir : kBaseDirs) {
 -        klPath = std::string(baseDir) + "/" + filename;
 -        file.open(klPath);
 -        if (file.is_open()) {
 -            LOG(INFO) << "KeyLayout: found " << klPath;
 -            break;
--        }
--    }
--
--    // Fallback to Generic.kl
--    if (!file.is_open()) {
--        for (const char* baseDir : kBaseDirs) {
--            klPath = std::string(baseDir) + "/Generic.kl";
--            file.open(klPath);
--            if (file.is_open()) {
--                LOG(INFO) << "KeyLayout: using fallback " << klPath;
--                break;
--            }
--        }
--    }
--
--    if (!file.is_open()) {
--        LOG(INFO) << "KeyLayout: no .kl found for "
--                  << std::hex << vendor << ":" << product;
--        return false;
--    }
--
--    std::string line;
--    int lineCount = 0;
--    while (std::getline(file, line)) {
--        parseLine(line, absMap, keyMap);
--        lineCount++;
--    }
--
--    LOG(INFO) << "KeyLayout: parsed " << lineCount << " lines from " << klPath
--              << " (absMap=" << absMap.size() << " keyMap=" << keyMap.size() << ")";
--    return true;
--}
--
--void KeyLayoutParser::parseLine(const std::string& line,
--                                std::unordered_map<int, int>& absMap,
--                                std::unordered_map<int, int>& keyMap) {
--    // Skip comments and empty lines
--    size_t start = line.find_first_not_of(" \t");
--    if (start == std::string::npos || line[start] == '#') return;
--
--    std::istringstream ss(line);
--    std::string type, scodeStr, name;
--    ss >> type >> scodeStr >> name;
--
--    if (type.empty() || scodeStr.empty() || name.empty()) return;
--
--    // Parse scancode (hex or decimal)
--    int sc = 0;
--    if (scodeStr.size() > 2 &&
--        (scodeStr[0] == '0' && (scodeStr[1] == 'x' || scodeStr[1] == 'X'))) {
--        sc = static_cast<int>(strtol(scodeStr.c_str(), nullptr, 16));
--    } else {
--        sc = atoi(scodeStr.c_str());
--    }
--    if (sc < 0) return;
--
--    if (strcasecmp(type.c_str(), "key") == 0) {
--        if (sc > KEY_MAX) return;
--        int finalCode = keyNameToCode(name);
--        if (finalCode < 0) finalCode = sc; // fallback: identity
--        keyMap[sc] = finalCode;
--        LOG(VERBOSE) << "KeyLayout: key " << scodeStr << " " << name
--                     << " => sc=" << sc << " final=" << finalCode;
--    } else if (strcasecmp(type.c_str(), "axis") == 0) {
--        if (sc > ABS_MAX) return;
--        int finalCode = axisNameToCode(name);
--        if (finalCode < 0) finalCode = sc; // fallback: identity
--        absMap[sc] = finalCode;
--        LOG(VERBOSE) << "KeyLayout: axis " << scodeStr << " " << name
--                     << " => sc=" << sc << " final=" << finalCode;
--    }
--}
--
--int KeyLayoutParser::axisNameToCode(const std::string& name) {
--    if (strcasecmp(name.c_str(), "X") == 0) return ABS_X;
--    if (strcasecmp(name.c_str(), "Y") == 0) return ABS_Y;
--    if (strcasecmp(name.c_str(), "Z") == 0) return ABS_Z;
--    if (strcasecmp(name.c_str(), "RX") == 0) return ABS_RX;
--    if (strcasecmp(name.c_str(), "RY") == 0) return ABS_RY;
--    if (strcasecmp(name.c_str(), "RZ") == 0) return ABS_RZ;
--    if (strcasecmp(name.c_str(), "LTRIGGER") == 0) return ABS_BRAKE;
--    if (strcasecmp(name.c_str(), "RTRIGGER") == 0) return ABS_GAS;
--    if (strcasecmp(name.c_str(), "GAS") == 0) return ABS_GAS;
--    if (strcasecmp(name.c_str(), "BRAKE") == 0) return ABS_BRAKE;
--    if (strcasecmp(name.c_str(), "HAT_X") == 0) return ABS_HAT0X;
--    if (strcasecmp(name.c_str(), "HAT_Y") == 0) return ABS_HAT0Y;
--    if (strcasecmp(name.c_str(), "THROTTLE") == 0) return ABS_THROTTLE;
--    if (strcasecmp(name.c_str(), "RUDDER") == 0) return ABS_RUDDER;
--    if (strcasecmp(name.c_str(), "WHEEL") == 0) return ABS_WHEEL;
--    return -1; // unknown → will use identity fallback
--}
--
--int KeyLayoutParser::keyNameToCode(const std::string& name) {
--    if (strcasecmp(name.c_str(), "BUTTON_A") == 0) return BTN_A;
--    if (strcasecmp(name.c_str(), "BUTTON_B") == 0) return BTN_B;
--    if (strcasecmp(name.c_str(), "BUTTON_X") == 0) return BTN_X;
--    if (strcasecmp(name.c_str(), "BUTTON_Y") == 0) return BTN_Y;
--    if (strcasecmp(name.c_str(), "BUTTON_L1") == 0) return BTN_TL;
--    if (strcasecmp(name.c_str(), "BUTTON_R1") == 0) return BTN_TR;
--    if (strcasecmp(name.c_str(), "BUTTON_L2") == 0) return BTN_TL2;
--    if (strcasecmp(name.c_str(), "BUTTON_R2") == 0) return BTN_TR2;
--    if (strcasecmp(name.c_str(), "BUTTON_SELECT") == 0) return BTN_SELECT;
--    if (strcasecmp(name.c_str(), "BUTTON_START") == 0) return BTN_START;
--    if (strcasecmp(name.c_str(), "BUTTON_MODE") == 0) return BTN_MODE;
--    if (strcasecmp(name.c_str(), "BUTTON_THUMBL") == 0) return BTN_THUMBL;
--    if (strcasecmp(name.c_str(), "BUTTON_THUMBR") == 0) return BTN_THUMBR;
--    if (strcasecmp(name.c_str(), "BUTTON_Z") == 0) return BTN_Z;
--    if (strcasecmp(name.c_str(), "BUTTON_C") == 0) return BTN_C;
--    if (strcasecmp(name.c_str(), "BUTTON_GAMEPAD") == 0) return BTN_GAMEPAD;
--    if (strcasecmp(name.c_str(), "BUTTON_BACK") == 0) return BTN_BACK;
--    if (strcasecmp(name.c_str(), "BUTTON_1") == 0) return BTN_1;
--    if (strcasecmp(name.c_str(), "BUTTON_2") == 0) return BTN_2;
--    if (strcasecmp(name.c_str(), "BUTTON_3") == 0) return BTN_3;
--    if (strcasecmp(name.c_str(), "BUTTON_4") == 0) return BTN_4;
--    if (strcasecmp(name.c_str(), "BACK") == 0) return KEY_BACK;
--    if (strcasecmp(name.c_str(), "F10") == 0) return KEY_F10;
--    return -1; // unknown → will use identity fallback
--}
--
--void KeyLayoutParser::resolveAxisCollisions(
--        std::unordered_map<int, int>& absMap,
--        const std::unordered_map<int, AxisInfo>& absInfo) {
--    // Build reverse map: finalAxis -> (scancode, range)
--    struct Winner {
--        int scancode;
--        int range;
--    };
--    std::unordered_map<int, Winner> finalUsed;
--
--    // Track identity-mapped losers for potential reassignment
--    // (identity = .kl didn't explicitly map this scancode, so absMap[sc] == sc)
--    std::vector<int> pendingReassign;
--
--    // Collect all entries to iterate (copy keys to avoid modifying while iterating)
--    std::vector<int> scancodes;
--    scancodes.reserve(absMap.size());
--    for (const auto& [sc, finalAxis] : absMap) {
--        scancodes.push_back(sc);
--    }
--
--    for (int sc : scancodes) {
--        auto mapIt = absMap.find(sc);
--        if (mapIt == absMap.end()) continue;
--        int finalAxis = mapIt->second;
--        if (finalAxis < 0 || finalAxis > ABS_MAX) continue;
--
--        int range = 0;
--        auto infoIt = absInfo.find(sc);
--        if (infoIt != absInfo.end()) {
--            range = infoIt->second.max - infoIt->second.min;
--            if (range < 0) range = -range;
--        }
--
--        auto usedIt = finalUsed.find(finalAxis);
--        if (usedIt == finalUsed.end()) {
--            finalUsed[finalAxis] = {sc, range};
--        } else {
--            int oldSc = usedIt->second.scancode;
--            int oldRange = usedIt->second.range;
--
--            // Trigger scancodes (ABS_Z=0x02, ABS_RZ=0x05) get priority
--            bool isNewTrigger = (sc == ABS_Z || sc == ABS_RZ);
--            bool isOldTrigger = (oldSc == ABS_Z || oldSc == ABS_RZ);
--
--            bool newWins = false;
--            if (!isOldTrigger && isNewTrigger) {
--                newWins = true;
--            } else if (isOldTrigger && !isNewTrigger) {
--                newWins = false;
--            } else {
--                // Both triggers or both not: bigger range wins
--                newWins = (range > oldRange);
--            }
--
--            if (newWins) {
--                LOG(INFO) << "KeyLayout: collision finalAxis=" << finalAxis
--                          << " oldSc=" << oldSc << " replaced by sc=" << sc;
--                // If the loser was identity-mapped, queue for reassignment
--                if (oldSc == finalAxis) {
--                    pendingReassign.push_back(oldSc);
--                }
--                absMap.erase(oldSc);
--                usedIt->second = {sc, range};
--            } else {
--                LOG(INFO) << "KeyLayout: collision finalAxis=" << finalAxis
--                          << " sc=" << sc << " overshadowed by oldSc=" << oldSc;
--                // If the loser was identity-mapped, queue for reassignment
--                if (sc == finalAxis) {
--                    pendingReassign.push_back(sc);
--                }
--                absMap.erase(sc);
--            }
--        }
--    }
--
--    // Try to reassign identity-mapped collision losers to unused standard axes.
--    // This handles pads where the .kl doesn't know about extra axes (e.g., Xbox 360
--    // variant with right stick on ABS_GAS/ABS_BRAKE instead of ABS_RX/ABS_RY).
--    if (!pendingReassign.empty()) {
--        // Sort so lower scancodes get lower axis codes (e.g., sc=9→ABS_RX, sc=10→ABS_RY)
--        std::sort(pendingReassign.begin(), pendingReassign.end());
--
--        std::set<int> usedFinals;
--        for (const auto& [sc, fa] : absMap) {
--            if (fa >= 0 && fa <= ABS_MAX) usedFinals.insert(fa);
--        }
--
--        // Standard analog axes to try, in priority order
--        static const int kCandidates[] = {
--            ABS_RX, ABS_RY, ABS_X, ABS_Y, ABS_Z, ABS_RZ,
--            ABS_GAS, ABS_BRAKE, ABS_THROTTLE, ABS_RUDDER,
--        };
--
--        for (int sc : pendingReassign) {
--            bool reassigned = false;
--            for (int candidate : kCandidates) {
--                if (usedFinals.find(candidate) == usedFinals.end()) {
--                    absMap[sc] = candidate;
--                    usedFinals.insert(candidate);
--                    LOG(INFO) << "KeyLayout: reassigned orphan axis sc=" << sc
--                              << " to finalAxis=" << candidate;
--                    reassigned = true;
--                    break;
--                }
--            }
--            if (!reassigned) {
--                LOG(INFO) << "KeyLayout: no available axis for orphan sc=" << sc
--                          << ", dropping";
--            }
--        }
--    }
--}
--
--void KeyLayoutParser::applyHeuristicMapping(
--        std::unordered_map<int, int>& absMap,
--        const std::unordered_map<int, AxisInfo>& absInfo) {
--    // Detect non-standard layout:
--    //   ABS_Z (sc=2) bipolar → right stick X (not a trigger)
--    //   ABS_RZ (sc=5) bipolar → right stick Y (not a trigger)
--    //   ABS_GAS (sc=9) unipolar → RT trigger
--    //   ABS_BRAKE (sc=10) unipolar → LT trigger
--    //
--    // We only apply this when all four axes exist with the bipolar/unipolar pattern
--    // AND the device doesn't have physical ABS_RX/ABS_RY axes.
--    // Remap to standard Xbox layout:
--    //   ABS_Z → ABS_RX, ABS_RZ → ABS_RY, ABS_BRAKE → ABS_Z, ABS_GAS → ABS_RZ
--
--    // Check that all four axes exist with physical absinfo
--    auto zInfo = absInfo.find(ABS_Z);
--    auto rzInfo = absInfo.find(ABS_RZ);
--    auto gasInfo = absInfo.find(ABS_GAS);
--    auto brakeInfo = absInfo.find(ABS_BRAKE);
--
--    if (zInfo == absInfo.end() || rzInfo == absInfo.end() ||
--        gasInfo == absInfo.end() || brakeInfo == absInfo.end())
--        return;
--
--    // Check that ABS_Z and ABS_RZ are identity-mapped (not remapped by .kl)
--    auto zIt = absMap.find(ABS_Z);
--    auto rzIt = absMap.find(ABS_RZ);
--    if (zIt == absMap.end() || rzIt == absMap.end()) return;
--    if (zIt->second != ABS_Z || rzIt->second != ABS_RZ) return;
--
--    // Check physical ranges: Z/RZ must be bipolar (sticks), GAS/BRAKE must be unipolar (triggers)
--    bool zBipolar = (zInfo->second.min < 0);
--    bool rzBipolar = (rzInfo->second.min < 0);
--    bool gasUnipolar = (gasInfo->second.min >= 0);
--    bool brakeUnipolar = (brakeInfo->second.min >= 0);
--
--    if (!zBipolar || !rzBipolar || !gasUnipolar || !brakeUnipolar)
--        return;
--
--    // Ensure the device does NOT have physical ABS_RX/ABS_RY axes
--    // (check absInfo which only contains axes actually present on the hardware)
--    if (absInfo.count(ABS_RX) || absInfo.count(ABS_RY))
--        return;
--
--    LOG(INFO) << "Heuristic: detected non-standard layout, remapping to Xbox standard";
--
--    // Remove .kl-generated entries for ABS_RX/ABS_RY (from Generic.kl)
--    // since the physical device doesn't have these scancodes
--    absMap.erase(ABS_RX);
--    absMap.erase(ABS_RY);
--
--    // Remap: ABS_Z→ABS_RX, ABS_RZ→ABS_RY (right stick)
--    absMap[ABS_Z] = ABS_RX;
--    absMap[ABS_RZ] = ABS_RY;
--    // Remap: ABS_BRAKE→ABS_Z (LT), ABS_GAS→ABS_RZ (RT)
--    absMap[ABS_BRAKE] = ABS_Z;
--    absMap[ABS_GAS] = ABS_RZ;
--
--    LOG(INFO) << "Heuristic: ABS_Z->ABS_RX, ABS_RZ->ABS_RY, ABS_BRAKE->ABS_Z, ABS_GAS->ABS_RZ";
--}
--
--void KeyLayoutParser::normalizeToPreset(
--        std::unordered_map<int, int>& absMap,
--        const std::unordered_map<int, AxisInfo>& absInfo,
--        int presetPid) {
--    // Detect the device's CURRENT axis layout from the post-.kl final codes,
--    // not from physical scancodes.  A vendor .kl may have already remapped
--    // axes to the target layout (e.g., RX→Z), so we must check final codes
--    // to avoid double-remapping.
--    std::set<int> finalCodes;
--    for (const auto& [sc, fc] : absMap) finalCodes.insert(fc);
--
--    bool hasFinalRX = finalCodes.count(ABS_RX) > 0;
--    bool hasFinalRY = finalCodes.count(ABS_RY) > 0;
--    bool hasFinalZ = finalCodes.count(ABS_Z) > 0;
--    bool hasFinalRZ = finalCodes.count(ABS_RZ) > 0;
--    bool hasFinalGAS = finalCodes.count(ABS_GAS) > 0;
--    bool hasFinalBRAKE = finalCodes.count(ABS_BRAKE) > 0;
--
--    // Classify: where does the right stick end up in the final codes?
--    enum class RStickPos { NONE, RX_RY, Z_RZ };
--    RStickPos rstick = RStickPos::NONE;
--
--    if (hasFinalRX && hasFinalRY && !hasFinalZ && !hasFinalRZ) {
--        // Final codes have RX/RY but no Z/RZ → right stick is on RX/RY
--        rstick = RStickPos::RX_RY;
--    } else if (hasFinalZ && hasFinalRZ && !hasFinalRX && !hasFinalRY) {
--        // Final codes have Z/RZ but no RX/RY → right stick is on Z/RZ
--        rstick = RStickPos::Z_RZ;
--    } else if (hasFinalRX && hasFinalRY && hasFinalZ && hasFinalRZ) {
--        // Has both sets: right stick is on RX/RY, triggers on Z/RZ
--        rstick = RStickPos::RX_RY;
--    }
--
--    // Determine what the preset expects
--    RStickPos targetRStick = (presetPid == 0x02fd)
--            ? RStickPos::RX_RY   // Xbox 360 standard
--            : RStickPos::Z_RZ;   // 0x0b13 native Xbox BT
--
--    // If already matching or not enough info, nothing to do
--    if (rstick == RStickPos::NONE) return;
--    if (rstick == targetRStick) return;
--
--    // Need to swap: device has right stick on one set, preset expects another.
--    if (rstick == RStickPos::RX_RY && targetRStick == RStickPos::Z_RZ) {
--        // Device: rstick=RX/RY, triggers=Z/RZ → Preset: rstick=Z/RZ, triggers=GAS/BRAKE
--        LOG(INFO) << "normalizeToPreset: RX/RY→Z/RZ (right stick), Z/RZ→GAS/BRAKE (triggers)";
--        for (auto& [sc, fc] : absMap) {
--            if (fc == ABS_RX) fc = ABS_Z;
--            else if (fc == ABS_RY) fc = ABS_RZ;
--            else if (fc == ABS_Z) fc = ABS_BRAKE;
--            else if (fc == ABS_RZ) fc = ABS_GAS;
--        }
--    } else if (rstick == RStickPos::Z_RZ && targetRStick == RStickPos::RX_RY) {
--        // Device: rstick=Z/RZ, triggers=GAS/BRAKE → Preset: rstick=RX/RY, triggers=Z/RZ
--        LOG(INFO) << "normalizeToPreset: Z/RZ→RX/RY (right stick), GAS/BRAKE→Z/RZ (triggers)";
--        for (auto& [sc, fc] : absMap) {
--            if (fc == ABS_Z) fc = ABS_RX;
--            else if (fc == ABS_RZ) fc = ABS_RY;
--            else if (fc == ABS_GAS) fc = ABS_RZ;
--            else if (fc == ABS_BRAKE) fc = ABS_Z;
--        }
--    }
--}
--
--} // namespace gammapad
-+#define LOG_TAG "gammapad"
-+
-+#include "KeyLayoutParser.h"
-+#include "PadAxes.h"
-+
-+#include <android-base/logging.h>
-+#include <algorithm>
-+#include <cstdio>
-+#include <cstdlib>
-+#include <cstring>
-+#include <fstream>
-+#include <set>
-+#include <sstream>
-+#include <vector>
-+
-+namespace gammapad {
-+
-+static const char* kBaseDirs[] = {
-+    "/system/usr/keylayout",
-+    "/vendor/usr/keylayout",
-+};
-+
-+bool KeyLayoutParser::parse(uint16_t vendor, uint16_t product,
-+                            std::unordered_map<int, int>& absMap,
-+                            std::unordered_map<int, int>& keyMap, uint16_t version) {
-+    std::ifstream file;
-+    std::string klPath;
-+
 +    // The vendor/product/version layout, then the vendor/product one (Android's order).
 +    for (int withVersion = version != 0 ? 1 : 0; withVersion >= 0 && !file.is_open(); withVersion--) {
 +        char filename[64];
@@ -296639,39 +296451,13 @@ index 421381cdbf2..ff371808b86 100644
 +                LOG(INFO) << "KeyLayout: found " << klPath;
 +                break;
 +            }
-+        }
-+    }
-+
-+    // Fallback to Generic.kl
-+    if (!file.is_open()) {
-+        for (const char* baseDir : kBaseDirs) {
-+            klPath = std::string(baseDir) + "/Generic.kl";
-+            file.open(klPath);
-+            if (file.is_open()) {
-+                LOG(INFO) << "KeyLayout: using fallback " << klPath;
-+                break;
-+            }
-+        }
-+    }
-+
-+    if (!file.is_open()) {
-+        LOG(INFO) << "KeyLayout: no .kl found for "
-+                  << std::hex << vendor << ":" << product;
-+        return false;
-+    }
-+
-+    std::string line;
-+    int lineCount = 0;
-+    while (std::getline(file, line)) {
-+        parseLine(line, absMap, keyMap);
-+        lineCount++;
-+    }
-+
-+    LOG(INFO) << "KeyLayout: parsed " << lineCount << " lines from " << klPath
-+              << " (absMap=" << absMap.size() << " keyMap=" << keyMap.size() << ")";
-+    return true;
-+}
-+
+         }
+     }
+ 
+@@ -69,6 +75,14 @@ bool KeyLayoutParser::parse(uint16_t vendor, uint16_t product,
+     return true;
+ }
+ 
 +void KeyLayoutParser::parseText(const std::string& text,
 +                                std::unordered_map<int, int>& absMap,
 +                                std::unordered_map<int, int>& keyMap) {
@@ -296680,188 +296466,41 @@ index 421381cdbf2..ff371808b86 100644
 +    while (std::getline(lines, line)) parseLine(line, absMap, keyMap);
 +}
 +
-+void KeyLayoutParser::parseLine(const std::string& line,
-+                                std::unordered_map<int, int>& absMap,
-+                                std::unordered_map<int, int>& keyMap) {
-+    // Skip comments and empty lines
-+    size_t start = line.find_first_not_of(" \t");
-+    if (start == std::string::npos || line[start] == '#') return;
-+
-+    std::istringstream ss(line);
-+    std::string type, scodeStr, name;
-+    ss >> type >> scodeStr >> name;
-+
-+    if (type.empty() || scodeStr.empty() || name.empty()) return;
-+
-+    // Parse scancode (hex or decimal)
-+    int sc = 0;
-+    if (scodeStr.size() > 2 &&
-+        (scodeStr[0] == '0' && (scodeStr[1] == 'x' || scodeStr[1] == 'X'))) {
-+        sc = static_cast<int>(strtol(scodeStr.c_str(), nullptr, 16));
-+    } else {
-+        sc = atoi(scodeStr.c_str());
-+    }
-+    if (sc < 0) return;
-+
-+    if (strcasecmp(type.c_str(), "key") == 0) {
-+        if (sc > KEY_MAX) return;
-+        int finalCode = keyNameToCode(name);
-+        if (finalCode < 0) finalCode = sc; // fallback: identity
-+        keyMap[sc] = finalCode;
-+        LOG(VERBOSE) << "KeyLayout: key " << scodeStr << " " << name
-+                     << " => sc=" << sc << " final=" << finalCode;
-+    } else if (strcasecmp(type.c_str(), "axis") == 0) {
-+        if (sc > ABS_MAX) return;
-+        int finalCode = axisNameToCode(name);
-+        if (finalCode < 0) finalCode = sc; // fallback: identity
-+        absMap[sc] = finalCode;
-+        LOG(VERBOSE) << "KeyLayout: axis " << scodeStr << " " << name
-+                     << " => sc=" << sc << " final=" << finalCode;
-+    }
-+}
-+
-+int KeyLayoutParser::axisNameToCode(const std::string& name) {
-+    if (strcasecmp(name.c_str(), "X") == 0) return ABS_X;
-+    if (strcasecmp(name.c_str(), "Y") == 0) return ABS_Y;
-+    if (strcasecmp(name.c_str(), "Z") == 0) return ABS_Z;
-+    if (strcasecmp(name.c_str(), "RX") == 0) return ABS_RX;
-+    if (strcasecmp(name.c_str(), "RY") == 0) return ABS_RY;
-+    if (strcasecmp(name.c_str(), "RZ") == 0) return ABS_RZ;
-+    if (strcasecmp(name.c_str(), "LTRIGGER") == 0) return ABS_BRAKE;
-+    if (strcasecmp(name.c_str(), "RTRIGGER") == 0) return ABS_GAS;
-+    if (strcasecmp(name.c_str(), "GAS") == 0) return ABS_GAS;
-+    if (strcasecmp(name.c_str(), "BRAKE") == 0) return ABS_BRAKE;
-+    if (strcasecmp(name.c_str(), "HAT_X") == 0) return ABS_HAT0X;
-+    if (strcasecmp(name.c_str(), "HAT_Y") == 0) return ABS_HAT0Y;
-+    if (strcasecmp(name.c_str(), "THROTTLE") == 0) return ABS_THROTTLE;
-+    if (strcasecmp(name.c_str(), "RUDDER") == 0) return ABS_RUDDER;
-+    if (strcasecmp(name.c_str(), "WHEEL") == 0) return ABS_WHEEL;
-+    return -1; // unknown → will use identity fallback
-+}
-+
-+int KeyLayoutParser::keyNameToCode(const std::string& name) {
-+    if (strcasecmp(name.c_str(), "BUTTON_A") == 0) return BTN_A;
-+    if (strcasecmp(name.c_str(), "BUTTON_B") == 0) return BTN_B;
-+    if (strcasecmp(name.c_str(), "BUTTON_X") == 0) return BTN_X;
-+    if (strcasecmp(name.c_str(), "BUTTON_Y") == 0) return BTN_Y;
-+    if (strcasecmp(name.c_str(), "BUTTON_L1") == 0) return BTN_TL;
-+    if (strcasecmp(name.c_str(), "BUTTON_R1") == 0) return BTN_TR;
-+    if (strcasecmp(name.c_str(), "BUTTON_L2") == 0) return BTN_TL2;
-+    if (strcasecmp(name.c_str(), "BUTTON_R2") == 0) return BTN_TR2;
-+    if (strcasecmp(name.c_str(), "BUTTON_SELECT") == 0) return BTN_SELECT;
-+    if (strcasecmp(name.c_str(), "BUTTON_START") == 0) return BTN_START;
-+    if (strcasecmp(name.c_str(), "BUTTON_MODE") == 0) return BTN_MODE;
-+    if (strcasecmp(name.c_str(), "BUTTON_THUMBL") == 0) return BTN_THUMBL;
-+    if (strcasecmp(name.c_str(), "BUTTON_THUMBR") == 0) return BTN_THUMBR;
-+    if (strcasecmp(name.c_str(), "BUTTON_Z") == 0) return BTN_Z;
-+    if (strcasecmp(name.c_str(), "BUTTON_C") == 0) return BTN_C;
-+    if (strcasecmp(name.c_str(), "BUTTON_GAMEPAD") == 0) return BTN_GAMEPAD;
-+    if (strcasecmp(name.c_str(), "BUTTON_BACK") == 0) return BTN_BACK;
-+    if (strcasecmp(name.c_str(), "BUTTON_1") == 0) return BTN_1;
-+    if (strcasecmp(name.c_str(), "BUTTON_2") == 0) return BTN_2;
-+    if (strcasecmp(name.c_str(), "BUTTON_3") == 0) return BTN_3;
-+    if (strcasecmp(name.c_str(), "BUTTON_4") == 0) return BTN_4;
-+    if (strcasecmp(name.c_str(), "BACK") == 0) return KEY_BACK;
-+    if (strcasecmp(name.c_str(), "F10") == 0) return KEY_F10;
-+    return -1; // unknown → will use identity fallback
-+}
-+
-+void KeyLayoutParser::resolveAxisCollisions(
-+        std::unordered_map<int, int>& absMap,
+ void KeyLayoutParser::parseLine(const std::string& line,
+                                 std::unordered_map<int, int>& absMap,
+                                 std::unordered_map<int, int>& keyMap) {
+@@ -157,7 +171,8 @@ int KeyLayoutParser::keyNameToCode(const std::string& name) {
+ 
+ void KeyLayoutParser::resolveAxisCollisions(
+         std::unordered_map<int, int>& absMap,
+-        const std::unordered_map<int, AxisInfo>& absInfo) {
 +        const std::unordered_map<int, AxisInfo>& absInfo,
 +        const std::set<int>* allowed) {
-+    // Build reverse map: finalAxis -> (scancode, range)
-+    struct Winner {
-+        int scancode;
-+        int range;
-+    };
-+    std::unordered_map<int, Winner> finalUsed;
-+
-+    // Track identity-mapped losers for potential reassignment
-+    // (identity = .kl didn't explicitly map this scancode, so absMap[sc] == sc)
-+    std::vector<int> pendingReassign;
-+
-+    // Collect all entries to iterate (copy keys to avoid modifying while iterating)
-+    std::vector<int> scancodes;
-+    scancodes.reserve(absMap.size());
-+    for (const auto& [sc, finalAxis] : absMap) {
-+        scancodes.push_back(sc);
-+    }
-+
-+    for (int sc : scancodes) {
-+        auto mapIt = absMap.find(sc);
-+        if (mapIt == absMap.end()) continue;
-+        int finalAxis = mapIt->second;
-+        if (finalAxis < 0 || finalAxis > ABS_MAX) continue;
-+
-+        int range = 0;
-+        auto infoIt = absInfo.find(sc);
-+        if (infoIt != absInfo.end()) {
-+            range = infoIt->second.max - infoIt->second.min;
-+            if (range < 0) range = -range;
-+        }
-+
-+        auto usedIt = finalUsed.find(finalAxis);
-+        if (usedIt == finalUsed.end()) {
-+            finalUsed[finalAxis] = {sc, range};
-+        } else {
-+            int oldSc = usedIt->second.scancode;
-+            int oldRange = usedIt->second.range;
-+
-+            // Trigger scancodes (ABS_Z=0x02, ABS_RZ=0x05) get priority
-+            bool isNewTrigger = (sc == ABS_Z || sc == ABS_RZ);
-+            bool isOldTrigger = (oldSc == ABS_Z || oldSc == ABS_RZ);
-+
-+            bool newWins = false;
-+            if (!isOldTrigger && isNewTrigger) {
-+                newWins = true;
-+            } else if (isOldTrigger && !isNewTrigger) {
-+                newWins = false;
-+            } else {
-+                // Both triggers or both not: bigger range wins
-+                newWins = (range > oldRange);
-+            }
-+
-+            if (newWins) {
-+                LOG(INFO) << "KeyLayout: collision finalAxis=" << finalAxis
-+                          << " oldSc=" << oldSc << " replaced by sc=" << sc;
-+                // If the loser was identity-mapped, queue for reassignment
-+                if (oldSc == finalAxis) {
-+                    pendingReassign.push_back(oldSc);
-+                }
+     // Build reverse map: finalAxis -> (scancode, range)
+     struct Winner {
+         int scancode;
+@@ -217,7 +232,7 @@ void KeyLayoutParser::resolveAxisCollisions(
+                 if (oldSc == finalAxis) {
+                     pendingReassign.push_back(oldSc);
+                 }
+-                absMap.erase(oldSc);
 +                absMap[oldSc] = kAxisDropped;
-+                usedIt->second = {sc, range};
-+            } else {
-+                LOG(INFO) << "KeyLayout: collision finalAxis=" << finalAxis
-+                          << " sc=" << sc << " overshadowed by oldSc=" << oldSc;
-+                // If the loser was identity-mapped, queue for reassignment
-+                if (sc == finalAxis) {
-+                    pendingReassign.push_back(sc);
-+                }
+                 usedIt->second = {sc, range};
+             } else {
+                 LOG(INFO) << "KeyLayout: collision finalAxis=" << finalAxis
+@@ -226,7 +241,7 @@ void KeyLayoutParser::resolveAxisCollisions(
+                 if (sc == finalAxis) {
+                     pendingReassign.push_back(sc);
+                 }
+-                absMap.erase(sc);
 +                absMap[sc] = kAxisDropped;
-+            }
-+        }
-+    }
-+
-+    // Try to reassign identity-mapped collision losers to unused standard axes.
-+    // This handles pads where the .kl doesn't know about extra axes (e.g., Xbox 360
-+    // variant with right stick on ABS_GAS/ABS_BRAKE instead of ABS_RX/ABS_RY).
-+    if (!pendingReassign.empty()) {
-+        // Sort so lower scancodes get lower axis codes (e.g., sc=9→ABS_RX, sc=10→ABS_RY)
-+        std::sort(pendingReassign.begin(), pendingReassign.end());
-+
-+        std::set<int> usedFinals;
-+        for (const auto& [sc, fa] : absMap) {
-+            if (fa >= 0 && fa <= ABS_MAX) usedFinals.insert(fa);
-+        }
-+
-+        // Standard analog axes to try, in priority order
-+        static const int kCandidates[] = {
-+            ABS_RX, ABS_RY, ABS_X, ABS_Y, ABS_Z, ABS_RZ,
-+            ABS_GAS, ABS_BRAKE, ABS_THROTTLE, ABS_RUDDER,
-+        };
-+
-+        for (int sc : pendingReassign) {
+             }
+         }
+     }
+@@ -250,8 +265,17 @@ void KeyLayoutParser::resolveAxisCollisions(
+         };
+ 
+         for (int sc : pendingReassign) {
 +            // A unipolar loser is a second set of trigger channels (the RG Cube pad's ABS_GAS /
 +            // ABS_BRAKE, 0..900, never sent): on a stick axis it would rest at full deflection, and
 +            // as a dead RX/RY it put a stick in SDL's trigger slots (padaxes53). It stays dropped.
@@ -296870,26 +296509,16 @@ index 421381cdbf2..ff371808b86 100644
 +                LOG(INFO) << "KeyLayout: orphan axis sc=" << sc << " is not a stick, dropping";
 +                continue;
 +            }
-+            bool reassigned = false;
-+            for (int candidate : kCandidates) {
+             bool reassigned = false;
+             for (int candidate : kCandidates) {
 +                if (allowed && !allowed->count(candidate)) continue;
-+                if (usedFinals.find(candidate) == usedFinals.end()) {
-+                    absMap[sc] = candidate;
-+                    usedFinals.insert(candidate);
-+                    LOG(INFO) << "KeyLayout: reassigned orphan axis sc=" << sc
-+                              << " to finalAxis=" << candidate;
-+                    reassigned = true;
-+                    break;
-+                }
-+            }
-+            if (!reassigned) {
-+                LOG(INFO) << "KeyLayout: no available axis for orphan sc=" << sc
-+                          << ", dropping";
-+            }
-+        }
-+    }
-+}
-+
+                 if (usedFinals.find(candidate) == usedFinals.end()) {
+                     absMap[sc] = candidate;
+                     usedFinals.insert(candidate);
+@@ -269,6 +293,33 @@ void KeyLayoutParser::resolveAxisCollisions(
+     }
+ }
+ 
 +void KeyLayoutParser::mapDeviceAxes(std::unordered_map<int, int>& absMap,
 +                                    const std::set<int>& discoveredAxes,
 +                                    const std::unordered_map<int, AxisInfo>& absInfo,
@@ -296917,130 +296546,18 @@ index 421381cdbf2..ff371808b86 100644
 +    }
 +}
 +
-+void KeyLayoutParser::applyHeuristicMapping(
-+        std::unordered_map<int, int>& absMap,
-+        const std::unordered_map<int, AxisInfo>& absInfo) {
-+    // Detect non-standard layout:
-+    //   ABS_Z (sc=2) bipolar → right stick X (not a trigger)
-+    //   ABS_RZ (sc=5) bipolar → right stick Y (not a trigger)
-+    //   ABS_GAS (sc=9) unipolar → RT trigger
-+    //   ABS_BRAKE (sc=10) unipolar → LT trigger
-+    //
-+    // We only apply this when all four axes exist with the bipolar/unipolar pattern
-+    // AND the device doesn't have physical ABS_RX/ABS_RY axes.
-+    // Remap to standard Xbox layout:
-+    //   ABS_Z → ABS_RX, ABS_RZ → ABS_RY, ABS_BRAKE → ABS_Z, ABS_GAS → ABS_RZ
-+
-+    // Check that all four axes exist with physical absinfo
-+    auto zInfo = absInfo.find(ABS_Z);
-+    auto rzInfo = absInfo.find(ABS_RZ);
-+    auto gasInfo = absInfo.find(ABS_GAS);
-+    auto brakeInfo = absInfo.find(ABS_BRAKE);
-+
-+    if (zInfo == absInfo.end() || rzInfo == absInfo.end() ||
-+        gasInfo == absInfo.end() || brakeInfo == absInfo.end())
-+        return;
-+
-+    // Check that ABS_Z and ABS_RZ are identity-mapped (not remapped by .kl)
-+    auto zIt = absMap.find(ABS_Z);
-+    auto rzIt = absMap.find(ABS_RZ);
-+    if (zIt == absMap.end() || rzIt == absMap.end()) return;
-+    if (zIt->second != ABS_Z || rzIt->second != ABS_RZ) return;
-+
-+    // Check physical ranges: Z/RZ must be bipolar (sticks), GAS/BRAKE must be unipolar (triggers)
-+    bool zBipolar = (zInfo->second.min < 0);
-+    bool rzBipolar = (rzInfo->second.min < 0);
-+    bool gasUnipolar = (gasInfo->second.min >= 0);
-+    bool brakeUnipolar = (brakeInfo->second.min >= 0);
-+
-+    if (!zBipolar || !rzBipolar || !gasUnipolar || !brakeUnipolar)
-+        return;
-+
-+    // Ensure the device does NOT have physical ABS_RX/ABS_RY axes
-+    // (check absInfo which only contains axes actually present on the hardware)
-+    if (absInfo.count(ABS_RX) || absInfo.count(ABS_RY))
-+        return;
-+
-+    LOG(INFO) << "Heuristic: detected non-standard layout, remapping to Xbox standard";
-+
-+    // Remove .kl-generated entries for ABS_RX/ABS_RY (from Generic.kl)
-+    // since the physical device doesn't have these scancodes
-+    absMap.erase(ABS_RX);
-+    absMap.erase(ABS_RY);
-+
-+    // Remap: ABS_Z→ABS_RX, ABS_RZ→ABS_RY (right stick)
-+    absMap[ABS_Z] = ABS_RX;
-+    absMap[ABS_RZ] = ABS_RY;
-+    // Remap: ABS_BRAKE→ABS_Z (LT), ABS_GAS→ABS_RZ (RT)
-+    absMap[ABS_BRAKE] = ABS_Z;
-+    absMap[ABS_GAS] = ABS_RZ;
-+
-+    LOG(INFO) << "Heuristic: ABS_Z->ABS_RX, ABS_RZ->ABS_RY, ABS_BRAKE->ABS_Z, ABS_GAS->ABS_RZ";
-+}
-+
-+void KeyLayoutParser::normalizeToPreset(
-+        std::unordered_map<int, int>& absMap,
-+        const std::unordered_map<int, AxisInfo>& absInfo,
-+        int presetPid) {
-+    // Detect the device's CURRENT axis layout from the post-.kl final codes,
-+    // not from physical scancodes.  A vendor .kl may have already remapped
-+    // axes to the target layout (e.g., RX→Z), so we must check final codes
-+    // to avoid double-remapping.
-+    std::set<int> finalCodes;
-+    for (const auto& [sc, fc] : absMap) finalCodes.insert(fc);
-+
-+    bool hasFinalRX = finalCodes.count(ABS_RX) > 0;
-+    bool hasFinalRY = finalCodes.count(ABS_RY) > 0;
-+    bool hasFinalZ = finalCodes.count(ABS_Z) > 0;
-+    bool hasFinalRZ = finalCodes.count(ABS_RZ) > 0;
-+
-+    // Classify: where does the right stick end up in the final codes?
-+    enum class RStickPos { NONE, RX_RY, Z_RZ };
-+    RStickPos rstick = RStickPos::NONE;
-+
-+    if (hasFinalRX && hasFinalRY && !hasFinalZ && !hasFinalRZ) {
-+        // Final codes have RX/RY but no Z/RZ → right stick is on RX/RY
-+        rstick = RStickPos::RX_RY;
-+    } else if (hasFinalZ && hasFinalRZ && !hasFinalRX && !hasFinalRY) {
-+        // Final codes have Z/RZ but no RX/RY → right stick is on Z/RZ
-+        rstick = RStickPos::Z_RZ;
-+    } else if (hasFinalRX && hasFinalRY && hasFinalZ && hasFinalRZ) {
-+        // Has both sets: right stick is on RX/RY, triggers on Z/RZ
-+        rstick = RStickPos::RX_RY;
-+    }
-+
-+    // Determine what the preset expects
-+    RStickPos targetRStick = (presetPid == 0x02fd)
-+            ? RStickPos::RX_RY   // Xbox 360 standard
-+            : RStickPos::Z_RZ;   // 0x0b13 native Xbox BT
-+
-+    // If already matching or not enough info, nothing to do
-+    if (rstick == RStickPos::NONE) return;
-+    if (rstick == targetRStick) return;
-+
-+    // Need to swap: device has right stick on one set, preset expects another.
-+    if (rstick == RStickPos::RX_RY && targetRStick == RStickPos::Z_RZ) {
-+        // Device: rstick=RX/RY, triggers=Z/RZ → Preset: rstick=Z/RZ, triggers=GAS/BRAKE
-+        LOG(INFO) << "normalizeToPreset: RX/RY→Z/RZ (right stick), Z/RZ→GAS/BRAKE (triggers)";
-+        for (auto& [sc, fc] : absMap) {
-+            if (fc == ABS_RX) fc = ABS_Z;
-+            else if (fc == ABS_RY) fc = ABS_RZ;
-+            else if (fc == ABS_Z) fc = ABS_BRAKE;
-+            else if (fc == ABS_RZ) fc = ABS_GAS;
-+        }
-+    } else if (rstick == RStickPos::Z_RZ && targetRStick == RStickPos::RX_RY) {
-+        // Device: rstick=Z/RZ, triggers=GAS/BRAKE → Preset: rstick=RX/RY, triggers=Z/RZ
-+        LOG(INFO) << "normalizeToPreset: Z/RZ→RX/RY (right stick), GAS/BRAKE→Z/RZ (triggers)";
-+        for (auto& [sc, fc] : absMap) {
-+            if (fc == ABS_Z) fc = ABS_RX;
-+            else if (fc == ABS_RZ) fc = ABS_RY;
-+            else if (fc == ABS_GAS) fc = ABS_RZ;
-+            else if (fc == ABS_BRAKE) fc = ABS_Z;
-+        }
-+    }
-+}
-+
-+} // namespace gammapad
+ void KeyLayoutParser::applyHeuristicMapping(
+         std::unordered_map<int, int>& absMap,
+         const std::unordered_map<int, AxisInfo>& absInfo) {
+@@ -345,8 +396,6 @@ void KeyLayoutParser::normalizeToPreset(
+     bool hasFinalRY = finalCodes.count(ABS_RY) > 0;
+     bool hasFinalZ = finalCodes.count(ABS_Z) > 0;
+     bool hasFinalRZ = finalCodes.count(ABS_RZ) > 0;
+-    bool hasFinalGAS = finalCodes.count(ABS_GAS) > 0;
+-    bool hasFinalBRAKE = finalCodes.count(ABS_BRAKE) > 0;
+ 
+     // Classify: where does the right stick end up in the final codes?
+     enum class RStickPos { NONE, RX_RY, Z_RZ };
 diff --git a/frameworks/native/services/gammapad/KeyLayoutParser.h b/frameworks/native/services/gammapad/KeyLayoutParser.h
 index d9fc14e1f1b..3a1f0084068 100644
 --- a/frameworks/native/services/gammapad/KeyLayoutParser.h
@@ -297155,10 +296672,10 @@ index 05dd74f923f..637d977f278 100644
      int mComboHoldMs;
 diff --git a/frameworks/native/services/gammapad/PadAxes.h b/frameworks/native/services/gammapad/PadAxes.h
 new file mode 100644
-index 00000000000..0d52f901a9d
+index 00000000000..d1c6c8efb48
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadAxes.h
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,282 @@
 +#pragma once
 +
 +// The virtual pad's axes (padaxes53, 2026-12-16). A real Xbox Wireless Controller (045e:0b13, the
@@ -297374,6 +296891,7 @@ index 00000000000..0d52f901a9d
 +struct RestCentre {
 +    unsigned epoch = 0;          // the AxisInfo::restEpoch it started from; 0: not started
 +    int centre = 0;              // on the stick scale
++    int openCentre = 0;          // the AxisInfo::restCentre it started from (the reading at open)
 +    int stillRef = 0;            // where the current stillness began
 +    int64_t stillSinceUs = -1;   // when (event time); -1: none yet
 +};
@@ -299022,10 +298540,10 @@ index 00000000000..aec9492b305
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/PadAxes_test.cpp b/frameworks/native/services/gammapad/test/PadAxes_test.cpp
 new file mode 100644
-index 00000000000..33e6f6b70a5
+index 00000000000..39e80a5430f
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadAxes_test.cpp
-@@ -0,0 +1,652 @@
+@@ -0,0 +1,667 @@
 +// The virtual pad's axes (PadAxes.h, padaxes53): exactly a real Xbox Wireless Controller's set on the
 +// default identity (no RX/RY), the RG Cube pad's unused trigger channels dropped, what SDL on Android
 +// then makes of the pad, and the built-in sticks reading exactly 0 at rest.
@@ -299572,6 +299090,21 @@ index 00000000000..33e6f6b70a5
 +    // Full throw still reaches the ends.
 +    EXPECT_EQ(32767, p.send(ABS_Y, 16384));
 +    EXPECT_EQ(-32768, p.send(ABS_Y, -16384));
++}
++
++TEST(PadAxesRest, ASettledCentreOutlivesTheMapsBeingMadeAgain) {
++    // Review54: a Bluetooth pad connecting makes the maps again (rebuildGlobalMaps, a new epoch) from
++    // the same reading at open; the centre the stick settled to stays, so it does not drift again.
++    BuiltIn p(cubePad(4096));
++    p.nowUs = 1000000;
++    p.rest(ABS_Y, 1340, 3.0);
++    EXPECT_EQ(0, p.last[ABS_Y]);
++    markRestingSticks(p.abs, p.cube.absInfo, 0x0b13);
++    p.t.setDeviceMaps(p.abs, {});
++    const int sentBefore = p.sent;
++    p.rest(ABS_Y, 1340, 1.0);
++    EXPECT_EQ(sentBefore, p.sent);
++    EXPECT_EQ(0, p.last[ABS_Y]);
 +}
 +
 +TEST(PadAxesRest, AStaleReadingAtOpenIsCorrectedTheSameWay) {

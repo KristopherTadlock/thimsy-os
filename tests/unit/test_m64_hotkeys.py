@@ -191,7 +191,7 @@ class Engine(util.TestCase):
         for name in ("ProfileMadeWithItsFolder", "FilesFolderMadeToo", "NoAppFolderNothingMade", "WithoutMkdirNoFolderNoFile",
                      "UsersProfilesStayByteForByte", "UsersThimsyMapStays", "ProfileChosenOnlyWhenUnsetAndThere",
                      "UsersProfileChoiceStays", "PrefsMadeWhenMissing", "NoProfileNoPrefsMade", "ProfileDeletedIsAddedBack",
-                     "NewFolderAndFileTakeTheAppsLabel", "EditedFileKeepsItsOwnLabel",
+                     "NewFolderAndFileTakeTheAppsLabel", "EditedFileTakesTheFoldersLabel",
                      "FolderThatCantBeLabelledIsRemoved", "FileThatCantBeLabelledIsStillMade"):
             self.assertIn("[       OK ] M64Provision." + name + "\n", proc.stdout)
         self.assertFalse(re.search(r"FAILED", proc.stdout))

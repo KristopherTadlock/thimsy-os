@@ -49,6 +49,23 @@ extern "C" ssize_t getxattr(const char* path, const char* name, void* value, siz
     return (ssize_t)gLabel.size() + 1;
 }
 
+// A file's own label (lgetxattr on /proc/self/fd/<folder>/<name>), by its real path: none unless a
+// test puts one in gFileLabels (a label an earlier build left).
+std::map<std::string, std::string> gFileLabels;
+
+extern "C" ssize_t lgetxattr(const char* path, const char* name, void* value, size_t size) __THROW {
+    std::string real;
+    if (strcmp(name, "security.selinux") == 0 && strncmp(path, "/proc/self/fd/", 14) == 0) {
+        const char* slash = strchr(path + 14, '/');
+        if (slash) real = fdPath(atoi(path + 14)) + slash;
+    }
+    const auto it = gFileLabels.find(real);
+    if (real.empty() || it == gFileLabels.end()) { errno = ENODATA; return -1; }
+    if (size < it->second.size() + 1) { errno = ERANGE; return -1; }
+    memcpy(value, it->second.c_str(), it->second.size() + 1);
+    return (ssize_t)it->second.size() + 1;
+}
+
 extern "C" int fsetxattr(int fd, const char* name, const void* value, size_t size, int) __THROW {
     if (gRefuse || strcmp(name, "security.selinux") != 0) { errno = EACCES; return -1; }
     gLabelled[fdPath(fd)] = std::string(static_cast<const char*>(value), size ? size - 1 : 0);
@@ -62,7 +79,7 @@ const char kAppLabel[] = "u:object_r:app_data_file:s0:c512,c768";
 
 struct LabelScope {
     explicit LabelScope(bool refuse = false) { gLabel = kAppLabel; gRefuse = refuse; gLabelled.clear(); }
-    ~LabelScope() { gLabel.clear(); gRefuse = false; gLabelled.clear(); }
+    ~LabelScope() { gLabel.clear(); gRefuse = false; gLabelled.clear(); gFileLabels.clear(); }
 };
 
 const char kCfg[] = "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg";
@@ -344,17 +361,23 @@ TEST(M64Provision, NewFolderAndFileTakeTheAppsLabel) {
     EXPECT_EQ(2u, gLabelled.size());
 }
 
-TEST(M64Provision, EditedFileKeepsItsOwnLabel) {
-    // An existing controller.cfg (the user's profiles): the edit is not relabelled from the folder.
+TEST(M64Provision, EditedFileTakesTheFoldersLabel) {
+    // An existing controller.cfg (the user's profiles): the edit, a new file renamed over it, takes
+    // the folder's label too (review54: Nano's own would lack the app's categories, and a file an
+    // earlier build rewrote with Nano's label gets the app's back).
     LabelScope labels;
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
     ASSERT_EQ(0, mkdir((app + "/files/Profiles").c_str(), 0700));
     const std::string file = app + "/files/Profiles/controller.cfg";
     spit(file, "[My Pad]\nmap=0:22,\ndeadzone=0\nsensitivity_x=100\nsensitivity_y=100\n");
+    char real[4096];
+    ASSERT_TRUE(realpath(file.c_str(), real));
+    gFileLabels[real] = "u:object_r:app_data_file:s0";   // as an earlier build's rewrite left it: no categories
     provisionCfg(app);
     EXPECT_NE(std::string::npos, slurp(file).find("[Thimsy]"));
-    EXPECT_TRUE(gLabelled.empty());
+    EXPECT_EQ(kAppLabel, gLabelled[std::string(real) + ".nanohotkeys"]);
+    EXPECT_EQ(1u, gLabelled.size());
 }
 
 TEST(M64Provision, FolderThatCantBeLabelledIsRemoved) {

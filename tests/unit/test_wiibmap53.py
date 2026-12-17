@@ -147,6 +147,35 @@ class Wiring(dual.Sections):
         # North opens edit mode, not with the function button held (its chords).
         self.assertIn("if (down && p == nc.edit && !(mAnbernicHeld && anbernicPhysicallyDown())) {\n            bmapEditBegin();", key)
 
+    def test_touch_only_menus_leave_the_pad_to_the_game(self):
+        # Review54: opened from Nano's touch-only menus over a game in Dual Screen (Game Options > Button
+        # Labels), the map and its editor leave pad events to the pad gate, before the keyboard's branch
+        # and every key it acts on; a chord with the Anbernic button held and the map over the game alone
+        # (overApp) keep them. What a chord left held is let go there.
+        bmap = self.left(REL_BMAP)
+        key = dual.function(bmap, "bool NanoMenu::bmapKey(int fd, int type, int code, int value) {")
+        gate = key.index("if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && !mAnbernicHeld && "
+                         "nanosuspend::isPadEvent(type, code)) {")
+        self.assertLess(key.index("if (isTouchCode(type, code)) return false;"), gate)
+        self.assertLess(gate, key.index("if (ui->editOsk && mOskActive) {"))
+        branch = key[gate:key.index("if (ui->editOsk && mOskActive) {")]
+        self.assertIn("ui->input = bmap::NavInput(bmap::NavConfig());", branch)
+        self.assertIn("return false;", branch)
+        # The pad gate that then drops the event comes after the map's call.
+        loop = self.left(REL_INPUT)
+        self.assertLess(loop.index("if (mBmap && bmapKey(fd, ev.type, ev.code, ev.value)) continue;"),
+                        loop.index("if (mDualTouchOnly && !mKeyReplayTouch && !touchEv && nanosuspend::isPadEvent(ev.type, ev.code))"))
+
+    def test_touch_leaves_edit_mode(self):
+        # Review54: with the pad the game's, touch must find the way out of edit mode: a tap on the footer
+        # (its keys' row) or outside the panel is Back.
+        bmap = self.left(REL_BMAP)
+        touch = dual.function(bmap, "void NanoMenu::bmapTouchFrame() {")
+        edit = touch[touch.index("if (ui->editing) {"):touch.index("if (a == bmap::NavAction::kClose) {\n            bmapClose(true, \"touch\");")]
+        self.assertIn("if (a == bmap::NavAction::kClose && !ui->editor.confirmOpen()) {\n"
+                      "                bmapEditCommand((int)ui->editor.key(K::Back));", edit)
+        self.assertIn("} else if (in(L.footer)) {\n                    bmapEditCommand((int)ui->editor.key(K::Back));", edit)
+
     def test_keyboard_drawn_over_the_map_alone(self):
         render = self.left(REL_RENDER)
         branch = render.index("} else if (bmapOverAppOnly()) {")
