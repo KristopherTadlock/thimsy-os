@@ -2136,7 +2136,7 @@ The owner's reports today: "in armsx2 spamming the quick menu and button map cau
 - **(owner) Q1:** the Anbernic button alone while Applications or the button map is up over a game. Now: it does nothing (the strict reading of the decision; before, it switched Applications for the Quick Menu, and over the map it already did nothing). Recommended instead: it closes that overlay and returns to the game, so one button always gets you out, and still never opens a second overlay. Which?
 - **(owner) Q2:** the keyboard and pop-ups. Now: over the app's keyboard every overlay chord does nothing (close the keyboard with B or Back first); a Nano pop-up still steps aside for the Quick Menu (it waits and comes back), which was already one at a time, and a new pop-up now waits while Applications or the button map is up over a game. Recommended: keep all three. OK?
 - **(owner) Q3:** Power held over a game with any overlay up hides the overlay and resumes the game (as before; Power Off is in the Quick Menu's Power row). Should a power hold over a game open the Power menu instead? Recommended: keep it as it is (one press in, one press out, and the Quick Menu's Power row is one step away).
-- **(owner) Q4:** inside the Quick Menu's overlay, moving through Nano's categories to Applications is one menu, not a second overlay, and stays. No Quick Menu row opens the Button Map or Applications (the rows are Close Game, Power, Resume Audio Player, Second Screen App, Move to Other Screen, Global Shaders, Notifications, Display, Device and Controller; Controller holds settings, not the map), so no row was removed. Recommended: keep. OK?
+- **(owner) Q4:** inside the Quick Menu's overlay, moving through Nano's categories to Applications is one menu, not a second overlay, and stays. No Quick Menu row opens the Button Map or Applications (the rows are Close Game, Power, Resume Audio Player, Second Screen App, Move to Other Screen, Global Shaders, Notifications, Display, Device and Controller; Controller holds settings, not the map), so no row was removed. Recommended: keep. OK? (Merged with wiibmap53, 2026-12-17: wiibmap53 adds a Quick Menu row "Button Map" over a game. Following this decision it does not open the map over the Quick Menu: the row closes the Quick Menu and opens the map over the game alone, as the chord over the game does, and closing the map returns to the game; see wiibmap53-8.)
 - Not changed here, noted for later (TODO.md): pad presses made in the 30-150 ms between a raise and the overlay showing still go to the frozen game and arrive late; a button held as the overlay rises stays held in the game until pressed again; in Dual Screen a swallowed chord's button still reaches the game, which has the pad there (as before).
 ## m64hk53: hotkeys in M64Plus FZ and ScummVM, PPSSPP's confirm button (owner reports, 2026-12-16; TODO.md, "Hotkeys in M64Plus FZ and ScummVM")
 
@@ -2229,3 +2229,68 @@ Owner (verbatim): "for ds and 3ds emulators, the R3 should cycle profiles and L3
 
 ### Owner questions (recommended answer in brackets; the code follows it)
 - Q1 Default layout [Auto]. Q2 Smallest little screen [a third]. Q3 Little screen's place [centred under / centred right]. Q4 Gap [none]. Q5 Dual Screen ignores the layout, one screen per display [yes]. Q6 Menu change applies at next launch [yes]. Q7 Name "Swap Top and Bottom" [yes]. Q8 Live swap hotkey: **answered by the owner 2026-12-16**: L3 swaps, R3 cycles the profiles, in the apps' own controls (dslayout53-8). Q9 No picture-in-picture profile [yes]. Q9a WatermelonDS shader by default after the Cube test [yes if no frame loss]. Q10 SeedlessDS internal resolution left [yes]. Q11 Stay on SeedlessDS 1.0.1 [yes]. Q12 Azahar to OpenGL for sharp pixels [no, until a Cube speed test]. Q13 Keep existing own layouts [yes]. Q14 No integer scaling [yes]. Q15 SeedlessDS Dual held until T7 [yes]. Q16 WatermelonDS: R3's layout stays as that game's own in WatermelonDS and wins over Nano's choice for the game (Screen Layout, Swap Top and Bottom and Auto's dock change stop applying to it); Nano's Game Options shows "Set in WatermelonDS (...)" for it [yes; else Nano would take it into its own per-game choice and clear it in WatermelonDS, which means editing rom_data.json, rom_metadata_mirror.json and the game's .opts file in its save folder, which wins over the other two: more research first]. Q17 Azahar: what R3 and L3 leave becomes the choice in Nano (game's, else system's) [yes; else Nano puts its own back at the next launch, which would also undo a layout picked in Azahar's menu]. Q18 **Open, needs the owner**: in SeedlessDS, L3 and R3 do nothing, so the decision is not met for it. Its own swap and cycle put Thimsy's layouts in the wrong place [recommended: leave unbound and use Nano's menu (next start); else bind only L3 to its Swap screens (s_4), knowing only Single swaps right, or look again with SeedlessDS 1.0.4's layout editor, Q11]. Q19 With the hotkey combo on L3 + R3, Nano takes the L3/R3 binds off [yes; else every combo chord also swaps and cycles].
+
+## wiibmap53: per-game Button Map labels and the Wii games' actions (TODO.md, "Per-game Button Map labels")
+
+Owner requests 2026-12-16: "the wii button map should also show what motion controls are bound and what the controls do in the game" and per-game labels "overriden with more descriptive ones ... reassigned in the game menu", the arcade and Wii defaults filled in. Host-tested only; nothing built or run on the Cube. Each entry is the option chosen until the owner says otherwise. **(owner)** marks the ones to answer.
+
+### wiibmap53-1: the table keeps "Console button | Your controller" and adds "In game"
+- Chosen: a third column, shown only when a row of the map has a label (maps without labels are as before). **(owner)** Or "Your controller" first ("R1 — Shake — Spin")?
+
+### wiibmap53-2: labels on the drawing too
+- Chosen: "B · Jump" on the chips, the label clipped at 14 characters (the table has it whole); a chip that no longer fits goes to the strip under the drawing. **(owner)** Or the table only?
+
+### wiibmap53-3: arcade names move to "In game"
+- Chosen: the console column shows the panel's own button ("1" to "6", "A" to "D", "Coin", "Button 7", "Macro"), the game's name ("Weak Punch") is Thimsy's label, still translated as before. **(owner)** OK? (No golden scene changed: the scenes are written by hand.)
+
+### wiibmap53-4: Wii and GameCube labels per 3-letter game id
+- Chosen: every region of a game shares them ("dolphin:RMG"), as games.json does. **(owner)** Or per 6-letter disc id?
+
+### wiibmap53-5: other games by system and file name
+- Chosen: disc numbers ignored, ASCII letters lower-cased; moving a file keeps its labels, renaming it starts afresh (the old entry stays in the file). No hashing of game files (a 4 GB disc must not be read when the map opens). **(owner)** Or hash cartridge ROMs under 64 MB?
+
+### wiibmap53-6: Thimsy's Wii actions are English for now
+- Chosen for now: the Wii actions stay English (the build task's rule: "game action labels themselves stay as data, English"); the user's labels are never translated. The design recommended translating them. Arcade names are still translated (they were, as the console column), so in another language the "In game" column mixes translated arcade names with English Wii actions. **(owner)** Translate the about 70 Wii action words into the 21 languages (then the Wii rows are translated like the arcade ones, and the i18n check reads games.json), or keep them English?
+
+### wiibmap53-7: the "estimate" actions wait
+- Chosen: games.json has 166 actions; 21 are "estimate" (Animal Crossing + and −, Harvest Moon A, Skyward Sword tilt, Twilight Princess C, Mario Kart D-pad, Strikers A and B, Other M A and B, Prime 3 Swing forward/back, Monster Hunter L, Silent Hill A, The Force Unleashed C and pointer, Tatsunoko's four buttons, Tomb Raider A). Nano leaves them out until each is checked on the Cube (TODO device check 9). Skyward Sword was checked against its controls: C is first person and dowsing ("Dowse, look"), − the Adventure Pouch, + the map, 1 the Gear screen, D-pad Down calls Fi; the design's "D-Pad/Up Dowsing" and "Buttons/1 Map" were wrong and are not in the table. Super Paper Mario's A is "Flip" (the design's "Flip, Tippi": Tippi is on the pointer row). **(owner)** Or ship them all now?
+- To change: `wiiTableGame` in NanoButtonMapReaders.cpp (the `"estimate"` line).
+
+### wiibmap53-8: edit from three places
+- Chosen: the map's North key ("Edit labels" in its footer), a Quick Menu row "Button Map", and Game Options > Button Labels. The Quick Menu row shows over a game, an emulator or a browser the map covers (not over other apps such as YouTube, where it would only say "Nothing to map here"). It sits right after Power, so the cursor still lands where it did when the Quick Menu opens (D11's row after Close: Kiosk Mode or Power). **(owner)** Keep it after Power, or move it right after Close Game (the cursor would then land on it)?
+- One overlay at a time (armsnd53-2, merged 2026-12-17; owner: "If in a quick menu, you have to exit the quick menu to load the button map"): the row closes the Quick Menu and the map opens over the game alone, as the chord over the game opens it (`bmapOpenFromQuickMenu` builds the map first, then drops the Quick Menu and gives the map its raise: in Dual Screen the map takes the pad from the game unpaused, on a single screen the game stays suspended); closing the map returns to the game, not to the Quick Menu. With nothing to map, the Quick Menu stays and says "Nothing to map here". wiibmap53's map in place over a Dual Screen touch-only Quick Menu and its suspend retry for the map over the Quick Menu are gone with that rule. Game Options > Button Labels opened from Nano's menus over a game (another category of the same overlay) is part of that menu, as a dialog is, and still opens there; leaving it returns to Game Options.
+
+### wiibmap53-9: DS games under drastic-nano
+- Chosen: drastic-nano's map shows the labels (it reads the file, as root on the card's own mount); editing is from Nano (Quick Menu > Button Map over drastic-nano, or Game Options).
+
+### wiibmap53-10: labels are at most 24 characters
+- Chosen: 24 Unicode characters, cut at a character boundary; line ends become spaces, other control characters are dropped.
+
+### wiibmap53-11: the file follows the library
+- Chosen: on the card when the library was moved there (Move ES-DE to microSD stages and merges it by game, as names.json), otherwise `/data/system`. A file that does not read is never overwritten and stays where it is.
+
+### wiibmap53-12: Thimsy's Wii actions only for Thimsy's kind of layout
+- Chosen: hidden, with the line "In-game actions are for Thimsy's layout for this game", when the layout in force has another extension or orientation than the game's Thimsy profile (Wii Layouts off for a sideways game, the user's own Classic layout for a Nunchuk game). The user's labels always show.
+
+### wiibmap53-13: Reset all asks, reset one does not
+- Chosen: "Reset all labels for this game?" No / Yes, opening on No (the Close Game box); North resets one row at once.
+
+### wiibmap53-14: changes to the design
+- A D-pad or stick whose directions differ (Twilight Princess: Midna on Up, items on the others) keeps four rows; the design folded the three that share a label into one row, which has no drawing anchor or pad label of its own.
+- "Game not known: labels can't be set here" shows when North is pressed (and in Game Options > Button Labels), not in every map's header. The card-out reason ("Put in the microSD card with your games to change labels") is also in the map's header for a known game, since its footer then has no Edit key.
+- The Wii table is read by the reader with NanoJson (games.json and the profile's extension and orientation), not by `dolwii::parseGames`, so drastic-nano does not need NanoDolphinWii and its file-ownership code.
+- In the edit mode Start does nothing (Back leaves); a tap outside the panel does not close the map while editing.
+- A map with nothing mapped (dimmed rows) cannot be edited: its rows are the drawing's, not the emulator's.
+- Labels match ASCII letters case-blind in file names (not every script), to keep the code shared with drastic-nano small.
+
+### wiibmap53-16: after the review (2026-12-16)
+- A game's key uses the ROM's own system (the game list's folder), so a Game Gear game on Genesis Plus GX or a Game Boy Color game on mGBA has the same labels from Game Options and over the running game (before, over the game it took the core's first system once RetroArch's history was newer).
+- Reset (North) on a row clears what the row shows: on a folded D-pad or stick row its directions' own labels too, and on a row whose label came from its group ("Swing" shown on "Swing forward") the group's label (the group's other rows lose it too: they showed the same text). Typing a folded row's label replaces its directions' own labels. Typing Thimsy's text back clears the user's label, unless a group label would then show.
+- An empty labels file (a write the card lost) counts as no file: labels start again with the next save. A file that is not JSON is still never written over; edit mode now says so as it opens.
+- To hide one of Thimsy's labels that is wrong, type "-" as the label (a cleared label brings Thimsy's back).
+- Disc names "(Disc 1 of 2)", "(Disc A)" and "(Side B)" now share a game's key, like "(Disc 2)".
+- **(owner)** A labels file that is not JSON blocks every label until it is fixed on a PC (the names.json rule). Should the first save move it aside (button_labels.json.bad, kept) and start a new file, saying so?
+- **(owner)** Reset on a direction row that shows its group's label clears the group for all its directions, with no question. Ask first (the Reset all box: "Reset the label for the whole D-pad?")?
+
+### wiibmap53-15: Linux
+- Not written: TODO.md "Per-game Button Map labels" item 11 (the shared files through nanoplat, the store under `~/.local/share/thimsy/nano`, the same menu rows).

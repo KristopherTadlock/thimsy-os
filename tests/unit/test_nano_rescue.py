@@ -159,13 +159,21 @@ class Programs(util.TestCase):
         rw = rw[:rw.index("\n}\n")]
         self.assertLess(rw.index("if (hadRetry && !mQueue.retrying(t)) mCv.notify_all();"), rw.index("return true;"))
         # single53 (one overlay at a time, owner 2026-12-16): the Button Map never opens over the Quick Menu,
-        # so pause53's "the map asks again" is gone: bmapChordKey neither suspends nor raises anything.
-        bmap_open = arrangement.shipped_text(patch, NANO + "/NanoMenuButtonMap.cpp")
-        bmap_open = bmap_open[bmap_open.index("bool NanoMenu::bmapChordKey("):]
-        bmap_open = bmap_open[:bmap_open.index("\n}\n")]
-        self.assertNotIn("overlayPauseApp(", bmap_open)
-        self.assertNotIn("overlayMenuRaised(", bmap_open)
+        # so pause53's "the map asks again" is gone: the chord (bmapChordKey and its body bmapOpenHere,
+        # wiibmap53) neither suspends nor raises anything.
+        bmap_src = arrangement.shipped_text(patch, NANO + "/NanoMenuButtonMap.cpp")
+        for fn in ("bool NanoMenu::bmapChordKey(", "bool NanoMenu::bmapOpenHere("):
+            bmap_open = bmap_src[bmap_src.index(fn):]
+            bmap_open = bmap_open[:bmap_open.index("\n}\n")]
+            self.assertNotIn("overlayPauseApp(", bmap_open, fn)
+            self.assertNotIn("overlayMenuRaised(", bmap_open, fn)
         self.assertNotIn("bmapAsksSuspendAgain", arrangement.shipped_text(patch, NANO + "/NanoSuspendPlan.h"))
+        # The Quick Menu's Button Map row (wiibmap53) closes the Quick Menu and gives the map over the game
+        # alone the map's own raise, as a summon of the map on the raised layer does (the suspend stays asked
+        # for on a single screen; in Dual Screen the map takes the pad unpaused, R2).
+        row = bmap_src[bmap_src.index("void NanoMenu::bmapOpenFromQuickMenu() {"):]
+        row = row[:row.index("\n}\n")]
+        self.assertIn("overlayMenuRaised(nanosuspend::RaiseKind::ButtonMap);", row)
         header = text(NANO + "/NanoAppSuspendClient.h")
         self.assertIn("constexpr int kNotFrozen = 7;", header)
         rescue = text(RESCUE)

@@ -789,6 +789,27 @@ The frame is rendered at the scroll position. While moving (drag, fling), items 
 
 Measured in phase 2 (`nano-buttonmap --dump` on the golden scenes). The design targets were 1 page for the SNES drawing everywhere and 1 page for PS2 + hotkeys from 1024x768 up; with the font formula as written, 720x720 (24 px on a 692 px panel) needs a second page for the SNES hotkeys, and the PS2 scene's 11 hotkeys take a second page at every landscape size. Both page with L1 / R1 and the "2/2" indicator (§6.5). The tests assert the *rules* (centred vs full width, the floor, nothing clipped or overlapping, every row shown). The page counts are blessed with the goldens.
 
+#### Callouts (owner 2026-12-16: "the 3ds button map is unreadable")
+
+The chips on a drawing are laid out once when the panel opens (never per frame):
+
+1. Each chip starts at its control's label point in controllers.json, on its side (w, e, n, s); a side's chips are pushed apart (`spread`).
+2. A column (or row) that would go past the drawing's bottom (or sides) is moved back beside it when it fits, else centred on it (`clampToDrawing`): no chips hanging under the drawing.
+3. A column's places go to its chips in their controls' order from the top (`inControlOrder`).
+4. Chips of one side whose lines cross trade places (`uncross`).
+5. At the chosen scale, neighbouring chips trade places, and each chip slides within the room its neighbours leave (at most two chip heights) to where its line crosses the fewest other lines, then runs over the fewest other controls (`unobstruct`). A line runs over a control when it touches its circle (a pixel of line width included; review 2026-12-16: half the radius let the DS's Y line cut through X). Two arrows of one D-pad or stick are one control.
+6. A chip that still overlaps another, whose line runs through a chip or crosses another line, goes to the strip under the drawing: system buttons first, then L3/R3, then shoulders and triggers, then face buttons, sticks and the D-pad.
+
+Chip text keeps the panel's own size (`bodyPxFor`) when the hotkeys' wrapping shrinks the rest; chips are 1.35 x the text high. A per-game label after the keys is shortened only as far as the drawing needs, the widest chips first: the chips' width is capped at 85 %, 70 %, then 55 % of the widest until the drawing keeps as many chips as with the shortest labels (4 characters and "…") and at least 75 % of that size. A control not mapped reads "ZL: —".
+
+Checks: NanoButtonMapLayout_test `CalloutsReadable` lays out every drawing at 720x720 and 640x480 to 2560x1440 in four scenes (keys only; an in-game label on every chip; not mapped, every chip "Name: —" under the "Not mapped" badge and hint; keys with eight hotkeys), with the real font: no crossing lines, no overlapping chips, no line through a chip, no chip over a control, no line over another control (with labels, only through its middle half; a number keypad's key line may pass one other key); without labels, no chip in the strip unless `kCalloutExceptions` allows it (each entry with its reason). `check_buttonmap_assets.py --callouts controllers.json` runs the same rules on a Python model of the layout (Roboto's average widths): it fails only on crossing lines and overlapping chips and lists the rest as approximate; the C++ test decides.
+
+Label points were searched against the real layout (every drawing, size and scene above; a host probe, not shipped) and then looked at in renders; the long or odd lines the search left were set by hand. The keys-only scene passes every rule on every drawing at every size. What remains is listed in the test: `kGrazes` (a line may pass the outer half of a listed neighbour: Square inside the DualShock's diamond, the 3DS's Y past the C-Stick, number keypads) and `kCalloutExceptions` (with labels on the Cube, or "not mapped" / eight hotkeys on monitors; on the Cube's not-mapped 3DS the L chip goes to the row under the drawing).
+
+The 3DS: L, ZL, ZR, R, the C-Stick, X and Y are labelled above the drawing; the Circle Pad, Touch screen, D-Pad and Home on the left; A, B, Start and Select on the right; nothing below. The DS: Y and X above, A, B and Start on the right, Touch and Select below. The Wii Classic's label points are set in `tools/controller-art/wii_drawings.py` (`label_at`): B below, Y above A's height, - and Home on the left, + above.
+
+Cost: all of this runs when the panel is laid out (open, view change, edit, resize), never per frame. Host timings (PC, -O2): keys only at most 8 ms per layout; with in-game labels the label search runs up to five fits, worst 26 ms (the Jaguar's 21 chips at 720x720), mean 2 ms over every drawing, scene and size.
+
 ### 7.3 Hotkeys section
 
 Built from the emulator's hotkey profile (`nanohotkeys::loadProfiles`, `nano/NanoHotkeys.h:20-22`; profile format in `HOTKEYS.md` "Profiles") and the current chord buttons (`persist.gammaos.hotkeys.*`, `nano/NanoMenuPS3Menu.cpp:9661-9668`):
@@ -1050,3 +1071,38 @@ Total: about 20-27 working days. Phases 1-2 can start before any device time and
 5. **Azahar has no default bindings** until Auto-map is run.
 6. **SeedlessDS is open source** (GPL-3, SapphireRhodonite/SeedlessDS tag 1.0.1).
 7. **The hotkey row labels "A/B/X/Y" are Android keycodes.** With gammapad off, "A" is the button printed B (`nano/NanoMenuPS3Menu.cpp:9454-9457`). The new Button Map row is labelled by position and print to avoid this. The existing rows could get the same labels.
+
+## Per-game labels (wiibmap53, owner requests 2026-12-16)
+
+What each control does in one game, in a third column "In game" (shown only when a row has a label, so
+maps without labels look as before) and after the keys on the drawing's chips ("B · Jump", clipped at 14
+characters). Code: `NanoButtonLabels.h/.cpp` (keys, the file, cleaning, the order), `NanoButtonLabelEdit.h/.cpp`
+(the edit mode), the readers and `build()` (Row.control, labelDefault, labelUser), `NanoButtonMapArt` (the
+column, chips, edit highlight, the No / Yes box), `NanoMenuButtonMap.cpp` (the glue).
+
+- **Ids.** Each row has a stable id, never shown: Dolphin's key as its .ini spells it ("Buttons/A",
+  "Nunchuk/Stick", "Shake", "IR" the pointer, "Options/Upright Wiimote"), "GCPad/<key>" for the GameCube
+  pad, an arcade game button "button<k>" (whatever core and device type: labels follow the game button),
+  "pad:<id>" for a macro or a pad extra, "axis:<axis>", "coin", "start", "stick"; else the anchor id
+  ("btn-a", "stick-l:up"), or "name:<English name>". A D-pad or stick folds into one row (id: the group,
+  "D-Pad", "dpad") only when its four directions have the same label.
+- **Order.** The user's label of the id or an alias, then of its group, then Thimsy's (an arcade game's
+  button name, as the console column showed it before, translated as before; a Wii game's action, English).
+- **Wii actions.** `mods/dolphin-wii/games.json` "actions": [{"control","action","basis"}], linted by
+  `wii_layouts.py --check` (every control bound by the game's profile, 1-3 words, at most 24 characters).
+  Shown only while the profile in force has the extension and orientation of the game's Thimsy profile;
+  "estimate" ones wait for a check on the Cube. A motion group whose keys have different labels splits
+  ("Swing forward | R3 | Thrust").
+- **Keys of games.** "dolphin:<id3>", "psp:<disc id>", "arcade:<set>", "<system>:<file stem>" (lower-cased,
+  disc numbers removed), "app:<package>"; "" (not editable) for a game not known.
+- **The file.** `{"version":1,"items":[{"game","title","rom","updated","labels":{id: label}}]}`, read at every
+  map open (never per frame), written per change (tmp, fsync, rename, 0600), never over a file that does
+  not read or is from a newer version. `/data/system/nano_button_labels.json`, or `<ES-DE>/nano/button_labels.json`
+  in store mode (Move ES-DE to microSD merges it by "game", like names.json).
+- **Editing.** North in the map (shown in the footer when the game is known and the file can be written),
+  the Quick Menu's Button Map row over a game (closes the Quick Menu, then opens the map over the game alone
+  as the chord over the game does: one overlay at a time, single53), and
+  Game Options > Button Labels (straight in edit mode; leaving it closes the map). OK edits (Nano's keyboard,
+  prefilled), North resets the row, Select resets all (No / Yes, on No), Back leaves; one level a press.
+  Taps select and edit. The map's rules stay: no pause, the pad's buttons by position, Back held 3 s closes
+  everything.

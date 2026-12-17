@@ -183,6 +183,36 @@ class Data(util.TestCase):
             self.assertIn(id6[:3], ids, id6)
         self.assertEqual(len(games), 33)
 
+    def test_actions_lint(self):
+        """wiibmap53: every game has its in-game actions for Nano's Button Map, each on a control the game's
+        profile binds (with its extension and the way the remote is held), 1-3 words of at most 24
+        characters, no control twice, basis reason / known / estimate (action_problems); and a few that
+        are concrete cases of the design."""
+        tool = load_tool()
+        games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))
+        self.assertEqual(tool.action_problems(games), [])
+        by = {g["id3"]: {a["control"]: a for a in g["actions"]} for g in games["games"]}
+        for g in games["games"]:
+            self.assertTrue(g["actions"], g["id3"])
+        self.assertEqual(by["RMG"]["Shake"]["action"], "Spin")
+        self.assertEqual(by["RMG"]["Options/Upright Wiimote"]["action"], "Tilt mode")
+        self.assertEqual(by["RMB"]["Swing/Forward"]["action"], "Swing")
+        self.assertEqual(by["RMB"]["Swing/Backward"]["action"], "Charge")
+        self.assertEqual(by["SOU"]["Swing/Forward"]["action"], "Thrust")
+        self.assertEqual(by["RZD"]["D-Pad/Up"]["action"], "Midna")
+        self.assertEqual(by["RZD"]["D-Pad"]["action"], "Items")
+        # The lint catches an unbound control, a long action and a bad basis.
+        bad = {"games": [{"id3": "XXX", "profile": "Thimsy Classic", "actions": [
+            {"control": "Shake", "action": "Spin", "basis": "known"},
+            {"control": "Classic/Buttons/A", "action": "one two three four", "basis": "known"},
+            {"control": "Classic/Buttons/B", "action": "Jump", "basis": "guess"},
+            {"control": "Classic/Buttons/B", "action": "Jump", "basis": "known"}]}]}
+        problems = tool.action_problems(bad)
+        self.assertTrue(any("Shake: not bound" in p for p in problems), problems)
+        self.assertTrue(any("1-3 words" in p for p in problems), problems)
+        self.assertTrue(any("basis" in p for p in problems), problems)
+        self.assertTrue(any("named twice" in p for p in problems), problems)
+
     def test_history_keeps_every_version(self):
         """A shipped hash is never dropped (Nano updates only what has a shipped hash)."""
         games = json.loads(util.slurp(os.path.join(DATA, "games.json"), text=True))

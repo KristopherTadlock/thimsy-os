@@ -1784,6 +1784,27 @@ then the hotkeys (the universal chords and the emulator's own).
   Start or the chord again closes it. A mouse wheel scrolls. On the touchscreen a drag scrolls
   (flinging when let go), a swipe left or right changes section, and a tap
   outside the panel closes it.
+- **Per-game labels (wiibmap53):** the map has an "In game" column (and the
+  drawing's labels say it after the keys, "A · Jump") with what each control
+  does in the game you are playing. Thimsy fills it in for arcade games (each
+  game's own button names; the console column then shows the panel's button,
+  "1" to "6", "Coin") and for the Wii games in Thimsy's table (Shake "Spin",
+  Pointer "Star Pointer" in Super Mario Galaxy; a motion whose parts do
+  different things gets a row each, "Swing forward | R3 | Thrust"). Wii actions
+  are shown only while the game uses Thimsy's kind of layout for it (another
+  extension or the remote held another way: a line says so). Any game can get
+  your own labels, which win over Thimsy's: press the top face button (North,
+  X on the RG Cube) in the map, or choose **Button Map** in the Quick Menu over
+  a game (one overlay at a time: the Quick Menu closes and the map shows over
+  the game alone) and press it there, or **Game Options → Button Labels** on a game in
+  the menus. In that edit mode A types a label (at most 24 characters), the top
+  button puts Thimsy's back, Select resets every label of the game (it asks
+  first, on No), and B leaves. Labels are kept per game (every disc of a game,
+  every region of a Wii or GameCube game, and every arcade core share them;
+  renaming a ROM file starts it afresh) in `/data/system/nano_button_labels.json`,
+  or with the library moved to the card in its `ES-DE/nano/button_labels.json`
+  (while the card is out they can't be changed). drastic-nano shows them; they
+  are set from Nano.
 - **Layout:** a centred panel on 16:9 and wider screens (an HDMI TV), the full
   width on the others (the 1:1 panel, 4:3).
 - **Setting:** **Button Map Button** (Gamepad Settings → Hotkeys) picks the

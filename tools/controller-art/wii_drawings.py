@@ -39,6 +39,7 @@ class Drawing:
         self.id, self.title, self.w, self.h, self.body = ident, title, w, h, body
         self.elems = []
         self.anchors = []   # (id, name, kind, x, y, r, side)
+        self.label_at = {}  # id -> label point set by hand (the callout checks), outside the rule below
 
     def el(self, text):
         self.elems.append(text)
@@ -93,17 +94,19 @@ class Drawing:
         labels = {}
         for side in ("w", "e"):
             last = None
-            for a in sorted((a for a in out if a["side"] == side and a["kind"] != "dpad-dir"), key=lambda a: a["y"]):
+            for a in sorted((a for a in out if a["side"] == side and a["kind"] != "dpad-dir" and a["id"] not in self.label_at),
+                            key=lambda a: a["y"]):
                 ly = a["y"] if last is None else max(a["y"], last + STEP)
                 labels[a["id"]] = [r1(left - GAP if side == "w" else right + GAP), r1(ly)]
                 last = ly
         for side in ("n", "s"):
-            group = [a for a in out if a["side"] == side and a["kind"] != "dpad-dir"]
+            group = [a for a in out if a["side"] == side and a["kind"] != "dpad-dir" and a["id"] not in self.label_at]
             if not group:
                 continue
             mean = sum(a["x"] for a in group) / len(group)
             for i, a in enumerate(sorted(group, key=lambda a: a["x"])):
                 labels[a["id"]] = [r1(mean + (i - (len(group) - 1) / 2.0) * SPREAD), r1(top - GAP if side == "n" else bottom + GAP)]
+        labels.update({k: [r1(v[0]), r1(v[1])] for k, v in self.label_at.items()})
         for a in out:
             a["label"] = labels["dpad" if a["kind"] == "dpad-dir" else a["id"]]
         sides = {a["side"] for a in out}
@@ -184,11 +187,16 @@ def wii_classic():
     d.dpad(200, 250, "w")
     d.button("btn-x", "X", 800, 175, 42, "e")
     d.button("btn-a", "A", 890, 260, 42, "e")
-    d.button("btn-b", "B", 800, 345, 42, "e")
+    d.button("btn-b", "B", 800, 345, 42, "s")
     d.button("btn-y", "Y", 710, 260, 42, "e")
-    d.small("btn-minus", "-", 420, 220, "s")
-    d.button("btn-home", "Home", 500, 220, 24, "s")
-    d.small("btn-plus", "+", 580, 220, "s")
+    d.small("btn-minus", "-", 420, 220, "w")
+    d.button("btn-home", "Home", 500, 220, 24, "w")
+    d.small("btn-plus", "+", 580, 220, "n")
+    # Label points searched against the layout (review 2026-12-16: from the rule, B's line ran over A,
+    # Y's over X, and -, Home and + below ran over the sticks): B below, Y above A's height, - and Home
+    # on the left, + above.
+    d.label_at = {"btn-b": (575, 598), "btn-y": (1038, 287), "btn-minus": (-38, 112), "btn-home": (-38, 436),
+                  "btn-plus": (445, 22)}
     d.stick("stick-l", "Left Stick", 330, 420, "s")
     d.stick("stick-r", "Right Stick", 670, 420, "s")
     return d

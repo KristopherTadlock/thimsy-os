@@ -91,11 +91,14 @@ MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h"),
 # the ES-DE tables are the AOSP tree's, which the patch leaves alone), and the data it reads, which
 # the patch creates (the catalogue and the fixture trees, one of them binary), taken with git apply.
 READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoButtonMapArcade.cpp",
+                                    "NanoButtonLabels.cpp",
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
-READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h",
+READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
+# (wiibmap53: the dolphinwii and azahar lines were two assignments after a merge, the second dropping
+# the Wii fixtures; one tuple with both.)
 READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/dolphinwii",
                 "test/fixtures/azahar")
 # The button map's pad model and Nano's own pads (NanoButtonMap_test, NanoButtonMapNano_test; xboxpad52):
@@ -126,6 +129,9 @@ PLAIN = {
                    "test/unit/NanoM64Library_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
+    # The Button Map's edit mode (NanoButtonLabelEdit, wiibmap53; pure, the No / Yes box of NanoConfirm.h).
+    "labeledit": (("NanoButtonLabelEdit.h", "NanoConfirm.h"), ("NanoButtonLabelEdit.cpp",),
+                  "test/unit/NanoButtonLabelEdit_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
                "test/unit/NanoPrompt_test.cpp"),
     # Multi-disc games (NanoDiscs): an .m3u's discs, RetroArch's disc index file (.ldci) and Nano's own
@@ -417,9 +423,41 @@ class HostTests(util.TestCase):
                      "ButtonMapDolphin.WiiProfileThroughGameSettings", "ButtonMapDolphin.WiiSourceNoneAndReal",
                      "ButtonMapDolphin.WiiGameCubePortView", "ButtonMapDolphin.DiscMagic",
                      "ButtonMapDolphin.ExpressionForms", "ButtonMapDolphin.EveryShippedProfileParses",
-                     "ButtonMapDolphin.WiiMotionSensorRow"):
+                     "ButtonMapDolphin.WiiMotionSensorRow",
+                     # wiibmap53: per-game labels, Thimsy's Wii actions (games.json) and arcade names
+                     "ButtonMapLabels.WiiMarioGalaxyActions", "ButtonMapLabels.WiiSluggersSwingSplit",
+                     "ButtonMapLabels.WiiSkywardSwordSplit", "ButtonMapLabels.WiiTwilightPrincessDpad",
+                     "ButtonMapLabels.WiiActionsOnlyForTheSameKindOfLayout", "ButtonMapLabels.UserLabelsWinAndSplit",
+                     "ButtonMapLabels.UnknownGameIsNotEditable", "ButtonMapLabels.ActionOnAnUnboundControlIsIgnored",
+                     "ButtonMapLabels.GameCubeRowsHaveTheirOwnIds", "ButtonMapLabels.ArcadeNamesAreDefaults",
+                     "ButtonMapLabels.PpssppKeyFromTheDisc",
+                     "ButtonMapLabels.DpadFoldsOnlyWithOneLabelAndNoLabelsChangeNothing"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 70)
+
+    def test_button_labels(self):
+        """wiibmap53: per-game Button Map labels (all of test/unit/NanoButtonLabels_test.cpp): each game's key,
+        a label's cleaning, the labels file (a damaged or newer file never written over, atomic 0600 writes,
+        unknown fields kept), the order of the user's and Thimsy's labels and where the file is; and the
+        edit mode's state machine (NanoButtonLabelEdit_test.cpp)."""
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        proc = self.build_and_run_sources("labels", READERS_HEADERS, READERS_HELPERS,
+                                          "test/unit/NanoButtonLabels_test.cpp", ["-lcrypto", "-lz"],
+                                          deprecated=("NanoButtonMapReaders.cpp",))
+        for name in ("ButtonLabels.GameKeys", "ButtonLabels.CleanLabel", "ButtonLabels.GroupsAndPriority",
+                     "ButtonLabels.Store", "ButtonLabels.UnknownFieldsKeptAndNewerAndDamagedFilesLeftAlone",
+                     "ButtonLabels.ApplyEditOnText", "ButtonLabels.Path",
+                     # the wiibmap53 review: an empty file is no file, no file made for nothing, one row's
+                     # edit clears what would still show over it, a newer file not moved to the card
+                     "ButtonLabels.EmptyFileIsNoFile", "ButtonLabels.NoFileMadeForNothing",
+                     "ButtonLabels.RowEditsClearWhatWouldShow", "ButtonLabels.FileMovable"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        proc = self.build_and_run_plain("labeledit")
+        for name in ("ButtonLabelEdit.SelectStopsAtTheEnds", "ButtonLabelEdit.RowCommands",
+                     "ButtonLabelEdit.ResetAllAsksAndOpensOnNo", "ButtonLabelEdit.Taps",
+                     "ButtonLabelEdit.SelectionKeptByControlAfterARebuild"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_button_map_core(self):
         """The button map's core (all of test/unit/NanoButtonMap_test.cpp and NanoButtonMapNano_test.cpp,
@@ -432,7 +470,9 @@ class HostTests(util.TestCase):
             self.skipTest("OpenSSL's or zlib's headers aren't installed")
         for test, names in (("test/unit/NanoButtonMap_test.cpp",
                              ("ButtonMapContext.OverAnApp", "ButtonMapContext.YabaSanshiro2IsTheSaturn",
-                              "ButtonMapContext.StaleLaunchSystemIgnoredForOtherApp")),
+                              "ButtonMapContext.StaleLaunchSystemIgnoredForOtherApp",
+                              # wiibmap53 review: the labels' key from Game Options and over the game agree
+                              "ButtonMapContext.LabelsKeyHasTheRomsOwnSystem", "ButtonMapContext.QuickMenuMapRow")),
                             ("test/unit/NanoButtonMapNano_test.cpp",
                              ("ButtonMapOverApp.StandalonesBrowsersAndTheRest",))):
             proc = self.build_and_run_sources("bmapcore", BMAPCORE_HEADERS, BMAPCORE_HELPERS, test, ["-lcrypto", "-lz"],
@@ -667,7 +707,8 @@ class HostTests(util.TestCase):
         by itself, nothing moved, and nothing on it is written over. A safety copy (WatermelonDS's
         layouts.json.bak) never goes over an earlier one that holds something else."""
         proc = self.build_and_run_plain("sdadopt")
-        for name in ("SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
+        for name in ("SdAdopt.ButtonLabelsMergeByGame",   # wiibmap53
+                     "SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
                      "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
                      "SdAdopt.MergeKeepsTheCardsEntries", "SdAdopt.ADamagedCardCopyIsNotMerged", "SdAdopt.IndexVerdict",
                      "SdAdopt.SetupUsesTheCardsFolderWhenItsMoveFails", "SdAdopt.TheChoiceWaitsForItsCard",
@@ -2970,15 +3011,19 @@ class OverlayGateWiring(util.TestCase):
         self.assertIn("chord ignored: %s is up (one overlay at a time, close it first)", gate)
 
     def test_the_button_map_chord_asks_the_gate_and_never_suspends(self):
-        bm = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
-        gate = bm.index("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) {")
-        # The map's own chord still closes it first; the swallow takes the release too.
-        self.assertLess(bm.index('bmapClose(true, "the chord again");'), gate)
-        self.assertIn("ui->swallowUp.insert(code);\n        return true;", bm[gate:])
+        src = self.side(f"{NANO}/NanoMenuButtonMap.cpp")
+        chord = self.body(src, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
+        # The map's own chord still closes it first; the chord takes the press (its release too) before its
+        # body (bmapOpenHere, wiibmap53) asks the gate.
+        self.assertLess(chord.index('bmapClose(true, "the chord again");'), chord.index("mBmap->swallowUp.insert(code);\n    bmapOpenHere("))
+        bm = self.body(src, "bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame) {")
+        gate = bm.index("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;")
+        self.assertLess(gate, bm.index("bmapLoadAssets(ui);"))
         self.assertLess(gate, bm.index("ui->open = true;"))
-        self.assertNotIn("overlayPauseApp(", bm)
-        self.assertNotIn("overlayMenuRaised(", bm)
-        self.assertNotIn("bmapAsksSuspendAgain", bm)
+        for body in (chord, bm):
+            self.assertNotIn("overlayPauseApp(", body)
+            self.assertNotIn("overlayMenuRaised(", body)
+            self.assertNotIn("bmapAsksSuspendAgain", body)
         close = self.body(self.side(f"{NANO}/NanoMenuButtonMap.cpp"), "void NanoMenu::bmapClose(bool resumeApp, const char* why) {")
         self.assertNotIn("mBmapOverTouchOnly", close)
         for rel in ("NanoMenu.h", "NanoMenuOverlay.cpp", "NanoMenuButtonMap.cpp"):
