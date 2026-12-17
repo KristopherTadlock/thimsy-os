@@ -162,9 +162,10 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             self.assertIn(f"KeyEvent.KEYCODE_{key} -> {fn}()", body)
 
     def test_patch_is_in_the_series_before_the_slot_fix(self):
-        self.assertEqual([name for name, _ in series()][-5:],
+        self.assertEqual([name for name, _ in series()][4:],
                          [self.PATCH, "0006-one-render-request-at-a-time.sh", "0007-game-code-from-the-file.sh",
-                          "0008-center-on-a-square-screen.sh", "0009-fast-forward-as-fast-as-the-cpu.sh"])
+                          "0008-center-on-a-square-screen.sh", "0009-fast-forward-as-fast-as-the-cpu.sh",
+                          SHADER_PATCH])
         self.assertGreaterEqual(int(var("THIMSY_BUILD")), 5)
 
     def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
@@ -908,3 +909,1164 @@ def write_standins(top):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
             f.write("".join(l + "\r\n" for l in ls).encode())
+
+
+SHADER_PATCH = "0010-custom-shader.sh"
+SRC = "yabause/src/"
+APP = SRC + "android/app/src/main/"
+
+# Stand-ins with the lines 0010 anchors on, as the source (after 0001-0009) has them (CRLF).
+SHADER_STANDINS = {
+    SRC + "crt/crt_gl.c": [
+        "#include \"../ygl.h\"",
+        "#include \"crt_gl.h\"",
+        "#include \"crt_layout.h\"",
+        "#include \"crt_shaders.h\"",
+        "",
+        "static void crt_reset_state(void)",
+        "{",
+        "  crt_inner_internal = GL_RGBA16F;",
+        "  crt_inner_type = GL_HALF_FLOAT;",
+        "}",
+        "",
+        "void YglCrtDeInit(void)",
+        "{",
+        "  if (crt_src_fbo) glDeleteFramebuffers(1, &crt_src_fbo);",
+        "  crt_reset_state();",
+        "}",
+        "",
+        "int YglCrtUnavailable(int filter)",
+        "{",
+        "  const int shader = filter - AA_CRT_HYLLIAN;",
+        "  return shader >= 0 && shader < CRT_SHADERS && crt_built[shader] < 0;",
+        "}",
+        "",
+        "int YglCrtPresent(int filter, unsigned int src_tex, int src_w, int src_h, int field, int rotate,",
+        "                  unsigned int target_fbo, int win_x, int win_y, int win_w, int win_h,",
+        "                  int top)",
+        "{",
+        "  const int shader = filter - AA_CRT_HYLLIAN;",
+        "  if (shader < 0 || shader >= CRT_SHADERS || src_w <= 0 || src_h <= 0 || win_w <= 0 || win_h <= 0)",
+        "    return -1;",
+        "  return 0;",
+        "}",
+    ],
+    SRC + "crt/crt_gl.h": [
+        "int YglCrtUnavailable(int filter);",
+        "",
+        "#ifdef __cplusplus",
+        "}",
+        "#endif",
+    ],
+    SRC + "ygl.h": [
+        "typedef enum",
+        "{",
+        "  AA_NONE = 0,",
+        "  AA_FXAA,",
+        "  AA_SCANLINE_FILTER,",
+        "  AA_BILNEAR_FILTER,",
+        "  AA_CRT_HYLLIAN,",
+        "  AA_CRT_LOTTES,",
+        "  AA_CRT_NEWPIXIE,",
+        "} AAMODE;",
+        "",
+        "#define YGL_IS_CRT_MODE(m) ((m) >= AA_CRT_HYLLIAN && (m) <= AA_CRT_NEWPIXIE)",
+    ],
+    SRC + "vulkan/CrtPresenter.cpp": [
+        "bool CrtPresenter::unavailable(int filter) const {",
+        "  const int shader = filter - AA_CRT_HYLLIAN;",
+        "  return shader >= 0 && shader < kShaders && (p->shared < 0 || p->built[shader] < 0);",
+        "}",
+    ],
+    SRC + "CMakeLists.txt": [
+        "\tsh2cache.c",
+        "\tcrt/crt_layout.c )",
+        "\tadd_definitions(-DIMPROVED_SAVESTATES)",
+    ],
+    SRC + "android/jni/yui.cpp": [
+        "extern \"C\"",
+        "{",
+        "    void",
+        "    Java_org_uoyabause_android_YabauseRunnable_setFilter(JNIEnv *env, jobject obj, jint filter)",
+        "    {",
+        "        g_VideoFilter = filter;",
+        "        SetVideoSetting(VDP_SETTING_FILTERMODE, g_VideoFilter);",
+        "    }",
+        "}",
+    ],
+    KT_DIR + "/YabauseRunnable.kt": [
+        "        @JvmStatic",
+        "        external fun setFilter(filter: Int)",
+        "",
+        "        @JvmStatic",
+        "        external fun setVolume(volume: Int)",
+    ],
+    KT_DIR + "/Yabause.kt": [
+        "class Yabause {",
+        "    fun settingsClosed() {",
+        "                    val filterSetting = gamePreference.getStringSafe(VideoFilter.KEY, VideoFilter.NONE).toInt()",
+        "                    YabauseRunnable.setFilter(filterSetting)",
+        "    }",
+        "    private fun readPreferences() {",
+        "        val ifilter =",
+        "            gamePreference",
+        "                .getStringSafe(VideoFilter.KEY, sharedPref.getStringSafe(VideoFilter.KEY, VideoFilter.NONE))",
+        "                .toInt()",
+        "        YabauseRunnable.setFilter(ifilter)",
+        "    }",
+        "}",
+    ],
+    KT_DIR + "/VideoFilter.kt": [
+        "/**",
+        " * values (ygl.h): 0 none, 1 FXAA, 2 scanline, 3 bilinear, 4 CRT Hyllian,",
+        " * 5 CRT Lottes, 6 CRT NewPixie.",
+        " */",
+        "object VideoFilter {",
+        "    const val KEY = \"pref_filter\"",
+        "    const val NONE = \"0\"",
+        "",
+        "    private val VULKAN_VALUES = setOf(NONE, \"4\", \"5\", \"6\")",
+        "}",
+    ],
+    KT_DIR + "/InGamePreference.kt": [
+        "val IN_GAME_PREFS =",
+        "    listOf(",
+        "        InGamePref.Str(VideoFilter.KEY, VideoFilter.NONE),",
+        "        InGamePref.Str(VideoCore.KEY, VideoCore.OPENGL),",
+        "    )",
+    ],
+    APP + "res/values/arrays.xml": [
+        "    <string-array name=\"entries_video_filte_list_preference\">",
+        "        <item>@string/video_filter_crt_newpixie</item>",
+        "    </string-array>",
+        "    <string-array name=\"entryvalues_video_filte_list_preference\" translatable=\"false\">",
+        "        <item>6</item>",
+        "    </string-array>",
+        "    <string-array name=\"entries_polygon_generation_type\" translatable=\"false\">",
+        "    </string-array>",
+    ],
+    APP + "res/values/strings.xml": [
+        "<resources>",
+        "    <string name=\"video_filter_crt_newpixie\">CRT (NewPixie)</string>",
+        "</resources>",
+    ],
+    APP + "res/xml/preferences.xml": [
+        "        <ListPreference",
+        "            android:key=\"pref_filter\"",
+        "            android:entryValues=\"@array/entryvalues_video_filte_list_preference\"",
+        "            android:defaultValue=\"0\" />",
+    ],
+    APP + "res/xml/in_game_preferences.xml": [
+        "    <ListPreference",
+        "        app:key=\"pref_filter\"",
+        "        app:entryValues=\"@array/entryvalues_video_filte_list_preference\"",
+        "        app:defaultValue=\"0\" />",
+    ],
+}
+SHADER_NEW = [SRC + "crt/crt_preset.h", SRC + "crt/crt_preset.c",
+              KT_DIR + "/ThimsyShaderPreference.kt"]
+
+
+def write_shader_standins(top):
+    for rel, ls in SHADER_STANDINS.items():
+        path = os.path.join(top, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write("".join(l + "\r\n" for l in ls).encode())
+
+
+class YabaSanshiro2CustomShader(util.TestCase):
+    """0010 (owner 2026-12-16): a custom RetroArch shader or preset as a saved setting (global and per
+    game), drawn by the OpenGL ES core with the CRT modes' machinery."""
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+        import subprocess
+        import tempfile
+        cls.out = None
+        if not shutil.which("python3") or not shutil.which("bash"):
+            return
+        cls.top = tempfile.mkdtemp(prefix="thimsy-yaba10-")
+        write_shader_standins(cls.top)
+        r = subprocess.run(["bash", os.path.join(PATCHES, SHADER_PATCH), cls.top], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        cls.raw = {}
+        for rel in list(SHADER_STANDINS) + SHADER_NEW:
+            with open(os.path.join(cls.top, rel), "rb") as f:
+                cls.raw[rel] = f.read()
+        cls.out = {rel: raw.decode().replace("\r\n", "\n") for rel, raw in cls.raw.items()}
+        cls.second = subprocess.run(["bash", os.path.join(PATCHES, SHADER_PATCH), cls.top], capture_output=True, text=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        import shutil
+        if getattr(cls, "top", None):
+            shutil.rmtree(cls.top, ignore_errors=True)
+
+    def setUp(self):
+        super().setUp()
+        if self.out is None:
+            self.skipTest("needs bash and python3")
+
+    def kt(self, name):
+        return self.out[KT_DIR + "/" + name]
+
+    def test_only_crlf_and_a_second_run_refuses(self):
+        for rel, raw in self.raw.items():
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), rel)
+        self.assertNotEqual(self.second.returncode, 0)
+        self.assertIn("already patched", self.second.stderr)
+
+    def test_a_source_not_as_expected_is_refused_and_left_alone(self):
+        import shutil
+        import subprocess
+        import tempfile
+        top = tempfile.mkdtemp(prefix="thimsy-yaba10b-")
+        try:
+            for rel, old in ((KT_DIR + "/Yabause.kt", b"        YabauseRunnable.setFilter(ifilter)"),
+                             (SRC + "crt/crt_gl.c", b"  crt_reset_state();"),
+                             (APP + "res/xml/in_game_preferences.xml", b"app:defaultValue=\"0\" />")):
+                write_shader_standins(top)
+                for new in SHADER_NEW:
+                    if os.path.exists(os.path.join(top, new)):
+                        os.remove(os.path.join(top, new))
+                path = os.path.join(top, rel)
+                with open(path, "rb") as f:
+                    keep = f.read()
+                with open(path, "wb") as f:
+                    f.write(keep.replace(old, b"something else"))
+                before = {r: open(os.path.join(top, r), "rb").read() for r in SHADER_STANDINS}
+                r = subprocess.run(["bash", os.path.join(PATCHES, SHADER_PATCH), top], capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0, rel)
+                self.assertIn("not the expected source", r.stderr, rel)
+                for other in SHADER_STANDINS:
+                    with open(os.path.join(top, other), "rb") as f:
+                        self.assertEqual(f.read(), before[other], f"{other}: nothing written when {rel} is refused")
+                for new in SHADER_NEW:
+                    self.assertFalse(os.path.exists(os.path.join(top, new)), new)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+    def test_filter_value_is_the_aamode(self):
+        """The app stores 7, the core's AA_CRT_CUSTOM (the eighth AAMODE), a CRT mode (rendered at the
+        Saturn's own resolution, VIDOGLApplyEffectiveResolution); appended after NewPixie."""
+        y = self.out[SRC + "ygl.h"]
+        enum = y[y.index("{\n") + 2:y.index("} AAMODE;")]
+        names = [l.strip().rstrip(",").split()[0] for l in enum.splitlines() if l.strip().startswith("AA_")]
+        self.assertEqual(names.index("AA_CRT_CUSTOM"), 7)
+        self.assertEqual(names[-2:], ["AA_CRT_NEWPIXIE", "AA_CRT_CUSTOM"])
+        self.assertIn("#define YGL_IS_CRT_MODE(m) ((m) >= AA_CRT_HYLLIAN && (m) <= AA_CRT_CUSTOM)", y)
+        arr = self.out[APP + "res/values/arrays.xml"]
+        self.assertIn("<item>@string/video_filter_crt_newpixie</item>\n        <item>@string/video_filter_custom</item>", arr)
+        self.assertIn("<item>6</item>\n        <item>7</item>\n    </string-array>", arr)
+        vf = self.kt("VideoFilter.kt")
+        self.assertIn('const val CUSTOM = "7"', vf)
+        # The Vulkan core has no custom filter (and is not in Thimsy's build): not offered there.
+        self.assertIn('private val VULKAN_VALUES = setOf(NONE, "4", "5", "6")', vf)
+        self.assertIn('<string name="video_filter_custom" translatable="false">Custom shader</string>',
+                      self.out[APP + "res/values/strings.xml"])
+
+    def test_the_file_is_a_saved_setting_global_and_per_game(self):
+        igp = self.kt("InGamePreference.kt")
+        self.assertIn("InGamePref.Str(VideoFilter.KEY, VideoFilter.NONE),\n        InGamePref.Str(ThimsyShaderPreference.KEY, \"\"),", igp)
+        for rel, ns in (("res/xml/preferences.xml", "android"), ("res/xml/in_game_preferences.xml", "app")):
+            xml = self.out[APP + rel]
+            block = xml[xml.index("<org.uoyabause.android.ThimsyShaderPreference"):]
+            self.assertIn(f'{ns}:key="pref_custom_shader"', block)
+            self.assertIn(f'{ns}:defaultValue="" />', block)
+            self.assertLess(xml.index('key="pref_filter"'), xml.index("ThimsyShaderPreference"), rel)
+        pref = self.kt("ThimsyShaderPreference.kt")
+        self.assertIn('const val KEY = "pref_custom_shader"', pref)
+        self.assertIn('const val FOLDER = "/storage/emulated/0/GammaShader"', pref)
+        self.assertIn('setOf("glslp", "slangp", "glsl", "slang")', pref)
+        self.assertIn(") : ListPreference(context, attrs) {", pref)
+        # The current choice stays listed (and selectable) when it is not in the folder.
+        self.assertIn("if (current.isNotEmpty() && current !in values) {", pref)
+
+    def test_the_app_sends_the_file_before_the_filter(self):
+        k = self.kt("Yabause.kt")
+        closed = k[k.index("fun settingsClosed()"):k.index("private fun readPreferences()")]
+        self.assertLess(closed.index("YabauseRunnable.setCustomShader(gamePreference.getStringSafe(ThimsyShaderPreference.KEY, \"\"))"),
+                        closed.index("YabauseRunnable.setFilter(filterSetting)"))
+        read = k[k.index("private fun readPreferences()"):]
+        self.assertLess(read.index("YabauseRunnable.setCustomShader("), read.index("YabauseRunnable.setFilter(ifilter)"))
+        self.assertIn("sharedPref.getStringSafe(ThimsyShaderPreference.KEY, \"\")", read)
+        # The path goes as UTF-8 bytes: JNI's GetStringUTFChars is modified UTF-8 (wrong for emoji).
+        self.assertIn("        @JvmStatic\n        fun setCustomShader(path: String) = "
+                      "setCustomShaderPath(path.toByteArray(Charsets.UTF_8))\n\n"
+                      "        @JvmStatic\n        external fun setCustomShaderPath(path: ByteArray)",
+                      self.kt("YabauseRunnable.kt"))
+        yui = self.out[SRC + "android/jni/yui.cpp"]
+        self.assertIn("Java_org_uoyabause_android_YabauseRunnable_setCustomShaderPath(JNIEnv *env, jobject obj, jbyteArray path)", yui)
+        self.assertIn("env->GetByteArrayRegion(path, 0, n, reinterpret_cast<jbyte *>(p));\n        p[n] = 0;\n"
+                      "        YglCrtSetCustomPath(p);", yui)
+        self.assertNotIn("env->GetStringUTFChars", yui)
+        self.assertIn("void YglCrtSetCustomPath(const char* path);", self.out[SRC + "crt/crt_gl.h"])
+        self.assertIn("\tcrt/crt_layout.c\n\tcrt/crt_preset.c )", self.out[SRC + "CMakeLists.txt"])
+
+    def test_no_cost_when_off_and_no_lookups_per_frame(self):
+        """The custom code runs only for AA_CRT_CUSTOM (YglCrtPresent's first test after its locals);
+        with it on, a frame sets uniforms from the list made at build: no name lookups at all, the
+        copy pass's two included (found in crt_custom_load)."""
+        g = self.out[SRC + "crt/crt_gl.c"]
+        present = g[g.index("int YglCrtPresent("):g.index(" * Thimsy (patch 0010)")]
+        self.assertIn("  if (filter == AA_CRT_CUSTOM)\n    return crt_custom_present(", present)
+        self.assertEqual(g.count("crt_custom_present("), 3)   # the prototype, the call, the definition
+        frame = g[g.rindex("static int crt_custom_present(GLuint src_tex"):]   # the definition, not the prototype
+        frame = frame[frame.index("{"):]
+        self.assertNotIn("glGetUniformLocation(", frame)
+        self.assertNotIn("glGetAttribLocation(", frame)
+        self.assertIn("glUniform1i(crt_ccut_img, 0);", frame)
+        self.assertIn("glUniform4iv(crt_ccut_cut, 1, cut);", frame)
+        load = g[g.index("static void crt_custom_load(void)"):g.index("static void crt_custom_size(")]
+        self.assertIn('crt_ccut_img = glGetUniformLocation(crt_cut_prog, "u_img");', load)
+        self.assertIn('crt_ccut_cut = glGetUniformLocation(crt_cut_prog, "u_cut");', load)
+        self.assertIn("crt_ccut_img = crt_ccut_cut = -1;", g)   # forgotten with the context
+        self.assertNotIn("glGetActiveUniform", frame)
+        self.assertNotIn("CrtPresetLoad", frame)
+        self.assertNotIn("CrtPresetPrefix", frame)
+        self.assertNotIn("glGetStringi", frame)
+        self.assertIn("if (crt_custom_loaded != crt_custom_gen) crt_custom_load();", frame)
+        # Unavailable only for the file that failed: a new choice is tried again.
+        self.assertIn("return crt_custom_built < 0 && crt_custom_loaded == crt_custom_gen;", g)
+        self.assertIn("  if (filter == AA_CRT_CUSTOM) return crt_custom_unavailable();", g)
+        # The GL objects go with the context, like the CRT modes'.
+        self.assertIn("  crt_inner_type = GL_HALF_FLOAT;\n  crt_custom_forget();\n}", g)
+        self.assertIn("  crt_custom_free_gl();\n  crt_reset_state();", g)
+
+    def test_refusals_are_logged_and_fall_back(self):
+        g = self.out[SRC + "crt/crt_gl.c"]
+        for text in ("refused: %s; the plain picture is shown",
+                     "which this app does not give",
+                     "does not compile: %s",
+                     "target cannot be made"):
+            self.assertIn(text, g)
+        self.assertGreaterEqual(g.count("crt_custom_built = -1;"), 6)
+        # A path too long for the core is refused as such, not cut and then "cannot open".
+        self.assertIn("crt_custom_too_long = n >= sizeof(crt_custom_path);", g)
+        self.assertIn("the path is too long (%d characters or more)", g)
+
+    def test_the_file_is_read_again_each_time_the_app_sends_it(self):
+        """A file edited or replaced under the same name is picked up when a game starts or its
+        settings close (no "same path: keep" shortcut, which also read crt_custom_built off the
+        render thread)."""
+        g = self.out[SRC + "crt/crt_gl.c"]
+        setter = g[g.index("void YglCrtSetCustomPath(const char* path)"):g.index("static int crt_custom_has_implicit(void)")]
+        self.assertNotIn("strcmp", setter)
+        self.assertNotIn("crt_custom_built", setter)
+        self.assertIn("  crt_custom_gen++;\n  pthread_mutex_unlock(&crt_custom_mtx);", setter)
+
+    def test_vulkan_core_reports_the_custom_filter_unavailable(self):
+        """Not in Thimsy's build, but should a stored 7 reach the Vulkan core it gets the normal
+        resolution and output instead of a native-resolution blit every frame."""
+        vk = self.out[SRC + "vulkan/CrtPresenter.cpp"]
+        self.assertIn("  const int shader = filter - AA_CRT_HYLLIAN;\n"
+                      "  // Thimsy (0010): the custom shader (AA_CRT_CUSTOM) is drawn by the OpenGL core only\n"
+                      "  if (shader >= kShaders) return true;\n"
+                      "  return shader >= 0 && shader < kShaders", vk)
+
+    def test_targets_bool_uniforms_and_limits(self):
+        g = self.out[SRC + "crt/crt_gl.c"]
+        targets = g[g.index("static int crt_custom_targets("):g.rindex("static int crt_custom_present(GLuint src_tex")]
+        # RGBA8 unless the pass asks for a float framebuffer (as RetroArch); half float only then.
+        self.assertIn("    if (ps->float_fb) {\n", targets)
+        self.assertIn("} else if (!crt_target(&s->tex[k], &s->fbo[k], GL_RGBA8, GL_UNSIGNED_BYTE, w, h)) {", targets)
+        self.assertEqual(targets.count("crt_inner_target("), 1)
+        self.assertIn("  else if (u->type == GL_BOOL) glUniform1i(u->loc, v != 0.0f);", g)
+        self.assertIn("#define CRT_CUSTOM_MAX_UNI 256", g)
+        self.assertIn("#define CRT_PRESET_MAX_PARAMS 256", self.out[SRC + "crt/crt_preset.h"])
+
+    def test_int_float_mixing_where_the_gpu_allows_it(self):
+        """GLSL ES 3.00 has no int-to-float conversion; slang (Vulkan GLSL) has. Where the GPU has
+        GL_EXT_shader_implicit_conversions the passes compile as 3.10 with it on (checked once per
+        build, not per frame); the built line and a compile failure say which."""
+        g = self.out[SRC + "crt/crt_gl.c"]
+        self.assertIn('if (e && !strcmp(e, "GL_EXT_shader_implicit_conversions")) return 1;', g)
+        self.assertIn("glGetIntegerv(GL_NUM_EXTENSIONS, &n);", g)
+        load = g[g.index("static void crt_custom_load(void)"):g.index("static void crt_custom_size(")]
+        self.assertIn("crt_custom_implicit = crt_custom_has_implicit();", load)
+        self.assertIn("char* prefix = CrtPresetPrefix(ps, 1, crt_custom_implicit);", g)
+        self.assertIn("int/float mixing %s", g)
+        self.assertIn("so a slang shader \"\n", g)
+        # The custom passes no longer use the built-in shaders' #version prefix.
+        custom = g[g.index(" * Thimsy (patch 0010)"):]
+        self.assertNotIn("crt_version", custom)
+
+    def test_shader_list_is_read_off_the_main_thread_and_sorted_before_the_cap(self):
+        pref = self.kt("ThimsyShaderPreference.kt")
+        lst = pref[pref.index("fun list(root: File)"):pref.index("fun label(")]
+        self.assertLess(lst.index(".sortedWith("), lst.index(".take(MAX_FILES)"))
+        scan = pref[pref.index("private fun scan()"):pref.index("override fun onAttached()")]
+        self.assertIn('thread(name = "ThimsyShaderList", isDaemon = true) {', scan)
+        self.assertIn("Handler(Looper.getMainLooper()).post {", scan)
+        refresh = pref[pref.index("private fun refresh()"):pref.index("private fun scan()")]
+        self.assertNotIn("list(", refresh)   # the walk is only in scan()
+        self.assertEqual(pref.count("list(File(FOLDER))"), 1)
+
+    def build_preset_test(self):
+        import shutil
+        import subprocess
+        gcc = shutil.which("gcc")
+        if not gcc:
+            self.skipTest("needs gcc")
+        crt = os.path.join(self.top, SRC, "crt")
+        exe = self.path("test_preset")
+        if os.path.exists(exe):
+            return exe
+        driver = self.write("test_preset.c", PRESET_TEST_C)
+        base = [gcc, "-std=c99", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-I", crt,
+                os.path.join(crt, "crt_preset.c"), driver, "-o", exe]
+        r = subprocess.run(base[:1] + ["-fsanitize=address,undefined"] + base[1:], capture_output=True, text=True)
+        if r.returncode != 0 and "sanitize" in r.stderr:
+            r = subprocess.run(base, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return exe
+
+    def test_preset_parser_compiled_on_the_host(self):
+        """crt/crt_preset.c as the patch writes it, compiled with gcc and run on concrete cases."""
+        import subprocess
+        exe = self.build_preset_test()
+        os.makedirs(self.path("fx"))
+        r = subprocess.run([exe, self.path("fx")], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("OK (0 failures)", r.stdout)
+
+    def test_converted_shaders_compile_with_glslang(self):
+        """The converted vertex and fragment shaders, with CrtPresetPrefix in front, as the Cube
+        compiles them (GLSL ES 3.00, and 3.10 with GL_EXT_shader_implicit_conversions), through
+        Khronos' glslangValidator: stock-style RetroArch layouts (comments with ';' and '}' in a
+        uniform block, a member named like a function, a local named like a member, varyings named
+        differently per stage, an #extension line, a legacy .glsl, #include, a 3-pass preset)."""
+        import shutil
+        import subprocess
+        validator = os.environ.get("THIMSY_GLSLANG") or shutil.which("glslangValidator")
+        if not validator and os.path.exists("/root/yshader/glslangValidator"):
+            validator = "/root/yshader/glslangValidator"
+        if not validator:
+            self.skipTest("needs glslangValidator (THIMSY_GLSLANG or on PATH)")
+        exe = self.build_preset_test()
+        fx = self.path("fxg")
+        os.makedirs(fx)
+        r = subprocess.run([exe, fx], capture_output=True, text=True, timeout=120)   # writes the fixtures
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+        def compile_all(rel, implicit):
+            out = self.path("glsl-" + rel.replace("/", "_") + "-" + str(implicit))
+            d = subprocess.run([exe, "--dump", os.path.join(fx, rel), out, str(implicit)],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(d.returncode, 0, rel + ": " + d.stdout + d.stderr)
+            npasses = int(d.stdout.split()[0])
+            errors = []
+            for i in range(npasses):
+                for stage in ("vert", "frag"):
+                    f = f"{out}.{i}.{stage}"
+                    v = subprocess.run([validator, f], capture_output=True, text=True, timeout=60)
+                    if v.returncode != 0:
+                        errors.append(f"{rel} pass {i} {stage}: {v.stdout}{v.stderr}")
+            return npasses, errors
+
+        for rel, passes in (("legacy.glsl", 1), ("a.slang", 1), ("multi/crt.slangp", 3), ("comments.slang", 1),
+                            ("clash.slang", 1), ("vary.slang", 1), ("glob.slang", 1)):
+            for implicit in (0, 1):
+                n, errors = compile_all(rel, implicit)
+                self.assertEqual(n, passes, rel)
+                self.assertEqual(errors, [], f"{rel} (implicit {implicit})")
+        # int mixed with float (a loop to a float parameter, 1 - x, FrameCount % 2): 3.10 with the
+        # extension compiles it; plain 3.00 does not (refused on a GPU without the extension).
+        n, errors = compile_all("implicit.slang", 1)
+        self.assertEqual(errors, [])
+        n, errors = compile_all("implicit.slang", 0)
+        self.assertTrue(errors)
+        self.assertRegex("".join(errors), "no operation|wrong operand")
+
+    def test_docs(self):
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        sec = readme[readme.index("YabaSanshiro 2 (package `org.devmiyax.yabasanshioro2`"):]
+        sec = sec[:sec.index("\n\nThe [MaliSX2]")]
+        for text in ("Custom shader", "/storage/emulated/0/GammaShader", ".slangp", "per game",
+                     "Thimsy: custom shader", "GL_EXT_shader_implicit_conversions", "at most 2000"):
+            self.assertIn(text, sec)
+        todo = util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True)
+        self.assertIn("(yabashader53, build 6", todo)
+        self.assertIn("Thimsy: custom shader", todo)
+        self.assertIn("int/float mixing on: GL_EXT_shader_implicit_conversions", todo)
+        decisions = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
+        self.assertIn("### yabashader53-2: how .slang shaders become OpenGL ES", decisions)
+        self.assertIn(SHADER_PATCH, util.slurp(os.path.join(PATCHES, "series"), text=True))
+        self.assertGreaterEqual(int(var("THIMSY_BUILD")), 6)
+
+
+# The host test of crt/crt_preset.c (0010): makes its fixtures in the folder it is given.
+PRESET_TEST_C = r'''/* Host test of crt_preset.c (Thimsy patch 0010). usage: test_preset <empty folder> */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "crt_preset.h"
+
+static int failures;
+static char dir[512];
+
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static const char* at(const char* rel)
+{
+  static char buf[4][1024];
+  static int k;
+  k = (k + 1) & 3;
+  snprintf(buf[k], sizeof(buf[k]), "%s/%s", dir, rel);
+  return buf[k];
+}
+
+static void put(const char* rel, const char* text)
+{
+  FILE* f = fopen(at(rel), "wb");
+  if (!f) { printf("cannot write %s\n", at(rel)); exit(2); }
+  fputs(text, f);
+  fclose(f);
+}
+
+static float param(const CrtPreset* p, const char* name)
+{
+  int i;
+  for (i = 0; i < p->nparams; i++)
+    if (!strcmp(p->param[i].name, name)) return p->param[i].value;
+  return -999.0f;
+}
+
+static const char kGlsl[] =
+    "#version 130\r\n"
+    "#pragma parameter SHARP \"Sharpness\" 0.5 0.0 1.0 0.1\r\n"
+    "#if defined(VERTEX)\r\n"
+    "uniform mat4 MVPMatrix;\r\n"
+    "void main() { gl_Position = MVPMatrix * VertexCoord; }\r\n"
+    "#elif defined(FRAGMENT)\r\n"
+    "uniform sampler2D Texture;\r\n"
+    "#ifdef PARAMETER_UNIFORM\r\n"
+    "uniform COMPAT_PRECISION float SHARP;\r\n"
+    "#endif\r\n"
+    "vec2 half_px = vec2(0.5) / vec2(SHARP);\r\n"
+    "const vec2 k = vec2(1.0, 2.0);\r\n"
+    "vec2 table = vec2(1.0, 2.0);\r\n"
+    "void main() {\r\n"
+    "float local = SHARP * 2.0;\r\n"
+    "FragColor = texture(Texture, TEX0.xy);\r\n"
+    "}\r\n"
+    "#endif\r\n";
+
+static const char kSlangA[] =
+    "#version 450\n"
+    "#pragma name First\n"
+    "#pragma format R16G16B16A16_SFLOAT\n"
+    "#pragma parameter GLOW \"Glow\" 0.25 0.0 1.0 0.05\n"
+    "#pragma parameter SHARED \"Shared\" 1.0 0.0 2.0 0.1\n"
+    "layout(push_constant) uniform Push\n"
+    "{\n"
+    "   vec4 SourceSize;\n"
+    "   uint FrameCount;\n"
+    "   float GLOW;\n"
+    "} params;\n"
+    "layout(std140, set = 0, binding = 0) uniform UBO\n"
+    "{\n"
+    "   mat4 MVP;\n"
+    "   vec4 OutputSize;\n"
+    "} global;\n"
+    "float glow_x2 = params.GLOW * 2.0;\n"
+    "#define gl_FragCoord (vTexCoord * global.OutputSize.xy)\n"
+    "#pragma stage vertex\n"
+    "layout(location = 0) in vec4 Position;\n"
+    "layout(location = 1) in vec2 TexCoord;\n"
+    "layout(location = 0) out vec2 vTexCoord;\n"
+    "void main() { gl_Position = global.MVP * Position; vTexCoord = TexCoord; }\n"
+    "#pragma stage fragment\n"
+    "layout(location = 0) in vec2 vTexCoord;\n"
+    "layout(location = 0) out vec4 FragColor;\n"
+    "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
+    "#include \"inc/common.inc\"\n"
+    "void main() { float t = mod(params.FrameCount, 640) * 2 + mod(params.FrameCount, 8.0);\n"
+    "  FragColor = texture(Source, vTexCoord) * params.GLOW * float(params.FrameCount) * t + gl_FragCoord.x; }\n";
+
+static const char kSlangB[] =
+    "#version 450\n"
+    "#pragma parameter SHARED \"Shared again\" 7.0 0.0 9.0 1.0\n"
+    "#pragma parameter MASK \"Mask\" 0.3 0.0 1.0 0.1\n"
+    "layout(push_constant) uniform Push { vec4 SourceSize; float MASK; float SHARED; } params;\n"
+    "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; } global;\n"
+    "#pragma stage vertex\n"
+    "layout(location = 0) in vec4 Position;\n"
+    "layout(location = 1) in vec2 TexCoord;\n"
+    "layout(location = 0) out vec2 vTexCoord;\n"
+    "void main() { gl_Position = global.MVP * Position; vTexCoord = TexCoord; }\n"
+    "#pragma stage fragment\n"
+    "layout(location = 0) in vec2 vTexCoord;\n"
+    "layout(location = 0) out vec4 FragColor;\n"
+    "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
+    "layout(set = 0, binding = 3) uniform sampler2D First;\n"
+    "layout(set = 0, binding = 4) uniform sampler2D PassFeedback0;\n"
+    "void main() { FragColor = texture(Source, vTexCoord) + texture(First, vTexCoord) * params.MASK; }\n";
+
+static void test_single_glsl(void)
+{
+  char err[512];
+  CrtPreset* p;
+  put("one.glsl", kGlsl);
+  p = CrtPresetLoad(at("one.glsl"), err, sizeof(err));
+  CHECK(p != NULL);
+  if (!p) { printf("  err: %s\n", err); return; }
+  CHECK(p->npasses == 1);
+  CHECK(p->pass[0].slang == 0);
+  CHECK(p->pass[0].filter == 0);
+  CHECK(!strncmp(p->pass[0].vs, "#define PARAMETER_UNIFORM\n#define VERTEX\n", 41));
+  CHECK(!strncmp(p->pass[0].fs, "#define PARAMETER_UNIFORM\n#define FRAGMENT\n", 43));
+  CHECK(strstr(p->pass[0].vs, "#version") == NULL);
+  CHECK(strstr(p->pass[0].fs, "#pragma parameter") == NULL);
+  CHECK(strchr(p->pass[0].fs, '\r') == NULL);
+  /* a global read from a uniform becomes a #define; constant ones and locals stay */
+  CHECK(strstr(p->pass[0].fs, "#define half_px (vec2(0.5) / vec2(SHARP))\n") != NULL);
+  CHECK(strstr(p->pass[0].fs, "const vec2 k = vec2(1.0, 2.0);") != NULL);
+  CHECK(strstr(p->pass[0].fs, "vec2 table = vec2(1.0, 2.0);") != NULL);
+  CHECK(strstr(p->pass[0].fs, "float local = SHARP * 2.0;") != NULL);
+  CHECK(p->nparams == 1 && param(p, "SHARP") == 0.5f);
+  CHECK(p->notes[0] == 0);
+  {
+    int w, h;
+    CrtPresetPassSize(p, 0, 320, 224, 720, 540, &w, &h);
+    CHECK(w == 720 && h == 540);
+  }
+  CrtPresetFree(p);
+}
+
+static void test_single_slang(void)
+{
+  char err[512];
+  CrtPreset* p;
+  mkdir(at("inc"), 0755);
+  put("inc/common.inc", "vec3 crt_helper(vec3 c) { return c * c; }\n");
+  put("a.slang", kSlangA);
+  p = CrtPresetLoad(at("a.slang"), err, sizeof(err));
+  CHECK(p != NULL);
+  if (!p) { printf("  err: %s\n", err); return; }
+  CHECK(p->pass[0].slang == 1);
+  CHECK(!strcmp(p->pass[0].alias, "First"));
+  CHECK(p->pass[0].float_fb == 1);
+  /* blocks to plain uniforms, uint as float, instance prefixes and layouts gone */
+  CHECK(strstr(p->pass[0].vs, "uniform vec4 SourceSize;\n") != NULL);
+  CHECK(strstr(p->pass[0].vs, "uniform float FrameCount;\n") != NULL);
+  CHECK(strstr(p->pass[0].vs, "uniform mat4 MVP;\n") != NULL);
+  CHECK(strstr(p->pass[0].vs, "gl_Position = MVP * Position;") != NULL);
+  CHECK(strstr(p->pass[0].vs, "in vec4 Position;") != NULL);
+  CHECK(strstr(p->pass[0].vs, "layout") == NULL);
+  CHECK(strstr(p->pass[0].vs, "params.") == NULL && strstr(p->pass[0].vs, "global.") == NULL);
+  CHECK(strstr(p->pass[0].vs, "FragColor") == NULL);   /* the fragment stage is not in the vertex one */
+  CHECK(strstr(p->pass[0].fs, "uniform sampler2D Source;") != NULL);
+  CHECK(strstr(p->pass[0].fs, "out vec4 FragColor;") != NULL);
+  CHECK(strstr(p->pass[0].fs, "crt_helper") != NULL);   /* #include, relative to the file */
+  CHECK(strstr(p->pass[0].fs, "#define glow_x2 (GLOW * 2.0)") != NULL);
+  CHECK(strstr(p->pass[0].fs, "#define crt_FragCoord (vTexCoord * OutputSize.xy)") != NULL);
+  CHECK(strstr(p->pass[0].fs, "+ crt_FragCoord.x;") != NULL);
+  /* GLSL ES: no int next to the float FrameCount */
+  CHECK(strstr(p->pass[0].fs, "float t = mod(FrameCount, 640.0) * 2.0 + mod(FrameCount, 8.0);") != NULL);
+  CHECK(strstr(p->pass[0].fs, "#pragma") == NULL && strstr(p->pass[0].fs, "#version") == NULL);
+  CHECK(param(p, "GLOW") == 0.25f && param(p, "SHARED") == 1.0f);
+  CrtPresetFree(p);
+}
+
+static void test_multi_pass(void)
+{
+  char err[512];
+  CrtPreset* p;
+  int w, h, k, idx;
+  mkdir(at("multi"), 0755);
+  mkdir(at("multi/shaders"), 0755);
+  put("multi/shaders/a.slang", kSlangA);
+  mkdir(at("multi/shaders/inc"), 0755);
+  put("multi/shaders/inc/common.inc", "vec3 crt_helper(vec3 c) { return c; }\n");
+  put("multi/shaders/b.slang", kSlangB);
+  put("multi/shaders/c.slang", kSlangB);
+  put("multi/crt.slangp",
+      "# a comment line\r\n"
+      "shaders = \"3\"\r\n"
+      "\r\n"
+      "shader0 = \"shaders/a.slang\"   # trailing comment\r\n"
+      "filter_linear0 = true\r\n"
+      "scale_type0 = source\r\n"
+      "scale0 = 2.0\r\n"
+      "wrap_mode0 = \"mirrored_repeat\"\r\n"
+      "frame_count_mod0 = 2\r\n"
+      "shader1 = shaders\\b.slang\r\n"
+      "filter_linear1 = false\r\n"
+      "scale_type_x1 = viewport\r\n"
+      "scale_x1 = 0.5\r\n"
+      "scale_type_y1 = absolute\r\n"
+      "scale_y1 = 100\r\n"
+      "alias1 = \"Second\"\r\n"
+      "shader2 = shaders/c.slang\r\n"
+      "scale_type2 = source\r\n"
+      "parameters = \"GLOW;MASK;NOPE\"\r\n"
+      "GLOW = 0.75\r\n"
+      "MASK = \"0.9\"\r\n");
+  p = CrtPresetLoad(at("multi/crt.slangp"), err, sizeof(err));
+  CHECK(p != NULL);
+  if (!p) { printf("  err: %s\n", err); return; }
+  CHECK(p->npasses == 3);
+  CHECK(!strcmp(p->pass[0].path, at("multi/shaders/a.slang")));
+  CHECK(!strcmp(p->pass[1].path, at("multi/shaders/b.slang")));   /* Windows separator */
+  CHECK(p->pass[0].filter == 1 && p->pass[1].filter == 0 && p->pass[2].filter == 0);
+  CHECK(p->pass[0].wrap == CRT_WRAP_MIRRORED && p->pass[1].wrap == CRT_WRAP_EDGE);
+  CHECK(p->pass[0].frame_count_mod == 2);
+  CHECK(!strcmp(p->pass[0].alias, "First"));    /* #pragma name */
+  CHECK(!strcmp(p->pass[1].alias, "Second"));   /* aliasN */
+  /* parameters: first declaration's default, preset overrides */
+  CHECK(param(p, "GLOW") == 0.75f);
+  CHECK(param(p, "MASK") == 0.9f);
+  CHECK(param(p, "SHARED") == 1.0f);
+  CHECK(strstr(p->notes, "NOPE") != NULL);
+  CHECK(strstr(p->notes, "last pass") != NULL);
+  /* sizes: source x2, then viewport x0.5 by absolute 100, then the picture */
+  CrtPresetPassSize(p, 0, 320, 224, 720, 540, &w, &h);
+  CHECK(w == 640 && h == 448);
+  CrtPresetPassSize(p, 1, 640, 448, 720, 540, &w, &h);
+  CHECK(w == 360 && h == 100);
+  CrtPresetPassSize(p, 2, 360, 100, 720, 540, &w, &h);
+  CHECK(w == 720 && h == 540);
+  /* uniforms by RetroArch's names */
+  CHECK(CrtPresetUniform(p, 1, "Source", 1, &idx) == CRT_U_TEX_SOURCE);
+  CHECK(CrtPresetUniform(p, 1, "First", 1, &idx) == CRT_U_TEX_PASS && idx == 0);
+  CHECK(CrtPresetUniform(p, 2, "Second", 1, &idx) == CRT_U_TEX_PASS && idx == 1);
+  CHECK(CrtPresetUniform(p, 1, "Second", 1, &idx) == CRT_U_UNSUPPORTED);   /* its own output */
+  CHECK(CrtPresetUniform(p, 1, "PassFeedback0", 1, &idx) == CRT_U_TEX_FEEDBACK && idx == 0);
+  CHECK(CrtPresetUniform(p, 0, "SecondFeedback", 1, &idx) == CRT_U_TEX_FEEDBACK && idx == 1);
+  CHECK(CrtPresetUniform(p, 1, "PassFeedback2", 1, &idx) == CRT_U_UNSUPPORTED);   /* the last pass */
+  CHECK(CrtPresetUniform(p, 2, "PassOutput1", 1, &idx) == CRT_U_TEX_PASS && idx == 1);
+  CHECK(CrtPresetUniform(p, 2, "OriginalHistory1", 1, &idx) == CRT_U_UNSUPPORTED);
+  CHECK(CrtPresetUniform(p, 2, "OriginalHistory0", 1, &idx) == CRT_U_TEX_ORIGINAL);
+  CHECK(CrtPresetUniform(p, 2, "SomeLut", 1, &idx) == CRT_U_UNSUPPORTED);
+  CHECK(CrtPresetUniform(p, 2, "SecondSize", 0, &idx) == CRT_U_SIZE_PASS && idx == 1);
+  CHECK(CrtPresetUniform(p, 2, "PassOutputSize0", 0, &idx) == CRT_U_SIZE_PASS && idx == 0);
+  CHECK(CrtPresetUniform(p, 2, "FinalViewportSize", 0, &idx) == CRT_U_SIZE_FINAL);
+  CHECK(CrtPresetUniform(p, 0, "FrameCount", 0, &idx) == CRT_U_FRAMECOUNT);
+  CHECK(CrtPresetUniform(p, 0, "MVP", 0, &idx) == CRT_U_MVP);
+  CHECK(CrtPresetUniform(p, 0, "MASK", 0, &idx) == CRT_U_PARAM && !strcmp(p->param[idx].name, "MASK"));
+  CHECK(CrtPresetUniform(p, 0, "Whatever", 0, &idx) == CRT_U_UNKNOWN);
+  /* RetroArch GLSL names */
+  CHECK(CrtPresetUniform(p, 1, "Texture", 1, &idx) == CRT_U_TEX_SOURCE);
+  CHECK(CrtPresetUniform(p, 0, "OrigTexture", 1, &idx) == CRT_U_TEX_ORIGINAL);
+  CHECK(CrtPresetUniform(p, 2, "Pass1Texture", 1, &idx) == CRT_U_TEX_PASS && idx == 0);
+  CHECK(CrtPresetUniform(p, 2, "PassPrev2Texture", 1, &idx) == CRT_U_TEX_PASS && idx == 0);
+  CHECK(CrtPresetUniform(p, 1, "PassPrev2Texture", 1, &idx) == CRT_U_TEX_ORIGINAL);
+  CHECK(CrtPresetUniform(p, 1, "PrevTexture", 1, &idx) == CRT_U_UNSUPPORTED);
+  CHECK(CrtPresetUniform(p, 1, "TextureSize", 0, &idx) == CRT_U_SIZE_SOURCE);
+  CHECK(CrtPresetUniform(p, 2, "PassPrev1TextureSize", 0, &idx) == CRT_U_SIZE_PASS && idx == 1);
+  CHECK(CrtPresetUniform(p, 0, "MVPMatrix", 0, &idx) == CRT_U_MVP);
+  CHECK(CrtPresetUniform(p, 0, "FrameDirection", 0, &idx) == CRT_U_FRAMEDIRECTION);
+  CHECK(CrtPresetUniform(p, 0, "MVPMatrix[0]", 0, &idx) == CRT_U_MVP);
+  for (k = 0; k < 3; k++) CHECK(p->pass[k].vs && p->pass[k].fs);
+  CrtPresetFree(p);
+}
+
+static void test_reference(void)
+{
+  char err[512];
+  CrtPreset* p;
+  mkdir(at("ref"), 0755);
+  put("ref/mine.slangp", "#reference \"../multi/crt.slangp\"\nMASK = 0.1\nscale0 = 3.0\n");
+  p = CrtPresetLoad(at("ref/mine.slangp"), err, sizeof(err));
+  CHECK(p != NULL);
+  if (!p) { printf("  err: %s\n", err); return; }
+  CHECK(p->npasses == 3);
+  CHECK(!strcmp(p->pass[0].path, at("ref/../multi/shaders/a.slang")));   /* relative to the preset that names it */
+  CHECK(param(p, "MASK") == 0.1f && param(p, "GLOW") == 0.75f);
+  CHECK(p->pass[0].scale_x == 3.0f);
+  CrtPresetFree(p);
+}
+
+static void refused(const char* rel, const char* why)
+{
+  char err[512];
+  CrtPreset* p = CrtPresetLoad(at(rel), err, sizeof(err));
+  CHECK(p == NULL);
+  if (p) { CrtPresetFree(p); return; }
+  if (!strstr(err, why)) { printf("FAIL %s: \"%s\" does not say \"%s\"\n", rel, err, why); failures++; }
+}
+
+static void test_refusals(void)
+{
+  char err[64];
+  refused("missing.slangp", "cannot open");
+  put("lut.slangp", "shaders = 1\nshader0 = multi/shaders/b.slang\ntextures = \"mask\"\nmask = \"mask.png\"\n");
+  refused("lut.slangp", "LUT textures");
+  put("gone.glslp", "shaders = 2\nshader0 = one.glsl\nshader1 = nothere.glsl\n");
+  refused("gone.glslp", "nothere.glsl");
+  put("noshader1.glslp", "shaders = 2\nshader0 = one.glsl\n");
+  refused("noshader1.glslp", "shader1 is missing");
+  put("count.glslp", "shader0 = one.glsl\n");
+  refused("count.glslp", "shaders = N");
+  put("many.glslp", "shaders = 17\n");
+  refused("many.glslp", "at most 16");
+  put("badscale.glslp", "shaders = 1\nshader0 = one.glsl\nscale_type0 = huge\n");
+  refused("badscale.glslp", "scale_type0 = huge");
+  put("fmt.slang", "#pragma format R32G32B32A32_SFLOAT\n#pragma stage vertex\n#pragma stage fragment\n");
+  refused("fmt.slang", "R32G32B32A32_SFLOAT");
+  put("nostage.slang", "void main() {}\n");
+  refused("nostage.slang", "#pragma stage");
+  put("inc_missing.slang", "#include \"nope.inc\"\n#pragma stage vertex\n#pragma stage fragment\n");
+  refused("inc_missing.slang", "nope.inc");
+  put("loop.slangp", "#reference \"loop.slangp\"\n");
+  refused("loop.slangp", "nested too deep");
+  put("x.txt", "hello\n");
+  refused("x.txt", "is not a RetroArch shader");
+  CHECK(CrtPresetLoad("", err, sizeof(err)) == NULL && strstr(err, "no shader file"));
+  CHECK(CrtPresetLoad(NULL, err, sizeof(err)) == NULL);
+  /* more parameters than kept: refused (a parameter left at 0 could turn the picture black) */
+  {
+    static char big[64 * 1024];
+    size_t n = 0;
+    int k;
+    for (k = 0; k < CRT_PRESET_MAX_PARAMS + 1; k++)
+      n += (size_t)snprintf(big + n, sizeof(big) - n, "#pragma parameter P%d \"p\" 1.0 0.0 2.0 0.1\n", k);
+    snprintf(big + n, sizeof(big) - n, "#pragma stage vertex\nvoid main() {}\n#pragma stage fragment\nvoid main() {}\n");
+    put("params.slang", big);
+    refused("params.slang", "more than 256 parameters");
+  }
+}
+
+/* RetroArch-style legacy GLSL (one file, VERTEX / FRAGMENT) */
+static const char kLegacyGlsl[] =
+    "// Legacy RetroArch GLSL\n"
+    "#pragma parameter BRIGHT \"Brightness\" 1.2 0.0 2.0 0.05\n"
+    "#if defined(VERTEX)\n"
+    "#if __VERSION__ >= 130\n"
+    "#define COMPAT_VARYING out\n"
+    "#define COMPAT_ATTRIBUTE in\n"
+    "#else\n"
+    "#define COMPAT_VARYING varying\n"
+    "#define COMPAT_ATTRIBUTE attribute\n"
+    "#endif\n"
+    "#ifdef GL_ES\n"
+    "#define COMPAT_PRECISION mediump\n"
+    "#else\n"
+    "#define COMPAT_PRECISION\n"
+    "#endif\n"
+    "COMPAT_ATTRIBUTE vec4 VertexCoord;\n"
+    "COMPAT_ATTRIBUTE vec4 COLOR;\n"
+    "COMPAT_ATTRIBUTE vec4 TexCoord;\n"
+    "COMPAT_VARYING vec4 COL0;\n"
+    "COMPAT_VARYING vec4 TEX0;\n"
+    "uniform mat4 MVPMatrix;\n"
+    "uniform COMPAT_PRECISION int FrameCount;\n"
+    "uniform COMPAT_PRECISION vec2 TextureSize;\n"
+    "void main()\n"
+    "{\n"
+    "    gl_Position = MVPMatrix * VertexCoord;\n"
+    "    COL0 = COLOR;\n"
+    "    TEX0.xy = TexCoord.xy;\n"
+    "}\n"
+    "#elif defined(FRAGMENT)\n"
+    "#ifdef GL_ES\n"
+    "precision highp float;\n"
+    "#define COMPAT_PRECISION mediump\n"
+    "#else\n"
+    "#define COMPAT_PRECISION\n"
+    "#endif\n"
+    "#if __VERSION__ >= 130\n"
+    "#define COMPAT_VARYING in\n"
+    "#define COMPAT_TEXTURE texture\n"
+    "out COMPAT_PRECISION vec4 FragColor;\n"
+    "#else\n"
+    "#define COMPAT_VARYING varying\n"
+    "#define FragColor gl_FragColor\n"
+    "#define COMPAT_TEXTURE texture2D\n"
+    "#endif\n"
+    "uniform COMPAT_PRECISION vec2 TextureSize;\n"
+    "uniform sampler2D Texture;\n"
+    "COMPAT_VARYING vec4 TEX0;\n"
+    "#ifdef PARAMETER_UNIFORM\n"
+    "uniform COMPAT_PRECISION float BRIGHT;\n"
+    "#else\n"
+    "#define BRIGHT 1.2\n"
+    "#endif\n"
+    "void main()\n"
+    "{\n"
+    "    FragColor = vec4(COMPAT_TEXTURE(Texture, TEX0.xy).rgb * BRIGHT, 1.0);\n"
+    "}\n"
+    "#endif\n";
+
+#define STD_VERTEX \
+    "#pragma stage vertex\n" \
+    "layout(location = 0) in vec4 Position;\n" \
+    "layout(location = 1) in vec2 TexCoord;\n" \
+    "layout(location = 0) out vec2 vTexCoord;\n" \
+    "void main()\n" \
+    "{\n" \
+    "   gl_Position = global.MVP * Position;\n" \
+    "   vTexCoord = TexCoord;\n" \
+    "}\n"
+
+/* comments in the uniform blocks, with a ';' and a '}' inside them */
+static const char kComments[] =
+    "#version 450\n"
+    "// a header comment; with a ; and a }\n"
+    "layout(push_constant) uniform Push\n"
+    "{\n"
+    "\tvec4 SourceSize;   // source size; xy = size }\n"
+    "\tvec4 OutputSize;   /* output; size } */\n"
+    "\tuint FrameCount;\n"
+    "\tfloat SHARP;       // sharpness\n"
+    "} params;\n"
+    "#pragma parameter SHARP \"Sharpness // not a comment\" 1.5 0.0 5.0 0.1\n"
+    "#define SHARP params.SHARP\n"
+    "layout(std140, set = 0, binding = 0) uniform UBO\n"
+    "{\n"
+    "\tmat4 MVP; /* the\n"
+    "\t matrix; } */\n"
+    "} global;\n"
+    STD_VERTEX
+    "#pragma stage fragment\n"
+    "layout(location = 0) in vec2 vTexCoord;\n"
+    "layout(location = 0) out vec4 FragColor;\n"
+    "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
+    "void main()\n"
+    "{\n"
+    "   FragColor = vec4(texture(Source, vTexCoord).rgb * SHARP, 1.0); /* ; } */\n"
+    "}\n";
+
+/* a member named like a function, a local named like a member, an #extension line */
+static const char kClash[] =
+    "#version 450\n"
+    "#extension GL_ARB_separate_shader_objects : enable\n"
+    "layout(push_constant) uniform Push { vec4 SourceSize; vec4 OutputSize; float scanline; float GLOW; } params;\n"
+    "#pragma parameter scanline \"Scanline\" 3.0 0.0 9.0 1.0\n"
+    "#pragma parameter GLOW \"Glow\" 0.5 0.0 1.0 0.1\n"
+    "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; } global;\n"
+    "float scanline(float y) { return sin(y * params.scanline); }\n"
+    STD_VERTEX
+    "#pragma stage fragment\n"
+    "layout(location = 0) in vec2 vTexCoord;\n"
+    "layout(location = 0) out vec4 FragColor;\n"
+    "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
+    "void main()\n"
+    "{\n"
+    "   float GLOW = params.GLOW;\n"
+    "   vec2 v = vTexCoord;\n"
+    "   v.x = v.y;\n"
+    "   FragColor = texture(Source, v) * scanline(vTexCoord.y) * GLOW;\n"
+    "}\n";
+
+/* varyings named differently in the two stages (Vulkan matches them by location) */
+static const char kVary[] =
+    "#version 450\n"
+    "layout(push_constant) uniform Push { vec4 SourceSize; vec4 OutputSize; } params;\n"
+    "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; } global;\n"
+    "#pragma stage vertex\n"
+    "layout(location = 0) in vec4 Position;\n"
+    "layout(location = 1) in vec2 TexCoord;\n"
+    "layout(location = 0) out vec2 tc_out;\n"
+    "layout(location = 1) out vec2 other;\n"
+    "layout(location = 2) flat out float k;\n"
+    "void main() { gl_Position = global.MVP * Position; tc_out = TexCoord; other = TexCoord; k = 1.0; }\n"
+    "#pragma stage fragment\n"
+    "layout(location = 0) in vec2 tc_in;\n"
+    "layout(location = 1) in vec2 tc_out;\n"
+    "layout(location = 2) flat in float kk;\n"
+    "layout(location = 0) out vec4 FragColor;\n"
+    "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
+    "void main() { FragColor = texture(Source, tc_in + tc_out * 0.0) * kk; }\n";
+
+/* int mixed with float, as Vulkan GLSL allows: needs GL_EXT_shader_implicit_conversions */
+static const char kImplicit[] =
+    "#version 450\n"
+    "layout(push_constant) uniform Push\n"
+    "{\n"
+    "\tvec4 SourceSize;\n"
+    "\tvec4 OutputSize;\n"
+    "\tuint FrameCount;\n"
+    "\tfloat TAPS;\n"
+    "} params;\n"
+    "#pragma parameter TAPS \"Taps\" 4.0 1.0 8.0 1.0\n"
+    "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; } global;\n"
+    STD_VERTEX
+    "#pragma stage fragment\n"
+    "layout(location = 0) in vec2 vTexCoord;\n"
+    "layout(location = 0) out vec4 FragColor;\n"
+    "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
+    "void main()\n"
+    "{\n"
+    "   vec3 c = vec3(0.0);\n"
+    "   for (int i = 0; i < params.TAPS; i++)\n"
+    "      c += texture(Source, vTexCoord + vec2(i, 0) * params.SourceSize.zw).rgb;\n"
+    "   float odd = float(params.FrameCount % 2);\n"
+    "   FragColor = vec4(c / params.TAPS * (1 - 0.5 * odd), 1.0);\n"
+    "}\n";
+
+/* a global read from a uniform (a #define in GLSL ES) next to a constant one */
+static const char kGlob[] =
+    "#version 450\n"
+    "layout(push_constant) uniform Push { vec4 SourceSize; vec4 OutputSize; float GAMMA; } params;\n"
+    "#pragma parameter GAMMA \"Gamma\" 2.2 1.0 3.0 0.1\n"
+    "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; } global;\n"
+    "vec2 ps = params.SourceSize.zw;\n"
+    "const float k = 1.0;\n"
+    STD_VERTEX
+    "#pragma stage fragment\n"
+    "layout(location = 0) in vec2 vTexCoord;\n"
+    "layout(location = 0) out vec4 FragColor;\n"
+    "layout(set = 0, binding = 2) uniform sampler2D Source;\n"
+    "void main() { vec3 c = texture(Source, vTexCoord + ps * k).rgb; FragColor = vec4(pow(c, vec3(1.0 / params.GAMMA)), 1.0); }\n";
+
+static CrtPreset* load_ok(const char* rel)
+{
+  char err[512];
+  CrtPreset* p = CrtPresetLoad(at(rel), err, sizeof(err));
+  if (!p) { printf("FAIL %s: refused: %s\n", rel, err); failures++; }
+  return p;
+}
+
+static void test_conversions(void)
+{
+  CrtPreset* p;
+  char* pre;
+  put("legacy.glsl", kLegacyGlsl);
+  put("comments.slang", kComments);
+  put("clash.slang", kClash);
+  put("vary.slang", kVary);
+  put("implicit.slang", kImplicit);
+  put("glob.slang", kGlob);
+
+  /* comments: gone before the blocks are read (no "uniform //", no block cut at a '}' in one) */
+  if ((p = load_ok("comments.slang")) != NULL) {
+    const char* v = p->pass[0].vs;
+    CHECK(strstr(v, "uniform vec4 SourceSize;\n") != NULL);
+    CHECK(strstr(v, "uniform vec4 OutputSize;\n") != NULL);
+    CHECK(strstr(v, "uniform float FrameCount;\n") != NULL);
+    CHECK(strstr(v, "uniform float SHARP;\n") != NULL);
+    CHECK(strstr(v, "uniform mat4 MVP;\n") != NULL);
+    CHECK(strstr(v, "//") == NULL && strstr(v, "/*") == NULL);
+    CHECK(strstr(v, "gl_Position = MVP * Position;") != NULL);
+    /* "#define SHARP params.SHARP": the macro is another use of the member's name */
+    CHECK(strstr(p->pass[0].fs, "#define thimsy_SHARP SHARP\n") != NULL);
+    CHECK(strstr(p->pass[0].fs, ".rgb * thimsy_SHARP, 1.0);") != NULL);
+    CHECK(param(p, "SHARP") == 1.5f);   /* the "//" inside the description is not a comment */
+    CrtPresetFree(p);
+  }
+
+  /* a function and a local named like members, renamed; fields (v.x) left alone; #extension lifted */
+  if ((p = load_ok("clash.slang")) != NULL) {
+    const char* f = p->pass[0].fs;
+    CHECK(strstr(f, "uniform float scanline;\n") != NULL);
+    CHECK(strstr(f, "uniform float GLOW;\n") != NULL);
+    CHECK(strstr(f, "float thimsy_scanline(float y) { return sin(y * scanline); }") != NULL);
+    CHECK(strstr(f, "* thimsy_scanline(vTexCoord.y) * thimsy_GLOW;") != NULL);
+    CHECK(strstr(f, "float thimsy_GLOW = GLOW;") != NULL);
+    CHECK(strstr(f, "v.x = v.y;") != NULL);
+    CHECK(strstr(f, "#extension") == NULL && strstr(p->pass[0].vs, "#extension") == NULL);
+    CHECK(p->pass[0].ext && !strcmp(p->pass[0].ext, "#extension GL_ARB_separate_shader_objects : enable\n"));
+    pre = CrtPresetPrefix(&p->pass[0], 1, 0);
+    CHECK(pre && !strcmp(pre, "#version 300 es\n#extension GL_ARB_separate_shader_objects : enable\n"
+                              "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"));
+    free(pre);
+    CrtPresetFree(p);
+  }
+
+  /* fragment inputs take the vertex outputs' names at their locations (all at once) */
+  if ((p = load_ok("vary.slang")) != NULL) {
+    const char* f = p->pass[0].fs;
+    CHECK(strstr(f, "in vec2 tc_out;\n") != NULL);
+    CHECK(strstr(f, "in vec2 other;\n") != NULL);
+    CHECK(strstr(f, "flat in float k;\n") != NULL);
+    CHECK(strstr(f, "tc_in") == NULL && strstr(f, "kk") == NULL);
+    CHECK(strstr(f, "texture(Source, tc_out + other * 0.0) * k;") != NULL);
+    CHECK(strstr(p->pass[0].vs, "out vec2 tc_out;") != NULL);
+    CrtPresetFree(p);
+  }
+
+  /* FrameCount % 2 (FrameCount a float here) -> mod() */
+  if ((p = load_ok("implicit.slang")) != NULL) {
+    CHECK(strstr(p->pass[0].fs, "float odd = float(mod(FrameCount, 2.0));") != NULL);
+    CrtPresetFree(p);
+  }
+
+  if ((p = load_ok("glob.slang")) != NULL) {
+    CHECK(strstr(p->pass[0].fs, "#define ps (SourceSize.zw)\n") != NULL);
+    CHECK(strstr(p->pass[0].fs, "const float k = 1.0;") != NULL);
+    CrtPresetFree(p);
+  }
+
+  /* an #extension inside an #if stays where it is */
+  put("extif.slang", "#version 450\n#extension GL_A : enable\n#if defined(X)\n#extension GL_B : enable\n#endif\n"
+                     "#pragma stage vertex\nvoid main() {}\n#pragma stage fragment\nvoid main() {}\n");
+  if ((p = load_ok("extif.slang")) != NULL) {
+    CHECK(!strcmp(p->pass[0].ext, "#extension GL_A : enable\n"));
+    CHECK(strstr(p->pass[0].fs, "#extension GL_B : enable") != NULL);
+    CrtPresetFree(p);
+  }
+
+  /* the prefixes: 3.10 with the extension, 3.00 without, desktop 3.30 */
+  pre = CrtPresetPrefix(NULL, 1, 1);
+  CHECK(pre && !strcmp(pre, "#version 310 es\n#extension GL_EXT_shader_implicit_conversions : enable\n"
+                            "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"));
+  free(pre);
+  pre = CrtPresetPrefix(NULL, 0, 1);
+  CHECK(pre && !strcmp(pre, "#version 330\n"));
+  free(pre);
+}
+
+/* the referencing preset's own keys win even when they stand before its #reference line */
+static void test_reference_order(void)
+{
+  CrtPreset* p;
+  mkdir(at("ref2"), 0755);
+  put("ref2/mine.slangp", "MASK = 0.2\nscale0 = 4.0\n#reference \"../multi/crt.slangp\"\n");
+  if ((p = load_ok("ref2/mine.slangp")) != NULL) {
+    CHECK(param(p, "MASK") == 0.2f);
+    CHECK(p->pass[0].scale_x == 4.0f);
+    CHECK(param(p, "GLOW") == 0.75f);   /* from the referenced preset */
+    CrtPresetFree(p);
+  }
+}
+
+/* --dump <file> <out> <implicit>: each pass as <out>.<i>.vert / .frag with its OpenGL ES prefix */
+static int dump(const char* file, const char* out, int implicit)
+{
+  char err[512];
+  char name[1100];
+  int i;
+  CrtPreset* p = CrtPresetLoad(file, err, sizeof(err));
+  if (!p) { printf("refused: %s\n", err); return 1; }
+  for (i = 0; i < p->npasses; i++) {
+    char* pre = CrtPresetPrefix(&p->pass[i], 1, implicit);
+    FILE* f;
+    snprintf(name, sizeof(name), "%s.%d.vert", out, i);
+    if (!(f = fopen(name, "wb"))) return 2;
+    fputs(pre, f);
+    fputs(p->pass[i].vs, f);
+    fclose(f);
+    snprintf(name, sizeof(name), "%s.%d.frag", out, i);
+    if (!(f = fopen(name, "wb"))) return 2;
+    fputs(pre, f);
+    fputs(p->pass[i].fs, f);
+    fclose(f);
+    free(pre);
+  }
+  printf("%d passes\n", p->npasses);
+  CrtPresetFree(p);
+  return 0;
+}
+
+int main(int argc, char** argv)
+{
+  if (argc == 5 && !strcmp(argv[1], "--dump")) return dump(argv[2], argv[3], atoi(argv[4]));
+  if (argc != 2) return 2;
+  snprintf(dir, sizeof(dir), "%s", argv[1]);
+  test_single_glsl();
+  test_single_slang();
+  test_multi_pass();
+  test_reference();
+  test_refusals();
+  test_conversions();
+  test_reference_order();
+  printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
+  return failures ? 1 : 0;
+}
+'''

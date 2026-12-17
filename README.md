@@ -296,6 +296,37 @@ the app is on the All files access lists. Setup's BIOS installer copies the
 Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
 without it the app runs a built-in BIOS that cannot start most games.
 
+YabaSanshiro 2 has **custom shaders** (Thimsy build 6, patch
+`0010-custom-shader.sh`). In its Settings (and per game in the game's own
+settings), Filter has a **Custom shader** choice, and the setting under it,
+**Custom shader file**, picks the shader. The choice is saved as the file's
+path, globally and per game like the Filter itself (a game keeps its own; a
+game without one gets the global one). The list shows the RetroArch shaders
+(`.glsl`, `.slang`) and presets (`.glslp`, `.slangp`) in
+`/storage/emulated/0/GammaShader`, the folder Nano's Global Shaders uses
+(subfolders too; `#include` and relative paths inside presets work), and the
+current choice even when it is elsewhere or gone ("not found"). Copy a
+RetroArch shader folder there with its presets. Single-pass shaders and
+multi-pass presets both work: up to 16 passes, with filter_linear, the
+source/viewport/absolute scales, wrap modes, aliases, PassFeedback, the
+`#pragma parameter` defaults and the preset's own parameter values. The app
+draws them with its OpenGL ES video core (Thimsy's build has no Vulkan core),
+`.slang` ones included (turned into OpenGL ES the way the app's built-in CRT
+filters are), at the Saturn's own resolution, in the same 4:3 place on the
+screen as the app's CRT filters (as large as fits, centred). A shader it can't
+run (LUT textures, the previous frames, more than 256 parameters, a file that
+is missing or doesn't compile) is refused and the game shows the plain
+picture; `adb logcat -s yabause | grep "Thimsy: custom shader"` says why. With
+any other filter the shader code doesn't run at all. Not every `.slang`
+shader converts: slang is written for Vulkan, which lets whole numbers and
+decimals mix freely (`i < params.TAPS`, `1 - x`); OpenGL ES only allows that
+where the GPU has the `GL_EXT_shader_implicit_conversions` extension, and the
+"built" log line says whether it is on (`int/float mixing on`). Without it
+such shaders are refused ("does not compile"). The list shows at most 2000
+files, presets first; it is read in the background, so files copied in while
+the settings are open show the next time the list is opened. A file changed
+under the same name is read again when a game starts or its settings close.
+
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.7.1) 0.7.1 Vulkan
 driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's
 choice, 2026-12-06): first-boot setup pre-installs and selects it, with
