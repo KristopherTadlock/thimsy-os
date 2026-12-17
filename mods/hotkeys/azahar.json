@@ -13,14 +13,14 @@
   },
   "provision": [
     {
-      "file": "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
-      "format": "xml_prefs",
-      "type": "set",
+      "file": "${azahar}/config/config.ini",
+      "format": "ini",
+      "section": "Controls",
       "values": {
-        "InputMapping_HostAxis_132": "10005",
-        "InputMapping_HostAxis_134": "10006",
-        "InputMapping_HostAxis_136": "10007",
-        "InputMapping_HostAxis_138": "10003"
+        "hotkey_quicksave": "engine:gamepad,code:132",
+        "hotkey_quickload": "engine:gamepad,code:134",
+        "hotkey_turbo_toggle": "engine:gamepad,code:136",
+        "hotkey_close": "engine:gamepad,code:138"
       }
     }
   ]

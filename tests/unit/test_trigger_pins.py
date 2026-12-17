@@ -5,7 +5,8 @@ triggers only as the axes AXIS_LTRIGGER/RTRIGGER, so the emulators' saved pins o
 - Nano's step on existing installs (NanoTriggerPins, all of test/unit/NanoTriggerPins_test.cpp, built
   with g++ as Soong builds Nano): RetroArch, Dolphin, PPSSPP, SeedlessDS and YabaSanshiro 2 once each,
   recorded in the ownership sidecar; Azahar at every provisioning (its Auto-map binds ZL/ZR to the keys
-  again each time); never while the emulator runs. Its call in provisioning (NanoHotkeys.cpp), with
+  again each time; its SharedPreferences, and since 2127.0 config/config.ini of its user folder and the
+  per-game files beside it); never while the emulator runs. Its call in provisioning (NanoHotkeys.cpp), with
   Universal Hotkeys off too. Only while gammapad's live virtual pad has no BTN_TL2/BTN_TR2 (on another
   identity preset, with digital_triggers on or gammapad off, nothing moves and nothing is recorded).
 - The payloads a new image ships: RetroArch's retroarch.cfg (10-update-emulators.sh) and PPSSPP's
@@ -29,6 +30,12 @@ TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroA
          "TriggerPinsPpsspp.FastForwardAndPauseKeepOnlyTheAxes", "TriggerPinsPpsspp.AUsersOwnKeyBindMovesToTheAxis",
          "TriggerPinsAzahar.AutoMappedZlZrGoToTheAxes", "TriggerPinsAzahar.ASetKeepsItsOtherButtons",
          "TriggerPinsAzahar.AnAxisTheUserBoundElsewhereKeepsTheKey", "TriggerPinsAzahar.TheOwnersFileHasNothingToMove",
+         # azahar53: Azahar 2127's config.ini (and per-game files), from 2127.1.1's own default config
+         "TriggerPinsAzahar.Config2127AutoMappedZlZrGoToTheAxes",
+         "TriggerPinsAzahar.Config2127AnAxisTheUserBoundElsewhereKeepsTheKey",
+         "TriggerPinsAzahar.Config2127LineEndsAndOtherSections", "TriggerPinsRun.Azahar2127ConfigAndPerGameFiles",
+         "TriggerPinsAzahar.Config2127AnAxisWithNoDirectionTakesNothing",
+         "TriggerPinsAzahar.Config2127AsAzaharResavesIt",
          "TriggerPinsSeedless.LAndROnTheTriggerKeysAreCleared", "TriggerPinsYaba.KeyCodesBecomeTheAxisCodes",
          "TriggerPinsRun.OnceForEachEmulatorThenNever", "TriggerPinsRun.NotWhileTheEmulatorRuns",
          "TriggerPinsRun.NoFileYetOrOneThatCannotBeWrittenIsTriedAgain",
@@ -60,7 +67,8 @@ class NanoStep(util.TestCase):
     def test_trigger_pins(self):
         """Every case of NanoTriggerPins_test.cpp (the module's docstring has them)."""
         proc = units.HostTests.build_and_run_sources(self, "trigpins", HEADERS, HELPERS,
-                                                     "test/unit/NanoTriggerPins_test.cpp", [])
+                                                     "test/unit/NanoTriggerPins_test.cpp", [],
+                                                     data=("test/fixtures/azahar",))
         for name in TESTS:
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 

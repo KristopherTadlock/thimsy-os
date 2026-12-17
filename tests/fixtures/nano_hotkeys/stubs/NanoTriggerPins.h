@@ -18,6 +18,7 @@ struct Places {
     std::string seedlessConfig;
     std::vector<std::string> yabaKeymaps;
     std::string azaharPrefs;
+    std::string azaharConfigDir;
     std::string padName;
     std::string sidecar;
     std::set<std::string> running;

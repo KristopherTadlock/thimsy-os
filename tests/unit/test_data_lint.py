@@ -99,6 +99,49 @@ class Lists(util.TestCase):
                    if re.match(r"^apk .*  game=1( |$)", m)]
         self.assertEqual(len(pattern), len(games))
 
+    # Azahar 2127.1.1's vanilla APK (azahar53): the release's own sha256 (GitHub's asset digest), checked
+    # with the download; signed with the certificate 2126.2 was (APK v2 signer SHA-256 5ba2563e...0af1).
+    AZAHAR = ("2127.1.1", "c344402fd9e512fd2100676cfc758198d9391b418f49020d7ba2c74e64d74c83")
+    # Azahar 2127's hotkey settings ([Controls] of config.ini, InputMappingSetting.kt / default_ini.h).
+    AZAHAR_HOTKEYS = {"hotkey_close", "hotkey_cycle_layout", "hotkey_enable", "hotkey_pause_resume", "hotkey_quickload",
+                      "hotkey_quicksave", "hotkey_swap", "hotkey_turbo_toggle", "hotkey_turbo_hold", "hotkey_combo_button"}
+
+    def test_azahar_pin(self):
+        """The Azahar line: the vanilla APK of one release tag, named after it, its source at that tag, the
+        sha256 checked, and the README's table naming the same version (licence GPL-3.0+ since 2127.0)."""
+        ((file, f),) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.azahar_emu.azahar"]
+        m = re.fullmatch(r"https://github\.com/azahar-emu/azahar/releases/download/([^/]+)/azahar-android-vanilla-\1\.apk",
+                         f["url"])
+        self.assertTrue(m, f["url"])
+        tag = m.group(1)
+        self.assertEqual((tag, f["sha256"]), self.AZAHAR)
+        self.assertEqual(file, f"azahar-{tag}.apk")
+        self.assertEqual(f["source"], f"https://github.com/azahar-emu/azahar/tree/{tag}")
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        self.assertIn(f"| Azahar | Nintendo 3DS | {tag} | GPL-3.0+ | {f['source']} |", readme)
+
+    def test_azahar_hotkeys_in_its_config(self):
+        """Azahar 2127 reads its binds only from config/config.ini in its user folder (it moves 2126's
+        preference binds there once, and not Thimsy's InputMapping_HostAxis sets): every provision rule of
+        the Azahar profile writes that file's [Controls], with its own hotkey names and gamepad keycodes, and
+        only while empty (mode add), so an owner's own hotkey stays."""
+        with open(f"{M}/hotkeys/azahar.json", encoding="utf-8") as fh:
+            profile = json.load(fh)
+        rules = profile.get("provision", [])
+        self.assertTrue(rules)
+        for rule in rules:
+            self.assertEqual(rule["file"], "${azahar}/config/config.ini")
+            self.assertEqual((rule.get("format"), rule.get("section"), rule.get("mode", "add")), ("ini", "Controls", "add"))
+            self.assertLessEqual(set(rule["values"]), self.AZAHAR_HOTKEYS)
+            for value in rule["values"].values():
+                self.assertRegex(value, r"^engine:gamepad,code:\d+$")
+        # The profile's keys are the ones bound: F2 save, F4 load, F6 fast forward, F8 quit.
+        bound = {k: int(v.rsplit(":", 1)[1]) for r in rules for k, v in r["values"].items()}
+        self.assertEqual(bound, {"hotkey_quicksave": 132, "hotkey_quickload": 134, "hotkey_turbo_toggle": 136,
+                                 "hotkey_close": 138})
+        self.assertEqual([profile["actions"][a]["key"] for a in ("save_state", "load_state", "fast_forward", "quit")],
+                         ["F2", "F4", "F6", "F8"])
+
     def test_malisx2_driver_id(self):
         """45-armsx2-malisx2.sh pre-installs MaliSX2 under the folder name ARMSX2 gives the release it
         downloads (CustomDriver.makeId: "armsx2libmali-" + tag + "-" + asset name less ".zip",

@@ -716,6 +716,8 @@ The click then fires at the group's 'Threshold' setting, default 90% (range 1-10
 
 #### Azahar 2126.2 (org.azahar_emu.azahar, 3DS; ZL/ZR, plus L/R when a user puts them on triggers)
 
+- Since 2127.0 (Thimsy ships 2127.1.1 from azahar53, OWNER_DECISIONS_45.md azahar53-2): the binds below moved to `[Controls]` of `config/config.ini` in Azahar's user folder (`button_zl = engine:gamepad,code:104` after Auto-map; on the axis `engine:gamepad,axis:17,threshold:0.5,direction:1`), with per-game overrides in `config/custom/*.ini`. NanoTriggerPins' `azaharIniPins` moves them there; the preference step below stays for a 2127 that has not started yet (its one-time move reads the reverse mappings it writes). The rest of this section describes 2126.2.
+
 - l2r2_today: Buttons, but on the owner's Cube effectively nothing. l2dump/apps/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml contains only button_a = "Xbox Wireless Controller: Button B" and InputMapping_HostAxis_97 = {700}; InputMapping_HostAxis_96 is an empty set. There is no ZL/ZR mapping and no _GuestButton axis entry, so ZL/ZR are unbound today. The Thimsy hotkey sets that mods/hotkeys/azahar.json should add (InputMapping_HostAxis_132/134/136/138) are also missing from that file. Azahar's Auto-map (a user action) binds ZL to KEYCODE_BUTTON_L2 and ZR to KEYCODE_BUTTON_R2 as key mappings (upstream InputBindingSetting.kt commonButtonMappings, around lines 355-363).
 
 - thimsy_sets_it: mods/hotkeys/azahar.json provision (xml_prefs, type set) writes only InputMapping_HostAxis_132/134/136/138 = 10005/10006/10007/10003, the F-key hotkeys. No game buttons are provisioned; the user runs Azahar > Settings > Controls > Auto-map (named in NanoButtonMapReaders.cpp readAzahar notMappedWhere).

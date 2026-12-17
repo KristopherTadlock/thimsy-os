@@ -1919,3 +1919,32 @@ Dolphin binds no Wii Remote button on Android, so Wii games ignored the controll
 
 ### wiictl53-fresh: a Dolphin installed again gets everything again
 - Chosen (not in the design): when `Config/Profiles/Wiimote` is not there at all (Dolphin reinstalled, its data gone), the records of files you deleted and of the one-time Wii Remote 1 fill do not count, so the profiles, game files and the fill come back. Without this a reinstalled Dolphin would stay unbound for good.
+## azahar53: Azahar 2127.1.1 (owner 2026-12-16: "update Azahar to 2127.1.1"; TODO.md, "Azahar 2127.1.1")
+
+Azahar goes from 2126.2 to 2127.1.1 (released 2026-12-14). Read: the 2127.0, 2127.0.1, 2127.1 and 2127.1.1 release notes and the source diff 2126.2...2127.1.1 (Android app and its default config), read as data in WSL. Host-tested only: nothing was built for the device or run on a Cube.
+
+### azahar53-1: the vanilla APK, updated in place
+- Chosen: `azahar-android-vanilla-2127.1.1.apk` from the release (sha256 `c344402f...4c83`, the same as GitHub's asset digest), package `org.azahar_emu.azahar`. Both 2126.2's and 2127.1.1's APKs carry one APK Signature Scheme v2 signer with the same certificate (SHA-256 `5ba2563e0d13fae2aba067d1c230cd1c863a93005c10d648ce5b331792aa0af1`, read from the signing block of each download; no v1 files), and 2127's versionCode is time-based, so Android updates the installed app and keeps its data. Licence GPL-3.0-or-later since 2127.0 (the app's About text says "Licensed under GPLv3 or any later version"; the APK carries no licence file). README table and added-apps.txt say so.
+- To change: the Azahar line of `mods/added-apps.txt`.
+
+### azahar53-2: Azahar's button maps moved to config.ini; Thimsy follows them there
+- Found: 2127.0 keeps every input binding in `[Controls]` of `config/config.ini` in its user folder (`CITRA_DIRECTORY`), one host input per 3DS button or hotkey (`button_zl = engine:gamepad,code:104`, `...axis:17,threshold:0.5,direction:1`), and per-game files in `config/custom/<title id>.ini` override it. At its first start it moves the old preference binds there once (`InputMapping_Migrated`), reading each setting's `InputMapping_ReverseMapping_*` entry. Thimsy's hotkey rule wrote only `InputMapping_HostAxis_132` etc. sets, which that move skips: the F-key hotkeys would have stopped working after the update.
+- Chosen: the hotkey rule (`mods/hotkeys/azahar.json`) now fills `hotkey_quicksave`, `hotkey_quickload`, `hotkey_turbo_toggle` and `hotkey_close` with F2, F4, F6, F8 in that file, only while empty (an owner's own hotkey stays), through a new `${azahar}` path (Azahar's user folder; no rule runs before Azahar's setup picked one). The old preference rule is gone (2127 never reads it). The trigger-axis step moves ZL/ZR (and L/R) from keys 104/105 to the axes 17/18 in config.ini and in each per-game file at every provisioning, besides the preferences (for a 2127 not yet started, whose move then carries the axes over). The Button Map reads config.ini when 2127 has run or the file has binds, else the preferences.
+- Not changed: a per-game file can bind hotkeys or buttons differently for one game; Thimsy does not fill hotkeys there (that game then uses the owner's choice).
+- After review (2026-12-16): an axis bind with no direction (or one other than 1/-1) does nothing in Azahar, so the Button Map shows it unbound and the trigger step does not count it as using the trigger axis. Both read only `[Controls]`, as Azahar writes it (its own reader takes the keys from any section; only a hand-edited file differs). The tests now also run on config.ini as Azahar re-saves it (`key = ` for every unset key).
+- To change: `mods/hotkeys/azahar.json`, `expandPath` in NanoHotkeys.cpp, `azaharIniPins` and Places::azaharConfigDir in NanoTriggerPins, `readAzahar`/`readAzaharIni` in NanoButtonMapReaders.cpp.
+
+### azahar53-3: ROM bundles
+- Chosen: Nano's 3DS player (`3ds.azahar.vanilla`, and the Google Play entry) lists `.bcci` and `.bcxi`; Move Emulator Files leaves `.bcci`, `.bcxi` and `.bcia` with the games (as `.cci`/`.cia`). ES-DE's own 3DS system list is ES-DE's, not changed.
+- Open: Nano's systems list is seeded at first boot, so an updated install keeps its old 3DS extensions (TODO.md item 10). To decide: a one-time addition of the new extensions to an existing `nano_systems.json`, or leave it to the systems editor.
+
+### azahar53-4: custom GPU drivers on the Mali (only documented)
+- Found: 2127.0 lets Azahar load a custom Vulkan driver on non-Adreno GPUs (upstream #2767), with a warning first.
+- Chosen: nothing pre-installed or selected for Azahar; it stays on the system Mali driver. README says MaliSX2 or PanVK can be imported from `/sdcard/GPU Drivers/`. To decide after a Cube test (TODO.md item 11): pre-install MaliSX2 (0.6.1, or 0.7.1 once that update lands) or PanVK for Azahar as for ARMSX2, Dolphin and hakuX, or leave it.
+
+### azahar53-5: unchanged and why
+- Launch: Nano's template (`-a VIEW -d {file.uri}`, EmulationActivity) is still what 2127 reads (`GameHelper.getLaunchUri`: the intent's data); it now opens the URI through `openFileDescriptor`, so Nano's URI grant matters as before (TODO.md item 2). ES-DE's `%DATA%=%ROMSAF%` the same.
+- User folder, games folder, Move Emulator Files, BIOS slots, ROM-folder seeding: `CITRA_DIRECTORY`, `LIME3DS_DIRECTORY` and `game_path` keep their names and meaning in the preferences. The open decision on an Azahar folder inside `Roms/Nintendo 3DS` (internalonly) is unchanged. The emulator sync still carries the preferences; the binds now live in the internal user folder (TODO.md, open note on `InputMapping_Migrated`).
+- Dual Screen: no settings written. 2127 puts its second screen only on displays flagged for presentations and not private, and fixes a second-display crash; Thimsy's secondary panel has FLAG_PRESENTATION (TODO.md item 6).
+- Shader cache: 2127.0 invalidates it; games stutter until it is rebuilt (README, TODO.md item 7).
+- Parity: the Linux build pins Azahar 2127.1.1 too, with the same binds (TODO.md Linux follow-up).
