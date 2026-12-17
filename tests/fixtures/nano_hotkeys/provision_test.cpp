@@ -79,8 +79,8 @@ TEST(Provision, SeedlessDsGetsItsDisplayDefaults) {
                              "<map>\n"
                              "    <boolean name=\"_DsKeepRatio\" value=\"true\" />\n"
                              "    <boolean name=\"_DsSameSize\" value=\"false\" />\n"
-                             "    <int name=\"_DefaultLayout\" value=\"1\" />\n"
-                             "    <int name=\"_ScreenLayout2\" value=\"2\" />\n"
+                             // The layout itself (_DefaultLayout, the nudges) is the screen profile's,
+                             // written at each launch (NanoDsLayout.h, dslayout53): no default here.
                              "    <int name=\"_ExtDisplayDelay\" value=\"0\" />\n"
                              // Xbox-style triggers: DS L/R from the trigger axes (its default, made sure of).
                              "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n"
@@ -122,7 +122,6 @@ TEST(Provision, TheOwnersSeedlessDsChoicesStay) {
                                "    <int name=\"_DefaultLayout\" value=\"0\" />\n"
                                "    <boolean name=\"_DsKeepRatio\" value=\"true\" />\n"
                                "    <boolean name=\"_DsSameSize\" value=\"false\" />\n"
-                               "    <int name=\"_ScreenLayout2\" value=\"2\" />\n"
                                "    <int name=\"_ExtDisplayDelay\" value=\"0\" />\n"
                                "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n"
                                "</map>\n");
@@ -134,33 +133,29 @@ TEST(Provision, NoFolderNoSettingsFile) {
     ASSERT_TRUE(!app.empty());
     provision("seedlessds", kSeedless, app + "/shared_prefs/seedless_config.xml");
     EXPECT_FALSE(exists(app + "/shared_prefs"));
-    // WatermelonDS's rule has no start: its own settings file must be there first.
+    // WatermelonDS's preferences have no rule (dslayout53): nothing is made there.
     ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
     const std::string melon = app + "/shared_prefs/me.magnum.melondualds_preferences.xml";
-    ASSERT_EQ(provision("watermelonds", kMelon, melon), 1);
+    ASSERT_EQ(provision("watermelonds", kMelon, melon), 0);
     EXPECT_FALSE(exists(melon));
 }
 
-TEST(Provision, WatermelonDsGetsTheTopOnTheMonitorPreset) {
+// dslayout53: WatermelonDS's Dual screen preset is no longer provisioned (it forced the swap flag on
+// one display too, swapping Thimsy's layouts); the screen profile writes "off" at each launch
+// (NanoDsLayout.h). Provisioning leaves the preferences as they are.
+TEST(Provision, WatermelonDsPreferencesAreLeftToTheScreenProfiles) {
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
     ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
     const std::string file = app + "/shared_prefs/me.magnum.melondualds_preferences.xml";
-    const std::string entries =
+    const std::string entries = std::string(kHead) +
         "<map>\n"
         "    <string name=\"input_layout_id\">0b3f7c1e-6c1a-4a39-9d55-2f5a8e7c4d10</string>\n"
-        "    <boolean name=\"external_display_keep_aspect_ratio\" value=\"true\" />\n";
-    spit(file, kHead + entries + "</map>\n");
-    ASSERT_EQ(provision("watermelonds", kMelon, file), 1);
-    // The enum's name in lower case, as WatermelonDS's setDualScreenPreset writes it.
-    EXPECT_EQ(slurp(file), kHead + entries +
-                               "    <string name=\"dual_screen_preset\">internal_top_external_bottom</string>\n"
-                               "</map>\n");
-    // A preset the owner chose (Disabled is "off") stays.
-    const std::string off = std::string(kHead) + "<map>\n    <string name=\"dual_screen_preset\">off</string>\n</map>\n";
-    spit(file, off);
-    provision("watermelonds", kMelon, file);
-    EXPECT_EQ(slurp(file), off);
+        "    <string name=\"dual_screen_preset\">internal_top_external_bottom</string>\n"
+        "</map>\n";
+    spit(file, entries);
+    EXPECT_EQ(provision("watermelonds", kMelon, file), 0);
+    EXPECT_EQ(slurp(file), entries);
 }
 
 // Azahar 2127.0 on: the F-key hotkeys go in [Controls] of config/config.ini in its user folder
