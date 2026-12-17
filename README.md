@@ -523,14 +523,53 @@ and use the whole screen. On the Cube, Auto gives a 720x540 top screen with a
 240x180 touch screen under it; at 1080p, a 1440x1080 top screen with a 480x360
 touch screen beside it.
 
-A change applies **the next time the game starts**. Docking or undocking
+**During a game: L3 swaps the screens, R3 goes to the next layout** (owner
+decision 2026-12-16), in WatermelonDS and Azahar. R3 goes through Single
+Screen, Stacked, the big + little layout, and Side by Side (WatermelonDS: both
+big + little layouts, Stacked Big + Little then Side by Side Big + Little).
+Nano binds the two buttons in each emulator's own controls; a button you
+already use there, or a bind you set yourself, is left as it is. What they
+leave behind:
+
+- **WatermelonDS** forgets L3's swap when the game closes. R3's layout it
+  keeps for that game (its own per-game layout), and that wins over Nano's
+  choice for the game from then on: Nano's Screen Layout and Swap Top and
+  Bottom, and Auto's change between stacked and side by side when you dock,
+  no longer apply to that game. Nano's Game Options then shows "Set in
+  WatermelonDS (...)" for it, from the game's next start. To hand the game
+  back to Nano, set its layout to "Use global layout" in WatermelonDS's game
+  settings.
+- **Azahar** keeps both. At the next start Nano takes them as your choice:
+  the game's Screen Layout or Swap Top and Bottom if the game has its own in
+  Nano, else the Nintendo 3DS system's, and Nano's menu shows it. If you
+  changed that game's or the 3DS system's choice in Nano in between, Nano's
+  choice wins. A layout picked in Azahar that R3 does not go to (Hybrid,
+  Custom) still makes Nano stand back, as below. After L3, R3's big + little
+  stop keeps the unswapped proportion until the next start (the little screen
+  may be a little smaller than Nano's).
+- **SeedlessDS**: L3 and R3 do nothing. Its own swap and layout buttons put
+  the screens in the wrong place with Nano's layouts; use Swap Top and Bottom
+  and Screen Layout in Nano.
+- **Dual Screen**: L3 swaps which screen is on the monitor; R3 does nothing
+  (one screen on each display whatever the layout).
+- **With the hotkey combo on L3 + R3** (Settings → Gamepad Settings →
+  Hotkeys), Nano takes these binds off again, so a combo press doesn't also
+  swap and change the layout, and puts them back when you choose another
+  combo. This takes effect from the next game start: changed during a game
+  (from the Quick Menu), the emulator keeps the binds until it closes. In
+  Azahar, if you set its own hotkey Enable button, hold it with L3 or R3.
+- **A button you give to something else later** in the emulator's own
+  controls (for example Azahar's Home on L3) takes Nano's L3 or R3 bind off
+  at the next start, so the button does only what you chose.
+
+A change in Nano's menu applies **the next time the game starts**. Docking or undocking
 during a game: WatermelonDS switches to the right size by itself (on Auto, also
 between stacked and side by side), Azahar refits the same layout, and
 SeedlessDS keeps the old screen's layout until you restart the game.
 
 **Your own layout always wins.** If you change the layout inside the emulator
 (WatermelonDS's layout editor or picking another layout, SeedlessDS's Edit
-controls or its layout setting, Azahar's layout menu or hotkey), Nano stops
+controls or its layout setting, Azahar's layout menu outside R3's layouts), Nano stops
 writing that emulator's layout, and Screen Layout shows "Emulator's Own
 (changed in ...)". Pick a layout in Nano again to hand it back. A layout you
 already had before this update (a WatermelonDS custom layout, SeedlessDS
@@ -560,8 +599,8 @@ post-processing shader, which needs OpenGL (`persist.gammaos.ds.azahar_sharp=1`;
 Azahar normally runs on Vulkan). Both are off until their speed is measured on
 the Cube.
 
-Limits: SeedlessDS's in-game "Swap screens" button misplaces the screens with
-these layouts (use Swap Top and Bottom in Nano instead). WatermelonDS layouts
+Limits: SeedlessDS's in-game "Swap screens" and layout buttons misplace the
+screens with these layouts (use Swap Top and Bottom in Nano instead). WatermelonDS layouts
 are made for every screen size Thimsy can run at (the device's screen and the
 four monitor sizes); at another size WatermelonDS uses its own default layout.
 Nano writes WatermelonDS's layouts only for its version 0.8.0.rc3 and

@@ -54,5 +54,5 @@ class PpssppUpdate(util.TestCase):
         # No return before the rules with hotkeys off: only the rules not marked "always" are skipped.
         self.assertIn('const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);', body)
         self.assertIn('if (!hotkeysOn && !rule.getBool("always")) continue;', body)
-        self.assertLess(body.index("const bool hotkeysOn"), body.index("provisionFile(real, rule);"))
+        self.assertLess(body.index("const bool hotkeysOn"), body.index("provisionFile(real, rule, state);"))
         self.assertEqual(body.count("return;"), 2)   # a run already waiting, and a lock that could not be taken

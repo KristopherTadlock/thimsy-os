@@ -66,13 +66,46 @@ class Rules(util.TestCase):
         self.assertEqual(rules_for("watermelonds", MELON_PREFS), [])
         self.assertNotIn("dual_screen_preset", json.dumps(profile("watermelonds")))
 
-    def test_no_layout_hotkeys_yet(self):
-        """Cycle layout and Swap layouts get no buttons (OWNER_DECISIONS_43.md dslayouts-D6): the
-        plan's L3 and R3 are the Hotkey Combo's L3 + R3 in build 43. A change here updates that.
-        (WatermelonDS's SWAP_SCREENS, which swaps the two DS screens, is the Swap Screens work's.)"""
-        seedless = json.dumps(profile("seedlessds"))
-        self.assertNotRegex(seedless, r'"s_[58]"')
-        self.assertNotIn("CYCLE_LAYOUT", json.dumps(profile("watermelonds")))
+    def test_l3_swaps_r3_cycles(self):
+        """Owner 2026-12-16 (OWNER_DECISIONS_45.md dslayout53-8, which answers dslayouts-D6 and Q8): in
+        WatermelonDS and Azahar L3 swaps the screens and R3 goes to the next screen profile, bound in
+        their own settings by one rule each, marked "stickClicks" (not while the hotkey combo is
+        L3 + R3) and "always" (they are no universal hotkey: also with Universal Hotkeys off). Azahar's
+        only on a free button ("freeKey"); WatermelonDS's mapper never binds a key in use. SeedlessDS
+        1.0.1 gets neither: its Swap screens (s_4) and Cycle layouts (s_8) misplace Thimsy's layouts
+        (its nudges are solved for the unswapped layout 0), and Swap layouts (s_5) as well."""
+        melon = [r for r in profile("watermelonds")["provision"] if r.get("stickClicks")]
+        self.assertEqual(len(melon), 1)
+        self.assertEqual((melon[0]["format"], melon[0]["file"], melon[0].get("always")),
+                         ("melonds_mapper", "/data/data/me.magnum.melondualds/files/controller_config.json", True))
+        self.assertEqual(melon[0]["binds"], {"SWAP_SCREENS": "106", "CYCLE_LAYOUT": "107"})
+        azahar = [r for r in profile("azahar")["provision"] if r.get("stickClicks")]
+        self.assertEqual(len(azahar), 1)
+        self.assertEqual((azahar[0]["format"], azahar[0]["section"], azahar[0].get("mode", "add"),
+                          azahar[0].get("always"), azahar[0].get("freeKey")), ("ini", "Controls", "add", True, True))
+        self.assertEqual(azahar[0]["values"], {"hotkey_swap": "engine:gamepad,code:106",
+                                               "hotkey_cycle_layout": "engine:gamepad,code:107"})
+        # The other rules never bind a stick click.
+        for name in ("watermelonds", "azahar", "seedlessds"):
+            for r in profile(name)["provision"]:
+                if not r.get("stickClicks"):
+                    self.assertIsNone(re.search(r'(?<![\d.])10[67](?![\d.])', json.dumps(r)), (name, r))
+        self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_[458]"')
+
+    def test_l3_r3_follow_the_combo(self):
+        """The hotkey combo's own change runs provisioning (raComboSync first, then the rules), so the
+        L3/R3 binds come off the moment the combo becomes L3 + R3, and back when it changes again."""
+        menu = shipped("NanoMenuPS3Menu.cpp")
+        at = menu.index('if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))')
+        self.assertIn('std::thread([] { nanohotkeys::provision(""); }).detach();', menu[at:at + 200])
+        src = shipped("NanoHotkeys.cpp")
+        prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
+        self.assertLess(prov.find("raComboSyncLocked(skip, raConfig, profiles);"), prov.find("provisionState();"))
+        self.assertIn("provisionFile(real, rule, state);", prov)
+        fn = src[src.index("ProvisionState provisionState() {"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks)", fn)
+        self.assertIn('property_get_bool("persist.gammaos.hotkeys.enable", true)', fn)
 
     def test_rules_name_files_the_sync_keeps(self):
         """The files the DS rules write are in the apps' own folders, in a file or folder that is
@@ -130,7 +163,9 @@ class Engine(util.TestCase):
         """The rules as Nano applies them: SeedlessDS's file made with every default, typed as
         SeedlessDS writes it; the owner's own values (Landscape 1:1 is 0) kept byte for byte; no file
         without the app's folder; none for WatermelonDS's preferences (the screen profiles' now);
-        SeedlessDS's shortcuts still bound."""
+        SeedlessDS's shortcuts still bound. dslayout53-8: L3 Swap Screens and R3 Cycle Layout in
+        WatermelonDS and Azahar, never over the user's binds or on a button in use, off while the
+        hotkey combo is L3 + R3 and back after."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -168,7 +203,11 @@ class Engine(util.TestCase):
                      # azahar53: Azahar 2127's F-key hotkeys in its config.ini
                      "Provision.AzaharHotkeysInItsConfig2127",
                      # review: the file as Azahar re-saves it ("hotkey_... = " with a trailing space)
-                     "Provision.AzaharHotkeysInItsResavedConfig2127"):
+                     "Provision.AzaharHotkeysInItsResavedConfig2127",
+                     # dslayout53-8: L3 swaps, R3 cycles; the hotkey combo on L3 + R3 takes them off
+                     "Provision.WatermelonDsL3SwapsR3Cycles", "Provision.WatermelonDsL3R3NeverOverTheUsersBinds",
+                     "Provision.L3R3NotBoundWhileTheComboIsOnTheSticks", "Provision.AzaharL3SwapsR3Cycles",
+                     "Provision.AzaharL3R3OnlyOnFreeButtons"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertFalse(re.search(r"FAILED", proc.stdout))
 
@@ -182,7 +221,7 @@ DS_DATA = os.path.join(util.MODS, "ds-layouts")
 GLSLANG_PREBUILT = "/aosp/gammaos/prebuilts/android-emulator/linux-x86_64/lib64/vulkan/glslangValidator"
 # The strings the menu adds (Game Options, the system's editor, the values), in every language.
 DS_STRINGS = ("Screen Layout", "Swap Top and Bottom", "Applies the next time the game starts", "Emulator's Own",
-              "Emulator's Own (changed in %s)", "Stacked Big + Little", "Side by Side Big + Little", "Auto",
+              "Emulator's Own (changed in %s)", "Set in WatermelonDS (%s)", "Stacked Big + Little", "Side by Side Big + Little", "Auto",
               "Single Screen", "Stacked", "Side by Side", "System Default",
               "How the two screens fill the screen: Auto picks big + little to suit the screen. Emulator's Own "
               "keeps the emulator's layout. Applies the next time the game starts.",
@@ -286,7 +325,9 @@ class ScreenProfiles(util.TestCase):
                      'act == "dslayout" || act == "dsswap"', "nanodsl::cycleGame(&c, con, key, item);",
                      'add("Screen Layout", GSF_DS_LAYOUT,', 'add("Swap Top and Bottom", GSF_DS_SWAP,',
                      "nanodsl::cycleSystem(&c, con, item);", "nanodsl::saveChoices(nanodsl::kChoicesFile, c)",
-                     'trDyn("Applies the next time the game starts")', 'trDyn("Emulator\'s Own (changed in %s)")'):
+                     'trDyn("Applies the next time the game starts")', 'trDyn("Emulator\'s Own (changed in %s)")',
+                     # review53: a game's own layout in WatermelonDS (R3, or its game settings) is shown.
+                     'trDyn("Set in WatermelonDS (%s)")', "nanodsl::melonGameValue(c, key, item, &v)"):
             self.assertIn(want, ps3)
 
     def test_every_language_has_the_strings(self):
@@ -312,6 +353,7 @@ class ScreenProfiles(util.TestCase):
                     continue   # GammaOS's own file has these (Nano's i18n_check checks the whole file)
                 self.assertTrue(table.get(key), (lang, key))
             self.assertIn("%s", table["Emulator's Own (changed in %s)"], lang)
+            self.assertIn("%s", table["Set in WatermelonDS (%s)"], lang)
 
 
 def _parse_assignments(text):
