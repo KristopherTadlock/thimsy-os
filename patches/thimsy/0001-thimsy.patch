@@ -205711,10 +205711,10 @@ index 00000000000..e1b0f837e4e
 +    main()
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosDockGhostCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosDockGhostCheck.java
 new file mode 100644
-index 00000000000..628cf6cd0a0
+index 00000000000..08a7f8a06d3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosDockGhostCheck.java
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,335 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -205750,6 +205750,156 @@ index 00000000000..628cf6cd0a0
 +
 +    private static GammaosDockGhost.Reading r(String v) {
 +        return GammaosDockGhost.parse(v);
++    }
++
++    /**
++     * A watch that has seen the alternate mode with its monitor present and the USB-C port attached
++     * (the docked state).
++     */
++    private static GammaosDockGhost.Watch docked() {
++        final GammaosDockGhost.Watch w = new GammaosDockGhost.Watch();
++        w.step(r("2@1000"), 2000, 2000, true, false);
++        w.port(true, true);
++        return w;
++    }
++
++    /**
++     * dock53 (the owner's Cube, 2026-12-16): the USB-C detach and the wake gate. Times from the log:
++     * the dock pulled at boot 22182228 ms (Nano's flag 0 then), the power-button wake 4.46 s later,
++     * the panel dark because the gone monitor was turned on instead.
++     */
++    private static void dock53(long G, long B) {
++        final long D = GammaosDockGhost.DETACH_MS;
++        final long unplug = 22182228;
++        final long screenOff = unplug - 19000;     // the power-button sleep at 14:22:34
++        check("detach wait", 1000L, D);
++
++        // (1) The log's exact sequence: flag 0 at the unplug, the wake 4.46 s later with the port detached:
++        // removed before the monitor is turned on (the flag path alone would wait for GONE_MS and CONFIRM_MS).
++        GammaosDockGhost.Watch w = docked();
++        check("(1) flag path: nothing yet at the wake", "NONE",
++                w.step(r("0@" + unplug), unplug + 4460, 900000, true, false));
++        check("(1) wake, port detached: removed", "REMOVE",
++                w.wake(r("0@" + unplug), unplug + 4460, screenOff, false, true));
++        // The same wake with the port state unknown: the flag went 0 after the screen went off, but only
++        // 4.46 s ago (a hard reset may still come back): not yet; once GONE_MS has passed: removed.
++        w = docked();
++        check("(1) wake, port unknown, flag 0 for 4.46 s: nothing", "NONE",
++                w.wake(r("0@" + unplug), unplug + 4460, screenOff, null, true));
++        check("(1) wake, port unknown, flag 0 for GONE_MS: removed", "REMOVE",
++                w.wake(r("0@" + unplug), unplug + G, screenOff, null, true));
++        check("(1) wake, port unknown, flag 0 since before the screen went off: nothing", "NONE",
++                w.wake(r("0@" + (screenOff - 1)), unplug + G, screenOff, null, true));
++        check("(1) wake, never off (no off time yet): nothing", "NONE",
++                w.wake(r("0@" + unplug), unplug + G, Long.MAX_VALUE, null, true));
++
++        // (2) The detach event with the monitor present: removed DETACH_MS later, with no confirm wait and no
++        // restart from sleeps (the flag path's CONFIRM_MS restarts after each one).
++        check("(2) detach check wanted on connected -> detached", true,
++                GammaosDockGhost.detachCheckWanted(true, false));
++        check("(2) detach check wanted on unknown -> detached", true,
++                GammaosDockGhost.detachCheckWanted(null, false));
++        check("(2) no check on detached -> detached", false, GammaosDockGhost.detachCheckWanted(false, false));
++        check("(2) no check on attach", false, GammaosDockGhost.detachCheckWanted(false, true));
++        check("(2) no check on unknown", false, GammaosDockGhost.detachCheckWanted(true, null));
++        w = docked();
++        // Sleeps in between (the boot clock ran ahead of the uptime): the flag path keeps restarting ...
++        check("(2) flag path due", "NONE", w.step(r("0@" + unplug), unplug + G, 100000, true, false));
++        check("(2) flag path restarted by a sleep", "NONE",
++                w.step(r("0@" + unplug), unplug + G + 60000, 100000 + 3000, true, false));
++        // ... the detach check does not.
++        check("(2) detach check, port still detached: removed", "REMOVE", w.detach(false, true));
++        w.removedHere();
++        check("(2) removed", true, w.removed);
++        check("(2) no second removal (device gone)", "NONE", w.detach(false, false));
++
++        // (3) Detached, then attached again within DETACH_MS (a cable wiggle): nothing.
++        w = docked();
++        check("(3) re-attached by the check: nothing", "NONE", w.detach(true, true));
++        check("(3) port unknown at the check: nothing", "NONE", w.detach(null, true));
++        check("(3) still watched", false, w.removed);
++
++        // (4) A wake with the port attached and the flag 0 for less than GONE_MS (a PD hard reset's blink):
++        // nothing, and the port attached wins over any flag age.
++        w = docked();
++        check("(4) wake, port attached, flag 0 for 2 s: nothing", "NONE",
++                w.wake(r("0@" + unplug), unplug + 2000, screenOff, true, true));
++        // The port attached but the flag 0 since after the screen went off for GONE_MS: the cached port
++        // state may predate a detach broadcast not yet heard at a wake from deep sleep (review dock53).
++        check("(4) wake, port attached (stale?), flag 0 for GONE_MS after off: removed", "REMOVE",
++                w.wake(r("0@" + unplug), unplug + G, screenOff, true, true));
++        check("(4) wake, port attached, flag 0 for an hour: removed", "REMOVE",
++                w.wake(r("0@" + unplug), unplug + 3600000, screenOff, true, true));
++        check("(4) wake, port attached, flag 0 since before off: nothing", "NONE",
++                w.wake(r("0@" + (screenOff - 1)), unplug + 3600000, screenOff, true, true));
++        check("(4) wake, port attached, alt mode up: nothing", "NONE",
++                w.wake(r("2@" + unplug), unplug + 2000, screenOff, true, true));
++
++        // (5) A monitor that never had the alternate mode (another kind of adapter) is never removed by
++        // detach or wake.
++        w = new GammaosDockGhost.Watch();
++        w.step(null, 2000, 2000, true, false);
++        check("(5) never seen", false, w.altSeen);
++        check("(5) detach: nothing", "NONE", w.detach(false, true));
++        check("(5) wake, port detached: nothing", "NONE",
++                w.wake(r("0@" + unplug), unplug + G, screenOff, false, true));
++        check("(5) wake, device already gone: nothing", "NONE",
++                docked().wake(r("0@" + unplug), unplug + G, screenOff, false, false));
++
++        // (6) A wrongful removal (the dock was back) is still undone by READD: flag 2 for READD_AFTER_MS with
++        // SurfaceFlinger still listing the display.
++        w = docked();
++        check("(6) removed at the detach", "REMOVE", w.detach(false, true));
++        w.removedHere();
++        final long back = unplug + 30000;
++        check("(6) back, not long enough", "NONE", w.step(r("2@" + back), back + B - 1, 500000, false, true));
++        check("(6) back for READD_AFTER_MS: re-added", "READD", w.step(r("2@" + back), back + B, 500000, false, true));
++        check("(6) a dock alone (flag 1) never re-adds", "NONE",
++                w.step(r("1@" + back), back + B, 500000, false, true));
++
++        // (7) review dock53: a cable or dock whose USB HAL never reports the port attached while DisplayPort
++        // works. The port never read attached with this monitor: its "detached" is ignored by detach and
++        // by wake (the first port read arms a check, detachCheckWanted(null, false), which does nothing).
++        w = new GammaosDockGhost.Watch();
++        w.step(r("2@1000"), 2000, 2000, true, false);
++        w.port(false, true);
++        w.port(null, true);
++        check("(7) port never seen attached", false, w.portSeen);
++        check("(7) detach: nothing", "NONE", w.detach(false, true));
++        check("(7) wake, port detached, flag 2: nothing", "NONE",
++                w.wake(r("2@1000"), unplug, screenOff, false, true));
++        // The flag path still applies to it: flag 0 after off for GONE_MS.
++        check("(7) wake, port detached, flag 0 for GONE_MS after off: removed", "REMOVE",
++                w.wake(r("0@" + unplug), unplug + G, screenOff, false, true));
++        // Seen attached only while the device existed.
++        w = new GammaosDockGhost.Watch();
++        w.step(r("2@1000"), 2000, 2000, true, false);
++        w.port(true, false);
++        check("(7) attached with no device: not seen", false, w.portSeen);
++        w.port(true, true);
++        check("(7) attached with the device: seen", true, w.portSeen);
++
++        // (8) review dock53: the port reads detached but Nano's flag shows the alternate mode since the
++        // screen went off (fresh evidence DisplayPort is up): kept. A flag 2 from before the screen went
++        // off is stale (Nano had not looked since the wake): removed.
++        w = docked();
++        check("(8) wake, port detached, flag 2 since after off: nothing", "NONE",
++                w.wake(r("2@" + (screenOff + 5)), unplug + 4460, screenOff, false, true));
++        check("(8) wake, port detached, flag 1 since after off: nothing", "NONE",
++                w.wake(r("1@" + (screenOff + 5)), unplug + 4460, screenOff, false, true));
++        check("(8) wake, port detached, flag 2 from before off: removed", "REMOVE",
++                w.wake(r("2@1000"), unplug + 4460, screenOff, false, true));
++        check("(8) wake, port detached, flag unknown: removed", "REMOVE",
++                w.wake(null, unplug + 4460, screenOff, false, true));
++        // A removal clears what was seen: a re-plugged monitor has to show both again.
++        w.removedHere();
++        check("(8) removal clears portSeen", false, w.portSeen);
++
++        // The port state from UsbManager's ports.
++        check("ports: none known", null, GammaosDockGhost.portState(0, 0));
++        check("ports: one detached", false, GammaosDockGhost.portState(1, 0));
++        check("ports: one attached", true, GammaosDockGhost.portState(1, 1));
++        check("ports: two, one attached", true, GammaosDockGhost.portState(2, 1));
 +    }
 +
 +    public static void main(String[] args) {
@@ -205891,6 +206041,8 @@ index 00000000000..628cf6cd0a0
 +        check("removed, unknown: slow", GammaosDockGhost.SLOW_POLL_MS, w.pollMs(null, false));
 +        check("removed, flag 1: fast", GammaosDockGhost.FAST_POLL_MS, w.pollMs(r("1@1000"), false));
 +
++        dock53(G, B);
++
 +        if (sFailures > 0) {
 +            System.out.println(sFailures + " failed");
 +            System.exit(1);
@@ -206003,10 +206155,10 @@ index 00000000000..8a4ed677206
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosMonitorAudioCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosMonitorAudioCheck.java
 new file mode 100644
-index 00000000000..eae815fec06
+index 00000000000..db3b9aea07f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosMonitorAudioCheck.java
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,92 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -206077,6 +206229,20 @@ index 00000000000..eae815fec06
 +        check("null to unset", false, GammaosMonitorAudio.changed(null, ""));
 +        check("monitor to junk", false, GammaosMonitorAudio.changed("monitor", "junk"));
 +        check("speakers to speakers", false, GammaosMonitorAudio.changed("speakers", "speakers"));
++
++        // dock53: the kernel's evidence does not stand for a monitor the display service removed as gone
++        // (its dock pulled while the Cube slept; extcon and the connector stayed "connected"), so its
++        // audio device is unregistered and no sound opens DisplayPort audio on a powered-down controller.
++        check("ghost prop (LocalDisplayAdapter's GHOST_PROP)", "sys.gammaos.dock.ghost",
++                GammaosMonitorAudio.GHOST_PROP);
++        check("evidence, no ghost", true, GammaosMonitorAudio.present(true, ""));
++        check("evidence, ghost unset", true, GammaosMonitorAudio.present(true, null));
++        check("evidence, blank ghost", true, GammaosMonitorAudio.present(true, "  "));
++        check("evidence, the monitor removed as gone", false,
++                GammaosMonitorAudio.present(true, "4619827259835644672"));
++        check("no evidence, no ghost", false, GammaosMonitorAudio.present(false, ""));
++        check("removed as gone: never registered whatever the setting", false,
++                GammaosMonitorAudio.register(GammaosMonitorAudio.present(true, "1"), "monitor"));
 +
 +        if (sFailures > 0) {
 +            System.out.println("GammaosMonitorAudioCheck: " + sFailures + " failed");
@@ -206448,10 +206614,10 @@ index 00000000000..8bfb31190a6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
 new file mode 100644
-index 00000000000..22c75d8f3fa
+index 00000000000..5323c7841d6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
-@@ -0,0 +1,1121 @@
+@@ -0,0 +1,1202 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -207052,6 +207218,87 @@ index 00000000000..22c75d8f3fa
 +        badHeader[127] = (byte) (badHeader[127] + 0xff);
 +        check("EDID bad header", "null", parsed(badHeader));
 +        check("EDID short", "null", parsed(Arrays.copyOf(ktc, 127)));
++
++        // dock53: the identity and native size from the EDID when the composer gives no product info
++        // (the RG Cube's never does: the owner's 1440p monitor started at 1080p and its chosen mode was
++        // kept only until the unplug).
++        check("EDID KTC name", "H27S17", ktcEdid.name);
++        check("EDID KTC: a manufacture year, not a model year", -1, ktcEdid.modelYear);
++        check("EDID Hisense name", "6Series65", tvEdid.name);
++        check("EDID KTC key = a composer-given key of the same fields", GammaosScreenArrangement.monitorKey(
++                "SKG", "10056", -1, "H27S17"), ktcEdid.key());
++        check("EDID KTC key is stable", ktcEdid.key(), GammaosEdid.parse(ktc256).key());
++        check("EDID KTC key is 16 hex digits", true, ktcEdid.key().matches("[0-9a-f]{16}"));
++        check("EDID KTC and Hisense keys differ", false, ktcEdid.key().equals(tvEdid.key()));
++        final int[] kw2 = {2560, 1920, 1920, 1280};
++        final int[] kh2 = {1440, 1080, 1080, 720};
++        check("no product info, KTC's size offered: used", true,
++                GammaosEdid.forMonitor(ktcEdid, null, null, kw2, kh2) == ktcEdid);
++        check("no product info, KTC opted in (EDID_NATIVE_PROP): Auto picks 1440p60", "2560x1440@60", nativeAuto(ktcEdid.width,
++                ktcEdid.height, false, false, "2560x1440@60", "1920x1080@120", "1920x1080@60",
++                "1280x720@60"));
++        check("no product info, KTC's size not offered (stale, or another display): ignored", null,
++                GammaosEdid.forMonitor(ktcEdid, null, null, new int[] {1920, 1280},
++                        new int[] {1080, 720}));
++        check("no product info, no modes: ignored", null,
++                GammaosEdid.forMonitor(ktcEdid, null, null, new int[0], new int[0]));
++        check("no EDID: nothing (session-only choice)", null,
++                GammaosEdid.forMonitor(null, null, null, kw2, kh2));
++        check("product info: still the maker and product check", null,
++                GammaosEdid.forMonitor(ktcEdid, "HEC", "0", kw2, kh2));
++        check("product info, the same monitor: used", true,
++                GammaosEdid.forMonitor(ktcEdid, "SKG", "10056", kw2, kh2) == ktcEdid);
++        // A 4K TV with no product info: its native 3840 x 2160 maps to 1080p, which is offered.
++        check("no product info, Hisense: used (1080p offered)", true,
++                GammaosEdid.forMonitor(tvEdid, null, null, new int[] {3840, 1920, 1280},
++                        new int[] {2160, 1080, 720}) == tvEdid);
++        check("no product info, Hisense: Auto 1080p60", "1920x1080@60", nativeAuto(tvEdid.width,
++                tvEdid.height, false, true, "3840x2160@30", "1920x1080@60", "1280x720@60"));
++        // review dock53: from the EDID alone, Auto never starts a monitor above 1080p until the owner opts
++        // in (EDID_NATIVE_PROP): the KTC 1440p keeps 1080p60 first, as in the last build; its key still keeps
++        // a stored mode. The Hisense 4K TV (Auto size 1080p) and a monitor at or under 1080p keep native.
++        final int[] ktcNative = {ktcEdid.width, ktcEdid.height};
++        check("autoNative: KTC 1440p, no product info, not opted in: none", null,
++                GammaosEdid.autoNative(ktcNative, false, false));
++        check("autoNative: KTC, no product info, opted in: native", "[2560, 1440]",
++                Arrays.toString(GammaosEdid.autoNative(ktcNative, false, true)));
++        check("autoNative: KTC with product info: native (as before dock53)", "[2560, 1440]",
++                Arrays.toString(GammaosEdid.autoNative(ktcNative, true, false)));
++        check("no product info, KTC not opted in: Auto 1080p60", "1920x1080@60", nativeAuto(0, 0, false,
++                false, "2560x1440@60", "1920x1080@120", "1920x1080@60", "1280x720@60"));
++        check("autoNative: Hisense 4K, no product info: native (maps to 1080p)", "[3840, 2160]",
++                Arrays.toString(GammaosEdid.autoNative(new int[] {tvEdid.width, tvEdid.height}, false,
++                        false)));
++        check("autoNative: 1080p, no product info: native", "[1920, 1080]",
++                Arrays.toString(GammaosEdid.autoNative(new int[] {1920, 1080}, false, false)));
++        check("autoNative: 1680x1050, no product info: native", "[1680, 1050]",
++                Arrays.toString(GammaosEdid.autoNative(new int[] {1680, 1050}, false, false)));
++        check("autoNative: 1920x1200, no product info: none", null,
++                GammaosEdid.autoNative(new int[] {1920, 1200}, false, false));
++        // A 21:9 2560 x 1080: Auto's size for it is its 16:9 crop, 1920 x 1080, so it keeps its native step.
++        check("autoNative: 2560x1080 (Auto size 1920x1080), no product info: native", "[2560, 1080]",
++                Arrays.toString(GammaosEdid.autoNative(new int[] {2560, 1080}, false, false)));
++        check("autoNative: no EDID: none", null, GammaosEdid.autoNative(null, false, true));
++        // review dock53: the EDID taken at connect stays for the life of the device without product info.
++        check("keepFirst: a key, no product info: kept", true, GammaosEdid.keepFirst(ktcEdid.key(), false));
++        check("keepFirst: no key yet: read", false, GammaosEdid.keepFirst(null, false));
++        check("keepFirst: product info: read (the composer's key is used)", false,
++                GammaosEdid.keepFirst(ktcEdid.key(), true));
++
++        // An EDID with no name descriptor and no year: the key is still made.
++        final GammaosEdid bare = GammaosEdid.parse(edid(0x0421, 1, fhd));
++        check("EDID no name", null, bare.name);
++        check("EDID no year", -1, bare.modelYear);
++        check("EDID no name or year: key made", GammaosScreenArrangement.monitorKey("AAA", "1", -1, null),
++                bare.key());
++        // A model year (week 0xFF) and a blank name.
++        final byte[] model = edid(0x0421, 1, fhd, nameDescriptor());
++        model[16] = (byte) 0xff;
++        model[17] = 33;
++        model[127] = (byte) (model[127] - 0xff - 33);
++        final GammaosEdid modelEdid = GammaosEdid.parse(model);
++        check("EDID model year", 2023, modelEdid.modelYear);
++        check("EDID blank name", "", modelEdid.name);
 +        check("EDID empty", "null", parsed(new byte[0]));
 +        check("EDID null", "null", parsed(null));
 +
@@ -240270,7 +240517,7 @@ index 00000000000..194bf8d96c3
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/AudioDeviceBroker.java b/frameworks/base/services/core/java/com/android/server/audio/AudioDeviceBroker.java
-index a856860085d..50fcf37e9d8 100644
+index a856860085d..57c8f666493 100644
 --- a/frameworks/base/services/core/java/com/android/server/audio/AudioDeviceBroker.java
 +++ b/frameworks/base/services/core/java/com/android/server/audio/AudioDeviceBroker.java
 @@ -164,6 +164,29 @@ public class AudioDeviceBroker {
@@ -240384,7 +240631,7 @@ index a856860085d..50fcf37e9d8 100644
                              Log.d(TAG, "GammaHDMI(ROCKCHIP) dp=" + dpEvidence
                                      + "/" + mRockchipDpAttached
                                      + " hdmi=" + hdmiEvidence
-@@ -3058,6 +3102,26 @@ public class AudioDeviceBroker {
+@@ -3058,10 +3102,35 @@ public class AudioDeviceBroker {
          mDeviceInventory.clearDeviceInventory();
      }
      
@@ -240410,7 +240657,18 @@ index a856860085d..50fcf37e9d8 100644
 +
      // ===== GammaOS UniSoc helpers (HDMI evidence + roles) =====
      private boolean hasUnisocHdmiAudioEvidence() {
-         final boolean ok = extconAudioAsserted() && drmExternalConnected();
+-        final boolean ok = extconAudioAsserted() && drmExternalConnected();
+-        Log.i(TAG, "GammaHDMI(UNISOC) evidence=" + ok);
++        final boolean kernel = extconAudioAsserted() && drmExternalConnected();
++        // dock53: not for a monitor the display service removed as gone (its dock was pulled
++        // while the Cube slept and the kernel's state stayed "connected").
++        final String ghost = SystemProperties.get(GammaosMonitorAudio.GHOST_PROP, "");
++        final boolean ok = GammaosMonitorAudio.present(kernel, ghost);
++        Log.i(TAG, "GammaHDMI(UNISOC) evidence=" + ok
++                + (kernel && !ok ? " (the monitor was removed as gone: display " + ghost + ")" : ""));
+         return ok;
+     }
+ 
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java b/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
 index d9251699ae1..4dd58fe1b4d 100644
 --- a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
@@ -240579,10 +240837,10 @@ index 00000000000..aa953199310
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/GammaosMonitorAudio.java b/frameworks/base/services/core/java/com/android/server/audio/GammaosMonitorAudio.java
 new file mode 100644
-index 00000000000..1b6c62ea458
+index 00000000000..c525e8f93ed
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/audio/GammaosMonitorAudio.java
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,80 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -240634,6 +240892,25 @@ index 00000000000..1b6c62ea458
 +     */
 +    static boolean register(boolean present, String value) {
 +        return present && !speakers(value);
++    }
++
++    /**
++     * The display service's mark for a monitor it removed because its dock went while the
++     * composer reported nothing (LocalDisplayAdapter, GammaosDockGhost.GHOST_PROP): the physical
++     * display id, empty when none.
++     */
++    static final String GHOST_PROP = "sys.gammaos.dock.ghost";
++
++    /**
++     * dock53: whether the vendor DisplayPort path's evidence (extcon HDMI=1 and a connector reading
++     * connected) still stands. Not while the display service has removed a monitor as gone
++     * (GHOST, GHOST_PROP's value, not empty): an unplug while the Cube slept left both stale in
++     * the kernel, the monitor's audio device stayed registered and preferred, and a game's sound
++     * later opened DisplayPort audio on the powered-down controller (a kernel panic, the owner's
++     * Cube on 2026-12-16).
++     */
++    static boolean present(boolean evidence, String ghost) {
++        return evidence && (ghost == null || ghost.trim().isEmpty());
 +    }
 +
 +    /**
@@ -240842,10 +241119,10 @@ index 183e2ee83d4..3d7f478f384 100644
                  mFadeOutManager.removeReleased(apc);
                  mMutedPlayersAwaitingConnection.remove(Integer.valueOf(piid));
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-index d5eb63c8fb6..f0f53ef1f29 100644
+index d5eb63c8fb6..a1bdfea0838 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-@@ -353,331 +353,801 @@ public final class DisplayManagerService extends SystemService {
+@@ -353,331 +353,806 @@ public final class DisplayManagerService extends SystemService {
      private final SparseArray<DisplayPowerControllerInterface> mDisplayPowerControllers =
              new SparseArray<>();
  
@@ -240898,11 +241175,16 @@ index d5eb63c8fb6..f0f53ef1f29 100644
 +    @GuardedBy("mSyncRoot")
 +    private final java.util.HashMap<String, String> mGammaosHeld = new java.util.HashMap<>();
 +
-+    /** GammaOS: the key a monitor's mode is stored under (GammaosScreenArrangement.monitorKey). */
++    /**
++     * GammaOS: the key a monitor's mode is stored under (GammaosScreenArrangement.monitorKey): from
++     * the composer's DeviceProductInfo, or, when the composer gives none (the RG Cube's never does;
++     * dock53), from the monitor's EDID (LocalDisplayAdapter.gammaosMonitorEdidKeyLocked). Null
++     * with neither: the choice is kept only until the monitor is unplugged.
++     */
 +    private static String gammaosMonitorKey(DisplayDevice device) {
 +        final android.hardware.display.DeviceProductInfo product =
 +                device.getDisplayDeviceInfoLocked().deviceProductInfo;
-+        if (product == null) return null;
++        if (product == null) return LocalDisplayAdapter.gammaosMonitorEdidKeyLocked(device);
 +        return GammaosScreenArrangement.monitorKey(product.getManufacturerPnpId(),
 +                product.getProductId(), product.getModelYear(), product.getName());
 +    }
@@ -240996,16 +241278,16 @@ index d5eb63c8fb6..f0f53ef1f29 100644
 -        return di != null && mGammaosHalf4kExternalForcedUniqueId != null
 -                && mGammaosHalf4kExternalForcedUniqueId.equals(di.uniqueId);
 +        return null;
-+    }
-+
+     }
+ 
 +    /** GammaOS: whether a display's active mode is m. */
 +    private static boolean gammaosIsActiveLocked(DisplayDevice device,
 +            GammaosScreenArrangement.MonitorMode m) {
 +        final Display.Mode active = gammaosActiveModeLocked(device);
 +        return m != null && active != null && m.matches(active.getPhysicalWidth(),
 +                active.getPhysicalHeight(), active.getRefreshRate());
-     }
- 
++    }
++
 +    /** GammaOS: hands a monitor its trial and stored mode, applied at the next traversal. */
      @GuardedBy("mSyncRoot")
 -    private void gammaosClearHalf4kExternalForcedLocked() {
@@ -241635,10 +241917,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
 +                if (generation != mGammaosTrialGeneration) {
 +                    return "error: " + (mGammaosTrialFailure != null ? mGammaosTrialFailure
 +                            : "the trial ended") + "; back at " + mGammaosMonitorModeProp;
-                 }
--                if (s == android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT
--                        || s == android.os.PowerManager.BRIGHTNESS_OFF_FLOAT) {
--                    s = b;
++                }
 +                final DisplayDevice device = mDisplayDeviceRepo.getByUniqueIdLocked(
 +                        mGammaosTrialDevice);
 +                if (device != null && gammaosIsActiveLocked(device, mGammaosTrial)) {
@@ -241647,11 +241926,14 @@ index d5eb63c8fb6..f0f53ef1f29 100644
 +                            + gammaosHeldMode(device, gammaosChoiceLocked(device, null,
 +                                    gammaosStoredModeLocked(device)));
                  }
--                restoreBrightness = b;
--                restoreSdrBrightness = s;
+-                if (s == android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT
+-                        || s == android.os.PowerManager.BRIGHTNESS_OFF_FLOAT) {
+-                    s = b;
 +                if (SystemClock.uptimeMillis() >= end) {
 +                    return "error: the monitor didn't switch to " + mGammaosTrial;
-+                }
+                 }
+-                restoreBrightness = b;
+-                restoreSdrBrightness = s;
 +            }
 +            SystemClock.sleep(100);
 +        }
@@ -241903,7 +242185,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
      }
  
      /**
-@@ -801,6 +1271,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -801,6 +1276,9 @@ public final class DisplayManagerService extends SystemService {
      // A map from LogicalDisplay ID to display power state.
      @GuardedBy("mSyncRoot")
      private final SparseIntArray mDisplayStates = new SparseIntArray();
@@ -241913,7 +242195,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
  
      // A map from LogicalDisplay ID to display brightness.
      @GuardedBy("mSyncRoot")
-@@ -964,6 +1437,8 @@ public final class DisplayManagerService extends SystemService {
+@@ -964,6 +1442,8 @@ public final class DisplayManagerService extends SystemService {
          mHandler = new DisplayManagerHandler(DisplayThread.get().getLooper());
          mUiHandler = UiThread.getHandler();
          mDisplayDeviceRepo = new DisplayDeviceRepository(mSyncRoot, mPersistentDataStore);
@@ -241922,7 +242204,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          mLogicalDisplayMapper = new LogicalDisplayMapper(mContext,
                  foldSettingProvider,
                  mDisplayDeviceRepo, new LogicalDisplayListener(), mSyncRoot, mHandler, mFlags);
-@@ -1040,7 +1515,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -1040,7 +1520,10 @@ public final class DisplayManagerService extends SystemService {
          synchronized (mSyncRoot) {
              mPersistentDataStore.loadIfNeeded();
              loadStableDisplayValuesLocked();
@@ -241933,7 +242215,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);
  
          // If there was a runtime restart then we may have stale caches left around, so we need to
-@@ -1087,6 +1565,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1087,6 +1570,7 @@ public final class DisplayManagerService extends SystemService {
              mLogicalDisplayMapper.onBootCompleted();
              mDisplayNotificationManager.onBootCompleted();
              mExternalDisplayPolicy.onBootCompleted();
@@ -241941,7 +242223,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          }
      }
  
-@@ -1364,7 +1843,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -1364,7 +1848,9 @@ public final class DisplayManagerService extends SystemService {
                  // If the display is disabled, any request other than turning it off should fail.
                  return;
              }
@@ -241952,7 +242234,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
              if (Trace.isTagEnabled(Trace.TRACE_TAG_POWER)) {
                  Trace.asyncTraceForTrackEnd(Trace.TRACE_TAG_POWER,
                          "requestDisplayStateInternal:" + displayId, displayId);
-@@ -1493,7 +1974,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1493,7 +1979,7 @@ public final class DisplayManagerService extends SystemService {
          mUserPreferredMode = isResolutionAndRefreshRateValid(mode) ? mode : null;
          if (mUserPreferredMode != null) {
              mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
@@ -241961,7 +242243,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
              });
          } else {
              mLogicalDisplayMapper.forEachLocked((LogicalDisplay display) -> {
-@@ -2389,47 +2870,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2389,47 +2875,9 @@ public final class DisplayManagerService extends SystemService {
  
      @GuardedBy("mSyncRoot")
      private void handleLogicalDisplayDisconnectedLocked(LogicalDisplay display) {
@@ -242011,7 +242293,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          }
          releaseDisplayAndEmitEvent(display, DisplayManagerGlobal.EVENT_DISPLAY_DISCONNECTED);
          mExternalDisplayPolicy.handleLogicalDisplayDisconnectedLocked(display);
-@@ -2450,7 +2893,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -2450,7 +2898,7 @@ public final class DisplayManagerService extends SystemService {
              recordTopInsetLocked(display);
          }
          if (mUserPreferredMode != null) {
@@ -242020,7 +242302,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          } else {
              configurePreferredDisplayModeLocked(display);
          }
-@@ -2523,81 +2966,14 @@ public final class DisplayManagerService extends SystemService {
+@@ -2523,81 +2971,14 @@ public final class DisplayManagerService extends SystemService {
  
          sendDisplayEventIfEnabledLocked(display, DisplayManagerGlobal.EVENT_DISPLAY_ADDED);
  
@@ -242109,7 +242391,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          updateLogicalDisplayState(display);
  
          mExternalDisplayPolicy.handleLogicalDisplayAddedLocked(display);
-@@ -2676,95 +3052,37 @@ public final class DisplayManagerService extends SystemService {
+@@ -2676,95 +3057,37 @@ public final class DisplayManagerService extends SystemService {
      private void handleLogicalDisplayRemovedLocked(@NonNull LogicalDisplay display) {
          // With display management, the display is removed when disabled, and it might still exist.
          // Resources must only be released when the disconnected signal is received.
@@ -242221,7 +242503,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
      }
  
      private void releaseDisplayAndEmitEvent(LogicalDisplay display, int event) {
-@@ -2800,9 +3118,25 @@ public final class DisplayManagerService extends SystemService {
+@@ -2800,9 +3123,25 @@ public final class DisplayManagerService extends SystemService {
  
          updateLogicalDisplayState(display);
  
@@ -242247,7 +242529,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          }
          mHandler.sendEmptyMessage(MSG_LOAD_BRIGHTNESS_CONFIGURATIONS);
      }
-@@ -2841,7 +3175,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2841,7 +3180,9 @@ public final class DisplayManagerService extends SystemService {
              if (display == null) {
                  return null;
              }
@@ -242258,7 +242540,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
              final int state = mDisplayStates.get(displayId);
  
              // Only send a request for display state if display state has already been initialized.
-@@ -2857,6 +3193,22 @@ public final class DisplayManagerService extends SystemService {
+@@ -2857,6 +3198,28 @@ public final class DisplayManagerService extends SystemService {
          return null;
      }
  
@@ -242266,12 +242548,18 @@ index d5eb63c8fb6..f0f53ef1f29 100644
 +    private Runnable gammaosWithMirrorsLocked(Runnable display0) {
 +        final ArrayList<Runnable> all = new ArrayList<>();
 +        if (display0 != null) all.add(display0);
++        // The mirrors are collected first and updated after the walk (review dock53): an update may
++        // change the logical displays (a monitor whose dock went while asleep is removed at the
++        // wake), and LogicalDisplayMapper's walk must not see its list change under it.
++        final ArrayList<DisplayDevice> mirrors = new ArrayList<>();
 +        mLogicalDisplayMapper.forEachLocked((LogicalDisplay display) -> {
-+            if (display.isGammaosMirrorLocked()) {
-+                final Runnable r = updateDisplayStateLocked(display.getPrimaryDisplayDeviceLocked());
-+                if (r != null) all.add(r);
-+            }
++            if (display.isGammaosMirrorLocked()) mirrors.add(display.getPrimaryDisplayDeviceLocked());
 +        }, /* includeDisabled= */ true);
++        for (DisplayDevice device : mirrors) {
++            if (device == null || mLogicalDisplayMapper.getDisplayLocked(device) == null) continue;
++            final Runnable r = updateDisplayStateLocked(device);
++            if (r != null) all.add(r);
++        }
 +        if (all.size() <= 1) return all.isEmpty() ? null : all.get(0);
 +        return () -> {
 +            for (Runnable r : all) r.run();
@@ -242281,7 +242569,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
      private void configureColorModeLocked(LogicalDisplay display, DisplayDevice device) {
          if (display.getPrimaryDisplayDeviceLocked() == device) {
              int colorMode = mPersistentDataStore.getColorMode(device);
-@@ -2873,6 +3225,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2873,6 +3236,9 @@ public final class DisplayManagerService extends SystemService {
  
      private void configurePreferredDisplayModeLocked(LogicalDisplay display) {
          final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
@@ -242291,7 +242579,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          final Point userPreferredResolution =
                  mPersistentDataStore.getUserPreferredResolution(device);
          final float refreshRate = mPersistentDataStore.getUserPreferredRefreshRate(device);
-@@ -3610,6 +3965,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -3610,6 +3976,10 @@ public final class DisplayManagerService extends SystemService {
                      + device.getDisplayDeviceInfoLocked());
              return;
          }
@@ -242302,7 +242590,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
          display.configureDisplayLocked(t, device, info.state == Display.STATE_OFF);
          final Optional<Integer> viewportType = getViewportType(info);
          if (viewportType.isPresent()) {
-@@ -3617,6 +3976,44 @@ public final class DisplayManagerService extends SystemService {
+@@ -3617,6 +3987,44 @@ public final class DisplayManagerService extends SystemService {
          }
      }
  
@@ -242347,7 +242635,7 @@ index d5eb63c8fb6..f0f53ef1f29 100644
      /**
       * Get internal or external viewport. Create it if does not currently exist.
       * @param viewportType - either INTERNAL or EXTERNAL
-@@ -5609,7 +6006,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -5609,7 +6017,9 @@ public final class DisplayManagerService extends SystemService {
                  // WindowManager, return an invalid display id. This is to ensure we don't
                  // accidentally select the display id to mirror based on DM logic and instead allow
                  // the caller to specify what area to mirror.
@@ -242524,10 +242812,10 @@ index a12d2481330..f18d3e89495 100644
      /**
 diff --git a/frameworks/base/services/core/java/com/android/server/display/GammaosDockGhost.java b/frameworks/base/services/core/java/com/android/server/display/GammaosDockGhost.java
 new file mode 100644
-index 00000000000..6c27c20a832
+index 00000000000..45c9ec89a35
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/display/GammaosDockGhost.java
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,299 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -242572,6 +242860,19 @@ index 00000000000..6c27c20a832
 + * composer has reported no plug-in meanwhile (it never reported the unplug, so it may report nothing),
 + * the device is added again from what SurfaceFlinger still lists (Action.READD). The persisted mode and
 + * main screen are not touched: they are the owner's choices and apply again when the monitor is back.
++ *
++ * <p>dock53 (the owner's Cube, 2026-12-16): that removal came 20 s after the unplug, because its
++ * confirm wait restarts after every sleep (the Cube kept waking for Wi-Fi), and in that window a
++ * power-button wake turned on only the gone monitor: the panel stayed dark (the monitor was the main
++ * screen), the owner pressed power again and the Cube slept before the removal. Two faster ways in
++ * now, both event driven: the USB-C port's detach, which system_server hears from the USB HAL within
++ * 60 ms (UsbManager.ACTION_USB_PORT_CHANGED; LocalDisplayAdapter looks at the ports again
++ * DETACH_MS later and removes a monitor that had the alternate mode if no port is attached:
++ * Watch.detach), and the wake itself (a monitor asked to go from off to on is removed instead when
++ * the port reads detached, or Nano's flag went 0 after its screen went off and has stayed 0 for
++ * GONE_MS: Watch.wake). The flag-only path above stays for a dock that keeps the port attached but
++ * loses the alternate mode. The kernel's own fix (scripts/sprd_drm.py fix G) makes the composer
++ * report such an unplug too; this does not depend on it.
 + */
 +final class GammaosDockGhost {
 +    private GammaosDockGhost() {}
@@ -242600,6 +242901,12 @@ index 00000000000..6c27c20a832
 +
 +    /** How long the alternate mode must be back before the device is added without the composer. */
 +    static final long READD_AFTER_MS = 3000;
++
++    /**
++     * How long after the USB-C port read detached it is looked at again before a monitor is removed
++     * (uptime): a re-attach within it (a cable wiggle) removes nothing.
++     */
++    static final long DETACH_MS = 1000;
 +
 +    /** The look interval while a monitor device exists or a re-add may be due. */
 +    static final long FAST_POLL_MS = 1000;
@@ -242662,6 +242969,15 @@ index 00000000000..6c27c20a832
 +        long dueUptimeMs = -1;
 +        /** The boot clock minus the uptime then: it grows by the time slept (review 52). */
 +        long dueSleptMs;
++        /**
++         * dock53 review: the USB-C port read attached while this monitor's device existed. Only
++         * then does a port reading detached say anything about this monitor: a cable or dock whose
++         * USB HAL never reports the port attached while its DisplayPort works is left to Nano's
++         * flag (the detach check and the wake's port test skip it).
++         */
++        boolean portSeen;
++        /** LocalDisplayAdapter posted a wake-gate removal that has not run yet (bookkeeping only). */
++        boolean wakeRemovalPosted;
 +
 +        /**
 +         * One look. READING: Nano's flag (null: unknown, nothing is done). NOW: the boot clock.
@@ -242720,12 +243036,78 @@ index 00000000000..6c27c20a832
 +            return reading != null && reading.alt ? FAST_POLL_MS : SLOW_POLL_MS;
 +        }
 +
++        /**
++         * The detach check (DETACH_MS after the USB-C port read detached). PORT_CONNECTED: any USB-C
++         * port attached now (portState; null: unknown). PRESENT: the display device exists. REMOVE
++         * for a monitor that had the alternate mode, with the port seen attached (portSeen), while
++         * no port is attached. No confirm wait and
++         * no restart after a sleep: the port's state comes from the USB HAL now, unlike Nano's flag,
++         * which may predate a sleep.
++         */
++        Action detach(Boolean portConnected, boolean present) {
++            if (!present || !altSeen || !portSeen || portConnected == null || portConnected) {
++                return Action.NONE;
++            }
++            dueUptimeMs = -1;
++            return Action.REMOVE;
++        }
++
++        /**
++         * At a wake: the monitor's device is asked to go from off to on. REMOVE it instead (so the
++         * wake lights the panel) when it had the alternate mode and either
++         * - the USB-C port reads detached, the port was seen attached with this monitor (portSeen),
++         *   and Nano's flag (READING) has not shown the alternate mode since the device went off
++         *   (OFF_SINCE_MS, the boot clock): fresh evidence that DisplayPort is up keeps it
++         *   (review dock53: a port state that disagrees with a working DisplayPort); or
++         * - Nano's flag went 0 at or after OFF_SINCE_MS and has stayed 0 for GONE_MS by NOW_MS,
++         *   whatever the port reads (a cached "attached" may predate a detach broadcast that has
++         *   not arrived yet at a wake straight from deep sleep). A PD hard reset's blink is far
++         *   shorter than GONE_MS, so it never removes the monitor here.
++         */
++        Action wake(Reading reading, long nowMs, long offSinceMs, Boolean portConnected,
++                boolean present) {
++            if (!present || !altSeen) return Action.NONE;
++            final boolean freshAlt = reading != null && reading.alt
++                    && reading.sinceMs >= offSinceMs;
++            if (Boolean.FALSE.equals(portConnected) && portSeen && !freshAlt) {
++                return Action.REMOVE;
++            }
++            if (reading != null && !reading.alt && reading.sinceMs >= offSinceMs
++                    && nowMs - reading.sinceMs >= GONE_MS) {
++                return Action.REMOVE;
++            }
++            return Action.NONE;
++        }
++
++        /**
++         * The USB-C ports' state now (portState; null: unknown) with the device PRESENT or not:
++         * a port attached while the device exists marks the port as this monitor's (portSeen).
++         */
++        void port(Boolean portConnected, boolean present) {
++            if (present && Boolean.TRUE.equals(portConnected)) portSeen = true;
++        }
++
 +        /** The device was removed here (Action.REMOVE done). */
 +        void removedHere() {
 +            removed = true;
 +            altSeen = false;
++            portSeen = false;
 +            dueUptimeMs = -1;
 +        }
++    }
++
++    /**
++     * The USB-C ports' state for detach and wake: PORTS ports with a status, CONNECTED of them
++     * attached. Null with none (UsbService not up yet, or no Type-C port): unknown.
++     */
++    static Boolean portState(int ports, int connected) {
++        if (ports <= 0) return null;
++        return connected > 0;
++    }
++
++    /** Whether a port state change from BEFORE to NOW asks for a detach check: it now reads detached. */
++    static boolean detachCheckWanted(Boolean before, Boolean now) {
++        return now != null && !now && !Boolean.FALSE.equals(before);
 +    }
 +
 +    /** A pending check due in pendingMs is replaced by one wanted in wantedMs when that is sooner. */
@@ -242735,10 +243117,10 @@ index 00000000000..6c27c20a832
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/GammaosEdid.java b/frameworks/base/services/core/java/com/android/server/display/GammaosEdid.java
 new file mode 100644
-index 00000000000..b0bc71a583b
+index 00000000000..2b5709690a3
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/display/GammaosEdid.java
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,216 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -242786,13 +243168,23 @@ index 00000000000..b0bc71a583b
 +    final int height;
 +    /** The preferred mode's frame rate (an interlaced one's frames, not fields). */
 +    final float hz;
++    /**
++     * The model year (byte 17 + 1990 when byte 16, the week, is 0xFF), or -1: a manufacture year
++     * is not a model year, as DeviceProductInfo.getModelYear() reads it.
++     */
++    final int modelYear;
++    /** The monitor's name (the 0xFC display descriptor, up to its line feed), or null. */
++    final String name;
 +
-+    private GammaosEdid(String pnpId, int productId, int width, int height, float hz) {
++    private GammaosEdid(String pnpId, int productId, int width, int height, float hz,
++            int modelYear, String name) {
 +        this.pnpId = pnpId;
 +        this.productId = productId;
 +        this.width = width;
 +        this.height = height;
 +        this.hz = hz;
++        this.modelYear = modelYear;
++        this.name = name;
 +    }
 +
 +    /**
@@ -242816,6 +243208,19 @@ index 00000000000..b0bc71a583b
 +            pnp.append((char) ('A' + letter - 1));
 +        }
 +        final int product = (data[10] & 0xff) | (data[11] & 0xff) << 8;
++        final int modelYear = (data[16] & 0xff) == 0xff ? 1990 + (data[17] & 0xff) : -1;
++        String name = null;
++        for (int at = DESCRIPTORS; at < DESCRIPTORS + 4 * DESCRIPTOR; at += DESCRIPTOR) {
++            if (data[at] != 0 || data[at + 1] != 0 || (data[at + 3] & 0xff) != 0xfc) continue;
++            final StringBuilder text = new StringBuilder();
++            for (int i = at + 5; i < at + DESCRIPTOR; i++) {
++                final int c = data[i] & 0xff;
++                if (c == 0x0a) break;
++                text.append(c >= 0x20 && c < 0x7f ? (char) c : '?');
++            }
++            name = text.toString().trim();
++            break;
++        }
 +        // The first descriptor is the preferred timing; look further only in an EDID that broke
 +        // that rule. A display descriptor (name, range limits) has a pixel clock of 0.
 +        for (int at = DESCRIPTORS; at < DESCRIPTORS + 4 * DESCRIPTOR; at += DESCRIPTOR) {
@@ -242833,7 +243238,8 @@ index 00000000000..b0bc71a583b
 +                vActive *= 2;
 +                hz /= 2f;
 +            }
-+            return new GammaosEdid(pnp.toString(), product, hActive, vActive, hz);
++            return new GammaosEdid(pnp.toString(), product, hActive, vActive, hz, modelYear,
++                    name);
 +        }
 +        return null;
 +    }
@@ -242845,6 +243251,90 @@ index 00000000000..b0bc71a583b
 +    boolean sameMonitor(String manufacturerPnpId, String productIdText) {
 +        return pnpId.equals(manufacturerPnpId)
 +                && Integer.toString(productId).equals(productIdText);
++    }
++
++    /**
++     * GammaOS (dock53): the key a monitor's stored mode is kept under when the composer gives no
++     * DeviceProductInfo (the RG Cube's vendor composer never does): the same hash as a
++     * composer-given key (GammaosScreenArrangement.monitorKey), from the same four fields, read
++     * here from the EDID.
++     */
++    String key() {
++        return GammaosScreenArrangement.monitorKey(pnpId, Integer.toString(productId), modelYear,
++                name);
++    }
++
++    /**
++     * GammaOS (dock53): the EDID to use for a monitor, or null. With DeviceProductInfo (PNP_ID and
++     * PRODUCT_ID_TEXT not both null) it must be that display's (sameMonitor), as before. Without it
++     * (the RG Cube's composer gives none) it must fit the display's modes (offered). EDID null:
++     * null.
++     */
++    static GammaosEdid forMonitor(GammaosEdid edid, String pnpIdOrNull, String productIdTextOrNull,
++            int[] widths, int[] heights) {
++        if (edid == null) return null;
++        if (pnpIdOrNull != null || productIdTextOrNull != null) {
++            return edid.sameMonitor(pnpIdOrNull, productIdTextOrNull) ? edid : null;
++        }
++        return edid.offered(widths, heights) ? edid : null;
++    }
++
++    /**
++     * GammaOS (dock53): whether this EDID can be the connected monitor's when nothing else ties it
++     * to the display (no DeviceProductInfo): the size Auto would look for from it
++     * (GammaosScreenArrangement.autoSize of nativeSize) is the size of one of the display's modes
++     * (WIDTHS, HEIGHTS). A stale EDID of another monitor, or one the kernel kept after an unplug,
++     * then gives neither a native size nor a key unless its size happens to be offered too.
++     */
++    boolean offered(int[] widths, int[] heights) {
++        final int[] want = GammaosScreenArrangement.autoSize(
++                GammaosScreenArrangement.nativeSize(width, height));
++        if (want == null || widths == null || heights == null) return false;
++        for (int i = 0; i < widths.length && i < heights.length; i++) {
++            if (widths[i] == want[0] && heights[i] == want[1]) return true;
++        }
++        return false;
++    }
++
++    /**
++     * GammaOS (review dock53): set to 1 to let Auto run a monitor at a native size above 1080p
++     * from its EDID alone (no DeviceProductInfo, as on the RG Cube). Off until the owner decides:
++     * 1440p on the build 44 EDID1440 timing failed on the owner's Cube (2026-12-16: hundreds of
++     * thousands of "Failed to request vblank" errors), and it composes 1.78 times the pixels of
++     * 1080p every frame (OWNER_DECISIONS_45 dock53-2).
++     */
++    static final String EDID_NATIVE_PROP = "persist.sys.gammaos.monitor.edidnative";
++
++    /** The largest size Auto takes from an EDID alone while EDID_NATIVE_PROP is off. */
++    static final int EDID_ONLY_MAX_WIDTH = 1920;
++    static final int EDID_ONLY_MAX_HEIGHT = 1080;
++
++    /**
++     * GammaOS (review dock53): the native size Auto may use (NATIVE_SIZE, the EDID's preferred
++     * size, or null). With the composer's product info (PRODUCT_INFO), or the owner's opt-in
++     * (EDID_NATIVE_ALLOWED, EDID_NATIVE_PROP), it is used as it is. From the EDID alone it is used
++     * only when the size Auto would look for (GammaosScreenArrangement.autoSize: 4K maps to 1080p)
++     * is at most 1920 x 1080, so Auto never starts a monitor above 1080p, as in the last build;
++     * a larger one gives null (Auto: 1080p at 60 Hz first). The EDID's size is still listed and its
++     * key still keeps the monitor's stored mode.
++     */
++    static int[] autoNative(int[] nativeSize, boolean productInfo, boolean edidNativeAllowed) {
++        if (nativeSize == null || productInfo || edidNativeAllowed) return nativeSize;
++        final int[] want = GammaosScreenArrangement.autoSize(
++                GammaosScreenArrangement.nativeSize(nativeSize[0], nativeSize[1]));
++        if (want == null) return null;
++        return want[0] <= EDID_ONLY_MAX_WIDTH && want[1] <= EDID_ONLY_MAX_HEIGHT
++                ? nativeSize : null;
++    }
++
++    /**
++     * GammaOS (review dock53): whether a display device keeps the EDID it took at connect instead
++     * of reading it again: it has a key from the EDID (CURRENT_KEY not null) and the composer still
++     * gives no product info. The kernel reads the EDID at connect; a later read may fail or be
++     * stale, and must not move the monitor's key, stored mode or applying marker.
++     */
++    static boolean keepFirst(String currentKey, boolean productInfo) {
++        return currentKey != null && !productInfo;
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java b/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
@@ -243897,7 +244387,7 @@ index 00000000000..248954c7179
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java b/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java
-index c73e1bf593b..89aa2d95a8a 100644
+index c73e1bf593b..83cfe5c647a 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 @@ -33,6 +33,7 @@ import android.os.Handler;
@@ -243952,7 +244442,7 @@ index c73e1bf593b..89aa2d95a8a 100644
                  sendDisplayDeviceEventLocked(device, DISPLAY_DEVICE_EVENT_CHANGED);
                  // GammaOS: on property changes, also ensure it comes back promptly.
                  if (isGammaTweaksEnabled()) { maybeEarlyWakeUpSurfaceFlinger(); }
-@@ -246,6 +269,141 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -246,6 +269,293 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          }
      }
  
@@ -243989,6 +244479,7 @@ index c73e1bf593b..89aa2d95a8a 100644
 +        }
 +        if (watch == null && device.isGammaosMonitor()) {
 +            mGammaosDockWatches.put(id, new GammaosDockGhost.Watch());
++            gammaosWatchUsbLocked();
 +        }
 +        gammaosArmDockCheckLocked();
 +    }
@@ -244052,33 +244543,14 @@ index c73e1bf593b..89aa2d95a8a 100644
 +            final long id = mGammaosDockWatches.keyAt(i);
 +            final GammaosDockGhost.Watch watch = mGammaosDockWatches.valueAt(i);
 +            final LocalDisplayDevice device = mDevices.get(id);
++            watch.port(mGammaosPortConnected, device != null);
 +            final boolean listed = device == null && watch.removed && reading != null
 +                    && reading.monitor && mSurfaceControlProxy.getPhysicalDisplayToken(id) != null;
 +            switch (watch.step(reading, now, uptime, device != null, listed)) {
-+                case REMOVE: {
-+                    Slog.i(TAG, "GammaOS: monitor gone: DisplayPort link/alt mode lost for "
-+                            + (now - reading.sinceMs) + " ms while HWC reported nothing; "
-+                            + "removing it (display " + id + ")");
-+                    final IBinder token = device.getDisplayTokenLocked();
-+                    watch.removedHere();
-+                    tryDisconnectDisplayLocked(id);
-+                    gammaosDockGhostLocked(id, true);
-+                    // The composer still lists it, powered: switch it off, off this lock, so
-+                    // SurfaceFlinger stops composing for a screen that is not there. Not when it was
-+                    // added again meanwhile (a composer plug-in at the wake): it is in use then.
-+                    getHandler().post(() -> {
-+                        synchronized (getSyncRoot()) {
-+                            if (mDevices.get(id) != null) return;
-+                        }
-+                        try {
-+                            mSurfaceControlProxy.setDisplayPowerMode(token,
-+                                    SurfaceControl.POWER_MODE_OFF);
-+                        } catch (Throwable t) {
-+                            Slog.w(TAG, "GammaOS: could not switch the gone monitor off", t);
-+                        }
-+                    });
++                case REMOVE:
++                    gammaosDockRemoveLocked(id, device, watch, "DisplayPort link/alt mode lost for "
++                            + (now - reading.sinceMs) + " ms while HWC reported nothing");
 +                    break;
-+                }
 +                case READD:
 +                    Slog.i(TAG, "GammaOS: monitor back: DisplayPort alt mode returned for "
 +                            + (now - reading.sinceMs) + " ms and HWC reported no plug-in; "
@@ -244091,10 +244563,180 @@ index c73e1bf593b..89aa2d95a8a 100644
 +        }
 +    }
 +
++    /**
++     * GammaOS: removes a monitor whose dock is gone (GammaosDockGhost.Action.REMOVE), as the
++     * composer's hotplug-out would: LogicalDisplayMapper then arranges the panel as display 0.
++     */
++    private void gammaosDockRemoveLocked(long id, LocalDisplayDevice device,
++            GammaosDockGhost.Watch watch, String why) {
++        Slog.i(TAG, "GammaOS: monitor gone: " + why + "; removing it (display " + id + ")");
++        final IBinder token = device.getDisplayTokenLocked();
++        watch.removedHere();
++        tryDisconnectDisplayLocked(id);
++        gammaosDockGhostLocked(id, true);
++        gammaosArmDockCheckLocked();
++        // The composer still lists it, powered: switch it off, off this lock, so
++        // SurfaceFlinger stops composing for a screen that is not there. Not when it was
++        // added again meanwhile (a composer plug-in at the wake): it is in use then.
++        getHandler().post(() -> {
++            synchronized (getSyncRoot()) {
++                if (mDevices.get(id) != null) return;
++            }
++            try {
++                mSurfaceControlProxy.setDisplayPowerMode(token, SurfaceControl.POWER_MODE_OFF);
++            } catch (Throwable t) {
++                Slog.w(TAG, "GammaOS: could not switch the gone monitor off", t);
++            }
++        });
++    }
++
++    // GammaOS (dock53, GammaosDockGhost.java): the USB-C ports' state from UsbManager, kept from
++    // ACTION_USB_PORT_CHANGED (null: unknown), for the detach check and the wake gate. The ports
++    // are read on the handler thread, never under the display lock.
++    private Boolean mGammaosPortConnected;
++    private boolean mGammaosUsbWatched;
++    private final Runnable mGammaosDetachCheck = this::gammaosDetachCheck;
++
++    /** Listens for USB-C port changes from the first monitor on (once; again if it failed). */
++    private void gammaosWatchUsbLocked() {
++        if (mGammaosUsbWatched) return;
++        mGammaosUsbWatched = true;
++        getHandler().post(() -> {
++            try {
++                getContext().registerReceiver(new android.content.BroadcastReceiver() {
++                    @Override
++                    public void onReceive(Context context, android.content.Intent intent) {
++                        gammaosUsbPortChanged();
++                    }
++                }, new android.content.IntentFilter(
++                        android.hardware.usb.UsbManager.ACTION_USB_PORT_CHANGED),
++                        null, getHandler(), Context.RECEIVER_EXPORTED);   // a protected broadcast
++            } catch (Throwable t) {
++                Slog.w(TAG, "GammaOS: can't watch the USB-C port: " + t);
++                synchronized (getSyncRoot()) {
++                    mGammaosUsbWatched = false;
++                }
++                return;
++            }
++            gammaosUsbPortChanged();
++        });
++    }
++
++    /** The USB-C ports now (GammaosDockGhost.portState). Handler thread, no display lock. */
++    private Boolean gammaosReadPorts() {
++        try {
++            final android.hardware.usb.UsbManager usb =
++                    getContext().getSystemService(android.hardware.usb.UsbManager.class);
++            if (usb == null) return null;
++            int ports = 0;
++            int connected = 0;
++            for (android.hardware.usb.UsbPort port : usb.getPorts()) {
++                final android.hardware.usb.UsbPortStatus status = port.getStatus();
++                if (status == null) continue;
++                ports++;
++                if (status.isConnected()) connected++;
++            }
++            return GammaosDockGhost.portState(ports, connected);
++        } catch (Throwable t) {
++            return null;   // UsbService not up yet
++        }
++    }
++
++    /** A port changed (or the watch began): keep its state; a detach arms the detach check. */
++    private void gammaosUsbPortChanged() {
++        final Boolean connected = gammaosReadPorts();
++        synchronized (getSyncRoot()) {
++            final Boolean before = mGammaosPortConnected;
++            mGammaosPortConnected = connected;
++            for (int i = 0; i < mGammaosDockWatches.size(); i++) {
++                mGammaosDockWatches.valueAt(i).port(connected,
++                        mDevices.get(mGammaosDockWatches.keyAt(i)) != null);
++            }
++            if (!GammaosDockGhost.detachCheckWanted(before, connected)) return;
++            boolean watched = false;
++            for (int i = 0; i < mGammaosDockWatches.size(); i++) {
++                final GammaosDockGhost.Watch w = mGammaosDockWatches.valueAt(i);
++                watched |= w.altSeen && w.portSeen
++                        && mDevices.get(mGammaosDockWatches.keyAt(i)) != null;
++            }
++            if (!watched) return;
++            Slog.i(TAG, "GammaOS: the USB-C port detached with a monitor on it; looking again in "
++                    + GammaosDockGhost.DETACH_MS + " ms");
++            getHandler().removeCallbacks(mGammaosDetachCheck);
++            getHandler().postDelayed(mGammaosDetachCheck, GammaosDockGhost.DETACH_MS);
++        }
++    }
++
++    /** DETACH_MS after a detach: a monitor that had the alternate mode goes if no port is attached. */
++    private void gammaosDetachCheck() {
++        final Boolean connected = gammaosReadPorts();
++        synchronized (getSyncRoot()) {
++            if (connected != null) mGammaosPortConnected = connected;
++            for (int i = mGammaosDockWatches.size() - 1; i >= 0; i--) {
++                final long id = mGammaosDockWatches.keyAt(i);
++                final GammaosDockGhost.Watch watch = mGammaosDockWatches.valueAt(i);
++                final LocalDisplayDevice device = mDevices.get(id);
++                watch.port(connected, device != null);
++                if (watch.detach(connected, device != null) == GammaosDockGhost.Action.REMOVE) {
++                    gammaosDockRemoveLocked(id, device, watch,
++                            "the USB-C port has been detached for " + GammaosDockGhost.DETACH_MS
++                            + " ms while HWC reported nothing");
++                }
++            }
++        }
++    }
++
++    /**
++     * GammaOS (dock53): the wake gate. DEVICE is asked to go from off to on; true when it is a
++     * watched monitor whose dock went while it was off (GammaosDockGhost.Watch.wake): it stays off
++     * and is removed instead, so the wake lights the panel (display 0 again) rather than a
++     * monitor that is not there. The port state is the one kept from the last port change (no USB
++     * call here, under the display lock).
++     *
++     * The removal is posted to the display handler, never done here (review dock53): this runs
++     * inside DisplayManagerService's loops over the logical displays (gammaosWithMirrorsLocked
++     * for a mirroring monitor, LogicalDisplayMapper's event loop through updateLogicalDisplayState),
++     * and a removal deletes a logical display under them. The post runs right after the current
++     * call returns; until then any further request to light the monitor is held here again.
++     */
++    private boolean gammaosDockGoneAtWakeLocked(LocalDisplayDevice device) {
++        final long id = device.mPhysicalDisplayId;
++        final GammaosDockGhost.Watch watch = mGammaosDockWatches.get(id);
++        if (watch == null || mDevices.get(id) != device) return false;
++        final GammaosDockGhost.Reading reading =
++                GammaosDockGhost.parse(SystemProperties.get(GammaosDockGhost.ALT_PROP, ""));
++        final long now = SystemClock.elapsedRealtime();
++        final Boolean port = mGammaosPortConnected;
++        if (watch.wake(reading, now, device.mGammaosOffSinceMs, port, true)
++                != GammaosDockGhost.Action.REMOVE) {
++            return false;
++        }
++        final String why = "woken with the USB-C port "
++                + (port == null ? "unknown" : port ? "attached" : "detached")
++                + " and the alt mode " + (reading == null ? "unknown"
++                        : reading.alt ? "up" : "gone for " + (now - reading.sinceMs) + " ms")
++                + " (HWC reported nothing); the panel wakes instead";
++        if (!watch.wakeRemovalPosted) {
++            watch.wakeRemovalPosted = true;
++            getHandler().post(() -> {
++                synchronized (getSyncRoot()) {
++                    watch.wakeRemovalPosted = false;
++                    // Gone or replaced meanwhile (a hotplug-out, or a composer plug-in): nothing.
++                    if (mGammaosDockWatches.get(id) != watch || mDevices.get(id) != device
++                            || watch.removed) {
++                        return;
++                    }
++                    gammaosDockRemoveLocked(id, device, watch, why);
++                }
++            });
++        }
++        return true;
++    }
++
      static int getPowerModeForState(int state) {
          switch (state) {
              case Display.STATE_OFF:
-@@ -309,6 +467,170 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -309,6 +619,205 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          }
      }
  
@@ -244120,14 +244762,10 @@ index c73e1bf593b..89aa2d95a8a 100644
 +    }
 +
 +    /**
-+     * GammaOS: a monitor's preferred mode size, the first detailed timing of the EDID the kernel
-+     * holds for the DisplayPort connector (GammaosEdid.DP_EDID), or null: unreadable, not an
-+     * EDID, or another display's (its maker and product code aren't the ones SurfaceFlinger gave
-+     * this display). Auto then runs the monitor as before (1080p at 60 Hz first).
++     * GammaOS: the EDID the kernel holds for the DisplayPort connector (GammaosEdid.DP_EDID),
++     * parsed, or null: unreadable or not an EDID.
 +     */
-+    private static int[] gammaosReadNativeSize(
-+            android.hardware.display.DeviceProductInfo product) {
-+        if (product == null) return null;
++    private static GammaosEdid gammaosReadEdid() {
 +        final byte[] data;
 +        try (java.io.FileInputStream in = new java.io.FileInputStream(GammaosEdid.DP_EDID)) {
 +            final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
@@ -244145,22 +244783,61 @@ index c73e1bf593b..89aa2d95a8a 100644
 +        if (edid == null) {
 +            Slog.i(TAG, "GammaOS: no EDID preferred mode in " + GammaosEdid.DP_EDID + " ("
 +                    + data.length + " bytes)");
-+            return null;
 +        }
-+        if (!edid.sameMonitor(product.getManufacturerPnpId(), product.getProductId())) {
++        return edid;
++    }
++
++    /**
++     * GammaOS: the EDID of the monitor with these static info and modes (GammaosEdid.forMonitor),
++     * or null: Auto then runs the monitor as before (1080p at 60 Hz first). With the composer's
++     * DeviceProductInfo it must be that display's maker and product; without it (the RG Cube's
++     * vendor composer never gives one: GET_DISPLAY_IDENTIFICATION_DATA is unsupported) its size
++     * must be offered (dock53, the owner's 1440p monitor started at 1080p: before, this step was
++     * skipped at once with no log).
++     */
++    private static GammaosEdid gammaosMonitorEdid(
++            android.hardware.display.DeviceProductInfo product,
++            SurfaceControl.DisplayMode[] modes) {
++        final GammaosEdid edid = gammaosReadEdid();
++        if (edid == null) return null;
++        final int count = modes == null ? 0 : modes.length;
++        final int[] widths = new int[count];
++        final int[] heights = new int[count];
++        for (int i = 0; i < count; i++) {
++            widths[i] = modes[i].width;
++            heights[i] = modes[i].height;
++        }
++        final GammaosEdid use = GammaosEdid.forMonitor(edid,
++                product == null ? null : product.getManufacturerPnpId(),
++                product == null ? null : product.getProductId(), widths, heights);
++        if (use == null) {
 +            Slog.i(TAG, "GammaOS: " + GammaosEdid.DP_EDID + " is " + edid.pnpId + " "
-+                    + edid.productId + ", not this monitor's");
++                    + edid.productId + " (" + edid.width + "x" + edid.height + "), "
++                    + (product == null ? "a size this display doesn't offer: ignored"
++                            : "not this monitor's"));
 +            return null;
 +        }
 +        Slog.i(TAG, "GammaOS: the monitor's EDID preferred mode is " + edid.width + "x"
-+                + edid.height + "@" + edid.hz);
-+        return new int[] {edid.width, edid.height};
++                + edid.height + "@" + edid.hz + (product != null ? "" : " (no product info from"
++                + " the composer: EDID " + edid.pnpId + " " + edid.productId + " \"" + edid.name
++                + "\", key " + edid.key() + ")"));
++        return use;
 +    }
 +
-+    /** GammaOS: a monitor's preferred mode size from its EDID (gammaosReadNativeSize), or null. */
++    /** GammaOS: a monitor's preferred mode size from its EDID (gammaosMonitorEdid), or null. */
 +    static int[] gammaosMonitorNativeLocked(DisplayDevice device) {
 +        return device instanceof LocalDisplayDevice
 +                ? ((LocalDisplayDevice) device).gammaosNativeSizeLocked() : null;
++    }
++
++    /**
++     * GammaOS (dock53): the key a monitor's stored mode is kept under when the composer gives no
++     * DeviceProductInfo: its EDID's (GammaosEdid.key), or null (no usable EDID, or the composer
++     * gave product info: DisplayManagerService keys on that).
++     */
++    static String gammaosMonitorEdidKeyLocked(DisplayDevice device) {
++        return device instanceof LocalDisplayDevice
++                ? ((LocalDisplayDevice) device).mGammaosEdidKey : null;
 +    }
 +
 +    /**
@@ -244265,7 +244942,7 @@ index c73e1bf593b..89aa2d95a8a 100644
      private final class LocalDisplayDevice extends DisplayDevice {
          private final long mPhysicalDisplayId;
          private final SparseArray<DisplayModeRecord> mSupportedModes = new SparseArray<>();
-@@ -378,6 +700,17 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -378,6 +887,24 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  new DisplayEventReceiver.FrameRateOverride[0];
          private boolean triedSamsungHal = false;
          private ISehSysInputDev samsungSysinput = null;
@@ -244279,11 +244956,18 @@ index c73e1bf593b..89aa2d95a8a 100644
 +        // whenever SurfaceFlinger reports the display's properties (a connect, a hotplug change).
 +        // And whether its Auto skips the native step (gammaosSetMonitorNoNativeLocked).
 +        private int[] mGammaosNativeSize;
++        // GammaOS (review dock53): the native size Auto uses (GammaosEdid.autoNative of the above).
++        private int[] mGammaosAutoNative;
 +        private boolean mGammaosNoNative;
++        // GammaOS (dock53): the key of a monitor the composer gave no DeviceProductInfo for, from
++        // its EDID (gammaosMonitorEdidKeyLocked); null otherwise.
++        private String mGammaosEdidKey;
++        // GammaOS (dock53): the boot clock when this display last went off, for the wake gate.
++        private long mGammaosOffSinceMs = Long.MAX_VALUE;
  
          LocalDisplayDevice(IBinder displayToken, long physicalDisplayId,
                  SurfaceControl.StaticDisplayInfo staticDisplayInfo,
-@@ -469,7 +802,15 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -469,7 +996,41 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          public boolean updateDisplayPropertiesLocked(SurfaceControl.StaticDisplayInfo staticInfo,
                  SurfaceControl.DynamicDisplayInfo dynamicInfo,
                  SurfaceControl.DesiredDisplayModeSpecs modeSpecs) {
@@ -244291,16 +244975,42 @@ index c73e1bf593b..89aa2d95a8a 100644
 +            mGammaosListsMonitorModes = !staticInfo.isInternal
 +                    && LogicalDisplayMapper.gammaosExternalIsMonitor(
 +                            staticInfo.deviceProductInfo != null);
-+            final int[] nativeSize = mGammaosListsMonitorModes
-+                    ? gammaosReadNativeSize(staticInfo.deviceProductInfo) : null;
-+            // A new native size can change what Auto holds: DisplayManagerService hears of it.
-+            boolean changed = !Arrays.equals(nativeSize, mGammaosNativeSize);
++            // Without product info, the EDID read at connect (fresh: the kernel reads it then) is
++            // kept for the life of this device (review dock53): a later failed or stale read must
++            // not move the monitor's key, its stored mode or Auto's native size.
++            final boolean keepEdid = mGammaosListsMonitorModes && GammaosEdid.keepFirst(
++                    mGammaosEdidKey, staticInfo.deviceProductInfo != null);
++            final GammaosEdid edid = mGammaosListsMonitorModes && !keepEdid ? gammaosMonitorEdid(
++                    staticInfo.deviceProductInfo, dynamicInfo.supportedDisplayModes) : null;
++            final int[] nativeSize = keepEdid ? mGammaosNativeSize
++                    : edid == null ? null : new int[] {edid.width, edid.height};
++            final String edidKey = keepEdid ? mGammaosEdidKey
++                    : edid == null || staticInfo.deviceProductInfo != null ? null : edid.key();
++            // A new native size or key can change what Auto holds and what is stored for the
++            // monitor: DisplayManagerService hears of it.
++            // Auto's native size: never above 1080p from the EDID alone unless the owner opted in
++            // (GammaosEdid.autoNative, review dock53). Read here, at a display change, never per
++            // frame.
++            final int[] autoNative = GammaosEdid.autoNative(nativeSize,
++                    staticInfo.deviceProductInfo != null,
++                    SystemProperties.getBoolean(GammaosEdid.EDID_NATIVE_PROP, false));
++            if (nativeSize != null && autoNative == null
++                    && !Arrays.equals(nativeSize, mGammaosNativeSize)) {
++                Slog.i(TAG, "GammaOS: Auto keeps 1080p first for the EDID's " + nativeSize[0] + "x"
++                        + nativeSize[1] + " (no product info; " + GammaosEdid.EDID_NATIVE_PROP
++                        + " is off)");
++            }
++            boolean changed = !Arrays.equals(nativeSize, mGammaosNativeSize)
++                    || !Arrays.equals(autoNative, mGammaosAutoNative)
++                    || !java.util.Objects.equals(edidKey, mGammaosEdidKey);
 +            mGammaosNativeSize = nativeSize;
++            mGammaosAutoNative = autoNative;
++            mGammaosEdidKey = edidKey;
 +            changed |= updateDisplayModesLocked(
                      dynamicInfo.supportedDisplayModes, dynamicInfo.preferredBootDisplayMode,
                      dynamicInfo.activeDisplayModeId, dynamicInfo.renderFrameRate, modeSpecs);
              changed |= updateStaticInfo(staticInfo);
-@@ -497,8 +838,15 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -497,8 +1058,15 @@ final class LocalDisplayAdapter extends DisplayAdapter {
              // Build an updated list of all existing modes.
              ArrayList<DisplayModeRecord> records = new ArrayList<>();
              boolean modesAdded = false;
@@ -244316,7 +245026,7 @@ index c73e1bf593b..89aa2d95a8a 100644
                  List<Float> alternativeRefreshRates = new ArrayList<>();
                  for (int j = 0; j < displayModes.length; j++) {
                      SurfaceControl.DisplayMode other = displayModes[j];
-@@ -686,6 +1034,10 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -686,6 +1254,10 @@ final class LocalDisplayAdapter extends DisplayAdapter {
          private int getLogicalDensity() {
              DensityMapping densityMapping = getDisplayDeviceConfig().getDensityMapping();
              if (densityMapping == null) {
@@ -244327,7 +245037,7 @@ index c73e1bf593b..89aa2d95a8a 100644
                  return (int) (mStaticDisplayInfo.density * 160 + 0.5);
              }
  
-@@ -831,6 +1183,53 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -831,6 +1403,53 @@ final class LocalDisplayAdapter extends DisplayAdapter {
              }
          }
  
@@ -244355,7 +245065,7 @@ index c73e1bf593b..89aa2d95a8a 100644
 +        }
 +
 +        private int[] gammaosAutoNativeSizeLocked() {
-+            return mGammaosNoNative ? null : mGammaosNativeSize;
++            return mGammaosNoNative ? null : mGammaosAutoNative;
 +        }
 +
 +        /** The mode the composer set when this display connected, null if it isn't listed. */
@@ -244381,7 +245091,7 @@ index c73e1bf593b..89aa2d95a8a 100644
          @Override
          public DisplayDeviceInfo getDisplayDeviceInfoLocked() {
              final boolean forceDesktop = isForceDesktopEnabledSafe();
-@@ -957,7 +1356,8 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -957,7 +1576,8 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  mInfo.flags |= DisplayDeviceInfo.FLAG_TRUSTED;
                  // GammaOS: Secondary fixed panel is its own group AND presentation-capable
                  // even if it's an INTERNAL local display (stock behaviour on dual-screen devices).
@@ -244391,7 +245101,25 @@ index c73e1bf593b..89aa2d95a8a 100644
                      mInfo.flags |= DisplayDeviceInfo.FLAG_OWN_DISPLAY_GROUP;
                      mInfo.flags |= DisplayDeviceInfo.FLAG_PRESENTATION;
                      // Also show system decor when dev toggle demands it (keeps previous behavior)
-@@ -1069,7 +1469,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -999,6 +1619,17 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+             // Assume that the brightness is off if the display is being turned off.
+             assert state != Display.STATE_OFF
+                     || brightnessState == PowerManager.BRIGHTNESS_OFF_FLOAT;
++            // GammaOS (dock53): a monitor whose dock went while it was off is removed at the
++            // wake instead of powered on (gammaosDockGoneAtWakeLocked, which posts the removal
++            // and keeps it off meanwhile); the time it went off is what Nano's flag is compared
++            // with.
++            if (mState == Display.STATE_OFF && state != Display.STATE_OFF
++                    && gammaosDockGoneAtWakeLocked(this)) {
++                return null;
++            }
++            if (state == Display.STATE_OFF && mState != Display.STATE_OFF) {
++                mGammaosOffSinceMs = SystemClock.elapsedRealtime();
++            }
+             final boolean stateChanged = (mState != state);
+             final boolean brightnessChanged = mBrightnessState != brightnessState
+                     || mSdrBrightnessState != sdrBrightnessState;
+@@ -1069,7 +1700,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                          }
   
                          // GammaOS: Defer follower ON until the primary display has reported ON.
@@ -244402,7 +245130,7 @@ index c73e1bf593b..89aa2d95a8a 100644
                              boolean shouldDefer = false;
                              synchronized (getSyncRoot()) {
                                  shouldDefer = !LocalDisplayAdapter.this.mPrimaryReportedOn;
-@@ -1340,6 +1742,16 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -1340,6 +1973,16 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  // a valid mode.
                  return;
              }
@@ -244419,7 +245147,7 @@ index c73e1bf593b..89aa2d95a8a 100644
  
              // Find the mode Id based on the desired mode specs. In case there is more than one
              // mode matching the mode spec, prefer the one that is in the default mode group.
-@@ -1536,6 +1948,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -1536,6 +2179,9 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                  pw.println("  " + mSupportedModes.valueAt(i));
              }
              pw.println("mSupportedColorModes=" + mSupportedColorModes);
@@ -244429,7 +245157,7 @@ index c73e1bf593b..89aa2d95a8a 100644
              pw.println("mDisplayDeviceConfig=" + mDisplayDeviceConfig);
          }
  
-@@ -1765,6 +2180,7 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+@@ -1765,6 +2411,7 @@ final class LocalDisplayAdapter extends DisplayAdapter {
                      tryConnectDisplayLocked(physicalDisplayId);
                  } else {
                      tryDisconnectDisplayLocked(physicalDisplayId);

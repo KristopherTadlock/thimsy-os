@@ -1699,9 +1699,10 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   gammaos-monitor-mode try 1920 1080 50` tries one.
 - `EDID_1440=0` (with `SYSTEM_IMG`) gives the DisplayPort driver's 2560x1440
   the mode table's own timing again (59.93 Hz, 297 MHz: build 43's module,
-  `TABLE1440_SHA256` in `scripts/sprd_drm.py`, `47ad1bd2...`). Unset, the
+  `TABLE1440_SHA256` in `scripts/sprd_drm.py`; `2afb8274...` with build 53's
+  fix G, `47ad1bd2...` before it). Unset, the
   default, follows `EDID1440`, which is on by default in build 44
-  (`a26a8f82...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
+  (`3576c5d6...` with fix G, `a26a8f82...` before it): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
   used instead, when the Cube can drive it. It has not run on an RG Cube yet
   (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
   build keeps the release's name, with or without `EDID_1440=0`.
@@ -1774,14 +1775,17 @@ The tools it uses:
   4:2:0, each only when the monitor lists it, with 1080p60 the only
   preferred mode) and sets the display clock again on a mode change
   (External monitors, below); recovery's copy never does. Both copies get
-  the rest: the interrupt guard, the hot-plug fix, fix E and fix F. Each copy
+  the rest: the interrupt guard, the hot-plug fix, fix E, fix F and fix G
+  (build 53: an unplug while DisplayPort is off is reported, and DisplayPort
+  audio refuses while the controller is unpowered). Each copy
   must be, byte for byte, the module `RELEASE_SHA256` in
-  `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F and EDID1440,
-  `a26a8f82...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
-  `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
-  stops. `EDID_1440=0` gives `vendor_dlkm` build 43's module instead
-  (`47ad1bd2...`, `TABLE1440_SHA256`: 2560x1440 always at the table's 59.93
-  Hz timing).
+  `scripts/sprd_drm.py` pins (MOD-Y1-E with fixes F and G and EDID1440,
+  `3576c5d6...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  `2af6bc5d...`, for recovery and for `vendor_dlkm` without it; before fix G
+  they were `a26a8f82...` and `ffa6102f...`), or the build
+  stops. `EDID_1440=0` gives `vendor_dlkm` build 43's 2560x1440 timing instead
+  (`2afb8274...`, `TABLE1440_SHA256`, `47ad1bd2...` before fix G: 2560x1440
+  always at the table's 59.93 Hz timing).
 - `scripts/sprd_cm.py` is the patch to the vendor charger manager
   (`sprd-charger-manager.ko`, Charging, below). `scripts/patch_vendor_dlkm.py`
   applies it (CM12: PDHUB and PD10W) to the `vendor_dlkm` copy, which boot
@@ -2500,8 +2504,14 @@ E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
 fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` (with `EDID_1440=0`)
 builds MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
 1440p from the EDID (build 44 test)).
-Recovery gets its own copy without the extra modes (`ffa6102f...`: the
-interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
+Build 53 adds fix G to every copy (`3576c5d6...` and recovery's `2af6bc5d...`;
+OWNER_DECISIONS_45.md dock53-3): a dock pulled while the screens sleep left the
+driver's state "connected" (no interrupt could tell it), so the platform kept
+the monitor and its sound, and a game that started sound later crashed the
+kernel. Now that unplug is reported as an awake one is, and DisplayPort audio
+refuses while the controller is unpowered. Not run on an RG Cube yet.
+Recovery gets its own copy without the extra modes (`ffa6102f...` before fix
+G: the interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
 recovery copy (`4c2b7eb7...`, before the guard and fix E) and hasn't run on
 an RG Cube yet.
 
@@ -2578,7 +2588,9 @@ listed again, so a 1440p monitor shows "Auto (2560 x 1440)" and no other
 2560 x 1440 row. In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
 monitor at its own resolution: the size of the first detailed timing in its
 EDID (read from `/sys/class/drm/card0-DP-1/edid` when it connects, and used
-only when the EDID's maker and product code are the monitor's), at the rate
+only when the EDID's maker and product code are the monitor's; the RG Cube's
+composer never reports those, so there, since build 53, the EDID is used when
+the size Auto would pick from it is one the monitor offers, else ignored), at the rate
 nearest 60 Hz that the Cube offers at that size, 50 Hz or more. Auto's row
 names what Auto picks. When Auto does not run the monitor's own size (a 4K
 TV, below), the entry at that size says "(native)". A kept mode that is
@@ -2628,10 +2640,12 @@ another one.
   window) hung the Cube at 1440p until it rebooted. 1920 x 1080 and lower
   keep the display controller's own composition.
 - **Kept modes** are remembered per monitor model (the maker, product, year
-  and name it reports; two monitors of the same model share one), and come
+  and name it reports, or, on the RG Cube, whose composer reports none, the
+  same four read from its EDID since build 53; two monitors of the same model
+  share one), and come
   back at the next connect unless the link no longer carries them (another
   hub, say), when that connection uses Auto. A monitor that reports none of
-  that keeps its mode until it is unplugged. If the system crashes or hangs
+  that and has no usable EDID keeps its mode until it is unplugged. If the system crashes or hangs
   before a kept mode set at connect has been on for 20 s, the next start uses
   Auto and forgets that mode, so a mode that crashes the Cube doesn't come
   back at every docked boot. Unplugging the monitor in that time keeps the
