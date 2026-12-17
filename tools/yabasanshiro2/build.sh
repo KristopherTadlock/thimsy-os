@@ -39,7 +39,7 @@ YABA_VERSION=1.20.55
 YABA_URL=https://d1t36rsydvwkyk.cloudfront.net/yabasanshiro-src-1.20.55.tar.gz
 YABA_SHA256=94915a227d9f770b1a3bd1cf3dc739df1e28a7f19343c796b2726f4a3ae4523f
 # Bump when the patch set or the build recipe changes, so each build has its own file name.
-THIMSY_BUILD=6
+THIMSY_BUILD=7
 # path in the source, repository, commit, tag: the submodules .gitmodules
 # names, at the newest releases that built (the official history that says
 # which revision devMiyax uses was not reachable).

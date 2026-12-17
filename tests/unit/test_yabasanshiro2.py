@@ -165,7 +165,7 @@ class YabaSanshiro2Hotkeys(util.TestCase):
         self.assertEqual([name for name, _ in series()][4:],
                          [self.PATCH, "0006-one-render-request-at-a-time.sh", "0007-game-code-from-the-file.sh",
                           "0008-center-on-a-square-screen.sh", "0009-fast-forward-as-fast-as-the-cpu.sh",
-                          SHADER_PATCH])
+                          SHADER_PATCH, LIST_PATCH])
         self.assertGreaterEqual(int(var("THIMSY_BUILD")), 5)
 
     def test_patch_applies_to_the_expected_shape_and_refuses_twice(self):
@@ -2076,12 +2076,12 @@ int main(int argc, char** argv)
 
 
 # ---- 0011: every game in the list (owner 2026-12-16: "yabasanshiro's game library is not preseeded") ----
-# HELD (review53): lifting the free build's three-game limit is the owner's call (OWNER_DECISIONS_45.md
-# romseed53-7, open question), so the patch waits in held/, outside the series. Its own tests still run there,
-# so it is ready if the owner says yes.
+# Shipped in build 7 (owner decision 2026-12-17: "Yes remove the cap"; OWNER_DECISIONS_45.md romseed53-7).
+# Held outside the series from review53 until then, as lifting the free build's three-game limit was the
+# owner's call.
 
 LIST_PATCH = "0011-every-game-in-the-list.sh"
-LIST_DIR = os.path.join(TOOL, "held")
+LIST_DIR = PATCHES
 GRADLE = "yabause/src/android/app/build.gradle"
 SLOTS = KT_DIR + "/FreeGameSlots.kt"
 # The lines 0011 anchors on, as the 1.20.55 source has them (CRLF); no earlier patch changes them.
@@ -2122,8 +2122,8 @@ def run_list_patch(top):
 
 
 class YabaSanshiro2EveryGame(util.TestCase):
-    """0011, held: the free build plays only the first three games of its list (by arrival) and shows the rest
-    locked; the held patch makes FreeGameSlots unlimited and MAX_FREE_GAMES Integer.MAX_VALUE."""
+    """0011, build 7: the free build plays only the first three games of its list (by arrival) and shows the
+    rest locked; the patch makes FreeGameSlots unlimited and MAX_FREE_GAMES Integer.MAX_VALUE."""
 
     def setUp(self):
         super().setUp()
@@ -2208,8 +2208,9 @@ class YabaSanshiro2EveryGame(util.TestCase):
         import tempfile
         if not os.path.isdir(REAL_SOURCE):
             self.skipTest(f"no unpacked YabaSanshiro 1.20.55 source at {REAL_SOURCE}")
-        for name, _ in series():
-            self.assertNotEqual(LIST_PATCH, name)
+        names = [n for n, _ in series()]
+        self.assertEqual(LIST_PATCH, names[-1])
+        for name in names[:-1]:
             body = read("patches", name)
             for word in ("MAX_FREE_GAMES", "FreeGameSlots", "hasNoLimit"):
                 self.assertNotIn(word, body, name)
@@ -2235,29 +2236,45 @@ class YabaSanshiro2EveryGame(util.TestCase):
         finally:
             shutil.rmtree(top, ignore_errors=True)
 
-    def test_held_out_of_the_series(self):
-        """review53: not built until the owner decides (no series line, no file in patches/, build 6 kept)."""
+    def test_in_the_series_last_in_build_7(self):
+        """Owner decision 2026-12-17 ("Yes remove the cap"): the series' last line, the file in patches/ (no
+        held/ folder left), build 7, and the header says so."""
         names = [n for n, _ in series()]
-        self.assertNotIn(LIST_PATCH, names)
-        self.assertNotIn(LIST_PATCH, os.listdir(PATCHES))
-        self.assertEqual("6", var("THIMSY_BUILD"))
-        body = read("held", LIST_PATCH)
-        self.assertIn("# HELD, not in patches/series (review53)", body)
+        self.assertEqual(LIST_PATCH, names[-1])
+        self.assertEqual(1, names.count(LIST_PATCH))
+        self.assertIn(LIST_PATCH, os.listdir(PATCHES))
+        self.assertFalse(os.path.exists(os.path.join(TOOL, "held")))
+        self.assertEqual("7", var("THIMSY_BUILD"))
+        body = read("patches", LIST_PATCH)
+        self.assertIn('# Shipped in Thimsy build 7 (owner decision 2026-12-17: "Yes remove the cap";', body)
+        self.assertIn("romseed53-7", body)
+        self.assertNotIn("# HELD", body)
         self.assertIn("set -euo pipefail", body)
         self.assertIn("for s in (g, f):\n    s.save()", body)   # both checked before either is written
+        reason = dict(series())[LIST_PATCH]
+        self.assertIn('"Yes remove the cap"', reason)
+        self.assertIn("Integer.MAX_VALUE", reason)
 
     def test_docs(self):
         readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
         sec = readme[readme.index("YabaSanshiro 2 (package `org.devmiyax.yabasanshioro2`"):]
         sec = sec[:sec.index("\n\nThe [MaliSX2]")]
-        for text in ("Saturn folders", "first three games", "owner's decision"):
+        for text in ("Saturn folders", "first three games", "Thimsy's build 7 lifts that limit", LIST_PATCH,
+                     "owner's decision of 2026-12-17", "lists\nand plays every game in its list"):
             self.assertIn(text, sec)
-        self.assertNotIn("Thimsy's build 7", sec)
+        for text in ("not taken yet", "held/"):
+            self.assertNotIn(text, sec)
         todo = util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True)
-        self.assertNotIn("YabaSanshiro 2 build 7 lists every Saturn game", todo)
+        self.assertIn("YabaSanshiro 2 build 7 lists every Saturn game", todo)
+        self.assertIn("every Saturn game in the list is playable (none locked)", todo)
+        self.assertIn("Nano's library seeding still lists them", todo)
+        self.assertNotIn("yabasanshiro2/held", todo)
         decisions = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
         entry = decisions[decisions.index("### romseed53-7"):]
         entry = entry[:entry.index("\n### ")]
         self.assertIn(LIST_PATCH, entry)
-        self.assertIn("Open owner question (review53)", entry)
-        self.assertNotIn("Chosen: `hasNoLimit` is true", entry)
+        self.assertIn('answered 2026-12-17', entry)
+        self.assertIn('"Yes remove the cap"', entry)
+        self.assertIn("Chosen: `hasNoLimit` is true", entry)
+        self.assertNotIn("Open owner question (review53), not decided: lift that limit", entry)
+        self.assertNotIn("yabasanshiro2/held", entry)

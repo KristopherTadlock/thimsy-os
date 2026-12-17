@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# HELD, not in patches/series (review53): the three-game limit is what the free
-# build sells (its banner: subscribe to unlock your whole library), and the owner
-# reported only that the library was not preseeded; whether Thimsy's build lifts
-# it is the owner's call (OWNER_DECISIONS_45.md romseed53-7, open question). As
-# written it also lifts the free build's "add a game file" and SMB-import limits
-# (they compare with MAX_FREE_GAMES); the narrower choice is FreeGameSlots only.
-# To ship it once decided: move it to patches/, add its series line, bump
-# THIMSY_BUILD, and point tests/unit/test_yabasanshiro2.py's LIST_DIR at patches.
+# Shipped in Thimsy build 7 (owner decision 2026-12-17: "Yes remove the cap";
+# OWNER_DECISIONS_45.md romseed53-7). It waited outside the series from review53
+# until then: the three-game limit is what the free build sells (its banner:
+# subscribe to unlock your whole library), so lifting it was the owner's call.
+# As written it also lifts the free build's "add a game file" and SMB-import
+# limits (they compare with MAX_FREE_GAMES); kept so, the patch as written, not
+# the narrower FreeGameSlots-only choice.
 # Edit of the source tree (argument 1), as a script because the source's files
 # have CRLF line endings. The free build lists every game it finds but plays only
 # three of them (owner 2026-12-16: "yabasanshiro's game library is not

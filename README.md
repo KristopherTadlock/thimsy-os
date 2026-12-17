@@ -300,18 +300,18 @@ repo's `app-mirror-2` release. That APK is signed with a throwaway key, not
 Thimsy's. Nano gives it the Saturn folders (YabaSanshiro 2's game folders, see
 the emulators' ROM folders below), so every game is in its list the first time
 it opens. The free app plays only the first three games of its list from its own
-screen (the rest show locked; a subscription or the Pro build unlocks them), and
-lifting that limit in Thimsy's build is the owner's decision, not taken yet
-(OWNER_DECISIONS_45.md romseed53-7; the patch waits in
-`tools/yabasanshiro2/held/`). Its other Pro-only features (cloud backup, cheats,
-adding a folder or rescanning from its own menu, starting a game from a
-shortcut by content URI) are unchanged too. Nano starts a game by file path (the
-app's own `FileNameEx`, which the limit does not reach), and the app is on the
-All files access lists. Setup's BIOS installer copies the
-Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
+screen (the rest show locked; a subscription or the Pro build unlocks them).
+Thimsy's build 7 lifts that limit (patch `0011-every-game-in-the-list.sh`, the
+owner's decision of 2026-12-17, OWNER_DECISIONS_45.md romseed53-7), so it lists
+and plays every game in its list, and its "add a game file" and SMB import have
+no limit either. Its other Pro-only features (cloud backup, cheats, adding a
+folder or rescanning from its own menu, starting a game from a shortcut by
+content URI) are unchanged. Nano starts a game by file path (the app's own
+`FileNameEx`), and the app is on the All files access lists. Setup's BIOS
+installer copies the Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
 without it the app runs a built-in BIOS that cannot start most games.
 
-YabaSanshiro 2 has **custom shaders** (Thimsy build 6, patch
+YabaSanshiro 2 has **custom shaders** (since Thimsy build 6, patch
 `0010-custom-shader.sh`). In its Settings (and per game in the game's own
 settings), Filter has a **Custom shader** choice, and the setting under it,
 **Custom shader file**, picks the shader. The choice is saved as the file's
@@ -686,7 +686,8 @@ games folder stays scanned too); before writing them for the first time Nano
 also sets its version note (`app_metadata.xml`), because the app resets every
 setting at a first start that finds settings and no note. YabaSanshiro 2 scans
 its folders itself each time its list opens (it reads each new game's header
-once, no download; see YabaSanshiro 2 above for its three-game limit). When
+once, no download; Thimsy's build 7 has no three-game limit: see YabaSanshiro 2
+above). When
 Nano makes its settings file, the app's own default games folder
 (`Android/media/<package>/games/`, and the card's) is not written into the list
 of folders its settings screen shows, as the app would at a normal first start;
@@ -2440,7 +2441,7 @@ form that belongs to no account; with no Google Play services no ad loads. It wr
 - `YabaSanshiro2-LICENSE.txt` (the distribution's GPL texts) and `SHA256SUMS`.
 
 To mirror a build: upload those files to a release of this repo (`app-mirror-2`
-has thimsy1 and thimsy2, and a `SHA256SUMS` listing both), then put the APK's file name, `url` and `sha256` in its line in
+has thimsy1 to thimsy7; its `SHA256SUMS` lists only thimsy1 and thimsy2 so far, add each new build's lines to it), then put the APK's file name, `url` and `sha256` in its line in
 `mods/added-apps.txt` (`source=` is the mirrored source tarball) and bump
 `THIMSY_BUILD` in `tools/yabasanshiro2/build.sh` before the next patch set.
 

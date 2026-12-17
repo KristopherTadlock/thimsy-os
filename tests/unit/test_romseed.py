@@ -397,10 +397,11 @@ class RomSeedSeedlessAndYaba(util.TestCase):
     def test_the_build_keeps_the_version_code(self):
         """The note's value is YabaSanshiro 2's versionCode; no patch changes it (a different one would still
         stop the reset, which only looks for 0, but the note should say the truth)."""
-        for sub in ("patches", "held"):   # the held patches too (review53: 0011 waits for the owner there)
-            tool = os.path.join(util.ROOT, "tools", "yabasanshiro2", sub)
-            for name in os.listdir(tool):
-                self.assertNotIn("versionCode", util.slurp(os.path.join(tool, name), text=True), name)
+        tool = os.path.join(util.ROOT, "tools", "yabasanshiro2", "patches")   # 0011 too (build 7, 2026-12-17)
+        names = os.listdir(tool)
+        self.assertIn("0011-every-game-in-the-list.sh", names)
+        for name in names:
+            self.assertNotIn("versionCode", util.slurp(os.path.join(tool, name), text=True), name)
 
     def test_docs(self):
         od = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
@@ -416,10 +417,15 @@ class RomSeedSeedlessAndYaba(util.TestCase):
         todo = util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True)
         self.assertIn("(romseed53-7", todo)
         self.assertIn("SeedlessDS lists the DS games the first time it opens", todo)
-        # review53: lifting YabaSanshiro 2's free limit is an open owner question, not a decision.
-        self.assertIn("it lists every Saturn game after its own short scan (three playable from its screen", todo)
-        self.assertIn("6b. On hold until the owner decides on the limit", todo)
-        self.assertIn("Open owner question (review53), not decided: lift that limit", sec)
+        # Owner decision 2026-12-17 ("Yes remove the cap"): build 7 lifts YabaSanshiro 2's free limit.
+        self.assertIn("it lists every Saturn game after its own short scan (every one playable from its screen, "
+                      "none locked", todo)
+        self.assertNotIn("three playable from its screen", todo)
+        self.assertNotIn("6b. On hold until the owner decides on the limit", todo)
+        self.assertIn("6b. YabaSanshiro 2 build 7 lists every Saturn game", todo)
+        self.assertNotIn("Open owner question (review53), not decided: lift that limit", sec)
+        self.assertIn('Owner question (review53), answered 2026-12-17: lift that limit', sec)
+        self.assertIn('"Yes remove the cap"', sec)
         self.assertIn("Open owner question (review53): adding a game folder is Pro-only", sec)
         self.assertIn("RENAME_NOREPLACE", sec)
 
