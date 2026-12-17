@@ -26,7 +26,12 @@ in any version is recognised and updated, and one the user saved is left alone.
 
 The table (games.json "games") is edited by hand: {"id3", "profile" ("default" = no file, the
 Wii Remote 1 default), "sidevice0" (0 unplugs the GameCube pad for that game, else null),
-"title", "reason"}. Apache 2.0, as the repository.
+"title", "reason", "actions"}. "actions" (wiibmap53): [{"control", "action", "basis"}], what each
+Wii control does in the game for Nano's Button Map: control a key or group the game's profile binds
+(as the .ini spells it: "Buttons/A", "Shake", "Nunchuk/Stick", "Swing/Forward"), action 1-3 English
+words of at most 24 characters, basis "reason", "known" or "estimate" (Nano leaves estimates out
+until they are checked on the Cube). --check also lints them (action_problems). Apache 2.0, as the
+repository.
 """
 
 import hashlib
@@ -323,6 +328,53 @@ def wanted(nano_dir):
     return out
 
 
+# Profile keys that are settings, not inputs: an action can't name them.
+SETTING_KEYS = ("Device", "Extension", "Options/Sideways Wiimote", "IR/Dead Zone", "IR/Relative Input", "IR/Auto-Hide",
+                "Tilt/Angle", "Rumble/Motor")
+BASES = ("reason", "known", "estimate")
+
+
+def bound_controls(profile_name):
+    """The input keys a profile binds (non-empty, settings left out; Options/Upright Wiimote counts only
+    as an expression, the Mario Galaxy toggle)."""
+    keys = set()
+    for k, v in PROFILES[profile_name][1]:
+        if not v.strip() or k in SETTING_KEYS:
+            continue
+        if k == "Options/Upright Wiimote" and v.strip().lower() in ("true", "false"):
+            continue
+        keys.add(k)
+    return keys
+
+
+def action_problems(games):
+    """What is wrong with the games' "actions": a control the game's profile does not bind (a key, or a
+    group with a bound key under it), an action that is not 1-3 words of at most 24 characters, a
+    control named twice, a basis not one of BASES."""
+    problems = []
+    for g in games["games"]:
+        acts = g.get("actions", [])
+        if not isinstance(acts, list):
+            problems.append("%s: actions is not a list" % g["id3"])
+            continue
+        prof = "Thimsy Nunchuk" if g["profile"] == "default" else g["profile"]
+        keys = bound_controls(prof) if prof in PROFILES else set()
+        seen = set()
+        for a in acts:
+            c, text, basis = a.get("control", ""), a.get("action", ""), a.get("basis", "")
+            where = "%s %s" % (g["id3"], c)
+            if c in seen:
+                problems.append(where + ": named twice")
+            seen.add(c)
+            if c not in keys and not any(k.startswith(c + "/") for k in keys):
+                problems.append(where + ": not bound by " + prof)
+            if not text or len(text) > 24 or len(text.split()) > 3 or text != " ".join(text.split()):
+                problems.append(where + ": action must be 1-3 words, at most 24 characters")
+            if basis not in BASES:
+                problems.append(where + ": basis must be one of " + ", ".join(BASES))
+    return problems
+
+
 def check(want):
     stale = []
     for path, text in want.items():
@@ -441,6 +493,10 @@ def main(argv):
     want = wanted(argv[2] if len(argv) == 3 else None)
     stale = check(want)
     if argv[1] == "--check":
+        problems = action_problems(load_games())
+        if problems:
+            print("wii_layouts: actions: " + "; ".join(problems))
+            return 1
         if stale:
             print("wii_layouts: out of date: " + ", ".join(stale))
             return 1

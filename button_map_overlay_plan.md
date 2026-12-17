@@ -1050,3 +1050,37 @@ Total: about 20-27 working days. Phases 1-2 can start before any device time and
 5. **Azahar has no default bindings** until Auto-map is run.
 6. **SeedlessDS is open source** (GPL-3, SapphireRhodonite/SeedlessDS tag 1.0.1).
 7. **The hotkey row labels "A/B/X/Y" are Android keycodes.** With gammapad off, "A" is the button printed B (`nano/NanoMenuPS3Menu.cpp:9454-9457`). The new Button Map row is labelled by position and print to avoid this. The existing rows could get the same labels.
+
+## Per-game labels (wiibmap53, owner requests 2026-12-16)
+
+What each control does in one game, in a third column "In game" (shown only when a row has a label, so
+maps without labels look as before) and after the keys on the drawing's chips ("B · Jump", clipped at 14
+characters). Code: `NanoButtonLabels.h/.cpp` (keys, the file, cleaning, the order), `NanoButtonLabelEdit.h/.cpp`
+(the edit mode), the readers and `build()` (Row.control, labelDefault, labelUser), `NanoButtonMapArt` (the
+column, chips, edit highlight, the No / Yes box), `NanoMenuButtonMap.cpp` (the glue).
+
+- **Ids.** Each row has a stable id, never shown: Dolphin's key as its .ini spells it ("Buttons/A",
+  "Nunchuk/Stick", "Shake", "IR" the pointer, "Options/Upright Wiimote"), "GCPad/<key>" for the GameCube
+  pad, an arcade game button "button<k>" (whatever core and device type: labels follow the game button),
+  "pad:<id>" for a macro or a pad extra, "axis:<axis>", "coin", "start", "stick"; else the anchor id
+  ("btn-a", "stick-l:up"), or "name:<English name>". A D-pad or stick folds into one row (id: the group,
+  "D-Pad", "dpad") only when its four directions have the same label.
+- **Order.** The user's label of the id or an alias, then of its group, then Thimsy's (an arcade game's
+  button name, as the console column showed it before, translated as before; a Wii game's action, English).
+- **Wii actions.** `mods/dolphin-wii/games.json` "actions": [{"control","action","basis"}], linted by
+  `wii_layouts.py --check` (every control bound by the game's profile, 1-3 words, at most 24 characters).
+  Shown only while the profile in force has the extension and orientation of the game's Thimsy profile;
+  "estimate" ones wait for a check on the Cube. A motion group whose keys have different labels splits
+  ("Swing forward | R3 | Thrust").
+- **Keys of games.** "dolphin:<id3>", "psp:<disc id>", "arcade:<set>", "<system>:<file stem>" (lower-cased,
+  disc numbers removed), "app:<package>"; "" (not editable) for a game not known.
+- **The file.** `{"version":1,"items":[{"game","title","rom","updated","labels":{id: label}}]}`, read at every
+  map open (never per frame), written per change (tmp, fsync, rename, 0600), never over a file that does
+  not read or is from a newer version. `/data/system/nano_button_labels.json`, or `<ES-DE>/nano/button_labels.json`
+  in store mode (Move ES-DE to microSD merges it by "game", like names.json).
+- **Editing.** North in the map (shown in the footer when the game is known and the file can be written),
+  the Quick Menu's Button Map row over a game (opens the map as the chord over the Quick Menu does), and
+  Game Options > Button Labels (straight in edit mode; leaving it closes the map). OK edits (Nano's keyboard,
+  prefilled), North resets the row, Select resets all (No / Yes, on No), Back leaves; one level a press.
+  Taps select and edit. The map's rules stay: no pause, the pad's buttons by position, Back held 3 s closes
+  everything.

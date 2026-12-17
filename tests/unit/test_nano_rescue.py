@@ -158,7 +158,7 @@ class Programs(util.TestCase):
         # The Button Map opened in place from a single screen Quick Menu asks again (review: nothing on that
         # path called overlayPauseApp); Dual Screen still goes through overlayMenuRaised (no pause, R2).
         bmap_open = text(NANO + "/NanoMenuButtonMap.cpp")
-        bmap_open = bmap_open[bmap_open.index("bool NanoMenu::bmapChordKey("):]
+        bmap_open = bmap_open[bmap_open.index("bool NanoMenu::bmapOpenHere("):]   # the chord's body (wiibmap53)
         bmap_open = bmap_open[:bmap_open.index("\n}\n")]
         raised = bmap_open.index("if (mDualTouchOnly) overlayMenuRaised(nanosuspend::RaiseKind::ButtonMap);")
         again = bmap_open.index("else if (nanosuspend::bmapAsksSuspendAgain(overGame, mDualTouchOnly, mSecondPadRaise, "

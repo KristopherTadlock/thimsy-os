@@ -2035,3 +2035,67 @@ The owner's decisions today: recompile Dolphin from source instead of shipping t
 - Chosen: `mods/added-apps.txt` installs `dolphin-2609-382-a33da0457-thimsy3.apk` from this repo's mirror. The mirror release and the sha256 are placeholders (`TO-FILL-AFTER-BUILD`) until the owner's signed build is mirrored: `tests/unit/test_dolphin.py` fails and `40-added-apps.sh` refuses the line until then, so no image is built with a line that cannot be downloaded.
 - Signing: the release Thimsy ships is signed with the project's key, which the owner holds: the owner (or the lead with the owner's key) runs `docker compose run --rm -e VARIANT=release -e KEY_PROPERTIES=keys/<file> dolphin`. The `-testkey` APK is only for trying on a Cube; a testkey Dolphin installed there is replaced the same way by the signed one (another key), data kept.
 - To change: Dolphin's line in `mods/added-apps.txt`; README "Dolphin from source".
+
+## wiibmap53: per-game Button Map labels and the Wii games' actions (TODO.md, "Per-game Button Map labels")
+
+Owner requests 2026-12-16: "the wii button map should also show what motion controls are bound and what the controls do in the game" and per-game labels "overriden with more descriptive ones ... reassigned in the game menu", the arcade and Wii defaults filled in. Host-tested only; nothing built or run on the Cube. Each entry is the option chosen until the owner says otherwise. **(owner)** marks the ones to answer.
+
+### wiibmap53-1: the table keeps "Console button | Your controller" and adds "In game"
+- Chosen: a third column, shown only when a row of the map has a label (maps without labels are as before). **(owner)** Or "Your controller" first ("R1 — Shake — Spin")?
+
+### wiibmap53-2: labels on the drawing too
+- Chosen: "B · Jump" on the chips, the label clipped at 14 characters (the table has it whole); a chip that no longer fits goes to the strip under the drawing. **(owner)** Or the table only?
+
+### wiibmap53-3: arcade names move to "In game"
+- Chosen: the console column shows the panel's own button ("1" to "6", "A" to "D", "Coin", "Button 7", "Macro"), the game's name ("Weak Punch") is Thimsy's label, still translated as before. **(owner)** OK? (No golden scene changed: the scenes are written by hand.)
+
+### wiibmap53-4: Wii and GameCube labels per 3-letter game id
+- Chosen: every region of a game shares them ("dolphin:RMG"), as games.json does. **(owner)** Or per 6-letter disc id?
+
+### wiibmap53-5: other games by system and file name
+- Chosen: disc numbers ignored, ASCII letters lower-cased; moving a file keeps its labels, renaming it starts afresh (the old entry stays in the file). No hashing of game files (a 4 GB disc must not be read when the map opens). **(owner)** Or hash cartridge ROMs under 64 MB?
+
+### wiibmap53-6: Thimsy's Wii actions are English for now
+- Chosen for now: the Wii actions stay English (the build task's rule: "game action labels themselves stay as data, English"); the user's labels are never translated. The design recommended translating them. Arcade names are still translated (they were, as the console column), so in another language the "In game" column mixes translated arcade names with English Wii actions. **(owner)** Translate the about 70 Wii action words into the 21 languages (then the Wii rows are translated like the arcade ones, and the i18n check reads games.json), or keep them English?
+
+### wiibmap53-7: the "estimate" actions wait
+- Chosen: games.json has 166 actions; 21 are "estimate" (Animal Crossing + and −, Harvest Moon A, Skyward Sword tilt, Twilight Princess C, Mario Kart D-pad, Strikers A and B, Other M A and B, Prime 3 Swing forward/back, Monster Hunter L, Silent Hill A, The Force Unleashed C and pointer, Tatsunoko's four buttons, Tomb Raider A). Nano leaves them out until each is checked on the Cube (TODO device check 9). Skyward Sword was checked against its controls: C is first person and dowsing ("Dowse, look"), − the Adventure Pouch, + the map, 1 the Gear screen, D-pad Down calls Fi; the design's "D-Pad/Up Dowsing" and "Buttons/1 Map" were wrong and are not in the table. Super Paper Mario's A is "Flip" (the design's "Flip, Tippi": Tippi is on the pointer row). **(owner)** Or ship them all now?
+- To change: `wiiTableGame` in NanoButtonMapReaders.cpp (the `"estimate"` line).
+
+### wiibmap53-8: edit from three places
+- Chosen: the map's North key ("Edit labels" in its footer), a Quick Menu row "Button Map", and Game Options > Button Labels. The Quick Menu row shows over a game, an emulator or a browser the map covers (not over other apps such as YouTube, where it would only say "Nothing to map here"). It sits right after Power, so the cursor still lands where it did when the Quick Menu opens (D11's row after Close: Kiosk Mode or Power). **(owner)** Keep it after Power, or move it right after Close Game (the cursor would then land on it)?
+
+### wiibmap53-9: DS games under drastic-nano
+- Chosen: drastic-nano's map shows the labels (it reads the file, as root on the card's own mount); editing is from Nano (Quick Menu > Button Map over drastic-nano, or Game Options).
+
+### wiibmap53-10: labels are at most 24 characters
+- Chosen: 24 Unicode characters, cut at a character boundary; line ends become spaces, other control characters are dropped.
+
+### wiibmap53-11: the file follows the library
+- Chosen: on the card when the library was moved there (Move ES-DE to microSD stages and merges it by game, as names.json), otherwise `/data/system`. A file that does not read is never overwritten and stays where it is.
+
+### wiibmap53-12: Thimsy's Wii actions only for Thimsy's kind of layout
+- Chosen: hidden, with the line "In-game actions are for Thimsy's layout for this game", when the layout in force has another extension or orientation than the game's Thimsy profile (Wii Layouts off for a sideways game, the user's own Classic layout for a Nunchuk game). The user's labels always show.
+
+### wiibmap53-13: Reset all asks, reset one does not
+- Chosen: "Reset all labels for this game?" No / Yes, opening on No (the Close Game box); North resets one row at once.
+
+### wiibmap53-14: changes to the design
+- A D-pad or stick whose directions differ (Twilight Princess: Midna on Up, items on the others) keeps four rows; the design folded the three that share a label into one row, which has no drawing anchor or pad label of its own.
+- "Game not known: labels can't be set here" shows when North is pressed (and in Game Options > Button Labels), not in every map's header. The card-out reason ("Put in the microSD card with your games to change labels") is also in the map's header for a known game, since its footer then has no Edit key.
+- The Wii table is read by the reader with NanoJson (games.json and the profile's extension and orientation), not by `dolwii::parseGames`, so drastic-nano does not need NanoDolphinWii and its file-ownership code.
+- In the edit mode Start does nothing (Back leaves); a tap outside the panel does not close the map while editing.
+- A map with nothing mapped (dimmed rows) cannot be edited: its rows are the drawing's, not the emulator's.
+- Labels match ASCII letters case-blind in file names (not every script), to keep the code shared with drastic-nano small.
+
+### wiibmap53-16: after the review (2026-12-16)
+- A game's key uses the ROM's own system (the game list's folder), so a Game Gear game on Genesis Plus GX or a Game Boy Color game on mGBA has the same labels from Game Options and over the running game (before, over the game it took the core's first system once RetroArch's history was newer).
+- Reset (North) on a row clears what the row shows: on a folded D-pad or stick row its directions' own labels too, and on a row whose label came from its group ("Swing" shown on "Swing forward") the group's label (the group's other rows lose it too: they showed the same text). Typing a folded row's label replaces its directions' own labels. Typing Thimsy's text back clears the user's label, unless a group label would then show.
+- An empty labels file (a write the card lost) counts as no file: labels start again with the next save. A file that is not JSON is still never written over; edit mode now says so as it opens.
+- To hide one of Thimsy's labels that is wrong, type "-" as the label (a cleared label brings Thimsy's back).
+- Disc names "(Disc 1 of 2)", "(Disc A)" and "(Side B)" now share a game's key, like "(Disc 2)".
+- **(owner)** A labels file that is not JSON blocks every label until it is fixed on a PC (the names.json rule). Should the first save move it aside (button_labels.json.bad, kept) and start a new file, saying so?
+- **(owner)** Reset on a direction row that shows its group's label clears the group for all its directions, with no question. Ask first (the Reset all box: "Reset the label for the whole D-pad?")?
+
+### wiibmap53-15: Linux
+- Not written: TODO.md "Per-game Button Map labels" item 11 (the shared files through nanoplat, the store under `~/.local/share/thimsy/nano`, the same menu rows).

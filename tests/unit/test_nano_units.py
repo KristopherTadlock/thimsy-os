@@ -89,13 +89,16 @@ MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h"),
 # the ES-DE tables are the AOSP tree's, which the patch leaves alone), and the data it reads, which
 # the patch creates (the catalogue and the fixture trees, one of them binary), taken with git apply.
 READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoButtonMapArcade.cpp",
+                                    "NanoButtonLabels.cpp",
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
-READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h",
+READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h",
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
-READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/dolphinwii")
-READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/azahar")
+# (wiibmap53: the dolphinwii and azahar lines were two assignments after a merge, the second dropping
+# the Wii fixtures; one tuple with both.)
+READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap", "test/fixtures/dolphinwii",
+                "test/fixtures/azahar")
 # The button map's pad model and Nano's own pads (NanoButtonMap_test, NanoButtonMapNano_test; xboxpad52):
 # the readers' program with the device keys (NanoDeviceKeys, which reads Android's properties and the
 # key table through libbase: tests/fixtures/nano_buttonmap/stubs has the two libbase headers it takes).
@@ -120,6 +123,9 @@ PLAIN = {
     "romseed": (("NanoRomSeed.h",), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
+    # The Button Map's edit mode (NanoButtonLabelEdit, wiibmap53; pure, the No / Yes box of NanoConfirm.h).
+    "labeledit": (("NanoButtonLabelEdit.h", "NanoConfirm.h"), ("NanoButtonLabelEdit.cpp",),
+                  "test/unit/NanoButtonLabelEdit_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
                "test/unit/NanoPrompt_test.cpp"),
     # Multi-disc games (NanoDiscs): an .m3u's discs, RetroArch's disc index file (.ldci) and Nano's own
@@ -408,9 +414,41 @@ class HostTests(util.TestCase):
                      "ButtonMapDolphin.WiiProfileThroughGameSettings", "ButtonMapDolphin.WiiSourceNoneAndReal",
                      "ButtonMapDolphin.WiiGameCubePortView", "ButtonMapDolphin.DiscMagic",
                      "ButtonMapDolphin.ExpressionForms", "ButtonMapDolphin.EveryShippedProfileParses",
-                     "ButtonMapDolphin.WiiMotionSensorRow"):
+                     "ButtonMapDolphin.WiiMotionSensorRow",
+                     # wiibmap53: per-game labels, Thimsy's Wii actions (games.json) and arcade names
+                     "ButtonMapLabels.WiiMarioGalaxyActions", "ButtonMapLabels.WiiSluggersSwingSplit",
+                     "ButtonMapLabels.WiiSkywardSwordSplit", "ButtonMapLabels.WiiTwilightPrincessDpad",
+                     "ButtonMapLabels.WiiActionsOnlyForTheSameKindOfLayout", "ButtonMapLabels.UserLabelsWinAndSplit",
+                     "ButtonMapLabels.UnknownGameIsNotEditable", "ButtonMapLabels.ActionOnAnUnboundControlIsIgnored",
+                     "ButtonMapLabels.GameCubeRowsHaveTheirOwnIds", "ButtonMapLabels.ArcadeNamesAreDefaults",
+                     "ButtonMapLabels.PpssppKeyFromTheDisc",
+                     "ButtonMapLabels.DpadFoldsOnlyWithOneLabelAndNoLabelsChangeNothing"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 70)
+
+    def test_button_labels(self):
+        """wiibmap53: per-game Button Map labels (all of test/unit/NanoButtonLabels_test.cpp): each game's key,
+        a label's cleaning, the labels file (a damaged or newer file never written over, atomic 0600 writes,
+        unknown fields kept), the order of the user's and Thimsy's labels and where the file is; and the
+        edit mode's state machine (NanoButtonLabelEdit_test.cpp)."""
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        proc = self.build_and_run_sources("labels", READERS_HEADERS, READERS_HELPERS,
+                                          "test/unit/NanoButtonLabels_test.cpp", ["-lcrypto", "-lz"],
+                                          deprecated=("NanoButtonMapReaders.cpp",))
+        for name in ("ButtonLabels.GameKeys", "ButtonLabels.CleanLabel", "ButtonLabels.GroupsAndPriority",
+                     "ButtonLabels.Store", "ButtonLabels.UnknownFieldsKeptAndNewerAndDamagedFilesLeftAlone",
+                     "ButtonLabels.ApplyEditOnText", "ButtonLabels.Path",
+                     # the wiibmap53 review: an empty file is no file, no file made for nothing, one row's
+                     # edit clears what would still show over it, a newer file not moved to the card
+                     "ButtonLabels.EmptyFileIsNoFile", "ButtonLabels.NoFileMadeForNothing",
+                     "ButtonLabels.RowEditsClearWhatWouldShow", "ButtonLabels.FileMovable"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        proc = self.build_and_run_plain("labeledit")
+        for name in ("ButtonLabelEdit.SelectStopsAtTheEnds", "ButtonLabelEdit.RowCommands",
+                     "ButtonLabelEdit.ResetAllAsksAndOpensOnNo", "ButtonLabelEdit.Taps",
+                     "ButtonLabelEdit.SelectionKeptByControlAfterARebuild"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_button_map_core(self):
         """The button map's core (all of test/unit/NanoButtonMap_test.cpp and NanoButtonMapNano_test.cpp,
@@ -423,7 +461,9 @@ class HostTests(util.TestCase):
             self.skipTest("OpenSSL's or zlib's headers aren't installed")
         for test, names in (("test/unit/NanoButtonMap_test.cpp",
                              ("ButtonMapContext.OverAnApp", "ButtonMapContext.YabaSanshiro2IsTheSaturn",
-                              "ButtonMapContext.StaleLaunchSystemIgnoredForOtherApp")),
+                              "ButtonMapContext.StaleLaunchSystemIgnoredForOtherApp",
+                              # wiibmap53 review: the labels' key from Game Options and over the game agree
+                              "ButtonMapContext.LabelsKeyHasTheRomsOwnSystem", "ButtonMapContext.QuickMenuMapRow")),
                             ("test/unit/NanoButtonMapNano_test.cpp",
                              ("ButtonMapOverApp.StandalonesBrowsersAndTheRest",))):
             proc = self.build_and_run_sources("bmapcore", BMAPCORE_HEADERS, BMAPCORE_HELPERS, test, ["-lcrypto", "-lz"],
@@ -605,7 +645,8 @@ class HostTests(util.TestCase):
         by itself, nothing moved, and nothing on it is written over. A safety copy (WatermelonDS's
         layouts.json.bak) never goes over an earlier one that holds something else."""
         proc = self.build_and_run_plain("sdadopt")
-        for name in ("SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
+        for name in ("SdAdopt.ButtonLabelsMergeByGame",   # wiibmap53
+                     "SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
                      "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
                      "SdAdopt.MergeKeepsTheCardsEntries", "SdAdopt.ADamagedCardCopyIsNotMerged", "SdAdopt.IndexVerdict",
                      "SdAdopt.SetupUsesTheCardsFolderWhenItsMoveFails", "SdAdopt.TheChoiceWaitsForItsCard",

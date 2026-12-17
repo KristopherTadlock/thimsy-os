@@ -84,7 +84,8 @@ class DualFocus(dual.Sections):
         self.assertIn("mTouchInputOff == 1", rec)   # Touch Input turned Off: the pad comes back
         tick = dual.function(text, "void NanoMenu::imeAwayTick() {")
         self.assertIn("(mDualPanel || mMonitorSecond) && !mPanelApp.empty()", tick)
-        bm = dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"), "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
+        # wiibmap53: the chord's body is bmapOpenHere, which the Quick Menu's Button Map row opens too.
+        bm = dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"), "bool NanoMenu::bmapOpenHere(")
         self.assertIn("if (mDualTouchOnly) overlayMenuRaised(nanosuspend::RaiseKind::ButtonMap);", bm)
 
     def test_the_pad_comes_back_when_the_second_screen_cannot_show_the_menu(self):
@@ -318,7 +319,7 @@ class ControllerNeverOnTheSecondScreen(dual.Sections):
         self.assertNotIn("ButtonMap", kind)
         self.assertIn("if (mDualTouchOnly) overlayMenuRaised(nanosuspend::RaiseKind::ButtonMap);",
                       dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"),
-                                    "bool NanoMenu::bmapChordKey(int fd, int code, int value) {"))
+                                    "bool NanoMenu::bmapOpenHere("))   # the chord's body (wiibmap53)
         # And the pad is ignored for it (the Anbernic / Back chords stay Nano's, as before).
         self.assertIn("mDualTouchOnly && !mKeyReplayTouch && !touchEv && nanosuspend::isPadEvent(ev.type, ev.code)",
                       self.left(INPUT))
