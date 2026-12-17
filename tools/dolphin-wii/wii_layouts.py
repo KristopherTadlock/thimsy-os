@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Thimsy's Wii Remote layouts for Dolphin (wiictl53): the profile files, the per-game table's
+history, the unit tests' copy, and the files for a device that has no Nano step yet.
+
+usage: wii_layouts.py --write [NANO_DIR]   writes mods/dolphin-wii/profiles/*.ini from PROFILES below,
+                                           adds each new text's hash to games.json "history", and
+                                           copies the data to NANO_DIR/test/fixtures/dolphinwii
+       wii_layouts.py --check [NANO_DIR]   exits 1 when any of those differs from what --write writes
+       wii_layouts.py --apply OUT_DIR CARD [--pad PAD] [--wiimote WIIMOTENEW_INI]
+                                           writes the profiles and the 3-letter GameSettings files
+                                           for the table's games into OUT_DIR, with manifest.txt
+                                           ("<file in OUT_DIR>\\t<device path>"), for Dolphin's folders
+                                           moved to the card CARD (its /storage/<CARD> name); PAD is
+                                           the pad's Android name (default "Xbox Wireless Controller").
+                                           --wiimote: a copy of the device's WiimoteNew.ini, written
+                                           back with Wii Remote 1 filled as Nano's step fills it
+
+The profiles are Dolphin Wii Remote profiles ([Profile], keys as WiimoteNew.ini spells them). The
+three bases are written out whole; each game variant is a base with lines changed, removed and
+added (the design's sections 1.4 to 1.12). In the repository and on the image the pad's name is
+@PAD@ (Nano puts persist.gammaos.gamepad.device_name there when it writes a profile).
+
+Hashes ("history") are SHA-256 over the text with @PAD@ in it, LF line ends: Nano's
+NanoDolphinWii.cpp normalises a file the same way before it compares, so a profile Thimsy shipped
+in any version is recognised and updated, and one the user saved is left alone.
+
+The table (games.json "games") is edited by hand: {"id3", "profile" ("default" = no file, the
+Wii Remote 1 default), "sidevice0" (0 unplugs the GameCube pad for that game, else null),
+"title", "reason"}. Apache 2.0, as the repository.
+"""
+
+import hashlib
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DATA = os.path.join(ROOT, "mods", "dolphin-wii")
+GAMES = os.path.join(DATA, "games.json")
+PAD = "@PAD@"
+MARKER = "# Thimsy profile v1"
+GAME_MARKER = "# Thimsy game settings v1"
+FIXTURES = os.path.join("test", "fixtures", "dolphinwii")
+
+RUMBLE = ("Rumble/Motor", "`Android/0/Device Sensors:Motor 0`")
+IR_RELATIVE = [("IR/Up", "`Axis 14-`"), ("IR/Down", "`Axis 14+`"), ("IR/Left", "`Axis 11-`"),
+               ("IR/Right", "`Axis 11+`"), ("IR/Recenter", "`Button R3`"), ("IR/Dead Zone", "15"),
+               ("IR/Relative Input", "True"), ("IR/Auto-Hide", "False")]
+# Auto-Hide off: Dolphin hides the pointer 2.5 s after it last moved, and a stick at rest is how a
+# relative pointer aims (House of the Dead's crosshair, Silent Hill's flashlight would vanish).
+IR_KEYS = [k for k, _ in IR_RELATIVE]
+
+NUNCHUK = [
+    ("Device", "Android/1/" + PAD),
+    ("Buttons/A", "`Button A`"),
+    ("Buttons/B", "`Axis 18+` | `Button B`"),
+    ("Buttons/1", "`Button X`"),
+    ("Buttons/2", "`Button Y`"),
+    ("Buttons/-", "Select"),
+    ("Buttons/+", "Start"),
+    ("Buttons/Home", "@(Select+`Button R3`)"),
+    ("D-Pad/Up", "`Axis 16-`"),
+    ("D-Pad/Down", "`Axis 16+`"),
+    ("D-Pad/Left", "`Axis 15-`"),
+    ("D-Pad/Right", "`Axis 15+`"),
+] + IR_RELATIVE + [
+    ("Shake/X", "`Button R1`"),
+    ("Shake/Y", "`Button R1`"),
+    ("Shake/Z", "`Button R1`"),
+    ("Extension", "Nunchuk"),
+    ("Nunchuk/Buttons/C", "`Button L1`"),
+    ("Nunchuk/Buttons/Z", "`Axis 17+`"),
+    ("Nunchuk/Stick/Up", "`Axis 1-`"),
+    ("Nunchuk/Stick/Down", "`Axis 1+`"),
+    ("Nunchuk/Stick/Left", "`Axis 0-`"),
+    ("Nunchuk/Stick/Right", "`Axis 0+`"),
+    ("Nunchuk/Shake/X", "`Button L3`"),
+    ("Nunchuk/Shake/Y", "`Button L3`"),
+    ("Nunchuk/Shake/Z", "`Button L3`"),
+    RUMBLE,
+]
+
+SIDEWAYS = [
+    ("Device", "Android/1/" + PAD),
+    ("Options/Sideways Wiimote", "True"),
+    ("Extension", "None"),
+    ("Buttons/1", "`Button A` | `Button X`"),
+    ("Buttons/2", "`Button B` | `Button Y`"),
+    ("Buttons/A", "`Button L1`"),
+    ("Buttons/B", "`Axis 17+`"),
+    ("Buttons/-", "Select"),
+    ("Buttons/+", "Start"),
+    ("Buttons/Home", "@(Select+`Button R3`)"),
+    ("D-Pad/Up", "`Axis 16-` | `Axis 1-`"),
+    ("D-Pad/Down", "`Axis 16+` | `Axis 1+`"),
+    ("D-Pad/Left", "`Axis 15-` | `Axis 0-`"),
+    ("D-Pad/Right", "`Axis 15+` | `Axis 0+`"),
+] + IR_RELATIVE + [
+    ("Shake/X", "`Button R1` | `Axis 18+`"),
+    ("Shake/Y", "`Button R1` | `Axis 18+`"),
+    ("Shake/Z", "`Button R1` | `Axis 18+`"),
+    RUMBLE,
+]
+
+CLASSIC = [
+    ("Device", "Android/1/" + PAD),
+    ("Extension", "Classic"),
+    ("Classic/Buttons/A", "`Button B`"),
+    ("Classic/Buttons/B", "`Button A`"),
+    ("Classic/Buttons/X", "`Button Y`"),
+    ("Classic/Buttons/Y", "`Button X`"),
+    ("Classic/Buttons/ZL", "`Axis 17+`"),
+    ("Classic/Buttons/ZR", "`Axis 18+`"),
+    ("Classic/Buttons/-", "Select"),
+    ("Classic/Buttons/+", "Start"),
+    ("Classic/Buttons/Home", "@(Select+`Button R3`)"),
+    ("Classic/Triggers/L", "`Button L1`"),
+    ("Classic/Triggers/R", "`Button R1`"),
+    ("Classic/Triggers/L-Analog", "`Button L1`"),
+    ("Classic/Triggers/R-Analog", "`Button R1`"),
+    ("Classic/Left Stick/Up", "`Axis 1-`"),
+    ("Classic/Left Stick/Down", "`Axis 1+`"),
+    ("Classic/Left Stick/Left", "`Axis 0-`"),
+    ("Classic/Left Stick/Right", "`Axis 0+`"),
+    ("Classic/Right Stick/Up", "`Axis 14-`"),
+    ("Classic/Right Stick/Down", "`Axis 14+`"),
+    ("Classic/Right Stick/Left", "`Axis 11-`"),
+    ("Classic/Right Stick/Right", "`Axis 11+`"),
+    ("Classic/D-Pad/Up", "`Axis 16-`"),
+    ("Classic/D-Pad/Down", "`Axis 16+`"),
+    ("Classic/D-Pad/Left", "`Axis 15-`"),
+    ("Classic/D-Pad/Right", "`Axis 15+`"),
+    RUMBLE,
+]
+
+SHAKE = ["Shake/X", "Shake/Y", "Shake/Z"]
+NSHAKE = ["Nunchuk/Shake/X", "Nunchuk/Shake/Y", "Nunchuk/Shake/Z"]
+DPAD = ["D-Pad/Up", "D-Pad/Down", "D-Pad/Left", "D-Pad/Right"]
+
+
+def variant(base, remove=(), change=(), add=()):
+    """base with the keys in remove dropped, those in change given a new value in place, and add's
+    lines after the rest (before Rumble/Motor, which stays last)."""
+    change = dict(change)
+    out = [(k, change.pop(k, v)) for k, v in base if k not in remove]
+    assert not change, "changed keys the base lacks: %s" % sorted(change)
+    rumble = [kv for kv in out if kv[0] == "Rumble/Motor"]
+    out = [kv for kv in out if kv[0] != "Rumble/Motor"]
+    keys = {k for k, _ in out}
+    for k, v in add:
+        assert k not in keys, "added twice: " + k
+        out.append((k, v))
+        keys.add(k)
+    return out + rumble
+
+
+def three(keys, value):
+    return [(k, value) for k in keys]
+
+
+# name -> (file stem, lines, short description for the docs)
+PROFILES = {
+    "Thimsy Nunchuk": ("nunchuk", NUNCHUK, "Wii Remote and Nunchuk (the default for Wii games)"),
+    "Thimsy Sideways": ("sideways", SIDEWAYS, "Wii Remote held sideways"),
+    "Thimsy Classic": ("classic", CLASSIC, "Classic Controller"),
+    "Thimsy NSMB Wii": ("nsmb_wii", variant(SIDEWAYS, remove=IR_KEYS,
+                                            add=[("Tilt/Left", "`Axis 11-`"), ("Tilt/Right", "`Axis 11+`")]),
+                        "New Super Mario Bros. Wii: sideways, tilt on the right stick"),
+    "Thimsy Mario Galaxy": ("mario_galaxy", variant(NUNCHUK, remove=NSHAKE, add=[
+        # One toggle family for the mode: the orientation setting as an expression (Dolphin's
+        # settings take one) rather than the Upright Toggle hotkey, whose state is kept apart from
+        # the toggle() copies and could fall out of step with them when the input config reloads.
+        ("Options/Upright Wiimote", "toggle(`Button L3`)"),
+        ("Tilt/Forward", "`Axis 1-` & toggle(`Button L3`)"),
+        ("Tilt/Backward", "`Axis 1+` & toggle(`Button L3`)"),
+        ("Tilt/Left", "`Axis 0-` & toggle(`Button L3`)"),
+        ("Tilt/Right", "`Axis 0+` & toggle(`Button L3`)")]),
+        "Super Mario Galaxy 1 and 2: L3 turns upright tilt on and off"),
+    "Thimsy Twilight Princess": ("twilight_princess", variant(NUNCHUK, change=[
+        ("Buttons/B", "`Axis 18+`")] + three(SHAKE, "`Button B`") + three(NSHAKE, "`Button R1` | `Button L3`")),
+        "Twilight Princess: sword on the right face button, spin on R1"),
+    "Thimsy Skyward Sword": ("skyward_sword", variant(NUNCHUK, remove=SHAKE + IR_KEYS, change=[
+        ("Buttons/B", "`Axis 18+`")], add=[
+        ("Swing/Up", "`Axis 14-` & !(`Button R1` | toggle(`Button B`))"),
+        ("Swing/Down", "`Axis 14+` & !(`Button R1` | toggle(`Button B`))"),
+        ("Swing/Left", "`Axis 11-` & !(`Button R1` | toggle(`Button B`))"),
+        ("Swing/Right", "`Axis 11+` & !(`Button R1` | toggle(`Button B`))"),
+        ("Swing/Forward", "`Button R3`"),
+        ("IR/Up", "`Axis 14-` & `Button R1`"),
+        ("IR/Down", "`Axis 14+` & `Button R1`"),
+        ("IR/Left", "`Axis 11-` & `Button R1`"),
+        ("IR/Right", "`Axis 11+` & `Button R1`"),
+        ("IR/Dead Zone", "15"),
+        ("IR/Relative Input", "False"),
+        ("IR/Auto-Hide", "False"),
+        ("Tilt/Forward", "`Axis 14-` & toggle(`Button B`) & !`Button R1`"),
+        ("Tilt/Backward", "`Axis 14+` & toggle(`Button B`) & !`Button R1`"),
+        ("Tilt/Left", "`Axis 11-` & toggle(`Button B`) & !`Button R1`"),
+        ("Tilt/Right", "`Axis 11+` & toggle(`Button B`) & !`Button R1`")]),
+        "Skyward Sword (experimental): right stick swings, R1 aims, right face button tilts"),
+    "Thimsy Metroid Prime 3": ("metroid_prime_3", variant(NUNCHUK, remove=DPAD + NSHAKE, change=[
+        ("Buttons/A", "`Button A` | `Axis 18+`"),
+        ("Buttons/B", "`Button B` | `Button R1`"),
+        ("IR/Relative Input", "False"),
+        ("IR/Auto-Hide", "False"),
+        ("IR/Dead Zone", "10")] + three(SHAKE, "`Button R3`"), add=[
+        ("Swing/Forward", "`Axis 16-` & !`Axis 17+`"),
+        ("Swing/Backward", "`Axis 16+`"),
+        ("Tilt/Left", "`Axis 15-`"),
+        ("Tilt/Right", "`Axis 15+`"),
+        ("Tilt/Angle", "90"),
+        ("Nunchuk/Swing/Forward", "`Axis 16-` & `Axis 17+`"),
+        ("Nunchuk/Swing/Backward", "`Button L3`")]),
+        "Metroid Prime 3: the right stick aims and springs back, gestures on the D-pad"),
+    "Thimsy Metroid Other M": ("metroid_other_m", variant(SIDEWAYS, remove=SHAKE, change=[
+        ("Buttons/1", "`Button A` | `Button X`"),
+        ("Buttons/2", "`Button B`"),
+        ("Buttons/A", "`Axis 18+` | `Button Y`"),
+        ("Buttons/B", "`Button L1` | `Button R1`"),
+        ("IR/Auto-Hide", "False")], add=[
+        # Holding Y cancels sideways as well (Dolphin XORs each hold with its setting, so upright
+        # on a sideways remote would point it left): the remote upright, for Concentration.
+        ("Hotkeys/Sideways Hold", "`Axis 17+` | `Button Y`"),
+        ("Hotkeys/Upright Hold", "`Button Y`"),
+        ("IR/Hide", "!`Axis 17+`")]),
+        "Metroid: Other M: hold L2 for first person"),
+    "Thimsy Gestures": ("gestures", variant(NUNCHUK, remove=["IR/Recenter"], change=[
+        ("Buttons/B", "`Axis 18+`"),
+        ("IR/Up", "`Axis 14-` & `Button L1`"),
+        ("IR/Down", "`Axis 14+` & `Button L1`"),
+        ("IR/Left", "`Axis 11-` & `Button L1`"),
+        ("IR/Right", "`Axis 11+` & `Button L1`"),
+        ("IR/Relative Input", "False"),
+        ("IR/Auto-Hide", "True")] + three(SHAKE, "`Button B`") + three(NSHAKE, "`Button B`"), add=[
+        ("Swing/Up", "`Axis 14-` & !`Button L1`"),
+        ("Swing/Down", "(`Axis 14+` & !`Button L1`) | `Button R1`"),
+        ("Swing/Left", "`Axis 11-` & !`Button L1`"),
+        ("Swing/Right", "`Axis 11+` & !`Button L1`"),
+        ("Swing/Forward", "`Button R3`"),
+        ("Nunchuk/Swing/Forward", "`Button L3`"),
+        ("Nunchuk/Swing/Down", "`Button R1`")]),
+        "Gesture games (The Force Unleashed 1 and 2, Spider-Man): swings on the right stick"),
+    "Thimsy Nunchuk Plus": ("nunchuk_plus", variant(NUNCHUK, change=[
+        ("Buttons/B", "`Axis 18+`")] + three(NSHAKE, "`Button R1` | `Button L3`"), add=[
+        ("Swing/Down", "`Button B`"),
+        ("Nunchuk/Swing/Down", "`Button B`")]),
+        "Tomb Raider: Underworld, Silent Hill: R1 shakes both, the right face button pulls"),
+    "Thimsy Sluggers": ("sluggers", variant(NUNCHUK, remove=IR_KEYS, change=[
+        ("Buttons/B", "`Button B`")] + three(SHAKE, "`Axis 18+`"), add=[
+        ("Swing/Forward", "`Axis 18+`"),
+        ("Swing/Backward", "`Button R1`"),
+        ("Tilt/Forward", "`Axis 14-`"),
+        ("Tilt/Backward", "`Axis 14+`"),
+        ("Tilt/Left", "`Axis 11-`"),
+        ("Tilt/Right", "`Axis 11+`")]),
+        "Mario Super Sluggers: swing on R2, charge on R1, curve on the right stick"),
+}
+
+
+def profile_text(name):
+    lines = PROFILES[name][1]
+    return MARKER + "\n[Profile]\n" + "".join("%s = %s\n" % kv for kv in lines)
+
+
+def game_text(game):
+    text = GAME_MARKER + "\n[Controls]\nWiimoteProfile1 = %s\n" % game["profile"]
+    if game.get("sidevice0") is not None:
+        text += "[Core]\nSIDevice0 = %d\n" % game["sidevice0"]
+    return text
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def load_games():
+    with open(GAMES, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def files_of(games):
+    """{name in history: text}: the profiles ("Thimsy Nunchuk.ini") and the games' files
+    ("GameSettings/RMC.ini")."""
+    out = {name + ".ini": profile_text(name) for name in PROFILES}
+    for g in games["games"]:
+        if g["profile"] != "default":
+            out["GameSettings/%s.ini" % g["id3"]] = game_text(g)
+    return out
+
+
+def updated_games(games):
+    """games.json with "profiles" from PROFILES and every current text's hash in "history" (a new
+    text gets the next version of its name; earlier versions stay, so Nano still recognises them)."""
+    g = dict(games)
+    g["profiles"] = [{"name": n, "file": "profiles/%s.ini" % PROFILES[n][0], "about": PROFILES[n][2]}
+                     for n in PROFILES]
+    history = list(games.get("history", []))
+    for name, text in sorted(files_of(games).items()):
+        h = sha(text)
+        mine = [e for e in history if e["name"] == name]
+        if any(e["sha256"] == h for e in mine):
+            continue
+        history.append({"name": name, "version": max([e["version"] for e in mine] or [0]) + 1, "sha256": h})
+    g["history"] = sorted(history, key=lambda e: (e["name"], e["version"]))
+    return g
+
+
+def dumps(obj):
+    return json.dumps(obj, indent=1, ensure_ascii=False) + "\n"
+
+
+def wanted(nano_dir):
+    """{path: text} of everything --write writes."""
+    games = updated_games(load_games())
+    out = {GAMES: dumps(games)}
+    for name, (stem, _, _) in PROFILES.items():
+        out[os.path.join(DATA, "profiles", stem + ".ini")] = profile_text(name)
+    if nano_dir:
+        fx = os.path.join(nano_dir, FIXTURES)
+        out[os.path.join(fx, "games.json")] = dumps(games)
+        for name, (stem, _, _) in PROFILES.items():
+            out[os.path.join(fx, "profiles", stem + ".ini")] = profile_text(name)
+    return out
+
+
+def check(want):
+    stale = []
+    for path, text in want.items():
+        try:
+            with open(path, encoding="utf-8", newline="") as f:
+                if f.read() == text:
+                    continue
+        except OSError:
+            pass
+        stale.append(path)
+    return stale
+
+
+def write(want):
+    for path, text in want.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+
+IMU_DEFAULT = {
+    "IMUAccelerometer/Up": "Accel Up", "IMUAccelerometer/Down": "Accel Down", "IMUAccelerometer/Left": "Accel Left",
+    "IMUAccelerometer/Right": "Accel Right", "IMUAccelerometer/Forward": "Accel Forward",
+    "IMUAccelerometer/Backward": "Accel Backward", "IMUGyroscope/Pitch Up": "Gyro Pitch Up",
+    "IMUGyroscope/Pitch Down": "Gyro Pitch Down", "IMUGyroscope/Roll Left": "Gyro Roll Left",
+    "IMUGyroscope/Roll Right": "Gyro Roll Right", "IMUGyroscope/Yaw Left": "Gyro Yaw Left",
+    "IMUGyroscope/Yaw Right": "Gyro Yaw Right"}
+BIND_PREFIXES = ("Buttons/", "D-Pad/", "IR/", "Shake/", "Swing/", "Tilt/", "Nunchuk/", "Classic/", "Hotkeys/")
+
+
+def fill_wiimote1(text, pad="Xbox Wireless Controller"):
+    """WiimoteNew.ini with Wii Remote 1 given the Thimsy Nunchuk layout, as NanoDolphinWii.cpp
+    fillWiimote1 does: only when it binds nothing; the pad's name and rumble lines kept, the
+    extension made the Nunchuk in its place, the orientation options dropped; the motion-sensor
+    lines dropped where they are Dolphin's default text. None when it binds something."""
+    eol = "\r\n" if "\r\n" in text.split("\n", 1)[0] + "\n" else "\n"
+    lines = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
+    if lines and lines[-1] == "":
+        lines.pop()
+    head = next((i for i, l in enumerate(lines) if l.strip() == "[Wiimote1]"), None)
+    if head is None:
+        lines.append("[Wiimote1]")
+        head = len(lines) - 1
+    end = next((i for i in range(head + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+    kept, has = [], set()
+    for l in lines[head + 1:end]:
+        k, eq, v = l.partition("=")
+        k, v = k.strip(), v.strip()
+        if eq and k and not k.startswith(("#", ";")):
+            if k.startswith(BIND_PREFIXES) and v:
+                return None
+            if k in IMU_DEFAULT and v == "`Android/0/Device Sensors:%s`" % IMU_DEFAULT[k]:
+                continue
+            if k.startswith(BIND_PREFIXES) and not v:
+                continue
+            if k in ("Options/Sideways Wiimote", "Options/Upright Wiimote"):
+                continue
+            if k == "Extension":
+                l = "Extension = Nunchuk" if v != "Nunchuk" else l
+            has.add(k)
+        kept.append(l)
+    tail = []
+    while kept and not kept[-1].strip():
+        tail.insert(0, kept.pop())
+    for k, v in PROFILES["Thimsy Nunchuk"][1]:
+        if k in ("Device", "Extension", "Rumble/Motor") and k in has:
+            continue
+        kept.append("%s = %s" % (k, v.replace(PAD, pad)))
+    lines[head + 1:end] = kept + tail
+    return "".join(l + eol for l in lines)
+
+
+def apply_files(out_dir, card, pad="Xbox Wireless Controller", wiimote=None):
+    """The owner's files for a device with Dolphin's Config and GameSettings moved to the card.
+    Returns the manifest's lines."""
+    games = load_games()
+    base = "/storage/%s/emulator_config/dolphin" % card
+    lines = []
+    os.makedirs(os.path.join(out_dir, "Profiles", "Wiimote"), exist_ok=True)
+    os.makedirs(os.path.join(out_dir, "GameSettings"), exist_ok=True)
+    for name in PROFILES:
+        local = os.path.join("Profiles", "Wiimote", name + ".ini")
+        with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
+            f.write(profile_text(name).replace(PAD, pad))
+        lines.append("%s\t%s/Config/Profiles/Wiimote/%s.ini" % (local.replace(os.sep, "/"), base, name))
+    for g in games["games"]:
+        if g["profile"] == "default":
+            continue
+        local = os.path.join("GameSettings", g["id3"] + ".ini")
+        with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
+            f.write(game_text(g))
+        lines.append("%s\t%s/GameSettings/%s.ini" % (local.replace(os.sep, "/"), base, g["id3"]))
+    if wiimote:
+        with open(wiimote, encoding="utf-8", newline="") as f:
+            filled = fill_wiimote1(f.read(), pad)
+        if filled is None:
+            sys.exit("%s: Wii Remote 1 binds something already; left as it is" % wiimote)
+        with open(os.path.join(out_dir, "WiimoteNew.ini"), "w", encoding="utf-8", newline="") as f:
+            f.write(filled)
+        lines.append("WiimoteNew.ini\t%s/Config/WiimoteNew.ini" % base)
+    with open(os.path.join(out_dir, "manifest.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("".join(l + "\n" for l in lines))
+    return lines
+
+
+def main(argv):
+    if argv[1:2] == ["--apply"] and len(argv) >= 4:
+        opts = dict(zip(argv[4::2], argv[5::2]))
+        if len(argv[4:]) % 2 or set(opts) - {"--pad", "--wiimote"}:
+            sys.exit(__doc__)
+        lines = apply_files(argv[2], argv[3], opts.get("--pad", "Xbox Wireless Controller"), opts.get("--wiimote"))
+        print("wii_layouts: %d files and manifest.txt in %s" % (len(lines), argv[2]))
+        return 0
+    if argv[1:2] not in (["--write"], ["--check"]) or len(argv) > 3:
+        sys.exit(__doc__)
+    want = wanted(argv[2] if len(argv) == 3 else None)
+    stale = check(want)
+    if argv[1] == "--check":
+        if stale:
+            print("wii_layouts: out of date: " + ", ".join(stale))
+            return 1
+        print("wii_layouts: checked %d files" % len(want))
+        return 0
+    write(want)
+    print("wii_layouts: wrote %d files (%d changed)" % (len(want), len(stale)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

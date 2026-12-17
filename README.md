@@ -1430,6 +1430,72 @@ Building it needs a JDK 17 (`javac`, `keytool`), the Android build tools
 `aapt2`, `d8`, `zipalign` and `apksigner`, and `ANDROID_JAR` set to an API 34
 `android.jar`; a GammaOS source tree has all of them after a build.
 
+### Wii controls in Dolphin (wiictl53)
+
+Dolphin on Android binds no Wii Remote button out of the box, so Wii games
+ignored the controller and the button map showed a bare drawing. Thimsy now
+sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
+
+- **Every Wii game** gets the Wii Remote and Nunchuk on the built-in controller
+  when Wii Remote 1 binds nothing (the Cube's state today): Wii A on the bottom
+  face button, B (the remote's trigger) on R2 and the right face button, 1 and 2
+  on the left and top face buttons, the Nunchuk's C on L1 and Z on L2 (as on the
+  Nunchuk), the Nunchuk stick on the left stick, the D-pad on the D-pad, − on
+  Select and + on Start. The pointer is on the right stick (R3 puts it back in
+  the middle; it stays on screen while the stick rests), R1 shakes the remote
+  and L3 shakes the Nunchuk. **Home is Select held, then R3** (the game sees −
+  first). A Wii Remote 1 you mapped yourself is never touched.
+- **33 games have a layout of their own** (`mods/dolphin-wii/games.json`): the
+  Classic Controller (by position as on a SNES pad: A right, B bottom, X top,
+  Y left; ZL/ZR on L2/R2) for the games that support it, such as Mario Kart Wii,
+  Xenoblade and Monster Hunter Tri; the remote held sideways (1 bottom, 2 right)
+  for Donkey Kong Country Returns, Kirby, Super Paper Mario and Pokémon Battle
+  Revolution; and special layouts for New Super Mario Bros. Wii, both Mario
+  Galaxy games, both Zeldas, the Metroid games, the Star Wars and Spider-Man
+  games, Tomb Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
+  game also has the GameCube pad unplugged for that game only, so no press
+  counts twice. Skyward Sword's layout is experimental (the sword can misfire).
+- **ABXY Swap** moves the face buttons for Wii games as for every other emulator.
+  Thimsy's hotkeys (the Anbernic button's chords) are not used by any layout, so
+  the Quick Menu is always reachable.
+- **How:** Thimsy writes its profiles into Dolphin's
+  `Config/Profiles/Wiimote/Thimsy <name>.ini` and a small file per game,
+  `GameSettings/<3-letter game id>.ini`, which Dolphin loads when the game
+  starts (it shows "Loading game specific input profile"). Also on the microSD
+  card after **Move Emulator Files to microSD**. While Dolphin is open only the
+  profiles and the per-game files are written (Dolphin reads them when a game
+  starts); Wii Remote 1 waits until Dolphin is closed. Never over a file you
+  made: a profile or game file you change or save in Dolphin is yours from then
+  on, and one you delete is not written again. A profile that cannot be
+  written now (a card error) is tried again and never costs its games their
+  files. Your own per-game settings (`GameSettings/<6-letter id>.ini`) always win.
+- **Setting:** Settings → Gamepad Settings → Buttons → **Wii Layouts** (on by
+  default). Off removes Thimsy's per-game files (Dolphin's own settings then
+  apply to every game); on writes them again. Wii Remote 1's layout and the
+  profiles stay either way.
+- **Known limits:** while a game's layout is loaded Dolphin reads Wii Remotes
+  2 to 4 and the Balance Board as empty for that session (fine for one
+  player). Opening Dolphin's controller settings during such a game saves that
+  game's layout as Wii Remote 1 **and clears Wii Remotes 2 to 4 and the Balance
+  Board for good** (map them again if you use them). Thimsy puts the Nunchuk
+  layout back on Wii Remote 1 the next time it runs, but only after a game Nano
+  launched and only that game's layout; any other change of Wii Remote 1, a
+  Thimsy layout you chose there included, is yours from then on. Saving a
+  per-game setting in Dolphin copies Thimsy's line for that game into the
+  game's 6-letter file; Thimsy takes that copy out again when Wii Layouts is
+  off or the profile it names is deleted. Motion the Cube cannot make (it has
+  no motion sensor) is done with buttons and the right stick.
+- **Button map:** over a Wii game it shows the drawing that matches the layout
+  (Wii Remote and Nunchuk, the remote alone upright or sideways, or the Classic
+  Controller), the motions as rows (Pointer, Shake, Swing, Tilt, Nunchuk shake,
+  and so on), and the game's layout name. A GameCube pad you plugged in for a
+  Wii game in Dolphin gets a view of its own (the view button goes through the
+  drawing, the GameCube pad, then the table). Over a Dolphin you started from
+  its own game list (the game is not known) it shows Wii Remote 1, with the
+  GameCube pad as the second view, or the GameCube pad alone when Wii Remote 1
+  binds nothing. The game is read from the disc's header (ISO, RVZ, WIA, WBFS,
+  CISO, GCZ, or an .m3u's first disc).
+
 ### Button map
 
 Anbernic + the bottom face button (printed B) shows how the controller in your
@@ -1462,7 +1528,9 @@ then the hotkeys (the universal chords and the emulator's own).
   (RetroArch's binds, autoconfig and remaps; PPSSPP, Dolphin, Azahar, Flycast,
   ARMSX2, Vita3K, WatermelonDS, M64Plus FZ, Joey64, ScummVM, SeedlessDS, hakuX, and
   DraStic if you install it), and says when it shows the emulator's defaults or when the
-  emulator has nothing mapped yet (Dolphin and Azahar out of the box).
+  emulator has nothing mapped yet (Dolphin and Azahar out of the box). Not
+  mapped still shows the controller's buttons, dimmed with "—", and where to
+  map them ("Map it in Dolphin > Settings > Wii Input").
   Dolphin's files are read on the microSD card too, after **Move Emulator
   Files to microSD**. An emulator app it has no reader for shows the console's
   drawing with "No reader for" and the app; over a game, only when Nano
