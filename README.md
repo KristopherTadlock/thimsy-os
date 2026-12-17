@@ -550,8 +550,22 @@ installed emulator of its own (ARMSX2, Dolphin, Azahar, WatermelonDS, Joey64, Fl
 makes the system's folder (`ROMs/ps2`, `ROMs/n64`, in ES-DE's ROMs folder when it
 has one) and lists it, so the emulator is set up before the first game is copied
 in; a folder you delete is not made again. Joey64's folder list is seeded too.
-M64Plus FZ keeps no folder setting (its library comes from a scan you start in
-its menu, and from every game Nano starts in it), so there is nothing to seed.
+M64Plus FZ has no folder setting: Nano writes its game library for it instead
+(`files/romInfoCache.cfg`, the file its own scan fills), so it opens with every
+N64 game listed, named and with its box art, with no scan and no download. The
+names are the ones Nano shows (ES-DE's, yours, or the file name without its
+tags); the box art is what is already on the device (ES-DE's covers, Nano's
+scraped box, ES-DE's mix images), copied into the app. Each ROM is read once on
+Nano's background thread at the home (to get the number the app knows the game
+by) and remembered, so later runs read only new or changed files; the reading
+stops while a game or app is in front and goes on at the home. Games the app
+already listed, the time you last played each game, a cover you picked in the
+app and a game you removed from its library are left as they are; Nano removes
+only games it added whose file is gone. The N64 folders are given to the app as
+if picked in its folder picker, and the file is written only while the app is
+closed. A game started from Nano and from the app's own list keeps its saves in
+the same folder (the one Nano's starts have always used). A library file Nano
+cannot read is never written over.
 YabaSanshiro 2 is not seeded yet (see OWNER_DECISIONS_45.md, romseed, romlib52
 and romseed53). An emulator reinstalled, or its data cleared, with its settings brought back
 from the card is given its listed folders again (WatermelonDS, ARMSX2 and

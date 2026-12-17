@@ -161,10 +161,11 @@ class RomSeedGrantList(util.TestCase):
         apps = set(re.findall(r'"([a-z0-9_.]+)"', re.search(r"APPS = \{(.*?)\};", java, re.S).group(1)))
         rows = re.findall(r'\{(?:"([a-z0-9_.]+)"|kRetroarchPkg),\s*"[^"]*",\s*(true|false), (?:true|false), (?:true|false)', engine,
                           re.S)
-        self.assertEqual(7, len(rows), rows)
+        self.assertEqual(8, len(rows), rows)
         needs = {pkg for pkg, grant in rows if grant == "true"}
+        # romseed53-3: M64Plus FZ opens each game of the library Nano writes by a document URI under a grant.
         self.assertEqual({"com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "me.magnum.melondualds",
-                          "com.seedlessds.app", "com.joeysretro.joey64"}, needs)
+                          "com.seedlessds.app", "com.joeysretro.joey64", "org.mupen64plusae.v3.fzurita"}, needs)
         self.assertTrue(needs <= apps, needs - apps)
         self.assertEqual({"com.rfandango.haku_x", "org.scummvm.scummvm", "com.joeysretro.joey64"} | needs, apps)
         self.assertIn('"/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb"', engine)
@@ -284,6 +285,70 @@ class RomSeed53(util.TestCase):
         self.assertIn("romseed53", util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True))
 
 
+class RomSeedM64Library(util.TestCase):
+    """romseed53-3, option (b) (owner 2026-12-16: "it takes too long. The mupen64 fz should be preseeded without
+    relying on the emulator to scan and download box art"): Nano writes M64Plus FZ's romInfoCache.cfg itself.
+    The rules are host-tested in NanoM64Library_test.cpp and NanoRomSeed_test.cpp (RomSeedSync.
+    M64PlusGetsItsFoldersGrantedThenItsLibrary); these pin the device glue."""
+
+    def test_the_device_side(self):
+        header, engine, glue, lib = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp",
+                                            "NanoM64Library.h")
+        self.assertIn('inline constexpr const char* kM64Pkg = "org.mupen64plusae.v3.fzurita";', header)
+        self.assertIn("{kM64Pkg, {\"n64\"}},", engine)
+        self.assertIn('"/data/data/org.mupen64plusae.v3.fzurita/files/romInfoCache.cfg", true, false, true,\n'
+                      "         nullptr, nullptr, false, true},", engine)
+        self.assertIn('inline constexpr const char* kCfgFile = "/data/data/org.mupen64plusae.v3.fzurita/files/romInfoCache.cfg";', lib)
+        self.assertIn('inline constexpr const char* kAppArtDir = "/data/user/0/org.mupen64plusae.v3.fzurita/files/CoverArt";', lib)
+        body = function_body(glue, "nanoromseed::Report m64Library(")
+        # Written as the app's own file (temp + rename, its owner and label), only while still as read (a file
+        # that cannot be read is never "absent": review53); covers too.
+        self.assertIn("return nanom64::stillAsRead(p, original, [](const std::string& f, std::string* out) { return sdReadFile(f, out); }) &&\n"
+                      "               sdWriteAppFile(p, text);", body)
+        self.assertIn("le.writeArt = [](const std::string& p, const std::string& bytes) { return sdWriteAppFile(p, bytes); };", body)
+        self.assertIn("le.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };", body)
+        # No work while a game or app is in front; below the home's threads while it reads.
+        self.assertIn("le.stop = m64SomethingInFront;", body)
+        self.assertIn("setpriority(PRIO_PROCESS, tid, 10);", body)
+        # and in the idle I/O class (the home's cover loading from the same card first), restored after.
+        self.assertIn("syscall(SYS_ioprio_set, kIoprioWhoProcess, tid, kIoprioClassIdle << kIoprioClassShift);", body)
+        self.assertIn("if (ioWas >= 0) syscall(SYS_ioprio_set, kIoprioWhoProcess, tid, (int)ioWas);", body)
+        front = function_body(glue, "bool m64SomethingInFront() {")
+        self.assertIn('property_get("sys.gammaos.gamepad.fg_pkg", fg, "");', front)
+        self.assertIn("nanofocus::leftBehind(", front)
+        # Nano's cache and record outside the app's files.
+        self.assertIn('"/data/system/nano_m64_hashes.txt"', glue)
+        self.assertIn('"/data/system/nano_m64_library.txt"', glue)
+        follow = function_body(glue, "void NanoMenu::romSeedFollow() {")
+        self.assertIn("env.library = [&req, &mounted](const nanoromseed::Seed& seed) {", follow)
+        # Names and covers from what Nano knows: ES-DE's covers, Nano's scraped box, ES-DE's miximages; never downloaded.
+        self.assertLess(follow.index('add("covers");'), follow.index("g.art.push_back(se->box);"))
+        self.assertLess(follow.index("g.art.push_back(se->box);"), follow.index('add("miximages");'))
+        self.assertIn("esdeMediaStems(rom, (int)i, &writeDir, &names, &haveDirs)", follow)
+        # A new ROM (the folder's time) or a new name runs it again.
+        self.assertIn('req.key += "m64:"', follow)
+        self.assertIn("for (const auto& d : s.activePaths) {", follow)
+        self.assertIn("} else if (libStopped) {", follow)
+        for text in (lib,):
+            self.assertNotRegex(text, r"#include <(android|cutils|utils|log)/")
+            self.assertNotIn("ALOG", text)
+        self.assertNotIn("curl", glue.lower().split("void nanomenu::romseedfollow() {")[1])
+
+
+    def test_one_save_folder_from_nanos_start_and_the_apps_list(self):
+        """review53 m64seed53 finding 1: Nano's direct start of a ROM file cannot carry the region (GameActivity
+        reads 0, "(Demo)"); Nano's library gives those files countryCode 0 (listCountry, host-tested in
+        M64SaveFolder.TheSameFolderFromNanoAndFromTheAppsList) and the start takes the list's header name."""
+        (xmb,) = shipped(self, "NanoMenuXmb.cpp")
+        meta = function_body(xmb, "static bool mupenRomMeta(")
+        self.assertIn('"/data/system/nano_mupen_rom_cache2.txt"', meta)
+        self.assertIn("headerName = android::nanom64::javaString(first.data() + 0x20, 20);", meta)
+        start = function_body(xmb, "bool android::NanoMenu::mupenDirectIntent(")
+        self.assertIn("hname = android::nanom64::launchHeaderName(cfg, md5, hname);", start)
+        self.assertLess(start.index("launchHeaderName"), start.index('{"-es", {K + "ROM_HEADER_NAME", hname}},'))
+        self.assertNotIn("ROM_COUNTRY_CODE", start)   # no byte extra possible: the library follows the start
+
+
 class RomSeedBuildAndDocs(util.TestCase):
     def test_android_bp_lists_the_sources_and_the_test_runs(self):
         bp = arrangement.shipped_text(util.slurp(arrangement.PATCH, text=True), f"{NANO}/Android.bp")
@@ -291,6 +356,7 @@ class RomSeedBuildAndDocs(util.TestCase):
             self.skipTest("no AOSP tree with Android.bp")
         self.assertEqual(2, bp.count('"NanoRomSeed.cpp"'))   # Nano, and the unit test module
         self.assertEqual(1, bp.count('"NanoMenuRomSeed.cpp"'))
+        self.assertEqual(2, bp.count('"NanoM64Library.cpp"'))   # romseed53-3: Nano and the unit test module
         self.assertIn('"test/unit/*_test.cpp"', bp)
 
     def read(self, name):
@@ -306,7 +372,7 @@ class RomSeedBuildAndDocs(util.TestCase):
         for n in range(1, 6):
             self.assertIn(f"romlib52-{n}", od)
         self.assertIn("romlib52", self.read("TODO.md"))
-        self.assertIn("M64Plus FZ keeps no folder", readme)
+        self.assertIn("M64Plus FZ has no folder setting: Nano writes its game library", readme)
         todo = self.read("TODO.md")
         self.assertIn("romseed49", todo)
         for word in ("ARMSX2", "Dolphin", "RetroArch", "running", "card"):
