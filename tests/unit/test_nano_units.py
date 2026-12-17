@@ -359,7 +359,10 @@ class HostTests(util.TestCase):
                      "BiosMatchers.ZipDashboard", "BiosMatchers.ZipMemberRead", "BiosMatchers.HashFile"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_multi("biosutil")
-        for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces"):
+        for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces",
+                     # review53 (romseed53-7): a settings file Nano makes goes in only where none is, to the last step.
+                     "AppFiles.CreateMakesAFileOnlyWhereNoneIs", "AppFiles.CreateRefusesWhereOnlyTheBackupIs",
+                     "AppFiles.CreateMakesTheFolderAnAppNeverMade", "AppFiles.MoveIntoPlaceIfFreeNeverReplaces"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_button_map_readers(self):
@@ -595,7 +598,20 @@ class HostTests(util.TestCase):
                      "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen",
                      "RomSeedSync.ASingleSettingRecordsOnlyWhatItTook",
                      # romseed53-3: M64Plus FZ, a library writer: its N64 folders granted, then its library.
-                     "RomSeedSync.M64PlusGetsItsFoldersGrantedThenItsLibrary", "RomSeedPlan.M64PlusGetsTheN64Folders"):
+                     "RomSeedSync.M64PlusGetsItsFoldersGrantedThenItsLibrary", "RomSeedPlan.M64PlusGetsTheN64Folders",
+                     # romseed53-7 (owner 2026-12-16: "seedless library is no preseeded", "yabasanshiro's game
+                     # library is not preseeded"): SeedlessDS's library file and YabaSanshiro 2's game folders,
+                     # made when the app has none; the owner's own rom_library.xml kept exactly; the version note.
+                     "RomSeedYaba2.FoldersAddedAtTheEndTheAppsAndTheUsersKept",
+                     "RomSeedYaba2.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedYaba2.VersionNoteOnlyWhileUnset",
+                     "RomSeedSync.SeedlessNeverOpenedGetsItsLibraryFile", "RomSeedSync.SeedlessKeepsTheOwnersFolders",
+                     "RomSeedSync.SeedlessDataClearedGetsItsFoldersAgainAUserRemovalStays",
+                     "RomSeedSync.SeedlessRunningOrUnreadableIsLeftAlone",
+                     "RomSeedSync.YabaNeverOpenedGetsItsFoldersAndItsVersionNote",
+                     "RomSeedSync.YabaKeepsTheUsersFoldersAndSettings",
+                     "RomSeedSync.YabaWithoutItsVersionNoteGetsItFirstOrNothing", "RomSeedSync.YabaRunningIsLeftAlone",
+                     "RomSeedPlan.YabaGetsTheSaturnFolders", "RomSeedSets.WatermelonAndSeedless",
+                     "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
 

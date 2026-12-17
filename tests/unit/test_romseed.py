@@ -161,8 +161,10 @@ class RomSeedGrantList(util.TestCase):
         apps = set(re.findall(r'"([a-z0-9_.]+)"', re.search(r"APPS = \{(.*?)\};", java, re.S).group(1)))
         rows = re.findall(r'\{(?:"([a-z0-9_.]+)"|kRetroarchPkg),\s*"[^"]*",\s*(true|false), (?:true|false), (?:true|false)', engine,
                           re.S)
-        self.assertEqual(8, len(rows), rows)
+        self.assertEqual(9, len(rows), rows)
         needs = {pkg for pkg, grant in rows if grant == "true"}
+        # romseed53-7: YabaSanshiro 2 reads its folders by path (All files access): no grant, not in the list.
+        self.assertIn(("org.devmiyax.yabasanshioro2", "false"), rows)
         # romseed53-3: M64Plus FZ opens each game of the library Nano writes by a document URI under a grant.
         self.assertEqual({"com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "me.magnum.melondualds",
                           "com.seedlessds.app", "com.joeysretro.joey64", "org.mupen64plusae.v3.fzurita"}, needs)
@@ -347,6 +349,74 @@ class RomSeedM64Library(util.TestCase):
         self.assertIn("hname = android::nanom64::launchHeaderName(cfg, md5, hname);", start)
         self.assertLess(start.index("launchHeaderName"), start.index('{"-es", {K + "ROM_HEADER_NAME", hname}},'))
         self.assertNotIn("ROM_COUNTRY_CODE", start)   # no byte extra possible: the library follows the start
+
+
+class RomSeedSeedlessAndYaba(util.TestCase):
+    """romseed53-7 (owner 2026-12-16: "seedless library is no preseeded", "yabasanshiro's game library is not
+    preseeded"): SeedlessDS's rom_library.xml and YabaSanshiro 2's settings (pref_game_directory, with its
+    app_metadata.xml version note first) are made by Nano when the app has none. The rules are host-tested in
+    NanoRomSeed_test.cpp (RomSeedYaba2, RomSeedSync.Seedless*, RomSeedSync.Yaba*, RomSeedPlan.YabaGetsTheSaturnFolders);
+    these pin the device glue."""
+
+    def test_the_device_side(self):
+        header, engine, glue = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp", "NanoMenuRomSeed.cpp")
+        self.assertIn('inline constexpr const char* kYaba2Pkg = "org.devmiyax.yabasanshioro2";', header)
+        self.assertIn("inline constexpr int kYaba2VersionCode = 372;", header)
+        self.assertIn("{kYaba2Pkg, {\"saturn\"}},", engine)
+        self.assertIn("mergeSeedless, nullptr, false, false, true},", engine)
+        self.assertIn('"/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", kYaba2VersionCode},', engine)
+        self.assertNotIn("onlyIfThere", engine)
+        # Made only when surely not there (no file, no SharedPreferences backup; anything else is not absent), only
+        # an app's own settings file, and the write refuses once the file is there.
+        absent = function_body(glue, "bool prefsAbsent(const std::string& p) {")
+        self.assertIn("for (const std::string& f : {p, p + \".bak\"}) {", absent)
+        self.assertIn("if (errno != ENOENT) return false;", absent)
+        follow = function_body(glue, "void NanoMenu::romSeedFollow() {")
+        self.assertIn("env.absent = [](const std::string& p, bool shared) { return !shared && prefsAbsent(p); };", follow)
+        self.assertIn("if (original.empty()) return prefsAbsent(p) && sdCreateAppFile(p, updated);", follow)
+        # The same writer as every app-private settings file: temp + rename, the app's owner and label, the
+        # shared_prefs folder made as the app's when it never made it (nanobios::appFileWrite). review53: a
+        # made file goes into place only while its name is still free (a check then a rename would replace a
+        # file the app saved in between); host-tested in NanoBiosUtil_test.cpp AppFiles.Create*.
+        (util_cpp,) = shipped(self, "NanoBiosUtil.cpp")
+        self.assertIn("if (err == ENOENT) {   // the app never made it (never started): as its app folder", util_cpp)
+        self.assertIn("create ? moveIntoPlaceIfFree(dfd, tmp, name) : renameat(dfd, tmp.c_str(), dfd, name.c_str()) == 0",
+                      util_cpp)
+        self.assertIn("syscall(SYS_renameat2, dfd, from.c_str(), dfd, to.c_str(), RENAME_NOREPLACE)", util_cpp)
+        (sdmove,) = shipped(self, "NanoSdMove.cpp")
+        self.assertIn("return nanobios::appFileCreate(path, text,", sdmove)
+        # The version note is the BIOS setup's too: both at the build's versionCode.
+        (worker,) = shipped(self, "NanoBiosWorker.cpp")
+        self.assertIn('sdPrefsSetInt(&meta, "last_version_code", 372)', worker)
+
+    def test_the_build_keeps_the_version_code(self):
+        """The note's value is YabaSanshiro 2's versionCode; no patch changes it (a different one would still
+        stop the reset, which only looks for 0, but the note should say the truth)."""
+        for sub in ("patches", "held"):   # the held patches too (review53: 0011 waits for the owner there)
+            tool = os.path.join(util.ROOT, "tools", "yabasanshiro2", sub)
+            for name in os.listdir(tool):
+                self.assertNotIn("versionCode", util.slurp(os.path.join(tool, name), text=True), name)
+
+    def test_docs(self):
+        od = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
+        sec = od[od.index("### romseed53-7"):]
+        sec = sec[:sec.index("\n### ")] if "\n### " in sec else sec
+        for text in ("rom_library.xml", "pref_game_directory", "last_version_code", "0011-every-game-in-the-list.sh",
+                     "Linux", "To change"):
+            self.assertIn(text, sec)
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        self.assertNotIn("YabaSanshiro 2 is not seeded yet", readme)
+        for text in ("Nano makes SeedlessDS's library file", "YabaSanshiro 2's game folders"):
+            self.assertIn(text, readme)
+        todo = util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True)
+        self.assertIn("(romseed53-7", todo)
+        self.assertIn("SeedlessDS lists the DS games the first time it opens", todo)
+        # review53: lifting YabaSanshiro 2's free limit is an open owner question, not a decision.
+        self.assertIn("it lists every Saturn game after its own short scan (three playable from its screen", todo)
+        self.assertIn("6b. On hold until the owner decides on the limit", todo)
+        self.assertIn("Open owner question (review53), not decided: lift that limit", sec)
+        self.assertIn("Open owner question (review53): adding a game folder is Pro-only", sec)
+        self.assertIn("RENAME_NOREPLACE", sec)
 
 
 class RomSeedBuildAndDocs(util.TestCase):

@@ -12337,10 +12337,10 @@ index 00000000000..05805d0e492
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
 new file mode 100644
-index 00000000000..d393cdf5766
+index 00000000000..3051d2e0366
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
-@@ -0,0 +1,569 @@
+@@ -0,0 +1,600 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12845,7 +12845,22 @@ index 00000000000..d393cdf5766
 +    return pathExists(path + ".bak") ? appFileRead(path + ".bak", out, root) : appFileRead(path, out, root);
 +}
 +
-+bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root) {
++#ifndef RENAME_NOREPLACE
++#define RENAME_NOREPLACE (1 << 0)
++#endif
++
++bool moveIntoPlaceIfFree(int dfd, const std::string& from, const std::string& to) {
++    // renameat2(RENAME_NOREPLACE) by its number (the C library's wrapper is newer than some hosts' and Android
++    // before API 30); a file system without it gets a hard link, which fails on a name that exists just the same.
++    if (syscall(SYS_renameat2, dfd, from.c_str(), dfd, to.c_str(), RENAME_NOREPLACE) == 0) return true;
++    if (errno != EINVAL && errno != ENOSYS) return false;   // EEXIST: something is there now
++    if (linkat(dfd, from.c_str(), dfd, to.c_str(), 0) != 0) return false;
++    unlinkat(dfd, from.c_str(), 0);
++    return true;
++}
++
++static bool appFileWriteAs(const std::string& path, const std::string& text, const RunFn& run, const std::string& root,
++                           bool create) {
 +    if (appOwnerUid(path, root) == -2) return false;   // the app's folder is a link, or not there
 +    const std::string dir = dirName(path), name = baseName(path);
 +    int dfd;
@@ -12878,6 +12893,12 @@ index 00000000000..d393cdf5766
 +        close(dfd);
 +        return false;
 +    }
++    struct stat bak;
++    // create: only where neither the file nor SharedPreferences' backup of it is there.
++    if (create && (had || fstatat(dfd, (name + ".bak").c_str(), &bak, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)) {
++        close(dfd);
++        return false;
++    }
 +    // Named for this thread: two writers of one file (romseed's worker and the settings sync) never
 +    // share a temporary, which one could rename over the file half written (review51).
 +    // It still ends in .nanotmp, which the settings sync never copies (emusync's skipped names).
@@ -12897,25 +12918,35 @@ index 00000000000..d393cdf5766
 +    if (fchown(fd, dst.st_uid, dst.st_gid) != 0) { ALOGW("appfile: chown %s failed", path.c_str()); ok = false; }
 +    if (fchmod(fd, had ? (old.st_mode & 0777) : 0600) != 0) ok = false;
 +    ok = close(fd) == 0 && ok;
-+    if (!ok || renameat(dfd, tmp.c_str(), dfd, name.c_str()) != 0) {
++    // create: the last step itself refuses a file the app saved after the checks above (review53: a check
++    // then a rename would have replaced it).
++    if (!ok || !(create ? moveIntoPlaceIfFree(dfd, tmp, name) : renameat(dfd, tmp.c_str(), dfd, name.c_str()) == 0)) {
 +        unlinkat(dfd, tmp.c_str(), 0);
 +        close(dfd);
 +        return false;
 +    }
-+    unlinkat(dfd, (name + ".bak").c_str(), 0);   // SharedPreferences would restore its backup over it
++    if (!create) unlinkat(dfd, (name + ".bak").c_str(), 0);   // SharedPreferences would restore its backup over it
 +    close(dfd);
 +    if (run && run({"/system/bin/restorecon", path}, nullptr, 60000) != 0) ALOGW("appfile: restorecon %s failed", path.c_str());
 +    return true;
++}
++
++bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root) {
++    return appFileWriteAs(path, text, run, root, false);
++}
++
++bool appFileCreate(const std::string& path, const std::string& text, const RunFn& run, const std::string& root) {
++    return appFileWriteAs(path, text, run, root, true);
 +}
 +
 +}  // namespace nanobios
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
 new file mode 100644
-index 00000000000..09d8083bbe6
+index 00000000000..8f6230d7952
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.h
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,131 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13038,6 +13069,12 @@ index 00000000000..09d8083bbe6
 +// Owned like its folder, the old file's mode; the .bak SharedPreferences would
 +// restore removed; restorecon through run (when set).
 +bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root = std::string());
++// romseed53-7: makes it as appFileWrite does, only where neither it nor its .bak is there; the temp file is moved
++// into place only while the name is still free (moveIntoPlaceIfFree), so a file the app saves meanwhile is kept.
++bool appFileCreate(const std::string& path, const std::string& text, const RunFn& run, const std::string& root = std::string());
++// Renames from to to in the folder dfd only while to does not exist (RENAME_NOREPLACE, or a hard link where the
++// file system has no such rename); false and nothing moved when it does.
++bool moveIntoPlaceIfFree(int dfd, const std::string& from, const std::string& to);
 +
 +}  // namespace nanobios
 +}  // namespace android
@@ -79719,10 +79756,10 @@ index b0e278f3bc0..91fde57efc5 100644
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..acf7e51f72e
+index 00000000000..2dc6ce3f94d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,721 @@
+@@ -0,0 +1,739 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -79934,6 +79971,17 @@ index 00000000000..acf7e51f72e
 +bool dirThere(const std::string& p) {
 +    struct stat st;
 +    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++}
++
++// romseed53-7: an app's settings file is surely not there: neither it nor SharedPreferences' backup of it (which the
++// app would load in its place), each answered "no such file". Anything else (no access, an I/O error) is not absent.
++bool prefsAbsent(const std::string& p) {
++    struct stat st;
++    for (const std::string& f : {p, p + ".bak"}) {
++        if (lstat(f.c_str(), &st) == 0) return false;
++        if (errno != ENOENT) return false;
++    }
++    return true;
 +}
 +
 +// The folders pkg holds a persisted grant for now. No file: none. A file Nano cannot read or does not
@@ -80328,8 +80376,15 @@ index 00000000000..acf7e51f72e
 +                env.read = [](const std::string& p, bool shared, std::string* out) {
 +                    return shared ? sdReadFile(p, out) : sdReadPrefs(p, out);
 +                };
++                // romseed53-7: only an app's own settings file is ever made (SeedlessDS's library, YabaSanshiro 2's).
++                env.absent = [](const std::string& p, bool shared) { return !shared && prefsAbsent(p); };
 +                env.write = [](const std::string& p, bool shared, const std::string& original, const std::string& updated) {
 +                    if (!shared) {
++                        // romseed53-7: "" = made, only while still not there, up to the last step (review53:
++                        // sdCreateAppFile moves its file into place only while the name is free, so a file the
++                        // app saves meanwhile is kept); it makes the app's shared_prefs folder as the app would
++                        // (its owner and label) when it never made it.
++                        if (original.empty()) return prefsAbsent(p) && sdCreateAppFile(p, updated);
 +                        std::string cur;
 +                        return sdReadPrefs(p, &cur) && cur == original && sdWriteAppFile(p, updated);
 +                    }
@@ -96630,10 +96685,10 @@ index 00000000000..c3ba7c3b619
 +}  // namespace nanoreturnplace
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..59820d5804a
+index 00000000000..830019f4ed0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,1458 @@
+@@ -0,0 +1,1557 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -97378,17 +97433,11 @@ index 00000000000..59820d5804a
 +
 +namespace {
 +
-+// onlyIfThere: the set is edited only when the file already has it (a key not read from the emulator's
-+// source is never created).
-+Result mergeSet(std::string* text, const char* name, const std::vector<std::string>& values, std::string* why,
-+                bool onlyIfThere = false) {
++// The <set> NAME of tree URIs gets the missing folders (made when the file has none).
++Result mergeSet(std::string* text, const char* name, const std::vector<std::string>& values, std::string* why) {
 +    std::string t = *text;
 +    if (!prefsReady(&t, why)) return Result::kSkip;
 +    const Spot s = findElement(t, "set", name);
-+    if (onlyIfThere && s.kind != Spot::kValue && s.kind != Spot::kEmpty && s.kind != Spot::kBad) {
-+        *why = std::string(name) + " is not in the file (key not checked against the emulator's source)";
-+        return Result::kSkip;
-+    }
 +    if (s.kind == Spot::kBad) {
 +        *why = std::string(name) + " is cut short";
 +        return Result::kSkip;
@@ -97436,7 +97485,73 @@ index 00000000000..59820d5804a
 +}
 +
 +Result mergeSeedless(std::string* text, const std::vector<std::string>& values, std::string* why) {
-+    return mergeSet(text, "folders", values, why, true);
++    return mergeSet(text, "folders", values, why);
++}
++
++Result mergeYaba2(std::string* text, const std::vector<std::string>& values, std::string* why) {
++    static const char kKey[] = "pref_game_directory";
++    std::string t = *text;
++    if (!prefsReady(&t, why)) return Result::kSkip;
++    const Spot s = findElement(t, "string", kKey);
++    if (s.kind == Spot::kBad) {
++        *why = std::string(kKey) + " is cut short";
++        return Result::kSkip;
++    }
++    const std::string cur = s.kind == Spot::kValue ? xmlDecode(t.substr(s.valBegin, s.valEnd - s.valBegin)) : std::string();
++    std::set<std::string> have;
++    for (size_t a = 0; a <= cur.size();) {
++        size_t b = cur.find(';', a);
++        if (b == std::string::npos) b = cur.size();
++        if (b > a) have.insert(sameFolderKey(cur.substr(a, b - a)));
++        a = b + 1;
++    }
++    std::vector<std::string> listable;
++    for (const auto& v : values)
++        if (v.find(';') == std::string::npos && !trim(v).empty()) listable.push_back(v);
++    const std::vector<std::string> add = missingFrom(listable, have);
++    if (add.empty()) return Result::kUnchanged;
++    // As the app's saveDirectoryList writes it: each folder followed by ';'. What is there stays as it is.
++    std::string next = cur;
++    if (!next.empty() && next.back() != ';') next += ';';
++    for (const auto& a : add) next += a + ";";
++    putString(&t, kKey, xmlEscape(next));
++    *text = t;
++    return Result::kMerged;
++}
++
++Result mergeVersionNote(std::string* text, int code, std::string* why) {
++    std::string t = *text;
++    if (!prefsReady(&t, why)) return Result::kSkip;
++    // Android writes an int as <int name="NAME" value="N" />.
++    const std::string open = "<int name=\"last_version_code\"";
++    const size_t a = t.find(open);
++    const std::string el = "<int name=\"last_version_code\" value=\"" + std::to_string(code) + "\" />";
++    if (a == std::string::npos) {
++        t.insert(t.rfind("</map>"), "    " + el + "\n");
++    } else {
++        const size_t end = t.find("/>", a);
++        const size_t v = t.find("value=\"", a);
++        if (end == std::string::npos || v == std::string::npos || v > end) {
++            *why = "last_version_code is not as Android writes it";
++            return Result::kSkip;
++        }
++        const size_t q = t.find('"', v + 7);
++        if (q == std::string::npos || q > end) {
++            *why = "last_version_code is not as Android writes it";
++            return Result::kSkip;
++        }
++        const std::string n = t.substr(v + 7, q - v - 7);
++        char* stop = nullptr;
++        const long have = strtol(n.c_str(), &stop, 10);
++        if (n.empty() || *stop) {
++            *why = "last_version_code is not a number";
++            return Result::kSkip;
++        }
++        if (have != 0) return Result::kUnchanged;   // the app's own note (or one Nano wrote) stays
++        t.replace(a, end + 2 - a, el);
++    }
++    *text = t;
++    return Result::kMerged;
 +}
 +
 +// ---- Joey64's launcher settings: an androidx DataStore Preferences file (a protobuf) ----
@@ -97566,8 +97681,10 @@ index 00000000000..59820d5804a
 +         true, false, true, mergeAzahar, nullptr, true},
 +        {"me.magnum.melondualds", "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml",
 +         true, false, true, mergeWatermelon, nullptr},
++        // romseed53-7: made when SeedlessDS has none (never opened, or its data cleared): it reads a missing file as an
++        // empty library.
 +        {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml", true, false, true,
-+         mergeSeedless, nullptr},
++         mergeSeedless, nullptr, false, false, true},
 +        {"com.joeysretro.joey64", "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb",
 +         true, false, true, mergeJoey64, nullptr},
 +        // Flycast's emu.cfg is in its home folder, which the device finds (fileOf); plain paths, no grant.
@@ -97580,6 +97697,12 @@ index 00000000000..59820d5804a
 +        // under one of its grants.
 +        {"org.mupen64plusae.v3.fzurita", "/data/data/org.mupen64plusae.v3.fzurita/files/romInfoCache.cfg", true, false, true,
 +         nullptr, nullptr, false, true},
++        // romseed53-7: YabaSanshiro 2's game folders (pref_game_directory), plain paths: it has All files access and
++        // reads its folders by path. Made when it has no settings file, with its version note first (its first
++        // start would otherwise reset every setting).
++        {"org.devmiyax.yabasanshioro2", "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml",
++         false, false, false, mergeYaba2, nullptr, false, false, true,
++         "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", kYaba2VersionCode},
 +    };
 +    return kWriters;
 +}
@@ -97602,6 +97725,7 @@ index 00000000000..59820d5804a
 +        {kFlycastPkg, {"dreamcast", "dc", "naomi", "naomi2", "naomigd", "atomiswave"}},
 +        {kPpssppPkg, {"psp", "pspminis"}},
 +        {kM64Pkg, {"n64"}},   // romseed53-3: its library, not a folder setting
++        {kYaba2Pkg, {"saturn"}},   // romseed53-7
 +    };
 +    std::vector<std::string> out;
 +    auto addOnce = [&](const std::string& p) {
@@ -97767,6 +97891,24 @@ index 00000000000..59820d5804a
 +    return lib;
 +}
 +
++// romseed53-7: the writer's version note set (mergeVersionNote), made when it is not there. True when it holds a
++// version now.
++bool noteVersion(const Env& env, const Writer& w) {
++    const std::string path = env.root + w.versionNote;
++    std::string text;
++    bool made = false;
++    if (!env.read(path, false, &text)) {
++        if (!env.absent || !env.absent(path, false)) return false;
++        text = kEmptyPrefs;
++        made = true;
++    }
++    std::string out = text, why;
++    const Result r = mergeVersionNote(&out, w.versionCode, &why);
++    if (r == Result::kUnchanged) return true;
++    if (r == Result::kSkip) return false;
++    return env.write(path, false, made ? std::string() : text, out);
++}
++
 +// One settings file of an emulator seeded; rec names its record (the package, or "<pkg>@<file>").
 +Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::string& file, const std::string& rec) {
 +    Report r;
@@ -97779,7 +97921,15 @@ index 00000000000..59820d5804a
 +    };
 +    if (file.empty()) return done(Outcome::kLater, kNoSettingsYet);
 +    std::string text;
-+    if (!env.read(file, w.shared, &text)) return done(Outcome::kLater, kNoSettingsYet);
++    // romseed53-7: an app that reads a missing file as empty (SeedlessDS's library, YabaSanshiro 2's settings) gets
++    // one from Nano, so its list is there the first time it opens (owner 2026-12-16: "seedless library is no
++    // preseeded"). Only a file that is surely not there: one that cannot be read is waited for, as before.
++    bool made = false;
++    if (!env.read(file, w.shared, &text)) {
++        if (!w.create || !env.absent || !env.absent(file, w.shared)) return done(Outcome::kLater, kNoSettingsYet);
++        text = kEmptyPrefs;
++        made = true;
++    }
 +    if (text.size() > kMaxFileSize) return done(Outcome::kSkipped, "settings file too big");
 +    auto merge = [&](std::string* t, const std::vector<std::string>& v, std::string* why) {
 +        return w.mergeAt ? w.mergeAt(t, v, file, why) : w.merge(t, v, why);
@@ -97795,8 +97945,9 @@ index 00000000000..59820d5804a
 +    };
 +    auto listed = [&](const std::string& v) { return listedIn(text, v); };
 +    // Folders Nano offered this emulator before are not offered again: one the user took out of the
-+    // emulator's list stays out.
-+    const std::set<std::string> before = env.offered ? env.offered(rec) : std::set<std::string>();
++    // emulator's list stays out. A file Nano makes is the app's first: its data was cleared (or it was reinstalled)
++    // since any earlier offer, which went with it, so every folder is offered again (romseed53-7).
++    const std::set<std::string> before = made || !env.offered ? std::set<std::string>() : env.offered(rec);
 +    // What the emulator holds a grant for now (rec may be "<pkg>@<file>": the grant is the package's).
 +    const std::set<std::string> given = env.grantedOf ? env.grantedOf(seed.pkg) : before;
 +    std::vector<std::string> values, keys;
@@ -97863,8 +98014,11 @@ index 00000000000..59820d5804a
 +            if (!env.grant(seed.pkg, f)) return done(Outcome::kLater, "a folder was not given");
 +        if (env.running(seed.pkg)) return done(Outcome::kLater, "running");
 +    }
-+    if (!env.backup(seed.pkg, file, text)) return done(Outcome::kLater, "no backup copy");
-+    if (!env.write(file, w.shared, text, merged)) return done(Outcome::kLater, "write failed");
++    // romseed53-7: the version note first (YabaSanshiro 2 resets every setting at a start with settings and no note).
++    if (w.versionNote && !noteVersion(env, w)) return done(Outcome::kLater, "version note not written");
++    // A file Nano makes has nothing to keep a copy of.
++    if (!made && !env.backup(seed.pkg, file, text)) return done(Outcome::kLater, "no backup copy");
++    if (!env.write(file, w.shared, made ? std::string() : text, merged)) return done(Outcome::kLater, "write failed");
 +    std::string again, ignore;
 +    const bool verified = env.read(file, w.shared, &again) && merge(&again, values, &ignore) == Result::kUnchanged;
 +    remember();
@@ -98094,10 +98248,10 @@ index 00000000000..59820d5804a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
 new file mode 100644
-index 00000000000..8314f96ca85
+index 00000000000..0072bb46b59
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,286 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -98143,6 +98297,13 @@ index 00000000000..8314f96ca85
 +inline constexpr const char* kPpssppIniRel = "/PSP/SYSTEM/ppsspp.ini";   // below its memory stick
 +// M64Plus FZ: no folder setting; its library file is written instead (NanoM64Library, romseed53-3).
 +inline constexpr const char* kM64Pkg = "org.mupen64plusae.v3.fzurita";
++// romseed53-7: SeedlessDS's library file and YabaSanshiro 2's settings, both made by Nano when the app has none yet.
++inline constexpr const char* kSeedlessPkg = "com.seedlessds.app";
++inline constexpr const char* kYaba2Pkg = "org.devmiyax.yabasanshioro2";
++// YabaSanshiro 2's versionCode (1.20.55's app/build.gradle; Thimsy's builds keep it): its version note's value.
++inline constexpr int kYaba2VersionCode = 372;
++// A settings file with nothing in it, as Android writes one: what Nano starts from when it makes the file.
++inline constexpr const char* kEmptyPrefs = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n";
 +
 +// A folder on user storage: the volume ("primary" or a card's uuid) and the path below its root.
 +struct Folder {
@@ -98251,10 +98412,26 @@ index 00000000000..8314f96ca85
 +// missing: the folders joined with ';' (plain paths). One that holds a ';' or a quote is not listed.
 +// Every other line, and a path the player set, stays. No [config] section: one is added at the end.
 +Result mergeFlycast(std::string* text, const std::vector<std::string>& values, std::string* why);
-+// WatermelonDS's rom_search_dirs (a key of upstream melonDS-android) and SeedlessDS's folders (key not
-+// checked against its source: edited only when the file already has it): a <set> of <string> tree URIs.
++// WatermelonDS's rom_search_dirs (a key of upstream melonDS-android) and SeedlessDS's folders: a <set> of
++// <string> tree URIs, made when the file has none. SeedlessDS 1.0.1 (RomLibrary.kt): rom_library.xml's string set
++// "folders", each Uri.toString() of a tree its folder picker gave (taken as a persisted read/write grant); every
++// other key has a default. It lists the game files directly in each folder (not in subfolders), read again each
++// time its library screen opens (romseed53-7: read in its source; before, the set was edited only when there).
 +Result mergeWatermelon(std::string* text, const std::vector<std::string>& values, std::string* why);
 +Result mergeSeedless(std::string* text, const std::vector<std::string>& values, std::string* why);
++// romseed53-7: YabaSanshiro 2's game folders, pref_game_directory in its default settings file
++// (org.devmiyax.yabasanshioro2_preferences.xml; GameDirectoryManager, YabauseStorage.generateGameDB): one
++// <string>, the folders split by ';' (plain paths or tree URIs; the app writes a ';' after each). The missing
++// folders are added at the end, each once in any spelling; every folder there stays, in its place. A folder
++// holding a ';' cannot be listed and is left out. Missing: made with the folders (the app then still scans its own
++// default games folder, which it always adds). The app scans its folders (subfolders too) each time its list
++// opens, by path with All files access.
++Result mergeYaba2(std::string* text, const std::vector<std::string>& values, std::string* why);
++// romseed53-7: YabaSanshiro 2's app_metadata.xml: <int name="last_version_code"> set to code only while it is 0 or
++// missing (kUnchanged otherwise). At its first start with no note, a default settings file that holds anything is
++// taken for an upgrade from its old release and every setting is reset (PreferencesManager.
++// performVersionMigrationIfNeeded), the folders Nano wrote included: the note is written before them.
++Result mergeVersionNote(std::string* text, int code, std::string* why);
 +// Joey64's launcher_settings.preferences_pb (an androidx DataStore, a protobuf): the string set rom_folders, one
 +// tree URI each. Every other setting is copied as it was; a file that is not a settings file is left alone.
 +Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why);
@@ -98275,6 +98452,14 @@ index 00000000000..8314f96ca85
 +    // romseed53-3: the emulator has no folder setting; its game library is written (Env::library), after its
 +    // folders are granted. merge is not used.
 +    bool library = false;
++    // romseed53-7: the app reads a missing file as empty (never opened, or its data cleared): when Env::absent says
++    // it is not there, Nano makes it (kEmptyPrefs and the folders). The app's state is new then, so every folder
++    // is offered again (what Nano offered an earlier install went with its data).
++    bool create = false;
++    // romseed53-7: a version note (a settings file, as root reaches it) set to versionCode before the file is
++    // written, while it is 0 or missing (mergeVersionNote; YabaSanshiro 2's app_metadata.xml).
++    const char* versionNote = nullptr;
++    int versionCode = 0;
 +};
 +const std::vector<Writer>& writers();
 +inline constexpr size_t kMaxFileSize = 16u << 20;
@@ -98300,10 +98485,14 @@ index 00000000000..8314f96ca85
 +    std::function<bool(const std::string& pkg)> running;
 +    // The file as it is: false when it is not there (or cannot be read).
 +    std::function<bool(const std::string& path, bool shared, std::string* out)> read;
-+    // The file replaced by `updated` only while it still holds `original`.
++    // The file replaced by `updated` only while it still holds `original`; original "" = made, only while the
++    // file is still not there (Writer::create).
 +    std::function<bool(const std::string& path, bool shared, const std::string& original,
 +                       const std::string& updated)>
 +        write;
++    // romseed53-7: the file is surely not there (no file and no Android backup of it; a file that cannot be read is
++    // not "absent"). Optional: without it no file is made.
++    std::function<bool(const std::string& path, bool shared)> absent;
 +    // A copy of the file before Nano's first edit of it (kept once); false = no copy, no edit.
 +    std::function<bool(const std::string& pkg, const std::string& path, const std::string& text)> backup;
 +    std::function<bool(const std::string& pkg, const Folder&)> grant;   // answered "ok"
@@ -101896,10 +102085,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..5f3667ddd1d
+index 00000000000..9ebe0e8eb9b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4432 @@
+@@ -0,0 +1,4438 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -102272,6 +102461,12 @@ index 00000000000..5f3667ddd1d
 +// first (it rewrites its settings when it closes).
 +bool sdWriteAppFile(const std::string& path, const std::string& text) {
 +    return nanobios::appFileWrite(path, text, [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); });
++}
++
++// romseed53-7: makes it, as sdWriteAppFile does, only while neither it nor its .bak is there, up to the last step
++// (nanobios::appFileCreate).
++bool sdCreateAppFile(const std::string& path, const std::string& text) {
++    return nanobios::appFileCreate(path, text, [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); });
 +}
 +
 +// An app's SharedPreferences file as the app would load it: its backup when there is one (the
@@ -106334,10 +106529,10 @@ index 00000000000..5f3667ddd1d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.h b/frameworks/base/cmds/gammaos-nano/NanoSdMove.h
 new file mode 100644
-index 00000000000..0e975d51f19
+index 00000000000..2aa79a2eeef
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,46 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -106368,6 +106563,7 @@ index 00000000000..0e975d51f19
 +bool sdReadFile(const std::string& path, std::string* out);             // a regular file, never through a link at its end
 +bool sdReadPrefs(const std::string& path, std::string* out);            // its backup when there is one (nanobios::appPrefsRead)
 +bool sdWriteAppFile(const std::string& path, const std::string& text);  // owned like its folder, app label (nanobios::appFileWrite)
++bool sdCreateAppFile(const std::string& path, const std::string& text);  // the same, only where no file is (nanobios::appFileCreate)
 +std::string ppssppMemstick();                                           // "" = a folder picked through Android
 +std::string flycastHome(std::string* prefs);                            // "" = not a plain folder
 +std::string drasticSystemDir();                                         // "" = not a plain folder
@@ -219529,10 +219725,10 @@ index 00000000000..043a6a22db5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
 new file mode 100644
-index 00000000000..769c1b9f5ee
+index 00000000000..c5006870636
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosUtil_test.cpp
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,355 @@
 +// The BIOS installer's path, ownership and space helpers, and root's reads and writes of an app's
 +// settings files (never through a link the app controls).
 +
@@ -219729,6 +219925,50 @@ index 00000000000..769c1b9f5ee
 +  mkdirs(root + "/data/data/org.scummvm.scummvm");
 +  ASSERT_TRUE(appFileWrite(ini, "[scummvm]\n", fakeRun, root));
 +  EXPECT_EQ("[scummvm]\n", get(ini));
++}
++
++// review53 (romseed53-7): a file Nano makes (SeedlessDS's library, YabaSanshiro 2's settings) is made only where
++// none is, up to the last step.
++TEST_F(AppFiles, CreateMakesAFileOnlyWhereNoneIs) {
++  runCount = 0;
++  ASSERT_TRUE(appFileCreate(prefs, "<map>nano</map>\n", fakeRun, root));
++  EXPECT_EQ("<map>nano</map>\n", get(prefs));
++  EXPECT_EQ(1, runCount);   // restorecon
++  // There now (the app saved its own): refused, the app's file kept.
++  put(prefs, "<map>app</map>\n");
++  EXPECT_FALSE(appFileCreate(prefs, "<map>nano</map>\n", fakeRun, root));
++  EXPECT_EQ("<map>app</map>\n", get(prefs));
++}
++
++TEST_F(AppFiles, CreateRefusesWhereOnlyTheBackupIs) {
++  // SharedPreferences would load its backup in the file's place: that is the app's file, and it is kept.
++  put(prefs + ".bak", "<map>app</map>\n");
++  EXPECT_FALSE(appFileCreate(prefs, "<map>nano</map>\n", fakeRun, root));
++  EXPECT_EQ("<none>", get(prefs));
++  EXPECT_EQ("<map>app</map>\n", get(prefs + ".bak"));
++}
++
++TEST_F(AppFiles, CreateMakesTheFolderAnAppNeverMade) {
++  const std::string lib = root + "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml";
++  mkdirs(root + "/data/data/com.seedlessds.app");
++  ASSERT_TRUE(appFileCreate(lib, "<map />\n", fakeRun, root));
++  EXPECT_EQ("<map />\n", get(lib));
++}
++
++TEST_F(AppFiles, MoveIntoPlaceIfFreeNeverReplaces) {
++  // The last step itself: a file that appears after every check (the app saving its own) is never replaced.
++  put(prefsDir + "/new.tmp", "nano\n");
++  put(prefs, "app\n");
++  const int dfd = open(prefsDir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++  ASSERT_GE(dfd, 0);
++  EXPECT_FALSE(moveIntoPlaceIfFree(dfd, "new.tmp", "ARMSX2.xml"));
++  EXPECT_EQ("app\n", get(prefs));
++  EXPECT_EQ("nano\n", get(prefsDir + "/new.tmp"));   // nothing moved
++  ASSERT_EQ(0, unlink(prefs.c_str()));
++  EXPECT_TRUE(moveIntoPlaceIfFree(dfd, "new.tmp", "ARMSX2.xml"));
++  EXPECT_EQ("nano\n", get(prefs));
++  EXPECT_EQ("<none>", get(prefsDir + "/new.tmp"));
++  close(dfd);
 +}
 +
 +TEST_F(AppFiles, NeverReadsOrWritesThroughALinkAtTheEnd) {
@@ -239140,10 +239380,10 @@ index 00000000000..9fa9454c144
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..73da494757f
+index 00000000000..453900c3055
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,1461 @@
+@@ -0,0 +1,1798 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -239514,12 +239754,14 @@ index 00000000000..73da494757f
 +                        + "</string>\n    </set>\n"),
 +              out);
 +    merged(mergeWatermelon, out, {kPs2}, Result::kUnchanged);
-+    // SeedlessDS's key is not checked against its source: a file without the set is left alone, one with an
-+    // empty set gets the folders. WatermelonDS's key is upstream's: a missing set is created.
++    // romseed53-7: SeedlessDS's key is read from its source (RomLibrary.kt): a file without the set gets one, as
++    // WatermelonDS's (upstream's key) does; one with an empty set gets the folders.
 +    {
-+        std::string w1, nothing = prefsWith("    <int name=\"a\" value=\"1\" />\n");
-+        EXPECT_EQ((int)Result::kSkip, (int)mergeSeedless(&nothing, {kPs2}, &w1));
-+        EXPECT_FALSE(w1.empty());
++        const std::string nothing = prefsWith("    <int name=\"a\" value=\"1\" />\n");
++        out = merged(mergeSeedless, nothing, {kPs2}, Result::kMerged);
++        EXPECT_EQ(prefsWith("    <int name=\"a\" value=\"1\" />\n    <set name=\"folders\">\n        <string>" + kPs2
++                            + "</string>\n    </set>\n"),
++                  out);
 +        out = merged(mergeWatermelon, nothing, {kPs2}, Result::kMerged);
 +        EXPECT_NE(std::string::npos, out.find("    <set name=\"rom_search_dirs\">\n        <string>" + kPs2 + "</string>\n    </set>\n</map>"));
 +        out = merged(mergeSeedless, prefsWith("    <set name=\"folders\" />\n"), {kPs2}, Result::kMerged);
@@ -239716,15 +239958,24 @@ index 00000000000..73da494757f
 +        const std::string p = w.pkg;
 +        EXPECT_EQ(p == "com.armsx2" || p == "org.dolphinemu.dolphinemu" || p == "org.azahar_emu.azahar" || p == "me.magnum.melondualds" || p == "com.seedlessds.app" || p == "com.joeysretro.joey64" || p == kM64Pkg,
 +                  w.needsGrant) << p;
-+        EXPECT_EQ(p != kRetroarchPkg && p != kFlycastPkg && p != kPpssppPkg, w.uri) << p;   // those take plain paths
++        EXPECT_EQ(p != kRetroarchPkg && p != kFlycastPkg && p != kPpssppPkg && p != kYaba2Pkg, w.uri) << p;   // those take plain paths
 +        if (p == kFlycastPkg || p == kPpssppPkg) EXPECT_STREQ("", w.file) << p;   // found by the device: fileOf
 +        EXPECT_EQ(p == kPpssppPkg, w.mergeAt != nullptr) << p;   // PPSSPP's memory stick is its ini file's
 +        // One value, set only while empty (romseed53 review): only what the file then names counts as offered.
 +        EXPECT_EQ(p == kRetroarchPkg || p == "org.azahar_emu.azahar" || p == kFlycastPkg, w.single) << p;
 +        // romseed53-3: M64Plus FZ alone has its library written (no folder setting).
 +        EXPECT_EQ(p == kM64Pkg, w.library) << p;
++        // romseed53-7: SeedlessDS's and YabaSanshiro 2's files are made when missing; only YabaSanshiro 2 has a
++        // version note (at its build's versionCode).
++        EXPECT_EQ(p == kSeedlessPkg || p == kYaba2Pkg, w.create) << p;
++        EXPECT_EQ(p == kYaba2Pkg, w.versionNote != nullptr) << p;
++        if (w.versionNote) {
++            EXPECT_STREQ("/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", w.versionNote);
++            EXPECT_EQ(372, w.versionCode);
++        }
 +    }
 +    EXPECT_TRUE(hasWriter(kM64Pkg));
++    EXPECT_TRUE(hasWriter(kYaba2Pkg));
 +}
 +
 +namespace {
@@ -239741,22 +239992,32 @@ index 00000000000..73da494757f
 +    std::string raCfg;
 +    std::vector<std::string> moreFiles;                   // Env::moreFilesOf (RetroArch's launch config)
 +    bool grantState = false;   // Env::grantedOf from `granted` (the device reads urigrants.xml): what is held now
++    // romseed53-7: Env::absent (a file not in `files` and not in `unreadable`); off = no Env::absent at all.
++    bool knowsAbsent = true;
++    std::set<std::string> unreadable;   // there, but cannot be read (not absent)
++    std::set<std::string> failWriteAt;  // writes of these paths fail
++    std::vector<std::string> writes;    // the paths written, in order
 +
 +    Env env() {
 +        Env e;
 +        e.installed = [this](const std::string& p) { return installed.count(p) > 0; };
 +        e.running = [this](const std::string& p) { return running.count(p) > 0; };
 +        e.read = [this](const std::string& path, bool, std::string* out) {
++            if (unreadable.count(path)) return false;
 +            auto it = files.find(path);
 +            if (it == files.end()) return false;
 +            *out = it->second;
 +            return true;
 +        };
 +        e.write = [this](const std::string& path, bool, const std::string& original, const std::string& updated) {
-+            if (failWrite || files[path] != original) return false;
++            if (failWrite || failWriteAt.count(path) || unreadable.count(path)) return false;
++            if (original.empty() ? files.count(path) > 0 : files[path] != original) return false;   // "" = made
 +            files[path] = updated;
++            writes.push_back(path);
 +            return true;
 +        };
++        if (knowsAbsent)
++            e.absent = [this](const std::string& path, bool) { return !files.count(path) && !unreadable.count(path); };
 +        e.backup = [this](const std::string& pkg, const std::string&, const std::string& text) {
 +            if (failBackup) return false;
 +            if (!backups.count(pkg)) backups[pkg] = text;
@@ -239968,7 +240229,7 @@ index 00000000000..73da494757f
 +    d.installed = {"com.armsx2", "org.dolphinemu.dolphinemu"};
 +    r = sync(d.env(), twoSeeds());   // installed, never started: no settings file yet
 +    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
-+    EXPECT_TRUE(d.files.empty());    // a file is never created
++    EXPECT_TRUE(d.files.empty());    // a file is never created (ARMSX2, Dolphin: not Writer::create)
 +    d.files[kArmsx2File] = "<map>\n    <string name=\"romsDirs\">garbage</string>\n</map>\n";
 +    r = sync(d.env(), {twoSeeds()[0]});
 +    EXPECT_EQ((int)Outcome::kSkipped, (int)r[0].outcome);
@@ -240094,8 +240355,11 @@ index 00000000000..73da494757f
 +    // A mixed arcade folder is not Flycast's: only the systems it was made for.
 +    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg}), seedersFor({"arcade", "mame"}, kRetroarchPkg, true));
 +    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, kFlycastPkg}), seedersFor({"naomi"}, kRetroarchPkg, true));
-+    // A player with no writer (hakuX, YabaSanshiro 2) is left out; the others still count.
++    // A player with no writer (hakuX) is left out; the others still count.
 +    EXPECT_TRUE(seedersFor({"xbox"}, "com.rfandango.haku_x", false).empty());
++    // romseed53-7: Saturn played by Beetle Saturn (a core): RetroArch, then YabaSanshiro 2; it first as the player.
++    EXPECT_EQ((std::vector<std::string>{kRetroarchPkg, kYaba2Pkg}), seedersFor({"saturn"}, kRetroarchPkg, true));
++    EXPECT_EQ((std::vector<std::string>{kYaba2Pkg}), seedersFor({"Saturn"}, kYaba2Pkg, false));
 +    EXPECT_EQ((std::vector<std::string>{"com.armsx2"}), seedersFor({"ps2"}, "xyz.other.ps2", false));
 +}
 +
@@ -240464,29 +240728,33 @@ index 00000000000..73da494757f
 +    d.record = true;
 +    d.installed = {"me.magnum.melondualds", "com.seedlessds.app"};
 +    const char melon[] = "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml";
-+    d.files[melon] = prefsWith("    <set name=\"rom_search_dirs\" />\n");
++    const char seedless[] = "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml";
++    d.files[seedless] = prefsWith("    <set name=\"folders\" />\n");
 +    const std::vector<Seed> seeds = {{"me.magnum.melondualds", {F("primary", "ROMs/nds")}},
 +                                     {"com.seedlessds.app", {F("primary", "ROMs/nds")}}};
-+    const std::set<std::string> players = {"me.magnum.melondualds"};
++    const std::set<std::string> players = {"com.seedlessds.app"};
 +    std::vector<Report> r = sync(d.env(), seeds);
 +    ASSERT_EQ(2u, r.size());
-+    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome);
-+    EXPECT_EQ((int)Outcome::kLater, (int)r[1].outcome);
-+    EXPECT_EQ(kNoSettingsYet, r[1].note);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);   // WatermelonDS never opened: its file is not made
++    EXPECT_EQ(kNoSettingsYet, r[0].note);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[1].outcome);
++    EXPECT_EQ(0u, d.files.count(melon));
 +    EXPECT_FALSE(allSettled(r));
 +    EXPECT_TRUE(allSettled(r, players));
-+    EXPECT_EQ((std::set<std::string>{"com.seedlessds.app"}), awaitingSettings(r, players));
-+    // SeedlessDS is the player (a system it plays): its file is waited for.
-+    EXPECT_FALSE(allSettled(r, {"com.seedlessds.app"}));
-+    EXPECT_TRUE(awaitingSettings(r, {"com.seedlessds.app"}).empty());
++    EXPECT_EQ((std::set<std::string>{"me.magnum.melondualds"}), awaitingSettings(r, players));
++    // WatermelonDS is the player (a system it plays): its file is waited for.
++    EXPECT_FALSE(allSettled(r, {"me.magnum.melondualds"}));
++    EXPECT_TRUE(awaitingSettings(r, {"me.magnum.melondualds"}).empty());
 +    // Any other wait still holds it open, player or not.
-+    d.files.erase(melon);
-+    d.files["/data/data/com.seedlessds.app/shared_prefs/rom_library.xml"] = prefsWith("    <set name=\"folders\" />\n");
-+    d.running = {"com.seedlessds.app"};
++    d.files.erase(seedless);
++    d.unreadable.insert(seedless);   // the player's file is there but cannot be read: waited for, never made
++    d.files[melon] = prefsWith("    <set name=\"rom_search_dirs\" />\n");
++    d.running = {"me.magnum.melondualds"};
 +    r = sync(d.env(), seeds);
-+    EXPECT_FALSE(allSettled(r, players));   // the player's file is missing
-+    EXPECT_FALSE(allSettled(r, {}));        // SeedlessDS runs
++    EXPECT_FALSE(allSettled(r, players));   // the player's file cannot be read
++    EXPECT_FALSE(allSettled(r, {}));        // WatermelonDS runs
 +    EXPECT_TRUE(awaitingSettings(r, players).empty());
++    EXPECT_EQ(0u, d.files.count(seedless));
 +}
 +
 +// romseed53 review: a single setting that holds a value (Flycast's ContentPath set by build 52) takes no new
@@ -240604,6 +240872,315 @@ index 00000000000..73da494757f
 +    EXPECT_EQ(kM64Pkg, seeds[1].pkg);
 +    ASSERT_EQ(2u, seeds[1].folders.size());
 +    EXPECT_EQ("1A2B-3C4D", seeds[1].folders[0].volume);
++}
++
++// ---- romseed53-7: SeedlessDS's library and YabaSanshiro 2's game folders, made when the app has none ----
++
++namespace {
++
++const char kSeedlessFile[] = "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml";
++const char kYabaFile[] = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
++const char kYabaNote[] = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml";
++const std::string kCardNds = std::string(kTree) + "1A2B-3C4D%3ARoms%2FNintendo%20DS";
++const std::string kCardRoms = std::string(kTree) + "1A2B-3C4D%3ARoms";
++// The owner's rom_library.xml on the Cube (2026-12-16), after adding the two folders by hand in SeedlessDS: the
++// card's Roms and Roms/Nintendo DS, as its folder picker gave them (the card's id here is a stand-in).
++const std::string kOwnersLibrary = prefsWith("    <set name=\"folders\">\n        <string>" + kCardRoms
++                                             + "</string>\n        <string>" + kCardNds + "</string>\n    </set>\n");
++const std::string kYabaDefault = "/storage/emulated/0/Android/media/org.devmiyax.yabasanshioro2/games/";
++
++std::string yabaDirs(const std::string& v) {
++    return prefsWith("    <string name=\"pref_game_directory\">" + v + "</string>\n");
++}
++
++}  // namespace
++
++TEST(RomSeedYaba2, FoldersAddedAtTheEndTheAppsAndTheUsersKept) {
++    const std::string sat = "/storage/1A2B-3C4D/Roms/Sega Saturn";
++    // No folder setting yet: made, each folder followed by ';' as the app writes it.
++    EXPECT_EQ(prefsWith("    <string name=\"pref_game_directory\">" + sat + ";</string>\n"),
++              merged(mergeYaba2, prefsWith(""), {sat}, Result::kMerged));
++    // The app's own first value (its default games folder, no ';' after it) stays first.
++    EXPECT_EQ(yabaDirs(kYabaDefault + ";" + sat + ";"), merged(mergeYaba2, yabaDirs(kYabaDefault), {sat}, Result::kMerged));
++    // A list the user made in the app: every folder stays where it is, Nano's go at the end.
++    const std::string mine = "/storage/emulated/0/Saturn games;content://com.android.externalstorage.documents/tree/primary%3ASS;";
++    EXPECT_EQ(yabaDirs(mine + sat + ";"), merged(mergeYaba2, yabaDirs(mine), {sat}, Result::kMerged));
++    // Listed already in another spelling (case, a slash at the end, its tree URI): nothing added.
++    merged(mergeYaba2, yabaDirs("/storage/1a2b-3c4d/roms/sega saturn/;"), {sat}, Result::kUnchanged);
++    merged(mergeYaba2, yabaDirs(std::string(kTree) + "1A2B-3C4D%3ARoms%2FSega%20Saturn;"), {sat}, Result::kUnchanged);
++    // Each once; a folder with ';' in its name cannot be listed and is left out.
++    EXPECT_EQ(yabaDirs(sat + ";"), merged(mergeYaba2, yabaDirs(""), {sat, sat + "/", "/storage/emulated/0/a;b"}, Result::kMerged));
++    merged(mergeYaba2, yabaDirs(""), {"/storage/emulated/0/a;b"}, Result::kUnchanged);
++    // Escaped as XML; the other settings stay as they are.
++    const std::string other = "    <string name=\"pref_bios_type\">file</string>\n    <boolean name=\"pref_fps\" value=\"true\" />\n";
++    EXPECT_EQ(prefsWith(other + "    <string name=\"pref_game_directory\">/storage/emulated/0/R&amp;B;</string>\n"),
++              merged(mergeYaba2, prefsWith(other), {"/storage/emulated/0/R&B"}, Result::kMerged));
++    // An empty element as Android writes one.
++    EXPECT_EQ(yabaDirs(sat + ";"), merged(mergeYaba2, prefsWith("    <string name=\"pref_game_directory\" />\n"), {sat}, Result::kMerged));
++}
++
++TEST(RomSeedYaba2, FilesItDoesNotUnderstandAreLeftAlone) {
++    for (const std::string& bad : {std::string("not settings"),
++                                  std::string("<map>\n    <string name=\"pref_game_directory\">x\n</map>\n"),
++                                  std::string("<map>\n")}) {
++        std::string t = bad, why;
++        EXPECT_EQ((int)Result::kSkip, (int)mergeYaba2(&t, {"/storage/emulated/0/ROMs/saturn"}, &why)) << bad;
++        EXPECT_FALSE(why.empty());
++        EXPECT_EQ(bad, t);
++    }
++}
++
++TEST(RomSeedYaba2, VersionNoteOnlyWhileUnset) {
++    // Missing (an app never started): added.
++    std::string why, t = prefsWith("");
++    EXPECT_EQ((int)Result::kMerged, (int)mergeVersionNote(&t, 372, &why));
++    EXPECT_EQ(prefsWith("    <int name=\"last_version_code\" value=\"372\" />\n"), t);
++    // 0: set; the other keys stay.
++    t = prefsWith("    <boolean name=\"x\" value=\"true\" />\n    <int name=\"last_version_code\" value=\"0\" />\n");
++    EXPECT_EQ((int)Result::kMerged, (int)mergeVersionNote(&t, 372, &why));
++    EXPECT_EQ(prefsWith("    <boolean name=\"x\" value=\"true\" />\n    <int name=\"last_version_code\" value=\"372\" />\n"), t);
++    // The app's own note (any version) stays.
++    for (const char* v : {"372", "380", "12"}) {
++        std::string k = prefsWith(std::string("    <int name=\"last_version_code\" value=\"") + v + "\" />\n");
++        const std::string was = k;
++        EXPECT_EQ((int)Result::kUnchanged, (int)mergeVersionNote(&k, 372, &why)) << v;
++        EXPECT_EQ(was, k);
++    }
++    // Not as Android writes it: left alone.
++    for (const char* v : {"    <int name=\"last_version_code\" value=\"x\" />\n", "    <int name=\"last_version_code\" />\n"}) {
++        std::string k = prefsWith(v);
++        EXPECT_EQ((int)Result::kSkip, (int)mergeVersionNote(&k, 372, &why)) << v;
++    }
++}
++
++// Owner (2026-12-16): "seedless library is no preseeded": SeedlessDS had never saved rom_library.xml, so the
++// seeding waited for it. Now the file is made: the library lists the DS games the first time it opens.
++TEST(RomSeedSync, SeedlessNeverOpenedGetsItsLibraryFile) {
++    Disk d;
++    d.record = true;
++    d.grantState = true;
++    d.installed = {kSeedlessPkg};
++    const std::vector<Seed> seeds = {{kSeedlessPkg, {F("1A2B-3C4D", "Roms/Nintendo DS"), F("primary", "ROMs/nds")}}};
++    std::vector<Report> r = sync(d.env(), seeds);
++    ASSERT_EQ(1u, r.size());
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ("2 folder(s)", r[0].note);   // read back as written
++    EXPECT_EQ(std::string(kEmptyPrefs).substr(0, std::string(kEmptyPrefs).size() - 7)
++                  + "    <set name=\"folders\">\n        <string>" + kCardNds + "</string>\n        <string>" + kTree
++                  + "primary%3AROMs%2Fnds</string>\n    </set>\n</map>\n",
++              d.files[kSeedlessFile]);
++    EXPECT_EQ(1u, d.granted.count(std::string(kSeedlessPkg) + "|" + kCardNds));   // it lists only what it may read
++    EXPECT_EQ(1u, d.granted.count(std::string(kSeedlessPkg) + "|" + kTree + "primary%3AROMs%2Fnds"));
++    EXPECT_TRUE(d.backups.empty());   // nothing was there to keep
++    // Again: unchanged, nothing asked.
++    const std::string was = d.files[kSeedlessFile];
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(was, d.files[kSeedlessFile]);
++    EXPECT_EQ(1u, d.writes.size());
++}
++
++// The owner's real file: their two folders stay exactly as they are; a folder of theirs that is the seeded one is not
++// added twice; another NDS folder goes at the end.
++TEST(RomSeedSync, SeedlessKeepsTheOwnersFolders) {
++    Disk d;
++    d.record = true;
++    d.grantState = true;
++    d.installed = {kSeedlessPkg};
++    d.files[kSeedlessFile] = kOwnersLibrary;
++    d.granted = {std::string(kSeedlessPkg) + "|" + kCardRoms, std::string(kSeedlessPkg) + "|" + kCardNds};   // picked in the app
++    std::vector<Report> r = sync(d.env(), {{kSeedlessPkg, {F("1A2B-3C4D", "Roms/Nintendo DS")}}});
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(kOwnersLibrary, d.files[kSeedlessFile]);
++    EXPECT_EQ(2u, d.granted.size());   // held already: not asked again
++    EXPECT_TRUE(d.writes.empty());
++    // Their grants gone (data restored, app reinstalled): the listed folder is given again, the file untouched.
++    Disk g;
++    g.record = true;
++    g.grantState = true;
++    g.installed = {kSeedlessPkg};
++    g.files[kSeedlessFile] = kOwnersLibrary;
++    r = sync(g.env(), {{kSeedlessPkg, {F("1A2B-3C4D", "Roms/Nintendo DS")}}});
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(1u, g.granted.count(std::string(kSeedlessPkg) + "|" + kCardNds));
++    EXPECT_EQ(kOwnersLibrary, g.files[kSeedlessFile]);
++    // A second NDS folder (internal storage): added after theirs, theirs byte for byte in their place.
++    r = sync(d.env(), {{kSeedlessPkg, {F("1A2B-3C4D", "Roms/Nintendo DS"), F("primary", "ROMs/nds")}}});
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    const std::string now = d.files[kSeedlessFile];
++    const std::string head = kOwnersLibrary.substr(0, kOwnersLibrary.find("\n    </set>"));
++    EXPECT_EQ(0u, now.find(head));
++    EXPECT_EQ(head + "\n        <string>" + kTree + "primary%3AROMs%2Fnds</string>\n    </set>\n</map>\n", now);
++    EXPECT_EQ(kOwnersLibrary, d.backups[kSeedlessPkg]);   // their file kept before Nano's first edit
++}
++
++// A data clear (or a reinstall) takes the library and Nano's earlier offer with it: every folder is offered again.
++// A folder the user removed in the app while its library file was there stays removed.
++TEST(RomSeedSync, SeedlessDataClearedGetsItsFoldersAgainAUserRemovalStays) {
++    Disk d;
++    d.record = true;
++    d.installed = {kSeedlessPkg};
++    const std::vector<Seed> seeds = {{kSeedlessPkg, {F("primary", "ROMs/nds")}}};
++    sync(d.env(), seeds);
++    ASSERT_NE(std::string::npos, d.files[kSeedlessFile].find("ROMs%2Fnds"));
++    // Removed in the app: the set is empty, the file stays. Not added back.
++    d.files[kSeedlessFile] = prefsWith("    <set name=\"folders\" />\n");
++    std::vector<Report> r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(prefsWith("    <set name=\"folders\" />\n"), d.files[kSeedlessFile]);
++    // Data cleared: no file. Made again with the folder.
++    d.files.erase(kSeedlessFile);
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_NE(std::string::npos, d.files[kSeedlessFile].find("ROMs%2Fnds"));
++}
++
++// Never while it runs (it writes its in-memory library back), and never over a file that cannot be read.
++TEST(RomSeedSync, SeedlessRunningOrUnreadableIsLeftAlone) {
++    Disk d;
++    d.installed = {kSeedlessPkg};
++    d.running = {kSeedlessPkg};
++    const std::vector<Seed> seeds = {{kSeedlessPkg, {F("primary", "ROMs/nds")}}};
++    std::vector<Report> r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ("running", r[0].note);
++    EXPECT_TRUE(d.files.empty());
++    EXPECT_TRUE(d.granted.empty());
++    d.running.clear();
++    d.unreadable.insert(kSeedlessFile);
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ(kNoSettingsYet, r[0].note);
++    EXPECT_TRUE(d.files.empty());
++    // Without a way to tell "not there" from "not readable" nothing is made either.
++    Disk n;
++    n.knowsAbsent = false;
++    n.installed = {kSeedlessPkg};
++    r = sync(n.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_TRUE(n.files.empty());
++    // Made between the read and the write (the app started and saved): the write refuses.
++    Disk m;
++    m.installed = {kSeedlessPkg};
++    Env e = m.env();
++    auto realRead = e.read;
++    e.read = [&](const std::string& p, bool sh, std::string* out) {
++        const bool ok = realRead(p, sh, out);
++        if (!ok && p == kSeedlessFile) m.files[kSeedlessFile] = prefsWith("    <set name=\"folders\" />\n");
++        return ok;
++    };
++    e.absent = [](const std::string&, bool) { return true; };
++    r = sync(e, seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ("write failed", r[0].note);
++    EXPECT_EQ(prefsWith("    <set name=\"folders\" />\n"), m.files[kSeedlessFile]);
++}
++
++// Owner (2026-12-16): "yabasanshiro's game library is not preseeded". Its folder setting gets the Saturn folders
++// (plain paths: it has All files access), its version note first so its first start keeps them.
++TEST(RomSeedSync, YabaNeverOpenedGetsItsFoldersAndItsVersionNote) {
++    Disk d;
++    d.record = true;
++    d.installed = {kYaba2Pkg};
++    const std::vector<Seed> seeds = {{kYaba2Pkg, {F("1A2B-3C4D", "Roms/Sega Saturn"), F("primary", "ROMs/saturn")}}};
++    std::vector<Report> r = sync(d.env(), seeds);
++    ASSERT_EQ(1u, r.size());
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(std::string(kEmptyPrefs).substr(0, std::string(kEmptyPrefs).size() - 7)
++                  + "    <string name=\"pref_game_directory\">/storage/1A2B-3C4D/Roms/Sega Saturn;/storage/emulated/0/ROMs/saturn;</string>\n</map>\n",
++              d.files[kYabaFile]);
++    EXPECT_EQ(std::string(kEmptyPrefs).substr(0, std::string(kEmptyPrefs).size() - 7)
++                  + "    <int name=\"last_version_code\" value=\"372\" />\n</map>\n",
++              d.files[kYabaNote]);
++    EXPECT_EQ((std::vector<std::string>{kYabaNote, kYabaFile}), d.writes);   // the note first
++    EXPECT_TRUE(d.granted.empty());   // plain paths: no grant
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(2u, d.writes.size());
++}
++
++// The settings the app (or Nano's BIOS setup) wrote: every other setting and the user's folders stay; the version
++// note is left as the app wrote it; the file is kept once before Nano's first edit.
++TEST(RomSeedSync, YabaKeepsTheUsersFoldersAndSettings) {
++    Disk d;
++    d.record = true;
++    d.installed = {kYaba2Pkg};
++    const std::string other = "    <string name=\"pref_bios_type\">file</string>\n    <string name=\"pref_bios_selected\">mpr-17933.bin</string>\n";
++    const std::string mine = "/storage/emulated/0/My Saturn;";
++    const std::string was = prefsWith(other + "    <string name=\"pref_game_directory\">" + mine + "</string>\n");
++    d.files[kYabaFile] = was;
++    const std::string note = prefsWith("    <int name=\"last_version_code\" value=\"372\" />\n");
++    d.files[kYabaNote] = note;
++    const std::vector<Seed> seeds = {{kYaba2Pkg, {F("primary", "ROMs/saturn")}}};
++    std::vector<Report> r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(prefsWith(other + "    <string name=\"pref_game_directory\">" + mine + "/storage/emulated/0/ROMs/saturn;</string>\n"),
++              d.files[kYabaFile]);
++    EXPECT_EQ(note, d.files[kYabaNote]);
++    EXPECT_EQ(was, d.backups[kYaba2Pkg]);
++    // The user takes Nano's folder out in the app: not added back.
++    d.files[kYabaFile] = was;
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome);
++    EXPECT_EQ(was, d.files[kYabaFile]);
++}
++
++// Settings there (Nano's BIOS setup ran first) but no version note: the note is written first; if it cannot be,
++// nothing is (the app's first start would reset the folders with every other setting).
++TEST(RomSeedSync, YabaWithoutItsVersionNoteGetsItFirstOrNothing) {
++    Disk d;
++    d.installed = {kYaba2Pkg};
++    const std::string bios = prefsWith("    <string name=\"pref_bios_type\">file</string>\n");
++    d.files[kYabaFile] = bios;
++    d.failWriteAt.insert(kYabaNote);
++    const std::vector<Seed> seeds = {{kYaba2Pkg, {F("primary", "ROMs/saturn")}}};
++    std::vector<Report> r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ("version note not written", r[0].note);
++    EXPECT_EQ(bios, d.files[kYabaFile]);
++    EXPECT_EQ(0u, d.files.count(kYabaNote));
++    // A note of 0 is set; a note that cannot be read is not written over (and the folders wait).
++    d.failWriteAt.clear();
++    d.files[kYabaNote] = prefsWith("    <int name=\"last_version_code\" value=\"0\" />\n");
++    r = sync(d.env(), seeds);
++    EXPECT_EQ((int)Outcome::kSeeded, (int)r[0].outcome) << r[0].note;
++    EXPECT_EQ(prefsWith("    <int name=\"last_version_code\" value=\"372\" />\n"), d.files[kYabaNote]);
++    Disk u;
++    u.installed = {kYaba2Pkg};
++    u.files[kYabaFile] = bios;
++    u.unreadable.insert(kYabaNote);
++    r = sync(u.env(), seeds);
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ(bios, u.files[kYabaFile]);
++}
++
++// Never while YabaSanshiro 2 runs: neither its settings nor its note.
++TEST(RomSeedSync, YabaRunningIsLeftAlone) {
++    Disk d;
++    d.installed = {kYaba2Pkg};
++    d.running = {kYaba2Pkg};
++    std::vector<Report> r = sync(d.env(), {{kYaba2Pkg, {F("primary", "ROMs/saturn")}}});
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ("running", r[0].note);
++    EXPECT_TRUE(d.files.empty());
++}
++
++// The plan gives YabaSanshiro 2 the Saturn folders as any other emulator of the system: ES-DE's ROM folder first.
++TEST(RomSeedPlan, YabaGetsTheSaturnFolders) {
++    auto mounted = [](const std::string&) { return true; };
++    auto exists = [](const std::string&) { return true; };
++    const std::vector<Seed> seeds =
++        plan("/storage/1A2B-3C4D/Roms",
++             {{"saturn", kRetroarchPkg, {"/storage/emulated/0/ROMs/saturn", "/storage/1A2B-3C4D/Roms/Sega Saturn"}, ""},
++              {"saturn", kYaba2Pkg, {"/storage/emulated/0/ROMs/saturn", "/storage/1A2B-3C4D/Roms/Sega Saturn"}, ""}},
++             mounted, exists);
++    const Seed* y = nullptr;
++    for (const auto& sd : seeds)
++        if (sd.pkg == kYaba2Pkg) y = &sd;
++    ASSERT_NE(nullptr, y);
++    ASSERT_EQ(2u, y->folders.size());
++    EXPECT_EQ("1A2B-3C4D", y->folders[0].volume);
++    EXPECT_EQ("Roms/Sega Saturn", y->folders[0].rel);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
