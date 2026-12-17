@@ -129,16 +129,16 @@ TEST(Provision, TheOwnersSeedlessDsChoicesStay) {
 }
 
 TEST(Provision, NoFolderNoSettingsFile) {
-    // SeedlessDS never started: no shared_prefs folder, so no file is made.
+    // The app is not installed (no folder of its own): no folder and no file is made. With its folder
+    // there, the rules make shared_prefs and the files (hkfirst53, first_game_test.cpp).
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
-    provision("seedlessds", kSeedless, app + "/shared_prefs/seedless_config.xml");
-    EXPECT_FALSE(exists(app + "/shared_prefs"));
-    // WatermelonDS's rule has no start: its own settings file must be there first.
-    ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
-    const std::string melon = app + "/shared_prefs/me.magnum.melondualds_preferences.xml";
-    ASSERT_EQ(provision("watermelonds", kMelon, melon), 1);
-    EXPECT_FALSE(exists(melon));
+    const std::string gone = app + "/com.seedlessds.app";
+    provision("seedlessds", kSeedless, gone + "/shared_prefs/seedless_config.xml");
+    EXPECT_FALSE(exists(gone));
+    const std::string melon = app + "/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml";
+    ASSERT_EQ(provision("watermelonds", kMelon, melon), 2);   // the update mark's rule and the preset's
+    EXPECT_FALSE(exists(app + "/me.magnum.melondualds"));
 }
 
 TEST(Provision, WatermelonDsGetsTheTopOnTheMonitorPreset) {
@@ -149,15 +149,18 @@ TEST(Provision, WatermelonDsGetsTheTopOnTheMonitorPreset) {
     const std::string entries =
         "<map>\n"
         "    <string name=\"input_layout_id\">0b3f7c1e-6c1a-4a39-9d55-2f5a8e7c4d10</string>\n"
+        "    <long name=\"last_version\" value=\"41\" />\n"   // WatermelonDS has run: its own mark stays
         "    <boolean name=\"external_display_keep_aspect_ratio\" value=\"true\" />\n";
     spit(file, kHead + entries + "</map>\n");
-    ASSERT_EQ(provision("watermelonds", kMelon, file), 1);
+    ASSERT_EQ(provision("watermelonds", kMelon, file), 2);
     // The enum's name in lower case, as WatermelonDS's setDualScreenPreset writes it.
     EXPECT_EQ(slurp(file), kHead + entries +
                                "    <string name=\"dual_screen_preset\">internal_top_external_bottom</string>\n"
                                "</map>\n");
     // A preset the owner chose (Disabled is "off") stays.
-    const std::string off = std::string(kHead) + "<map>\n    <string name=\"dual_screen_preset\">off</string>\n</map>\n";
+    const std::string off = std::string(kHead) +
+                            "<map>\n    <string name=\"dual_screen_preset\">off</string>\n"
+                            "    <long name=\"last_version\" value=\"41\" />\n</map>\n";
     spit(file, off);
     provision("watermelonds", kMelon, file);
     EXPECT_EQ(slurp(file), off);

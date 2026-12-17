@@ -2,7 +2,7 @@
   "id": "seedlessds",
   "name": "SeedlessDS",
   "packages": ["com.seedlessds.app"],
-  "note": "Save and load use SeedlessDS's quick save slot. The keys are bound after its first game. It has no rewind.",
+  "note": "Save and load use SeedlessDS's quick save slot. It has no rewind.",
   "actions": {
     "save_state": {"driver": "key", "key": "F2"},
     "load_state": {"driver": "key", "key": "F4"},
@@ -17,6 +17,9 @@
       "format": "xml_prefs",
       "type": "int",
       "mode": "add",
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <int name=\"_KeyMapVer\" value=\"2\" />\n</map>\n",
+      "unique": ["s_", "k_"],
       "values": {
         "s_1": "136",
         "s_2": "132",
@@ -28,6 +31,7 @@
       "format": "xml_prefs",
       "type": "boolean",
       "mode": "ifUnset",
+      "mkdir": true,
       "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
       "values": {
         "_DsKeepRatio": "true",

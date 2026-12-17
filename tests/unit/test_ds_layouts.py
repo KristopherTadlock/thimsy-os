@@ -60,9 +60,10 @@ class Rules(util.TestCase):
 
     def test_watermelonds_dual_screen_preset(self):
         """Internal: Top, External: Bottom, which in Thimsy's Dual Screen puts the top screen on the
-        monitor and the touch screen on the Cube; the enum name in lower case, only when unset, and
-        only in a settings file WatermelonDS made itself."""
-        rules = rules_for("watermelonds", MELON_PREFS)
+        monitor and the touch screen on the Cube; the enum name in lower case, only when unset. The
+        file is WatermelonDS's, or made just before by its profile's update-mark rule (hkfirst53,
+        test_hotkeys_first_game.py)."""
+        rules = [r for r in rules_for("watermelonds", MELON_PREFS) if "dual_screen_preset" in r["values"]]
         self.assertEqual(len(rules), 1)
         r = rules[0]
         self.assertEqual((r["format"], r["type"], r["mode"]), ("xml_prefs", "string", "ifUnset"))
@@ -78,7 +79,12 @@ class Rules(util.TestCase):
         (WatermelonDS's SWAP_SCREENS, which swaps the two DS screens, is the Swap Screens work's.)"""
         seedless = json.dumps(profile("seedlessds"))
         self.assertNotRegex(seedless, r'"s_[58]"')
-        self.assertNotIn("CYCLE_LAYOUT", json.dumps(profile("watermelonds")))
+        # WatermelonDS's controls template (hkfirst53) lists every input as the app does, this one unbound.
+        for r in profile("watermelonds")["provision"]:
+            self.assertNotIn("CYCLE_LAYOUT", r.get("binds", {}))
+            if "template" in r and r["file"].endswith("/controller_config.json"):
+                self.assertIn({"input": "CYCLE_LAYOUT", "assignment": {"type": "none"}},
+                              json.loads(r["template"])["inputMapper"])
 
     def test_rules_name_files_the_sync_keeps(self):
         """The files the DS rules write are in the apps' own folders, in a file or folder that is

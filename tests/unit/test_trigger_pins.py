@@ -91,7 +91,7 @@ class NanoStep(util.TestCase):
         call = prov.find("triggerPinsLocked(runningNow(), raConfig, moved);")   # running looked at again (review53)
         self.assertGreater(call, 0)
         self.assertGreater(call, prov.find("const MovedFolders moved = movedFolders();"))
-        self.assertLess(call, prov.find("if (!hotkeysOn && !rule.getBool(\"always\")) continue;"))
+        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig);"))
         self.assertLess(prov.find("std::set<std::string> skip = runningPackages();"), call)
         fn = re.search(r"\nvoid triggerPinsLocked\(.*?\n\}\n", src, re.S).group(0)
         for want in ("throughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
@@ -192,14 +192,21 @@ class Profiles(util.TestCase):
         self.assertNotIn("template", r)
 
     def test_no_profile_binds_the_trigger_keys(self):
-        """No hotkey profile binds a key the triggers no longer send (104/105, PPSSPP's 10-104/10-105)."""
+        """No hotkey profile binds a key the triggers no longer send (104/105, PPSSPP's 10-104/10-105).
+        M64Plus FZ's "Thimsy" profile (m64hk53) starts with the app's own built-in "Android Gamepad" map
+        as it is (its Z on keycode 104 beside the trigger axes); only what Thimsy adds is checked."""
+        from tests.unit.test_m64_hotkeys import GAMEPAD_MAP
         for path in sorted(os.listdir(os.path.join(util.MODS, "hotkeys"))):
             with open(os.path.join(util.MODS, "hotkeys", path), encoding="utf-8") as f:
                 text = f.read()
             for rule in json.loads(text).get("provision", []):
                 binds = rule.get("binds", [])
                 binds = list(binds.values()) if isinstance(binds, dict) else list(binds)
-                for v in list(rule.get("values", {}).values()) + binds:
+                values = dict(rule.get("values", {}))
+                if path == "mupen64plus-fz.json" and "map" in values:
+                    self.assertTrue(values["map"].startswith(GAMEPAD_MAP), path)
+                    values["map"] = values["map"][len(GAMEPAD_MAP):]
+                for v in list(values.values()) + binds:
                     self.assertNotRegex(str(v), r"(^|[^0-9])10[45]([^0-9]|$)", f"{path}: {v}")
 
 

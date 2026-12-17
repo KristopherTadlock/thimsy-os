@@ -39181,10 +39181,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..da340501450
+index 00000000000..c091f69ff2b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,914 @@
+@@ -0,0 +1,1202 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -39206,6 +39206,7 @@ index 00000000000..da340501450
 +#include <sys/file.h>
 +#include <sys/ioctl.h>
 +#include <sys/stat.h>
++#include <sys/xattr.h>
 +#include <stdio.h>
 +#include <string.h>
 +#include <time.h>
@@ -39391,9 +39392,22 @@ index 00000000000..da340501450
 +    return false;
 +}
 +
++// Gives `fd` (a new file or folder) the SELinux label of the open folder `dirFd`, as the app's own
++// new files get it. The folder's fd is O_PATH, which fgetxattr refuses; its /proc link reaches the
++// same folder. A folder without a label (a host test) leaves nothing to copy: true.
++bool copyFolderLabel(int dirFd, int fd) {
++    char ctx[256];
++    const std::string pp = "/proc/self/fd/" + std::to_string(dirFd);
++    const ssize_t n = getxattr(pp.c_str(), "security.selinux", ctx, sizeof(ctx));
++    return n <= 0 || fsetxattr(fd, "security.selinux", ctx, (size_t)n, 0) == 0;
++}
++
 +// Replaces the file through a temporary one in the same open folder. The new file belongs to the
 +// folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
-+// new file; otherwise nothing is written if the emulator changed the file since it was read.
++// new file, which also takes the folder's SELinux label (with Nano's own, the app could not open a
++// file made from a template on a device that enforces SELinux). Best effort, as for the BIOS files
++// (NanoBiosUtil.cpp): a folder on shared storage may refuse labels, and its files are still made.
++// Otherwise nothing is written if the emulator changed the file since it was read.
 +bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = false) {
 +    const bool haveBefore = !fresh && t.haveRead;
 +    if (!fresh && !haveBefore) return false;
@@ -39416,6 +39430,7 @@ index 00000000000..da340501450
 +        const mode_t mode = haveBefore ? (t.readSt.st_mode & 0666) : 0660;
 +        if ((mine.st_mode & 07777) != mode) fchmod(fileno(o), mode);
 +    }
++    if (fresh && !copyFolderLabel(t.dfd, fileno(o))) ALOGW("hotkeys: label %s failed: %s", t.path.c_str(), strerror(errno));
 +    ok = fclose(o) == 0 && ok;
 +    struct stat now;
 +    if (ok && haveBefore && (fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0
@@ -39569,6 +39584,29 @@ index 00000000000..da340501450
 +    return !changed || writeLines(t, lines);
 +}
 +
++// "unique": [prefix, ...] (xml_prefs): true when an entry other than `name` whose name starts with
++// one of the prefixes already has `value`. SeedlessDS takes a key for the first shortcut that names
++// it, so a key the user put on another shortcut (or a DS button) stays theirs.
++bool valueTakenElsewhere(const std::vector<std::string>& lines, const njson::Value* unique, const std::string& name,
++                         const std::string& value) {
++    if (!unique || !unique->isArray()) return false;
++    for (const auto& l : lines) {
++        const size_t n = l.find("name=\"");
++        const size_t ne = n == std::string::npos ? n : l.find('"', n + 6);
++        if (ne == std::string::npos) continue;
++        const std::string other = l.substr(n + 6, ne - n - 6);
++        if (other == name) continue;
++        const bool listed = std::any_of(unique->arr.begin(), unique->arr.end(), [&](const njson::Value& p) {
++            const std::string pre = p.asString();
++            return !pre.empty() && other.compare(0, pre.size(), pre) == 0;
++        });
++        const size_t v = listed ? l.find("value=\"", ne) : std::string::npos;
++        const size_t ve = v == std::string::npos ? v : l.find('"', v + 7);
++        if (ve != std::string::npos && l.compare(v + 7, ve - v - 7, value) == 0) return true;
++    }
++    return false;
++}
++
 +// Android SharedPreferences XML: <int name="k" value="v" /> entries ("type": int, long, boolean)
 +// or <string name="k">v</string>.
 +bool applyXmlPrefs(Target& t, const njson::Value& rule) {
@@ -39577,6 +39615,7 @@ index 00000000000..da340501450
 +    const std::string type = rule.getString("type", "string");
 +    const std::string mode = rule.getString("mode", "add");
 +    const njson::Value* values = rule.find("values");
++    const njson::Value* unique = rule.find("unique");
 +    if (!values || !values->isObject()) return false;
 +    std::vector<std::string> lines = toLines(text);
 +    bool changed = false;
@@ -39608,6 +39647,11 @@ index 00000000000..da340501450
 +        } else if (!wantValue(mode, ",", present, cur, want, &v)) {
 +            continue;
 +        }
++        if (valueTakenElsewhere(lines, unique, xmlEscape(kv.first), v)) {
++            ALOGI("hotkeys: %s: %s left unset, its key %s is already bound to something else", t.path.c_str(),
++                  kv.first.c_str(), v.c_str());
++            continue;
++        }
 +        const std::string line = type == "string" ? "    <string " + nameAttr + ">" + v + "</string>"
 +            : type == "set" ? "    <set " + nameAttr + "><string>" + v + "</string></set>"
 +            : "    <" + type + " " + nameAttr + " value=\"" + v + "\" />";
@@ -39635,14 +39679,23 @@ index 00000000000..da340501450
 +    njson::Value* mapper = nullptr;
 +    for (auto& kv : root.obj) if (kv.first == "inputMapper") mapper = &kv.second;
 +    if (!binds || !binds->isObject() || !mapper || !mapper->isArray()) return false;
-+    auto keyOf = [](const njson::Value& e) {
-+        const njson::Value* a = e.find("assignment");
-+        return a && a->getString("type") == "key" ? a->getInt("keyCode", -1) : -1;
++    // A key is taken when an input has it as its assignment or its alternate one, as a key or in a
++    // chord (its key or the key held with it; InputConfigDto: "key", "chord" with modifierKeyCode,
++    // and a type-less entry with a keyCode reads as a key).
++    auto usesKey = [](const njson::Value& e, int kc) {
++        for (const char* which : {"assignment", "altAssignment"}) {
++            const njson::Value* a = e.find(which);
++            if (!a || !a->isObject()) continue;
++            const std::string type = a->getString("type", a->find("keyCode") ? "key" : "none");
++            if ((type == "key" || type == "chord") && a->getInt("keyCode", -1) == kc) return true;
++            if (type == "chord" && a->getInt("modifierKeyCode", -1) == kc) return true;
++        }
++        return false;
 +    };
 +    bool changed = false;
 +    for (const auto& kv : binds->obj) {
 +        const int kc = atoi(valueText(kv.second).c_str());
-+        if (std::any_of(mapper->arr.begin(), mapper->arr.end(), [&](const njson::Value& e) { return keyOf(e) == kc; }))
++        if (std::any_of(mapper->arr.begin(), mapper->arr.end(), [&](const njson::Value& e) { return usesKey(e, kc); }))
 +            continue;
 +        njson::Value* entry = nullptr;
 +        for (auto& e : mapper->arr) if (e.getString("input") == kv.first) entry = &e;
@@ -39844,6 +39897,73 @@ index 00000000000..da340501450
 +        ALOGI("dolphin wii: %ld ms%s%s", ms, launchId3.empty() ? "" : ", launching ", launchId3.c_str());
 +}
 +
++// One profile's provision rules, in their order (a rule may need the file an earlier one made).
++// With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
++// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below it
++// (the launch-time run: the app's private files). The caller holds the lock.
++void provisionProfileRules(const Profile& p, bool hotkeysOn, const MovedFolders& moved, const std::string& raConfig,
++                           const std::string& onlyUnder = std::string()) {
++    const njson::Value* rules = p.json.find("provision");
++    if (!rules || !rules->isArray()) return;
++    for (const auto& rule : rules->arr) {
++        if (!hotkeysOn && !rule.getBool("always")) continue;
++        if (!onlyUnder.empty() && rule.getString("file").compare(0, onlyUnder.size(), onlyUnder) != 0) continue;
++        const std::string file = expandPath(rule.getString("file"));
++        if (file.empty()) continue;   // ${azahar} with no user folder yet
++        for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig)) {
++            // Dolphin's moved folders are links to the card: written there, by the card's own path.
++            const std::string real = throughMoveLinks(path, isCardEmulatorFolder);
++            if (!real.empty()) provisionFile(real, rule);
++        }
++    }
++}
++
++bool hasRules(const Profile& p) {
++    const njson::Value* rules = p.json.find("provision");
++    return rules && rules->isArray() && !rules->arr.empty();
++}
++
++// A rule on a file below `root` (the launch-time run's rules).
++bool hasRulesUnder(const Profile& p, const std::string& root) {
++    const njson::Value* rules = p.json.find("provision");
++    if (!rules || !rules->isArray()) return false;
++    return std::any_of(rules->arr.begin(), rules->arr.end(), [&](const njson::Value& r) {
++        return r.getString("file").compare(0, root.size(), root) == 0;
++    });
++}
++
++bool namesPackage(const Profile& p, const std::string& pkg) {
++    return std::find(p.packages.begin(), p.packages.end(), pkg) != p.packages.end();
++}
++
++long long bootMs() {
++    struct timespec t;
++    clock_gettime(CLOCK_BOOTTIME, &t);
++    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++
++// The provisioning lock, waited for up to waitMs (polled: a run holding it is short, and the launch
++// must not hang on one that is not). false when it stayed busy.
++bool lockWithin(int fd, int waitMs) {
++    struct timespec t0;
++    clock_gettime(CLOCK_MONOTONIC, &t0);
++    for (;;) {
++        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
++        if (errno != EWOULDBLOCK && errno != EINTR) return false;
++        struct timespec t1;
++        clock_gettime(CLOCK_MONOTONIC, &t1);
++        const long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
++        if (ms >= waitMs) return false;
++        usleep(20000);
++    }
++}
++
++long msSince(const struct timespec& t0) {
++    struct timespec t1;
++    clock_gettime(CLOCK_MONOTONIC, &t1);
++    return (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
++}
++
 +}  // namespace
 +
 +std::vector<Profile> loadProfiles() {
@@ -39915,20 +40035,85 @@ index 00000000000..da340501450
 +    for (const auto& p : profiles) {
 +        if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return skip.count(pk) > 0; }))
 +            continue;
-+        const njson::Value* rules = p.json.find("provision");
-+        if (!rules || !rules->isArray()) continue;
-+        for (const auto& rule : rules->arr) {
-+            if (!hotkeysOn && !rule.getBool("always")) continue;
-+            const std::string file = expandPath(rule.getString("file"));
-+            if (file.empty()) continue;   // ${azahar} with no user folder yet
-+            for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig)) {
-+                // Dolphin's moved folders are links to the card: written there, by the card's own path.
-+                const std::string real = throughMoveLinks(path, isCardEmulatorFolder);
-+                if (!real.empty()) provisionFile(real, rule);
-+            }
++        if (!hasRules(p)) continue;
++        // An app launched since this run began (its process may not be there yet): the launch runs
++        // its rules before it starts; edits now could meet the app starting up.
++        char mark[PROPERTY_VALUE_MAX] = {};
++        property_get(kLaunchMarkProp, mark, "");
++        if (mark[0] && launchMarkCovers(mark, p, bootMs())) {
++            ALOGI("hotkeys: %s is being launched; left to its launch", p.id.c_str());
++            continue;
 +        }
++        provisionProfileRules(p, hotkeysOn, moved, raConfig);
 +    }
 +    close(lock);   // releases the lock
++}
++
++bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs) {
++    const size_t sp = mark.rfind(' ');
++    if (sp == std::string::npos || sp == 0 || sp + 1 >= mark.size()) return false;
++    char* end = nullptr;
++    const long long at = strtoll(mark.c_str() + sp + 1, &end, 10);
++    if (!end || *end != '\0' || at <= 0 || nowMs < at || nowMs - at >= kLaunchMarkMs) return false;
++    return namesPackage(p, mark.substr(0, sp));
++}
++
++std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
++                                           const std::set<std::string>& running, const std::string& appRoot) {
++    std::vector<const Profile*> out;
++    if (pkg.empty() || pkg == "*") return out;
++    for (const auto& p : profiles) {
++        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoot)) continue;
++        if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return running.count(pk) > 0; }))
++            continue;
++        out.push_back(&p);
++    }
++    return out;
++}
++
++LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::string& pkg, const LaunchInputs& in) {
++    if (pkg.empty() || pkg == "*") return LaunchRun::kNoRules;
++    // The mark: for every app with rules (its shared-storage ones too, which only the background
++    // run does), so that run leaves the app alone while it starts.
++    if (std::none_of(profiles.begin(), profiles.end(), [&](const Profile& p) { return namesPackage(p, pkg) && hasRules(p); }))
++        return LaunchRun::kNoRules;
++    property_set(kLaunchMarkProp, (pkg + " " + std::to_string(in.nowMs)).c_str());
++    // An app without rules on its private files stops here, before the lock and the process list.
++    if (launchProfiles(profiles, pkg, {}, in.appRoot).empty()) return LaunchRun::kNoRules;
++    if (in.kept) return LaunchRun::kKept;
++    const int lock = open(in.lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (lock < 0) return LaunchRun::kBusy;
++    if (!lockWithin(lock, in.waitMs)) {
++        close(lock);
++        return LaunchRun::kBusy;
++    }
++    const std::vector<const Profile*> todo =
++        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoot);
++    // Private files only: no moved folders (PPSSPP's, Flycast's) and no RetroArch config there.
++    for (const Profile* p : todo) provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), in.appRoot);
++    close(lock);   // releases the lock
++    return todo.empty() ? LaunchRun::kRunning : LaunchRun::kDone;
++}
++
++void provisionBeforeLaunch(const std::string& pkg, bool kept) {
++    if (pkg.empty()) return;
++    struct timespec t0;
++    clock_gettime(CLOCK_MONOTONIC, &t0);
++    LaunchInputs in;
++    in.lockPath = nanora::kRaConfigLock;
++    in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
++    in.kept = kept;
++    in.running = runningPackages;
++    in.nowMs = bootMs();
++    const LaunchRun r = provisionForLaunch(loadProfiles(), pkg, in);
++    if (r == LaunchRun::kNoRules) return;
++    const long ms = msSince(t0);
++    const char* what = r == LaunchRun::kKept      ? " (a kept app: left to the background run)"
++                       : r == LaunchRun::kBusy    ? " (provisioning stayed busy: left to it)"
++                       : r == LaunchRun::kRunning ? " (it is running)"
++                                                  : "";
++    if (ms >= 50) ALOGW("hotkeys: %s's rules before its launch: %ld ms, slow%s", pkg.c_str(), ms, what);
++    else ALOGI("hotkeys: %s's rules before its launch: %ld ms%s", pkg.c_str(), ms, what);
 +}
 +
 +void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
@@ -40079,9 +40264,112 @@ index 00000000000..da340501450
 +    return out;
 +}
 +
-+void provisionFile(const std::string& path, const njson::Value& rule) {
++bool isAppDataRoot(const std::string& dir) {
++    std::string d = dir;
++    while (d.size() > 1 && d.back() == '/') d.pop_back();
++    if (d.empty() || d == "/" || d == "/data" || d == "/data/data" || d == "/data/user" || d == "/data/user_de") return true;
++    for (const char* top : {"/data/user/", "/data/user_de/"}) {
++        const size_t n = strlen(top);
++        if (d.compare(0, n, top) == 0 && d.size() > n && d.find_first_not_of("0123456789", n) == std::string::npos)
++            return true;
++    }
++    return false;
++}
++
++namespace {
++
++// "mkdir": true (with a "template"): the file's own folder is made when the folder above it exists,
++// as the app would make it: the parent's owner, group, mode and SELinux label (M64Plus FZ's
++// files/Profiles, which it only makes when a custom profile is first saved). A folder that could
++// not be given all of these is taken away again, so the app never meets one it can't use.
++bool makeLastFolder(const std::string& path) {
++    Target parent;   // the folder to make, as a "file" in its parent
++    if (!openTarget(path, &parent)) return false;
++    struct stat st;
++    if (fstatat(parent.dfd, parent.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) return false;   // a link or other
++    if (errno != ENOENT || mkdirat(parent.dfd, parent.name.c_str(), 0700) != 0) return false;
++    const int fd = openat(parent.dfd, parent.name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    bool ok = fd >= 0;
++    if (ok && fchown(fd, parent.dirSt.st_uid, parent.dirSt.st_gid) != 0) ok = false;
++    if (ok && fchmod(fd, parent.dirSt.st_mode & 0777) != 0) ok = false;
++    if (ok && !copyFolderLabel(parent.dfd, fd)) ok = false;
++    if (fd >= 0) close(fd);
++    if (!ok) {
++        ALOGW("hotkeys: could not set up the folder %s; left for next time", path.c_str());
++        unlinkat(parent.dfd, parent.name.c_str(), AT_REMOVEDIR);
++        return false;
++    }
++    ALOGI("hotkeys: made the folder %s", path.c_str());
++    return true;
++}
++
++// How many folders a rule may make: "mkdir": true is the file's own folder; a number (at most 3)
++// is that many from the file's folder up (M64Plus FZ's files/Profiles after a Clear Data, when
++// files/ is not there either). Never the app's own folder (makeFolders, isAppDataRoot): it must be there.
++int mkdirLevels(const njson::Value& rule) {
++    const njson::Value* m = rule.find("mkdir");
++    if (!m) return 0;
++    if (m->isBool()) return m->b ? 1 : 0;
++    return std::max(0, std::min(3, m->asInt(0)));
++}
++
++bool folderThere(const std::string& dir) {
 +    Target t;
-+    if (!openTarget(path, &t)) return;   // not set up yet, or reached through a link
++    return openTarget(dir + "/x", &t);   // the folder of ".../x", opened as provisionFile opens it
++}
++
++// Makes the missing folders of `dir`, at most `levels` of them, from the top down, each like the
++// one above it (makeLastFolder). false when more are missing, or one could not be made.
++bool makeFolders(const std::string& dir, int levels) {
++    std::vector<std::string> missing;
++    std::string d = dir;
++    while (!folderThere(d)) {
++        const size_t slash = d.rfind('/');
++        if ((int)missing.size() >= levels || slash == std::string::npos || slash == 0) return false;
++        if (isAppDataRoot(d) || isAppDataRoot(d.substr(0, slash))) {   // the app's own folder: Android's
++            ALOGW("hotkeys: %s is an app's own folder or above it; not made", d.c_str());
++            return false;
++        }
++        missing.push_back(d);
++        d = d.substr(0, slash);
++    }
++    for (auto it = missing.rbegin(); it != missing.rend(); ++it)
++        if (!makeLastFolder(*it)) return false;
++    return true;
++}
++
++// "requires": {"file": path, "line": text}: the rule applies only once that file has a line that is
++// `text` (spaces around it aside). M64Plus FZ's profile choice names the "Thimsy" profile only once
++// the profile is there: a missing one would leave a game with no controller. {"file": path,
++// "contains": text}: once some line of the file has `text` in it (WatermelonDS's controls are made
++// only once its preferences say its old-format updates are done: "last_version").
++bool requirementMet(const njson::Value& rule) {
++    const njson::Value* req = rule.find("requires");
++    if (!req) return true;
++    const std::string file = expandPath(req->getString("file"));
++    const std::string want = trim(req->getString("line"));
++    const std::string part = req->getString("contains");
++    Target t;
++    std::string text;
++    if (file.empty() || (want.empty() && part.empty()) || !openTarget(file, &t) || !readTarget(t, &text)) return false;
++    for (const auto& l : toLines(text))
++        if (want.empty() ? l.find(part) != std::string::npos : trim(l) == want) return true;
++    return false;
++}
++
++}  // namespace
++
++void provisionFile(const std::string& path, const njson::Value& rule) {
++    if (!requirementMet(rule)) return;
++    Target t;
++    if (!openTarget(path, &t)) {
++        // Not set up yet, or reached through a link. A rule with a starting file and "mkdir" makes
++        // the file's folder (and with a number, up to that many folders) when the one above is there.
++        const int levels = mkdirLevels(rule);
++        if (levels == 0 || rule.getString("template").empty()) return;
++        const size_t slash = path.rfind('/');
++        if (slash == std::string::npos || !makeFolders(path.substr(0, slash), levels) || !openTarget(path, &t)) return;
++    }
 +    // A missing file is the emulator's to create, unless the rule brings a starting file
 +    // (the emulator's folder exists, so it has been set up).
 +    struct stat st;
@@ -40101,16 +40389,17 @@ index 00000000000..da340501450
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..93f7f240544
+index 00000000000..51409044193
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,127 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
 +#pragma once
 +
 +#include <functional>
++#include <set>
 +#include <string>
 +#include <vector>
 +
@@ -40130,10 +40419,63 @@ index 00000000000..93f7f240544
 +std::vector<Profile> loadProfiles();
 +
 +// Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,
-+// which may write its settings back when it exits). Only edits files that already exist. Runs
-+// raComboSync first, with Universal Hotkeys on or off, and the move of the emulators' L2/R2 key
-+// pins to the trigger axes (NanoTriggerPins.h), also with them off.
++// which may write its settings back when it exits). Edits files that already exist; a rule with a
++// "template" also makes its file when it is missing (and with "mkdir" the folders it needs inside
++// the app's own folder), as the app would write it. Runs raComboSync first, with Universal Hotkeys
++// on or off, and the move of the emulators' L2/R2 key pins to the trigger axes (NanoTriggerPins.h),
++// also with them off.
++// A profile whose app is being launched (launchMarkCovers) is left to the launch.
 +void provision(const std::string& skipPkg);
++
++// The app-private folder the launch-time run is kept to: /data/data/<package>/... (local storage,
++// the folders Nano can make). Shared storage (FUSE) and the card are left to the background run.
++inline constexpr const char* kAppDataRoot = "/data/data/";
++
++// The profiles a launch of `pkg` provisions (provisionBeforeLaunch): the ones that name pkg and
++// have a rule on a file under appRoot, unless one of their packages has a process (an app kept
++// running writes its settings when it closes). The fallback profile ("*") names no app of its own.
++std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
++                                           const std::set<std::string>& running,
++                                           const std::string& appRoot = kAppDataRoot);
++
++// What the launch-time run reads from the device, passed in so the host tests can run it.
++struct LaunchInputs {
++    std::string lockPath;         // the provisioning lock (nanora::kRaConfigLock on the device)
++    int waitMs = 500;             // how long a busy lock is waited for
++    bool hotkeysOn = true;        // Universal Hotkeys on (off: only the rules marked "always")
++    bool kept = false;            // a kept app (Keep in background): it may still be running
++    std::string appRoot = kAppDataRoot;
++    std::function<std::set<std::string>()> running;   // the packages with a process, read under the lock
++    long long nowMs = 0;          // CLOCK_BOOTTIME in ms, for the launch mark
++};
++enum class LaunchRun {
++    kNoRules,   // no profile of pkg has a rule (nothing done, no mark)
++    kKept,      // a kept app: left to the background run (it may be running)
++    kBusy,      // the lock stayed busy for waitMs: left to the run holding it
++    kRunning,   // the app has a process
++    kDone,      // its rules were run
++};
++LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::string& pkg, const LaunchInputs& in);
++
++// The launch mark (property kLaunchMarkProp, "<pkg> <boottime ms>"): set by a launch of an app with
++// rules, so a background provisioning run (provision) that began before the launch does not edit
++// that app's files while it starts (the app would undo the edits, or delete a file its first-start
++// updates can't read). It counts for kLaunchMarkMs.
++inline constexpr const char* kLaunchMarkProp = "sys.gammaos.nano.hotkeys_launch";
++inline constexpr long long kLaunchMarkMs = 10000;
++bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);
++
++// Just before Nano starts `pkg` (its settings synced from the card first): the launched app's own
++// provision rules on its private files only, so a first game right after an install or a Clear
++// Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
++// only on demand). A busy lock is waited for up to half a second; nothing when the app has a
++// process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
++// otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
++void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
++
++// The folders Nano never makes, whatever a rule's "mkdir" says: an app's own folder is Android's to
++// make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above them).
++bool isAppDataRoot(const std::string& dir);
 +
 +// Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 +// launches RetroArch with corePath (".../fbneo_libretro_android.so") and romPath: under the RetroArch
@@ -100642,10 +100984,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..5f3667ddd1d
+index 00000000000..6e4f8ef98f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4432 @@
+@@ -0,0 +1,4438 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -100685,6 +101027,7 @@ index 00000000000..5f3667ddd1d
 +#include "NanoBiosUtil.h"
 +#include "NanoEmuSync.h"
 +#include "NanoEsdeSystemName.h"
++#include "NanoHotkeys.h"
 +#include "NanoI18n.h"
 +#include "NanoJson.h"
 +#include "NanoScraper.h"
@@ -104163,14 +104506,19 @@ index 00000000000..5f3667ddd1d
 +    return !card.empty() && sdIsSlot(card) ? card : std::string();
 +}
 +
-+// Before a game or app starts: its settings as the card has them (the card adopted).
++// Before a game or app starts: its settings as the card has them (the card adopted), then its own
++// hotkey rules (NanoHotkeys.h provisionBeforeLaunch), so a first game after an install or a Clear
++// Data has its hotkeys. A kept app may still be running (a process list can miss one named
++// otherwise): its files are left to the background run. Every launch path of both homes calls this.
 +void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
-+    if (pkg.empty() || !emuSdMode()) return;
-+    const std::string card = emuSdSlotCard();
-+    if (card.empty()) return;
-+    char v[PROPERTY_VALUE_MAX] = {};
-+    property_get(kEmuSdCardProp, v, "");
-+    if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
++    if (pkg.empty()) return;
++    const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
++    if (!card.empty()) {
++        char v[PROPERTY_VALUE_MAX] = {};
++        property_get(kEmuSdCardProp, v, "");
++        if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
++    }
++    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));
 +}
 +
 +// A card new to this device (never synced here) that has emulator files while this device kept its
@@ -262850,10 +263198,10 @@ index 00000000000..1aba9eeae54
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
 new file mode 100644
-index 00000000000..8519004ae1d
+index 00000000000..c5e5d401d9d
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,530 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -263042,7 +263390,8 @@ index 00000000000..8519004ae1d
 +        final String driver = spec.optString("driver", "exit");
 +        switch (driver) {
 +            case "key":
-+                tap(keyCode(spec.optString("key")), metaState(spec.optJSONArray("mods")));
++                tap(keyCode(spec.optString("key")), metaState(spec.optJSONArray("mods")),
++                        Math.max(0, spec.optInt("repeat", 0)));
 +                break;
 +            case "key_toggle":
 +                tap(keyCode(spec.optString("key")), metaState(spec.optJSONArray("mods")));
@@ -263162,13 +263511,21 @@ index 00000000000..8519004ae1d
 +    // The key (and its modifiers) goes down now and up TAP_HOLD_MS later. The same key tapped again
 +    // before then is let go first, so the app sees two presses.
 +    private void tap(int key, int meta) {
++        tap(key, meta, 0);
++    }
++
++    // repeat: the key-down's repeat count ({"driver": "key", "repeat": N}), as if the key had been
++    // held that long already. M64Plus FZ acts on its hold-for-functions commands (load slot) only on a
++    // down with a repeat count of 10 or more, so one such down loads at once, and only once. The
++    // modifiers' downs and every key-up keep 0.
++    private void tap(int key, int meta, int repeat) {
 +        if (key == KeyEvent.KEYCODE_UNKNOWN) return;
 +        releaseTap(key);
 +        final int[] mods = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT,
 +                KeyEvent.KEYCODE_ALT_LEFT};
 +        final int[] bits = {KeyEvent.META_CTRL_ON, KeyEvent.META_SHIFT_ON, KeyEvent.META_ALT_ON};
 +        for (int i = 0; i < mods.length; i++) if ((meta & bits[i]) != 0) injectKey(mods[i], meta, true);
-+        injectKey(key, meta, true);
++        injectKey(key, meta, true, repeat);
 +        final Runnable up = () -> {
 +            mTapUps.remove(key);
 +            injectKey(key, meta, false);
@@ -263321,9 +263678,13 @@ index 00000000000..8519004ae1d
 +    }
 +
 +    private static void injectKey(int key, int meta, boolean down) {
++        injectKey(key, meta, down, 0);
++    }
++
++    private static void injectKey(int key, int meta, boolean down, int repeat) {
 +        final long now = SystemClock.uptimeMillis();
 +        final KeyEvent ev = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP,
-+                key, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM,
++                key, down ? repeat : 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM,
 +                InputDevice.SOURCE_KEYBOARD);
 +        InputManager.getInstance().injectInputEvent(ev, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC);
 +    }

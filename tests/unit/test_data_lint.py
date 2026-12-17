@@ -345,6 +345,11 @@ class Assets(util.TestCase):
                 self.assertIn(spec.get("driver"), HOTKEY_DRIVERS, where)
                 if spec["driver"] in ("key", "key_toggle", "key_hold"):
                     self.assertRegex(spec.get("key", ""), r"^[A-Z0-9_]+$", where)
+                # The key-down's repeat count (m64hk53): the key driver's only.
+                if "repeat" in spec:
+                    self.assertEqual(spec["driver"], "key", where)
+                    self.assertIsInstance(spec["repeat"], int, where)
+                    self.assertGreaterEqual(spec["repeat"], 0, where)
                 if spec["driver"] == "key_sequence":
                     keys = spec.get("keys")
                     self.assertTrue(isinstance(keys, list) and keys, where)
