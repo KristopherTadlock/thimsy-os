@@ -236,6 +236,14 @@ profiles) uses the same profile for it and for a real Xbox Wireless
 Controller. Android itself has no key layout for that ID on the Cube and
 reads the pad with its generic one (`Generic.kl`).
 
+The virtual controller has exactly the axes a real Xbox Wireless Controller
+has: the left stick, the right stick (Z/RZ), the two analog triggers and the
+d-pad, nothing else. So apps that map a controller by its axis order (SDL
+apps such as Oblivion Recompiled, hakuX and Vita3K) find the sticks and
+triggers where a real pad has them. The Cube's own sticks are centred where
+they rest (where they settle, also after a push), with a small dead zone
+(5%), so a stick nobody touches reads exactly zero and sends nothing.
+
 Rumble goes to the controller in use: the one whose button was pressed last
 (Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
 The Cube's own pad rumbles the Cube's motor. An external controller that can

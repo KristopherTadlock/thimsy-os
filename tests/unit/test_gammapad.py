@@ -34,17 +34,19 @@ PROGRAMS = {
     "rumble": (("RumbleRoute.h",), "test/RumbleRoute_test.cpp"),
     "instance": (("InstanceLock.h",), "test/InstanceLock_test.cpp"),
     "dockwake": (("DockWake.h",), "test/DockWake_test.cpp"),
-    "transformer": (("KeyLayoutParser.h", "AnalogTriggers.h", "InputTransformer.h", "InputTransformer.cpp"),
+    "transformer": (("KeyLayoutParser.h", "PadAxes.h", "AnalogTriggers.h", "InputTransformer.h", "InputTransformer.cpp"),
                     "test/InputTransformer_test.cpp"),
+    "padaxes": (("KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "InputTransformer.h",
+                 "InputTransformer.cpp"), "test/PadAxes_test.cpp"),
     "triggergate": (("TriggerThreshold.h", "TriggerGate.h"), "test/TriggerGate_test.cpp"),
     "analogtriggers": (("AnalogTriggers.h",), "test/AnalogTriggers_test.cpp"),
 }
 # The daemon's files this fix changes, compiled against the stand-ins (-fsyntax-only), with what
 # they include.
 DAEMON = ("main.cpp", "ForceFeedback.cpp", "GamepadManager.cpp", "InputTransformer.cpp", "BrowserMode.cpp",
-          "ScreenMapMode.cpp", "VirtualKeyboard.cpp")
+          "ScreenMapMode.cpp", "VirtualKeyboard.cpp", "KeyLayoutParser.cpp", "VirtualGamepad.cpp")
 HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "ForceFeedback.h", "GamepadManager.h",
-           "InputTransformer.h", "InstanceLock.h", "KeyLayoutParser.h", "MouseMode.h", "RumbleRoute.h",
+           "InputTransformer.h", "InstanceLock.h", "KeyLayoutParser.h", "MouseMode.h", "PadAxes.h", "RumbleRoute.h",
            "ScreenMapMode.h", "TriggerGate.h", "TriggerThreshold.h", "VirtualGamepad.h", "VirtualKeyboard.h",
            "VirtualMouse.h", "VirtualTouchscreen.h")
 
@@ -152,6 +154,34 @@ class HostTests(util.TestCase):
                      "NothingToDoIsNoChangeAndRunningTwiceChangesNothing", "RulesWithL2R2AsTheirSourceAreListed"):
             self.assertIn(f"[       OK ] AnalogTriggers.{name}", out)
 
+    def test_pad_axes(self):
+        """padaxes53 (Oblivion Recompiled's LT/RT firing at rest): the default identity's axes are a real
+        Xbox Wireless Controller's (no RX/RY), the RG Cube pad's unused ABS_GAS/ABS_BRAKE channels are
+        dropped (not moved to RX/RY, not passed through), real 0b13, xpad and DualShock 4 pads map onto the
+        same set, fuzz 16 / flat 4095 on the sticks, what SDL on Android (2.26 and 2.28+) makes of the pad,
+        and the built-in sticks centred with a round dead zone so a stick at rest sends nothing."""
+        out = self.build_and_run("padaxes").stdout
+        for name in ("PadAxes.TheDefaultIdentityHasTheRealControllersAxesOnly", "PadAxes.FuzzAndFlat",
+                     "PadAxes.TheCubePadsUnusedTriggerChannelsAreDropped", "PadAxes.ACubeGasOrBrakeEventSendsNothing",
+                     "PadAxes.ARealXboxWirelessControllerMapsAsItIs",
+                     "PadAxes.AnXpadPadAndADualShock4MapOntoTheSameSet", "PadAxes.ABipolarOrphanStillFindsTheRightStick",
+                     "PadAxes.OtherAxesGoToTheirStandInOrAreDropped", "PadAxes.The02fdIdentityStillHasItsLayout",
+                     "PadAxesSdl.EverySdlMapsTheVirtualPadLikeARealOne",
+                     "PadAxesSdl.TheOldSetPutAStickInTheTriggerSlots", "PadAxesRest.TheCentreAndTheDeadZone",
+                     "PadAxesRest.OnlyTheBuiltInSticksAreCentred", "PadAxesRest.AStickAtRestSendsNothing",
+                     "PadAxesRest.TheSticksStillReachFullThrowAndMoveOutOfTheDeadZone",
+                     "PadAxesRest.AStickHeldAtOpenKeepsTheMiddle", "PadAxesRest.AnExternalPadIsNotTouched",
+                     # Review findings: the centre follows where the stick settles (held or stale at open,
+                     # a spring-back elsewhere), never a moving thumb; the other axis is sent again on
+                     # entering or leaving the dead zone; an old calibration is moved onto the centred stick.
+                     "PadAxesRest.AStickHeldAtOpenIsCentredOnceItSettlesWhereItRests",
+                     "PadAxesRest.AStaleReadingAtOpenIsCorrectedTheSameWay",
+                     "PadAxesRest.AStickThatSpringsBackElsewhereSettles",
+                     "PadAxesRest.AMovingThumbIsNeverTakenForTheCentre",
+                     "PadAxesRest.TheOtherAxisIsSentAgainWhenTheStickEntersTheDeadZone",
+                     "PadAxesRest.AnOldCalibrationIsMovedOntoTheCentredStick"):
+            self.assertIn(f"[       OK ] {name}\n", out)
+
     def test_the_daemons_changed_files_compile(self):
         gxx = shutil.which("g++")
         if not gxx:
@@ -256,10 +286,12 @@ class TriggerWiring(dual.Sections):
         left = self.left(self.MANAGER)
         # createVirtualGamepadFromDiscovery reads them first.
         self.assertRegex(left, r"using android::base::GetIntProperty;\n\n    // digital_triggers and the identity, "
-                               r"read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // Build axis setup")
+                               r"read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // Read custom device identity")
         # Every create path configures the gate and the Trigger Keys device afterwards.
         self.assertEqual(3, added.count("    applyTriggerMode();"))
-        self.assertRegex(left, r"readTriggerMode\(\);\n\s*migrateUserTriggerRules\(\);\n\n\s*mTransformer->loadConfig\(\);")
+        # padaxes53: the one-time move of old stick calibrations sits between, also before loadConfig.
+        self.assertRegex(left, r"readTriggerMode\(\);\n\s*migrateUserTriggerRules\(\);\n\s*//[^\n]*\n"
+                               r"\s*migrateStickCalibrations\(\);\n\n\s*mTransformer->loadConfig\(\);")
 
     def test_the_trigger_keys_device(self):
         added = self.added(self.MANAGER)
@@ -397,6 +429,90 @@ class TriggerWiring(dual.Sections):
         self.assertIn("bool pressed = ev.value >= kTriggerPress;", screen)
         self.assertIn("bool released = ev.value < kTriggerRelease;", screen)
         self.assertNotIn("ev.value > 8000", screen)
+
+
+class PadAxesWiring(util.TestCase):
+    """padaxes53: GamepadManager, the transformer and VirtualGamepad use the identity's axis list (the files
+    as the release ships them)."""
+
+    MANAGER = "GamepadManager.cpp"
+
+    def left(self, rel):
+        (text,) = texts_or_skip(self, (rel.rsplit("/", 1)[-1] if rel.startswith(GP) else rel,))
+        return text
+
+    def test_both_builders_use_the_identitys_axes(self):
+        left = self.left(self.MANAGER)
+        self.assertNotIn("kDefaultAxes", left)
+        create = dual.function(left, "void GamepadManager::createVirtualGamepadFromDiscovery() {")
+        self.assertIn("const std::set<int> identity = identityAxes(pid);", create)
+        self.assertIn("if (!identity.count(finalCode)) continue;", create)
+        self.assertIn("for (int code : identity) {", create)
+        self.assertIn("setup.fuzz = stick.fuzz; setup.flat = stick.flat;", create)
+        self.assertNotIn("setup.flat = 128", create)
+        # An axis_remap target outside the identity (RX/RY from the axis remap screen) is never declared.
+        self.assertIn("if (!identity.count(to)) {", create)
+        self.assertNotIn("setup.code = to;", create)
+        required = dual.function(left, "std::pair<std::set<int>, std::set<int>> GamepadManager::computeRequiredCodes()")
+        self.assertIn("std::set<int> axes = identityAxes(", required)
+        self.assertNotIn("mAbsMap", required)
+        self.assertNotIn("axes.insert(to)", required)
+        vg = self.left(f"{GP}/VirtualGamepad.cpp")
+        self.assertNotIn("kDefaultAxes", vg)
+        self.assertIn("createDevice(kDefaultButtons, identityAxes(kDefaultPid))", vg)
+        self.assertIn("const PadAxisRange r = defaultRange(code, kDefaultPid);", vg)
+
+    def test_each_pads_map_ends_on_the_identity_and_only_the_built_in_sticks_are_centred(self):
+        rebuild = dual.function(self.left(self.MANAGER), "void GamepadManager::rebuildGlobalMaps() {")
+        self.assertIn("KeyLayoutParser::mapDeviceAxes(dev.absMap, dev.discoveredAxes, dev.absInfo, presetPid);", rebuild)
+        self.assertIn("markRestingSticks(dev.absMap, dev.absInfo, presetPid);", rebuild)
+        self.assertIn("if (dev.builtIn) {", rebuild)
+        # The centres at open are logged, so a logcat shows whether the centring worked.
+        self.assertIn('LOG(INFO) << "Built-in stick sc=" << sc << " rested at "', rebuild)
+        self.assertNotIn("KeyLayoutParser::resolveAxisCollisions(", rebuild)
+        self.assertIn("if (fc == kAxisDropped) continue;", rebuild)
+        discover = dual.function(self.left(self.MANAGER), "void GamepadManager::discoverDeviceCapabilities(")
+        self.assertIn("ai.value = info.value;", discover)
+
+    def test_the_transformer_drops_and_centres_first(self):
+        transform = dual.function(self.left(f"{GP}/InputTransformer.cpp"), "bool InputTransformer::transform(")
+        self.assertIn("if (klIt->second == kAxisDropped) return false;", transform)
+        centre = transform.index("if (info.restStick && code >= 0 && code < ABS_CNT) {")
+        self.assertIn("learnRestCentre(rest.learn, value, nowUs) == RestLearn::kFar", transform)
+        self.assertIn("if (transform(again, deviceAbsInfo)) mExtraEvents.push_back(again);", transform)
+        self.assertLess(transform.index("if (klIt->second == kAxisDropped) return false;"), centre)
+        self.assertLess(centre, transform.index("suppressAxis = processAxisButton(code, value);"))
+        self.assertLess(centre, transform.index("value = applyCalibration(code, value);"))
+
+    def test_old_stick_calibrations_are_moved_once_before_the_transformer_reads_them(self):
+        left = self.left(self.MANAGER)
+        load = left.index("migrateStickCalibrations();")
+        self.assertLess(left.index("migrateUserTriggerRules();"), load)
+        self.assertLess(load, left.index("mTransformer->loadConfig();"))
+        move = dual.function(left, "void GamepadManager::migrateStickCalibrations() {")
+        self.assertIn('"persist.gammaos.gamepad.cal_rest"', move)
+        self.assertIn("if (!isStickAxis(code, pid)) continue;", move)
+        self.assertIn("migrateStickCalibration(before)", move)
+        # The marker only once every calibration was written: a failed write is tried again next start.
+        self.assertIn('return;\n    }\n    SetProperty(kMarker, "1");', move)
+
+    def test_the_layouts_in_the_unit_test_are_the_real_ones(self):
+        """The test's copy of the Cube's layout is Thimsy's .kl; its Generic.kl copy is the AOSP tree's
+        when there is one."""
+        (test,) = texts_or_skip(self, ("test/PadAxes_test.cpp",))
+
+        def axis_lines(text):
+            return [" ".join(line.split()) for line in text.splitlines() if line.strip().startswith("axis ")]
+
+        def literal(name):
+            block = test[test.index(f"const char* {name} =") : test.index(";", test.index(f"const char* {name} ="))]
+            return [" ".join(s.replace("\\n", "").split()) for s in re.findall(r'"([^"]*)"', block)]
+
+        cube = util.slurp(os.path.join(util.ROOT, "mods", "keylayout", "Vendor_484b_Product_1101.kl"), text=True)
+        self.assertEqual(sorted(axis_lines(cube)), sorted(literal("kCubeLayout")))
+        generic = os.path.join(util.AOSP, "frameworks", "base", "data", "keyboards", "Generic.kl")
+        if os.path.isfile(generic):
+            self.assertEqual(axis_lines(util.slurp(generic, text=True)), literal("kGenericLayout"))
 
 
 class Docs(util.TestCase):

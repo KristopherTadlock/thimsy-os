@@ -53,6 +53,7 @@ PROGRAMS = {
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
     "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
+    "padaxes": ("NanoPadAxes.h", None, "test/unit/NanoPadAxes_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -968,6 +969,25 @@ class HostTests(util.TestCase):
                      "LaunchGuard.TheLaunchedAppIsUsedOnlyWhereTheOverlayHasNoRecord",
                      "LaunchGuard.AStuckLaunchIsGivenUpAfterTwelveSeconds", "LaunchGuard.TheOverlayDropsOnlyOnAnAppThatDrew"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_calibration_right_stick_codes(self):
+        """padaxes53: the calibration wizard saves the right stick under the codes gammapad's virtual pad sends
+        it on (ABS_Z/ABS_RZ, ABS_RX/ABS_RY only on the 0x02fd layout); it used to save ABS_RX/ABS_RY always, so
+        the right stick's calibration never took effect."""
+        proc = self.build_and_run("padaxes")
+        for name in ("PadAxes.TheDefaultIdentitysRightStickIsZAndRz", "PadAxes.TheXbox360LayoutsRightStickIsRxAndRy",
+                     "PadAxes.ABrokenValueIsTheDefault", "PadAxes.TheWizardsDeadZoneStartsAtZero"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        texts = sources_or_skip(self, ["NanoMenuPS3Menu.cpp"], util.slurp(PATCH, text=True))
+        menu = texts[0]
+        save = menu[menu.index("void NanoMenu::gpCalibSave() {"):menu.index("void NanoMenu::renderGamepadCalib()")]
+        self.assertIn("save(mGpCalRsx, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);", save)
+        self.assertIn("save(mGpCalRsy, mGpCalCen[3], mGpCalMin[3], mGpCalMax[3]);", save)
+        self.assertNotIn("save(ABS_RX", save)
+        self.assertIn("nanopadaxes::rightStickAxes(nanopadaxes::devicePid(pid))", menu)
+        # Review finding: the wizard's dead zone no longer stacks 8% on gammapad's own round dead zone.
+        self.assertIn("mGpCalDead = nanopadaxes::kCalibDeadzoneDefault;", menu)
+        self.assertNotIn("mGpCalDead = 8;", menu)
 
     def test_trigger_keys(self):
         """Xbox-style triggers (xbox_triggers_plan.md step 2, 2026-12-16): the L2/R2 press Nano's menus, the Quick
