@@ -22997,10 +22997,10 @@ index 00000000000..0147ea8d58a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..edadb94b3bd
+index 00000000000..ec208c3d2f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1211 @@
+@@ -0,0 +1,1504 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -23079,9 +23079,9 @@ index 00000000000..edadb94b3bd
 +    return p;
 +}
 +
-+std::string chipLabel(const std::string& label) {
++std::string chipLabel(const std::string& label, size_t chars) {
 +    size_t i = 0, n = 0;
-+    while (i < label.size() && n < kChipLabelChars) {
++    while (i < label.size() && n < chars) {
 +        const unsigned char c = (unsigned char)label[i];
 +        i += c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
 +        n++;
@@ -23604,7 +23604,10 @@ index 00000000000..edadb94b3bd
 +        id == "btn-plus" || id == "btn-minus" || id == "btn-capture")
 +        return 0;
 +    if (id == "btn-l3" || id == "btn-r3") return 1;
-+    return 2;
++    // Shoulders and triggers before the face buttons, sticks and D-pad (review 2026-12-16: on a tie the
++    // first in the list left, so the Switch's B went before its shoulders).
++    if (a->kind == "shoulder" || a->kind == "trigger") return 2;
++    return 3;
 +}
 +
 +// Chips pushed apart along one axis, keeping their mean (the art's own label layout).
@@ -23629,8 +23632,204 @@ index 00000000000..edadb94b3bd
 +
 +struct Placed { float minX, minY, maxX, maxY; };
 +
-+// Chips around the drawing at scale s; drawing-local px (the viewBox's origin at 0,0).
-+Placed place(std::vector<Lab>& labs, const bmap::Drawing& dr, float s, int gap) {
++// Where a chip's leader leaves it: the middle of the side that faces its control.
++void attachOf(const Lab& l, float* x, float* y) {
++    switch (l.side) {
++        case 'w': *x = l.x + l.cw; *y = l.y + l.ch / 2.0f; break;
++        case 'e': *x = l.x; *y = l.y + l.ch / 2.0f; break;
++        case 'n': *x = l.x + l.cw / 2.0f; *y = l.y + l.ch; break;
++        default: *x = l.x + l.cw / 2.0f; *y = l.y; break;
++    }
++}
++
++// A chip's leader as drawn: from the chip to its control's edge.
++void leaderOf(const Lab& l, const bmap::Drawing& dr, float s, float* sx, float* sy, float* ex, float* ey) {
++    attachOf(l, sx, sy);
++    const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
++    const float dx = *sx - ax, dy = *sy - ay, d = sqrtf(dx * dx + dy * dy);
++    const float rr = std::min(l.a->r * s, d);
++    *ex = d > 0 ? ax + dx / d * rr : ax;
++    *ey = d > 0 ? ay + dy / d * rr : ay;
++}
++
++// Whether segments p0p1 and q0q1 cross; touching at an end does not count.
++bool segsCross(float p0x, float p0y, float p1x, float p1y, float q0x, float q0y, float q1x, float q1y) {
++    auto orient = [](float ax, float ay, float bx, float by, float cx, float cy) {
++        const float v = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
++        return fabsf(v) < 1e-4f ? 0 : v > 0 ? 1 : -1;
++    };
++    if (std::max(p0x, p1x) < std::min(q0x, q1x) || std::max(q0x, q1x) < std::min(p0x, p1x)) return false;
++    if (std::max(p0y, p1y) < std::min(q0y, q1y) || std::max(q0y, q1y) < std::min(p0y, p1y)) return false;
++    return orient(p0x, p0y, p1x, p1y, q0x, q0y) * orient(p0x, p0y, p1x, p1y, q1x, q1y) < 0 &&
++           orient(q0x, q0y, q1x, q1y, p0x, p0y) * orient(q0x, q0y, q1x, q1y, p1x, p1y) < 0;
++}
++
++// The chips of one side trade places while two of their leaders cross (the owner's 3DS map, 2026-12-16:
++// the face buttons' lines crossed). A swap shortens the two leaders together, so it ends; the cap is
++// a guard. Once at layout, never per frame.
++void uncross(std::vector<Lab*>& g, bool vertical, const bmap::Drawing& dr, float s, int gap) {
++    const size_t n = g.size();
++    for (size_t pass = 0; pass <= n * n; pass++) {
++        bool swapped = false;
++        for (size_t i = 0; i < n; i++)
++            for (size_t j = i + 1; j < n; j++) {
++                Lab* a = g[i];
++                Lab* b = g[j];
++                const float ax = (a->a->x - dr.vb[0]) * s, ay = (a->a->y - dr.vb[1]) * s;
++                const float bx = (b->a->x - dr.vb[0]) * s, by = (b->a->y - dr.vb[1]) * s;
++                if (ax == bx && ay == by) continue;   // two chips of one control (a stick's directions)
++                float sax, say, sbx, sby;
++                attachOf(*a, &sax, &say);
++                attachOf(*b, &sbx, &sby);
++                if (!segsCross(sax, say, ax, ay, sbx, sby, bx, by)) continue;
++                if (vertical) {
++                    std::swap(a->y, b->y);
++                } else {
++                    const float ma = a->x + a->cw / 2.0f, mb = b->x + b->cw / 2.0f;
++                    a->x = mb - a->cw / 2.0f;
++                    b->x = ma - b->cw / 2.0f;
++                }
++                swapped = true;
++            }
++        if (!swapped) return;
++        spread(g, vertical, gap);
++    }
++}
++
++// How many other controls a chip's leader runs over (its line touches their circle, a pixel of line
++// width included: the line cuts through them and reads as pointing at them; review 2026-12-16, half
++// the radius let a face button's line cut its neighbour). A control that overlaps the chip's own is
++// part of it (a D-pad's arrows) and a touch screen is a surface. A number keypad's middle keys are
++// reached only over a neighbour: the checks allow one key under a key's line, but it still counts here
++// so the layout keeps to the fewest.
++// Two arrows of one D-pad or stick (dpad-up, dpad-left): one control, its chips' lines may cross it.
++bool sameControl(const bmap::Anchor& a, const bmap::Anchor& b) {
++    if (a.kind != "dpad-dir" || b.kind != "dpad-dir") return false;
++    return a.id.substr(0, a.id.find('-')) == b.id.substr(0, b.id.find('-'));
++}
++
++int oversOf(const Lab& l, const bmap::Drawing& dr, float s) {
++    float sx, sy, ex, ey;
++    leaderOf(l, dr, s, &sx, &sy, &ex, &ey);
++    const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
++    const float vx = sx - ex, vy = sy - ey, vv = vx * vx + vy * vy;
++    int n = 0;
++    for (const auto& b : dr.anchors) {
++        if (&b == l.a || b.kind == "touch" || sameControl(*l.a, b)) continue;
++        const float bx = (b.x - dr.vb[0]) * s, by = (b.y - dr.vb[1]) * s, br = b.r * s;
++        if (hypotf(bx - ax, by - ay) < br + l.a->r * s) continue;
++        const float t = vv > 0 ? std::clamp(((bx - ex) * vx + (by - ey) * vy) / vv, 0.0f, 1.0f) : 0.0f;
++        if (hypotf(ex + t * vx - bx, ey + t * vy - by) < br + kLeaderOverPx) n++;
++    }
++    return n;
++}
++
++// How many pairs of these leaders cross (as drawn; two chips of one control never count).
++int crossingsOf(const std::vector<Lab*>& g, const bmap::Drawing& dr, float s) {
++    int n = 0;
++    for (size_t i = 0; i < g.size(); i++)
++        for (size_t j = i + 1; j < g.size(); j++) {
++            const Lab* a = g[i];
++            const Lab* b = g[j];
++            if (a->a->x == b->a->x && a->a->y == b->a->y) continue;
++            float sax, say, eax, eay, sbx, sby, ebx, eby;
++            leaderOf(*a, dr, s, &sax, &say, &eax, &eay);
++            leaderOf(*b, dr, s, &sbx, &sby, &ebx, &eby);
++            n += segsCross(sax, say, eax, eay, sbx, sby, ebx, eby);
++        }
++    return n;
++}
++
++// How many other leaders a chip's leader crosses.
++int crossingsWith(Lab* l, const std::vector<Lab*>& all, const bmap::Drawing& dr, float s) {
++    int n = 0;
++    for (Lab* o : all)
++        if (o != l) n += crossingsOf({l, o}, dr, s);
++    return n;
++}
++
++// Leaders kept off each other and off the other controls (the owner's 3DS map: a face button's line
++// ran across its neighbour): two neighbouring chips of a column trade places when that helps, then
++// each chip slides within the room its neighbours leave it (at most two chip heights) to where its
++// leader crosses the fewest leaders of any side, then runs over the fewest controls. Once at layout,
++// never per frame.
++void unobstruct(std::vector<Lab*>& g, const std::vector<Lab*>& all, bool vertical, const bmap::Drawing& dr, float s,
++                int gap) {
++    const size_t n = g.size();
++    if (n == 0) return;
++    auto pos = [&](Lab* l) -> float& { return vertical ? l->y : l->x; };
++    auto size = [&](const Lab* l) { return (float)(vertical ? l->ch : l->cw); };
++    // Crossings first, then controls run over (the other chips' leaders do not change).
++    auto cost = [&](Lab* l) { return crossingsWith(l, all, dr, s) * 1000 + oversOf(*l, dr, s); };
++    std::sort(g.begin(), g.end(), [&](Lab* a, Lab* b) { return pos(a) < pos(b); });
++    if (vertical)
++        for (size_t i = 0; i + 1 < n; i++) {
++            Lab* a = g[i];
++            Lab* b = g[i + 1];
++            const int before = cost(a) + cost(b);
++            std::swap(a->y, b->y);
++            if (cost(a) + cost(b) < before) std::swap(g[i], g[i + 1]);
++            else std::swap(a->y, b->y);
++        }
++    const float extent = (vertical ? dr.vb[3] : dr.vb[2]) * s;
++    for (size_t i = 0; i < n; i++) {
++        Lab* l = g[i];
++        const float cur = pos(l);
++        int best = cost(l);
++        if (best == 0) continue;   // nothing of its own to mend
++        const float reach = 2 * size(l);
++        float lo = i > 0 ? pos(g[i - 1]) + size(g[i - 1]) + gap : std::min(cur, 0.0f);
++        float hi = i + 1 < n ? pos(g[i + 1]) - gap - size(l) : std::max(cur, extent - size(l));
++        lo = std::max(lo, cur - reach);
++        hi = std::min(hi, cur + reach);
++        float bestPos = cur;
++        const int steps = 16;
++        for (int k = 0; k <= steps && lo <= hi; k++) {
++            const float p = lo + (hi - lo) * k / steps;
++            pos(l) = p;
++            const int c = cost(l);
++            if (c < best || (c == best && fabsf(p - cur) < fabsf(bestPos - cur))) {
++                best = c;
++                bestPos = p;
++            }
++        }
++        pos(l) = bestPos;
++    }
++}
++
++// A column's places given to its chips in their controls' order from the top (the art's label points
++// break a tie): the chips read down the side as the controls do. The chips are all one height.
++void inControlOrder(std::vector<Lab*>& g) {
++    std::vector<float> ys;
++    for (const Lab* l : g) ys.push_back(l->y);
++    std::sort(ys.begin(), ys.end());
++    std::stable_sort(g.begin(), g.end(), [](const Lab* a, const Lab* b) {
++        return a->a->y != b->a->y ? a->a->y < b->a->y : a->a->ly < b->a->ly;
++    });
++    for (size_t i = 0; i < g.size(); i++) g[i]->y = ys[i];
++}
++
++// A side's chips kept beside the drawing: a column within its height (a row within its width) when it
++// fits, else centred on it; never past its bottom when there is room (the owner's 3DS map, 2026-12-16:
++// the last chips hung below the drawing).
++void clampToDrawing(std::vector<Lab*>& g, bool vertical, float lo, float hi) {
++    if (g.empty()) return;
++    float a = 1e9f, b = -1e9f;
++    for (const Lab* l : g) {
++        a = std::min(a, vertical ? l->y : l->x);
++        b = std::max(b, vertical ? l->y + l->ch : l->x + l->cw);
++    }
++    float shift = 0;
++    if (b - a > hi - lo) shift = (lo + hi) / 2 - (a + b) / 2;
++    else if (a < lo) shift = lo - a;
++    else if (b > hi) shift = hi - b;
++    for (Lab* l : g) (vertical ? l->y : l->x) += shift;
++}
++
++// Chips around the drawing at scale s; drawing-local px (the viewBox's origin at 0,0). polish: the
++// leaders kept off each other and the controls (unobstruct; only at the scale chosen, as the chips
++// it slides stay within their room).
++Placed place(std::vector<Lab>& labs, const bmap::Drawing& dr, float s, int gap, bool polish = false) {
 +    for (Lab& l : labs) {
 +        const float lx = (l.a->lx - dr.vb[0]) * s, ly = (l.a->ly - dr.vb[1]) * s;
 +        switch (l.side) {
@@ -23643,7 +23842,19 @@ index 00000000000..edadb94b3bd
 +    for (char side : {'w', 'e', 'n', 's'}) {
 +        std::vector<Lab*> g;
 +        for (Lab& l : labs) if (l.side == side) g.push_back(&l);
-+        spread(g, side == 'w' || side == 'e', gap);
++        const bool vertical = side == 'w' || side == 'e';
++        spread(g, vertical, gap);
++        clampToDrawing(g, vertical, 0, (vertical ? dr.vb[3] : dr.vb[2]) * s);
++        if (vertical) inControlOrder(g);
++        uncross(g, vertical, dr, s, gap);
++    }
++    std::vector<Lab*> all;
++    for (Lab& l : labs) all.push_back(&l);
++    for (char side : {'w', 'e', 'n', 's'}) {
++        if (!polish) break;
++        std::vector<Lab*> g;
++        for (Lab& l : labs) if (l.side == side) g.push_back(&l);
++        unobstruct(g, all, side == 'w' || side == 'e', dr, s, gap);
 +    }
 +    Placed p{0, 0, dr.vb[2] * s, dr.vb[3] * s};
 +    for (const Lab& l : labs) {
@@ -23654,8 +23865,9 @@ index 00000000000..edadb94b3bd
 +}
 +
 +bool segHitsRect(float x0, float y0, float x1, float y1, const Rect& r) {
-+    // Liang-Barsky against the rect shrunk by a pixel (a line may touch its neighbour's edge).
-+    const float rx0 = r.x + 1.0f, ry0 = r.y + 1.0f, rx1 = r.r() - 1.0f, ry1 = r.b() - 1.0f;
++    // Liang-Barsky against the whole rect: the chips are placed in whole pixels after this check, so
++    // a pixel's margin keeps a line that grazes a chip here out of it when drawn.
++    const float rx0 = r.x, ry0 = r.y, rx1 = r.r(), ry1 = r.b();
 +    if (rx1 <= rx0 || ry1 <= ry0) return false;
 +    float t0 = 0, t1 = 1;
 +    const float dx = x1 - x0, dy = y1 - y0;
@@ -23674,35 +23886,30 @@ index 00000000000..edadb94b3bd
 +    return sp == std::string::npos ? console : console.substr(sp + 1);
 +}
 +
-+bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawing& dr, int x0, int availW, int availH,
-+                  int y, Item* it, std::vector<int>* strip, int* labelledOut) {
-+    const int px = m.body, cpad = std::max(4, (int)lroundf(px * 0.45f)), ch = (int)lroundf(px * 1.5f), gap = 3;
++// The chips around the drawing at the largest scale at which they and the drawing fit in availW x
++// availH; a chip that still collides, or whose leader crosses another leader or chip, goes to the strip
++// (least important first). Once at layout, never per frame.
++struct Fitted {
 +    std::vector<Lab> labs;
-+    for (size_t i = 0; i < sc.rows.size(); i++) {
-+        const SceneRow& r = sc.rows[i];
-+        if (r.anchor.empty()) continue;
-+        const size_t colon = r.anchor.find(':');
-+        const bmap::Anchor* a = dr.find(r.anchor.substr(0, colon));
-+        if (!a) { strip->push_back((int)i); continue; }
-+        Lab l{(int)i, a, r.keys, 0, ch, a->side.empty() ? 'e' : a->side[0], prioOf(a)};
-+        if (colon != std::string::npos || a->kind == "dpad-dir") l.text = dirWord(r.console) + ": " + r.keys;
-+        if (!r.label.empty()) l.text += " \xC2\xB7 " + chipLabel(r.label);   // "B · Jump"
-+        l.cw = measure(f, l.text, px) + 2 * cpad;
-+        labs.push_back(l);
-+    }
-+    // The largest scale at which the drawing and its chips fit; a chip that still collides, or
-+    // whose leader crosses another chip, goes to the strip under the drawing (least important first).
++    std::vector<int> strip;
++    float s = 0;
++    Placed p{};
++};
++Fitted fitChips(std::vector<Lab> labs, const bmap::Drawing& dr, int availW, int availH, int gap) {
++    Fitted out;
 +    float s = 0;
 +    Placed p{};
 +    for (int round = 0; round < 64; round++) {
 +        float lo = 0.01f, hi = std::min(availW / dr.vb[2], availH / dr.vb[3]);
-+        for (int k = 0; k < 24; k++) {
++        // To a quarter pixel of the drawing's longer side (more steps move nothing on screen).
++        const float extent = std::max(dr.vb[2], dr.vb[3]);
++        for (int k = 0; k < 24 && (hi - lo) * extent > 0.25f; k++) {
 +            const float mid = (lo + hi) / 2;
 +            const Placed q = place(labs, dr, mid, gap);
 +            if (q.maxX - q.minX <= availW && q.maxY - q.minY <= availH) lo = mid; else hi = mid;
 +        }
 +        s = lo;
-+        p = place(labs, dr, s, gap);
++        p = place(labs, dr, s, gap, true);
 +        int worst = -1;
 +        auto consider = [&](int i) {
 +            if (worst < 0 || labs[i].prio < labs[worst].prio) worst = i;
@@ -23718,24 +23925,109 @@ index 00000000000..edadb94b3bd
 +                const Lab& l = labs[i];
 +                const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
 +                float sx, sy;
-+                switch (l.side) {
-+                    case 'w': sx = l.x + l.cw; sy = l.y + l.ch / 2.0f; break;
-+                    case 'e': sx = l.x; sy = l.y + l.ch / 2.0f; break;
-+                    case 'n': sx = l.x + l.cw / 2.0f; sy = l.y + l.ch; break;
-+                    default: sx = l.x + l.cw / 2.0f; sy = l.y; break;
-+                }
++                attachOf(l, &sx, &sy);
 +                for (size_t j = 0; j < labs.size(); j++)
 +                    if (j != i && segHitsRect(sx, sy, ax, ay, rectOf(labs[j]))) { consider(labs[i].prio <= labs[j].prio ? (int)i : (int)j); break; }
 +            }
 +        }
++        // Two leaders that still cross (chips of two sides the layout could not part): one leaves.
++        for (size_t i = 0; i < labs.size() && worst < 0; i++)
++            for (size_t j = i + 1; j < labs.size() && worst < 0; j++)
++                if (crossingsOf({&labs[i], &labs[j]}, dr, s)) consider(labs[i].prio <= labs[j].prio ? (int)i : (int)j);
 +        // A drawing squeezed below a fifth of its room: the chips leave first.
 +        if (worst < 0 && !labs.empty() && s < 0.2f * std::min(availW / dr.vb[2], availH / dr.vb[3])) {
 +            for (size_t i = 0; i < labs.size(); i++) consider((int)i);
 +        }
 +        if (worst < 0) break;
-+        strip->push_back(labs[worst].row);
++        out.strip.push_back(labs[worst].row);
 +        labs.erase(labs.begin() + worst);
 +    }
++    out.labs = std::move(labs);
++    out.s = s;
++    out.p = p;
++    return out;
++}
++
++// The chips' text is px (the panel's own size before the hotkeys' wrapping shrank it: readable on the
++// 720x720 screen, owner 2026-12-16). In-game labels are shortened only as far as the drawing needs,
++// the widest chips first (review 2026-12-16: a fixed share of the width cut every stick label to 4
++// letters): the chips' width is capped at falling steps of the widest, each chip keeping the longest
++// label (kChipLabelChars down to kChipLabelMinChars) within the cap, until the drawing keeps as many
++// chips as with the shortest labels and kChipLabelKeepScale of that size. At most a few fits, once at
++// layout, never per frame.
++bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawing& dr, int x0, int availW, int availH,
++                  int y, Item* it, std::vector<int>* strip, int* labelledOut, int px) {
++    (void)m;
++    const int cpad = std::max(4, (int)lroundf(px * 0.45f)), ch = (int)lroundf(px * 1.35f), gap = 3;
++    bool anyLabel = false;
++    // Each row's chip text without and with its label at each length (kChipLabelChars down).
++    struct Texts { const bmap::Anchor* a; char side; std::vector<std::pair<std::string, int>> byLen; };
++    std::vector<std::pair<int, Texts>> rows;
++    for (size_t i = 0; i < sc.rows.size(); i++) {
++        const SceneRow& r = sc.rows[i];
++        if (r.anchor.empty()) continue;
++        const size_t colon = r.anchor.find(':');
++        const bmap::Anchor* a = dr.find(r.anchor.substr(0, colon));
++        if (!a) { strip->push_back((int)i); continue; }
++        std::string keys = r.keys;
++        const bool dir = colon != std::string::npos || a->kind == "dpad-dir";
++        if (dir) keys = dirWord(r.console) + ": " + r.keys;
++        // Not mapped: the control's name with the dash, not a dash alone ("ZL: —").
++        else if (r.keys == "\xE2\x80\x94" && !r.console.empty()) keys = r.console + ": " + r.keys;
++        Texts t{a, a->side.empty() ? 'e' : a->side[0], {}};
++        if (r.label.empty()) {
++            t.byLen.push_back({keys, measure(f, keys, px) + 2 * cpad});
++        } else {
++            anyLabel = true;
++            std::string last;
++            for (size_t n = kChipLabelChars; n >= kChipLabelMinChars; n--) {
++                const std::string text = keys + " \xC2\xB7 " + chipLabel(r.label, n);   // "B · Jump"
++                if (text == last) continue;
++                last = text;
++                t.byLen.push_back({text, measure(f, text, px) + 2 * cpad});
++            }
++        }
++        rows.push_back({(int)i, std::move(t)});
++    }
++    // The chips with each one's longest text within cap px (its shortest when none is).
++    auto labsFor = [&](int cap) {
++        std::vector<Lab> labs;
++        for (const auto& rt : rows) {
++            const Texts& t = rt.second;
++            size_t k = 0;
++            while (k + 1 < t.byLen.size() && t.byLen[k].second > cap) k++;
++            Lab l{rt.first, t.a, t.byLen[k].first, t.byLen[k].second, ch, t.side, prioOf(t.a)};
++            labs.push_back(l);
++        }
++        return labs;
++    };
++    Fitted fit = fitChips(labsFor(INT32_MAX), dr, availW, availH, gap);
++    // Full labels with every chip on the drawing at kChipLabelKeepScale of the most it could have: no
++    // shorter label could do better by the rule below, so no more fits.
++    const float most = std::min(availW / dr.vb[2], availH / dr.vb[3]);
++    if (anyLabel && !(fit.strip.empty() && fit.s >= kChipLabelKeepScale * most)) {
++        int widest = 0;
++        for (const Lab& l : fit.labs) widest = std::max(widest, l.cw);
++        for (int i : fit.strip)
++            for (const auto& rt : rows)
++                if (rt.first == i) widest = std::max(widest, rt.second.byLen[0].second);
++        Fitted shortest = fitChips(labsFor(0), dr, availW, availH, gap);
++        auto good = [&](const Fitted& c) {
++            return c.strip.size() <= shortest.strip.size() && c.s >= kChipLabelKeepScale * shortest.s;
++        };
++        if (!good(fit)) {
++            bool found = false;
++            for (const float step : kChipCapSteps) {
++                Fitted c = fitChips(labsFor((int)(widest * step)), dr, availW, availH, gap);
++                if (good(c)) { fit = std::move(c); found = true; break; }
++            }
++            if (!found) fit = std::move(shortest);
++        }
++    }
++    strip->insert(strip->end(), fit.strip.begin(), fit.strip.end());
++    std::vector<Lab>& labs = fit.labs;
++    const float s = fit.s;
++    const Placed p = fit.p;
 +    const float bw = p.maxX - p.minX, bh = p.maxY - p.minY;
 +    const float ox = x0 + (availW - bw) / 2.0f - p.minX;
 +    const float oy = y - p.minY;
@@ -23764,13 +24056,14 @@ index 00000000000..edadb94b3bd
 +        const float rr = std::min(l.a->r * s, d);
 +        const float ex = d > 0 ? ax + dx / d * rr : ax, ey = d > 0 ? ay + dy / d * rr : ay;
 +        it->lines.push_back({sx, sy, ex, ey});
++        it->anchors.push_back(l.a->id);
 +        if (!sc.rows[l.row].dim) it->lit.push_back(l.a->id);
 +    }
 +    *labelledOut = (int)labs.size();
 +    return true;
 +}
 +
-+bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, Layout* out) {
++bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, int chipPx, Layout* out) {
 +    Layout L;
 +    L.w = w; L.h = h;
 +    Metrics m;
@@ -23870,7 +24163,7 @@ index 00000000000..edadb94b3bd
 +        }
 +        Item it;
 +        std::vector<int> extra;
-+        buildDrawing(f, m, sc, *dr, bodyX, iw, std::max(availH, m.rowH * 3), y, &it, &extra, &L.labelled);
++        buildDrawing(f, m, sc, *dr, bodyX, iw, std::max(availH, m.rowH * 3), y, &it, &extra, &L.labelled, chipPx);
 +        y += it.h + m.pad / 2;
 +        it.h += m.pad / 2;
 +        items.push_back(std::move(it));
@@ -23992,7 +24285,7 @@ index 00000000000..edadb94b3bd
 +    // and footer may wrap: a long game or file name should not shrink the whole panel.
 +    for (float scale = 1.0f;; scale *= 0.92f) {
 +        const int px = std::max(14, (int)lroundf(base * scale));
-+        if (!doLayout(f, sc, as, w, h, px, out)) return false;
++        if (!doLayout(f, sc, as, w, h, px, std::max(px, base), out)) return false;
 +        if (!out->wrapped || px == 14) return true;
 +    }
 +}
@@ -24214,10 +24507,10 @@ index 00000000000..edadb94b3bd
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
 new file mode 100644
-index 00000000000..9584f73430c
+index 00000000000..f6883d6ece8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,193 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24272,8 +24565,16 @@ index 00000000000..9584f73430c
 +Palette paletteMinima();
 +
 +// A chip's label after its keys: at most kChipLabelChars characters, then "…" (the table has it whole).
++// Shorter only as far as the drawing needs, the widest chips first: their width capped at
++// kChipCapSteps of the widest chip until the drawing keeps as many chips as with the shortest labels
++// and at least kChipLabelKeepScale of that size; never below kChipLabelMinChars.
 +constexpr size_t kChipLabelChars = 14;
-+std::string chipLabel(const std::string& label);
++constexpr size_t kChipLabelMinChars = 4;
++constexpr float kChipCapSteps[] = {0.85f, 0.7f, 0.55f};
++constexpr float kChipLabelKeepScale = 0.75f;
++std::string chipLabel(const std::string& label, size_t chars = kChipLabelChars);
++// A leader runs over a control when it passes within the control's radius plus this (the line's width).
++constexpr float kLeaderOverPx = 1.0f;
 +
 +struct SceneRow {
 +    std::string anchor;    // the drawing's anchor ("btn-a", "stick-l:up"), "" for a text row
@@ -24360,6 +24661,7 @@ index 00000000000..9584f73430c
 +    std::vector<TextBox> texts;
 +    std::vector<Rect> chips;
 +    std::vector<Leader> lines;
++    std::vector<std::string> anchors;   // each chip's control (the drawing's anchor id), as chips
 +    bool drawing = false;
 +    Rect drawBox;          // the SVG's viewBox drawn here
 +    float drawScale = 0;
@@ -118358,7 +118660,7 @@ index 00000000000..74ab4c5131c
 +SOFTWARE.
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/controllers/controllers.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/controllers/controllers.json
 new file mode 100644
-index 00000000000..bde15d792c4
+index 00000000000..02d2c14af83
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/controllers/controllers.json
 @@ -0,0 +1,11870 @@
@@ -118540,11 +118842,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.1,
-+    0,
++    -76.6,
 +    1202.1,
 +    636.4
 +   ],
-+   "aspectWithLabels": 2.2065,
++   "aspectWithLabels": 1.9694,
 +   "anchors": [
 +    {
 +     "id": "btn-l",
@@ -118709,10 +119011,10 @@ index 00000000000..bde15d792c4
 +     "x": 648.2,
 +     "y": 304.3,
 +     "r": 51.4,
-+     "side": "s",
++     "side": "n",
 +     "label": [
-+      731.0,
-+      592.4
++      648.2,
++      -32.6
 +     ]
 +    }
 +   ]
@@ -118736,11 +119038,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.1,
-+    -72.2,
++    -78.5,
 +    1202.1,
-+    840.7
++    897.5
 +   ],
-+   "aspectWithLabels": 1.5382,
++   "aspectWithLabels": 1.4387,
 +   "anchors": [
 +    {
 +     "id": "btn-l",
@@ -118765,7 +119067,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.1,
-+      -14.6
++      35.7
 +     ]
 +    },
 +    {
@@ -118775,10 +119077,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 600.1,
 +     "r": 74.3,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      410.0,
-+      796.7
++      -32.1,
++      875.5
 +     ]
 +    },
 +    {
@@ -118791,7 +119093,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.1,
-+      243.6
++      312.4
 +     ]
 +    },
 +    {
@@ -118804,7 +119106,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.1,
-+      243.6
++      312.4
 +     ]
 +    },
 +    {
@@ -118817,7 +119119,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.1,
-+      243.6
++      312.4
 +     ]
 +    },
 +    {
@@ -118830,7 +119132,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.1,
-+      243.6
++      312.4
 +     ]
 +    },
 +    {
@@ -118843,7 +119145,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.1,
-+      243.6
++      312.4
 +     ]
 +    },
 +    {
@@ -118853,10 +119155,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 402.1,
 +     "r": 52.3,
-+     "side": "s",
++     "side": "e",
 +     "label": [
-+      590.0,
-+      796.7
++      1032.1,
++      126.7
 +     ]
 +    },
 +    {
@@ -118866,10 +119168,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 218.9,
 +     "r": 33.7,
-+     "side": "n",
++     "side": "w",
 +     "label": [
-+      500.0,
-+      -28.2
++      -32.1,
++      -56.5
 +     ]
 +    },
 +    {
@@ -118879,10 +119181,10 @@ index 00000000000..bde15d792c4
 +     "x": 663.4,
 +     "y": 253.5,
 +     "r": 43.6,
-+     "side": "e",
++     "side": "w",
 +     "label": [
-+      1032.1,
-+      274.7
++      -32.1,
++      356.8
 +     ]
 +    },
 +    {
@@ -118944,10 +119246,10 @@ index 00000000000..bde15d792c4
 +     "x": 782.2,
 +     "y": 209.0,
 +     "r": 29.7,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.1,
-+      216.7
++      602.2,
++      -28.2
 +     ]
 +    }
 +   ]
@@ -118997,10 +119299,10 @@ index 00000000000..bde15d792c4
 +     "x": 766.1,
 +     "y": 43.6,
 +     "r": 53.2,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1031.2,
-+      32.4
++      766.1,
++      -27.0
 +     ]
 +    },
 +    {
@@ -119013,7 +119315,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.2,
-+      90.4
++      238.6
 +     ]
 +    },
 +    {
@@ -119038,7 +119340,7 @@ index 00000000000..bde15d792c4
 +     "r": 69.2,
 +     "side": "s",
 +     "label": [
-+      308.7,
++      366.9,
 +      675.4
 +     ]
 +    },
@@ -119051,7 +119353,7 @@ index 00000000000..bde15d792c4
 +     "r": 23.5,
 +     "side": "s",
 +     "label": [
-+      308.7,
++      366.9,
 +      675.4
 +     ]
 +    },
@@ -119064,7 +119366,7 @@ index 00000000000..bde15d792c4
 +     "r": 23.5,
 +     "side": "s",
 +     "label": [
-+      308.7,
++      366.9,
 +      675.4
 +     ]
 +    },
@@ -119090,7 +119392,7 @@ index 00000000000..bde15d792c4
 +     "r": 23.5,
 +     "side": "s",
 +     "label": [
-+      308.7,
++      366.9,
 +      675.4
 +     ]
 +    },
@@ -119130,7 +119432,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.2,
-+      319.4
++      409.7
 +     ]
 +    },
 +    {
@@ -119140,10 +119442,10 @@ index 00000000000..bde15d792c4
 +     "x": 643.7,
 +     "y": 357.7,
 +     "r": 38.3,
-+     "side": "s",
++     "side": "e",
 +     "label": [
-+      760.2,
-+      675.4
++      1031.2,
++      125.9
 +     ]
 +    },
 +    {
@@ -119166,10 +119468,10 @@ index 00000000000..bde15d792c4
 +     "x": 736.3,
 +     "y": 192.7,
 +     "r": 63.4,
-+     "side": "n",
++     "side": "e",
 +     "label": [
-+      736.3,
-+      -27.0
++      1031.2,
++      192.7
 +     ]
 +    }
 +   ]
@@ -119193,11 +119495,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    0,
++    -76.6,
 +    956.4,
-+    1000
++    1076.6
 +   ],
-+   "aspectWithLabels": 1.159,
++   "aspectWithLabels": 1.005,
 +   "anchors": [
 +    {
 +     "id": "btn-z",
@@ -119206,10 +119508,10 @@ index 00000000000..bde15d792c4
 +     "x": 181.6,
 +     "y": 219.6,
 +     "r": 52.3,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.6,
-+      220.2
++      181.6,
++      -32.6
 +     ]
 +    },
 +    {
@@ -119248,7 +119550,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      323.7
++      217.7
 +     ]
 +    },
 +    {
@@ -119261,7 +119563,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      157.3
++      231.3
 +     ]
 +    },
 +    {
@@ -119274,7 +119576,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      157.3
++      231.3
 +     ]
 +    },
 +    {
@@ -119287,7 +119589,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      157.3
++      231.3
 +     ]
 +    },
 +    {
@@ -119300,7 +119602,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      157.3
++      231.3
 +     ]
 +    },
 +    {
@@ -119313,7 +119615,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      157.3
++      231.3
 +     ]
 +    },
 +    {
@@ -119326,7 +119628,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      381.7
++      430.0
 +     ]
 +    },
 +    {
@@ -119336,10 +119638,10 @@ index 00000000000..bde15d792c4
 +     "x": 547.5,
 +     "y": 538.0,
 +     "r": 20.9,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      786.4,
-+      509.0
++      513.4,
++      1032.6
 +     ]
 +    },
 +    {
@@ -119352,7 +119654,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      567.0
++      898.0
 +     ]
 +    },
 +    {
@@ -119365,7 +119667,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      625.0
++      853.0
 +     ]
 +    },
 +    {
@@ -119378,7 +119680,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      727.7
++      531.7
 +     ]
 +    },
 +    {
@@ -119391,7 +119693,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      786.4,
-+      822.7
++      491.7
 +     ]
 +    }
 +   ]
@@ -119937,10 +120239,10 @@ index 00000000000..bde15d792c4
 +     "x": 800.0,
 +     "y": 345.0,
 +     "r": 42.0,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1038.0,
-+      376.0
++      575.0,
++      598.0
 +     ]
 +    },
 +    {
@@ -119953,7 +120255,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1038.0,
-+      318.0
++      287.0
 +     ]
 +    },
 +    {
@@ -119963,10 +120265,10 @@ index 00000000000..bde15d792c4
 +     "x": 420.0,
 +     "y": 220.0,
 +     "r": 23.0,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      320.0,
-+      598.0
++      -38.0,
++      112.0
 +     ]
 +    },
 +    {
@@ -119976,10 +120278,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 220.0,
 +     "r": 24.0,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      500.0,
-+      598.0
++      -38.0,
++      436.0
 +     ]
 +    },
 +    {
@@ -119989,10 +120291,10 @@ index 00000000000..bde15d792c4
 +     "x": 580.0,
 +     "y": 220.0,
 +     "r": 23.0,
-+     "side": "s",
++     "side": "n",
 +     "label": [
-+      680.0,
-+      598.0
++      445.0,
++      22.0
 +     ]
 +    },
 +    {
@@ -120004,7 +120306,7 @@ index 00000000000..bde15d792c4
 +     "r": 58.0,
 +     "side": "s",
 +     "label": [
-+      140.0,
++      410.0,
 +      598.0
 +     ]
 +    },
@@ -120017,7 +120319,7 @@ index 00000000000..bde15d792c4
 +     "r": 58.0,
 +     "side": "s",
 +     "label": [
-+      860.0,
++      590.0,
 +      598.0
 +     ]
 +    }
@@ -120042,11 +120344,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    -4.9,
++    -76.6,
 +    1202.6,
 +    686.9
 +   ],
-+   "aspectWithLabels": 2.0312,
++   "aspectWithLabels": 1.8405,
 +   "anchors": [
 +    {
 +     "id": "btn-zl",
@@ -120068,10 +120370,10 @@ index 00000000000..bde15d792c4
 +     "x": 785.2,
 +     "y": 38.0,
 +     "r": 38.0,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      17.1
++      560.2,
++      -32.6
 +     ]
 +    },
 +    {
@@ -120109,7 +120411,7 @@ index 00000000000..bde15d792c4
 +     "r": 175.9,
 +     "side": "s",
 +     "label": [
-+      435.1,
++      410.0,
 +      642.9
 +     ]
 +    },
@@ -120201,7 +120503,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      208.2
++      229.1
 +     ]
 +    },
 +    {
@@ -120227,7 +120529,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      401.2
++      419.2
 +     ]
 +    },
 +    {
@@ -120237,10 +120539,10 @@ index 00000000000..bde15d792c4
 +     "x": 861.2,
 +     "y": 474.3,
 +     "r": 28.5,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1032.6,
-+      517.2
++      591.2,
++      642.9
 +     ]
 +    },
 +    {
@@ -120250,10 +120552,10 @@ index 00000000000..bde15d792c4
 +     "x": 806.1,
 +     "y": 419.2,
 +     "r": 28.5,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      459.2
++      626.1,
++      -32.6
 +     ]
 +    },
 +    {
@@ -120265,7 +120567,7 @@ index 00000000000..bde15d792c4
 +     "r": 17.1,
 +     "side": "s",
 +     "label": [
-+      154.7,
++      264.6,
 +      642.9
 +     ]
 +    },
@@ -120291,7 +120593,7 @@ index 00000000000..bde15d792c4
 +     "r": 17.1,
 +     "side": "s",
 +     "label": [
-+      795.1,
++      915.4,
 +      642.9
 +     ]
 +    }
@@ -120320,11 +120622,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    -58.6,
++    -76.6,
 +    1202.6,
 +    582.3
 +   ],
-+   "aspectWithLabels": 2.1925,
++   "aspectWithLabels": 2.1326,
 +   "anchors": [
 +    {
 +     "id": "btn-zl",
@@ -120336,7 +120638,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      15.5
++      171.8
 +     ]
 +    },
 +    {
@@ -120349,7 +120651,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      -36.6
++      58.0
 +     ]
 +    },
 +    {
@@ -120362,7 +120664,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      73.5
++      169.9
 +     ]
 +    },
 +    {
@@ -120372,10 +120674,10 @@ index 00000000000..bde15d792c4
 +     "x": 875.5,
 +     "y": 56.1,
 +     "r": 33.3,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      21.4
++      875.5,
++      -32.6
 +     ]
 +    },
 +    {
@@ -120387,7 +120689,7 @@ index 00000000000..bde15d792c4
 +     "r": 166.3,
 +     "side": "s",
 +     "label": [
-+      500.0,
++      860.0,
 +      538.3
 +     ]
 +    },
@@ -120401,7 +120703,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      189.5
++      17.4
 +     ]
 +    },
 +    {
@@ -120414,7 +120716,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      304.4
++      164.7
 +     ]
 +    },
 +    {
@@ -120427,7 +120729,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      304.4
++      164.7
 +     ]
 +    },
 +    {
@@ -120440,7 +120742,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      304.4
++      164.7
 +     ]
 +    },
 +    {
@@ -120453,7 +120755,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      304.4
++      164.7
 +     ]
 +    },
 +    {
@@ -120466,7 +120768,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      304.4
++      164.7
 +     ]
 +    },
 +    {
@@ -120476,10 +120778,10 @@ index 00000000000..bde15d792c4
 +     "x": 157.8,
 +     "y": 102.7,
 +     "r": 16.2,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.6,
-+      131.5
++      202.8,
++      -32.6
 +     ]
 +    },
 +    {
@@ -120489,10 +120791,10 @@ index 00000000000..bde15d792c4
 +     "x": 148.3,
 +     "y": 428.7,
 +     "r": 14.3,
-+     "side": "w",
++     "side": "s",
 +     "label": [
-+      -32.6,
-+      409.0
++      283.3,
++      538.3
 +     ]
 +    },
 +    {
@@ -120505,7 +120807,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      137.4
++      -28.2
 +     ]
 +    },
 +    {
@@ -120518,7 +120820,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      195.4
++      127.5
 +     ]
 +    },
 +    {
@@ -120531,7 +120833,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      311.4
++      283.1
 +     ]
 +    },
 +    {
@@ -120541,10 +120843,10 @@ index 00000000000..bde15d792c4
 +     "x": 849.8,
 +     "y": 195.8,
 +     "r": 20.9,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1032.6,
-+      253.4
++      624.8,
++      538.3
 +     ]
 +    },
 +    {
@@ -120557,7 +120859,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      369.4
++      165.7
 +     ]
 +    },
 +    {
@@ -120567,10 +120869,10 @@ index 00000000000..bde15d792c4
 +     "x": 842.2,
 +     "y": 102.7,
 +     "r": 15.2,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      79.4
++      842.2,
++      -32.6
 +     ]
 +    },
 +    {
@@ -120580,10 +120882,10 @@ index 00000000000..bde15d792c4
 +     "x": 851.7,
 +     "y": 433.5,
 +     "r": 19.0,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1032.6,
-+      427.4
++      896.7,
++      538.3
 +     ]
 +    }
 +   ],
@@ -120925,11 +121227,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    0,
++    -76.6,
 +    1202.6,
 +    1038.6
 +   ],
-+   "aspectWithLabels": 1.353,
++   "aspectWithLabels": 1.26,
 +   "anchors": [
 +    {
 +     "id": "btn-l",
@@ -120954,7 +121256,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      436.5
++      110.9
 +     ]
 +    },
 +    {
@@ -121042,10 +121344,10 @@ index 00000000000..bde15d792c4
 +     "x": 842.2,
 +     "y": 587.5,
 +     "r": 28.5,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      566.8
++      842.2,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121071,7 +121373,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      740.8
++      720.0
 +     ]
 +    },
 +    {
@@ -121081,10 +121383,10 @@ index 00000000000..bde15d792c4
 +     "x": 787.1,
 +     "y": 642.6,
 +     "r": 28.5,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      682.8
++      787.1,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121097,7 +121399,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      798.8
++      813.7
 +     ]
 +    },
 +    {
@@ -121107,10 +121409,10 @@ index 00000000000..bde15d792c4
 +     "x": 842.2,
 +     "y": 866.0,
 +     "r": 16.2,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1032.6,
-+      856.8
++      842.2,
++      994.6
 +     ]
 +    }
 +   ]
@@ -121134,9 +121436,9 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    0,
++    -76.6,
 +    1202.6,
-+    1057.6
++    981
 +   ],
 +   "aspectWithLabels": 1.3287,
 +   "anchors": [
@@ -121147,10 +121449,10 @@ index 00000000000..bde15d792c4
 +     "x": 205.3,
 +     "y": 471.5,
 +     "r": 33.3,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.6,
-+      511.4
++      205.3,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121160,10 +121462,10 @@ index 00000000000..bde15d792c4
 +     "x": 794.7,
 +     "y": 471.5,
 +     "r": 33.3,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      481.7
++      434.7,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121173,10 +121475,10 @@ index 00000000000..bde15d792c4
 +     "x": 72.2,
 +     "y": 466.7,
 +     "r": 42.8,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.6,
-+      453.4
++      -17.8,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121186,10 +121488,10 @@ index 00000000000..bde15d792c4
 +     "x": 927.8,
 +     "y": 466.7,
 +     "r": 42.8,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      423.7
++      567.8,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121199,10 +121501,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 709.1,
 +     "r": 147.3,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      410.0,
-+      1013.6
++      -32.6,
++      709.1
 +     ]
 +    },
 +    {
@@ -121215,7 +121517,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      591.3
++      339.7
 +     ]
 +    },
 +    {
@@ -121228,7 +121530,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      781.4
++      838.8
 +     ]
 +    },
 +    {
@@ -121241,7 +121543,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      781.4
++      838.8
 +     ]
 +    },
 +    {
@@ -121254,7 +121556,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      781.4
++      838.8
 +     ]
 +    },
 +    {
@@ -121267,7 +121569,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      781.4
++      838.8
 +     ]
 +    },
 +    {
@@ -121280,7 +121582,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      781.4
++      838.8
 +     ]
 +    },
 +    {
@@ -121290,10 +121592,10 @@ index 00000000000..bde15d792c4
 +     "x": 842.2,
 +     "y": 598.9,
 +     "r": 26.6,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      597.7
++      842.2,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121319,7 +121621,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      771.7
++      760.0
 +     ]
 +    },
 +    {
@@ -121329,10 +121631,10 @@ index 00000000000..bde15d792c4
 +     "x": 789.0,
 +     "y": 652.1,
 +     "r": 26.6,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      713.7
++      429.0,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121342,10 +121644,10 @@ index 00000000000..bde15d792c4
 +     "x": 747.1,
 +     "y": 566.5,
 +     "r": 17.1,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      539.7
++      650,
++      -32.6
 +     ]
 +    },
 +    {
@@ -121371,7 +121673,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      890.5
++      918.3
 +     ]
 +    },
 +    {
@@ -121381,10 +121683,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 910.6,
 +     "r": 30.4,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      590.0,
-+      1013.6
++      -32.6,
++      954.7
 +     ]
 +    }
 +   ]
@@ -121790,7 +122092,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      45.5
++      328.5
 +     ]
 +    },
 +    {
@@ -121800,10 +122102,10 @@ index 00000000000..bde15d792c4
 +     "x": 784.3,
 +     "y": 45.5,
 +     "r": 46.5,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1031.6,
-+      29.6
++      784.3,
++      -27.5
 +     ]
 +    },
 +    {
@@ -121829,7 +122131,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      88.5
++      139.8
 +     ]
 +    },
 +    {
@@ -121842,7 +122144,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      326.7
++      43.7
 +     ]
 +    },
 +    {
@@ -121855,7 +122157,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      326.7
++      43.7
 +     ]
 +    },
 +    {
@@ -121868,7 +122170,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      326.7
++      43.7
 +     ]
 +    },
 +    {
@@ -121881,7 +122183,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      326.7
++      43.7
 +     ]
 +    },
 +    {
@@ -121894,7 +122196,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      326.7
++      43.7
 +     ]
 +    },
 +    {
@@ -121904,10 +122206,10 @@ index 00000000000..bde15d792c4
 +     "x": 417.3,
 +     "y": 321.5,
 +     "r": 33.1,
-+     "side": "n",
++     "side": "w",
 +     "label": [
-+      410.0,
-+      -27.5
++      -31.6,
++      604.5
 +     ]
 +    },
 +    {
@@ -121933,7 +122235,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      232.2
++      212.7
 +     ]
 +    },
 +    {
@@ -121946,7 +122248,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      310.8
++      256.0
 +     ]
 +    },
 +    {
@@ -121959,7 +122261,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      426.8
++      688.3
 +     ]
 +    },
 +    {
@@ -121969,10 +122271,10 @@ index 00000000000..bde15d792c4
 +     "x": 690.2,
 +     "y": 326.7,
 +     "r": 41.4,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1031.6,
-+      368.8
++      645.2,
++      817.8
 +     ]
 +    },
 +    {
@@ -122010,7 +122312,7 @@ index 00000000000..bde15d792c4
 +     "r": 22.7,
 +     "side": "s",
 +     "label": [
-+      500.0,
++      140.0,
 +      817.8
 +     ]
 +    }
@@ -122039,11 +122341,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    -9.5,
++    -76.6,
 +    1202.6,
 +    553.8
 +   ],
-+   "aspectWithLabels": 2.4946,
++   "aspectWithLabels": 2.2291,
 +   "anchors": [
 +    {
 +     "id": "btn-l",
@@ -122065,10 +122367,10 @@ index 00000000000..bde15d792c4
 +     "x": 804.2,
 +     "y": 38.0,
 +     "r": 38.0,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      12.5
++      804.2,
++      -32.6
 +     ]
 +    },
 +    {
@@ -122159,7 +122461,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      148.5
++      174.0
 +     ]
 +    },
 +    {
@@ -122185,7 +122487,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      322.5
++      305.7
 +     ]
 +    },
 +    {
@@ -122195,10 +122497,10 @@ index 00000000000..bde15d792c4
 +     "x": 806.1,
 +     "y": 229.1,
 +     "r": 26.6,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      264.5
++      806.1,
++      -32.6
 +     ]
 +    },
 +    {
@@ -122210,7 +122512,7 @@ index 00000000000..bde15d792c4
 +     "r": 30.4,
 +     "side": "s",
 +     "label": [
-+      272.1,
++      309.9,
 +      509.8
 +     ]
 +    },
@@ -122236,7 +122538,7 @@ index 00000000000..bde15d792c4
 +     "r": 25.7,
 +     "side": "s",
 +     "label": [
-+      775.3,
++      744.6,
 +      509.8
 +     ]
 +    }
@@ -122261,11 +122563,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    -10.5,
++    -76.6,
 +    1202.6,
 +    582.3
 +   ],
-+   "aspectWithLabels": 2.3704,
++   "aspectWithLabels": 2.1326,
 +   "anchors": [
 +    {
 +     "id": "btn-l",
@@ -122287,10 +122589,10 @@ index 00000000000..bde15d792c4
 +     "x": 804.2,
 +     "y": 38.0,
 +     "r": 38.0,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      11.5
++      759.2,
++      -32.6
 +     ]
 +    },
 +    {
@@ -122300,10 +122602,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 251.0,
 +     "r": 163.5,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      500.0,
-+      538.3
++      -32.6,
++      251.0
 +     ]
 +    },
 +    {
@@ -122316,7 +122618,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      191.1
++      168.3
 +     ]
 +    },
 +    {
@@ -122329,7 +122631,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      191.1
++      168.3
 +     ]
 +    },
 +    {
@@ -122342,7 +122644,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      191.1
++      168.3
 +     ]
 +    },
 +    {
@@ -122355,7 +122657,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      191.1
++      168.3
 +     ]
 +    },
 +    {
@@ -122368,7 +122670,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      191.1
++      168.3
 +     ]
 +    },
 +    {
@@ -122394,7 +122696,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      115.1
++      141.6
 +     ]
 +    },
 +    {
@@ -122430,10 +122732,10 @@ index 00000000000..bde15d792c4
 +     "x": 823.2,
 +     "y": 191.1,
 +     "r": 24.7,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.6,
-+      231.1
++      778.2,
++      -32.6
 +     ]
 +    },
 +    {
@@ -122471,7 +122773,7 @@ index 00000000000..bde15d792c4
 +     "r": 20.9,
 +     "side": "s",
 +     "label": [
-+      775.7,
++      505.7,
 +      538.3
 +     ]
 +    },
@@ -122485,7 +122787,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.6,
-+      414.6
++      395.6
 +     ]
 +    }
 +   ]
@@ -122522,10 +122824,10 @@ index 00000000000..bde15d792c4
 +     "x": 797.5,
 +     "y": 32.6,
 +     "r": 28.8,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.5,
-+      32.6
++      797.5,
++      -28.6
 +     ]
 +    },
 +    {
@@ -122602,7 +122904,7 @@ index 00000000000..bde15d792c4
 +     "r": 40.3,
 +     "side": "n",
 +     "label": [
-+      422.4,
++      500.0,
 +      -28.6
 +     ]
 +    },
@@ -122652,10 +122954,10 @@ index 00000000000..bde15d792c4
 +     "x": 605.6,
 +     "y": 221.7,
 +     "r": 32.6,
-+     "side": "n",
++     "side": "s",
 +     "label": [
-+      602.4,
-+      -28.6
++      470.6,
++      538.2
 +     ]
 +    },
 +    {
@@ -122667,7 +122969,7 @@ index 00000000000..bde15d792c4
 +     "r": 32.6,
 +     "side": "n",
 +     "label": [
-+      782.4,
++      701.5,
 +      -28.6
 +     ]
 +    },
@@ -123163,11 +123465,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -201.0,
-+    0,
++    -76.6,
 +    1201.0,
 +    890.2
 +   ],
-+   "aspectWithLabels": 1.5749,
++   "aspectWithLabels": 1.4501,
 +   "anchors": [
 +    {
 +     "id": "btn-l",
@@ -123332,10 +123634,10 @@ index 00000000000..bde15d792c4
 +     "x": 687.9,
 +     "y": 319.7,
 +     "r": 38.9,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1031.0,
-+      357.2
++      687.9,
++      -32.6
 +     ]
 +    }
 +   ]
@@ -123830,11 +124132,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -202.6,
-+    0,
++    -76.6,
 +    1202.6,
 +    468
 +   ],
-+   "aspectWithLabels": 3.0026,
++   "aspectWithLabels": 2.5802,
 +   "anchors": [
 +    {
 +     "id": "btn-y1",
@@ -123843,10 +124145,10 @@ index 00000000000..bde15d792c4
 +     "x": 124.5,
 +     "y": 99.8,
 +     "r": 18.1,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.6,
-+      26.1
++      124.5,
++      -32.6
 +     ]
 +    },
 +    {
@@ -123856,10 +124158,10 @@ index 00000000000..bde15d792c4
 +     "x": 168.3,
 +     "y": 143.5,
 +     "r": 18.1,
-+     "side": "w",
++     "side": "e",
 +     "label": [
-+      -32.6,
-+      84.1
++      1032.6,
++      143.5
 +     ]
 +    },
 +    {
@@ -123872,7 +124174,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      200.1
++      145.2
 +     ]
 +    },
 +    {
@@ -123898,7 +124200,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      258.1
++      165.6
 +     ]
 +    },
 +    {
@@ -123908,10 +124210,10 @@ index 00000000000..bde15d792c4
 +     "x": 168.3,
 +     "y": 314.6,
 +     "r": 18.1,
-+     "side": "w",
++     "side": "e",
 +     "label": [
-+      -32.6,
-+      316.1
++      1032.6,
++      314.6
 +     ]
 +    },
 +    {
@@ -123924,7 +124226,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      432.1
++      337.3
 +     ]
 +    },
 +    {
@@ -123937,7 +124239,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      374.1
++      398.8
 +     ]
 +    },
 +    {
@@ -124117,10 +124419,10 @@ index 00000000000..bde15d792c4
 +     "x": 744.7,
 +     "y": 293.7,
 +     "r": 42.2,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1032.5,
-+      310.0
++      699.7,
++      562.2
 +     ]
 +    },
 +    {
@@ -124475,7 +124777,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      222.1
++      293.1
 +     ]
 +    },
 +    {
@@ -124488,7 +124790,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      686.6,
-+      225.7
++      68.1
 +     ]
 +    },
 +    {
@@ -124501,7 +124803,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      465.5
++      123.2
 +     ]
 +    },
 +    {
@@ -124514,7 +124816,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      686.6,
-+      469.1
++      798.2
 +     ]
 +    },
 +    {
@@ -124540,7 +124842,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      407.5
++      433.5
 +     ]
 +    },
 +    {
@@ -124550,10 +124852,10 @@ index 00000000000..bde15d792c4
 +     "x": 328.9,
 +     "y": 433.5,
 +     "r": 42.8,
-+     "side": "s",
++     "side": "e",
 +     "label": [
-+      328.9,
-+      1032.6
++      686.6,
++      208.5
 +     ]
 +    },
 +    {
@@ -124566,7 +124868,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      686.6,
-+      411.1
++      343.5
 +     ]
 +    },
 +    {
@@ -124579,7 +124881,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      531.0
++      602.0
 +     ]
 +    },
 +    {
@@ -124589,10 +124891,10 @@ index 00000000000..bde15d792c4
 +     "x": 328.9,
 +     "y": 557.0,
 +     "r": 57.0,
-+     "side": "w",
++     "side": "s",
 +     "label": [
-+      -28.8,
-+      589.0
++      536.2,
++      1032.6
 +     ]
 +    },
 +    {
@@ -124605,7 +124907,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      686.6,
-+      534.6
++      512.0
 +     ]
 +    },
 +    {
@@ -124618,7 +124920,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      647.0
++      746.8
 +     ]
 +    },
 +    {
@@ -124631,7 +124933,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      705.0
++      701.8
 +     ]
 +    },
 +    {
@@ -124644,7 +124946,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      686.6,
-+      634.4
++      656.8
 +     ]
 +    },
 +    {
@@ -124657,7 +124959,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      763.0
++      441.7
 +     ]
 +    },
 +    {
@@ -124670,7 +124972,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      686.6,
-+      734.3
++      801.7
 +     ]
 +    },
 +    {
@@ -124696,7 +124998,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -28.8,
-+      830.5
++      991.5
 +     ]
 +    },
 +    {
@@ -124748,9 +125050,9 @@ index 00000000000..bde15d792c4
 +    -202.4,
 +    -76.4,
 +    1202.4,
-+    668
++    744.4
 +   ],
-+   "aspectWithLabels": 1.8872,
++   "aspectWithLabels": 1.7115,
 +   "anchors": [
 +    {
 +     "id": "dpad",
@@ -124762,7 +125064,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.4,
-+      261.5
++      66.8
 +     ]
 +    },
 +    {
@@ -124775,7 +125077,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.4,
-+      261.5
++      66.8
 +     ]
 +    },
 +    {
@@ -124788,7 +125090,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.4,
-+      261.5
++      66.8
 +     ]
 +    },
 +    {
@@ -124801,7 +125103,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.4,
-+      261.5
++      66.8
 +     ]
 +    },
 +    {
@@ -124814,7 +125116,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.4,
-+      261.5
++      66.8
 +     ]
 +    },
 +    {
@@ -124853,7 +125155,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.4,
-+      289.8
++      254.8
 +     ]
 +    },
 +    {
@@ -124863,10 +125165,10 @@ index 00000000000..bde15d792c4
 +     "x": 813.9,
 +     "y": 261.7,
 +     "r": 40.6,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.4,
-+      231.8
++      948.9,
++      -32.4
 +     ]
 +    },
 +    {
@@ -124879,7 +125181,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.4,
-+      115.8
++      118.4
 +     ]
 +    },
 +    {
@@ -124889,10 +125191,10 @@ index 00000000000..bde15d792c4
 +     "x": 403.4,
 +     "y": 227.9,
 +     "r": 40.6,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.4,
-+      145.5
++      313.4,
++      -32.4
 +     ]
 +    },
 +    {
@@ -124902,10 +125204,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 227.9,
 +     "r": 40.6,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.4,
-+      203.5
++      500.0,
++      -32.4
 +     ]
 +    },
 +    {
@@ -124915,10 +125217,10 @@ index 00000000000..bde15d792c4
 +     "x": 596.6,
 +     "y": 227.9,
 +     "r": 40.6,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.4,
-+      173.8
++      680.0,
++      -32.4
 +     ]
 +    },
 +    {
@@ -124931,7 +125233,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.4,
-+      319.5
++      316.8
 +     ]
 +    },
 +    {
@@ -124941,10 +125243,10 @@ index 00000000000..bde15d792c4
 +     "x": 500.0,
 +     "y": 316.8,
 +     "r": 40.6,
-+     "side": "w",
++     "side": "n",
 +     "label": [
-+      -32.4,
-+      377.5
++      275.0,
++      -32.4
 +     ]
 +    },
 +    {
@@ -124954,10 +125256,10 @@ index 00000000000..bde15d792c4
 +     "x": 596.6,
 +     "y": 316.8,
 +     "r": 40.6,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1032.4,
-+      347.8
++      686.6,
++      -32.4
 +     ]
 +    },
 +    {
@@ -124967,10 +125269,10 @@ index 00000000000..bde15d792c4
 +     "x": 403.4,
 +     "y": 405.6,
 +     "r": 40.6,
-+     "side": "w",
++     "side": "s",
 +     "label": [
-+      -32.4,
-+      435.5
++      448.4,
++      700.4
 +     ]
 +    },
 +    {
@@ -124983,7 +125285,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.4,
-+      405.8
++      465.7
 +     ]
 +    },
 +    {
@@ -124996,7 +125298,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.4,
-+      463.8
++      315.4
 +     ]
 +    },
 +    {
@@ -125006,10 +125308,10 @@ index 00000000000..bde15d792c4
 +     "x": 403.4,
 +     "y": 494.5,
 +     "r": 40.6,
-+     "side": "w",
++     "side": "s",
 +     "label": [
-+      -32.4,
-+      493.5
++      403.4,
++      700.4
 +     ]
 +    },
 +    {
@@ -125035,7 +125337,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1032.4,
-+      579.8
++      614.7
 +     ]
 +    }
 +   ]
@@ -125059,11 +125361,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -201.8,
-+    -71.7,
++    -215.6,
 +    1201.8,
 +    730.3
 +   ],
-+   "aspectWithLabels": 1.7501,
++   "aspectWithLabels": 1.4839,
 +   "anchors": [
 +    {
 +     "id": "btn-lt",
@@ -125088,7 +125390,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.8,
-+      8.1
++      -193.6
 +     ]
 +    },
 +    {
@@ -125111,10 +125413,10 @@ index 00000000000..bde15d792c4
 +     "x": 372.5,
 +     "y": 393.6,
 +     "r": 66.3,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      372.5,
-+      686.3
++      -31.8,
++      393.6
 +     ]
 +    },
 +    {
@@ -125124,10 +125426,10 @@ index 00000000000..bde15d792c4
 +     "x": 372.5,
 +     "y": 349.8,
 +     "r": 22.5,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      372.5,
-+      686.3
++      -31.8,
++      393.6
 +     ]
 +    },
 +    {
@@ -125137,10 +125439,10 @@ index 00000000000..bde15d792c4
 +     "x": 372.5,
 +     "y": 437.3,
 +     "r": 22.5,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      372.5,
-+      686.3
++      -31.8,
++      393.6
 +     ]
 +    },
 +    {
@@ -125163,10 +125465,10 @@ index 00000000000..bde15d792c4
 +     "x": 416.3,
 +     "y": 393.6,
 +     "r": 22.5,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      372.5,
-+      686.3
++      -31.8,
++      393.6
 +     ]
 +    },
 +    {
@@ -125178,7 +125480,7 @@ index 00000000000..bde15d792c4
 +     "r": 47.1,
 +     "side": "s",
 +     "label": [
-+      627.5,
++      492.5,
 +      686.3
 +     ]
 +    },
@@ -125189,10 +125491,10 @@ index 00000000000..bde15d792c4
 +     "x": 443.9,
 +     "y": 261.0,
 +     "r": 18.4,
-+     "side": "n",
++     "side": "w",
 +     "label": [
-+      410.0,
-+      -27.7
++      -31.8,
++      319.9
 +     ]
 +    },
 +    {
@@ -125204,7 +125506,7 @@ index 00000000000..bde15d792c4
 +     "r": 18.4,
 +     "side": "n",
 +     "label": [
-+      590.0,
++      556.1,
 +      -27.7
 +     ]
 +    },
@@ -125218,7 +125520,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.8,
-+      128.4
++      44.4
 +     ]
 +    },
 +    {
@@ -125244,7 +125546,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.8,
-+      307.6
++      112.0
 +     ]
 +    },
 +    {
@@ -125254,10 +125556,10 @@ index 00000000000..bde15d792c4
 +     "x": 686.6,
 +     "y": 225.3,
 +     "r": 32.6,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      1031.8,
-+      249.6
++      731.6,
++      686.3
 +     ]
 +    },
 +    {
@@ -125270,7 +125572,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.8,
-+      365.6
++      313.2
 +     ]
 +    },
 +    {
@@ -125311,11 +125613,11 @@ index 00000000000..bde15d792c4
 +   "labelMode": "fixed",
 +   "labelBounds": [
 +    -201.6,
-+    -71.5,
++    -202.8,
 +    1201.6,
 +    783.2
 +   ],
-+   "aspectWithLabels": 1.6417,
++   "aspectWithLabels": 1.4231,
 +   "anchors": [
 +    {
 +     "id": "btn-lt",
@@ -125327,7 +125629,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      41.8
++      -180.8
 +     ]
 +    },
 +    {
@@ -125337,10 +125639,10 @@ index 00000000000..bde15d792c4
 +     "x": 747.2,
 +     "y": 42.2,
 +     "r": 46.3,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1031.6,
-+      23.6
++      792.2,
++      -27.5
 +     ]
 +    },
 +    {
@@ -125353,7 +125655,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      99.8
++      -92.3
 +     ]
 +    },
 +    {
@@ -125366,7 +125668,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      81.6
++      226.3
 +     ]
 +    },
 +    {
@@ -125379,7 +125681,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -31.6,
-+      283.9
++      125.0
 +     ]
 +    },
 +    {
@@ -125389,10 +125691,10 @@ index 00000000000..bde15d792c4
 +     "x": 376.4,
 +     "y": 449.1,
 +     "r": 66.9,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      376.4,
-+      739.2
++      -31.6,
++      226.1
 +     ]
 +    },
 +    {
@@ -125402,10 +125704,10 @@ index 00000000000..bde15d792c4
 +     "x": 376.4,
 +     "y": 404.9,
 +     "r": 22.8,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      376.4,
-+      739.2
++      -31.6,
++      226.1
 +     ]
 +    },
 +    {
@@ -125415,10 +125717,10 @@ index 00000000000..bde15d792c4
 +     "x": 376.4,
 +     "y": 493.3,
 +     "r": 22.8,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      376.4,
-+      739.2
++      -31.6,
++      226.1
 +     ]
 +    },
 +    {
@@ -125441,10 +125743,10 @@ index 00000000000..bde15d792c4
 +     "x": 420.6,
 +     "y": 449.1,
 +     "r": 22.8,
-+     "side": "s",
++     "side": "w",
 +     "label": [
-+      376.4,
-+      739.2
++      -31.6,
++      226.1
 +     ]
 +    },
 +    {
@@ -125454,10 +125756,10 @@ index 00000000000..bde15d792c4
 +     "x": 623.6,
 +     "y": 449.1,
 +     "r": 47.6,
-+     "side": "s",
++     "side": "e",
 +     "label": [
-+      623.6,
-+      739.2
++      1031.6,
++      449.1
 +     ]
 +    },
 +    {
@@ -125467,10 +125769,10 @@ index 00000000000..bde15d792c4
 +     "x": 427.9,
 +     "y": 289.4,
 +     "r": 25.7,
-+     "side": "n",
++     "side": "w",
 +     "label": [
-+      320.0,
-+      -27.5
++      -31.6,
++      544.3
 +     ]
 +    },
 +    {
@@ -125480,10 +125782,10 @@ index 00000000000..bde15d792c4
 +     "x": 572.1,
 +     "y": 289.4,
 +     "r": 25.7,
-+     "side": "n",
++     "side": "s",
 +     "label": [
-+      680.0,
-+      -27.5
++      527.1,
++      739.2
 +     ]
 +    },
 +    {
@@ -125495,7 +125797,7 @@ index 00000000000..bde15d792c4
 +     "r": 28.8,
 +     "side": "n",
 +     "label": [
-+      500.0,
++      455.0,
 +      -27.5
 +     ]
 +    },
@@ -125509,7 +125811,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      207.0
++      130.0
 +     ]
 +    },
 +    {
@@ -125522,7 +125824,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      270.8
++      257.5
 +     ]
 +    },
 +    {
@@ -125535,7 +125837,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      1031.6,
-+      386.8
++      353.3
 +     ]
 +    },
 +    {
@@ -125545,10 +125847,10 @@ index 00000000000..bde15d792c4
 +     "x": 693.6,
 +     "y": 289.4,
 +     "r": 33.0,
-+     "side": "e",
++     "side": "n",
 +     "label": [
-+      1031.6,
-+      328.8
++      648.6,
++      -27.5
 +     ]
 +    }
 +   ],
@@ -125853,9 +126155,9 @@ index 00000000000..bde15d792c4
 +    -202.6,
 +    0,
 +    727.3,
-+    1000
++    1271.7
 +   ],
-+   "aspectWithLabels": 0.9299,
++   "aspectWithLabels": 0.7312,
 +   "anchors": [
 +    {
 +     "id": "btn-soft-l",
@@ -125867,7 +126169,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      397.1
++      568.5
 +     ]
 +    },
 +    {
@@ -125880,7 +126182,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      557.3,
-+      408.9
++      298.5
 +     ]
 +    },
 +    {
@@ -125893,7 +126195,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      455.1
++      606.5
 +     ]
 +    },
 +    {
@@ -125906,7 +126208,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      455.1
++      606.5
 +     ]
 +    },
 +    {
@@ -125919,7 +126221,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      455.1
++      606.5
 +     ]
 +    },
 +    {
@@ -125932,7 +126234,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      455.1
++      606.5
 +     ]
 +    },
 +    {
@@ -125945,7 +126247,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      455.1
++      606.5
 +     ]
 +    },
 +    {
@@ -125958,7 +126260,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      557.3,
-+      466.9
++      651.5
 +     ]
 +    },
 +    {
@@ -125981,10 +126283,10 @@ index 00000000000..bde15d792c4
 +     "x": 262.4,
 +     "y": 633.1,
 +     "r": 52.3,
-+     "side": "w",
++     "side": "e",
 +     "label": [
-+      -32.6,
-+      654.7
++      557.3,
++      903.1
 +     ]
 +    },
 +    {
@@ -125997,7 +126299,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      557.3,
-+      608.5
++      543.1
 +     ]
 +    },
 +    {
@@ -126010,7 +126312,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      712.7
++      808.6
 +     ]
 +    },
 +    {
@@ -126036,7 +126338,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      557.3,
-+      694.0
++      493.6
 +     ]
 +    },
 +    {
@@ -126059,10 +126361,10 @@ index 00000000000..bde15d792c4
 +     "x": 262.4,
 +     "y": 804.2,
 +     "r": 52.3,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      557.3,
-+      779.6
++      262.4,
++      1032.6
 +     ]
 +    },
 +    {
@@ -126075,7 +126377,7 @@ index 00000000000..bde15d792c4
 +     "side": "e",
 +     "label": [
 +      557.3,
-+      837.6
++      489.2
 +     ]
 +    },
 +    {
@@ -126088,7 +126390,7 @@ index 00000000000..bde15d792c4
 +     "side": "w",
 +     "label": [
 +      -32.6,
-+      886.7
++      1114.7
 +     ]
 +    },
 +    {
@@ -126098,10 +126400,10 @@ index 00000000000..bde15d792c4
 +     "x": 262.4,
 +     "y": 889.7,
 +     "r": 52.3,
-+     "side": "e",
++     "side": "w",
 +     "label": [
-+      557.3,
-+      895.6
++      -32.6,
++      1249.7
 +     ]
 +    },
 +    {
@@ -126111,10 +126413,10 @@ index 00000000000..bde15d792c4
 +     "x": 404.9,
 +     "y": 889.7,
 +     "r": 52.3,
-+     "side": "e",
++     "side": "s",
 +     "label": [
-+      557.3,
-+      953.6
++      404.9,
++      1032.6
 +     ]
 +    }
 +   ]
@@ -201845,10 +202147,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..35fc0c62c4f
+index 00000000000..279ef817522
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,884 @@
+@@ -0,0 +1,1286 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -201862,9 +202164,11 @@ index 00000000000..35fc0c62c4f
 +
 +#include <algorithm>
 +#include <cmath>
++#include <cstdio>
 +#include <cstring>
 +#include <fstream>
 +#include <map>
++#include <set>
 +#include <sstream>
 +#include <string>
 +#include <vector>
@@ -202732,6 +203036,406 @@ index 00000000000..35fc0c62c4f
 +    EXPECT_EQ("Pause", s.rows[3].label);          // the user's, over an arcade name
 +    EXPECT_EQ("Springen", s.rows[3].labelDefault);
 +    EXPECT_EQ("Im Spiel", s.labelHeader);
++}
++
++// ---- callouts (the owner's 3DS map, 2026-12-16: "unreadable") ----
++
++namespace {
++
++// The RG Cube's key names for a drawing's controls (scripts/check_buttonmap_assets.py CHIP_KEYS).
++std::string chipKeys(const Anchor& a) {
++    static const std::map<std::string, std::string> keys = {
++        {"btn-a", "A"}, {"btn-b", "B"}, {"btn-x", "X"}, {"btn-y", "Y"}, {"btn-l", "L1"}, {"btn-r", "R1"},
++        {"btn-zl", "L2"}, {"btn-zr", "R2"}, {"btn-l1", "L1"}, {"btn-r1", "R1"}, {"btn-l2", "L2"}, {"btn-r2", "R2"},
++        {"btn-z", "R2"}, {"btn-c", "R1"}, {"btn-start", "Start"}, {"btn-select", "Select"}, {"btn-home", "Home"},
++        {"dpad", "D-pad"}, {"stick-l", "Left stick"}, {"stick-r", "Right stick"}, {"btn-l3", "L3"},
++        {"btn-r3", "R3"}, {"touch", "Touch"}};
++    auto it = keys.find(a.id);
++    return it != keys.end() ? it->second : a.name;
++}
++
++// The scenes the callouts are checked in (review 2026-12-16: one easy scene hid problems the owner's
++// real ones show): the Cube's keys with one hotkey; with an in-game label on every chip; not mapped
++// (every chip "Name: —", dim, the badge and hint of the owner's Azahar map); keys with eight hotkeys
++// (the Azahar and Dolphin profiles' lists, two pages on the Cube).
++enum class Variant { kKeys, kLabels, kNotMapped, kHotkeys };
++const char* variantName(Variant v) {
++    switch (v) {
++        case Variant::kKeys: return "";
++        case Variant::kLabels: return " labelled";
++        case Variant::kNotMapped: return " not mapped";
++        default: return " 8 hotkeys";
++    }
++}
++
++// A chip for each of the drawing's controls (the D-pad's arrows folded into the D-pad).
++Scene calloutScene(const Drawing& dr, Variant v) {
++    Scene s;
++    s.title = dr.id;
++    s.subtitle = "Emulator \xC2\xB7 RG Cube";
++    s.badge = v == Variant::kNotMapped ? "Not mapped" : "Default mapping";
++    if (v == Variant::kNotMapped) s.hint = "Map the controls in the emulator's own settings";
++    s.drawing = dr.id;
++    for (const auto& a : dr.anchors) {
++        if (a.kind == "dpad-dir" && dr.find("dpad")) continue;
++        SceneRow r;
++        r.anchor = a.id;
++        r.console = a.name;
++        r.keys = chipKeys(a);
++        if (v == Variant::kLabels) r.label = "Swap weapon";
++        if (v == Variant::kNotMapped) { r.keys = "\xE2\x80\x94"; r.dim = true; }
++        s.rows.push_back(r);
++    }
++    s.hotkeys.push_back({"Home", "Pause menu"});
++    if (v == Variant::kHotkeys || v == Variant::kNotMapped)
++        for (const char* h : {"Save state", "Load state", "Fast forward", "Rewind", "Screenshot", "Swap screens",
++                              "Next slot"})
++            s.hotkeys.push_back({"Anbernic + R1", h});
++    s.footer = {"B Close", "Y Table"};
++    return s;
++}
++Scene calloutScene(const Drawing& dr, bool labelled) { return calloutScene(dr, labelled ? Variant::kLabels : Variant::kKeys); }
++
++struct Pt { float x, y; };
++
++bool cross(Pt p0, Pt p1, Pt q0, Pt q1) {
++    auto orient = [](Pt a, Pt b, Pt c) {
++        const float v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
++        return fabsf(v) < 1e-3f ? 0 : v > 0 ? 1 : -1;
++    };
++    return orient(p0, p1, q0) * orient(p0, p1, q1) < 0 && orient(q0, q1, p0) * orient(q0, q1, p1) < 0;
++}
++
++float segDist(Pt p, Pt q, Pt c) {
++    const float dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
++    const float t = n == 0 ? 0 : std::max(0.0f, std::min(1.0f, ((c.x - p.x) * dx + (c.y - p.y) * dy) / n));
++    return hypotf(p.x + t * dx - c.x, p.y + t * dy - c.y);
++}
++
++// Leaders that may graze a control (pass its outer half, never its middle half), each looked at in a
++// render, with the reason (drawing, the chip's control, the control it grazes).
++struct Graze { const char* drawing; const char* from; const char* over; };
++const Graze kGrazes[] = {
++    // Buttons inside a diamond or a cluster: every way out passes a neighbour's edge at some size.
++    {"dualshock", "btn-square", "btn-cross"},
++    {"n3ds", "btn-y", "stick-r"},           // the C-Stick, small, just above Y
++    {"jaguar", "btn-c", "btn-a"},
++    {"jaguar", "btn-c", "btn-b"},
++    {"phone", "btn-fire", "dpad-up"},
++    {"wii", "btn-home", "btn-plus"},        // Home between - and + (wide "Name: —" chips on a monitor)
++    // Number keypads: a key's line passes the edge of a key or a side button beside it.
++    {"jaguar", "key-2", "btn-pause"},
++    {"keypad", "btn-reset", "btn-2"},
++    {"keypad", "key-1", "btn-3"},
++    {"keypad", "key-2", "key-0"},
++    {"keypad", "key-3", "btn-2"},
++    {"keypad", "key-3", "btn-4"},
++};
++bool grazeAllowed(const std::string& d, const std::string& from, const std::string& over) {
++    for (const auto& g : kGrazes)
++        if (g.drawing && d == g.drawing && from == g.from && over == g.over) return true;
++    return false;
++}
++
++// What makes a laid-out drawing's callouts hard to read (check_buttonmap_assets.py --callouts, the
++// same rules on the real layout): leaders that cross, chips that overlap, a leader through a chip, a
++// chip over a control, a leader over any other control of the drawing (its circle, a pixel of line
++// included; with labels the chips are wide, so only through its middle half), a number keypad's key
++// line over more than one other key, and, without labels, a chip sent off the drawing to the strip
++// (strip: the chips that may leave, -1 none counted).
++std::vector<std::string> calloutProblems(const Layout& L, const Drawing& dr, bool labelled, int strip = 0) {
++    std::vector<std::string> out;
++    const Item* d = nullptr;
++    for (const auto& it : L.items) if (it.drawing) d = &it;
++    if (!d) return {"no drawing"};
++    if (!labelled && strip >= 0 && L.stripRows > strip) out.push_back(std::to_string(L.stripRows) + " chips leave the drawing");
++    const float s = d->drawScale;
++    auto centre = [&](const Anchor& a) { return Pt{d->drawBox.x + (a.x - dr.vb[0]) * s, d->drawBox.y + (a.y - dr.vb[1]) * s}; };
++    const size_t n = d->chips.size();
++    std::vector<const Anchor*> an(n);
++    for (size_t i = 0; i < n; i++) an[i] = dr.find(d->anchors[i]);
++    for (size_t i = 0; i < n; i++)
++        for (size_t j = i + 1; j < n; j++) {
++            const Leader& a = d->lines[i];
++            const Leader& b = d->lines[j];
++            if (an[i] != an[j] && cross({a.x0, a.y0}, {a.x1, a.y1}, {b.x0, b.y0}, {b.x1, b.y1}))
++                out.push_back("the leaders of " + an[i]->id + " and " + an[j]->id + " cross");
++            if (d->chips[i].intersects(d->chips[j])) out.push_back("the chips of " + an[i]->id + " and " + an[j]->id + " overlap");
++        }
++    for (size_t i = 0; i < n; i++) {
++        const Leader& l = d->lines[i];
++        for (size_t j = 0; j < n; j++)
++            if (j != i && segHits(l, d->chips[j])) out.push_back("the leader of " + an[i]->id + " runs through the chip of " + an[j]->id);
++        const Pt mine = centre(*an[i]);
++        int keysUnder = 0;
++        for (const Anchor& b : dr.anchors) {   // every control, with a chip or not (review 2026-12-16)
++            if (&b == an[i] || b.kind == "touch") continue;
++            // Two arrows of one D-pad or stick are one control.
++            if (b.kind == "dpad-dir" && an[i]->kind == "dpad-dir" &&
++                b.id.substr(0, b.id.find('-')) == an[i]->id.substr(0, an[i]->id.find('-')))
++                continue;
++            const Pt c = centre(b);
++            const float r = b.r * s;
++            if (hypotf(c.x - mine.x, c.y - mine.y) < r + an[i]->r * s) continue;   // part of it (a stick's directions)
++            const float reach = labelled || grazeAllowed(dr.id, an[i]->id, b.id) ? r * 0.5f : r + kLeaderOverPx;
++            if (segDist({l.x0, l.y0}, {l.x1, l.y1}, c) < reach) {
++                // A number keypad's middle keys are reached only over one neighbour.
++                if (an[i]->kind == "key" && b.kind == "key" && ++keysUnder <= 1) continue;
++                out.push_back("the leader of " + an[i]->id + " runs over " + b.id);
++            }
++            const Rect& ch = d->chips[i];
++            const float nx = std::min(std::max(c.x, (float)ch.x), (float)ch.r()), ny = std::min(std::max(c.y, (float)ch.y), (float)ch.b());
++            if (hypotf(nx - c.x, ny - c.y) < r * 0.75f) out.push_back("the chip of " + an[i]->id + " covers " + b.id);
++        }
++    }
++    std::sort(out.begin(), out.end());
++    out.erase(std::unique(out.begin(), out.end()), out.end());
++    return out;
++}
++
++const Size kCalloutSizes[] = {{720, 720}, {640, 480}, {960, 544}, {1024, 768}, {1280, 720}, {1920, 1080}, {2560, 1440}};
++
++// Which chips may go to the strip: none without labels on any screen, nor on the Cube (720x720) in any
++// scene but the labelled one; on a monitor, "not mapped" chips ("Touch screen: —") and the eight
++// hotkeys' layout may send a few there, where the row is whole (-1: not counted).
++int stripAllowed(Size sz, Variant v) {
++    if (v == Variant::kKeys || (v != Variant::kLabels && sz.w == 720 && sz.h == 720)) return 0;
++    return -1;
++}
++
++// The accepted exceptions (drawing, size, scene, the problem), each looked at in a render, with the
++// reason above it. Size 0x0: every monitor size (never the Cube's 720x720, listed apart). None is in
++// the keys-only scene: there every drawing passes every rule at every size.
++struct Exception { const char* drawing; int w, h; Variant v; const char* problem; };
++const Exception kCalloutExceptions[] = {
++    // With in-game labels the Cube's chips are wide; these lines pass a neighbour's middle (never
++    // another line or chip).
++    {"n3ds", 720, 720, Variant::kLabels, "%sbtn-x runs over btn-r"},
++    {"wii_classic", 720, 720, Variant::kLabels, "%sbtn-l runs over btn-zl"},
++    {"jaguar", 720, 720, Variant::kLabels, "%skey-2 runs over btn-pause"},
++    {"jaguar", 2560, 1440, Variant::kLabels, "%skey-2 runs over btn-pause"},
++    {"gamecube", 640, 480, Variant::kLabels, "%sbtn-start runs over btn-l"},
++    {"gamecube", 1024, 768, Variant::kLabels, "%sbtn-start runs over btn-l"},
++    // Not mapped on the Cube (the owner's Azahar map): the top row is full of "Name: —" chips, so L
++    // goes to the row under the drawing, where it reads "L —"; the Jaguar's two widest keys likewise.
++    {"n3ds", 720, 720, Variant::kNotMapped, "1 chips leave the drawing"},
++    {"jaguar", 720, 720, Variant::kNotMapped, "2 chips leave the drawing"},
++    // The DualShock's Square sits inside the diamond: with "Square: —" its chip's row pushes the line
++    // across Cross's middle on the Cube.
++    {"dualshock", 720, 720, Variant::kNotMapped, "%sbtn-square runs over btn-cross"},
++    // On monitors, the wide "Name: —" chips and the eight hotkeys' smaller drawing push a column's
++    // chips together: the 3DS's B (and A) line passes over its neighbour.
++    {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-b runs over btn-a"},
++    {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-a runs over btn-r"},
++    {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-r"},
++    {"n3ds", 0, 0, Variant::kHotkeys, "%sbtn-b runs over btn-a"},
++    {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over stick-l"},
++    {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over btn-zl"},
++    {"n64", 0, 0, Variant::kNotMapped, "%sbtn-start runs over dpad"},
++    {"xbox", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-a"},
++    {"jaguar", 0, 0, Variant::kNotMapped, "%sbtn-c runs over btn-b"},
++    // Number keypads (ColecoVision / Atari 5200 style): a key's line passes the side buttons beside the keys.
++    {"keypad", 0, 0, Variant::kNotMapped, "%skey-8 runs over btn-2"},
++    {"keypad", 0, 0, Variant::kNotMapped, "%skey-6 runs over btn-4"},
++    {"keypad", 0, 0, Variant::kNotMapped, "%skey-3 runs over btn-2"},
++    {"keypad", 0, 0, Variant::kHotkeys, "%skey-8 runs over btn-2"},
++    {"keypad", 0, 0, Variant::kHotkeys, "%skey-6 runs over btn-4"},
++};
++bool excepted(const std::string& id, Size sz, Variant v, const std::string& problem) {
++    for (const auto& e : kCalloutExceptions) {
++        const bool size = e.w == 0 ? !(sz.w == 720 && sz.h == 720) : sz.w == e.w && sz.h == e.h;
++        std::string p = e.problem;
++        if (p.compare(0, 2, "%s") == 0) p = "the leader of " + p.substr(2);
++        if (id == e.drawing && size && v == e.v && problem == p) return true;
++    }
++    return false;
++}
++
++}  // namespace
++
++// Cases 28-30 and 33: every drawing's callouts at every size, in four scenes (keys; an in-game label on
++// every chip; not mapped; eight hotkeys): no crossing leaders, no overlapping chips, no leader through a
++// chip or over another control (kGrazes: the outer half of a listed control allowed), no chip in the
++// strip where stripAllowed says so; kCalloutExceptions lists any other accepted problem.
++// NANO_CALLOUTS_ALL=1 lists every problem (for tuning controllers.json).
++TEST(ButtonMapLayout, CalloutsReadable) {
++    const Catalog& cat = *assets().catalog;
++    const bool all = getenv("NANO_CALLOUTS_ALL") != nullptr;
++    int checked = 0;
++    for (const auto& kv : cat.drawings) {
++        const Drawing& dr = kv.second;
++        if (dr.dynamicLabels || dr.anchors.empty()) continue;
++        for (const Variant v : {Variant::kKeys, Variant::kLabels, Variant::kNotMapped, Variant::kHotkeys})
++            for (const Size sz : kCalloutSizes) {
++                const std::string where = dr.id + " " + std::to_string(sz.w) + "x" + std::to_string(sz.h) + variantName(v);
++                Layout L;
++                ASSERT_TRUE(layout(calloutScene(dr, v), assets(), sz.w, sz.h, &L)) << where;
++                if (getenv("NANO_CALLOUTS_SCALE"))
++                    for (const auto& it : L.items)
++                        if (it.drawing) printf("SCALE %s: %.4f body %dx%d px %d strip %d\n", where.c_str(), it.drawScale, L.body.w, L.body.h, L.bodyPx, L.stripRows);
++                for (const auto& p : calloutProblems(L, dr, v == Variant::kLabels, stripAllowed(sz, v))) {
++                    if (excepted(dr.id, sz, v, p)) continue;
++                    if (all) printf("CALLOUT %s: %s\n", where.c_str(), p.c_str());
++                    else EXPECT_TRUE(false) << where << ": " << p;
++                }
++                checked++;
++            }
++    }
++    EXPECT_GE(checked, 50 * 4 * 7);
++}
++
++// Case 34: the checks themselves (review 2026-12-16): a leader that cuts the outer half of another
++// control's circle is caught (the old half-radius rule missed it), one through a control with no chip
++// too, and a keypad key's line may pass over one other key but not two.
++TEST(ButtonMapLayout, CalloutRulesCatchALineThroughAButton) {
++    Drawing dr;
++    dr.id = "probe";
++    dr.vb[2] = 1000; dr.vb[3] = 1000;
++    auto anchor = [](const char* id, const char* kind, float x, float y) {
++        Anchor a; a.id = id; a.name = id; a.kind = kind; a.x = x; a.y = y; a.r = 40; a.side = "e"; return a;
++    };
++    dr.anchors = {anchor("btn-y", "button", 100, 500), anchor("btn-x", "button", 300, 470),
++                  anchor("key-1", "key", 100, 800), anchor("key-2", "key", 300, 800), anchor("key-3", "key", 500, 800)};
++    Layout L;
++    Item it;
++    it.drawing = true;
++    it.drawScale = 1;
++    it.drawBox = {0, 0, 1000, 1000};
++    // Y's line passes 28 px from X's centre (0.71 r: outside the old half-radius rule, inside its circle).
++    it.chips = {Rect{900, 215, 60, 30}};
++    it.lines = {Leader{900, 230, 140, 496}};
++    it.anchors = {"btn-y"};
++    L.items.push_back(it);
++    std::vector<std::string> p = calloutProblems(L, dr, false);
++    EXPECT_NE(p.end(), std::find(p.begin(), p.end(), "the leader of btn-y runs over btn-x")) << p.size();
++    // X has no chip and is still checked; with labels only the middle half counts.
++    std::vector<std::string> pl = calloutProblems(L, dr, true);
++    EXPECT_EQ(pl.end(), std::find(pl.begin(), pl.end(), "the leader of btn-y runs over btn-x"));
++    // key-1's line straight east over key-2 (allowed), then over key-3 too (not).
++    L.items[0].anchors = {"key-1"};
++    L.items[0].chips = {Rect{900, 785, 60, 30}};
++    L.items[0].lines = {Leader{900, 800, 140, 800}};
++    p = calloutProblems(L, dr, false);
++    EXPECT_EQ(p.end(), std::find(p.begin(), p.end(), "the leader of key-1 runs over key-2"));
++    EXPECT_NE(p.end(), std::find(p.begin(), p.end(), "the leader of key-1 runs over key-3"));
++    L.items[0].lines = {Leader{340, 800, 140, 800}};   // short: over no key
++    L.items[0].chips = {Rect{340, 785, 60, 30}};
++    p = calloutProblems(L, dr, false);
++    for (const auto& q : p) EXPECT_EQ(std::string::npos, q.find("runs over")) << q;
++}
++
++// Case 31: the 3DS (the owner's report): nothing under the drawing, each side's chips in the order of
++// their controls from top to bottom (keys only: with labels a chip may trade places to keep its line
++// off a button), the not-mapped chips name their control.
++TEST(ButtonMapLayout, N3dsCallouts) {
++    const Drawing* dr = assets().catalog->drawing("n3ds");
++    ASSERT_TRUE(dr != nullptr);
++    for (const auto& a : dr->anchors) EXPECT_NE("s", a.side) << a.id;
++    for (const bool labelled : {false, true})
++        for (const Size sz : kCalloutSizes) {
++            const std::string where = std::to_string(sz.w) + "x" + std::to_string(sz.h) + (labelled ? " labelled" : "");
++            Layout L;
++            ASSERT_TRUE(layout(calloutScene(*dr, labelled), assets(), sz.w, sz.h, &L));
++            const Item* d = nullptr;
++            for (const auto& it : L.items) if (it.drawing) d = &it;
++            ASSERT_TRUE(d != nullptr) << where;
++            for (const auto& c : d->chips) EXPECT_LE(c.b(), d->drawBox.b() + 1) << where << "\n" << dump(L);
++            for (const char side : {'w', 'e'}) {
++                if (labelled) break;
++                std::vector<std::pair<int, float>> chips;   // chip y, control y
++                for (size_t i = 0; i < d->chips.size(); i++) {
++                    const Anchor* a = dr->find(d->anchors[i]);
++                    if (a->side[0] == side) chips.push_back({d->chips[i].y, a->y});
++                }
++                std::sort(chips.begin(), chips.end());
++                for (size_t i = 1; i < chips.size(); i++)
++                    if (chips[i].second + 20 < chips[i - 1].second)   // a control well above the one before
++                        EXPECT_TRUE(false) << where << " side " << side << ": chip " << i << " out of order\n" << dump(L);
++            }
++        }
++    // Not mapped: "ZL: —", never a dash alone.
++    Scene s = calloutScene(*dr, false);
++    for (auto& r : s.rows) { r.keys = "\xE2\x80\x94"; r.dim = true; }
++    Layout L;
++    ASSERT_TRUE(layout(s, assets(), 720, 720, &L));
++    int named = 0;
++    for (const auto& it : L.items)
++        for (const auto& t : it.texts)
++            if (t.role == Role::kChip) {
++                EXPECT_NE("\xE2\x80\x94", t.text);
++                named += t.text == "ZL: \xE2\x80\x94";
++            }
++    EXPECT_EQ(1, named);
++}
++
++// Case 32: the chips keep the panel's own text size when the hotkeys' wrapping shrinks the rest
++// (720x720: 24 px); a long label is shortened ("…"), never below kChipLabelMinChars.
++TEST(ButtonMapLayout, ChipTextSizeAndLabelFit) {
++    const Drawing* dr = assets().catalog->drawing("n3ds");
++    ASSERT_TRUE(dr != nullptr);
++    Scene s = calloutScene(*dr, true);
++    for (auto& r : s.rows) r.label = "Throw a very long rope";
++    for (int i = 0; i < 12; i++)   // long hotkeys: the body wraps and shrinks
++        s.hotkeys.push_back({"Anbernic + R1 + L1 + Start", "Save the state to slot " + std::to_string(i) + " and keep going on"});
++    Layout L;
++    ASSERT_TRUE(layout(s, assets(), 720, 720, &L));
++    EXPECT_LT(L.bodyPx, 24) << dump(L);
++    int chips = 0;
++    const std::string shortest = chipLabel("Throw a very long rope", kChipLabelMinChars);
++    for (const auto& it : L.items)
++        for (const auto& t : it.texts)
++            if (t.role == Role::kChip) {
++                chips++;
++                EXPECT_EQ(24, t.px) << t.text;
++                EXPECT_NE(std::string::npos, t.text.find("\xE2\x80\xA6")) << t.text;   // shortened
++                EXPECT_GE(t.text.size(), shortest.size()) << t.text;
++            }
++    EXPECT_GT(chips, 0);
++    EXPECT_EQ("Jump", chipLabel("Jump", 4));
++    EXPECT_EQ("Thro\xE2\x80\xA6", chipLabel("Throw a very long rope", 4));
++    EXPECT_EQ("Throw\xE2\x80\xA6", chipLabel("Throw a very long rope", 6));   // the space before "…" dropped
++}
++
++// Case 35 (review 2026-12-16): a label is shortened only as far as the drawing needs, the widest chips
++// first. The GameCube on a 1280x720 monitor has room for "Right stick · Special move" whole; on the
++// Cube only the two stick chips are shortened, and they keep at least 7 letters (a fixed 30 % share
++// cut them to "Spec…"); "A · Jump" stays whole.
++TEST(ButtonMapLayout, StickLabelThatFitsIsWhole) {
++    const Drawing* dr = assets().catalog->drawing("gamecube");
++    ASSERT_TRUE(dr != nullptr);
++    Scene s = calloutScene(*dr, false);
++    for (auto& r : s.rows) {
++        if (r.anchor == "stick-l") r.label = "Item menu";
++        else if (r.anchor == "stick-r") r.label = "Special move";
++        else if (r.anchor == "btn-a") r.label = "Jump";
++    }
++    auto chipTexts = [&](int w, int h, Layout* L) {
++        EXPECT_TRUE(layout(s, assets(), w, h, L));
++        std::set<std::string> texts;
++        for (const auto& it : L->items)
++            for (const auto& t : it.texts)
++                if (t.role == Role::kChip) texts.insert(t.text);
++        return texts;
++    };
++    Layout L;
++    std::set<std::string> texts = chipTexts(1280, 720, &L);
++    EXPECT_EQ(1u, texts.count("Left stick \xC2\xB7 Item menu")) << dump(L);
++    EXPECT_EQ(1u, texts.count("Right stick \xC2\xB7 Special move")) << dump(L);
++    EXPECT_EQ(1u, texts.count("A \xC2\xB7 Jump")) << dump(L);
++    EXPECT_EQ(0, L.stripRows) << dump(L);
++    texts = chipTexts(720, 720, &L);
++    EXPECT_EQ(1u, texts.count("A \xC2\xB7 Jump")) << dump(L);
++    int sticks = 0;
++    for (const auto& t : texts) {
++        const std::string dot = " \xC2\xB7 ";
++        if (t.rfind("Left stick" + dot, 0) != 0 && t.rfind("Right stick" + dot, 0) != 0) continue;
++        sticks++;
++        const std::string label = t.substr(t.find(dot) + dot.size());
++        const bool cut = label.size() >= 3 && label.compare(label.size() - 3, 3, "\xE2\x80\xA6") == 0;
++        EXPECT_GE(cut ? label.size() - 3 : label.size(), 7u) << t;
++    }
++    EXPECT_EQ(2, sticks) << dump(L);
++    EXPECT_EQ(0, L.stripRows) << dump(L);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/buttonmap_golden_test.sh b/frameworks/base/cmds/gammaos-nano/test/buttonmap/buttonmap_golden_test.sh
 new file mode 100755
