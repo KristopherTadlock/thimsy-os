@@ -186,12 +186,32 @@ TEST(M64Provision, ProfileMadeWithItsFolder) {
     EXPECT_FALSE(exists(file + ".nanohotkeys"));
 }
 
-TEST(M64Provision, NoFilesFolderNothingMade) {
-    // M64Plus FZ never started: no files/, so neither folder nor profile is made.
+TEST(M64Provision, FilesFolderMadeToo) {
+    // hkfirst53: M64Plus FZ never started (just installed, or its data cleared) and Nano launches a
+    // game: files/ and files/Profiles are made (mkdir 2), each like the folder above it, then the
+    // profile, so the first game already has the hotkeys.
     const std::string app = appFolder(false);
     ASSERT_TRUE(!app.empty());
     provisionCfg(app);
-    EXPECT_FALSE(exists(app + "/files"));
+    struct stat top, files, profiles;
+    ASSERT_EQ(0, stat(app.c_str(), &top));
+    ASSERT_EQ(0, lstat((app + "/files").c_str(), &files));
+    ASSERT_EQ(0, lstat((app + "/files/Profiles").c_str(), &profiles));
+    EXPECT_TRUE(S_ISDIR(files.st_mode));
+    EXPECT_EQ(top.st_mode & 0777, files.st_mode & 0777);
+    EXPECT_EQ(top.st_mode & 0777, profiles.st_mode & 0777);
+    EXPECT_EQ(top.st_uid, profiles.st_uid);
+    EXPECT_EQ(thimsySection(), slurp(app + "/files/Profiles/controller.cfg"));
+}
+
+TEST(M64Provision, NoAppFolderNothingMade) {
+    // M64Plus FZ not installed: its own folder is not there, and no folder above files/ is ever made.
+    const std::string app = appFolder(false);
+    ASSERT_TRUE(!app.empty());
+    njson::Value r;
+    ASSERT_TRUE(rule(kCfg, app, &r));
+    nanohotkeys::provisionFile(app + "/gone/files/Profiles/controller.cfg", r);
+    EXPECT_FALSE(exists(app + "/gone"));
 }
 
 TEST(M64Provision, WithoutMkdirNoFolderNoFile) {
@@ -270,11 +290,22 @@ TEST(M64Provision, UsersProfileChoiceStays) {
     }
 }
 
-TEST(M64Provision, NoPrefsFileNoneMade) {
-    // The preferences are M64Plus FZ's to make: the rule has no starting file.
-    const std::string app = appFolder();
+TEST(M64Provision, PrefsMadeWhenMissing) {
+    // hkfirst53: no preferences yet (a first launch from Nano right after an install or a Clear
+    // Data): made as Android writes an empty one, with the choice; M64Plus FZ adds its own defaults
+    // beside it (setDefaultValues sets only missing keys).
+    const std::string app = appFolder(false);
     ASSERT_TRUE(!app.empty());
     provisionCfg(app);
+    provisionPrefs(app);
+    EXPECT_EQ(std::string(kHead) + "<map>\n    <string name=\"controllerProfile1\">Thimsy</string>\n</map>\n",
+              slurp(app + "/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml"));
+}
+
+TEST(M64Provision, NoProfileNoPrefsMade) {
+    // The profile could not be made: no preferences are made either (the choice needs the profile).
+    const std::string app = appFolder(false);
+    ASSERT_TRUE(!app.empty());
     provisionPrefs(app);
     EXPECT_FALSE(exists(app + "/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml"));
 }

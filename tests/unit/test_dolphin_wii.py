@@ -99,7 +99,7 @@ class NanoStep(util.TestCase):
         prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
         call = prov.find("dolphinWiiLocked(skip);")
         self.assertGreater(call, prov.find("triggerPinsLocked(skip, raConfig, moved);"))
-        self.assertLess(call, prov.find("if (!hotkeysOn && !rule.getBool(\"always\")) continue;"))
+        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig);"))
         fn = re.search(r"\nvoid dolphinWiiLocked\(.*?\n\}\n", src, re.S).group(0)
         for want in ('"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files"',
                      '"/storage/emulated/0/dolphin-emu"', '+ "/Config", isCardEmulatorFolder)',

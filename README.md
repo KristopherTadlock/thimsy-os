@@ -672,7 +672,11 @@ It also changes Nano:
   save, L1 to load, R2 for fast forward, L2 for rewind, the left face button
   for the next disc of a multi-disc game ([Multi-disc games](#multi-disc-games)),
   or hold it on its own for 3 seconds to quit, in every emulator that can (**Gamepad Settings → Hotkeys** changes the buttons
-  and lists what each emulator supports). [HOTKEYS.md](HOTKEYS.md) describes
+  and lists what each emulator supports). They work from the first game, also
+  right after an install or a Clear Data: Nano binds the keys in the emulator's
+  own files before it starts it, and makes the key file, as the emulator would
+  with its defaults, where the emulator only makes it later (WatermelonDS,
+  SeedlessDS, ARMSX2, M64Plus FZ). [HOTKEYS.md](HOTKEYS.md) describes
   it; `mods/55-hotkeys.sh` installs the emulator profiles from `mods/hotkeys`.
 - **Power button:** held for 7 seconds, it shuts the console down, on every
   home. A small service (`nano-powerwatch`) backs that up apart from Android

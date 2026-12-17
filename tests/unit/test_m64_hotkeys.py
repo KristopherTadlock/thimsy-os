@@ -59,7 +59,7 @@ class M64PlusFz(util.TestCase):
         r = m64_rule(M64_CFG)
         self.assertEqual((r["format"], r["assign"], r["section"], r["mode"]), ("ini", "=", "Thimsy", "add"))
         self.assertEqual(r["template"], "[Thimsy]\n")
-        self.assertIs(r["mkdir"], True)
+        self.assertEqual(r["mkdir"], 2)   # files/ too, after a Clear Data (hkfirst53)
         self.assertEqual(r["values"], {"map": GAMEPAD_MAP + "21:132,22:134,26:136,", "deadzone": 0,
                                        "sensitivity_x": 100, "sensitivity_y": 100})
         used = {int(p.split(":")[1]) for p in GAMEPAD_MAP.rstrip(",").split(",")}
@@ -84,7 +84,10 @@ class M64PlusFz(util.TestCase):
         user picked stays), and only once the Thimsy section is in controller.cfg."""
         r = m64_rule(M64_PREFS)
         self.assertEqual((r["format"], r["type"], r["mode"]), ("xml_prefs", "string", "ifUnset"))
-        self.assertNotIn("template", r)
+        # hkfirst53: made when missing (a first launch after an install or a Clear Data), as Android
+        # writes an empty preferences file; only once the profile is there (requires, checked first).
+        self.assertEqual(r["template"], "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n")
+        self.assertIs(r["mkdir"], True)
         self.assertEqual(r["values"], {"controllerProfile1": "Thimsy"})
         self.assertEqual(r["requires"], {"file": M64_CFG, "line": "[Thimsy]"})
         rules = profile("mupen64plus-fz")["provision"]
@@ -185,9 +188,9 @@ class Engine(util.TestCase):
         env = dict(os.environ, THIMSY_HOTKEYS=HOTKEYS, THIMSY_WORK=os.path.realpath(apps))
         proc = self.assertOk(util.run([exe], env=env))
         self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
-        for name in ("ProfileMadeWithItsFolder", "NoFilesFolderNothingMade", "WithoutMkdirNoFolderNoFile",
+        for name in ("ProfileMadeWithItsFolder", "FilesFolderMadeToo", "NoAppFolderNothingMade", "WithoutMkdirNoFolderNoFile",
                      "UsersProfilesStayByteForByte", "UsersThimsyMapStays", "ProfileChosenOnlyWhenUnsetAndThere",
-                     "UsersProfileChoiceStays", "NoPrefsFileNoneMade", "ProfileDeletedIsAddedBack",
+                     "UsersProfileChoiceStays", "PrefsMadeWhenMissing", "NoProfileNoPrefsMade", "ProfileDeletedIsAddedBack",
                      "NewFolderAndFileTakeTheAppsLabel", "EditedFileKeepsItsOwnLabel",
                      "FolderThatCantBeLabelledIsRemoved", "FileThatCantBeLabelledIsStillMade"):
             self.assertIn("[       OK ] M64Provision." + name + "\n", proc.stdout)

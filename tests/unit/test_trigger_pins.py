@@ -90,7 +90,7 @@ class NanoStep(util.TestCase):
         prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
         call = prov.find("triggerPinsLocked(skip, raConfig, moved);")
         self.assertGreater(call, prov.find("const MovedFolders moved = movedFolders();"))
-        self.assertLess(call, prov.find("if (!hotkeysOn && !rule.getBool(\"always\")) continue;"))
+        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig);"))
         self.assertLess(prov.find("std::set<std::string> skip = runningPackages();"), call)
         fn = re.search(r"\nvoid triggerPinsLocked\(.*?\n\}\n", src, re.S).group(0)
         for want in ("throughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
