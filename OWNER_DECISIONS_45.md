@@ -2063,3 +2063,33 @@ Three review rounds over everything merged since test 52 (`a6a7899`..`35803a2`: 
 - **gammapad:** a pad that goes away mid-press leaves its buttons and its trigger value held on the virtual pad (older than this batch for buttons; per-device tracking needed); a released pad resets the chord state of every pad; `mouse_combo`/`mouse_btn` set to L2/R2 go dead silently with axis-only triggers; on the "Back doubles as function" devices (not the RG Cube) the game gets the trigger during a Back + L2/R2 hotkey; an Anbernic press and a trigger in one scan frame with the trigger first both runs the hotkey and gives the game the pull (whether the Cube's driver reports that order: TODO device check).
 - **romseed53-4:** a data clear of an emulator whose settings live in its app folder loses the folder list too; the folders are not offered again (owner decision, see romseed53-4).
 - **An Update keeps Azahar 2126.2 and YabaSanshiro 2 build 4** (setup installs only missing apps); Dolphin is replaced at the next Android/Nano mode switch (dolphinsrc53-4). The notes give the by-hand commands. The automatic update of apps the image carries newer than the installed copy stays an owner decision (review52b-1).
+
+## padaxes53: the virtual pad's axes (Oblivion Recompiled's LT/RT firing at rest, owner's Cube on test 53, 2026-12-16; TODO.md "Controller axes")
+
+Taken from the research (no owner decision yet beyond "fix it"; the owner may change the values below). No per-app profile (owner: none for the Oblivion trigger fix). Host-tested only.
+
+### padaxes53-1: exactly a real Xbox Wireless Controller's axes
+- Chosen: on the default identity 045e:0b13 (and every preset but 0x02fd) the virtual pad declares ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_BRAKE, ABS_GAS, ABS_HAT0X, ABS_HAT0Y and nothing else (gammapad `PadAxes.h identityAxes`), plus only the user's own btn_axis targets (an axis_remap target outside the list, e.g. RX/RY from GammaOS's axis remap screen, is ignored and logged: review finding). ABS_RX/ABS_RY are gone: they were the Cube pad's unused ABS_GAS/ABS_BRAKE channels, moved there by the collision step, and put a resting stick into SDL's trigger slots. Android keeps Generic.kl (what a real 0b13 gets on this AOSP; no new .kl).
+- 0x02fd keeps its layout (RX/RY right stick, Z/RZ triggers, GAS/BRAKE declared).
+- Effects: the SDL GUID changes (saved per-GUID SDL mappings in Vita3K, Oblivion, maybe hakuX reset once); a user binding on Axis 12/13 (dead anyway) goes; drastic-nano's right stick works.
+
+### padaxes53-2: dropped source axes
+- A collision loser is dropped (never erased, which would pass it through unchanged). A loser may take a free axis of the identity only if it is a stick (bipolar); a second set of trigger channels never does. Any axis outside the identity's list goes to its stand-in (RX/RY to Z/RZ if free) or is dropped.
+
+### padaxes53-3: fuzz and flat
+- Sticks fuzz 16 (as before; a real pad's 255 would add kernel lag), flat 4095 on the default identity (Android getFlat 0.125, as a real 0b13; never applied to values; apps that use it as their dead zone get what a real pad gives). Triggers 0..32767 fuzz 0 flat 0, analog only (xboxpad52). Other presets keep flat 128.
+
+### padaxes53-4: the built-in sticks at rest
+- Chosen: the built-in pad (484b:1101) only. Each stick axis is centred where it rests, each side rescaled to full throw; then a round dead zone of 5% of full throw. A resting stick reads exactly 0 and sends no events (it sent about 450 a second). Runs before axis_btn, calibration, mouse mode and the game; the user's calibration applies on top (the wizard reads the centred values). External pads untouched.
+- Review round (2026-12-16): one reading at open decided the centre, and the Cube's left Y rest (8.2%) sat just past the 8% dead zone, so a stick held at boot, a stale reading or a spring-back to another spot left a drift that kept sending. Now the centre starts from the reading at open (within 15% of the middle, else the middle) and then follows where the stick settles: still within 0.6% for 0.5 s inside the dead zone, or 2 s further out but within 15% of the middle. With that the dead zone only covers jitter and spring-back spread: 5% instead of 8%. Trade-off: a stick held perfectly still for 2 s between 5% and 15% is taken as the centre until it moves (a thumb moves far more than 0.6%). The centres at open and every 2-s move are logged.
+- When the stick enters or leaves the dead zone the other axis is sent again, so a still axis never stays slightly off 0.
+- A stick calibration saved before this (its centre is the stick's rest offset, now taken off twice) is moved once onto the centred stick (marker persist.gammaos.gamepad.cal_rest): centre 0, its ends centred the same way, the rest kept. Chosen over ignoring the centring for calibrated axes, because LineageParts' and TvSettings' calibration screens also write cal_axisN from the (now centred) virtual pad, so a new calibration could not be told from an old one.
+- Nano's calibration wizard's dead zone starts at 0% (was 8%; with gammapad's own dead zone that stacked to about 13% of the throw).
+- Open for the owner: the 5% dead zone and the 2-s settle (TODO device checks 4 and 6).
+- Calibration wizard: saves the right stick to the codes it goes out on (cal_axis2/5; 3/4 only with 0x02fd). It used to save 3/4 always, so the right stick's calibration never took effect.
+
+### padaxes53-5: not done (later)
+- The other Settings identities should each send what the real pad gives the kernel: Xbox 360 028e / One 02ea (xpad): X, Y, RX, RY sticks, Z/RZ triggers; DualShock 4 05c4: X, Y, Z, RZ sticks, RX/RY triggers and BTN_TL2/TR2; Switch Pro 2009: X, Y, RX, RY, digital ZL/ZR; 02fd: the 0b13 set (GammaOS's 02fd layout maps the triggers on GAS/BRAKE). Each needs a device check.
+
+### padaxes53-6: Linux
+- thimsy-padd has its own identity ("Thimsy Gamepad" 5448:0001) with a matching xpad layout and SDL mapping, so the RX/RY problem does not exist there. The rest centring (following where the stick settles), the 5% dead zone and the wizard's 0% start should be the same (TODO.md "Controller axes" 10).
