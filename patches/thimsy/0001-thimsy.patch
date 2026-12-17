@@ -38910,10 +38910,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..0ba51872bb2
+index 00000000000..7895b95bd10
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,907 @@
+@@ -0,0 +1,974 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -38935,6 +38935,7 @@ index 00000000000..0ba51872bb2
 +#include <sys/file.h>
 +#include <sys/ioctl.h>
 +#include <sys/stat.h>
++#include <sys/xattr.h>
 +#include <stdio.h>
 +#include <string.h>
 +#include <time.h>
@@ -39120,9 +39121,22 @@ index 00000000000..0ba51872bb2
 +    return false;
 +}
 +
++// Gives `fd` (a new file or folder) the SELinux label of the open folder `dirFd`, as the app's own
++// new files get it. The folder's fd is O_PATH, which fgetxattr refuses; its /proc link reaches the
++// same folder. A folder without a label (a host test) leaves nothing to copy: true.
++bool copyFolderLabel(int dirFd, int fd) {
++    char ctx[256];
++    const std::string pp = "/proc/self/fd/" + std::to_string(dirFd);
++    const ssize_t n = getxattr(pp.c_str(), "security.selinux", ctx, sizeof(ctx));
++    return n <= 0 || fsetxattr(fd, "security.selinux", ctx, (size_t)n, 0) == 0;
++}
++
 +// Replaces the file through a temporary one in the same open folder. The new file belongs to the
 +// folder's owner, with the old file's permission bits (rw only; 0660 for a new file). `fresh`: a
-+// new file; otherwise nothing is written if the emulator changed the file since it was read.
++// new file, which also takes the folder's SELinux label (with Nano's own, the app could not open a
++// file made from a template on a device that enforces SELinux). Best effort, as for the BIOS files
++// (NanoBiosUtil.cpp): a folder on shared storage may refuse labels, and its files are still made.
++// Otherwise nothing is written if the emulator changed the file since it was read.
 +bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = false) {
 +    const bool haveBefore = !fresh && t.haveRead;
 +    if (!fresh && !haveBefore) return false;
@@ -39145,6 +39159,7 @@ index 00000000000..0ba51872bb2
 +        const mode_t mode = haveBefore ? (t.readSt.st_mode & 0666) : 0660;
 +        if ((mine.st_mode & 07777) != mode) fchmod(fileno(o), mode);
 +    }
++    if (fresh && !copyFolderLabel(t.dfd, fileno(o))) ALOGW("hotkeys: label %s failed: %s", t.path.c_str(), strerror(errno));
 +    ok = fclose(o) == 0 && ok;
 +    struct stat now;
 +    if (ok && haveBefore && (fstatat(t.dfd, t.name.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0
@@ -39801,9 +39816,61 @@ index 00000000000..0ba51872bb2
 +    return out;
 +}
 +
-+void provisionFile(const std::string& path, const njson::Value& rule) {
++namespace {
++
++// "mkdir": true (with a "template"): the file's own folder is made when the folder above it exists,
++// as the app would make it: the parent's owner, group, mode and SELinux label (M64Plus FZ's
++// files/Profiles, which it only makes when a custom profile is first saved). A folder that could
++// not be given all of these is taken away again, so the app never meets one it can't use.
++bool makeLastFolder(const std::string& path) {
++    Target parent;   // the folder to make, as a "file" in its parent
++    if (!openTarget(path, &parent)) return false;
++    struct stat st;
++    if (fstatat(parent.dfd, parent.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) return false;   // a link or other
++    if (errno != ENOENT || mkdirat(parent.dfd, parent.name.c_str(), 0700) != 0) return false;
++    const int fd = openat(parent.dfd, parent.name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    bool ok = fd >= 0;
++    if (ok && fchown(fd, parent.dirSt.st_uid, parent.dirSt.st_gid) != 0) ok = false;
++    if (ok && fchmod(fd, parent.dirSt.st_mode & 0777) != 0) ok = false;
++    if (ok && !copyFolderLabel(parent.dfd, fd)) ok = false;
++    if (fd >= 0) close(fd);
++    if (!ok) {
++        ALOGW("hotkeys: could not set up the folder %s; left for next time", path.c_str());
++        unlinkat(parent.dfd, parent.name.c_str(), AT_REMOVEDIR);
++        return false;
++    }
++    ALOGI("hotkeys: made the folder %s", path.c_str());
++    return true;
++}
++
++// "requires": {"file": path, "line": text}: the rule applies only once that file has a line that is
++// `text` (spaces around it aside). M64Plus FZ's profile choice names the "Thimsy" profile only once
++// the profile is there: a missing one would leave a game with no controller.
++bool requirementMet(const njson::Value& rule) {
++    const njson::Value* req = rule.find("requires");
++    if (!req) return true;
++    const std::string file = expandPath(req->getString("file"));
++    const std::string want = trim(req->getString("line"));
 +    Target t;
-+    if (!openTarget(path, &t)) return;   // not set up yet, or reached through a link
++    std::string text;
++    if (file.empty() || want.empty() || !openTarget(file, &t) || !readTarget(t, &text)) return false;
++    for (const auto& l : toLines(text))
++        if (trim(l) == want) return true;
++    return false;
++}
++
++}  // namespace
++
++void provisionFile(const std::string& path, const njson::Value& rule) {
++    if (!requirementMet(rule)) return;
++    Target t;
++    if (!openTarget(path, &t)) {
++        // Not set up yet, or reached through a link. A rule with a starting file and "mkdir" makes
++        // the file's folder when the one above it is there.
++        if (!rule.getBool("mkdir") || rule.getString("template").empty()) return;
++        const size_t slash = path.rfind('/');
++        if (slash == std::string::npos || !makeLastFolder(path.substr(0, slash)) || !openTarget(path, &t)) return;
++    }
 +    // A missing file is the emulator's to create, unless the rule brings a starting file
 +    // (the emulator's folder exists, so it has been set up).
 +    struct stat st;
@@ -261607,10 +261674,10 @@ index 00000000000..1aba9eeae54
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
 new file mode 100644
-index 00000000000..8519004ae1d
+index 00000000000..c5e5d401d9d
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,530 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -261799,7 +261866,8 @@ index 00000000000..8519004ae1d
 +        final String driver = spec.optString("driver", "exit");
 +        switch (driver) {
 +            case "key":
-+                tap(keyCode(spec.optString("key")), metaState(spec.optJSONArray("mods")));
++                tap(keyCode(spec.optString("key")), metaState(spec.optJSONArray("mods")),
++                        Math.max(0, spec.optInt("repeat", 0)));
 +                break;
 +            case "key_toggle":
 +                tap(keyCode(spec.optString("key")), metaState(spec.optJSONArray("mods")));
@@ -261919,13 +261987,21 @@ index 00000000000..8519004ae1d
 +    // The key (and its modifiers) goes down now and up TAP_HOLD_MS later. The same key tapped again
 +    // before then is let go first, so the app sees two presses.
 +    private void tap(int key, int meta) {
++        tap(key, meta, 0);
++    }
++
++    // repeat: the key-down's repeat count ({"driver": "key", "repeat": N}), as if the key had been
++    // held that long already. M64Plus FZ acts on its hold-for-functions commands (load slot) only on a
++    // down with a repeat count of 10 or more, so one such down loads at once, and only once. The
++    // modifiers' downs and every key-up keep 0.
++    private void tap(int key, int meta, int repeat) {
 +        if (key == KeyEvent.KEYCODE_UNKNOWN) return;
 +        releaseTap(key);
 +        final int[] mods = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT,
 +                KeyEvent.KEYCODE_ALT_LEFT};
 +        final int[] bits = {KeyEvent.META_CTRL_ON, KeyEvent.META_SHIFT_ON, KeyEvent.META_ALT_ON};
 +        for (int i = 0; i < mods.length; i++) if ((meta & bits[i]) != 0) injectKey(mods[i], meta, true);
-+        injectKey(key, meta, true);
++        injectKey(key, meta, true, repeat);
 +        final Runnable up = () -> {
 +            mTapUps.remove(key);
 +            injectKey(key, meta, false);
@@ -262078,9 +262154,13 @@ index 00000000000..8519004ae1d
 +    }
 +
 +    private static void injectKey(int key, int meta, boolean down) {
++        injectKey(key, meta, down, 0);
++    }
++
++    private static void injectKey(int key, int meta, boolean down, int repeat) {
 +        final long now = SystemClock.uptimeMillis();
 +        final KeyEvent ev = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP,
-+                key, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM,
++                key, down ? repeat : 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM,
 +                InputDevice.SOURCE_KEYBOARD);
 +        InputManager.getInstance().injectInputEvent(ev, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC);
 +    }
