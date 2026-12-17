@@ -158,6 +158,16 @@ class UriGrantArgs(util.TestCase):
                          [("com.joeysretro.joey64", "primary:ROMs/n64"),
                           ("com.joeysretro.joey64", f"{CUBE}:emulator_config/joey64"), None])
 
+    def test_m64plus_fz_folders(self):
+        """romseed53-3: M64Plus FZ gets the N64 folders whose games Nano writes into its library (it opens each
+        game by a document URI under one of its grants), on internal storage and on the Cube's card."""
+        self.assertEqual(self.parse("org.mupen64plusae.v3.fzurita|primary|ROMs/n64",
+                                    f"org.mupen64plusae.v3.fzurita|{CUBE}|ROMs/n64",
+                                    "org.mupen64plusae.v3.fzurita|primary|DCIM",
+                                    "org.mupen64plusae.v3.fzurita.pro|primary|ROMs/n64"),
+                         [("org.mupen64plusae.v3.fzurita", "primary:ROMs/n64"),
+                          ("org.mupen64plusae.v3.fzurita", f"{CUBE}:ROMs/n64"), None, None])
+
     def test_drive_with_a_long_uuid(self):
         uuid = "0123456789abcdef0123456789ABCDEF"
         self.assertEqual(self.parse(f"com.rfandango.haku_x|{uuid}|ROMs/xbox"),

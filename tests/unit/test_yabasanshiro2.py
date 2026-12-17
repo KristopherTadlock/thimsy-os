@@ -2073,3 +2073,191 @@ int main(int argc, char** argv)
   return failures ? 1 : 0;
 }
 '''
+
+
+# ---- 0011: every game in the list (owner 2026-12-16: "yabasanshiro's game library is not preseeded") ----
+# HELD (review53): lifting the free build's three-game limit is the owner's call (OWNER_DECISIONS_45.md
+# romseed53-7, open question), so the patch waits in held/, outside the series. Its own tests still run there,
+# so it is ready if the owner says yes.
+
+LIST_PATCH = "0011-every-game-in-the-list.sh"
+LIST_DIR = os.path.join(TOOL, "held")
+GRADLE = "yabause/src/android/app/build.gradle"
+SLOTS = KT_DIR + "/FreeGameSlots.kt"
+# The lines 0011 anchors on, as the 1.20.55 source has them (CRLF); no earlier patch changes them.
+LIST_STANDINS = {
+    GRADLE: [
+        "        versionName '1.20.55'",
+        "        multiDexEnabled true",
+        "        vectorDrawables.useSupportLibrary = true",
+        "        signingConfig signingConfigs.pro",
+        '        buildConfigField "int", "MAX_FREE_GAMES", "3"',
+        "        // OAuth client of type \"TVs and Limited Input devices\" used for Google sign-in on",
+    ],
+    SLOTS: [
+        "    fun lockedCount(games: List<GameInfo>, unlocked: Set<String>?): Int {",
+        "        if (unlocked == null) return 0",
+        "    }",
+        "",
+        "    private fun hasNoLimit(isSubscribed: Boolean): Boolean = isSubscribed || YabauseApplication.isPro()",
+        "",
+        "    /**",
+    ],
+}
+# The pristine source (the 1.20.55 tarball, unpacked), where the build machine keeps one.
+REAL_SOURCE = os.environ.get("THIMSY_YABA_SRC", "/root/ysrc55/tree/yabasanshiro-1.20.55")
+
+
+def write_list_standins(top):
+    for rel, lines in LIST_STANDINS.items():
+        path = os.path.join(top, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(("\r\n".join(lines) + "\r\n").encode())
+
+
+def run_list_patch(top):
+    import subprocess
+    return subprocess.run(["bash", os.path.join(LIST_DIR, LIST_PATCH), top], capture_output=True, text=True)
+
+
+class YabaSanshiro2EveryGame(util.TestCase):
+    """0011, held: the free build plays only the first three games of its list (by arrival) and shows the rest
+    locked; the held patch makes FreeGameSlots unlimited and MAX_FREE_GAMES Integer.MAX_VALUE."""
+
+    def setUp(self):
+        super().setUp()
+        import shutil
+        if not shutil.which("python3") or not shutil.which("bash"):
+            self.skipTest("needs bash and python3")
+
+    def patched(self, top):
+        r = run_list_patch(top)
+        self.assertEqual(0, r.returncode, r.stderr)
+        raw = {}
+        for rel in LIST_STANDINS:
+            with open(os.path.join(top, rel), "rb") as f:
+                raw[rel] = f.read()
+        return raw
+
+    def test_lifts_the_cap_only_crlf_and_a_second_run_refuses(self):
+        import shutil
+        import tempfile
+        top = tempfile.mkdtemp(prefix="thimsy-yaba11-")
+        try:
+            write_list_standins(top)
+            raw = self.patched(top)
+            for rel, data in raw.items():
+                self.assertNotIn(b"\n", data.replace(b"\r\n", b""), rel)
+            g = raw[GRADLE].decode()
+            self.assertIn('        // Thimsy (0011): no cap on the games the free build lists and plays.\r\n'
+                          '        buildConfigField "int", "MAX_FREE_GAMES", "Integer.MAX_VALUE"\r\n', g)
+            self.assertNotIn('"MAX_FREE_GAMES", "3"', g)
+            k = raw[SLOTS].decode()
+            self.assertIn("    private fun hasNoLimit(isSubscribed: Boolean): Boolean = true\r\n", k)
+            self.assertNotIn("isSubscribed || YabauseApplication.isPro()", k)
+            # Every other line as it was.
+            for rel, lines in LIST_STANDINS.items():
+                out = raw[rel].decode()
+                for line in lines:
+                    if "MAX_FREE_GAMES" not in line and "hasNoLimit" not in line:
+                        self.assertIn(line + "\r\n", out, rel)
+            second = run_list_patch(top)
+            self.assertNotEqual(0, second.returncode)
+            self.assertIn("already patched", second.stderr)
+            self.assertEqual(raw, {rel: open(os.path.join(top, rel), "rb").read() for rel in LIST_STANDINS})
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+    def test_a_source_not_as_expected_is_refused_and_left_alone(self):
+        import shutil
+        import tempfile
+        for rel, old in ((GRADLE, b'"MAX_FREE_GAMES", "3"'), (SLOTS, b"isSubscribed || YabauseApplication.isPro()")):
+            top = tempfile.mkdtemp(prefix="thimsy-yaba11b-")
+            try:
+                write_list_standins(top)
+                path = os.path.join(top, rel)
+                with open(path, "rb") as f:
+                    data = f.read()
+                with open(path, "wb") as f:
+                    f.write(data.replace(old, b"something else"))
+                before = {r: open(os.path.join(top, r), "rb").read() for r in LIST_STANDINS}
+                r = run_list_patch(top)
+                self.assertNotEqual(0, r.returncode, rel)
+                self.assertIn("not the expected source", r.stderr, rel)
+                self.assertEqual(before, {r: open(os.path.join(top, r), "rb").read() for r in LIST_STANDINS},
+                                 f"nothing written when {rel} is refused")
+            finally:
+                shutil.rmtree(top, ignore_errors=True)
+        # LF line ends (not the source's): refused too.
+        top = tempfile.mkdtemp(prefix="thimsy-yaba11c-")
+        try:
+            write_list_standins(top)
+            for rel in LIST_STANDINS:
+                p = os.path.join(top, rel)
+                data = open(p, "rb").read().replace(b"\r\n", b"\n")
+                open(p, "wb").write(data)
+            self.assertNotEqual(0, run_list_patch(top).returncode)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+    def test_applies_to_the_real_source(self):
+        """The two files of the 1.20.55 tarball (unpacked on the build machine; THIMSY_YABA_SRC elsewhere): 0011's
+        anchors are there once, and no earlier patch touches them."""
+        import shutil
+        import tempfile
+        if not os.path.isdir(REAL_SOURCE):
+            self.skipTest(f"no unpacked YabaSanshiro 1.20.55 source at {REAL_SOURCE}")
+        for name, _ in series():
+            self.assertNotEqual(LIST_PATCH, name)
+            body = read("patches", name)
+            for word in ("MAX_FREE_GAMES", "FreeGameSlots", "hasNoLimit"):
+                self.assertNotIn(word, body, name)
+        top = tempfile.mkdtemp(prefix="thimsy-yaba11r-")
+        try:
+            for rel in LIST_STANDINS:
+                dest = os.path.join(top, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copyfile(os.path.join(REAL_SOURCE, rel), dest)
+            raw = self.patched(top)
+            self.assertIn(b'"MAX_FREE_GAMES", "Integer.MAX_VALUE"\r\n', raw[GRADLE])
+            self.assertIn(b"Boolean = true\r\n", raw[SLOTS])
+            # The only uses of the number: comparisons, take() and max minus a count (nothing that could wrap).
+            uses = []
+            for root, _dirs, files in os.walk(os.path.join(REAL_SOURCE, "yabause/src/android/app/src/main")):
+                for f in files:
+                    if f.endswith((".kt", ".java")):
+                        text = open(os.path.join(root, f), encoding="utf-8", errors="replace").read()
+                        uses += [l.strip() for l in text.splitlines() if "MAX_FREE_GAMES" in l and "*" not in l.strip()[:2]]
+            self.assertTrue(uses)
+            for u in uses:
+                self.assertNotRegex(u, r"MAX_FREE_GAMES\s*[+*]|[+*]\s*(?:BuildConfig\.)?MAX_FREE_GAMES", u)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+    def test_held_out_of_the_series(self):
+        """review53: not built until the owner decides (no series line, no file in patches/, build 6 kept)."""
+        names = [n for n, _ in series()]
+        self.assertNotIn(LIST_PATCH, names)
+        self.assertNotIn(LIST_PATCH, os.listdir(PATCHES))
+        self.assertEqual("6", var("THIMSY_BUILD"))
+        body = read("held", LIST_PATCH)
+        self.assertIn("# HELD, not in patches/series (review53)", body)
+        self.assertIn("set -euo pipefail", body)
+        self.assertIn("for s in (g, f):\n    s.save()", body)   # both checked before either is written
+
+    def test_docs(self):
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        sec = readme[readme.index("YabaSanshiro 2 (package `org.devmiyax.yabasanshioro2`"):]
+        sec = sec[:sec.index("\n\nThe [MaliSX2]")]
+        for text in ("Saturn folders", "first three games", "owner's decision"):
+            self.assertIn(text, sec)
+        self.assertNotIn("Thimsy's build 7", sec)
+        todo = util.slurp(os.path.join(util.ROOT, "TODO.md"), text=True)
+        self.assertNotIn("YabaSanshiro 2 build 7 lists every Saturn game", todo)
+        decisions = util.slurp(os.path.join(util.ROOT, "OWNER_DECISIONS_45.md"), text=True)
+        entry = decisions[decisions.index("### romseed53-7"):]
+        entry = entry[:entry.index("\n### ")]
+        self.assertIn(LIST_PATCH, entry)
+        self.assertIn("Open owner question (review53)", entry)
+        self.assertNotIn("Chosen: `hasNoLimit` is true", entry)

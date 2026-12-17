@@ -297,10 +297,17 @@ website offers Google Play, the App Store and the GPL source), so Thimsy
 builds it from that source with `tools/yabasanshiro2` (see "YabaSanshiro 2
 from source") and mirrors the APK, its source and its licence in this
 repo's `app-mirror-2` release. That APK is signed with a throwaway key, not
-Thimsy's. The free app lists only a few games of its own and refuses games
-handed to it by content URI unless it is the Pro build, so Nano starts a game
-by file path instead (the app's own `FileNameEx`, which nothing limits), and
-the app is on the All files access lists. Setup's BIOS installer copies the
+Thimsy's. Nano gives it the Saturn folders (YabaSanshiro 2's game folders, see
+the emulators' ROM folders below), so every game is in its list the first time
+it opens. The free app plays only the first three games of its list from its own
+screen (the rest show locked; a subscription or the Pro build unlocks them), and
+lifting that limit in Thimsy's build is the owner's decision, not taken yet
+(OWNER_DECISIONS_45.md romseed53-7; the patch waits in
+`tools/yabasanshiro2/held/`). Its other Pro-only features (cloud backup, cheats,
+adding a folder or rescanning from its own menu, starting a game from a
+shortcut by content URI) are unchanged too. Nano starts a game by file path (the
+app's own `FileNameEx`, which the limit does not reach), and the app is on the
+All files access lists. Setup's BIOS installer copies the
 Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
 without it the app runs a built-in BIOS that cannot start most games.
 
@@ -543,7 +550,7 @@ browser start folder (the ROMs folder, in its default config and in the one its
 launches use on the card), PPSSPP's pinned folders and the folder its Games tab
 opens at (while that is one of PPSSPP's own default places), Azahar's game folder, Flycast's game folder
 (`Dreamcast.ContentPath` in its `emu.cfg`, only while empty), WatermelonDS's and
-SeedlessDS's ROM folders (only when its file already lists folders). The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
+SeedlessDS's ROM folders, and YabaSanshiro 2's game folders. The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
 its per-game settings can be changed in the emulator's own menus without adding
 folders by hand. Nano only adds: a folder you named in an emulator stays, a
 RetroArch or Azahar folder you set is not changed, nothing is added twice, a folder you
@@ -554,14 +561,51 @@ file that does not exist yet (the emulator never ran) is never created: the
 folders go in after its first start, which Nano waits for (it looks again every
 half minute for ten minutes after the home starts, then at each home start or
 closed game). On a fresh install the system folders do not exist yet, so for an
+once to `Nano Backup/emulator-seed/<app>/` before its first edit. A settings
+file that does not exist yet (the emulator never ran) is not created for most
+emulators: the folders go in after its first start, which Nano waits for (it
+looks again every half minute for ten minutes after the home starts, then at
+each home start or closed game). Two are different, because they read a missing
+file as "nothing set yet": Nano makes SeedlessDS's library file
+(`rom_library.xml`, its `folders` list) and YabaSanshiro 2's settings file when
+the app has none (never opened, or its data cleared), so their game lists are
+there the first time you open them. A file that is there but cannot be read is
+never replaced. SeedlessDS gets the DS folders as if picked in its folder picker
+(it lists the game files directly in each folder, not in subfolders, and reads
+them again each time its library opens); folders you added in the app stay as
+they are. YabaSanshiro 2's game folders (its `pref_game_directory` setting) get
+the Saturn folders as plain paths (it has All files access; its own default
+games folder stays scanned too); before writing them for the first time Nano
+also sets its version note (`app_metadata.xml`), because the app resets every
+setting at a first start that finds settings and no note. YabaSanshiro 2 scans
+its folders itself each time its list opens (it reads each new game's header
+once, no download; see YabaSanshiro 2 above for its three-game limit). When
+Nano makes its settings file, the app's own default games folder
+(`Android/media/<package>/games/`, and the card's) is not written into the list
+of folders its settings screen shows, as the app would at a normal first start;
+it is still scanned (the app always adds it), so no game is missing. On a fresh install the system folders do not exist yet, so for an
 installed emulator of its own (ARMSX2, Dolphin, Azahar, WatermelonDS, Joey64, Flycast) Nano
 makes the system's folder (`ROMs/ps2`, `ROMs/n64`, in ES-DE's ROMs folder when it
 has one) and lists it, so the emulator is set up before the first game is copied
 in; a folder you delete is not made again. Joey64's folder list is seeded too.
-M64Plus FZ keeps no folder setting (its library comes from a scan you start in
-its menu, and from every game Nano starts in it), so there is nothing to seed.
-YabaSanshiro 2 is not seeded yet (see OWNER_DECISIONS_45.md, romseed, romlib52
-and romseed53). An emulator reinstalled, or its data cleared, with its settings brought back
+M64Plus FZ has no folder setting: Nano writes its game library for it instead
+(`files/romInfoCache.cfg`, the file its own scan fills), so it opens with every
+N64 game listed, named and with its box art, with no scan and no download. The
+names are the ones Nano shows (ES-DE's, yours, or the file name without its
+tags); the box art is what is already on the device (ES-DE's covers, Nano's
+scraped box, ES-DE's mix images), copied into the app. Each ROM is read once on
+Nano's background thread at the home (to get the number the app knows the game
+by) and remembered, so later runs read only new or changed files; the reading
+stops while a game or app is in front and goes on at the home. Games the app
+already listed, the time you last played each game, a cover you picked in the
+app and a game you removed from its library are left as they are; Nano removes
+only games it added whose file is gone. The N64 folders are given to the app as
+if picked in its folder picker, and the file is written only while the app is
+closed. A game started from Nano and from the app's own list keeps its saves in
+the same folder (the one Nano's starts have always used). A library file Nano
+cannot read is never written over.
+See OWNER_DECISIONS_45.md, romseed, romlib52 and romseed53 (romseed53-7 for
+SeedlessDS and YabaSanshiro 2). An emulator reinstalled, or its data cleared, with its settings brought back
 from the card is given its listed folders again (WatermelonDS, ARMSX2 and
 Dolphin list only folders they hold a grant for; Nano reads what they hold
 from Android's own record).

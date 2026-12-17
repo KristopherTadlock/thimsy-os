@@ -120,6 +120,10 @@ PLAIN = {
                   "test/unit/NanoDockState_test.cpp"),
     # Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed, item romseed49; pure).
     "romseed": (("NanoRomSeed.h",), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
+    # M64Plus FZ's library written by Nano (NanoM64Library, romseed53-3 (b)): zlib for zipped ROMs.
+    "m64library": (("NanoRomSeed.h", "NanoM64Library.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
+                    "test/unit/nano_test_zip.h"), ("NanoRomSeed.cpp", "NanoM64Library.cpp"),
+                   "test/unit/NanoM64Library_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
@@ -357,7 +361,10 @@ class HostTests(util.TestCase):
                      "BiosMatchers.ZipDashboard", "BiosMatchers.ZipMemberRead", "BiosMatchers.HashFile"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_multi("biosutil")
-        for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces"):
+        for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces",
+                     # review53 (romseed53-7): a settings file Nano makes goes in only where none is, to the last step.
+                     "AppFiles.CreateMakesAFileOnlyWhereNoneIs", "AppFiles.CreateRefusesWhereOnlyTheBackupIs",
+                     "AppFiles.CreateMakesTheFolderAnAppNeverMade", "AppFiles.MoveIntoPlaceIfFreeNeverReplaces"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_button_map_readers(self):
@@ -591,7 +598,60 @@ class HostTests(util.TestCase):
                      # never opened do not hold the run open, a single setting records only what it took.
                      "RomSeedGrants.PersistedGrantsOfAPackage", "RomSeedPlan.TheFolderInEsdesRomFolderComesFirst",
                      "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen",
-                     "RomSeedSync.ASingleSettingRecordsOnlyWhatItTook"):
+                     "RomSeedSync.ASingleSettingRecordsOnlyWhatItTook",
+                     # romseed53-3: M64Plus FZ, a library writer: its N64 folders granted, then its library.
+                     "RomSeedSync.M64PlusGetsItsFoldersGrantedThenItsLibrary", "RomSeedPlan.M64PlusGetsTheN64Folders",
+                     # romseed53-7 (owner 2026-12-16: "seedless library is no preseeded", "yabasanshiro's game
+                     # library is not preseeded"): SeedlessDS's library file and YabaSanshiro 2's game folders,
+                     # made when the app has none; the owner's own rom_library.xml kept exactly; the version note.
+                     "RomSeedYaba2.FoldersAddedAtTheEndTheAppsAndTheUsersKept",
+                     "RomSeedYaba2.FilesItDoesNotUnderstandAreLeftAlone", "RomSeedYaba2.VersionNoteOnlyWhileUnset",
+                     "RomSeedSync.SeedlessNeverOpenedGetsItsLibraryFile", "RomSeedSync.SeedlessKeepsTheOwnersFolders",
+                     "RomSeedSync.SeedlessDataClearedGetsItsFoldersAgainAUserRemovalStays",
+                     "RomSeedSync.SeedlessRunningOrUnreadableIsLeftAlone",
+                     "RomSeedSync.YabaNeverOpenedGetsItsFoldersAndItsVersionNote",
+                     "RomSeedSync.YabaKeepsTheUsersFoldersAndSettings",
+                     "RomSeedSync.YabaWithoutItsVersionNoteGetsItFirstOrNothing", "RomSeedSync.YabaRunningIsLeftAlone",
+                     "RomSeedPlan.YabaGetsTheSaturnFolders", "RomSeedSets.WatermelonAndSeedless",
+                     "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+
+    def test_m64library(self):
+        """romseed53-3, option (b) (owner 2026-12-16: "it takes too long. The mupen64 fz should be preseeded
+        without relying on the emulator to scan and download box art"): Nano writes M64Plus FZ's library,
+        files/romInfoCache.cfg, itself (all of test/unit/NanoM64Library_test.cpp). The header and the MD5 as
+        the app computes them for .z64, .v64 and .n64 files and zipped ROMs; the cache that reads a file once;
+        the owner's own romInfoCache.cfg read as the app reads it and kept byte for byte; Nano's sections
+        follow their files and keep what the app added (lastPlayed), a section the app or the user changed is
+        theirs, one the app removed is never added back, one whose file is gone goes; covers copied from what
+        is on the device only, one the app downloaded kept; nothing while the app runs or a game is in front."""
+        if not os.path.isfile("/usr/include/zlib.h"):
+            self.skipTest("zlib's headers aren't installed")
+        proc = self.build_and_run_plain("m64library", libs=("-lz",))
+        for name in ("M64Header.TheSameGameInEveryByteOrder", "M64Header.CountryCodesAsTheAppWritesThem",
+                     "M64Header.NamesAsJavaReadsThem", "M64Header.DisksShortFilesAndOthers",
+                     "M64Scan.RomFilesZipsAndTheRest", "M64Scan.ZippedRoms", "M64Scan.StopsWhenAGameComesToTheFront",
+                     "M64Cache.ReadBackAsWritten", "M64Cfg.TheOwnersFileAsTheAppReadsIt",
+                     "M64Cfg.ValuesAndLinesTheReaderStopsAt", "M64Names.FromEsdeOrTheFileName",
+                     "M64Merge.NewGamesJoinTheOwnersAndTheirsAreKept",
+                     "M64Merge.NanosSectionsFollowTheFileAndKeepWhatTheAppAdded",
+                     "M64Merge.WhatTheAppRemovedStaysRemovedAndGoneFilesGo", "M64Merge.ZippedGamesAndRecords",
+                     "M64Run.AFreshInstallGetsEveryGameNamedWithItsCover",
+                     "M64Run.TheOwnersLibraryKeepsItsGamesAndANewRomJoins", "M64Run.NotWhileTheAppRunsOrAGameIsInFront",
+                     "M64Run.ACardThatIsOutKeepsItsGamesAndAFileTheAppCannotReadIsLeftAlone",
+                     "M64Run.CoversTheAppDownloadedAreKept",
+                     # review53 m64seed53: one save folder from Nano's start and the app's list; an independent
+                     # MD5 reference; a library that cannot be read; a file that cannot be read now; several of
+                     # Nano's games gone at once; the pending record; a section the app took over.
+                     "M64Header.Md5sAnIndependentReferenceWorkedOut",
+                     "M64SaveFolder.TheSameFolderFromNanoAndFromTheAppsList",
+                     "M64Merge.SeveralOfNanosGamesGoneAtOnceAreAddedAgain",
+                     "M64Merge.ASectionTheAppTookOverLetsNanosCoverGoOnlyWhenItNamesAnother",
+                     "M64Merge.APendingRecordAfterAWriteThatDidOrDidNotHappen",
+                     "M64Run.ALibraryThatIsThereButCannotBeReadIsNeverWrittenOver",
+                     "M64Run.StillAsReadTellsAbsentFromUnreadable", "M64Run.AFileThatCannotBeReadNowKeepsItsGame",
+                     "M64Run.NanoStoppedBetweenTheLibraryAndItsRecordLosesNothing"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
 
