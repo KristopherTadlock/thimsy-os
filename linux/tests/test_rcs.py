@@ -3661,8 +3661,8 @@ class TestD60PackIns(D60Case):
 
     def test_power_cut_after_the_retype_leaves_no_wrong_index(self) -> None:
         """A cut once the retype is on the card: the drive is ready with its games, and the next
-        boot formats nothing. Today the index is then never written (recorded as open, so this
-        does not ask for that); what must not be there is an index for another serial."""
+        boot formats nothing but writes the owed index (CU-REVIEW-28: the marker written
+        before the retype names the serial), then drops the marker."""
         self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "retype:after"}, check=False)
         self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
         self.assertEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], BASICDATA)
@@ -3671,8 +3671,10 @@ class TestD60PackIns(D60Case):
         self.w.run(self.D60, "start")
         self.assert_done()
         self.assertNotIn("mkfs", self.steps())
-        if (self.w.root / self.INDEX).exists():
-            self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertFalse((self.w.root / "storage/.config/.thimsy-packin-index.pending").exists())
+        props = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
+        self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1234-ABCD"], props)
 
 
 @needs_sh

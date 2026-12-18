@@ -76,6 +76,11 @@ PACKINS=$R/usr/share/thimsy/pack-ins
 SEED=$R/run/thimsy/firstboot.seed
 NANO_INDEX_REL=data/system/nano_scrape
 NANO_INDEX_TMP=$R/storage/.config/.thimsy-nano-index.tmp
+# Root's marker, written (and synced) before the retype when pack-ins were
+# seeded: it names the drive serial whose index is still owed, so a power
+# cut between the retype and seed_index is finished at a later boot
+# (CU-REVIEW-28). Removed once seed_index has run for that serial.
+INDEX_PENDING=$R/storage/.config/.thimsy-packin-index.pending
 # The largest index seed_index reads to see whether it has games (64 MiB).
 NANO_INDEX_MAX=67108864
 SCRAPE_RELOAD=sys.gammaos.nano.scrape_reload
@@ -516,7 +521,8 @@ enter_index_dir() {
 # before the retype formats again at the next boot, with a new serial, and an
 # index written for the format before would name a folder that never comes
 # and be kept as "Nano's own". A cut between the retype and this leaves the
-# drive ready and no index: the games' art is then in ES-DE's lists only.
+# drive ready and no index, but INDEX_PENDING (written before the retype)
+# makes a later boot write it (recover_index, CU-REVIEW-28).
 #
 # The folder and the index are nano's, with the modes Nano gives them: Nano
 # (uid 1000) reads the index and writes it again. Root writes the new index
@@ -560,6 +566,38 @@ seed_index() {
 	)
 }
 
+# recover_index: finish an owed pack-in index (INDEX_PENDING) at a later
+# boot: entry 6 is already basic data, so this format is the drive's last.
+# The marker's serial must still be the partition's, else it names a format
+# that is gone and is dropped. seed_index itself keeps an index with games.
+recover_index() {
+	[ -f "$INDEX_PENDING" ] && [ ! -L "$INDEX_PENDING" ] || return 0
+	_pending=
+	read -r _pending < "$INDEX_PENDING" || _pending=
+	case $_pending in
+	[0-9A-F][0-9A-F][0-9A-F][0-9A-F]-[0-9A-F][0-9A-F][0-9A-F][0-9A-F]) ;;
+	*)
+		thimsy_warn $TAG "dropping a pack-in index marker that names no drive serial"
+		rm -f "$INDEX_PENDING"
+		return 0
+		;;
+	esac
+	thimsy_partname "$BOOT_DISK" "$GAMES_N"
+	EXFAT_ID=
+	if ! exfat_id "$PARTNAME_OUT" || [ "$EXFAT_ID" != "$_pending" ]; then
+		thimsy_warn $TAG "the pack-in index marker names $_pending, not this drive: dropping it"
+		rm -f "$INDEX_PENDING"
+		return 0
+	fi
+	thimsy_log $TAG "writing the pack-in box art index a power cut left owed"
+	if seed_index; then
+		rm -f "$INDEX_PENDING"
+		"$SYNC"
+	else
+		thimsy_warn $TAG "Nano's box art index for the pack-in games was not written; trying again at the next boot"
+	fi
+}
+
 # Steps 2 and 3.
 format_and_retype() {
 	thimsy_partname "$BOOT_DISK" "$GAMES_N"
@@ -586,6 +624,10 @@ format_and_retype() {
 	if [ -n "$SEEDED" ] && [ -f "$PACKINS/nano-index.json" ]; then
 		exfat_id "$part" || thimsy_warn $TAG "could not read the new drive's serial"
 	fi
+	if [ -n "$EXFAT_ID" ]; then
+		(umask 077 && printf '%s\n' "$EXFAT_ID" > "$INDEX_PENDING") && "$SYNC" ||
+			thimsy_warn $TAG "could not mark the pack-in index as owed"
+	fi
 	thimsy_log $TAG "retyping entry $GAMES_N basic data"
 	"$SFDISK" --part-type "$DISK_DEV" "$GAMES_N" "$BASICDATA" >> "$LOG" 2>&1 || {
 		thimsy_warn $TAG "retyping entry $GAMES_N failed"
@@ -595,8 +637,12 @@ format_and_retype() {
 	# Only now, with the retype on the card, is this format the drive's last
 	# and its serial the drive's.
 	if [ -n "$EXFAT_ID" ]; then
-		seed_index && "$SYNC" ||
-			thimsy_warn $TAG "Nano's box art index for the pack-in games was not written"
+		if seed_index; then
+			rm -f "$INDEX_PENDING"
+			"$SYNC"
+		else
+			thimsy_warn $TAG "Nano's box art index for the pack-in games was not written; trying again at the next boot"
+		fi
 	fi
 	announce "$part"
 	thimsy_warn $TAG "games partition $part ready"
@@ -651,6 +697,9 @@ firstboot() {
 	fi
 	if [ "$GE_TYPE" = "$BASICDATA" ]; then
 		thimsy_log $TAG "entry $GAMES_N is basic data: games is done"
+		if [ "$GE_NAME" = "$THIMSY_GAMES_NAME" ]; then
+			recover_index
+		fi
 		retire_info
 		return
 	fi
