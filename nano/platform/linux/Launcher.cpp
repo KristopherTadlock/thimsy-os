@@ -1107,12 +1107,14 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     cfgLine(&out, "video_driver", "gl");
     const int rotation = launchRotation(facts);
     cfgLine(&out, "video_rotation", std::to_string(rotation / 90));
-    if (rotation != 0) {
-        // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3).
-        cfgLine(&out, "menu_enable_widgets", "false");
-        cfgLine(&out, "video_font_enable", "false");
-        cfgLine(&out, "input_overlay_enable", "false");
-    }
+    // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3), so a turned
+    // picture turns them off. They are written at rotation 0 too, as true (CU-W40-D2-8): where
+    // RetroArch's config_save_on_exit saved a turned run's false into retroarch.cfg, leaving them
+    // out would keep them off docked and on a landscape panel.
+    const char* widgets = rotation != 0 ? "false" : "true";
+    cfgLine(&out, "menu_enable_widgets", widgets);
+    cfgLine(&out, "video_font_enable", widgets);
+    cfgLine(&out, "input_overlay_enable", widgets);
     return out;
 }
 
