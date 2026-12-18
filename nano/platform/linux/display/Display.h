@@ -20,7 +20,11 @@
 // - startScanout: Linux has no SurfaceFlinger and no composer that needs master, so the panel is
 //   always Nano's: drmEarlySplash takes master, modesets and shows the splash. Then the rotation
 //   contract: one rotation for the panel, written to sDrmRotationDeg, so the shared code's GL path
-//   (initShaders' matrix, sDrmGlRotation) turns every frame at present time.
+//   (initShaders' matrix, sDrmGlRotation) turns every frame at present time. The overlay process
+//   splashes nothing (the game holds the card), so its startScanout reads the panel's flip keys
+//   itself (drmReadFlipProps, as the splash does for the home) when the home last showed on the
+//   panel: its canvas over the game is then flipped as the home is (nanoSetCanvasTurn). On a
+//   monitor the flips stay off, as at the splash.
 // - releaseForChild, before a game's process starts: glFinish (as the parked home does before
 //   drmStop, so the GPU is not still drawing into the buffers drmStop frees), waits for the flip in
 //   flight, turns Nano's overlay (Cluster) planes off, keeps the install matrix and calls drmStop,
@@ -103,6 +107,9 @@ class Kms {
     virtual bool active() const = 0;             // sDrmActive
     virtual void setRotationDeg(int deg) = 0;    // sDrmRotationDeg
     virtual void setHomeTurnDeg(int deg) = 0;    // sDrmHomeTurnDeg: the Screen Orientation row's (W40-D4b)
+    // The panel's flip keys (sDrmFlipH/sDrmFlipV): read them (drmReadFlipProps) when the picture is
+    // on the panel, clear them on a monitor. The overlay's startScanout, which splashes nothing.
+    virtual void readPanelFlips(bool onPanel) = 0;
     virtual std::string panelOrientation() = 0;  // the primary connector's, readPanelOrientation()
     virtual void waitForFlips() = 0;             // drmDrainPageFlipEvents
     virtual int disableOverlayPlanes() = 0;      // the Cluster planes Nano set up, off; how many

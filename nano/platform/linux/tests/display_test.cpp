@@ -95,6 +95,9 @@ class FakeKms : public Kms {
         r_->homeTurn = deg;
         if (deg != 0) r_->calls.push_back("turn=" + std::to_string(deg));
     }
+    void readPanelFlips(bool onPanel) override {
+        r_->calls.push_back(std::string("panelFlips=") + (onPanel ? "1" : "0"));
+    }
     std::string panelOrientation() override {
         r_->calls.push_back("orientation");
         return r_->orientation;
@@ -198,14 +201,28 @@ TEST_F(DisplayTest, StartScanoutPassesTheEarlyFd) {
 
 TEST_F(DisplayTest, TheOverlayProcessNeverTakesTheCard) {
     // `nano --overlay` (OVERLAY-NANO): the game is DRM master; no splash, no output key written.
+    // On a monitor the panel's flips stay off, as at the home's splash.
     std::unique_ptr<nanoplat::Display> d = make();
     property_set("sys.thimsy.display.shown", "HDMI-A-1");
     EXPECT_EQ(d->startScanout(-1, true, nullptr), -1);
-    EXPECT_TRUE(rec.calls.empty());
+    EXPECT_EQ(rec.joined(), "panelFlips=0");
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("sys.thimsy.display.shown", v, "");
     EXPECT_STREQ(v, "HDMI-A-1");   // the home's, left alone
     EXPECT_FALSE(d->releaseForChild());
+}
+
+// The overlay reads the panel's flip keys at startScanout, as the splash reads them for the home,
+// so its canvas over a game is flipped as the home is. What the home last showed on says panel or
+// monitor; unset is the panel, the default output.
+TEST_F(DisplayTest, TheOverlayReadsThePanelFlipsOnThePanel) {
+    property_set("sys.thimsy.display.shown", "panel");
+    make()->startScanout(-1, true, nullptr);
+    EXPECT_EQ(rec.joined(), "panelFlips=1");
+    rec.calls.clear();
+    property_set("sys.thimsy.display.shown", "");
+    make()->startScanout(-1, true, nullptr);
+    EXPECT_EQ(rec.joined(), "panelFlips=1");
 }
 
 TEST_F(DisplayTest, NoDisplayNoRotation) {
@@ -675,6 +692,7 @@ TEST_F(DisplayTest, AMonitorThatDoesNotLightIsNotTriedAgain) {
 TEST_F(DisplayTest, TheOverlayProcessNeverMoves) {
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, true, nullptr);
+    rec.calls.clear();   // the panel flips it read; the move below makes no call
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     EXPECT_FALSE(followRoute());
     EXPECT_EQ(rec.joined(), "");

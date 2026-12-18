@@ -213,9 +213,15 @@ class LinuxDisplay : public nanoplat::Display {
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
         // `nano --overlay` (OVERLAY-NANO, CU-OVERLAY-NANO-2): the game is DRM master and the overlay
         // never opens the card (overlay.md 2A.6); its menu reaches the screen through the plane hook.
-        // No splash, no output keys: those are the home's.
+        // No splash, no output keys: those are the home's. The panel's flip keys are read here, as
+        // the splash reads them for the home, so the canvas over the game is flipped as the home
+        // is; what the home last showed on (kShownKey, left standing for the launch) says whether
+        // that is the panel -- unset is the panel, the default output -- or a monitor, which is
+        // never flipped.
         if (overlayMode) {
             if (earlyDrmFd >= 0) ::close(earlyDrmFd);
+            const std::string shown = trimmed(prop(kShownKey));
+            kms_->readPanelFlips(shown.empty() || shown == kPanelOutput);
             ALOGI("startScanout: the overlay process leaves the card to the game");
             overlay_ = true;
             return -1;

@@ -205,6 +205,14 @@ class DrmKms : public Kms {
 
     void setRotationDeg(int deg) override { android::sDrmRotationDeg = deg; }
     void setHomeTurnDeg(int deg) override { android::sDrmHomeTurnDeg = deg; }
+    void readPanelFlips(bool onPanel) override {
+        // As drmEarlySplash: the flips correct the panel, never a monitor.
+        if (onPanel) {
+            android::drmReadFlipProps();
+        } else {
+            android::sDrmFlipH = android::sDrmFlipV = false;
+        }
+    }
 
     std::string panelOrientation() override {
         if (android::sDrmFd < 0 || android::sDrmDisplays.empty()) return "";
