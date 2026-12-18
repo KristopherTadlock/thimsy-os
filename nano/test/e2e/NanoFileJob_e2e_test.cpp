@@ -909,16 +909,42 @@ TEST_F(FileJob, CancelledPartWayMoveGivesEverythingBack) {
   EXPECT_EQ("the card had this", left.begin()->second);
 }
 
+// Cancelled part way, a copy keeps the files that finished whole and leaves no .nanocopy behind.
+// The copy is held once 200 writes are through, until run() has actually polled the cancel: with
+// 8 threads the workers can otherwise finish all 606 files while the counting thread waits to run
+// (under load it did, twice), and a cancel asked for at 100 done is only seen after the last file
+// is counted. Held, at most the 200 writes' files and the 8 in flight can finish, however the
+// threads are scheduled; the held writes then go through, so those files still land whole.
 TEST_F(FileJob, CancelledPartWayCopyLeavesOnlyWholeFiles) {
   putMany(src, 600);
   const auto before = listFiles(src);
   Hooks h = testHooks();
   h.copyThreads = 8;
-  int done = 0;
-  h.progress = [&](const Counters& c) { done = c.done; };
-  h.cancelled = [&]() { return done >= 100; };
+  std::atomic<int> writes{0}, held{0};
+  std::atomic<bool> cancelWanted{false}, cancelSeen{false};
+  int heldPolls = 0;   // cancelled() polls while writes are held and the count has not reached 100
+  h.progress = [&](const Counters& c) { if (c.done >= 100) cancelWanted = true; };
+  h.cancelled = [&]() {
+    // A held write can be an early file whose thread was descheduled before it: the count then
+    // stalls below 100 and the cancel is never asked for. run() polls about every 100 ms while
+    // it waits on that file, so 20 such polls ask for the cancel instead of waiting for good;
+    // 200 writes are already through by then, so the copy is still part way, never whole.
+    if (!cancelWanted && held > 0 && ++heldPolls >= 20) cancelWanted = true;
+    if (cancelWanted) cancelSeen = true;   // the copy may go on: no new file is started now
+    return cancelWanted.load();
+  };
+  h.io.write = [&](int fd, const void* b, size_t n) -> ssize_t {
+    if (++writes > 200 && !cancelSeen) {
+      held++;
+      while (!cancelSeen) usleep(1000);
+      held--;
+    }
+    return ::write(fd, b, n);
+  };
   const Result r = run({Pair{src, card}}, h);
+  EXPECT_GE(r.counters.done, 100);
   EXPECT_LT(r.counters.done, r.counters.total);
+  EXPECT_EQ(0, r.counters.fail);
   const auto copied = listFiles(card);
   EXPECT_GE((int)copied.size(), r.counters.hits);   // every counted copy is there
   EXPECT_LT(copied.size(), before.size());
