@@ -159,6 +159,8 @@ case "$mode" in
     suite libthimsy-shade thimsy-padd -C linux/src/libthimsy-shade check O="$out/libthimsy-shade"
     suite libthimsy-plane thimsy-padd -C linux/src/libthimsy-plane check O="$out/libthimsy-plane"
     suite libthimsy-plane-shell thimsy-padd -C linux/src/libthimsy-plane check-shell O="$out/libthimsy-plane"
+    # overlay-z's core tests (no libdrm/GL/SDL); the guard above replaces its own memory floor.
+    suite overlay-z thimsy-padd -C linux/tools/overlay-z check O="$out/overlay-z" MEM_FLOOR_KB=0
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1
