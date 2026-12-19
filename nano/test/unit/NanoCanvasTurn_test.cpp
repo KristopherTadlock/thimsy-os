@@ -15,7 +15,7 @@
  */
 
 // nano/NanoCanvasTurn.h: a canvas Nano draws turned, the Linux overlay over a portrait panel
-// (ORIENT, W40-D4a).
+// (ORIENT, W40-D4a), and the panel's flip correction on it (drm_flip_h/_v).
 
 #include "NanoCanvasTurn.h"
 
@@ -25,15 +25,16 @@ namespace ct = android::canvasturn;
 
 namespace {
 
-// drmBuildInstallMatrix's cases with no user flips (NanoMenuDrm.cpp): the rotated cases, and the
-// 0-degree install's PRIME y-flip.
-void install(int deg, float out[4]) {
+// drmBuildInstallMatrix's cases (NanoMenuDrm.cpp): the rotated cases, the 0-degree install's PRIME
+// y-flip, and the panel's flips on top (applyPanelFlips, as drmBuildInstallMatrix composes them).
+void install(int deg, float out[4], bool flipH = false, bool flipV = false) {
     switch (deg) {
         case 90:  out[0] = 0.0f;  out[1] = -1.0f; out[2] = 1.0f;  out[3] = 0.0f;  break;
         case 180: out[0] = -1.0f; out[1] = 0.0f;  out[2] = 0.0f;  out[3] = -1.0f; break;
         case 270: out[0] = 0.0f;  out[1] = 1.0f;  out[2] = -1.0f; out[3] = 0.0f;  break;
         default:  out[0] = 1.0f;  out[1] = -0.0f; out[2] = 0.0f;  out[3] = -1.0f; break;
     }
+    ct::applyPanelFlips(out, flipH, flipV);
 }
 
 struct Ndc {
@@ -96,6 +97,76 @@ TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPicture) {
     }
 }
 
+// The flip keys as drmEarlySplash reads them (drmReadFlipProps): 1, t, T, y, Y on; the rest off.
+TEST(CanvasTurn, PanelFlipOnReadsTheKeysAsTheSplashDoes) {
+    EXPECT_TRUE(ct::panelFlipOn("1"));
+    EXPECT_TRUE(ct::panelFlipOn("true"));
+    EXPECT_TRUE(ct::panelFlipOn("T"));
+    EXPECT_TRUE(ct::panelFlipOn("yes"));
+    EXPECT_TRUE(ct::panelFlipOn("Y"));
+    EXPECT_FALSE(ct::panelFlipOn("0"));
+    EXPECT_FALSE(ct::panelFlipOn(""));
+    EXPECT_FALSE(ct::panelFlipOn("false"));
+    EXPECT_FALSE(ct::panelFlipOn("on"));
+}
+
+// A flip mirrors its row of the matrix (initShaders' and drmBuildInstallMatrix's composition).
+TEST(CanvasTurn, ApplyPanelFlipsMirrorsEachRow) {
+    float m[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    ct::applyPanelFlips(m, false, false);
+    EXPECT_FLOAT_EQ(m[0], 1.0f);
+    EXPECT_FLOAT_EQ(m[3], 4.0f);
+    ct::applyPanelFlips(m, true, false);
+    EXPECT_FLOAT_EQ(m[0], -1.0f);
+    EXPECT_FLOAT_EQ(m[1], 2.0f);
+    EXPECT_FLOAT_EQ(m[2], -3.0f);
+    EXPECT_FLOAT_EQ(m[3], 4.0f);
+    ct::applyPanelFlips(m, false, true);
+    EXPECT_FLOAT_EQ(m[0], -1.0f);
+    EXPECT_FLOAT_EQ(m[1], -2.0f);
+    EXPECT_FLOAT_EQ(m[2], -3.0f);
+    EXPECT_FLOAT_EQ(m[3], -4.0f);
+}
+
+// With a flip set, the copied canvas is still the home's picture point for point, at every turn:
+// the overlay over a game faces and mirrors the way the home does.
+TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPictureWithFlips) {
+    const Ndc points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {-0.5f, 0.75f}, {0.25f, -1.0f}};
+    for (int deg : {0, 90, 180, 270}) {
+        for (bool flipH : {false, true}) {
+            for (bool flipV : {false, true}) {
+                float home[4], canvas[4];
+                install(deg, home, flipH, flipV);
+                ct::canvasMatrix(home, canvas);
+                for (const Ndc& p : points) {
+                    const Ndc a = times(home, p);
+                    const Ndc b = copied(times(canvas, p));
+                    EXPECT_FLOAT_EQ(a.x, b.x) << deg << " h=" << flipH << " v=" << flipV;
+                    EXPECT_FLOAT_EQ(a.y, b.y) << deg << " h=" << flipH << " v=" << flipV;
+                }
+            }
+        }
+    }
+}
+
+// A flip with no turn (a landscape panel that scans out mirrored): the canvas matrix is the mirror
+// itself, so nanoSetCanvasTurn takes it instead of leaving the identity.
+TEST(CanvasTurn, AFlipWithNoTurnIsTheMirror) {
+    float home[4], canvas[4];
+    install(0, home, true, false);
+    ct::canvasMatrix(home, canvas);
+    EXPECT_FLOAT_EQ(canvas[0], -1.0f);
+    EXPECT_FLOAT_EQ(canvas[1], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[2], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[3], 1.0f);
+    install(0, home, false, true);
+    ct::canvasMatrix(home, canvas);
+    EXPECT_FLOAT_EQ(canvas[0], 1.0f);
+    EXPECT_FLOAT_EQ(canvas[1], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[2], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[3], -1.0f);
+}
+
 // At no turn the canvas matrix is the identity the overlay has always drawn with.
 TEST(CanvasTurn, NoTurnIsTheIdentity) {
     float home[4], canvas[4];
@@ -112,6 +183,44 @@ TEST(CanvasTurn, SwapsAxes) {
     EXPECT_TRUE(ct::swapsAxes(90));
     EXPECT_FALSE(ct::swapsAxes(180));
     EXPECT_TRUE(ct::swapsAxes(270));
+}
+
+// The full-screen effects' half turn (CU-W40-D4-5): with the swap above it is the whole
+// fragment-space turn, the force-SurfaceFlinger branch's table in NanoMenuEffects.cpp (its
+// q == 1 and q == 2). A turned home takes it from the content turn, so every pairing of an
+// install rotation with a Screen Orientation turn samples the effect the way the menu faces:
+// the swap and the half turn together are the inverse of the content turn's rotation matrix,
+// in the shader's own arithmetic (swap, then flip each axis the half turn names).
+TEST(CanvasTurn, EffectHalfTurnIsTheOtherHalfOfTheFragmentTurn) {
+    EXPECT_FALSE(ct::effectHalfTurn(0));
+    EXPECT_TRUE(ct::effectHalfTurn(90));
+    EXPECT_TRUE(ct::effectHalfTurn(180));
+    EXPECT_FALSE(ct::effectHalfTurn(270));
+    EXPECT_FALSE(ct::effectHalfTurn(360));
+    EXPECT_FALSE(ct::effectHalfTurn(-90));   // 270
+    EXPECT_TRUE(ct::effectHalfTurn(-180));   // 180
+    EXPECT_FALSE(ct::effectHalfTurn(45));    // not a turn
+    // The shader's sampling (NanoMenuShaders.cpp), on a point of the target: swap, then the flips.
+    auto sample = [](int deg, float u, float v) {
+        float x = ct::swapsAxes(deg) ? v : u;
+        float y = ct::swapsAxes(deg) ? 1.0f - u : v;
+        if (ct::effectHalfTurn(deg)) { x = 1.0f - x; y = 1.0f - y; }
+        return Ndc{x, y};
+    };
+    // A logical point, turned into the target by the content turn's matrix, samples back to itself.
+    for (int install : {0, 90, 180, 270}) {
+        for (int home : {0, 90, 180, 270}) {
+            const int content = ct::contentTurn(install, home);
+            float r[4];
+            ct::rotationMatrix(content, r);
+            for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
+                const Ndc t = times(r, p);                    // the target's NDC
+                const Ndc got = sample(content, (t.x + 1.0f) / 2.0f, (t.y + 1.0f) / 2.0f);
+                EXPECT_FLOAT_EQ(got.x, (p.x + 1.0f) / 2.0f) << install << "+" << home;
+                EXPECT_FLOAT_EQ(got.y, (p.y + 1.0f) / 2.0f) << install << "+" << home;
+            }
+        }
+    }
 }
 
 // ORIENT (W40-D4b): the Screen Orientation row's turn, as WindowManager turns a landscape display.
