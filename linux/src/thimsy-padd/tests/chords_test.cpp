@@ -24,8 +24,9 @@ namespace {
 constexpr int kPad = Chords::kBuiltIn;
 constexpr int64_t kMs = Chords::kMs;
 
-// The function button's state (a Function action) comes with every press of it: "" here, which the
-// fixture leaves out of actions; its tests read fnStates.
+// The function button's state (a Function action) and its clean hold (a FunctionHold action) come
+// with every press of it: "" here, which the fixture leaves out of actions; their tests read
+// fnStates and holdStates.
 std::string fmt(const ChordAction& a) {
     switch (a.kind) {
         case ChordAction::Kind::Summon: return "summon " + std::to_string(a.summon) + " " + std::to_string(a.controller);
@@ -35,6 +36,7 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Shader: return "shader " + std::to_string(a.controller);
         case ChordAction::Kind::Back: return "back " + std::to_string(a.key);
         case ChordAction::Kind::Function: return "";
+        case ChordAction::Kind::FunctionHold: return "";
         case ChordAction::Kind::Menu: return "menu " + std::to_string(a.controller);
         case ChordAction::Kind::GoHome: return std::string("go-home") + (a.quitSent ? " quit-sent" : "");
     }
@@ -65,12 +67,15 @@ class ChordsTest : public ::testing::Test {
     void take(const std::vector<ChordAction>& out) {
         for (const ChordAction& a : out) {
             if (a.kind == ChordAction::Kind::Function) fnStates.push_back(a.down ? "fn 1" : "fn 0");
+            else if (a.kind == ChordAction::Kind::FunctionHold)
+                holdStates.push_back(a.down ? "hold " + std::to_string(a.holdSinceMs) : "hold 0");
             else actions.push_back(fmt(a));
         }
     }
     Chords chords;
     std::vector<std::string> actions;
-    std::vector<std::string> fnStates;  // the function button's state as it went out
+    std::vector<std::string> fnStates;    // the function button's state as it went out
+    std::vector<std::string> holdStates;  // the clean hold as it went out ("hold <since ms>", "hold 0")
 };
 
 using padd_test::Strings;
@@ -787,6 +792,143 @@ TEST_F(ChordsTest, VolumeAsBrightnessIsAChord) {
     EXPECT_EQ(actions, Strings{"summon 1 -1"});
 }
 
+// The clean hold for thimsy-rescue (PLAN D5, CU-W40-D13-4): published at the press with its start,
+// ended by the release. The tap still summons, and the hold to quit still quits at 3 s (the
+// published hold ends there too, so thimsy-rescue never times past it).
+TEST_F(ChordsTest, ACleanHoldGoesOutWithItsStart) {
+    key(kPad, BTN_MODE, true, 1000);
+    EXPECT_TRUE(chords.functionHoldShown());
+    tick(2500);
+    key(kPad, BTN_MODE, false, 2600);
+    EXPECT_FALSE(chords.functionHoldShown());
+    EXPECT_EQ(holdStates, (Strings{"hold 1000", "hold 0"}));
+    EXPECT_EQ(actions, Strings{"summon 1 -1"});
+
+    holdStates.clear();
+    key(kPad, BTN_MODE, true, 5000);
+    tick(7999);
+    EXPECT_TRUE(actions.size() == 1);
+    tick(8000);  // the hold to quit, as before
+    EXPECT_EQ(actions, (Strings{"summon 1 -1", "quit -1"}));
+    EXPECT_EQ(holdStates, (Strings{"hold 5000", "hold 0"}));
+    key(kPad, BTN_MODE, false, 8100);
+    EXPECT_EQ(holdStates, (Strings{"hold 5000", "hold 0"}));  // no second end
+}
+
+// A chord ends the clean hold: a hotkey key, the shader's Select, a second function button, and
+// the session's fn_used (Volume as brightness) alike. So does another key already held at the
+// press: that hold is never published, though its release still summons.
+TEST_F(ChordsTest, AChordEndsTheCleanHold) {
+    key(kPad, BTN_MODE, true, 0);
+    key(kPad, BTN_TR, true, 100);
+    key(kPad, BTN_TR, false, 150);
+    key(kPad, BTN_MODE, false, 200);
+    EXPECT_EQ(holdStates, (Strings{"hold 0", "hold 0"}));
+
+    holdStates.clear();
+    key(kPad, BTN_MODE, true, 1000);
+    key(2, BTN_MODE, true, 1100);  // a second function button
+    key(2, BTN_MODE, false, 1200);
+    key(kPad, BTN_MODE, false, 1300);
+    EXPECT_EQ(holdStates, (Strings{"hold 1000", "hold 0"}));
+
+    holdStates.clear();
+    key(kPad, BTN_MODE, true, 2000);
+    ChordConfig c = chords.config();
+    c.fnUsed = "1";
+    chords.setConfig(c);
+    tick(2100);  // the router's next pass publishes the end
+    key(kPad, BTN_MODE, false, 2200);
+    EXPECT_EQ(holdStates, (Strings{"hold 2000", "hold 0"}));
+
+    holdStates.clear();
+    actions.clear();
+    key(kPad, BTN_TR, true, 3000);  // held before the function button
+    key(kPad, BTN_MODE, true, 3100);
+    key(kPad, BTN_TR, false, 3200);
+    tick(6000);
+    EXPECT_TRUE(holdStates.empty());
+    key(kPad, BTN_MODE, false, 6100);
+    EXPECT_TRUE(holdStates.empty());
+}
+
+// No clean hold where thimsy-rescue cannot act on it: the menu shown (or opening under the hold),
+// no Nano menu over the game, the button given to games, and on the home.
+TEST_F(ChordsTest, NoCleanHoldWhereTheRescueCannotUseIt) {
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 0);
+    key(kPad, BTN_MODE, false, 100);
+    chords.setMenuShown(false);
+    EXPECT_TRUE(holdStates.empty());
+
+    // The menu opens under a clean hold (a summon from elsewhere): the hold ends.
+    key(kPad, BTN_MODE, true, 1000);
+    chords.setMenuShown(true);
+    tick(1100);
+    key(kPad, BTN_MODE, false, 1200);
+    chords.setMenuShown(false);
+    EXPECT_EQ(holdStates, (Strings{"hold 1000", "hold 0"}));
+
+    holdStates.clear();
+    ChordConfig c = chords.config();
+    c.overlay = false;  // no Nano menu over this game: the tap asks the game's own menu
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 2000);
+    key(kPad, BTN_MODE, false, 2100);
+    EXPECT_TRUE(holdStates.empty());
+    c.overlay = true;
+    c.fnToSystem = false;  // the button is the game's
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 3000);
+    key(kPad, BTN_MODE, false, 3100);
+    EXPECT_TRUE(holdStates.empty());
+
+    c.fnToSystem = true;
+    chords.setConfig(c);
+    chords.setGameRunning(false);  // the home: Nano's own chords
+    key(kPad, BTN_MODE, true, 4000);
+    chords.setGameRunning(true);
+    tick(4100);
+    key(kPad, BTN_MODE, false, 4200);
+    EXPECT_TRUE(holdStates.empty());
+}
+
+// A Nano menu over the game arriving under a hold already running (the overlay's path published
+// late in a launch) publishes the hold from then, not from the press: thimsy-rescue gets its whole
+// 2 s, never a hold already old enough to take over. Losing and regaining it restarts the same way.
+TEST_F(ChordsTest, ALateMenuOverTheGameStartsThePublishedHoldThen) {
+    ChordConfig c = chords.config();
+    c.overlay = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 1000);
+    tick(2500);
+    EXPECT_TRUE(holdStates.empty());
+    c.overlay = true;
+    chords.setConfig(c);
+    tick(2600);  // the router's next pass publishes it, timed from here
+    EXPECT_EQ(holdStates, Strings{"hold 2600"});
+    c.overlay = false;
+    chords.setConfig(c);
+    tick(2700);
+    c.overlay = true;
+    chords.setConfig(c);
+    tick(2800);
+    EXPECT_EQ(holdStates, (Strings{"hold 2600", "hold 0", "hold 2800"}));
+    key(kPad, BTN_MODE, false, 2900);
+}
+
+// The emergency ends the clean hold too (Hold to Quit off: only the 10 s hold gives the pad back).
+TEST_F(ChordsTest, TheEmergencyEndsTheCleanHold) {
+    ChordConfig c = chords.config();
+    c.quitHold = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 0);
+    tick(10000);
+    EXPECT_EQ(actions, Strings{"emergency -1"});
+    EXPECT_EQ(holdStates, (Strings{"hold 0", "hold 0"}));
+    key(kPad, BTN_MODE, false, 10100);
+}
+
 // Back (P-31, HOTKEYS.md "Back acts when it is let go") on a device that declares it: KEY_BACK on
 // the built-in pad, next to its function button.
 class BackTest : public ChordsTest {
@@ -975,6 +1117,8 @@ TEST_F(SharedBackTest, ATapIsBackAHoldTheQuickMenuALongerHoldQuits) {
     key(kPad, KEY_BACK, false, 7100);
     EXPECT_EQ(actions, (Strings{"back " + std::to_string(KEY_BACK), "summon 1 -1", "quit -1"}));
     EXPECT_EQ(fnStates, (Strings{"fn 1", "fn 0", "fn 1", "fn 0", "fn 1", "fn 0"}));
+    // Back as the function button publishes its clean hold the same way (CU-W40-D13-4).
+    EXPECT_EQ(holdStates, (Strings{"hold 0", "hold 0", "hold 2000", "hold 0", "hold 4000", "hold 0"}));
 }
 
 // Back held 3 s where it doubles as the function button: the guarantee waits 1.5 s more, after the
@@ -990,6 +1134,18 @@ TEST_F(SharedBackTest, HeldItGoesHomeAfterTheFunctionButtonsHoldToQuit) {
     EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
     key(kPad, KEY_BACK, false, 5000);
     EXPECT_EQ(actions.size(), 2u);
+}
+
+// A menu opening under the hold (thimsy-rescue's CPU menu at 2 s, CU-W40-D13-4) cancels the hold
+// to quit and the go-home guarantee both: keeping Back down under the menu quits nothing.
+TEST_F(SharedBackTest, AMenuOpeningUnderTheHoldCancelsQuitAndGoHome) {
+    key(kPad, KEY_BACK, true, 0);
+    chords.setMenuShown(true);  // the CPU menu, at the 2 s hold
+    tick(10000);
+    EXPECT_TRUE(actions.empty());
+    EXPECT_EQ(holdStates, (Strings{"hold 0", "hold 0"}));
+    key(kPad, KEY_BACK, false, 10100);
+    EXPECT_TRUE(actions.empty());
 }
 
 TEST_F(SharedBackTest, WithNoHoldToQuitItsReleaseAfterGoingHomeOpensNothing) {

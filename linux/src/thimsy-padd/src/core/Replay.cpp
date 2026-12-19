@@ -244,8 +244,9 @@ void Replayer::lights(int id, int player) {
 }
 
 void Replayer::chord(const ChordAction& a, int player) {
-    // The function button's state shows as its store write (sys.thimsy.padd.fn) alone.
-    if (a.kind == ChordAction::Kind::Function) return;
+    // The function button's state and its clean hold show as their store writes
+    // (sys.thimsy.padd.fn, sys.thimsy.padd.fn_hold) alone.
+    if (a.kind == ChordAction::Kind::Function || a.kind == ChordAction::Kind::FunctionHold) return;
     out_ << stamp() << "chord ";
     switch (a.kind) {
         case ChordAction::Kind::Summon: out_ << "summon " << a.summon; break;
@@ -255,6 +256,7 @@ void Replayer::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Shader: out_ << "shader"; break;
         case ChordAction::Kind::Back: out_ << "back"; break;
         case ChordAction::Kind::Function: break;
+        case ChordAction::Kind::FunctionHold: break;
         case ChordAction::Kind::Menu: out_ << "menu"; break;
         case ChordAction::Kind::GoHome: out_ << "go-home" << (a.quitSent ? " quit-sent" : ""); break;
     }

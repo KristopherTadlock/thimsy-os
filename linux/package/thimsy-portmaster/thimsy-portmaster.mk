@@ -48,7 +48,15 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 	oga_controls retrodeck muos *.armhf *.x86_64 libs.x86_64
 
 # /usr/share/thimsy/portmaster/PortMaster   the release, with .thimsy-pin
-# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port}
+# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py}
+# /usr/share/thimsy/portmaster/mod_Thimsy.txt
+#                                            Thimsy's platform file (MIT, this
+#                                            package's own): portmaster-prepare
+#                                            copies it into the control folder
+#                                            at every start, where a port
+#                                            sources it as mod_${CFW_NAME}.txt
+#                                            (CFW_NAME is Thimsy from
+#                                            /etc/os-release; research 3.3)
 # /roms/ports -> /storage/ports             ES-DE's and PortMaster's folder
 define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 	rm -rf $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster
@@ -59,10 +67,12 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 			-exec rm -rf {} + || exit 1; \
 	done
 	echo "$(THIMSY_PORTMASTER_VERSION)" > $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster/.thimsy-pin
-	for f in portmaster-prepare start run-port; do \
+	for f in portmaster-prepare start run-port gamelist-merge.py; do \
 		$(INSTALL) -D -m 0755 $(THIMSY_PORTMASTER_PKGDIR)/$$f \
 			$(TARGET_DIR)/usr/share/thimsy/portmaster/$$f || exit 1; \
 	done
+	$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/mod_Thimsy.txt \
+		$(TARGET_DIR)/usr/share/thimsy/portmaster/mod_Thimsy.txt
 	mkdir -p $(TARGET_DIR)/roms
 	ln -sfn /storage/ports $(TARGET_DIR)/roms/ports
 endef

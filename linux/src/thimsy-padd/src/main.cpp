@@ -446,6 +446,8 @@ void Daemon::chord(const ChordAction& a, int player) {
             break;
         case ChordAction::Kind::Function:
             break;  // every press of the button: its store key is the record
+        case ChordAction::Kind::FunctionHold:
+            break;  // a clean hold's start or end: its store key is the record
         case ChordAction::Kind::Menu:
             say("hotkey tap (player %d): no Nano menu over this game, the profile's menu action", player);
             break;
@@ -1126,8 +1128,10 @@ int Daemon::run() {
         // earlier padd or Nano left in the key, which is only its mirror now.
         control_->set(kInterceptKey, "0");
         // An earlier padd may have stopped with the function button held: the session would turn
-        // every Volume press into brightness (sys.thimsy.padd.fn, C-9b).
+        // every Volume press into brightness (sys.thimsy.padd.fn, C-9b), and thimsy-rescue would
+        // time a hold nobody is making (sys.thimsy.padd.fn_hold, CU-W40-D13-4).
         control_->set(thimsy::padd::kFnKey, "");
+        control_->set(thimsy::padd::kFnHoldKey, "");
     } else {
         say("no config store (%s): intercept, ABXY Swap and the hotkeys are unavailable", err.c_str());
     }
@@ -1288,6 +1292,7 @@ int Daemon::run() {
     releaseKeyboards();
     touches_.clear();
     if (control_) control_->set(thimsy::padd::kFnKey, "");
+    if (control_) control_->set(thimsy::padd::kFnHoldKey, "");
     // No padd, no intercept: the mirror says so.
     if (control_) control_->set(kInterceptKey, "0");
     // Each mirror goes (UI_DEV_DESTROY) and its grab ends; then each external pad's node is put
