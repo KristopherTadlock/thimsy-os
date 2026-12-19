@@ -36,6 +36,8 @@ QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q
 # Each program: the helper's sources and its test.
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
+    # owner54-7: the image's YabaSanshiro 2 build in place of an older one, at the home (NanoAppRefresh).
+    "apprefresh": ("NanoAppRefresh.h", "NanoAppRefresh.cpp", "test/unit/NanoAppRefresh_test.cpp"),
     "usbguard": ("NanoUsbGuard.h", "NanoUsbGuard.cpp", "test/unit/NanoUsbGuard_test.cpp"),
     "writebuffer": ("NanoWriteBuffer.h", "NanoWriteBuffer.cpp", "test/unit/NanoWriteBuffer_test.cpp"),
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
@@ -577,7 +579,8 @@ class HostTests(util.TestCase):
                       menu)
         # Back at the home in the overlay (app_launched 1 -> 0): the same three.
         self.assertIn("            if (mOverlayMode && sAlPrev && !sAlVal) {\n                hakuxFoldersFollow();\n"
-                      "                romSeedFollow();\n                malisx2up::maliSx2UpgradeFollow();\n            }\n",
+                      "                romSeedFollow();\n                malisx2up::maliSx2UpgradeFollow();\n"
+                      "                nanoapprefresh::appRefreshFollow();\n            }\n",
                       menu)
         glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuMaliSx2.cpp")
         self.assertIsNotNone(glue)
@@ -895,6 +898,27 @@ class HostTests(util.TestCase):
         for name in ("HotkeyCombo.ResolveSharedCases", "HotkeyCombo.ButtonsAndSlots", "HotkeyCombo.ChordSharedCases",
                      "HotkeyCombo.ResetKeepsThePair", "HotkeyCombo.RetroArchMenuComboSharedCases"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_app_refresh(self):
+        """Owner 2026-12-18, "use the newest yabasanshiro build": an installed YabaSanshiro 2 that is not the image's
+        file is replaced in place with pm install -r (Thimsy's builds keep its versionCode, so Android never takes
+        a new one as newer, and an Update does not run setup's install); the image's own build, an app not
+        installed or not listed is left; a running app or a game starting waits; a newer or differently signed
+        app is the user's for good; only a plain image path reaches pm's command line."""
+        proc = self.build_and_run("apprefresh")
+        for name in ("AppRefresh.TheImagesApkAndTheInstalledBase", "AppRefresh.AnOlderBuildIsReplacedInPlace",
+                     "AppRefresh.TheImagesBuildOrNoneIsLeft", "AppRefresh.RunningOrAGameStartingWaits",
+                     "AppRefresh.ANewerOrDifferentlySignedAppIsTheUsers",
+                     "AppRefresh.ThePackageServiceNotAnsweringWaits", "AppRefresh.TheLaunchIsToldWhileItInstalls"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("[  FAILED  ]", proc.stdout)
+        # A launch of the app waits while Nano installs it (pm freezes the package meanwhile).
+        patch = util.slurp(PATCH, text=True)
+        launch = arrangement.shipped_text(patch, f"{NANO}/NanoSdMove.cpp")
+        self.assertIn("    if (pkg.empty()) return;\n    // owner54-7", launch)
+        self.assertIn("    nanoapprefresh::waitWhileInstalling(pkg);\n", launch)
+        glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuAppRefresh.cpp")
+        self.assertIn("sInstalling = pkg;", glue)
 
     def test_typec(self):
         """And the dock notices (item docknotice, build 43): a dock the Cube powers that sets up

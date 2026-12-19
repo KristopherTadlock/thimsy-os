@@ -310,6 +310,11 @@ content URI) are unchanged. Nano starts a game by file path (the app's own
 `FileNameEx`), and the app is on the All files access lists. Setup's BIOS
 installer copies the Saturn BIOS into its app folder and sets its BIOS setting (BIOS.md, Saturn);
 without it the app runs a built-in BIOS that cannot start most games.
+An install updated from an earlier build gets the image's build by itself: Nano
+replaces an older Thimsy build in place at the home (its data kept, never while
+it runs; a launch through Nano during the install waits for it), as Android
+does not take a build of the same version as newer (OWNER_DECISIONS_45.md
+owner54-7).
 
 YabaSanshiro 2 has **custom shaders** (since Thimsy build 6, patch
 `0010-custom-shader.sh`). In its Settings (and per game in the game's own
