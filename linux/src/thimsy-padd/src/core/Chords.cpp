@@ -114,6 +114,11 @@ void Chords::setMenuShown(bool shown) {
     if (shown == shown_) return;
     shown_ = shown;
     holdAt_ = quitButtonAt_ = comboHoldAt_ = -1;
+    // A menu opening under a function-button hold (the CPU menu at 2 s, CU-W40-D13-4, or a summon
+    // from elsewhere) also ends a shared Back's go-home guarantee: keeping the button down under
+    // the menu must not quit the game at 4.5 s. A plain Back's guarantee stands (its menu is the
+    // guarantee's own end, and a press made with the menu shown arms it again in backPress).
+    if (shown && armed_ && functionHeld()) goHomeAt_ = -1;
     // A function button held across the switch made the switch: its release opens nothing.
     if (functionHeld()) chordUsed_ = true;
     // A Back held across it sends nothing either.
@@ -504,7 +509,7 @@ void Chords::publishFunction(std::vector<ChordAction>* out) {
     out->push_back(a);
 }
 
-void Chords::publishHold(std::vector<ChordAction>* out) {
+void Chords::publishHold(int64_t nowNs, std::vector<ChordAction>* out) {
     // The clean hold (CU-W40-D13-4): armed on its own over a game, the menu hidden, a Nano menu
     // over the game for thimsy-rescue to draw the CPU menu through, and not used in a chord. Any
     // of those ending (a chord key, fn_used, the menu opening, the hold to quit, the emergency,
@@ -518,7 +523,10 @@ void Chords::publishHold(std::vector<ChordAction>* out) {
     a.kind = ChordAction::Kind::FunctionHold;
     a.down = on;
     a.controller = fnController_;
-    a.holdSinceMs = on ? fnDownAt_ / kMs : 0;
+    // Timed from when the hold became publishable, which is the press itself (keys() publishes in
+    // the press's own call) unless a Nano menu over the game arrived under a hold already running:
+    // thimsy-rescue then gets its whole 2 s from then, never a hold that is already old enough.
+    a.holdSinceMs = on ? nowNs / kMs : 0;
     out->push_back(a);
 }
 
@@ -544,7 +552,7 @@ std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edge
         if (press(controller, p.second, nowNs, out)) keep.insert(p.first);
     }
     publishFunction(out);
-    publishHold(out);
+    publishHold(nowNs, out);
     return keep;
 }
 
@@ -641,7 +649,7 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
         action(ChordAction::Kind::Emergency, kBuiltIn, out);
     }
     publishFunction(out);
-    publishHold(out);
+    publishHold(nowNs, out);
 }
 
 int64_t Chords::nextDeadlineNs() const {

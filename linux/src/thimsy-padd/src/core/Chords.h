@@ -316,7 +316,7 @@ class Chords {
     // Sends the function button's state when it changed.
     void publishFunction(std::vector<ChordAction>* out);
     // Sends the clean hold's start or end when it changed (thimsy-rescue's D5 take-over).
-    void publishHold(std::vector<ChordAction>* out);
+    void publishHold(int64_t nowNs, std::vector<ChordAction>* out);
     bool press(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     void release(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
 
