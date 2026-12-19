@@ -2,7 +2,7 @@
 2026-12-08, item wifipw; OWNER_DECISIONS_45.md wifipw-1..8).
 
 The decision logic (the reason Android gives, the verdict, the words) is NanoWifiResult.h with its host
-test in test_nano_units.py. These pins read the wiring from the sources patches/thimsy/0001-thimsy.patch
+test in test_nano_units.py. These pins read the wiring from the sources the Thimsy patch
 creates: the connect functions publish an outcome instead of discarding it, the Wi-Fi list and the
 wizard's Save page show it, the switch checks the network, and every new string is translated.
 """
@@ -40,7 +40,7 @@ def body(text, signature):
 class WifiPassword(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(units.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def src(self, rel):
         """What the patch leaves of REL: the whole file for one it creates, else the lines its hunks

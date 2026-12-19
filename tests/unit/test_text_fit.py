@@ -11,7 +11,7 @@ on one line each, in every language, with the line that says how to close them (
 about the main screen in the message box. So do Move to Other Screen's messages (dual_screen_43_plan.md
 section 6), one line each in the message box.
 
-Uses Nano's own wrap (NanoTextWrap.cpp as patches/thimsy/0001-thimsy.patch creates it, built with
+Uses Nano's own wrap (NanoTextWrap.cpp as the Thimsy patch creates it, built with
 g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
 as measureText does: each advance rounded to whole pixels at the raster size. The geometry is
 layoutCompute's (NanoMenuPS3Layout.cpp), drawDesc's and drawPhotoBanner's at the default menu zoom
@@ -29,7 +29,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 NANO = "frameworks/base/cmds/gammaos-nano"
 REL_MENU = NANO + "/NanoMenuPS3Menu.cpp"
 REL_I18N = NANO + "/ps3xmb/i18n/"
@@ -312,7 +311,7 @@ def translations(sections, key):
 class Strings(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
 
     def test_the_menu_uses_them(self):
         added = literals(monaudio.added(self.sections[REL_MENU]))
@@ -363,7 +362,7 @@ class Strings(util.TestCase):
 class Fit(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
@@ -432,7 +431,7 @@ class Fit(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         work = tempfile.mkdtemp(prefix="thimsy-textfit-")
         try:
             srcs = []
@@ -500,7 +499,7 @@ class MainScreen(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
@@ -597,12 +596,12 @@ class MoveApp(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
     def test_nano_uses_them(self):
-        header = literals(arrangement.new_file(util.slurp(PATCH, text=True), REL_MOVEAPP))
+        header = literals(arrangement.new_file(util.thimsy_patch(text=True), REL_MOVEAPP))
         for key in MOVE_MESSAGES:
             self.assertIn(key, header)
         self.assertIn(MOVE_ROW, literals(monaudio.added(self.sections[REL_MENU])))
@@ -639,7 +638,7 @@ class ArcadeSettings(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
@@ -648,7 +647,7 @@ class ArcadeSettings(util.TestCase):
         for key in (ARC_DESC, NEO_DESC) + ARC_LABELS:
             self.assertIn(key, menu)
         self.assertIn("mini:NEOGEO mini,classic:Classic", menu)
-        remap = arrangement.new_file(util.slurp(PATCH, text=True), NANO + "/NanoArcadeRemap.cpp")
+        remap = arrangement.new_file(util.thimsy_patch(text=True), NANO + "/NanoArcadeRemap.cpp")
         for key in ("Auto", "Core default", "Fight pad"):
             self.assertIn('"%s"' % key, remap)
 
@@ -700,7 +699,7 @@ class ArcadeSettings(util.TestCase):
 class DockNotice(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
@@ -774,7 +773,7 @@ def filled(fmt, args):
 class MoveGateText(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 

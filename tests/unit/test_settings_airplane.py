@@ -4,7 +4,7 @@ store global airplane_mode_on only, which turns no radio: Android's connectivity
 radios on its broadcast, which `cmd connectivity airplane-mode` sends. The toggle now runs that
 command after its write, off the render thread.
 
-The source is what patches/thimsy/0001-thimsy.patch leaves in NanoMenuSettingsTree.cpp.
+The source is what the Thimsy patch leaves in NanoMenuSettingsTree.cpp.
 """
 from tests import util
 from tests.unit import test_screen_arrangement as arrangement
