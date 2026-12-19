@@ -619,10 +619,13 @@ backup GPT at the card's end, and reads the image region back. The first
 boot (`D60firstboot`) formats the games drive exFAT and copies the
 pack-ins, as on a card written by any other tool. `--confirm-size` is the
 drive size the user approved; any other size is `drive_changed`. System
-disks, partitions and fixed internal disks are `drive_protected`; a card
+disks, partitions, fixed internal disks (eMMC included) and drives with
+anything mounted, in swap or held by dm/md/LVM are `drive_protected`; a card
 too small for the image plus a 64 MiB games drive is `drive_too_small`.
 Real-card writing is Linux-host only for now; other hosts answer
 `unsupported_host` until their drive enumeration and elevation land.
-Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N}`
+An old library's complete exFAT where the games drive goes is re-adopted
+(basic data, its own extent), never formatted, as D60firstboot does.
+Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false}`
 (`--dry-run` validates image and drive and reports `games_bytes` only).
 `catalog` devices gain `"linux": true|false`.

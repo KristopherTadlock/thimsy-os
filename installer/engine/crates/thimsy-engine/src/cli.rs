@@ -355,6 +355,20 @@ fn dispatch(
             }
             let mut img = std::fs::File::open(&image)
                 .with_context(|| format!("opening the Linux image {}", image.display()))?;
+            // The image must not be the drive: writing it onto itself
+            // would destroy the source as it is read.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let (im, dm) = (img.metadata()?, std::fs::metadata(&drive)?);
+                if im.dev() == dm.dev() && im.ino() == dm.ino() {
+                    return Err(crate::EngineError::new(
+                        crate::Code::BadInput,
+                        "the image and the drive are the same file",
+                    )
+                    .into());
+                }
+            }
             if dry_run {
                 let gpt = sdcard::read_gpt(&mut img)?;
                 sdcard::check_linux_image(&gpt)?;
@@ -367,7 +381,20 @@ fn dispatch(
                     .write(true)
                     .open(&drive)
                     .with_context(|| format!("opening the drive {}", drive.display()))?;
-                // Re-check after opening: the handle is what we write.
+                // Re-check after opening, and that the handle is the
+                // drive that was checked (not a swapped path).
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
+                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+                        return Err(crate::EngineError::new(
+                            crate::Code::DriveChanged,
+                            "the drive changed before writing started",
+                        )
+                        .into());
+                    }
+                }
                 let again = sdcard::check_target(&drive, confirm_size)?;
                 if again.size != target.size {
                     return Err(crate::EngineError::new(
@@ -378,7 +405,8 @@ fn dispatch(
                 }
                 let r = sdcard::write_linux_card(&mut img, &mut disk, target.size, rep)?;
                 out(json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
-                    "image_sha256": r.image_sha256, "games_bytes": r.games_bytes}));
+                    "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
+                    "games_adopted": r.games_adopted}));
             }
         }
         Command::Drivers { device, install } => {
