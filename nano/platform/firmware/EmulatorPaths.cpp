@@ -96,6 +96,7 @@ bool romSeedInstalled(const std::string& package) {
     struct stat st;
     return stat(("/data/data/" + package).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
+bool romSeedWriterOnPlatform(const std::string& /*package*/) { return true; }
 
 // NanoMenuRomSeed.cpp's readyForSeeding test, before the seam, unchanged: storage, the drives apps
 // see and the bridge are up (a cold boot: the home starts before them).

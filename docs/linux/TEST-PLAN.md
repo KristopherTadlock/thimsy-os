@@ -513,3 +513,20 @@ Round 2 (2026-12-14):
 ## Android and Linux parity (OA-72)
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+### YabaSanshiro 2 on Linux (CU-YABA2-LINUX-1, 2026-12-19): written, host-checked
+
+- [ ] First Buildroot build: `yabasanshiro2` package (CMake `-DYAB_PORTS=thimsy
+  -DUSE_EGL=ON`, devMiyax dynarec asm for aarch64, libchdr from the pinned local
+  archive, SDL2 pkg-config, EGL/GLES link) in an image with
+  `features/yabasanshiro2.fragment`; `/usr/bin/yabasanshiro2` present.
+- [ ] Device: a Saturn game launches from Nano as the default player on a light
+  and a strong family (Beetle Saturn still a pick on the strong one); first
+  frame within the definition's timeout; audio via SDL; padd mapping (face
+  buttons, C on R1, Z on L1, triggers, d-pad, Start); F2 save / F4 load newest /
+  F6 fast-forward (swap interval 0, restored after) / F8 exit; custom shader
+  (filter=7) and a bad shader path falling back to the plain picture; square
+  panel centring; BIOS worker naming a recommended BIOS in the ini and
+  `bios=builtin` staying; backup RAM and states under
+  `/storage/.config/yabasanshiro2/`; button map showing the frontend's keymap;
+  the async renderer's second SDL context on KMSDRM.
