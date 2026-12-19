@@ -120,3 +120,30 @@ TEST(ReturnPlace, MalformedInputIsRefused) {
     EXPECT_FALSE(decode("|key", &id, &key));
     EXPECT_FALSE(decode("psx|", &id, &key));
 }
+
+// Item searchui52: a search opened from a game list's Game Options launches while the ES-DE home wears the
+// Minima theme (mEsdeTheme false, mEsdeSettingsMinima true). That is still the ES-DE home: the menu is placed
+// by the ES-DE cursor, and the place does not go in the property the ES-DE home never reads.
+TEST(ReturnPlace, TheEsdeHomeIsEitherFlag) {
+    EXPECT_TRUE(esdeHome(true, false));
+    EXPECT_TRUE(esdeHome(false, true));    // the old rule (mEsdeTheme alone) said "not ES-DE" here
+    EXPECT_FALSE(esdeHome(false, false));
+}
+
+TEST(ReturnPlace, ThePropertyIsOnlyForAHomeWithNoPlaceOfItsOwn) {
+    EXPECT_TRUE(usesProperty(true, false, false, false));    // XMB, Minima
+    EXPECT_FALSE(usesProperty(false, false, false, false));  // this process stays
+    EXPECT_FALSE(usesProperty(true, true, false, false));    // ES-DE
+    EXPECT_FALSE(usesProperty(true, false, true, false));    // ES-DE lent to Minima: the same home
+    EXPECT_FALSE(usesProperty(true, false, false, true));    // DSi
+}
+
+// The place a search hit gets is the hit's own game in every entry state: the lists the search was opened
+// from play no part in it.
+TEST(ReturnPlace, TheHitsOwnGameWhateverTheListItWasOpenedFromHeld) {
+    // The list the search was opened from held game 0 of nes; the hit is game 2 of psx.
+    const Place p = resolve(lists(), "psx", "/sdcard/roms/psx/Mario.cue", sameSpelling);
+    EXPECT_EQ(p.kind, Kind::Exact);
+    EXPECT_EQ(p.sys, 1);
+    EXPECT_EQ(p.game, 2);
+}

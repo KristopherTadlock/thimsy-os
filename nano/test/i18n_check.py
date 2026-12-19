@@ -135,6 +135,42 @@ def decode_c_literal(body):
     return bytes(b)
 
 
+CALL_OPEN = re.compile(r'[A-Za-z_][\w:.>-]*\s*\(\s*$')
+COMPARED = re.compile(r'[=!]=\s*$')
+
+
+def without_other_strings(expr):
+    """expr without what is not text to translate: a literal compared with something (== "panel") and
+    the arguments of a nested call (refusalMessage("busy")); a ternary's two texts stay."""
+    out, i, n = [], 0, len(expr)
+    while i < n:
+        c = expr[i]
+        if c == '"':
+            m = LIT.match(expr, i)
+            end = m.end() if m else i + 1
+            if COMPARED.search(''.join(out)):
+                out.append(' ')
+            else:
+                out.append(expr[i:end])
+            i = end
+        elif c == '(' and CALL_OPEN.search(''.join(out) + '('):
+            depth = 0
+            while i < n:   # skip the whole call, strings and all
+                if expr[i] == '"':
+                    m = LIT.match(expr, i)
+                    i = m.end() if m else i + 1
+                    continue
+                depth += expr[i] == '('
+                depth -= expr[i] == ')'
+                i += 1
+                if depth == 0:
+                    break
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
 def literal_groups(expr):
     """Maximal runs of adjacent string literals in expr (both arms of a ternary are separate)."""
     groups, cur, pos = [], None, 0
@@ -202,12 +238,11 @@ def source_keys(nano):
     """English keys the sources translate: key -> 'file:line' of one use."""
     keys = {}
     for f in source_files(nano):
-        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
-            src = strip_comments(fh.read())
+        src = stripped_source(nano, f)
         pattern = (r'\b(trDyn|tfmt|fnText|comboText|comboName|EN_ONLY)\s*\(' if f == 'NanoMenuStrings.cpp'
                    else r'\b(trDyn|tfmt|fnText|comboText|comboName)\s*\(')
         for m in re.finditer(pattern, src):
-            for g in literal_groups(first_arg(src, m.end() - 1)):
+            for g in literal_groups(without_other_strings(first_arg(src, m.end() - 1))):
                 if g.strip():
                     keys.setdefault(g, '%s:%d' % (f, src.count('\n', 0, m.start()) + 1))
         # A module that leaves its text in English for the caller to translate lists every string in
@@ -235,6 +270,18 @@ BIOS_ROW = re.compile(r'\{"[a-z0-9_]+", SEC_[A-Z_]+, (?:true|false), %s, %s, "(?
                       r'"(?P<note>(?:[^"\\\n]|\\.)*)"\}' % (_LIT, _LIT))
 
 
+_STRIPPED = {}
+
+
+def stripped_source(nano, f):
+    """The text of Nano's file f without comments (read once: every check scans every file)."""
+    key = (os.path.abspath(nano), f)
+    if key not in _STRIPPED:
+        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
+            _STRIPPED[key] = strip_comments(fh.read())
+    return _STRIPPED[key]
+
+
 def source_files(nano):
     return sorted(f for f in os.listdir(nano)
                   if f.endswith(('.cpp', '.h', '.inc')) and not any(x in f for x in EXCL))
@@ -248,8 +295,7 @@ def fn_text_keys(nano, call='fnText'):
     """fnText() keys (or another such call's): key -> 'file:line' of one use."""
     keys = {}
     for f in source_files(nano):
-        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
-            src = strip_comments(fh.read())
+        src = stripped_source(nano, f)
         for m in re.finditer(r'\b%s\s*\(' % call, src):
             for g in literal_groups(first_arg(src, m.end() - 1)):
                 keys.setdefault(g, '%s:%d' % (f, src.count('\n', 0, m.start()) + 1))
@@ -275,8 +321,7 @@ def brand_literals(nano):
     """String literals naming the brand outside log calls and BRAND_ALLOWED: 'file:line: literal'."""
     out = []
     for f in source_files(nano):
-        with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
-            src = strip_comments(fh.read())
+        src = stripped_source(nano, f)
         logs = []
         for m in LOG_CALL.finditer(src):
             depth, i = 0, m.end() - 1   # the whole call: the brand may be in any argument
@@ -300,6 +345,71 @@ def brand_literals(nano):
                 continue
             out.append('%s:%d: %r' % (f, src.count('\n', 0, lm.start()) + 1, text))
     return out
+
+
+# ---- the microSD card's texts -----------------------------------------------------------------
+
+# A text the user reads about the card: a sentence or a label that names the card or internal
+# storage. It may reach the screen without a trDyn() round the literal (a dialog's body, a settings
+# row's description, a text chosen into a variable and translated where it is drawn), so every
+# literal of this kind is held to a translation, not only the ones a call names.
+CARD_WORDS = re.compile(r'micro ?SD|\bSD card|internal storage|\bcard\b', re.I)
+# Files whose card words are not shown text: only the BIOS catalogue, whose folder paths (slotWhere)
+# and the "Game Express CD Card" slot name are not shown on screen (its qualifier and note are, and
+# are checked as catalogue rows). /proc paths and lower-case log text elsewhere (the sound driver's
+# card%d, the shaders' logs) are already left out by card_literals.
+CARD_NOT_SHOWN = ('NanoBiosCatalog.cpp',)
+
+
+def call_spans(src, call_re):
+    """(start, end) of every call matching call_re in src (its whole argument list, strings aside)."""
+    spans = []
+    for m in call_re.finditer(src):
+        depth, i = 0, m.end() - 1
+        while i < len(src):
+            c = src[i]
+            if c in '"\'':
+                lm = (LIT if c == '"' else CHR).match(src, i)
+                i = lm.end() if lm else i + 1
+                continue
+            depth += c == '('
+            depth -= c == ')'
+            i += 1
+            if depth == 0:
+                break
+        spans.append((m.start(), i))
+    return spans
+
+
+def card_literals(nano):
+    """Texts about the card or internal storage the sources hold outside log lines (adjacent literals
+    joined, as the compiler does): text -> 'file:line'. Three words at least, not a path, a command or
+    a shader line, and not starting in lower case or as a path (a log or an identifier's text)."""
+    found = {}
+    for f in source_files(nano):
+        if f in CARD_NOT_SHOWN:
+            continue
+        src = stripped_source(nano, f)
+        logs = call_spans(src, LOG_CALL)
+        pos, cur, start = 0, None, 0
+        groups = []
+        for lm in LIT.finditer(src):
+            if cur is not None and src[pos:lm.start()].strip() == '':
+                cur += decode_c_literal(lm.group(1))
+            else:
+                if cur is not None:
+                    groups.append((start, cur))
+                cur, start = decode_c_literal(lm.group(1)), lm.start()
+            pos = lm.end()
+        if cur is not None:
+            groups.append((start, cur))
+        for at, raw in groups:
+            text = raw.decode('utf-8', 'replace')
+            if (not CARD_WORDS.search(text) or len(text.split()) < 3 or text[:1].islower() or text[:1] in '/.~'
+                    or any(x in text for x in (';', '{', '/proc', '/sys', '/data')) or any(a <= at < b for a, b in logs)):
+                continue
+            found.setdefault(text, '%s:%d' % (f, src.count('\n', 0, at) + 1))
+    return found
 
 
 # ---- locating the files -----------------------------------------------------------------------
@@ -421,6 +531,39 @@ class I18nCheck(unittest.TestCase):
                 langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
                 probs.append('%r (%s) missing in %s' % (k, where, langs))
         self.assertFalse(probs, report(probs, 'source strings with no translation'))
+
+    def test_card_texts_translated(self):
+        """Every text the sources hold about the microSD card or internal storage has a translation in
+        every language, whatever call (or none) carries it to the screen: the card's notices must not
+        show in English."""
+        nano = find_source_dir(NANO_ARG)
+        if not nano:
+            self.skipTest('Nano sources not reachable')
+        probs = []
+        for k, where in sorted(card_literals(nano).items()):
+            missing = [lang for lang in self.t.langs
+                       if not (isinstance(self.t.tables[lang].get(k), str) and self.t.tables[lang].get(k))]
+            if missing:
+                langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
+                probs.append('%r (%s) missing in %s' % (k, where, langs))
+        self.assertFalse(probs, report(probs, 'card texts with no translation'))
+
+    def test_card_texts_are_whole_sentences(self):
+        """A card text is one key, never English pieces put together at run time: a trDyn() argument
+        is a literal (or a choice between literals), not a sum of strings with words in them."""
+        nano = find_source_dir(NANO_ARG)
+        if not nano:
+            self.skipTest('Nano sources not reachable')
+        probs = []
+        for f in source_files(nano):
+            if f in CARD_NOT_SHOWN:
+                continue
+            src = stripped_source(nano, f)
+            for m in re.finditer(r'\btrDyn\s*\(', src):
+                arg = first_arg(src, m.end() - 1)
+                if re.search(r'"\s*\+|\+\s*"', arg) and CARD_WORDS.search(arg):
+                    probs.append('%s:%d: %s' % (f, src.count('\n', 0, m.start()) + 1, ' '.join(arg.split())[:100]))
+        self.assertFalse(probs, report(probs, 'card texts translated in pieces'))
 
     def test_function_name_placeholders(self):
         nano = find_source_dir(NANO_ARG)

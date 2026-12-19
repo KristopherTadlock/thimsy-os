@@ -106,7 +106,10 @@ TEST(HakuxSetup, FolderOf) {
   }
   for (const char* p : {"/storage/1A2B-3C4D/xbox", "/data/media/0/ROMs", "/data/media/0/ROMs/xbox/saves",
                         "/data/media/0/Games/xbox", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
-                        "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/x.box", "/data/media/0/ROMs/..",
+                        "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/..", "/data/media/0/ROMs/.",
+                        "/data/media/0/ROMs/a|b", "/data/media/0/ROMs/a:b", "/data/media/0/ROMs/a\\b",
+                        "/data/media/0/ROMs/a\tb", "/data/media/0/ROMs/xbox ", "/data/media/0/ROMs/ xbox",
+                        "/data/media/0/ROMs/\xe9" "t\xe9", "/data/media/0/ROMs/a\xc0\xaf" "b", "/data/media/0/ROMs/\xed\xa0\x80",
                         "relative/ROMs/xbox", ""})
     EXPECT_FALSE(folderOf(p, &f)) << p;
 }
@@ -119,6 +122,18 @@ TEST(HakuxSetup, LongFolderNamesAndTheCubesCardAreGiven) {
   EXPECT_EQ((Folder{cube, "ROMs/xbox"}), f);
   ASSERT_TRUE(folderOf("/mnt/media_rw/" + cube + "/roms/" + n64, &f));
   EXPECT_EQ((Folder{cube, "ROMs/" + n64}), f);
+  // The RG Cube's card (drives52): its folders have spaces; hakuX was never given "Roms/Microsoft Xbox"
+  // before. The parent is spelled ROMs/ as for every folder hakuX was given (the card ignores case).
+  ASSERT_TRUE(folderOf("/storage/" + cube + "/Roms/Microsoft Xbox", &f));
+  EXPECT_EQ((Folder{cube, "ROMs/Microsoft Xbox"}), f);
+  EXPECT_EQ(std::string(kTree) + cube + "%3AROMs%2FMicrosoft%20Xbox", folderUri(f));
+  Folder back;
+  ASSERT_TRUE(uriFolder(folderUri(f), &back));
+  EXPECT_EQ(f, back);
+  ASSERT_TRUE(folderOf("/data/media/0/ROMs/x.box", &f));
+  EXPECT_EQ((Folder{"primary", "ROMs/x.box"}), f);
+  ASSERT_TRUE(folderOf("/data/media/0/ROMs/\xc3\xa9t\xc3\xa9", &f));   // UTF-8 names are names
+  EXPECT_EQ((Folder{"primary", "ROMs/\xc3\xa9t\xc3\xa9"}), f);
   ASSERT_TRUE(folderOf("/data/media/0/ROMs/Microsoft_Xbox_Original_Games_Collection", &f));
   EXPECT_EQ((Folder{"primary", "ROMs/Microsoft_Xbox_Original_Games_Collection"}), f);
 }

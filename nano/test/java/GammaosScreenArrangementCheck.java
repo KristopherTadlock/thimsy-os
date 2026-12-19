@@ -598,6 +598,87 @@ public final class GammaosScreenArrangementCheck {
         badHeader[127] = (byte) (badHeader[127] + 0xff);
         check("EDID bad header", "null", parsed(badHeader));
         check("EDID short", "null", parsed(Arrays.copyOf(ktc, 127)));
+
+        // dock53: the identity and native size from the EDID when the composer gives no product info
+        // (the RG Cube's never does: the owner's 1440p monitor started at 1080p and its chosen mode was
+        // kept only until the unplug).
+        check("EDID KTC name", "H27S17", ktcEdid.name);
+        check("EDID KTC: a manufacture year, not a model year", -1, ktcEdid.modelYear);
+        check("EDID Hisense name", "6Series65", tvEdid.name);
+        check("EDID KTC key = a composer-given key of the same fields", GammaosScreenArrangement.monitorKey(
+                "SKG", "10056", -1, "H27S17"), ktcEdid.key());
+        check("EDID KTC key is stable", ktcEdid.key(), GammaosEdid.parse(ktc256).key());
+        check("EDID KTC key is 16 hex digits", true, ktcEdid.key().matches("[0-9a-f]{16}"));
+        check("EDID KTC and Hisense keys differ", false, ktcEdid.key().equals(tvEdid.key()));
+        final int[] kw2 = {2560, 1920, 1920, 1280};
+        final int[] kh2 = {1440, 1080, 1080, 720};
+        check("no product info, KTC's size offered: used", true,
+                GammaosEdid.forMonitor(ktcEdid, null, null, kw2, kh2) == ktcEdid);
+        check("no product info, KTC opted in (EDID_NATIVE_PROP): Auto picks 1440p60", "2560x1440@60", nativeAuto(ktcEdid.width,
+                ktcEdid.height, false, false, "2560x1440@60", "1920x1080@120", "1920x1080@60",
+                "1280x720@60"));
+        check("no product info, KTC's size not offered (stale, or another display): ignored", null,
+                GammaosEdid.forMonitor(ktcEdid, null, null, new int[] {1920, 1280},
+                        new int[] {1080, 720}));
+        check("no product info, no modes: ignored", null,
+                GammaosEdid.forMonitor(ktcEdid, null, null, new int[0], new int[0]));
+        check("no EDID: nothing (session-only choice)", null,
+                GammaosEdid.forMonitor(null, null, null, kw2, kh2));
+        check("product info: still the maker and product check", null,
+                GammaosEdid.forMonitor(ktcEdid, "HEC", "0", kw2, kh2));
+        check("product info, the same monitor: used", true,
+                GammaosEdid.forMonitor(ktcEdid, "SKG", "10056", kw2, kh2) == ktcEdid);
+        // A 4K TV with no product info: its native 3840 x 2160 maps to 1080p, which is offered.
+        check("no product info, Hisense: used (1080p offered)", true,
+                GammaosEdid.forMonitor(tvEdid, null, null, new int[] {3840, 1920, 1280},
+                        new int[] {2160, 1080, 720}) == tvEdid);
+        check("no product info, Hisense: Auto 1080p60", "1920x1080@60", nativeAuto(tvEdid.width,
+                tvEdid.height, false, true, "3840x2160@30", "1920x1080@60", "1280x720@60"));
+        // review dock53: from the EDID alone, Auto never starts a monitor above 1080p until the owner opts
+        // in (EDID_NATIVE_PROP): the KTC 1440p keeps 1080p60 first, as in the last build; its key still keeps
+        // a stored mode. The Hisense 4K TV (Auto size 1080p) and a monitor at or under 1080p keep native.
+        final int[] ktcNative = {ktcEdid.width, ktcEdid.height};
+        check("autoNative: KTC 1440p, no product info, not opted in: none", null,
+                GammaosEdid.autoNative(ktcNative, false, false));
+        check("autoNative: KTC, no product info, opted in: native", "[2560, 1440]",
+                Arrays.toString(GammaosEdid.autoNative(ktcNative, false, true)));
+        check("autoNative: KTC with product info: native (as before dock53)", "[2560, 1440]",
+                Arrays.toString(GammaosEdid.autoNative(ktcNative, true, false)));
+        check("no product info, KTC not opted in: Auto 1080p60", "1920x1080@60", nativeAuto(0, 0, false,
+                false, "2560x1440@60", "1920x1080@120", "1920x1080@60", "1280x720@60"));
+        check("autoNative: Hisense 4K, no product info: native (maps to 1080p)", "[3840, 2160]",
+                Arrays.toString(GammaosEdid.autoNative(new int[] {tvEdid.width, tvEdid.height}, false,
+                        false)));
+        check("autoNative: 1080p, no product info: native", "[1920, 1080]",
+                Arrays.toString(GammaosEdid.autoNative(new int[] {1920, 1080}, false, false)));
+        check("autoNative: 1680x1050, no product info: native", "[1680, 1050]",
+                Arrays.toString(GammaosEdid.autoNative(new int[] {1680, 1050}, false, false)));
+        check("autoNative: 1920x1200, no product info: none", null,
+                GammaosEdid.autoNative(new int[] {1920, 1200}, false, false));
+        // A 21:9 2560 x 1080: Auto's size for it is its 16:9 crop, 1920 x 1080, so it keeps its native step.
+        check("autoNative: 2560x1080 (Auto size 1920x1080), no product info: native", "[2560, 1080]",
+                Arrays.toString(GammaosEdid.autoNative(new int[] {2560, 1080}, false, false)));
+        check("autoNative: no EDID: none", null, GammaosEdid.autoNative(null, false, true));
+        // review dock53: the EDID taken at connect stays for the life of the device without product info.
+        check("keepFirst: a key, no product info: kept", true, GammaosEdid.keepFirst(ktcEdid.key(), false));
+        check("keepFirst: no key yet: read", false, GammaosEdid.keepFirst(null, false));
+        check("keepFirst: product info: read (the composer's key is used)", false,
+                GammaosEdid.keepFirst(ktcEdid.key(), true));
+
+        // An EDID with no name descriptor and no year: the key is still made.
+        final GammaosEdid bare = GammaosEdid.parse(edid(0x0421, 1, fhd));
+        check("EDID no name", null, bare.name);
+        check("EDID no year", -1, bare.modelYear);
+        check("EDID no name or year: key made", GammaosScreenArrangement.monitorKey("AAA", "1", -1, null),
+                bare.key());
+        // A model year (week 0xFF) and a blank name.
+        final byte[] model = edid(0x0421, 1, fhd, nameDescriptor());
+        model[16] = (byte) 0xff;
+        model[17] = 33;
+        model[127] = (byte) (model[127] - 0xff - 33);
+        final GammaosEdid modelEdid = GammaosEdid.parse(model);
+        check("EDID model year", 2023, modelEdid.modelYear);
+        check("EDID blank name", "", modelEdid.name);
         check("EDID empty", "null", parsed(new byte[0]));
         check("EDID null", "null", parsed(null));
 

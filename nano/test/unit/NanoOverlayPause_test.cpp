@@ -1168,3 +1168,29 @@ TEST(SecondPad, EverythingElseIsAsBefore) {
     EXPECT_EQ(raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, false).freeze,
               raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, false, true, true).freeze);
 }
+
+// ---- Suspend retry (pause53, CU-SYNC54): NOT_FROZEN is a retry for a suspend only ----
+
+TEST(SuspendRetry, NotFrozenIsARetryForASuspendOnly) {
+    EXPECT_EQ(Sent::kRetry, sentOutcome(AppCtlOp::kSuspend, status::kNotFrozen));
+    EXPECT_NE(Sent::kRetry, sentOutcome(AppCtlOp::kResume, status::kNotFrozen));
+    EXPECT_NE(Sent::kRetry, sentOutcome(AppCtlOp::kTerminate, status::kNotFrozen));
+    EXPECT_EQ(Sent::kOk, sentOutcome(AppCtlOp::kSuspend, status::kOk));
+    EXPECT_EQ(Sent::kUnknown, sentOutcome(AppCtlOp::kSuspend, status::kTimedOut));
+    EXPECT_EQ(200, suspendRetryDelayMs(0));
+    EXPECT_EQ(400, suspendRetryDelayMs(1));
+    EXPECT_EQ(800, suspendRetryDelayMs(2));
+    EXPECT_EQ(-1, suspendRetryDelayMs(3));
+}
+
+TEST(SuspendRetry, TheOverlayAsksAgainOnlyWhenTheFirstSuspendDidNotTake) {
+    EXPECT_TRUE(needsSuspend(false, false));
+    EXPECT_TRUE(needsSuspend(true, false));    // asked, but nothing is suspended: ask again
+    EXPECT_FALSE(needsSuspend(true, true));    // suspended (or a retry is coming): no duplicate
+}
+
+TEST(SuspendRetry, CloseKeyNamesForTheLogs) {
+    EXPECT_STREQ("Back", closeKeyName(158));
+    EXPECT_STREQ("L2", closeKeyName(0x138));
+    EXPECT_STREQ("other", closeKeyName(9999));
+}

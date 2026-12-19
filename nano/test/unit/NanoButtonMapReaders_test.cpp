@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <cstring>
@@ -22,6 +23,7 @@
 #include <sstream>
 #include <string>
 
+#include "NanoButtonLabels.h"
 #include "NanoButtonMap.h"
 #include "NanoButtonMapReaders.h"
 #include "NanoDigest.h"
@@ -155,10 +157,14 @@ Context game(const std::string& emu, const std::string& sys, const std::string& 
     return c;
 }
 
-// consoleId -> "Your controller", as the overlay shows it.
+// consoleId -> "Your controller", as the overlay shows it. A text row is keyed by its name, or (an
+// arcade row since wiibmap53, whose console column is "Macro" or "Button 3") by Thimsy's label for it,
+// the name it had before.
 std::map<std::string, std::string> rows(const MapResult& r, const PadModel& pad) {
     std::map<std::string, std::string> m;
-    for (const auto& row : r.rows) m[row.consoleId.empty() ? row.consoleName : row.consoleId] = rowKeys(row, pad);
+    for (const auto& row : r.rows)
+        m[!row.consoleId.empty() ? row.consoleId : !row.labelDefault.empty() ? row.labelDefault : row.consoleName] =
+            rowKeys(row, pad);
     return m;
 }
 
@@ -665,7 +671,8 @@ TEST(ButtonMapDolphin, ExpressionsAndDevice) {
     EXPECT_EQ("Y", m["btn-y"]);            // a qualified input
     EXPECT_EQ("Left stick", m["stick-l"]);
     EXPECT_EQ("D-pad", m["dpad"]);
-    EXPECT_EQ("`Button L1` & `Button A`", m["stick-r:up"]);   // advanced: shown as written
+    // Held together (wiictl53): `X` & `M` reads "M + X", the modifier first (`Button A` is 96, the bottom).
+    EXPECT_EQ("B + L1", m["stick-r:up"]);
 }
 
 TEST(ButtonMapDolphin, AnotherPadsBindsAndNoBinds) {
@@ -775,6 +782,491 @@ TEST(ButtonMapDolphin, ConfigMovedToTheCard) {
     EXPECT_EQ("Game profile: Mine", rr.notes.at(0));
 }
 
+// ---- wiictl53: Dolphin's Wii Remote ----
+// Thimsy's profiles (test/fixtures/dolphinwii, the copy of mods/dolphin-wii) read as Wii Remote 1 or
+// through a game's GameSettings; the pad in hand is gammapad's virtual pad (the Cube's labels by
+// position, the triggers as axes).
+
+namespace {
+
+const std::string kWiiCfg = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config";
+const std::string kWiiGs = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/GameSettings";
+
+std::string wiiProfile(const std::string& stem) {
+    std::string t = slurp(nanotest::fixture("dolphinwii/profiles/" + stem + ".ini"));
+    for (size_t at = t.find("@PAD@"); at != std::string::npos; at = t.find("@PAD@")) t.replace(at, 5, "Xbox Wireless Controller");
+    return t;
+}
+
+// A profile's lines as Wii Remote 1 (what Nano's fill writes, or Dolphin saves).
+std::string asWiimote1(const std::string& profile) {
+    std::string t = profile;
+    t.replace(t.find("[Profile]"), 9, "[Wiimote1]");
+    return t + "[Wiimote2]\nDevice = Android/1/Xbox Wireless Controller\n";
+}
+
+ReaderEnv wiiEnv(const nanotest::TempDir& t, const std::string& wiimoteNew) {
+    const std::string r = realDir(t);
+    writeFile(r + kWiiCfg + "/WiimoteNew.ini", wiimoteNew);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = gammapadDev();
+    return e;
+}
+
+// A disc image's first bytes: the header (id, revision, Wii or GameCube magic) at off.
+std::string discImage(const std::string& id6, int rev, bool wii, size_t off = 0, const std::string& lead = std::string()) {
+    std::string h(0x80, '\0');
+    h.replace(0, 6, id6);
+    h[7] = (char)rev;
+    const unsigned char wm[4] = {0x5D, 0x1C, 0x9E, 0xA3}, gm[4] = {0xC2, 0x33, 0x9F, 0x3D};
+    for (int i = 0; i < 4; i++) {
+        if (wii) h[0x18 + i] = (char)wm[i];
+        else h[0x1C + i] = (char)gm[i];
+    }
+    std::string img = lead;
+    img.resize(off, '\0');
+    return img + h + std::string(0x100, '\0');
+}
+
+std::string label(const PadModel& pad, std::initializer_list<Phys> ps) { return physLabel(std::vector<Phys>(ps), pad); }
+
+const Row* rowNamed(const MapResult& r, const std::string& name) {
+    for (const auto& row : r.rows)
+        if ((row.consoleId.empty() ? row.consoleName : row.consoleId) == name) return &row;
+    return nullptr;
+}
+
+bool hasNote(const std::vector<std::string>& notes, const std::string& n) {
+    return std::find(notes.begin(), notes.end(), n) != notes.end();
+}
+
+}  // namespace
+
+// The owner's Wii Remote 1 of 2026-12-16 (no binds, Dolphin's motion-sensor defaults): not mapped,
+// the Nunchuk drawing with every control dimmed, and where to map it. The cause of the blank overlay.
+TEST(ButtonMapDolphin, WiiUnbound) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    const MapResult r = build(wiiEnv(t, slurp(nanotest::fixture("dolphinwii/owner/WiimoteNew.ini"))),
+                              game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ(Source::kNotMapped, r.source);
+    EXPECT_EQ("wii", r.drawing);
+    EXPECT_EQ("Dolphin > Settings > Wii Input", r.notMappedWhere);
+    ASSERT_GE(r.rows.size(), 10u);
+    for (const auto& row : r.rows) {
+        EXPECT_TRUE(row.unbound()) << row.consoleId;
+        EXPECT_EQ("\xE2\x80\x94", rowKeys(row, pad)) << row.consoleId;
+        EXPECT_FALSE(row.consoleId.empty());
+    }
+    EXPECT_NE(nullptr, rowNamed(r, "btn-a"));
+    EXPECT_NE(nullptr, rowNamed(r, "btn-c"));
+    EXPECT_NE(nullptr, rowNamed(r, "dpad"));
+    EXPECT_EQ(nullptr, rowNamed(r, "dpad-up"));   // the d-pad as one row
+    EXPECT_TRUE(hasNote(r.headerNotes, "Game not known: Dolphin's global settings shown"));
+}
+
+TEST(ButtonMapDolphin, WiiNunchuk) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    const MapResult r = build(wiiEnv(t, asWiimote1(wiiProfile("nunchuk"))), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_EQ("wii", r.drawing);
+    EXPECT_TRUE(hasNote(r.headerNotes, "Extension: Nunchuk"));
+    auto m = rows(r, pad);
+    EXPECT_EQ(label(pad, {Phys::South}), m["btn-a"]);
+    EXPECT_EQ(label(pad, {Phys::East, Phys::R2}), m["btn-b"]);
+    EXPECT_EQ("L1", m["btn-c"]);
+    EXPECT_EQ("L2", m["btn-z"]);
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    EXPECT_EQ("D-pad", m["dpad"]);
+    EXPECT_EQ("Select + R3", m["btn-home"]);
+    EXPECT_EQ("Right stick", m["Pointer"]);
+    EXPECT_EQ("R3", m["Recenter pointer"]);
+    EXPECT_EQ("R1", m["Shake"]);
+    EXPECT_EQ("L3", m["Nunchuk shake"]);
+    EXPECT_EQ(0u, m.count("Swing"));   // no row for a group that binds nothing
+    EXPECT_EQ(0u, m.count("Motion"));
+    for (const auto& row : r.rows) EXPECT_NE("advanced", row.note) << row.consoleName;
+}
+
+TEST(ButtonMapDolphin, WiiSideways) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    const MapResult r = build(wiiEnv(t, asWiimote1(wiiProfile("sideways"))), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ("wii_sideways", r.drawing);
+    EXPECT_TRUE(hasNote(r.headerNotes, "Wii Remote held sideways"));
+    auto m = rows(r, pad);
+    EXPECT_EQ(label(pad, {Phys::South, Phys::West}), m["btn-1"]);
+    EXPECT_EQ(label(pad, {Phys::East, Phys::North}), m["btn-2"]);
+    EXPECT_EQ("L1", m["btn-a"]);
+    EXPECT_EQ("L2", m["btn-b"]);
+    EXPECT_EQ("D-pad / Left stick", m["dpad"]);
+    EXPECT_EQ("R1 / R2", m["Shake"]);
+    EXPECT_EQ(0u, m.count("btn-c"));   // no Nunchuk
+}
+
+TEST(ButtonMapDolphin, WiiUpright) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    std::string s = asWiimote1(wiiProfile("sideways"));
+    s.replace(s.find("Options/Sideways Wiimote = True"), 31, "Options/Sideways Wiimote = False");
+    const MapResult r = build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ("wii_remote", r.drawing);
+    EXPECT_FALSE(hasNote(r.headerNotes, "Wii Remote held sideways"));
+}
+
+TEST(ButtonMapDolphin, WiiClassic) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    const MapResult r = build(wiiEnv(t, asWiimote1(wiiProfile("classic"))), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ("wii_classic", r.drawing);
+    EXPECT_TRUE(hasNote(r.headerNotes, "Classic Controller"));
+    auto m = rows(r, pad);
+    EXPECT_EQ(label(pad, {Phys::East}), m["btn-a"]);    // the SNES rule by position
+    EXPECT_EQ(label(pad, {Phys::South}), m["btn-b"]);
+    EXPECT_EQ(label(pad, {Phys::North}), m["btn-x"]);
+    EXPECT_EQ(label(pad, {Phys::West}), m["btn-y"]);
+    EXPECT_EQ("L2", m["btn-zl"]);
+    EXPECT_EQ("R2", m["btn-zr"]);
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    EXPECT_EQ("Right stick", m["stick-r"]);
+    EXPECT_EQ("Select + R3", m["btn-home"]);
+    EXPECT_EQ(0u, m.count("Pointer"));
+    EXPECT_EQ(0u, m.count("btn-1"));
+}
+
+// Each game profile's layers, as rows.
+TEST(ButtonMapDolphin, WiiSkywardSwordLayers) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("skyward_sword"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ("R1 + Right stick", m["Pointer"]);
+    EXPECT_EQ(label(pad, {Phys::East}) + " (toggle) + Right stick", m["Tilt"]);
+    EXPECT_EQ(label(pad, {Phys::R3, Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}), m["Swing"]);
+    EXPECT_EQ("R2", m["btn-b"]);
+    EXPECT_EQ("L3", m["Nunchuk shake"]);
+    EXPECT_EQ(0u, m.count("Shake"));
+}
+
+TEST(ButtonMapDolphin, WiiMarioGalaxyUprightToggle) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("mario_galaxy"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ("L3", m["Upright on/off"]);
+    EXPECT_EQ("L3 (toggle) + Left stick", m["Tilt"]);
+    EXPECT_EQ("R1", m["Shake"]);
+    EXPECT_EQ(0u, m.count("Nunchuk shake"));
+}
+
+TEST(ButtonMapDolphin, WiiMetroidOtherMFirstPerson) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("metroid_other_m"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ("Shown while L2 held", m["Hide pointer"]);
+    // Y cancels sideways too: held, the remote is upright only (Concentration).
+    EXPECT_EQ(label(pad, {Phys::L2, Phys::North}), m["Sideways (hold)"]);
+    EXPECT_EQ(label(pad, {Phys::North}), m["Upright (hold)"]);
+    EXPECT_EQ(label(pad, {Phys::North, Phys::R2}), m["btn-a"]);
+}
+
+TEST(ButtonMapDolphin, WiiMetroidPrime3Gestures) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("metroid_prime_3"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ(label(pad, {Phys::DUp, Phys::DDown}), m["Swing"]);
+    EXPECT_EQ(label(pad, {Phys::DLeft, Phys::DRight}), m["Tilt"]);
+    EXPECT_EQ("L3 / L2 + " + label(pad, {Phys::DUp}), m["Nunchuk swing"]);
+    EXPECT_EQ("R3", m["Shake"]);
+    EXPECT_EQ("Right stick", m["Pointer"]);
+    EXPECT_EQ(label(pad, {Phys::South, Phys::R2}), m["btn-a"]);
+    EXPECT_EQ(0u, m.count("dpad"));   // the D-pad is the gestures'
+}
+
+TEST(ButtonMapDolphin, WiiGesturesGrip) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("gestures"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ("L1 + Right stick", m["Pointer"]);
+    EXPECT_EQ(label(pad, {Phys::R1, Phys::R3, Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}), m["Swing"]);
+    EXPECT_EQ(label(pad, {Phys::East}), m["Shake"]);
+    EXPECT_EQ(label(pad, {Phys::East}), m["Nunchuk shake"]);
+    EXPECT_EQ(label(pad, {Phys::R1, Phys::L3}), m["Nunchuk swing"]);
+}
+
+TEST(ButtonMapDolphin, WiiSluggersSwing) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("sluggers"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ("R1 / R2", m["Swing"]);
+    EXPECT_EQ("R2", m["Shake"]);
+    EXPECT_EQ("Right stick", m["Tilt"]);
+    EXPECT_EQ(0u, m.count("Pointer"));
+}
+
+TEST(ButtonMapDolphin, WiiNunchukPlusPulls) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("nunchuk_plus"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ(label(pad, {Phys::East}), m["Swing"]);
+    EXPECT_EQ(label(pad, {Phys::East}), m["Nunchuk swing"]);
+    EXPECT_EQ(label(pad, {Phys::R1, Phys::L3}), m["Nunchuk shake"]);
+}
+
+// The GameSettings -> profile chain: the disc's id (an RVZ's copy of the header) names RMG.ini (Thimsy's
+// 3-letter file), whose profile replaces Wii Remote 1; a user's RMGE01.ini wins over it; a revision
+// file and a 1-letter file are read too.
+TEST(ButtonMapDolphin, WiiProfileThroughGameSettings) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    ReaderEnv e = wiiEnv(t, asWiimote1(wiiProfile("nunchuk")));
+    writeFile(e.root + kWiiCfg + "/Profiles/Wiimote/Thimsy Mario Galaxy.ini", wiiProfile("mario_galaxy"));
+    writeFile(e.root + kWiiCfg + "/Profiles/Wiimote/Thimsy Sideways.ini", wiiProfile("sideways"));
+    writeFile(e.root + kWiiCfg + "/Profiles/Wiimote/Thimsy Classic.ini", wiiProfile("classic"));
+    writeFile(e.root + kWiiGs + "/RMG.ini", "# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n");
+    writeFile(e.root + "/data/media/0/ROMs/wii/Galaxy.rvz", discImage("RMGE01", 0, true, 0x58, std::string("RVZ\x01", 4)));
+    const Context c = game("dolphin", "wii", "", "/storage/emulated/0/ROMs/wii/Galaxy.rvz");
+    MapResult r = build(e, c, pad, cat());
+    EXPECT_TRUE(hasNote(r.notes, "Game profile: Thimsy Mario Galaxy"));
+    EXPECT_EQ("L3", rows(r, pad)["Upright on/off"]);
+    EXPECT_FALSE(hasNote(r.headerNotes, "Game not known: Dolphin's global settings shown"));
+    // The user's RMGE01.ini (its 6-letter file) is read after Thimsy's 3-letter one.
+    writeFile(e.root + kWiiGs + "/RMGE01.ini", "[Controls]\nWiimoteProfile1 = Thimsy Sideways\n");
+    r = build(e, c, pad, cat());
+    EXPECT_TRUE(hasNote(r.notes, "Game profile: Thimsy Sideways"));
+    EXPECT_EQ("wii_sideways", r.drawing);
+    // A revision's own file, last.
+    writeFile(e.root + kWiiGs + "/RMGE01r0.ini", "[Controls]\nWiimoteProfile1 = Thimsy Classic\n");
+    EXPECT_EQ("wii_classic", build(e, c, pad, cat()).drawing);
+    // The 1-letter file, first: alone it is read; the others win over it.
+    nanotest::TempDir u("bmapwii");
+    ReaderEnv f = wiiEnv(u, asWiimote1(wiiProfile("nunchuk")));
+    writeFile(f.root + kWiiCfg + "/Profiles/Wiimote/Thimsy Sideways.ini", wiiProfile("sideways"));
+    writeFile(f.root + kWiiGs + "/R.ini", "[Controls]\nWiimoteProfile1 = Thimsy Sideways\n");
+    writeFile(f.root + "/data/media/0/ROMs/wii/Galaxy.iso", discImage("RMGE01", 0, true));
+    EXPECT_EQ("wii_sideways", build(f, game("dolphin", "wii", "", "/storage/emulated/0/ROMs/wii/Galaxy.iso"), pad, cat()).drawing);
+    // A profile that is not there leaves Wii Remote 1.
+    writeFile(f.root + kWiiGs + "/RMG.ini", "[Controls]\nWiimoteProfile1 = Gone\n");
+    EXPECT_EQ("wii", build(f, game("dolphin", "wii", "", "/storage/emulated/0/ROMs/wii/Galaxy.iso"), pad, cat()).drawing);
+}
+
+// Source 0: Wii Remote 1 is off (nothing to show but where to map it); 2: a real Wii Remote.
+TEST(ButtonMapDolphin, WiiSourceNoneAndReal) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    std::string s = asWiimote1(wiiProfile("nunchuk"));
+    s.insert(s.find("Device = "), "Source = 0\n");
+    MapResult r = build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ(Source::kNotMapped, r.source);
+    EXPECT_EQ("Dolphin > Settings > Wii Input", r.notMappedWhere);
+    s.replace(s.find("Source = 0"), 10, "Source = 2");
+    nanotest::TempDir u("bmapwii");
+    r = build(wiiEnv(u, s), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_TRUE(hasNote(r.headerNotes, "Real Wii Remote (Bluetooth)"));
+    EXPECT_TRUE(r.rows.empty());
+    EXPECT_EQ("wii_remote", r.drawing);
+}
+
+// The GameCube pad gets a view of its own only when the game's settings plug it in (SIDevice0 = 6) and
+// it is bound; absent or 0 (Thimsy's Classic games unplug it), none.
+TEST(ButtonMapDolphin, WiiGameCubePortView) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    ReaderEnv e = wiiEnv(t, asWiimote1(wiiProfile("nunchuk")));
+    writeFile(e.root + kWiiCfg + "/GCPadNew.ini", slurp(nanotest::fixture(
+        "buttonmap/dolphin/axis/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini")));
+    writeFile(e.root + "/data/media/0/ROMs/wii/kart.iso", discImage("RMCE01", 0, true));
+    const Context c = game("dolphin", "wii", "", "/storage/emulated/0/ROMs/wii/kart.iso");
+    EXPECT_TRUE(build(e, c, pad, cat()).views.empty());
+    writeFile(e.root + kWiiGs + "/RMC.ini", "[Core]\nSIDevice0 = 0\n");
+    EXPECT_TRUE(build(e, c, pad, cat()).views.empty());
+    writeFile(e.root + kWiiGs + "/RMCE01.ini", "[Core]\nSIDevice0 = 6\n");
+    const MapResult r = build(e, c, pad, cat());
+    ASSERT_EQ(1u, r.views.size());
+    EXPECT_EQ("GameCube pad", r.views[0].title);
+    EXPECT_EQ("gamecube", r.views[0].drawing);
+    bool found = false;
+    for (const auto& row : r.views[0].rows)
+        if (row.consoleId == "btn-l") { found = true; EXPECT_EQ("L2", rowKeys(row, pad)); }
+    EXPECT_TRUE(found);
+    // Plugged in, but bound to nothing: no view.
+    writeFile(e.root + kWiiCfg + "/GCPadNew.ini", "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n");
+    EXPECT_TRUE(build(e, c, pad, cat()).views.empty());
+}
+
+// Wii or GameCube by the disc's header, whatever the folder; then the system's name.
+TEST(ButtonMapDolphin, DiscMagic) {
+    nanotest::TempDir t("bmapdisc");
+    ReaderEnv e;
+    e.root = realDir(t);
+    writeFile(e.root + "/data/media/0/ROMs/gc/a.iso", discImage("RSBE01", 1, true));
+    DolphinDisc d = dolphinDisc(e, "/storage/emulated/0/ROMs/gc/a.iso", "gc");
+    EXPECT_TRUE(d.isWii);
+    EXPECT_EQ("RSBE01", d.id6);
+    EXPECT_EQ(1, d.rev);
+    writeFile(e.root + "/data/media/0/ROMs/wii/b.iso", discImage("GALE01", 2, false));
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/wii/b.iso", "wii");
+    EXPECT_TRUE(d.isGc);
+    EXPECT_FALSE(d.isWii);
+    EXPECT_EQ(2, d.rev);
+    writeFile(e.root + "/data/media/0/ROMs/wii/c.rvz", discImage("SOUE01", 2, true, 0x58, std::string("RVZ\x01", 4)));
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/wii/c.rvz", "gc");
+    EXPECT_TRUE(d.isWii);
+    EXPECT_EQ("SOUE01", d.id6);
+    writeFile(e.root + "/data/media/0/ROMs/wii/d.wbfs", discImage("SMNE01", 1, true, 0x200, "WBFS"));
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/wii/d.wbfs", "gc");
+    EXPECT_TRUE(d.isWii);
+    EXPECT_EQ("SMNE01", d.id6);
+    writeFile(e.root + "/data/media/0/ROMs/gc/e.ciso", discImage("GZLE01", 0, false, 0x8000, "CISO"));
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/gc/e.ciso", "wii");
+    EXPECT_TRUE(d.isGc);
+    EXPECT_EQ("GZLE01", d.id6);
+    // GCZ: the header in the first block, stored, or zlib.
+    auto gcz = [](const std::string& disc, bool stored) {
+        std::string block = disc;
+        block.resize(0x4000, '\0');
+        std::string z = block;
+        if (!stored) {
+            uLongf n = compressBound(block.size());
+            z.resize(n);
+            compress2((Bytef*)&z[0], &n, (const Bytef*)block.data(), block.size(), 9);
+            z.resize(n);
+        }
+        auto le = [](uint64_t v, int n) {
+            std::string o;
+            for (int i = 0; i < n; i++) o += (char)(v >> (8 * i) & 0xFF);
+            return o;
+        };
+        std::string img = std::string("\x01\xC0\x0B\xB1", 4) + le(1, 4) + le(z.size() * 2, 8) + le(0x8000, 8) +
+                          le(0x4000, 4) + le(2, 4);
+        img += le(stored ? (1ull << 63) : 0, 8) + le((stored ? (1ull << 63) : 0) | z.size(), 8) + le(0, 4) + le(0, 4);
+        return img + z + z;
+    };
+    writeFile(e.root + "/data/media/0/ROMs/wii/g.gcz", gcz(discImage("RMCE01", 0, true), false));
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/wii/g.gcz", "gc");
+    EXPECT_TRUE(d.isWii);
+    EXPECT_EQ("RMCE01", d.id6);
+    writeFile(e.root + "/data/media/0/ROMs/gc/h.gcz", gcz(discImage("GFZE01", 0, false), true));
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/gc/h.gcz", "wii");
+    EXPECT_TRUE(d.isGc);
+    EXPECT_EQ("GFZE01", d.id6);
+    // A broken GCZ: by the system's name.
+    writeFile(e.root + "/data/media/0/ROMs/wii/i.gcz", std::string("\x01\xC0\x0B\xB1", 4) + std::string(0x40, '\xFF'));
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/wii/i.gcz", "wii");
+    EXPECT_TRUE(d.isWii);
+    EXPECT_TRUE(d.id6.empty());
+    // An .m3u (a menu's focus): its first disc, beside it.
+    writeFile(e.root + "/data/media/0/ROMs/wii/Galaxy (Disc 1).iso", discImage("RMGE01", 0, true));
+    writeFile(e.root + "/data/media/0/ROMs/wii/Galaxy.m3u", "\xEF\xBB\xBF# discs\r\n\r\nGalaxy (Disc 1).iso\r\nGalaxy (Disc 2).iso\r\n");
+    d = dolphinDisc(e, "/storage/emulated/0/ROMs/wii/Galaxy.m3u", "gc");
+    EXPECT_TRUE(d.isWii);
+    EXPECT_EQ("RMGE01", d.id6);
+    writeFile(e.root + "/data/media/0/ROMs/x/f.wad", std::string(0x100, 'x'));
+    EXPECT_TRUE(dolphinDisc(e, "/storage/emulated/0/ROMs/x/f.wad", "gc").isWii);
+    EXPECT_TRUE(dolphinDisc(e, "", "wiiware").isWii);
+    EXPECT_TRUE(dolphinDisc(e, "", "gc").isGc);
+    EXPECT_EQ((std::vector<std::string>{"R.ini", "RMG.ini", "RMGE01.ini", "RMGE01r1.ini"}),
+              dolphinGameInis(DolphinDisc{"RMGE01", 1, true, false}));
+    EXPECT_TRUE(dolphinGameInis(DolphinDisc()).empty());
+}
+
+// The expression forms the shipped profiles use, one each.
+TEST(ButtonMapDolphin, ExpressionForms) {
+    EmuBind b;
+    dolphinExpression("@(Select+Start)", &b);
+    ASSERT_EQ(1u, b.combos.size());
+    EXPECT_EQ(Input::key(109), b.combos[0][0].any[0]);
+    EXPECT_EQ(Input::key(108), b.combos[0][1].any[0]);
+    EXPECT_TRUE(b.note.empty());
+    b = EmuBind();
+    dolphinExpression("`Axis 14-` & `Button R1`", &b);   // X & M: "M + X"
+    ASSERT_EQ(1u, b.combos.size());
+    EXPECT_EQ(Input::key(103), b.combos[0][0].any[0]);
+    EXPECT_EQ(Input::axis(14, -1), b.combos[0][1].any[0]);
+    b = EmuBind();
+    dolphinExpression("`Axis 16-` & !`Axis 17+`", &b);   // X & !G: the guard left out
+    EXPECT_EQ(std::vector<Input>{Input::axis(16, -1)}, b.in);
+    EXPECT_TRUE(b.combos.empty());
+    b = EmuBind();
+    dolphinExpression("`Axis 14-` & !(`Button R1` | toggle(`Button B`))", &b);
+    EXPECT_EQ(std::vector<Input>{Input::axis(14, -1)}, b.in);
+    b = EmuBind();
+    dolphinExpression("`Axis 1-` & toggle(`Button L3`)", &b);   // "T (toggle) + X"
+    ASSERT_EQ(1u, b.combos.size());
+    EXPECT_TRUE(b.combos[0][0].toggle);
+    EXPECT_EQ(Input::key(106), b.combos[0][0].any[0]);
+    EXPECT_EQ(Input::axis(1, -1), b.combos[0][1].any[0]);
+    b = EmuBind();
+    dolphinExpression("!`Axis 17+`", &b);   // !X alone
+    EXPECT_EQ(std::vector<Input>{Input::axis(17, 1)}, b.in);
+    EXPECT_EQ("Shown while %s held", b.keysFormat);
+    b = EmuBind();
+    dolphinExpression("(`Axis 14+` & !`Button L1`) | `Button R1`", &b);
+    EXPECT_EQ((std::vector<Input>{Input::axis(14, 1), Input::key(103)}), b.in);
+    b = EmuBind();
+    dolphinExpression("`Axis 17+`&`Axis 23+`", &b);   // one trigger's two axes: unchanged
+    EXPECT_EQ(std::vector<Input>{Input::axis(17, 1)}, b.in);
+    EXPECT_TRUE(b.combos.empty());
+    // Anything else stays as written.
+    for (const char* e : {"`Button A` ^ `Button B`", "sin(`Axis 0+`)", "`Button A` * 2", "!(`A` | `B`)",
+                          "(`Button A` | `Button B`) & `Button R1`", "`Button A` &", "toggle(`A` | `B`)"}) {
+        b = EmuBind();
+        dolphinExpression(e, &b);
+        EXPECT_EQ("advanced", b.note) << e;
+    }
+}
+
+// Every expression of every shipped profile is one of those forms (none falls back to "advanced").
+TEST(ButtonMapDolphin, EveryShippedProfileParses) {
+    int n = 0;
+    for (const char* stem : {"nunchuk", "sideways", "classic", "nsmb_wii", "mario_galaxy", "twilight_princess",
+                             "skyward_sword", "metroid_prime_3", "metroid_other_m", "gestures", "nunchuk_plus",
+                             "sluggers"}) {
+        const std::string text = wiiProfile(stem);
+        ASSERT_FALSE(text.empty()) << stem;
+        std::istringstream in(text);
+        std::string line;
+        while (std::getline(in, line)) {
+            const size_t eq = line.find(" = ");
+            if (eq == std::string::npos || line[0] == '#') continue;
+            const std::string key = line.substr(0, eq), v = line.substr(eq + 3);
+            if (key == "Device" || key == "Extension" || key.find("Options/") == 0 || v == "True" || v == "False" ||
+                isdigit((unsigned char)v[0]))
+                continue;
+            EmuBind b;
+            dolphinExpression(v, &b);
+            EXPECT_NE("advanced", b.note) << stem << ": " << line;
+            EXPECT_TRUE(!b.in.empty() || !b.combos.empty()) << stem << ": " << line;
+            n++;
+        }
+    }
+    EXPECT_GT(n, 250);
+}
+
+// Wii Remote motion bound to the handheld's own sensors (Dolphin's Android default): one row, greyed
+// on a handheld with no motion sensor (the Cube).
+TEST(ButtonMapDolphin, WiiMotionSensorRow) {
+    nanotest::TempDir t("bmapwii");
+    std::string s = slurp(nanotest::fixture("dolphinwii/owner/WiimoteNew.ini"));
+    s.insert(s.find("Extension = Nunchuk"), "Buttons/A = `Button A`\n");
+    PadModel pad = cube(true);
+    MapResult r = build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    const Row* motion = rowNamed(r, "Motion");
+    ASSERT_NE(nullptr, motion);
+    EXPECT_TRUE(motion->dim);
+    EXPECT_EQ("Needs a motion sensor", rowKeys(*motion, pad));
+    pad.motionSensor = true;
+    r = build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat());
+    motion = rowNamed(r, "Motion");
+    ASSERT_NE(nullptr, motion);
+    EXPECT_FALSE(motion->dim);
+    EXPECT_EQ("Motion sensor", rowKeys(*motion, pad));
+}
+
 // Only a link into a card's emulator_config is followed; any other leaves the file unread.
 TEST(ButtonMapRead, MoveLinksLeadOnlyToTheCardsEmulatorFolders) {
     nanotest::TempDir t("bmapmovelinks");
@@ -878,6 +1370,127 @@ TEST(ButtonMapAzahar, BindsAndNotMapped) {
     EXPECT_EQ("Azahar > Settings > Controls > Auto-map", none.notMappedWhere);
 }
 
+// Azahar 2127.0 on: the binds are in config/config.ini of its user folder (CITRA_DIRECTORY), one host input
+// for each 3DS button. azahar/v2127 is 2127.1.1's own default config.ini (default_ini.h) after Auto-map on the
+// Xbox pad, Thimsy's trigger pins (ZL/ZR on the axes) and its F-key hotkeys; its SharedPreferences still hold
+// 2126's old entries, which 2127 no longer reads (InputMapping_Migrated).
+TEST(ButtonMapAzahar, Config2127IniIsRead) {
+    const Context c = game("azahar", "n3ds");
+    for (const bool viaGammapad : {true, false}) {
+        const PadModel pad = cube(viaGammapad);
+        const MapResult r = build(env("azahar/v2127", viaGammapad ? gammapadDev() : cubeDev()), c, pad, cat());
+        EXPECT_EQ(Source::kConfig, r.source);
+        auto m = rows(r, pad);
+        EXPECT_EQ("A", m["btn-a"]);
+        EXPECT_EQ("B", m["btn-b"]);
+        EXPECT_EQ("X", m["btn-x"]);
+        EXPECT_EQ("Left stick", m["stick-l"]);
+        EXPECT_EQ("L2", m["btn-zl"]);   // the axis, not 2126's key 104 left in the preferences
+        EXPECT_EQ("R2", m["btn-zr"]);
+        EXPECT_NE("L2", m["btn-l"]);
+    }
+}
+
+// A ZL still on key 104 in config.ini (Auto-map before Nano's trigger pins ran) shows as that key; an
+// axis with direction -1 is the axis pulled the other way. An axis with no direction, or one other than
+// 1 / -1, presses nothing in Azahar (InputMappingManager.register) and is not shown. A hand-made binding
+// with both a code and an axis presses on either. Only [Controls] is read: Azahar's reader would take a
+// key from any section, but it always writes them there, so this is a deliberate difference that only
+// a hand-edited file shows.
+TEST(ButtonMapAzahar, Config2127KeyAndAxisDirections) {
+    nanotest::TempDir t("bmapaz2127");
+    const std::string root = realDir(t);
+    writeFile(root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
+              "<map>\n    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
+              "primary%3Aazahar</string>\n</map>\n");
+    writeFile(root + "/data/media/0/azahar/config/config.ini",
+              "[Controls]\nbutton_a = engine:gamepad,code:97\nbutton_zl = engine:gamepad,code:104\n"
+              "button_zr = engine:gamepad,axis:18,threshold:0.5\ncirclepad_up = junk\n"
+              "button_l = engine:gamepad,axis:17,threshold:0.5,direction:2\n"
+              "button_r = engine:gamepad,code:103,axis:18,threshold:0.5,direction:1\n"
+              "cstick_up = engine:gamepad,axis:14,direction:-1\n"
+              "button_x = engine:keyboard,code:100\n[Core]\nbutton_y = engine:gamepad,code:99\n");
+    ReaderEnv e;
+    e.root = root;
+    e.dev = gammapadDev();
+    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
+    EXPECT_EQ(Source::kConfig, rr.source);
+    auto has = [&](const char* id, const Input& in) {
+        for (const auto& b : rr.binds)
+            if (b.id == id) return std::find(b.in.begin(), b.in.end(), in) != b.in.end();
+        return false;
+    };
+    EXPECT_TRUE(has("btn-a", Input::key(97)));
+    EXPECT_TRUE(has("btn-zl", Input::key(104)));
+    auto bound = [&](const char* id) {
+        for (const auto& b : rr.binds)
+            if (b.id == id) return !b.in.empty();
+        return false;
+    };
+    EXPECT_FALSE(bound("btn-zr"));                    // no direction: Azahar ignores it
+    EXPECT_FALSE(bound("btn-l"));                     // direction 2: never matches a pushed axis
+    EXPECT_TRUE(has("btn-r", Input::key(103)));       // code and axis: both press it
+    EXPECT_TRUE(has("btn-r", Input::axis(18, 1)));
+    EXPECT_TRUE(has("stick-r:up", Input::axis(14, -1)));
+    EXPECT_FALSE(has("btn-x", Input::key(100)));      // not a gamepad binding
+    EXPECT_FALSE(has("btn-y", Input::key(99)));       // not in [Controls] (deliberate, see above)
+}
+
+// config.ini as Azahar re-saves it after Auto-map on the Xbox pad (ini4j's "key = value", every unset
+// key as "key = " with a trailing space, blank lines gone): read the same as the hand-shaped files. ZL/ZR
+// are still on keys 104/105 here (Nano's trigger pins have not run yet).
+TEST(ButtonMapAzahar, Config2127AsAzaharResavesIt) {
+    nanotest::TempDir t("bmapaz2127r");
+    const std::string root = realDir(t);
+    writeFile(root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
+              "<map>\n    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
+              "primary%3Aazahar</string>\n    <boolean name=\"InputMapping_Migrated\" value=\"true\" />\n</map>\n");
+    writeFile(root + "/data/media/0/azahar/config/config.ini",
+              slurp(nanotest::fixture("azahar/config-2127.1.1-automap-resaved.ini")));
+    ReaderEnv e;
+    e.root = root;
+    e.dev = cubeDev();
+    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
+    EXPECT_EQ(Source::kConfig, rr.source);
+    auto has = [&](const char* id, const Input& in) {
+        for (const auto& b : rr.binds)
+            if (b.id == id) return std::find(b.in.begin(), b.in.end(), in) != b.in.end();
+        return false;
+    };
+    EXPECT_TRUE(has("btn-a", Input::key(97)));
+    EXPECT_TRUE(has("btn-zl", Input::key(104)));
+    EXPECT_TRUE(has("btn-zr", Input::key(105)));
+    EXPECT_TRUE(has("stick-l:up", Input::axis(1, -1)));
+    EXPECT_TRUE(has("stick-r:right", Input::axis(11, 1)));
+    for (const auto& b : rr.binds)
+        if (b.id == "btn-home") EXPECT_TRUE(b.in.empty());   // "button_home = ": unbound
+}
+
+// 2127 has run (InputMapping_Migrated) and nothing is bound in config.ini (2127.1.1's default file): not
+// mapped, even with 2126's old entries left in the preferences. Before 2127's first run (no
+// InputMapping_Migrated), the preferences are still what it will take over.
+TEST(ButtonMapAzahar, Config2127NothingBoundAndBeforeTheFirstRun) {
+    nanotest::TempDir t("bmapaz2127n");
+    const std::string root = realDir(t);
+    const std::string prefs = root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
+    const std::string dir = "    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
+                            "primary%3Aazahar</string>\n";
+    writeFile(root + "/data/media/0/azahar/config/config.ini", slurp(nanotest::fixture("azahar/config-2127.1.1-default.ini")));
+    writeFile(prefs, "<map>\n" + dir + "    <boolean name=\"InputMapping_Migrated\" value=\"true\" />\n"
+                     "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
+    ReaderEnv e;
+    e.root = root;
+    e.dev = cubeDev();
+    const PadModel pad = cube();
+    MapResult r = build(e, game("azahar", "n3ds"), pad, cat());
+    EXPECT_EQ(Source::kNotMapped, r.source);
+    EXPECT_EQ("Azahar > Settings > Controls > Auto-map", r.notMappedWhere);
+    writeFile(prefs, "<map>\n" + dir + "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
+    r = build(e, game("azahar", "n3ds"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_EQ("A", rows(r, pad)["btn-a"]);
+}
+
 // ---- Flycast ----
 
 TEST(ButtonMapFlycast, PerDeviceFileAndDefaults) {
@@ -958,6 +1571,9 @@ TEST(ButtonMapWatermelonDs, Assignments) {
     EXPECT_EQ("Select + L1", m["btn-l"]);               // a chord
     EXPECT_EQ("\xE2\x80\x94", m["btn-start"]);          // missing from the file: unbound
     EXPECT_EQ("R1", hotkeys(r)["Save state"]);
+    // dslayout53-8: L3 swaps the screens, R3 goes to the next screen profile.
+    EXPECT_EQ("L3", hotkeys(r)["Swap screens"]);
+    EXPECT_EQ("R3", hotkeys(r)["Next screen layout"]);
 }
 
 TEST(ButtonMapWatermelonDs, UnknownInputOrBrokenFileMeansDefaults) {
@@ -1133,6 +1749,117 @@ TEST(ButtonMapHakuX, UnitThenModelThenDefaults) {
     EXPECT_EQ("Right stick", m["stick-r"]);
 }
 
+// ---- Joey64 (joeyfix52-2) ----
+
+TEST(ButtonMapJoey64, SeededByPositionAndItsHotkeys) {
+    const PadModel pad = cube();
+    MapResult r = build(env("joey64/seeded"), game("joey64", "n64"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_EQ("Joey64", r.emulatorName);
+    auto m = rows(r, pad);
+    EXPECT_EQ("B", m["btn-a"]);        // k96: the bottom button, printed B on the Cube
+    EXPECT_EQ("Y", m["btn-b"]);        // k99: the left button
+    EXPECT_EQ("L2", m["btn-z"]);
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("Right stick Up", m["c-up"]);
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    // F2, F4, F6 and F8 are keyboard keys Thimsy's hotkeys press: not rows of the map. The rest are.
+    auto h = hotkeys(r);
+    EXPECT_EQ(h.end(), h.find("Save state"));
+    EXPECT_EQ(h.end(), h.find("Quit game"));
+    EXPECT_EQ(h.end(), h.find("Rewind"));   // off until Rewind is turned on in Joey64
+    EXPECT_NE(h.end(), h.find("Next state slot"));
+}
+
+TEST(ButtonMapJoey64, CustomExtraInputsStickAndGameOverride) {
+    const PadModel pad = cube();
+    ReadResult rr = readJoey64(env("joey64/custom"), game("joey64", "n64"));
+    ASSERT_NE(nullptr, bind(rr, "btn-a"));
+    EXPECT_EQ(Input::key(97), bind(rr, "btn-a")->in.at(0));
+    EXPECT_EQ(Input::key(100), bind(rr, "btn-a")->in.at(1));   // an extra input
+    EXPECT_EQ(Input::axis(18, 1), bind(rr, "btn-z")->in.at(0));
+    EXPECT_EQ(Input::axis(aaxis::kZ, -1), bind(rr, "stick-l:left")->in.at(0));   // RightStick
+    EXPECT_EQ(Input::axis(aaxis::kRZ, 1), bind(rr, "stick-l:down")->in.at(0));
+    EXPECT_EQ(Input::key(akey::kMode), rr.hotkeys.at(0).chord.at(0));            // the hotkey button
+    // A game's own row replaces All games' for that row only.
+    rr = readJoey64(env("joey64/custom"), game("joey64", "n64", "", "/storage/emulated/0/ROMs/n64/Mario64.z64"));
+    EXPECT_EQ(Input::key(106), bind(rr, "btn-b")->in.at(0));
+    EXPECT_EQ(Input::key(97), bind(rr, "btn-a")->in.at(0));   // not in the game's own list
+    EXPECT_EQ("Game override: Mario64", rr.notes.at(0));
+}
+
+TEST(ButtonMapJoey64, NoControllerOrAnotherPadIsNotMapped) {
+    EXPECT_EQ(Source::kNotMapped, readJoey64(env("joey64/none"), game("joey64", "n64")).source);
+    const ReadResult o = readJoey64(env("joey64/otherpad"), game("joey64", "n64"));
+    EXPECT_EQ(Source::kNotMapped, o.source);
+    EXPECT_EQ("Joey64 > Controls > Player 1", o.notMappedWhere);
+}
+
+TEST(ButtonMapJoey64, NeverUsedShowsItsDefaults) {
+    // A pad Joey64 does not know (here gammapad's virtual pad): its Auto map's position rule.
+    nanotest::TempDir t("bmapjoey");
+    ReaderEnv e;
+    e.root = realDir(t);
+    e.dev = gammapadDev();
+    const ReadResult rr = readJoey64(e, game("joey64", "n64"));
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    EXPECT_EQ(Input::key(96), bind(rr, "btn-a")->in.at(0));
+    EXPECT_EQ(Input::key(akey::kSelect), rr.hotkeys.at(0).chord.at(0));
+    // Joey64 is a known emulator for its package: the overlay has a reader, not "No reader for".
+    EXPECT_NE(Source::kUnknown, build(e, game("joey64", "n64"), cube(), cat()).source);
+}
+
+TEST(ButtonMapJoey64, AnUnreadableControlsFileIsNotShownAsTheDefaults) {
+    // Review 52: all.json caught mid-write or garbled is the player's map unread, not a first run.
+    nanotest::TempDir t("bmapjoeybad");
+    ReaderEnv e;
+    e.root = realDir(t);
+    e.dev = gammapadDev();
+    writeFile(e.root + "/data/data/com.joeysretro.joey64/files/controls/all.json", R"({"version":1,"players":[{"dev)");
+    const ReadResult rr = readJoey64(e, game("joey64", "n64"));
+    EXPECT_EQ(Source::kUnknown, rr.source);
+    EXPECT_EQ(nullptr, bind(rr, "btn-a"));
+    ASSERT_FALSE(rr.notes.empty());
+    EXPECT_EQ("Joey64's controls file could not be read", rr.notes.at(0));
+}
+
+TEST(ButtonMapJoey64, ALongGameNameIsCutAsJoey64CutsIt) {
+    // review52: ControlsStore.safe keeps 150 characters as Kotlin counts them (UTF-16), not 150 bytes, and
+    // never half a character: 140 ASCII then 15 Japanese ones (3 bytes each) keep the first 10 of those.
+    nanotest::TempDir t("bmapjoeyname");
+    ReaderEnv e;
+    e.root = realDir(t);
+    e.dev = cubeDev();
+    const std::string dir = e.root + "/data/data/com.joeysretro.joey64/files/controls/";
+    writeFile(dir + "all.json", R"({"version":1,"players":[{"device":{"kind":"builtin"},"buttons":{"A":"k97","B":"k99"}}]})");
+    std::string kana;
+    for (int i = 0; i < 15; i++) kana += "\xE3\x83\x9E";   // U+30DE
+    const std::string stem = std::string(140, 'a') + kana;
+    std::string kept = std::string(140, 'a');
+    for (int i = 0; i < 10; i++) kept += "\xE3\x83\x9E";
+    writeFile(dir + "games/" + kept + ".json", R"({"version":1,"players":[{"buttons":{"B":"k106"}}]})");
+    const ReadResult rr = readJoey64(e, game("joey64", "n64", "", "/storage/emulated/0/ROMs/n64/" + stem + ".z64"));
+    ASSERT_NE(nullptr, bind(rr, "btn-b"));
+    EXPECT_EQ(Input::key(106), bind(rr, "btn-b")->in.at(0));
+    ASSERT_FALSE(rr.notes.empty());
+    EXPECT_EQ("Game override: " + kept, rr.notes.at(0));
+}
+
+TEST(ButtonMapJoey64, NeverUsedOnTheCubesPadClaimsNothing) {
+    // review52: Joey64 knows the Cube's own pad (as the RG477M) and its first-run Auto map puts N64 A on
+    // the right button, not the position rule: with no all.json nothing is claimed, the hint says where.
+    nanotest::TempDir t("bmapjoeycube");
+    ReaderEnv e;
+    e.root = realDir(t);
+    e.dev = cubeDev();
+    const ReadResult rr = readJoey64(e, game("joey64", "n64"));
+    EXPECT_EQ(Source::kNotMapped, rr.source);
+    EXPECT_EQ("Joey64 > Controls > Player 1", rr.notMappedWhere);
+    EXPECT_EQ(nullptr, bind(rr, "btn-a"));
+    EXPECT_EQ(Input::key(akey::kSelect), rr.hotkeys.at(0).chord.at(0));   // its hotkeys are still shown
+}
+
 // ---- ScummVM ----
 
 TEST(ButtonMapScummvm, EngineDefaultsAndOverrides) {
@@ -1153,6 +1880,270 @@ TEST(ButtonMapScummvm, EngineDefaultsAndOverrides) {
     EXPECT_EQ("B", rows(r, pad)["Left click"]);
 }
 
+// ---- YabaSanshiro 2 (bmapyaba53) ----
+
+namespace {
+
+const char kYabaKeymapPath[] = "/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json";
+// The owner's keymap_v2.json with some keys changed (key -> its value as JSON text).
+std::string yabaKeymap(const std::map<std::string, std::string>& change) {
+    std::map<std::string, std::string> v = {
+        {"BUTTON_UP", "-2147450864"}, {"BUTTON_DOWN", "-2147483632"}, {"BUTTON_LEFT", "-2147450865"},
+        {"BUTTON_RIGHT", "-2147483633"}, {"BUTTON_LEFT_TRIGGER", "-2147483631"}, {"BUTTON_RIGHT_TRIGGER", "-2147483630"},
+        {"BUTTON_START", "108"}, {"BUTTON_A", "96"}, {"BUTTON_B", "97"}, {"BUTTON_C", "103"}, {"BUTTON_X", "99"},
+        {"BUTTON_Y", "100"}, {"BUTTON_Z", "102"}, {"PERANALOG_AXIS_X", "-1879048192"}, {"PERANALOG_AXIS_Y", "-1879048191"},
+        {"PERANALOG_AXIS_LTRIGGER", "104"}, {"PERANALOG_AXIS_RTRIGGER", "105"}, {"MENU", "109"}};
+    for (const auto& kv : change) {
+        if (kv.second.empty()) v.erase(kv.first);
+        else v[kv.first] = kv.second;
+    }
+    std::string s = "{";
+    for (const auto& kv : v) s += (s.size() > 1 ? "," : "") + ("\"" + kv.first + "\":" + kv.second);
+    return s + ",\"IS_LTRIGGER_ANALOG\":false,\"IS_RTRIGGER_ANALOG\":false}";
+}
+
+ReaderEnv yabaEnv(const nanotest::TempDir& t, const std::string* text, DeviceId d = cubeDev()) {
+    ReaderEnv e;
+    e.root = realDir(t);
+    e.dev = d;
+    if (text) writeFile(e.root + kYabaKeymapPath, *text);
+    return e;
+}
+
+Context yabaGame() { return game("yabasanshiro2", "saturn"); }
+
+bool hasInput(const ReadResult& r, const std::string& id, const Input& in) {
+    const EmuBind* b = bind(r, id);
+    return b && std::find(b->in.begin(), b->in.end(), in) != b->in.end();
+}
+
+}  // namespace
+
+// The owner's file from the Cube (2026-12-15: the Saturn buttons by position, as Beetle Saturn has them).
+TEST(ButtonMapYabaSanshiro2, OwnersBeetleLayout) {
+    const PadModel pad = cube();
+    const MapResult r = build(env("yaba2/owner"), yabaGame(), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_EQ("YabaSanshiro 2", r.emulatorName);
+    EXPECT_EQ("saturn", r.console);
+    EXPECT_EQ("Saturn", r.consoleName);
+    EXPECT_EQ("saturn", r.drawing);
+    EXPECT_EQ((std::vector<std::string>{"3D pad mode not shown"}), r.notes);
+    auto m = rows(r, pad);
+    EXPECT_EQ("B", m["btn-a"]);       // 96: the bottom button, printed B on the Cube
+    EXPECT_EQ("A", m["btn-b"]);       // 97: the right one
+    EXPECT_EQ("R1", m["btn-c"]);
+    EXPECT_EQ("Y", m["btn-x"]);       // 99: the left one
+    EXPECT_EQ("X", m["btn-y"]);       // 100: the top one
+    EXPECT_EQ("L1", m["btn-z"]);
+    EXPECT_EQ("L2", m["btn-l"]);      // the trigger's axis and its key (PERANALOG_AXIS_LTRIGGER 104)
+    EXPECT_EQ("R2", m["btn-r"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("D-pad", m["dpad"]);    // the hat, each way
+    const ReadResult rr = readEmulator(env("yaba2/owner"), yabaGame(), cat());
+    EXPECT_TRUE(hasInput(rr, "dpad-up", Input::axis(aaxis::kHatY, -1)));
+    EXPECT_TRUE(hasInput(rr, "dpad-down", Input::axis(aaxis::kHatY, 1)));
+    EXPECT_TRUE(hasInput(rr, "dpad-left", Input::axis(aaxis::kHatX, -1)));
+    EXPECT_TRUE(hasInput(rr, "dpad-right", Input::axis(aaxis::kHatX, 1)));
+    EXPECT_TRUE(hasInput(rr, "btn-l", Input::axis(aaxis::kLTrigger, 1)));
+    EXPECT_TRUE(hasInput(rr, "btn-l", Input::key(akey::kL2)));
+    EXPECT_TRUE(hasInput(rr, "btn-r", Input::axis(aaxis::kRTrigger, 1)));
+    EXPECT_TRUE(hasInput(rr, "btn-r", Input::key(akey::kR2)));
+    // MENU on Select, and Start + X + Y + Z (the app's own chord) as the Saturn buttons sit.
+    auto h = hotkeys(r);
+    EXPECT_EQ("Select / Start + Y + X + L1", h["YabaSanshiro 2 menu"]);
+    // F2, F4, F6 and F8 are Thimsy's hotkeys (the profile's chord rows), not the reader's.
+    EXPECT_EQ(1u, h.size());
+}
+
+// The same file with gammapad on: the face buttons by position, ABXY Swap or not (controller position rule).
+TEST(ButtonMapYabaSanshiro2, ByPositionThroughGammapad) {
+    for (bool swap : {false, true}) {
+        SCOPED_TRACE(swap ? "swap" : "no swap");
+        const PadModel pad = cube(true, swap);
+        const MapResult r = build(env("yaba2/owner", gammapadDev()), yabaGame(), pad, cat());
+        for (const auto& row : r.rows) {
+            if (row.consoleId == "btn-a") EXPECT_EQ((std::vector<Phys>{swap ? Phys::East : Phys::South}), row.phys);
+            if (row.consoleId == "btn-b") EXPECT_EQ((std::vector<Phys>{swap ? Phys::South : Phys::East}), row.phys);
+            if (row.consoleId == "btn-x") EXPECT_EQ((std::vector<Phys>{swap ? Phys::North : Phys::West}), row.phys);
+            if (row.consoleId == "btn-y") EXPECT_EQ((std::vector<Phys>{swap ? Phys::West : Phys::North}), row.phys);
+            if (row.consoleId == "btn-z") EXPECT_EQ((std::vector<Phys>{Phys::L1}), row.phys);
+        }
+    }
+}
+
+// An earlier layout (the file before the owner's change): read as it stands.
+TEST(ButtonMapYabaSanshiro2, EarlierLayout) {
+    const PadModel pad = cube();
+    const MapResult r = build(env("yaba2/earlier"), yabaGame(), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("Y", m["btn-a"]);    // 99
+    EXPECT_EQ("B", m["btn-b"]);    // 96
+    EXPECT_EQ("A", m["btn-c"]);    // 97
+    EXPECT_EQ("X", m["btn-x"]);    // 100
+    EXPECT_EQ("L1", m["btn-y"]);   // 102
+    EXPECT_EQ("R1", m["btn-z"]);   // 103
+}
+
+// No file yet: the defaults the app writes for the player-1 pad. gammapad's pad (045e:0b13) and the Cube's
+// own get the generic Xbox text: the triggers on BRAKE and GAS, the menu on Back, which the app never
+// maps (no row), and the 3D pad's trigger slots, axes, do nothing in the digital pad.
+TEST(ButtonMapYabaSanshiro2, NoFileGammapadGetsGenericXbox) {
+    nanotest::TempDir t("bmapyaba");
+    const ReaderEnv e = yabaEnv(t, nullptr, gammapadDev());
+    const ReadResult rr = readEmulator(e, yabaGame(), cat());
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    EXPECT_EQ((std::vector<std::string>{"3D pad mode not shown"}), rr.notes);
+    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kBrake, 1)}), bind(rr, "btn-l")->in);
+    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kGas, 1)}), bind(rr, "btn-r")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-a")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kR1)}), bind(rr, "btn-c")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL1)}), bind(rr, "btn-z")->in);
+    ASSERT_EQ(1u, rr.hotkeys.size());   // Start + X + Y + Z only
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kStart), Input::key(akey::kButtonX), Input::key(akey::kButtonY),
+                                  Input::key(akey::kL1)}),
+              rr.hotkeys[0].chord);
+    const MapResult r = build(e, yabaGame(), cube(true), cat());
+    EXPECT_NE(Source::kUnknown, r.source);
+    EXPECT_EQ("saturn", r.drawing);
+    EXPECT_FALSE(r.rows.empty());
+}
+
+TEST(ButtonMapYabaSanshiro2, NoFileRg405vSwapsFaces) {
+    nanotest::TempDir t("bmapyaba");
+    DeviceId d;
+    d.vendor = 18507;
+    d.product = 4353;
+    const ReadResult rr = readEmulator(yabaEnv(t, nullptr, d), yabaGame(), cat());
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonB)}), bind(rr, "btn-a")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-b")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonY)}), bind(rr, "btn-x")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonX)}), bind(rr, "btn-y")->in);
+    ASSERT_EQ(2u, rr.hotkeys.size());   // MENU on Select, and the chord
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kSelect)}), rr.hotkeys[0].chord);
+    // The Odin's has no trigger axes; its triggers are the 3D pad slots' keys, the digital L and R.
+    d.vendor = 8224;
+    d.product = 274;
+    const ReadResult odin = readEmulator(yabaEnv(t, nullptr, d), yabaGame(), cat());
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL2)}), bind(odin, "btn-l")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kR2)}), bind(odin, "btn-r")->in);
+}
+
+// A file the app cannot read, or one missing a key: loadDefault(), whose hat and trigger codes carry no
+// axis flag (keys to the app), and the note.
+TEST(ButtonMapYabaSanshiro2, BrokenJsonAndMissingKeyGiveLoadDefault) {
+    for (const std::string& text : {std::string("{\"BUTTON_UP\":"), yabaKeymap({{"MENU", ""}}),
+                                    yabaKeymap({{"BUTTON_A", "true"}}), std::string()}) {
+        SCOPED_TRACE(text);
+        nanotest::TempDir t("bmapyaba");
+        const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
+        EXPECT_EQ(Source::kDefaults, rr.source);
+        EXPECT_EQ((std::vector<std::string>{"Settings file not readable by YabaSanshiro 2, defaults shown",
+                                            "3D pad mode not shown"}),
+                  rr.notes);
+        EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-a")->in);
+        EXPECT_EQ((std::vector<Input>{Input::key(akey::kR1)}), bind(rr, "btn-c")->in);
+        EXPECT_EQ((std::vector<Input>{Input::key(aaxis::kHatY)}), bind(rr, "dpad-down")->in);   // KEYCODE_9
+        EXPECT_TRUE(bind(rr, "dpad-up")->in.empty());       // 0x8010: no key
+        // 17 is BUTTON_LEFT_TRIGGER's and then the 3D pad's L: a key code (KEYCODE_STAR) that presses L.
+        EXPECT_EQ((std::vector<Input>{Input::key(aaxis::kLTrigger)}), bind(rr, "btn-l")->in);
+        ASSERT_FALSE(rr.hotkeys.empty());
+        EXPECT_EQ((std::vector<Input>{Input::key(akey::kSelect)}), rr.hotkeys[0].chord);
+    }
+}
+
+// The app's keymap maps a code to one button: of two keys with the same code the later (in its order) wins;
+// a key the text repeats is its last value (org.json); a numeric string is read as its number.
+TEST(ButtonMapYabaSanshiro2, DuplicateCodeLaterKeyWins) {
+    nanotest::TempDir t("bmapyaba");
+    std::string text = yabaKeymap({{"BUTTON_B", "96"}, {"BUTTON_C", "\"103\""}});
+    text.insert(1, "\"BUTTON_Z\":99,");   // repeated: the later 102 stands
+    const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
+    EXPECT_EQ(Source::kConfig, rr.source);
+    EXPECT_TRUE(bind(rr, "btn-a")->in.empty());
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-b")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kR1)}), bind(rr, "btn-c")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL1)}), bind(rr, "btn-z")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonX)}), bind(rr, "btn-x")->in);
+    // A trigger key on both its slots, the 3D pad's (later) one taking it, is still L in the digital pad.
+    text = yabaKeymap({{"BUTTON_LEFT_TRIGGER", "104"}});
+    const ReadResult l = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kL2)}), bind(l, "btn-l")->in);
+}
+
+// 65535 is the app's "not set", Back (4) never reaches its keymap: unbound rows, no menu row.
+TEST(ButtonMapYabaSanshiro2, Unbound65535) {
+    nanotest::TempDir t("bmapyaba");
+    const std::string text = yabaKeymap({{"BUTTON_A", "65535"}, {"BUTTON_C", "4"}, {"MENU", "4"},
+                                         {"BUTTON_LEFT_TRIGGER", "65535"}, {"PERANALOG_AXIS_LTRIGGER", "65535"}});
+    const PadModel pad = cube();
+    const MapResult r = build(yabaEnv(t, &text), yabaGame(), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("—", m["btn-a"]);
+    EXPECT_EQ("—", m["btn-c"]);
+    EXPECT_EQ("—", m["btn-l"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("Start + Y + X + L1", h["YabaSanshiro 2 menu"]);
+}
+
+// Start + X + Y + Z counts keys only: with X on an axis there is no chord row.
+TEST(ButtonMapYabaSanshiro2, StartXYZMenuChord) {
+    nanotest::TempDir t("bmapyaba");
+    std::string text = yabaKeymap({});
+    ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
+    ASSERT_EQ(2u, rr.hotkeys.size());
+    EXPECT_EQ("YabaSanshiro 2 menu", rr.hotkeys[1].action);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kStart), Input::key(akey::kButtonX), Input::key(akey::kButtonY),
+                                  Input::key(akey::kL1)}),
+              rr.hotkeys[1].chord);
+    text = yabaKeymap({{"BUTTON_X", "-2147483637"}});   // the right stick's Z axis, positive
+    rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
+    ASSERT_EQ(1u, rr.hotkeys.size());
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kSelect)}), rr.hotkeys[0].chord);
+    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kZ, 1)}), bind(rr, "btn-x")->in);
+}
+
+// Numbers past int64's range clamp as org.json's getInt does (a Double's intValue), without the cast that
+// would be undefined (UBSan in gammaos_nano_unit_tests): 1e30 and 1e19 are INT_MAX (not a key), -1e19 is
+// INT_MIN (0x80000000, the X axis' positive half). An integer literal past 32 bits wraps (a Long's intValue).
+TEST(ButtonMapYabaSanshiro2, NumbersPastInt64Clamp) {
+    nanotest::TempDir t("bmapyaba");
+    const std::string text = yabaKeymap({{"BUTTON_A", "1e30"}, {"BUTTON_Z", "1e19"}, {"BUTTON_C", "-1e19"},
+                                         {"BUTTON_B", "4294967392"}});   // 2^32 + 96
+    const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());
+    EXPECT_EQ(Source::kConfig, rr.source);
+    EXPECT_TRUE(bind(rr, "btn-a")->in.empty());
+    EXPECT_TRUE(bind(rr, "btn-z")->in.empty());
+    EXPECT_EQ((std::vector<Input>{Input::axis(aaxis::kX, 1)}), bind(rr, "btn-c")->in);
+    EXPECT_EQ((std::vector<Input>{Input::key(akey::kButtonA)}), bind(rr, "btn-b")->in);
+}
+
+// Over the game: the context the chord resolves (the yabasanshiro2 profile, started from Nano or not)
+// has a reader, the Saturn drawing and rows (it was "No reader for yabasanshiro2" in build 52).
+TEST(ButtonMapYabaSanshiro2, OverTheGameHasAReader) {
+    for (bool fromNano : {true, false}) {
+        SCOPED_TRACE(fromNano ? "from Nano" : "outside Nano");
+        ContextInputs in;
+        in.where = Where::kOverGame;
+        in.fgPkg = "org.devmiyax.yabasanshioro2";
+        in.profiles = {{"ppsspp", {"org.ppsspp.ppsspp"}}, {"yabasanshiro2", {"org.devmiyax.yabasanshioro2"}}};
+        in.launchApp = fromNano ? in.fgPkg : "org.ppsspp.ppsspp";
+        in.launchSystem = fromNano ? "saturn" : "psp";
+        const Context c = resolveContext(in, cat());
+        ASSERT_EQ(Context::kGame, c.kind);
+        EXPECT_EQ("saturn", c.systemId);
+        const MapResult r = build(env("yaba2/owner"), c, cube(), cat());
+        EXPECT_EQ(Source::kConfig, r.source);
+        EXPECT_EQ("saturn", r.drawing);
+        EXPECT_EQ("Saturn", r.consoleName);
+        for (const auto& n : r.notes) EXPECT_EQ(std::string::npos, n.find("No reader")) << n;
+        EXPECT_GE(r.rows.size(), 10u);
+    }
+}
+
 TEST(ButtonMapReaders, UnknownEmulator) {
     const MapResult r = build(env("retroarch/shipped"), game("whatever", "snes"), cube(), cat());
     EXPECT_EQ(Source::kUnknown, r.source);
@@ -1167,7 +2158,8 @@ TEST(ButtonMapReaders, EmptyAndJunkRoots) {
     e.root = r;
     e.dev = cubeDev();
     const char* const kEmus[] = {"retroarch", "ppsspp", "dolphin", "azahar", "flycast", "armsx2", "vita3k", "watermelonds",
-                                 "drastic-nano", "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux"};
+                                 "drastic-nano", "drastic", "mupen64plus-fz", "scummvm", "seedlessds", "hakux", "joey64",
+                                 "yabasanshiro2"};
     for (const char* emu : kEmus) {
         const MapResult m = build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
         EXPECT_NE(Source::kUnknown, m.source) << emu;
@@ -1181,7 +2173,9 @@ TEST(ButtonMapReaders, EmptyAndJunkRoots) {
                           "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg",
                           "/data/data/org.scummvm.scummvm/files/scummvm.ini", "/data/data/com.seedlessds.app/shared_prefs/keymap.xml",
                           "/data/data/com.rfandango.haku_x/files/controllers.json",
-                          "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml"})
+                          "/data/data/com.joeysretro.joey64/files/controls/all.json", "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json",
+                          "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml",
+                          "/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json"})
         writeFile(r + f, junk);
     for (const char* emu : kEmus)
         build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
@@ -1200,7 +2194,8 @@ TEST(ButtonMapRead, EveryReaderTextIsTranslatable) {
         {"retroarch", {"retroarch"}}, {"ppsspp", {"ppsspp"}}, {"dolphin", {"dolphin"}}, {"azahar", {"azahar"}},
         {"flycast", {"flycast"}}, {"armsx2", {"armsx2"}}, {"vita3k", {"vita3k"}}, {"watermelonds", {"watermelonds"}},
         {"drastic-nano", {"drastic-nano", "drastic"}}, {"m64", {"mupen64plus-fz"}}, {"scummvm", {"scummvm"}},
-        {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}};
+        {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}, {"joey64", {"joey64"}},
+        {"yaba2", {"yabasanshiro2"}}};
     const std::vector<std::pair<std::string, std::string>> raCores = {
         {"snes9x", "snes"}, {"mgba", "gba"}, {"mesen", "nes"}, {"genesis_plus_gx", "genesis"},
         {"mednafen_psx_hw", "psx"}, {"fbneo", "arcade"}};
@@ -1443,13 +2438,14 @@ namespace {
 // The row on anchor `id`, or the text row named `id`; nullptr when there is none.
 const Row* rowFor(const MapResult& r, const std::string& id) {
     for (const auto& row : r.rows)
-        if (row.consoleId == id || (row.consoleId.empty() && row.consoleName == id)) return &row;
+        if (row.consoleId == id || (row.consoleId.empty() && (row.consoleName == id || row.labelDefault == id))) return &row;
     return nullptr;
 }
 
+// The game's name for a row (wiibmap53: Thimsy's label, the "In game" column), else its console name.
 std::string nameOf(const MapResult& r, const std::string& id) {
     const Row* row = rowFor(r, id);
-    return row ? row->consoleName : std::string("(no row)");
+    return !row ? std::string("(no row)") : !row->labelDefault.empty() ? row->labelDefault : row->consoleName;
 }
 
 const std::string kFbRemaps = kArcCfg + "/remaps/FinalBurn Neo/";
@@ -2458,4 +3454,660 @@ TEST(ButtonMapLinux, EveryLinuxReaderTextIsTranslatable) {
         }
     }
     EXPECT_GT(checked, 20);
+
+// ---- xboxpad52: gammapad's virtual pad has the triggers as axes only ----
+// Apps get LTRIGGER/BRAKE and RTRIGGER/GAS, never key 104/105 (unless digital_triggers=1). A bind on the
+// axis shows on the trigger; a leftover RetroArch, Dolphin or Azahar pin on 104/105 shows as what it is
+// (no button of this pad sends it); emulators that press 104/105 from the axis themselves (ARMSX2,
+// Joey64, hakuX's defaults) and Nano's own (drastic-nano: it makes BTN_TL2 from the axis) still show it.
+
+namespace {
+GamepadState digitalTriggers() {
+    GamepadState gp;
+    gp.running = true;
+    gp.l2Key = gp.r2Key = true;
+    return gp;
+}
+}  // namespace
+
+TEST(ButtonMapXboxPad, RetroArchTriggersAndStateHotkeysOnTheAxes) {
+    const PadModel pad = cube(true);
+    const Context c = game("retroarch", "psx", "pcsx_rearmed");
+    const MapResult r = build(env("retroarch/xboxpad", gammapadDev()), c, pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("L2", m["btn-l2"]);   // the Xbox 2020 profile's +6: l2_btn is nul
+    EXPECT_EQ("R2", m["btn-r2"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("Select + L2", h["Load state"]);   // input_load_state_axis "+6"
+    EXPECT_EQ("Select + R2", h["Save state"]);
+    EXPECT_EQ("Select + R1", h["Fast forward"]);
+    EXPECT_EQ("L2 + R2", h["RetroArch menu"]);   // combo 10 through the trigger axes
+    // gammapad off, the built-in pad (no pad profile in this tree): its own trigger axis is LTRIGGER too.
+    const MapResult off = build(env("retroarch/xboxpad"), c, cube(), cat());
+    EXPECT_EQ("Select + L2", hotkeys(off)["Load state"]);   // the axis is its trigger too
+}
+
+TEST(ButtonMapXboxPad, RetroArchLeftoverPinsOnTheVirtualPad) {
+    // The shipped retroarch.cfg pins l2/r2 to 104/105: the profile's axes still press L2/R2 (RetroArch
+    // tries the bind's axis when its button does nothing), but Save/Load state on 105/104 can't be pressed.
+    const PadModel pad = cube(true);
+    const Context c = game("retroarch", "psx", "pcsx_rearmed");
+    MapResult r = build(env("retroarch/shipped", gammapadDev()), c, pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("L2", m["btn-l2"]);
+    EXPECT_EQ("R2", m["btn-r2"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ(0u, h.count("Save state"));
+    EXPECT_EQ(0u, h.count("Load state"));
+    EXPECT_EQ("Select + R1", h["Fast forward"]);
+    // digital_triggers=1: as before.
+    PadSpec s;
+    ASSERT_TRUE(padSpecFromJson(slurp(nanotest::fixture("buttonmap/pads/rg_cube.json")), &s));
+    const PadModel dig = padModel(s, digitalTriggers());
+    r = build(env("retroarch/shipped", gammapadDev()), c, dig, cat());
+    EXPECT_EQ("Select + R2", hotkeys(r)["Save state"]);
+    // A pin with no axis behind it (no pad profile) is unreachable: it says what it is bound to.
+    nanotest::TempDir t("bmapralo");
+    const std::string root = realDir(t);
+    writeFile(root + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+              "input_player1_l2_btn = \"104\"\ninput_player1_l2_axis = \"nul\"\ninput_player1_r2_axis = \"+7\"\n");
+    ReaderEnv e;
+    e.root = root;
+    e.dev = gammapadDev();
+    m = rows(build(e, c, pad, cat()), pad);
+    EXPECT_EQ("BUTTON_L2", m["btn-l2"]);
+    EXPECT_EQ("R2", m["btn-r2"]);
+    m = rows(build(e, c, cube(), cat()), cube());
+    EXPECT_EQ("L2", m["btn-l2"]);   // the built-in pad with gammapad off sends 104
+}
+
+TEST(ButtonMapXboxPad, DolphinAxisTokens) {
+    const PadModel pad = cube(true);
+    const DeviceId dev = gammapadDev();
+    MapResult r = build(env("dolphin/axis", dev), game("dolphin", "gc"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("L2", m["btn-l"]);   // `Axis 17+`, and `Axis 17+`&`Axis 23+` for the analog half
+    EXPECT_EQ("R2", m["btn-r"]);
+    for (const auto& row : r.rows) EXPECT_NE("advanced", row.note) << row.consoleId;
+    // The owner's file (build 51): L on `Button L2`, L-Analog on both axes. The axes still reach it.
+    nanotest::TempDir t("bmapdolax");
+    const std::string root = realDir(t);
+    const std::string cfg = root + "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini";
+    writeFile(cfg, "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\nButtons/A = `Button A`\n"
+                   "Triggers/L = `Button L2`\nTriggers/R = `Button R2`\n"
+                   "Triggers/L-Analog = `Axis 17+`&`Axis 23+`\nTriggers/R-Analog = `Axis 18+`&`Axis 22+`\n");
+    ReaderEnv e;
+    e.root = root;
+    e.dev = dev;
+    m = rows(build(e, game("dolphin", "gc"), pad, cat()), pad);
+    EXPECT_EQ("L2", m["btn-l"]);
+    EXPECT_EQ("R2", m["btn-r"]);
+    // Only the L click, on the leftover key: unreachable.
+    writeFile(cfg, "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\nButtons/A = `Button A`\nTriggers/L = `Button L2`\n");
+    m = rows(build(e, game("dolphin", "gc"), pad, cat()), pad);
+    EXPECT_EQ("BUTTON_L2", m["btn-l"]);
+    // Two different triggers ANDed, or a trigger with a button, are held together (wiictl53: "M + X").
+    writeFile(cfg, "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\nButtons/A = `Button A`\n"
+                   "Triggers/L = `Axis 17+`&`Axis 18+`\nTriggers/R = `Axis 18+`&`Button A`\n");
+    const ReadResult rr = readDolphin(e, game("dolphin", "gc"));
+    EXPECT_EQ("", bind(rr, "btn-l")->note);
+    EXPECT_EQ(1u, bind(rr, "btn-l")->combos.size());
+    m = rows(build(e, game("dolphin", "gc"), pad, cat()), pad);
+    EXPECT_EQ("R2 + L2", m["btn-l"]);
+    EXPECT_EQ("B + R2", m["btn-r"]);
+}
+
+TEST(ButtonMapXboxPad, AzaharAxisAndLeftoverKey) {
+    const PadModel pad = cube(true);
+    EXPECT_EQ("L2", rows(build(env("azahar/bound", gammapadDev()), game("azahar", "n3ds"), pad, cat()), pad)["btn-zl"]);
+    nanotest::TempDir t("bmapazlo");
+    const std::string root = realDir(t);
+    writeFile(root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
+              "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+              "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n"
+              "    <int name=\"InputMapping_HostAxis_105\" value=\"708\" />\n"
+              "    <int name=\"InputMapping_HostAxis_18_GuestButton\" value=\"774\" />\n</map>\n");
+    ReaderEnv e;
+    e.root = root;
+    e.dev = gammapadDev();
+    auto m = rows(build(e, game("azahar", "n3ds"), pad, cat()), pad);
+    EXPECT_EQ("BUTTON_R2", m["btn-zr"]);   // Auto-map's key from before: no button sends it now
+    EXPECT_EQ("R2", m["btn-r"]);
+    EXPECT_EQ("R2", rows(build(e, game("azahar", "n3ds"), cube(), cat()), cube())["btn-zr"]);
+}
+
+TEST(ButtonMapXboxPad, AzaharZlZrMovedToTheAxesByTheTriggerPins) {
+    // azahar/pinned is what NanoTriggerPins' azaharPins leaves after Auto-map (NanoTriggerPins_test's
+    // kAzaharOnAxes): ZL/ZR on InputMapping_HostAxis_17/18_GuestButton = 707/708, no key 104/105 left.
+    const PadModel pad = cube(true);
+    const Context c = game("azahar", "n3ds");
+    MapResult r = build(env("azahar/pinned", gammapadDev()), c, pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("L2", m["btn-zl"]);
+    EXPECT_EQ("R2", m["btn-zr"]);
+    EXPECT_NE("L2", m["btn-l"]);
+    EXPECT_NE("R2", m["btn-r"]);
+    // gammapad off: the built-in pad's own trigger axes are LTRIGGER/RTRIGGER too.
+    m = rows(build(env("azahar/pinned", cubeDev()), c, cube(), cat()), cube());
+    EXPECT_EQ("L2", m["btn-zl"]);
+    EXPECT_EQ("R2", m["btn-zr"]);
+    // digital_triggers=1: the axis binds still draw on the triggers.
+    PadSpec s;
+    ASSERT_TRUE(padSpecFromJson(slurp(nanotest::fixture("buttonmap/pads/rg_cube.json")), &s));
+    const PadModel dig = padModel(s, digitalTriggers());
+    m = rows(build(env("azahar/pinned", gammapadDev()), c, dig, cat()), dig);
+    EXPECT_EQ("L2", m["btn-zl"]);
+    EXPECT_EQ("R2", m["btn-zr"]);
+    // L/R (773/774) a user put on the trigger axes show on the triggers; ZL/ZR then stay unbound.
+    nanotest::TempDir t("bmapazlr");
+    const std::string root = realDir(t);
+    writeFile(root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
+              "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+              "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n"
+              "    <int name=\"InputMapping_HostAxis_17_GuestButton\" value=\"773\" />\n"
+              "    <int name=\"InputMapping_HostAxis_17_GuestOrientation\" value=\"0\" />\n"
+              "    <boolean name=\"InputMapping_HostAxis_17_Inverted\" value=\"false\" />\n"
+              "    <int name=\"InputMapping_HostAxis_18_GuestButton\" value=\"774\" />\n"
+              "    <int name=\"InputMapping_HostAxis_18_GuestOrientation\" value=\"0\" />\n"
+              "    <boolean name=\"InputMapping_HostAxis_18_Inverted\" value=\"false\" />\n</map>\n");
+    ReaderEnv e;
+    e.root = root;
+    e.dev = gammapadDev();
+    m = rows(build(e, c, pad, cat()), pad);
+    EXPECT_EQ("L2", m["btn-l"]);
+    EXPECT_EQ("R2", m["btn-r"]);
+    EXPECT_NE("L2", m["btn-zl"]);
+    EXPECT_NE("R2", m["btn-zr"]);
+    // An unbound axis (-1, Azahar's "clear") presses nothing.
+    writeFile(root + "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
+              "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+              "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n"
+              "    <int name=\"InputMapping_HostAxis_17_GuestButton\" value=\"-1\" />\n</map>\n");
+    m = rows(build(e, c, pad, cat()), pad);
+    EXPECT_NE("L2", m["btn-zl"]);
+    EXPECT_NE("L2", m["btn-l"]);
+}
+
+TEST(ButtonMapXboxPad, PpssppDefaultsUseTheTriggerAxes) {
+    for (const PadModel& pad : {cube(true), cube(false)}) {
+        const MapResult r = build(env("ppsspp/nosection", pad.viaGammapad ? gammapadDev() : cubeDev()),
+                                  game("ppsspp", "psp"), pad, cat());
+        EXPECT_EQ(Source::kDefaults, r.source);
+        auto h = hotkeys(r);
+        EXPECT_EQ("R2", h["Fast forward (hold)"]) << pad.viaGammapad;
+        EXPECT_EQ("L2", h["Pause menu"]) << pad.viaGammapad;
+    }
+    nanotest::TempDir t("bmapppd");
+    ReaderEnv e;
+    e.root = realDir(t);
+    const ReadResult rr = readPpsspp(e, game("ppsspp", "psp"));
+    for (const auto& hk : rr.hotkeys)
+        for (const auto& in : hk.chord) {
+            EXPECT_FALSE(in == Input::key(akey::kL2)) << hk.action;
+            EXPECT_FALSE(in == Input::key(akey::kR2)) << hk.action;
+        }
+    // The owner's controls.ini keeps 10-104/10-105 beside the axes: the axes show, the keys add nothing.
+    const MapResult s = build(env("ppsspp/shipped", gammapadDev()), game("ppsspp", "psp"), cube(true), cat());
+    EXPECT_EQ("R2", hotkeys(s)["Fast forward (hold)"]);
+    EXPECT_EQ("L2", hotkeys(s)["Pause menu"]);
+}
+
+TEST(ButtonMapXboxPad, EmulatorsThatPressTheKeyFromTheAxis) {
+    const PadModel pad = cube(true);
+    const DeviceId dev = gammapadDev();
+    // ARMSX2: pad.map.l2 = 104 is pressed by LTRIGGER/BRAKE; a hotkey on 105 by the right trigger.
+    nanotest::TempDir t("bmapaxkey");
+    const std::string root = realDir(t);
+    writeFile(root + "/data/data/com.armsx2/shared_prefs/ARMSX2.xml",
+              "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+              "    <int name=\"pad.fastforward.keycode\" value=\"105\" />\n</map>\n");
+    ReaderEnv e;
+    e.root = root;
+    e.dev = dev;
+    MapResult r = build(e, game("armsx2", "ps2"), pad, cat());
+    EXPECT_EQ("L2", rows(r, pad)["btn-l2"]);
+    EXPECT_EQ("R2", rows(r, pad)["btn-r2"]);
+    EXPECT_EQ("R2", hotkeys(r)["Fast forward (hold)"]);
+    // Joey64: Z = "k104" is the left trigger past Stick feel's threshold; Select + R2 fast-forwards.
+    r = build(env("joey64/seeded", dev), game("joey64", "n64"), pad, cat());
+    EXPECT_EQ("L2", rows(r, pad)["btn-z"]);
+    writeFile(root + "/data/data/com.joeysretro.joey64/files/controls/all.json",
+              "{\"version\": 1, \"players\": [{\"device\": {\"kind\": \"builtin\"}, \"buttons\": {\"Z\": \"k104\"}}]}");
+    r = build(e, game("joey64", "n64"), pad, cat());
+    EXPECT_EQ("Select + R2", hotkeys(r)["Fast forward"]);   // no hotkeys.json: Joey64's defaults
+    writeFile(root + "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json",
+              "{\"button\": 109, \"rewindOn\": true, \"keys\": {\"Rewind\": 104, \"Save\": 105}, \"alone\": [\"Save\"]}");
+    r = build(e, game("joey64", "n64"), pad, cat());
+    EXPECT_EQ("Select + L2", hotkeys(r)["Rewind"]);
+    EXPECT_EQ("R2", hotkeys(r)["Save state"]);
+    // hakuX's defaults: LT/RT on the axis and the key.
+    r = build(env("hakux/profiles", DeviceId()), game("hakux", "xbox"), pad, cat());
+    EXPECT_EQ(Source::kDefaults, r.source);
+    EXPECT_EQ("L2", rows(r, pad)["btn-lt"]);
+    EXPECT_EQ("R2", rows(r, pad)["btn-rt"]);
+    // drastic-nano: Nano makes BTN_TL2 / BTN_TR2 from the axis, so the DS seed's swap and fast forward stay.
+    r = build(env("drastic-nano/override", dev), game("drastic-nano", "nds"), pad, cat());
+    EXPECT_EQ("L2", hotkeys(r)["Swap screens"]);
+    EXPECT_EQ("R2", hotkeys(r)["Fast forward"]);
+}
+
+TEST(ButtonMapXboxPad, DrasticAppLosesItsTriggerKeys) {
+    // The DraStic app reads key events only (owner decision: documented, not worked around): its seed's
+    // 104/105 can't be pressed from the virtual pad, so the rows are not shown; with digital_triggers=1 they are.
+    nanotest::TempDir t("bmapdra");
+    ReaderEnv e;
+    e.root = realDir(t);
+    e.dev = gammapadDev();
+    MapResult r = build(e, game("drastic", "nds"), cube(true), cat());
+    EXPECT_EQ(0u, hotkeys(r).count("Swap screens"));
+    PadSpec s;
+    ASSERT_TRUE(padSpecFromJson(slurp(nanotest::fixture("buttonmap/pads/rg_cube.json")), &s));
+    r = build(e, game("drastic", "nds"), padModel(s, digitalTriggers()), cat());
+    EXPECT_EQ("L2", hotkeys(r)["Swap screens"]);
+}
+
+// Dolphin started outside Nano (its own game list), so its game is not known: Wii Remote 1 first,
+// whatever the folder name defaults to, with the GameCube pad as a view of its own; with no Wii
+// Remote bound but a GameCube pad, that pad.
+TEST(ButtonMapDolphin, GameNotKnownShowsWiiRemote1AndTheGameCubePad) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    ContextInputs in;
+    in.where = Where::kOverGame;
+    in.fgPkg = "org.dolphinemu.dolphinemu";
+    in.profiles = {{"dolphin", {"org.dolphinemu.dolphinemu"}}, {"ppsspp", {"org.ppsspp.ppsspp"}}};
+    in.launchApp = "org.ppsspp.ppsspp";   // the last Nano launch was another emulator's
+    in.launchSystem = "psp";
+    const Context c = resolveContext(in, cat());
+    ASSERT_EQ("dolphin", c.emulator);
+    EXPECT_TRUE(c.gameUnknown);
+    ReaderEnv e = wiiEnv(t, asWiimote1(wiiProfile("nunchuk")));
+    const std::string gc = slurp(nanotest::fixture(
+        "buttonmap/dolphin/axis/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini"));
+    writeFile(e.root + kWiiCfg + "/GCPadNew.ini", gc);
+    MapResult r = build(e, c, pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_EQ("wii", r.drawing);
+    EXPECT_TRUE(hasNote(r.headerNotes, "Game not known: Dolphin's global settings shown"));
+    ASSERT_EQ(1u, r.views.size());
+    EXPECT_EQ("GameCube pad", r.views[0].title);
+    // Wii Remote 1 bound to nothing (the owner's file before the fill): the GameCube pad.
+    nanotest::TempDir u("bmapwii");
+    ReaderEnv f = wiiEnv(u, slurp(nanotest::fixture("dolphinwii/owner/WiimoteNew.ini")));
+    writeFile(f.root + kWiiCfg + "/GCPadNew.ini", gc);
+    r = build(f, c, pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    EXPECT_EQ("gamecube", r.drawing);
+    EXPECT_TRUE(hasNote(r.headerNotes, "Game not known: Dolphin's global settings shown"));
+    // Neither: Wii Remote 1, not mapped.
+    nanotest::TempDir v("bmapwii");
+    r = build(wiiEnv(v, slurp(nanotest::fixture("dolphinwii/owner/WiimoteNew.ini"))), c, pad, cat());
+    EXPECT_EQ(Source::kNotMapped, r.source);
+    EXPECT_EQ("Dolphin > Settings > Wii Input", r.notMappedWhere);
+    // A GameCube game Nano launched, with the same files: the GameCube pad only.
+    nanotest::TempDir w("bmapwii");
+    ReaderEnv g = wiiEnv(w, asWiimote1(wiiProfile("nunchuk")));
+    writeFile(g.root + kWiiCfg + "/GCPadNew.ini", gc);
+    writeFile(g.root + "/data/media/0/ROMs/gc/fzero.iso", discImage("GFZE01", 0, false));
+    r = build(g, game("dolphin", "gc", "", "/storage/emulated/0/ROMs/gc/fzero.iso"), pad, cat());
+    EXPECT_EQ("gamecube", r.drawing);
+    EXPECT_TRUE(r.views.empty());
+}
+
+// Mario Galaxy's mode switch is the orientation setting bound to toggle(`Button L3`): a row like the
+// hotkey's; a plain True or False is none.
+TEST(ButtonMapDolphin, AnOrientationSettingBoundToAnInput) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    std::string s = asWiimote1(wiiProfile("nunchuk"));
+    s.insert(s.find("Extension = "), "Options/Upright Wiimote = toggle(`Button L3`)\nOptions/Sideways Wiimote = False\n");
+    auto m = rows(build(wiiEnv(t, s), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ("L3", m["Upright on/off"]);
+    EXPECT_EQ(0u, m.count("Sideways on/off"));
+}
+
+// ---- wiibmap53: per-game labels (NanoButtonLabels.h) and the Wii games' actions (games.json) ----
+
+namespace {
+
+// A Wii game launched through Nano: its disc, Thimsy's profile for it named by its 3-letter GameSettings
+// file (as Nano writes them while Wii Layouts is on; profileName "" writes none), Wii Remote 1 as wiimote1,
+// Thimsy's table (test/fixtures/dolphinwii) and the user's labels.
+struct WiiGame {
+    ReaderEnv env;
+    Context ctx;
+};
+WiiGame wiiGame(const nanotest::TempDir& t, const std::string& id6, const std::string& stem, const std::string& profileName,
+                const std::string& wiimote1 = std::string(), const bmap::labels::LabelMap& user = {}) {
+    WiiGame g;
+    g.env = wiiEnv(t, wiimote1.empty() ? asWiimote1(wiiProfile("nunchuk")) : wiimote1);
+    if (!profileName.empty()) {
+        writeFile(g.env.root + kWiiCfg + "/Profiles/Wiimote/" + profileName + ".ini", wiiProfile(stem));
+        writeFile(g.env.root + kWiiGs + "/" + id6.substr(0, 3) + ".ini",
+                  "# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = " + profileName + "\n");
+    }
+    writeFile(g.env.root + "/data/media/0/ROMs/wii/game.iso", discImage(id6, 0, true));
+    g.env.wiiDataDir = nanotest::fixture("dolphinwii");
+    g.env.labelsWritable = true;
+    const std::string key = "dolphin:" + id6.substr(0, 3);
+    g.env.labelsFor = [user, key](const std::string& k) { return k == key ? user : bmap::labels::LabelMap(); };
+    g.ctx = game("dolphin", "wii", "", "/storage/emulated/0/ROMs/wii/game.iso");
+    return g;
+}
+
+const Row* labelRow(const MapResult& r, const std::string& name) {
+    for (const auto& row : r.rows)
+        if ((row.consoleId.empty() ? row.consoleName : row.consoleId) == name) return &row;
+    return nullptr;
+}
+std::string labelOf(const MapResult& r, const std::string& name) {
+    const Row* row = labelRow(r, name);
+    return row ? row->label() : std::string("(no row)");
+}
+
+}  // namespace
+
+// Case 8: Super Mario Galaxy with its profile: the motions with what they do, the key and editing.
+TEST(ButtonMapLabels, WiiMarioGalaxyActions) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    const WiiGame g = wiiGame(t, "RMGE01", "mario_galaxy", "Thimsy Mario Galaxy");
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    EXPECT_EQ("dolphin:RMG", r.gameKey);
+    EXPECT_TRUE(r.labelsEditable);
+    EXPECT_EQ("Spin", labelOf(r, "Shake"));
+    EXPECT_EQ("Jump", labelOf(r, "btn-a"));
+    EXPECT_EQ("Shoot Star Bits", labelOf(r, "btn-b"));
+    EXPECT_EQ("Tilt mode", labelOf(r, "Upright on/off"));
+    EXPECT_EQ("Star Pointer", labelOf(r, "Pointer"));
+    EXPECT_EQ("Move", labelOf(r, "stick-l"));      // the Nunchuk stick's group, folded
+    EXPECT_EQ("Crouch", labelOf(r, "btn-z"));
+    const Row* shake = labelRow(r, "Shake");
+    ASSERT_NE(nullptr, shake);
+    EXPECT_EQ("Shake", shake->control);
+    EXPECT_EQ("R1", rowKeys(*shake, pad));
+    EXPECT_TRUE(shake->labelUser.empty());
+    const Row* a = labelRow(r, "btn-a");
+    ASSERT_NE(nullptr, a);
+    EXPECT_EQ("Buttons/A", a->control);
+    // The same game, another region: the same key.
+    nanotest::TempDir u("bmapwiil");
+    EXPECT_EQ("dolphin:RMG", build(wiiGame(u, "RMGP01", "mario_galaxy", "Thimsy Mario Galaxy").env,
+                                   wiiGame(u, "RMGP01", "mario_galaxy", "Thimsy Mario Galaxy").ctx, pad, cat()).gameKey);
+}
+
+// Case 9: Mario Super Sluggers: Swing is two rows, forward on R2 and back on R1.
+TEST(ButtonMapLabels, WiiSluggersSwingSplit) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    const WiiGame g = wiiGame(t, "RMBE01", "sluggers", "Thimsy Sluggers");
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    EXPECT_EQ(nullptr, labelRow(r, "Swing"));
+    const Row* fwd = labelRow(r, "Swing forward");
+    const Row* back = labelRow(r, "Swing back");
+    ASSERT_NE(nullptr, fwd);
+    ASSERT_NE(nullptr, back);
+    EXPECT_EQ("R2", rowKeys(*fwd, pad));
+    EXPECT_EQ("Swing", fwd->label());
+    EXPECT_EQ("Swing/Forward", fwd->control);
+    EXPECT_EQ("R1", rowKeys(*back, pad));
+    EXPECT_EQ("Charge", back->label());
+    EXPECT_EQ("Curve", labelOf(r, "Tilt"));
+}
+
+// Case 10: Skyward Sword: the stick's swing is the sword, R3's thrust its own row; the D-pad's Down
+// calls Fi, so the D-pad's four rows stay apart (only folded when all four do the same).
+TEST(ButtonMapLabels, WiiSkywardSwordSplit) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    const WiiGame g = wiiGame(t, "SOUE01", "skyward_sword", "Thimsy Skyward Sword");
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    const Row* swing = labelRow(r, "Swing");
+    const Row* thrust = labelRow(r, "Swing forward");
+    ASSERT_NE(nullptr, swing);
+    ASSERT_NE(nullptr, thrust);
+    EXPECT_EQ("Sword", swing->label());
+    EXPECT_EQ("Swing", swing->control);
+    EXPECT_EQ("Right stick", rowKeys(*swing, pad));
+    EXPECT_EQ("Thrust", thrust->label());
+    EXPECT_EQ("R3", rowKeys(*thrust, pad));
+    EXPECT_EQ(nullptr, labelRow(r, "dpad"));
+    EXPECT_EQ("Call Fi", labelOf(r, "dpad-down"));
+    EXPECT_EQ("", labelOf(r, "dpad-up"));
+    EXPECT_EQ("Dowse, look", labelOf(r, "btn-c"));
+    // An estimate (Tilt "Balance") waits for the Cube (owner question Q7).
+    EXPECT_EQ("", labelOf(r, "Tilt"));
+}
+
+// Case 6 in a reader: Twilight Princess: Midna on D-pad Up, items on the other three.
+TEST(ButtonMapLabels, WiiTwilightPrincessDpad) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    const WiiGame g = wiiGame(t, "RZDE01", "twilight_princess", "Thimsy Twilight Princess");
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    EXPECT_EQ("Midna", labelOf(r, "dpad-up"));
+    for (const char* d : {"dpad-down", "dpad-left", "dpad-right"}) EXPECT_EQ("Items", labelOf(r, d)) << d;
+    EXPECT_EQ("Sword", labelOf(r, "Shake"));
+    EXPECT_EQ("Spin attack", labelOf(r, "Nunchuk shake"));
+}
+
+// Case 11: Thimsy's actions are for the kind of layout of Thimsy's profile for the game.
+TEST(ButtonMapLabels, WiiActionsOnlyForTheSameKindOfLayout) {
+    const PadModel pad = cube(true);
+    {   // A "default" game: Wii Remote 1 is Thimsy Nunchuk whether Wii Layouts is on or off.
+        nanotest::TempDir t("bmapwiil");
+        const WiiGame g = wiiGame(t, "RUUE01", "nunchuk", "");
+        const MapResult r = build(g.env, g.ctx, pad, cat());
+        EXPECT_EQ("Talk, use", labelOf(r, "btn-a"));
+        EXPECT_EQ("Walk", labelOf(r, "stick-l"));
+        EXPECT_FALSE(hasNote(r.headerNotes, "In-game actions are for Thimsy's layout for this game"));
+    }
+    {   // Donkey Kong Country Returns is sideways; with Wii Layouts off it plays on the Nunchuk layout.
+        nanotest::TempDir t("bmapwiil");
+        const WiiGame g = wiiGame(t, "SF8E01", "sideways", "");
+        const MapResult r = build(g.env, g.ctx, pad, cat());
+        EXPECT_TRUE(hasNote(r.headerNotes, "In-game actions are for Thimsy's layout for this game"));
+        for (const auto& row : r.rows) EXPECT_EQ("", row.labelDefault) << row.consoleName;
+        // With it on: its sideways profile, and the actions.
+        nanotest::TempDir u("bmapwiil");
+        const WiiGame on = wiiGame(u, "SF8E01", "sideways", "Thimsy Sideways");
+        const MapResult r2 = build(on.env, on.ctx, pad, cat());
+        EXPECT_EQ("Jump", labelOf(r2, "btn-2"));
+        EXPECT_EQ("Roll, pound, blow", labelOf(r2, "Shake"));
+    }
+    {   // The user's own Classic layout for a Nunchuk game: none of Thimsy's, but the user's labels show.
+        nanotest::TempDir t("bmapwiil");
+        const WiiGame g = wiiGame(t, "RUUE01", "nunchuk", "", asWiimote1(wiiProfile("classic")),
+                                  {{"Classic/Buttons/A", "Talk"}});
+        const MapResult r = build(g.env, g.ctx, pad, cat());
+        EXPECT_TRUE(hasNote(r.headerNotes, "In-game actions are for Thimsy's layout for this game"));
+        EXPECT_EQ("Talk", labelOf(r, "btn-a"));
+        const Row* a = labelRow(r, "btn-a");
+        ASSERT_NE(nullptr, a);
+        EXPECT_EQ("", a->labelDefault);
+        EXPECT_EQ("Talk", a->labelUser);
+    }
+}
+
+// Case 12: the user's label wins over Thimsy's, and splits a motion row by itself.
+TEST(ButtonMapLabels, UserLabelsWinAndSplit) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    const WiiGame g = wiiGame(t, "RMGE01", "mario_galaxy", "Thimsy Mario Galaxy", std::string(),
+                              {{"Shake", "Spin attack"}, {"Tilt/Left", "Lean left"}});
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    const Row* shake = labelRow(r, "Shake");
+    ASSERT_NE(nullptr, shake);
+    EXPECT_EQ("Spin attack", shake->label());
+    EXPECT_EQ("Spin", shake->labelDefault);
+    const Row* left = labelRow(r, "Tilt left");
+    ASSERT_NE(nullptr, left);
+    EXPECT_EQ("Lean left", left->labelUser);
+    EXPECT_EQ("Balance", left->labelDefault);   // Thimsy's for the group
+    EXPECT_EQ("Tilt/Left", left->control);
+    const Row* tilt = labelRow(r, "Tilt");
+    ASSERT_NE(nullptr, tilt);
+    EXPECT_EQ("Balance", tilt->label());
+}
+
+// Case 13: a game not known: nothing to edit, no labels, and why.
+TEST(ButtonMapLabels, UnknownGameIsNotEditable) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    WiiGame g = wiiGame(t, "RMGE01", "mario_galaxy", "Thimsy Mario Galaxy");
+    g.ctx.romPath.clear();
+    g.ctx.gameUnknown = true;
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    EXPECT_EQ("", r.gameKey);
+    EXPECT_FALSE(r.labelsEditable);
+    EXPECT_EQ("Game not known: labels can't be set here", r.labelsWhyNot);
+    for (const auto& row : r.rows) EXPECT_EQ("", row.label()) << row.consoleName;
+    // Known, with the card out: shown, not editable, and why.
+    nanotest::TempDir u("bmapwiil");
+    WiiGame out = wiiGame(u, "RMGE01", "mario_galaxy", "Thimsy Mario Galaxy");
+    out.env.labelsWritable = false;
+    out.env.labelsWhyNot = "Put in the microSD card with your games to change labels";
+    const MapResult r2 = build(out.env, out.ctx, pad, cat());
+    EXPECT_FALSE(r2.labelsEditable);
+    EXPECT_EQ("Put in the microSD card with your games to change labels", r2.labelsWhyNot);
+}
+
+// Case 14: an action on a control the layout leaves unbound gives no label (and no row).
+TEST(ButtonMapLabels, ActionOnAnUnboundControlIsIgnored) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    WiiGame g = wiiGame(t, "RMGE01", "nunchuk", "");
+    const std::string data = realDir(t) + "/wiidata";
+    writeFile(data + "/profiles/nunchuk.ini", slurp(nanotest::fixture("dolphinwii/profiles/nunchuk.ini")));
+    writeFile(data + "/games.json",
+              "{\"games\":[{\"id3\":\"RMG\",\"profile\":\"default\",\"actions\":[{\"control\":\"Swing\",\"action\":\"Slash\","
+              "\"basis\":\"known\"},{\"control\":\"Classic/Buttons/A\",\"action\":\"Jump\",\"basis\":\"known\"},"
+              "{\"control\":\"Buttons/1\",\"action\":\"Map\",\"basis\":\"known\"}]}],"
+              "\"profiles\":[{\"name\":\"Thimsy Nunchuk\",\"file\":\"profiles/nunchuk.ini\"}]}");
+    g.env.wiiDataDir = data;
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    EXPECT_EQ(nullptr, labelRow(r, "Swing"));
+    EXPECT_EQ("", labelOf(r, "btn-a"));
+    EXPECT_EQ("Map", labelOf(r, "btn-1"));
+    for (const auto& row : r.rows) EXPECT_NE("Slash", row.label());
+}
+
+// Case 15: the GameCube pad's rows have ids of their own.
+TEST(ButtonMapLabels, GameCubeRowsHaveTheirOwnIds) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    ReaderEnv e = wiiEnv(t, asWiimote1(wiiProfile("nunchuk")));
+    writeFile(e.root + kWiiCfg + "/GCPadNew.ini", slurp(nanotest::fixture(
+        "buttonmap/dolphin/axis/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini")));
+    writeFile(e.root + "/data/media/0/ROMs/gc/melee.iso", discImage("GALE01", 0, false));
+    e.labelsFor = [](const std::string& k) {
+        return k == "dolphin:GAL" ? bmap::labels::LabelMap{{"GCPad/Buttons/A", "Attack"}, {"Buttons/A", "Wrong"}}
+                                  : bmap::labels::LabelMap();
+    };
+    const MapResult r = build(e, game("dolphin", "gc", "", "/storage/emulated/0/ROMs/gc/melee.iso"), pad, cat());
+    EXPECT_EQ("dolphin:GAL", r.gameKey);
+    bool any = false;
+    for (const auto& row : r.rows) {
+        EXPECT_EQ(0u, row.control.compare(0, 6, "GCPad/")) << row.control;
+        any = true;
+    }
+    EXPECT_TRUE(any);
+    EXPECT_EQ("Attack", labelOf(r, "btn-a"));
+}
+
+// Case 16: an arcade game's names are Thimsy's labels of its game buttons; the console column is the
+// panel's own; a user's label on game button 2 follows it to another pad button.
+TEST(ButtonMapLabels, ArcadeNamesAreDefaults) {
+    const PadModel pad = cube();
+    const Context sf2 = game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    nanotest::TempDir t("bmaparcl");
+    ReaderEnv e = arcadeEnv(t, {});
+    e.labelsFor = [](const std::string& k) {
+        return k == "arcade:sf2" ? bmap::labels::LabelMap{{"button2", "Mid Punch"}} : bmap::labels::LabelMap();
+    };
+    MapResult r = build(e, sf2, pad, cat());
+    EXPECT_EQ("arcade:sf2", r.gameKey);
+    const Row* b1 = rowFor(r, "btn-1");
+    ASSERT_NE(nullptr, b1);
+    EXPECT_EQ("1", b1->consoleName);
+    EXPECT_EQ("Weak Punch", b1->labelDefault);
+    EXPECT_EQ("button1", b1->control);
+    EXPECT_TRUE(b1->labelTranslatable);
+    const Row* b2 = rowFor(r, "btn-2");
+    ASSERT_NE(nullptr, b2);
+    EXPECT_EQ("Mid Punch", b2->label());
+    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
+    // FinalBurn Neo's macro: "Macro" in the console column, its name the label.
+    const Row* macro = rowFor(r, "3x Punch");
+    ASSERT_NE(nullptr, macro);
+    EXPECT_EQ("Macro", macro->consoleName);
+    EXPECT_EQ("pad:l2", macro->control);
+    // The coin and start rows have no label.
+    const Row* coin = rowFor(r, "btn-coin");
+    ASSERT_NE(nullptr, coin);
+    EXPECT_EQ("coin", coin->control);
+    EXPECT_EQ("", coin->label());
+    // Modern (517): game button 2 on another pad button, the user's label with it.
+    nanotest::TempDir u("bmaparcl");
+    ReaderEnv m = arcadeEnv(u, {{kFbRemaps + "sf2.rmp", "input_libretro_device_p1 = \"517\"\n"}});
+    m.labelsFor = e.labelsFor;
+    r = build(m, sf2, pad, cat());
+    b2 = rowFor(r, "btn-2");
+    ASSERT_NE(nullptr, b2);
+    EXPECT_EQ("Mid Punch", b2->label());
+    EXPECT_EQ("button2", b2->control);
+    // MAME's pedals on the driving panel: the panel's pedal, the game's name for it.
+    nanotest::TempDir v("bmaparcl");
+    const ReaderEnv d = arcadeEnv(v, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
+    r = build(d, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/outrun.zip"), pad, cat());
+    const Row* gas = rowFor(r, "pedal-gas");
+    ASSERT_NE(nullptr, gas);
+    EXPECT_EQ("Accelerate", gas->labelDefault);
+    EXPECT_EQ("pad:r2", gas->control);
+}
+
+// Case 17: a PSP game's key is its disc id.
+TEST(ButtonMapLabels, PpssppKeyFromTheDisc) {
+    nanotest::TempDir t("bmappspl");
+    ReaderEnv e;
+    e.root = realDir(t);
+    writeFile(e.root + "/data/media/0/ROMs/psp/Game.iso", tinyPspIso("ULUS-10041|0001|G"));
+    const MapResult r = build(e, game("ppsspp", "psp", "", "/storage/emulated/0/ROMs/psp/Game.iso"), cube(), cat());
+    EXPECT_EQ("psp:ULUS10041", r.gameKey);
+    EXPECT_FALSE(r.labelsEditable);   // nothing can write here (labelsWritable off)
+}
+
+// Cases 6 and 7: a D-pad's four rows fold into one only when the four have the same label; with no
+// labels anywhere the rows are as before wiibmap53 (the user's labels by the anchor ids, "dpad" the group).
+TEST(ButtonMapLabels, DpadFoldsOnlyWithOneLabelAndNoLabelsChangeNothing) {
+    ReaderEnv e = env("retroarch/shipped");
+    const Context c = game("retroarch", "snes", "snes9x", "/storage/emulated/0/ROMs/snes/Super Mario World.sfc");
+    const PadModel pad = cube();
+    const MapResult plain = build(e, c, pad, cat());
+    EXPECT_EQ("snes:super mario world", plain.gameKey);
+    bmap::labels::LabelMap user;
+    e.labelsFor = [&user](const std::string&) { return user; };
+    MapResult r = build(e, c, pad, cat());
+    ASSERT_EQ(plain.rows.size(), r.rows.size());
+    for (size_t i = 0; i < r.rows.size(); i++) {
+        EXPECT_EQ(plain.rows[i].consoleId, r.rows[i].consoleId);
+        EXPECT_EQ(plain.rows[i].consoleName, r.rows[i].consoleName);
+        EXPECT_EQ(rowKeys(plain.rows[i], pad), rowKeys(r.rows[i], pad));
+        EXPECT_EQ("", r.rows[i].label());
+    }
+    ASSERT_NE(nullptr, rowFor(r, "dpad"));
+    EXPECT_EQ("dpad", rowFor(r, "dpad")->control);
+    user = {{"dpad", "Move"}, {"btn-b", "Jump"}};
+    r = build(e, c, pad, cat());
+    ASSERT_NE(nullptr, rowFor(r, "dpad"));
+    EXPECT_EQ("Move", rowFor(r, "dpad")->label());
+    EXPECT_EQ("Jump", rowFor(r, "btn-b")->labelUser);
+    user = {{"dpad", "Move"}, {"dpad-up", "Look up"}};
+    r = build(e, c, pad, cat());
+    EXPECT_EQ(nullptr, rowFor(r, "dpad"));
+    ASSERT_NE(nullptr, rowFor(r, "dpad-up"));
+    EXPECT_EQ("Look up", rowFor(r, "dpad-up")->label());
+    EXPECT_EQ("Move", rowFor(r, "dpad-left")->label());
 }
