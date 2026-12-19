@@ -12,7 +12,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.-]+$",
           "description": "The IIO device's name (/sys/bus/iio/devices/iio:device*/name, such as mxc4005): the device's number is not stable. Absent: the first IIO device with in_accel_x_raw, in_accel_y_raw and in_accel_z_raw."
         },
         "mount_matrix": {

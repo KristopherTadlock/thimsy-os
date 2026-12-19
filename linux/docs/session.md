@@ -892,8 +892,19 @@ exactly as before. The modules so far (catch-up wave 2): SESSION-LAUNCH's `Launc
 AUDIO-ROUTE's `AudioCard` (Sound card, above), DISP-OUT's `DisplayRoute` (Docked output, above),
 BT-AGENT's `BtSleep` (Sleep, above), SHADER-PKG's `ShaderPreload`, SHARES' `Shares`, UPDATER's
 `Update`, RGB-LED's `Leds`, EQ's `Jack`, CHARGE-SCREEN's `Charge` (Charge screen, below; wave 3), SESSION-SYS's (System modules, below) and SESSION-POWER's;
-in wave 3, SYNCTHING's `Syncthing` (Syncthing, below); in W40, `Usb` (USB file transfer, below);
+in wave 3, SYNCTHING's `Syncthing` (Syncthing, below); in W40, `Usb` (USB file transfer, below) and
+IIO-ACCEL's `Accel` (Screen Orientation Auto, below);
 on the Later list, `DualScreen` (Dual Screen, above).
+
+**Screen Orientation Auto (`Accel`, IIO-ACCEL; DECISIONS.md CU-IIO-ACCEL-1).** Only on a device
+whose `device.json` has a `sensors.accel` block: the session reads that IIO accelerometer (by name,
+`in_accel_*` with scale/offset and the block's mount matrix) and publishes `sys.thimsy.accel.present`
+and `.turn` (Other keys, above). It polls every 500 ms only while Screen Orientation is Auto, and
+asks for `restart-nano` when the stable turn no longer matches the home's
+(`sys.thimsy.display.home_turn`) on the panel, awake, with no game, at most once per 5 s. A declared
+sensor that has not probed is looked for again every 5 s and on an `iio` uevent, and one that goes
+away drops `present` on its uevent, so Auto (`Cap::Accelerometer`: the device flag and `present`)
+is offered only where the reader can turn the home. No supported device declares one yet.
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
 
