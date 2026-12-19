@@ -40,14 +40,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <thread>
 
 #include "NanoArcadeRemap.h"
+#include "NanoButtonLabelEdit.h"
+#include "NanoButtonLabels.h"
 #include "NanoButtonMap.h"
 #include "NanoButtonMapArt.h"
 #include "NanoButtonMapNav.h"
 #include "NanoButtonMapReaders.h"
 #include "NanoDeviceKeys.h"
+#include "NanoDolphinWii.h"
 #include "NanoHotkeys.h"
 #include "NanoI18n.h"
 #include "NanoMenuStrings.h"
@@ -102,6 +106,27 @@ std::vector<bmap::DeviceId> connectedGamepads() {
     return out;
 }
 
+// The virtual pad's real trigger keys (gammapad reads digital_triggers only when it makes the device):
+// its BTN_TL2 / BTN_TR2 bits, when the node is found; else what the property says.
+void probeVirtualTriggerKeys(bmap::GamepadState* gp) {
+    if (!gp->running) return;
+    for (int i = 0; i < 64; i++) {
+        const std::string path = "/dev/input/event" + std::to_string(i);
+        const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (!nanoabxy::isGammapadPad(fd)) { close(fd); continue; }
+        constexpr size_t kBits = 8 * sizeof(unsigned long);
+        unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
+        auto has = [&](int b) { return ((keys[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0) {
+            gp->l2Key = has(BTN_TL2);
+            gp->r2Key = has(BTN_TR2);
+        }
+        close(fd);
+        return;
+    }
+}
+
 const std::vector<bmap::PadSpec>& padSpecs() {
     static const std::vector<bmap::PadSpec> specs =
         bmap::loadPadSpecsFrom(firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "pads.json"));
@@ -133,6 +158,10 @@ struct NanoBmapUi {
     bmart::Assets assets;
     bmart::Layout layout;
     bool table = false;              // Y: the table instead of the drawing
+    // Y goes through the drawing, the result's other views (Dolphin's GameCube pad in a Wii game that
+    // has it plugged in), then the table: 0 the drawing, 1..views the views.
+    size_t view = 0;
+    bmart::Palette pal;
     bmap::Nav nav;
     bmap::NavInput input;
     GLuint tex = 0;
@@ -147,6 +176,25 @@ struct NanoBmapUi {
     std::map<std::pair<int, int>, std::pair<int, int>> absRange;
     float stickX = 0, stickY = 0;
     std::set<int> swallowUp;         // keys whose release must not reach the menu after the map closed
+    // What the map was built for, to build it again after a label changes (wiibmap53).
+    bmap::Context ctx;
+    bmap::DeviceId dev;
+    std::string raCfg;
+    std::string labelsPath;          // the labels file (NanoButtonLabels.h), "" when it can't be read now
+    // Edit mode (wiibmap53): the view being edited (the table of it), the view and table to go back to,
+    // the editor, its keyboard, the hint line (a save that failed), and whether leaving it closes the
+    // map (opened from Game Options > Button Labels).
+    bool editing = false;
+    size_t editView = 0, savedView = 0;
+    bool savedTable = false;
+    bmap::labels::Editor editor;
+    bool editOsk = false;
+    std::string editControl, editDefault, editHint;
+    std::string editDefaultShown;    // Thimsy's label as the table showed it (translated): typed back, it is the default
+    bool editGroupLabel = false;     // a user label of the row's group shows over the default (clearing would show it)
+    std::vector<std::string> editAliases;
+    bool editClosesMap = false;
+    std::string gameTitle, romPath;
 };
 
 bool NanoMenu::bmapActive() const { return mBmap && mBmap->open; }
@@ -180,11 +228,44 @@ static BmapPlaces bmapPlaces(std::string (*raConfigFile)()) {
 }
 
 // Builds the map for ctx and opens it. False (nothing shown) for a context with nothing to map.
+// Where the labels file is now and whether Nano can change it (wiibmap53): with the library on the card
+// (Move ES-DE to microSD) the card's nano/button_labels.json, read and written only while the card is in.
+struct BmapLabelStore {
+    std::string path;          // "" when it can't be read now
+    bool writable = false;
+    std::string whyNot;
+};
+static BmapLabelStore bmapLabelStore(bool storeMode, bool cardIn, const std::string& esdeDir) {
+    BmapLabelStore st;
+    if (storeMode && !cardIn) {
+        st.whyNot = "Put in the microSD card with your games to change labels";
+        return st;
+    }
+    st.path = bmap::labels::labelsPath(storeMode ? esdeDir : std::string());
+    st.writable = true;
+    return st;
+}
+
 static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::DeviceId& dev,
                       const std::vector<nanohotkeys::Profile>& profiles, const BmapPlaces& places, int w, int h,
-                      const bmart::Palette& pal) {
+                      const bmart::Palette& pal, const BmapLabelStore& store) {
     if (ctx.kind == bmap::Context::kNone) return false;
+    const int64_t t0 = android::uptimeMillis();
+    ui->ctx = ctx;
+    ui->dev = dev;
+    ui->raCfg = places.raCfg;
+    ui->labelsPath = store.path;
     bmap::ReaderEnv env;
+    // The game's labels (wiibmap53): read once per build (a map open or a label changed), never per frame.
+    const std::string path = store.path;
+    env.labelsFor = [path](const std::string& key) {
+        bmap::labels::LabelMap m;
+        if (!path.empty()) bmap::labels::readLabels(path, key, &m);
+        return m;
+    };
+    env.labelsWritable = store.writable;
+    env.labelsWhyNot = store.whyNot;
+    env.wiiDataDir = dolwii::kDataDir;
     env.dev = dev;
     env.prop = [](const std::string& k) { return prop(k); };
     env.raConfig = places.raCfg;
@@ -196,6 +277,7 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
         return nanoarcade::ownsRemap(nanoowned::kOwnedFile, path, text, settings);
     };
     ui->gp = gamepadState();
+    probeVirtualTriggerKeys(&ui->gp);   // the map only: the key paths need no key bits (buttonMapEvdev)
     env.players = bmap::playersFrom(connectedGamepads(), ui->gp);
     ui->pad = padFor(dev, ui->gp);
     ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
@@ -212,27 +294,62 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
         ui->result.hotkeys = rows;
     }
     static const char* const kSource[] = {"config", "defaults", "unknown", "not-mapped"};
-    ALOGI("buttonmap: ctx=%s/%s/%s core=%s source=%s rows=%zu pad=%s", ctx.kind == bmap::Context::kBrowser ? "browser" : "game",
+    // A map not mapped has no labels to give (its rows are the drawing's, not the emulator's).
+    if (ui->result.source == bmap::Source::kNotMapped) ui->result.labelsEditable = false;
+    ALOGI("buttonmap: ctx=%s/%s/%s core=%s source=%s rows=%zu pad=%s game=%s", ctx.kind == bmap::Context::kBrowser ? "browser" : "game",
           ctx.emulator.c_str(), ctx.systemId.c_str(), ctx.core.c_str(), kSource[(int)ui->result.source & 3],
-          ui->result.rows.size(), ui->pad.id.c_str());
+          ui->result.rows.size(), ui->pad.id.c_str(), ui->result.gameKey.c_str());
+    // For the device check of no added cost (wiibmap53): the same log before and after the labels.
+    ALOGI("buttonmap: ready in %lld ms", (long long)(android::uptimeMillis() - t0));
     ui->scene = bmart::sceneFor(ui->result, ui->pad);
     ui->scene.pal = pal;
+    ui->pal = pal;
     ui->table = false;
+    ui->view = 0;
     (void)w; (void)h;
     return true;
+}
+
+// The result as the view shown now: the main drawing (and the table), or another view's drawing and
+// rows (MapResult.views).
+static bmap::MapResult bmapViewResult(const NanoBmapUi* ui) {
+    bmap::MapResult r = ui->result;
+    if (ui->view >= 1 && ui->view <= r.views.size()) {
+        const bmap::MapView& v = r.views[ui->view - 1];
+        r.drawing = v.drawing;
+        r.rows = v.rows;
+        r.headerNotes = v.headerNotes;
+    }
+    return r;
+}
+
+// Y: the next view (the drawing, the other views, the table).
+static void bmapNextView(NanoBmapUi* ui) {
+    const size_t total = ui->result.views.size() + 2;
+    ui->view = (ui->view + 1) % total;
+    ui->table = ui->view == total - 1;
+    ui->scene = bmart::sceneFor(bmapViewResult(ui), ui->pad);
+    ui->scene.pal = ui->pal;
 }
 
 // The scene as shown now: the view (drawing or table) and the user's language.
 static void bmapPrepareScene(NanoBmapUi* ui) {
     bmart::Scene& s = ui->scene;
+    if (ui->editing) {   // edit mode: always the table (bmapEditScene)
+        s.table = true;
+        return;
+    }
     const bool hasDrawing = !ui->result.drawing.empty();
     s.table = ui->table || !hasDrawing;
-    // sceneFor names the view Y switches to; in the table that is the drawing.
-    for (auto& f : s.footer) {
-        const size_t sp = f.rfind(' ');
-        if (sp != std::string::npos && ui->table && f.compare(sp + 1, std::string::npos, "Table") == 0) f = f.substr(0, sp) + " Drawing";
-        else if (sp != std::string::npos && !ui->table && f.compare(sp + 1, std::string::npos, "Drawing") == 0) f = f.substr(0, sp) + " Table";
-    }
+    // sceneFor names the view Y switches to: the next of the drawing, the other views and the table.
+    const size_t total = ui->result.views.size() + 2;
+    const size_t next = (ui->view + 1) % total;
+    const std::string nextName = next == 0 ? "Drawing" : next < total - 1 ? ui->result.views[next - 1].title : "Table";
+    const bmap::NavConfig nc = bmap::navConfigFor(ui->pad);
+    if (nc.toggle == bmap::Phys::kCount) return;
+    const std::string lab = ui->pad.labelOf(nc.toggle) + " ";
+    for (auto& f : s.footer)
+        if (f.compare(0, lab.size(), lab) == 0 && f.compare(lab.size(), std::string::npos, "Close") != 0) f = lab + nextName;
 }
 
 static bmart::Scene bmapTranslated(const bmart::Scene& s) {
@@ -328,7 +445,9 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
     return in;
 }
 
-void NanoMenu::bmapOpenOverApp() {
+// rowDev: the pad that pressed the Quick Menu's Button Map row (bmapOpenFromQuickMenu); nullptr for the
+// chord over the game, whose pad PhoneWindowManager names in sys.gammaos.nano.bmap_dev.
+void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
@@ -340,8 +459,11 @@ void NanoMenu::bmapOpenOverApp() {
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     bmap::DeviceId dev;
-    if (!bmap::parseDeviceId(prop("sys.gammaos.nano.bmap_dev"), &dev)) dev = bmap::DeviceId();
-    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme))
+    if (rowDev) dev = *rowDev;
+    else if (!bmap::parseDeviceId(prop("sys.gammaos.nano.bmap_dev"), &dev)) dev = bmap::DeviceId();
+    ui->editing = false;
+    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+                   bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map over %s", mOverlayPausedPkg.c_str());
         ui->open = false;
@@ -349,6 +471,9 @@ void NanoMenu::bmapOpenOverApp() {
     }
     ui->open = true;
     ui->overApp = true;
+    ui->editClosesMap = false;
+    ui->romPath = ctx.romPath;
+    ui->gameTitle.clear();
     ui->fdPads.clear();
     ui->absRange.clear();
     ui->stickX = ui->stickY = 0;
@@ -458,7 +583,7 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     const int want = bmap::buttonMapEvdev(setting, pad);
     if (want <= 0 || padModelCode(fd, code) != want) return false;
     if (bmapActive()) {
-        bmapClose();
+        bmapClose(true, "the chord again");
         mBmap->swallowUp.insert(code);
         return true;
     }
@@ -472,13 +597,29 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
 void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic) {
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
+    // The chord is taken whether or not there is a map: the button never also goes back or confirms.
+    mBmap->swallowUp.insert(code);
+    bmapOpenHere(-1, dev, notAnbernic, overGame);
+}
+
+// The map for what is in front: the game under the layer (overGame), else what has focus in the menus.
+// fd: the pad that asked (-1: a menu row). The chord's body (wiibmap53), and the Quick Menu's Button Map
+// row where no game is behind it. false: nothing to map here.
+bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame) {
+    (void)fd;
+    if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
+    // One overlay at a time over a game (single53, owner decision 2026-12-16): with the Quick Menu,
+    // Applications, the keyboard or a pop-up up, the map does not open over it. The chord took the press
+    // (its release too, bmapChordKey); the user closes that overlay first.
+    if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;
     bmapLoadAssets(ui);
     const auto profiles = nanohotkeys::loadProfiles();
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in;
     if (overGame) {
-        // The Quick Menu up over a game: the game's map, as the chord over the game gives.
+        // The layer up over a game with nothing on it (the PSP clock): the game's map, as the chord over
+        // the game gives.
         in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
     } else {
         in = bmap::menuContextInputs(bmapMenuFocus(),
@@ -489,30 +630,147 @@ void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnb
     in.profiles = profileRefs(profiles);
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
-    // The chord is taken whether or not there is a map: the button never also goes back or confirms.
-    if (code > 0) ui->swallowUp.insert(code);
-    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme))
+    ui->editing = false;
+    ui->editClosesMap = false;
+    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+                   bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map here");
-        return;
+        return false;
     }
     ui->open = true;
     ui->overApp = false;
-    // Opened in place over a touch-only Quick Menu (Dual Screen): the controller view is the pad's own
-    // screen, so Nano takes the pad back for it (the game is not paused) and the menu is no longer touch-only.
-    mBmapOverTouchOnly = mDualTouchOnly;
-    if (mDualTouchOnly) overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);
+    ui->romPath = ctx.romPath;
+    ui->gameTitle.clear();
     ui->fdPads.clear();
     ui->absRange.clear();
     ui->stickX = ui->stickY = 0;
     ui->input = bmap::NavInput(bmap::NavConfig());
     navRelease(NavDir::None);
     mDisplayDirty = true;
+    return true;
 }
 
-void NanoMenu::bmapClose(bool resumeApp) {
+// Whether the Quick Menu shows its Button Map row (wiibmap53): over a game, an emulator or a browser
+// the map covers (bmap::quickMenuMapRow), where Close shows. Read when the Quick Menu's rows are built.
+bool NanoMenu::bmapQuickRowShown() {
+    if (!quickCloseRowShown()) return false;
+    return bmap::quickMenuMapRow(mRaiseFocus.game(), mRaiseFocus.pkg, profileRefs(nanohotkeys::loadProfiles()),
+                                 prop("persist.gammaos.gamepad.browser_pkgs"));
+}
+
+// The pad that pressed a menu row that opens the map (Nano's OK on the Quick Menu or Game Options row):
+// the device of the last key pressed, else the built-in pad. Not sys.gammaos.nano.bmap_dev, which
+// PhoneWindowManager sets only for the chord over a game and so can name another pad, even one gone
+// (wiibmap53 review): the footer and the "Your controller" column are that pad's labels.
+static bmap::DeviceId bmapRowDevice(int lastKeyFd) {
+    return lastKeyFd >= 0 ? deviceOfFd(lastKeyFd) : bmap::DeviceId();
+}
+
+// Quick Menu > Button Map (wiibmap53), for the pad that pressed the row. One overlay at a time over a
+// game (single53, owner: "If in a quick menu, you have to exit the quick menu to load the button map"):
+// the row leaves the Quick Menu and the map opens over the game alone, as the chord over the game opens
+// it (qs_summon=3 on the raised layer: bmapOpenOverApp, then the map's raise treatment). Closing the map
+// returns to the game, not to the Quick Menu; the Anbernic button opens the Quick Menu again from there.
+// The map is built before the Quick Menu goes: with nothing to map the Quick Menu stays and says so.
+void NanoMenu::bmapOpenFromQuickMenu() {
+    const bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);
+    const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
+    if (!overGame) {   // no game behind the layer (the row shows only over one): the map in place
+        if (!bmapOpenHere(-1, dev, false, false)) showXmbMessage(trDyn("Button Map"), trDyn("Nothing to map here"), 200);
+        return;
+    }
+    if (bmapActive()) return;
+    bmapOpenOverApp(&dev);
+    if (!bmapActive()) {
+        showXmbMessage(trDyn("Button Map"), trDyn("Nothing to map here"), 200);
+        return;
+    }
+    // A direction held on the Quick Menu stops repeating there (its release goes to the map), as the other
+    // menu rows that open the map do.
+    navRelease(NavDir::None);
+    // The Quick Menu is gone: the map is drawn alone over the game (bmapOverAppOnly), the Anbernic
+    // button's return point is dropped, and the map's raise decides the pad and the suspend as a raise
+    // for it does (in Dual Screen the touch-only Quick Menu's game gives the pad to the map, unpaused).
+    mQsReturn = QsReturn();
+    mAppsSummoned = false;
+    mPspClockRaisedOverlay = false;
+    ALOGI("buttonmap: opened from the Quick Menu's row: the Quick Menu closed, the map alone over the game");
+    overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);
+}
+
+// Game Options > Button Labels (wiibmap53): the map of that game, straight in edit mode; leaving edit
+// mode closes it, back to Game Options.
+void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
+    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size() || romPath.empty()) return;
+    if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
+    NanoBmapUi* ui = mBmap.get();
+    bmapLoadAssets(ui);
+    bmap::MenuFocus f;
+    const XmbSystem& sys = mXmbSystems[sysIdx];
+    f.item = bmap::MenuFocus::kGame;
+    f.systemId = sys.romDir;
+    f.coreSo = sys.coreSo;
+    f.launchPkg = sys.launchPkg;
+    f.romPath = romPath;
+    XmbSystem s = sys;
+    if (applyGameEmulator(romPath, s)) {
+        f.gameEmu = true;
+        f.gameCoreSo = s.isStandalone() ? std::string() : s.coreSo;
+        f.gamePkg = s.launchPkg;
+    }
+    const auto profiles = nanohotkeys::loadProfiles();
+    const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
+    bmap::ContextInputs in = bmap::menuContextInputs(f, bmap::Trigger::kFunctionSouth);
+    in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
+    in.profiles = profileRefs(profiles);
+    in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
+    const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
+    const bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);   // the pad that pressed Game Options' row
+    ui->editing = false;
+    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+                   bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
+        || !bmapLayout(ui, mWidth, mHeight)) {
+        showXmbMessage(trDyn("Button Labels"), trDyn("Nothing to map here"), 200);
+        return;
+    }
+    ui->open = true;
+    ui->overApp = false;
+    ui->romPath = romPath;
+    ui->gameTitle = bmapGameTitle(romPath);
+    ui->fdPads.clear();
+    ui->absRange.clear();
+    ui->stickX = ui->stickY = 0;
+    ui->input = bmap::NavInput(bmap::NavConfig());
+    navRelease(NavDir::None);
+    if (!ui->result.labelsEditable) {   // not known, or the card is out: the map says why
+        ui->scene.hint = ui->result.labelsWhyNot;
+        bmapLayout(ui, mWidth, mHeight);
+        mDisplayDirty = true;
+        return;
+    }
+    bmapEditBegin();
+    ui->editClosesMap = true;
+    mDisplayDirty = true;
+}
+
+void NanoMenu::bmapClose(bool resumeApp, const char* why) {
     if (!bmapActive()) return;
     NanoBmapUi* ui = mBmap.get();
+    // Which key closed it, and whether it was over the game alone (diagnostics: the game's sound after the
+    // map, build 52 PPSSPP). Once per close.
+    ALOGI("buttonmap: closed by %s (last key %s %d, %lld ms ago)%s", why ? why : "?",
+          overlaypause::closeKeyName(mLastKeyDownCode), mLastKeyDownCode,
+          (long long)(android::uptimeMillis() - mLastKeyDownMs), ui->overApp ? ", over the game alone" : "");
+    // Edit mode ends with the map (wiibmap53); its keyboard closes without saving what was typed (Back
+    // held 3 s and the overlay hiding come here too: nothing traps). At once, not by closeOsk's fade:
+    // with the overlay hidden (or the map closed over the game alone) nothing renders to finish a fade,
+    // and closeOsk with the accent popup open only closes the popup (overlayCancelAppOsk's teardown).
+    if (ui->editOsk && mOskActive) bmapEditKeyboardDrop();
+    ui->editOsk = false;
+    ui->editing = false;
+    ui->editor.close();
+    ui->editHint.clear();
     ui->open = false;
     ui->nav.touchCancel();
     if (ui->tex) { glDeleteTextures(1, &ui->tex); ui->tex = 0; }
@@ -526,13 +784,316 @@ void NanoMenu::bmapClose(bool resumeApp) {
         overlayResume();
     }
     ui->overApp = false;
-    // Back to the touch-only Quick Menu or Applications view it was opened over (Dual Screen over a
-    // game): the game gets the pad back, as before the controller view took it.
-    if (mBmapOverTouchOnly && mOverlayMode && mOverlayShown && !mOverlayWallpaper) {
-        if (applicationsViewOpen()) overlayMenuRaised(overlaypause::RaiseKind::Applications);
-        else if (quickMenuOpen()) overlayMenuRaised(overlaypause::RaiseKind::QuickMenu);
+}
+
+// ---- edit mode (wiibmap53): the labels of the view shown, in its table ----
+
+namespace {
+
+std::string fileTitle(const std::string& romPath) {
+    std::string b = romPath.substr(romPath.find_last_of('/') == std::string::npos ? 0 : romPath.find_last_of('/') + 1);
+    const size_t dot = b.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) b.resize(dot);
+    return b;
+}
+
+}  // namespace
+
+// The edit mode's scene: the view's table with the "In game" column, the selected row and the box.
+static void bmapEditScene(NanoBmapUi* ui) {
+    bmart::Scene s = bmart::sceneFor(bmapViewResult(ui), ui->pad);
+    s.pal = ui->pal;
+    s.table = true;
+    s.editing = true;
+    s.title = "Button labels";
+    s.subtitle = ui->gameTitle;
+    s.badge = "For this game only";
+    // The view's notes stay (wiibmap53 review): "In-game actions are for Thimsy's layout for this game"
+    // explains a column of no defaults exactly here.
+    s.hint = ui->editHint;
+    s.hotkeys.clear();   // only the controls have labels
+    s.footer.clear();
+    const bmap::NavConfig nc = bmap::navConfigFor(ui->pad);
+    if (nc.ok != bmap::Phys::kCount) s.footer.push_back(ui->pad.labelOf(nc.ok) + " Edit");
+    if (nc.edit != bmap::Phys::kCount) s.footer.push_back(ui->pad.labelOf(nc.edit) + " Reset");
+    if (ui->pad.has(bmap::Phys::Select)) s.footer.push_back(ui->pad.labelOf(bmap::Phys::Select) + " Reset all");
+    if (nc.back != bmap::Phys::kCount) s.footer.push_back(ui->pad.labelOf(nc.back) + " Done");
+    s.selRow = ui->editor.row();
+    s.confirm = ui->editor.confirmOpen();
+    s.confirmYes = ui->editor.confirmOnYes();
+    ui->scene = s;
+}
+
+static std::vector<std::string> bmapEditControls(const NanoBmapUi* ui) {
+    std::vector<std::string> c;
+    for (const auto& r : ui->scene.rows) c.push_back(r.control);
+    return c;
+}
+
+// The selected row in view, after the layout (a row's item at the body's top or bottom edge).
+static void bmapEditShow(NanoBmapUi* ui, int w, int h) {
+    ui->scene.selRow = ui->editor.row();
+    ui->scene.confirm = ui->editor.confirmOpen();
+    ui->scene.confirmYes = ui->editor.confirmOnYes();
+    ui->scene.hint = ui->editHint;
+    bmapLayout(ui, w, h);
+    const int sel = ui->editor.row();
+    if (sel < 0 || sel >= (int)ui->layout.rowItem.size()) return;
+    const int item = ui->layout.rowItem[sel];
+    if (item < 0 || item >= (int)ui->layout.items.size()) return;
+    const bmart::Item& it = ui->layout.items[item];
+    const float top = ui->nav.scroll(), viewH = (float)ui->layout.body.h;
+    // The header row stays in view with the first row.
+    if (item <= 1) ui->nav.scrollTo(0);
+    else if (it.y < top) ui->nav.scrollTo((float)it.y);
+    else if (it.y + it.h > top + viewH) ui->nav.scrollTo((float)(it.y + it.h) - viewH);
+    ui->editor.setPageRows(std::max(1, ui->layout.body.h / std::max(1, ui->layout.rowH)));
+    ui->dirty = true;
+}
+
+bool NanoMenu::bmapEditKeyboardOpen() const {
+    return mBmap && mBmap->open && mBmap->editOsk && mOskActive;
+}
+
+// The edit mode's keyboard gone now, nothing submitted: no fade left to run, no popup, no callback, no
+// text left for the next keyboard (overlayCancelAppOsk's teardown, without its app reply).
+void NanoMenu::bmapEditKeyboardDrop() {
+    if (mOsk.im) { mOsk.im->reset(); mOsk.candidates.clear(); }
+    mOsk.miniOpen = false;
+    mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
+    mOskPasswordMode = false; mOskPlaintext = false;
+    mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;
+    mOskQuery.clear(); mOsk.caret = 0;
+    if (mBmap) mBmap->editOsk = false;
+}
+
+// The game's title as Nano's lists show it (wiibmap53 review): the user's name for it, else the list's
+// display name (scraped or ES-DE's), else the file's name. For the edit mode's subtitle and the labels
+// file's "title" (for people only). Once per edit-mode entry, never per frame.
+std::string NanoMenu::bmapGameTitle(const std::string& romPath) {
+    if (romPath.empty()) return std::string();
+    if (const std::string* t = romNameOverrideFor(romPath)) return *t;
+    for (const auto& sys : mXmbSystems)
+        for (size_t i = 0; i < sys.roms.size() && i < sys.displayNames.size(); i++)
+            if (sys.roms[i] == romPath && !sys.displayNames[i].empty()) return sys.displayNames[i];
+    return fileTitle(romPath);
+}
+
+// North in the map: edit mode for the view shown, or (the game not known, the card out) why not.
+void NanoMenu::bmapEditBegin() {
+    if (!bmapActive()) return;
+    NanoBmapUi* ui = mBmap.get();
+    if (!ui->result.labelsEditable) {
+        if (!ui->result.labelsWhyNot.empty()) {
+            ui->scene.hint = ui->result.labelsWhyNot;
+            bmapLayout(ui, mWidth, mHeight);
+        }
+        return;
     }
-    mBmapOverTouchOnly = false;
+    if (ui->gameTitle.empty()) {
+        const std::string& rom = !ui->romPath.empty() ? ui->romPath : ui->ctx.romPath;
+        ui->gameTitle = !rom.empty() ? bmapGameTitle(rom) : ui->result.consoleName;
+    }
+    ui->savedView = ui->view;
+    ui->savedTable = ui->table;
+    ui->editView = ui->view < ui->result.views.size() + 1 ? ui->view : 0;   // the table of the main view
+    ui->view = ui->editView;
+    ui->editing = true;
+    ui->editHint.clear();
+    // A labels file that won't read (or is a newer Thimsy's) is said at once, not after typing a label
+    // (wiibmap53 review); an empty one is no file and is fine.
+    {
+        bmap::labels::LabelMap m;
+        const bmap::labels::Status st = ui->labelsPath.empty() ? bmap::labels::Status::kOk
+                                                               : bmap::labels::readLabels(ui->labelsPath, ui->result.gameKey, &m);
+        if (st == bmap::labels::Status::kDamaged || st == bmap::labels::Status::kNewer)
+            ui->editHint = bmap::labels::statusText(st);
+    }
+    bmapEditScene(ui);
+    ui->editor.open(bmapEditControls(ui));
+    ui->nav.scrollTo(0);
+    bmapEditShow(ui, mWidth, mHeight);
+    mDisplayDirty = true;
+}
+
+// Back in edit mode: the map as it was (with the new labels), or, opened from Game Options, closed.
+void NanoMenu::bmapEditEnd(bool closeMap) {
+    if (!bmapActive()) return;
+    NanoBmapUi* ui = mBmap.get();
+    if (closeMap || ui->editClosesMap) {
+        bmapClose(true, "Done in the labels");
+        return;
+    }
+    ui->editing = false;
+    ui->editor.close();
+    ui->editHint.clear();
+    ui->view = ui->savedView;
+    ui->table = ui->savedTable;
+    ui->scene = bmart::sceneFor(bmapViewResult(ui), ui->pad);
+    ui->scene.pal = ui->pal;
+    bmapLayout(ui, mWidth, mHeight);
+    ui->nav.scrollTo(0);
+    mDisplayDirty = true;
+}
+
+// The map built again after a change, the same view in edit mode, the selection on the same control.
+void NanoMenu::bmapEditRebuild() {
+    if (!bmapActive()) return;
+    NanoBmapUi* ui = mBmap.get();
+    const size_t view = ui->editView, savedView = ui->savedView;
+    const bool savedTable = ui->savedTable, closes = ui->editClosesMap;
+    const bool overApp = ui->overApp;
+    const float scroll = ui->nav.scroll();
+    const auto profiles = nanohotkeys::loadProfiles();
+    if (!bmapBuild(ui, ui->ctx, ui->dev, profiles, bmapPlaces(&NanoMenu::retroarchConfigFile), mWidth, mHeight, ui->pal,
+                   bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir())))
+        return;
+    ui->overApp = overApp;
+    ui->editClosesMap = closes;
+    ui->savedView = savedView;
+    ui->savedTable = savedTable;
+    ui->view = ui->editView = view <= ui->result.views.size() ? view : 0;
+    ui->editing = true;
+    bmapEditScene(ui);
+    ui->editor.rebuild(bmapEditControls(ui));
+    ui->nav.scrollTo(scroll);
+    bmapEditShow(ui, mWidth, mHeight);
+    mDisplayDirty = true;
+}
+
+// A labels::Editor command.
+void NanoMenu::bmapEditCommand(int c) {
+    using Cmd = bmap::labels::Editor::Cmd;
+    if (!bmapActive()) return;
+    NanoBmapUi* ui = mBmap.get();
+    const Cmd cmd = (Cmd)c;
+    const int sel = ui->editor.row();
+    const bool haveRow = sel >= 0 && sel < (int)ui->scene.rows.size();
+    auto save = [&](const bmap::labels::Edit& e) {
+        const bmap::labels::Status st = ui->labelsPath.empty() ? bmap::labels::Status::kIoError
+                                                               : bmap::labels::writeEdit(ui->labelsPath, e);
+        if (st != bmap::labels::Status::kOk) {
+            ui->editHint = bmap::labels::statusText(st);
+            ALOGW("buttonmap: labels not saved (%s): %s", e.game.c_str(), ui->editHint.c_str());
+            bmapEditShow(ui, mWidth, mHeight);
+            return;
+        }
+        ui->editHint.clear();
+        if (esdeStoreMode()) esdeNoteWrite(ui->labelsPath);
+        bmapEditRebuild();
+    };
+    auto edit = [&]() {
+        bmap::labels::Edit e;
+        e.game = ui->result.gameKey;
+        e.title = ui->gameTitle;
+        e.rom = ui->ctx.romPath;
+        e.now = (int64_t)time(nullptr);
+        return e;
+    };
+    // The user's labels now (read at the key press, never per frame): what a row's edit must clear.
+    auto userLabels = [&]() {
+        bmap::labels::LabelMap m;
+        if (!ui->labelsPath.empty()) bmap::labels::readLabels(ui->labelsPath, ui->result.gameKey, &m);
+        return m;
+    };
+    switch (cmd) {
+        case Cmd::kNone: return;
+        case Cmd::kMoved: bmapEditShow(ui, mWidth, mHeight); break;
+        case Cmd::kLeave: bmapEditEnd(false); break;
+        case Cmd::kResetOne: {
+            if (!haveRow || ui->scene.rows[sel].control.empty()) return;
+            const bmart::SceneRow& r = ui->scene.rows[sel];
+            bmap::labels::Edit e = edit();
+            e.control = r.control;
+            // Also what would still show over Thimsy's label: a folded row's directions, the group the
+            // label came from (a "Swing" label on the split "Swing forward" row), the aliases.
+            e.alsoRemove = bmap::labels::clearFor(userLabels(), r.control, r.aliases, true);
+            save(e);
+            break;
+        }
+        case Cmd::kResetAll: {
+            bmap::labels::Edit e = edit();
+            e.resetGame = true;
+            save(e);
+            break;
+        }
+        case Cmd::kEdit: {
+            if (!haveRow || ui->scene.rows[sel].control.empty()) return;
+            const bmart::SceneRow& r = ui->scene.rows[sel];
+            ui->editControl = r.control;
+            ui->editAliases = r.aliases;
+            ui->editDefault = r.labelDefault;
+            // Thimsy's label as the table shows it (an arcade name in the user's language): the keyboard
+            // starts with what is shown, and that text typed back is still the default.
+            ui->editDefaultShown = r.labelTranslatable ? bmap::translate(r.labelDefault, trUi) : r.labelDefault;
+            ui->editGroupLabel = bmap::labels::userLabelFromGroup(userLabels(), r.control, r.aliases);
+            const std::string what = bmap::translate(r.console, trUi) + " (" + bmap::translate(r.keys, trUi) + ")";
+            std::string prompt = trDyn("Label for %s");
+            const size_t at = prompt.find("%s");
+            if (at != std::string::npos) prompt.replace(at, 2, what);
+            else prompt += " " + what;
+            const std::string cur = !r.labelUser && r.labelTranslatable ? ui->editDefaultShown : r.label;
+            openOskForPassword(prompt, [this](const std::string& typed) { bmapEditSubmit(typed); });
+            mOskPasswordMode = false; mOskPlaintext = true;   // plain text, not masked
+            mOskQuery = cur; mOsk.caret = (int)mOskQuery.size();   // prefill AFTER open (which clears it)
+            ui->editOsk = true;
+            break;
+        }
+    }
+    mDisplayDirty = true;
+}
+
+// The keyboard's text for the row: Thimsy's label or nothing removes the user's.
+void NanoMenu::bmapEditSubmit(const std::string& typed) {
+    if (!bmapActive()) return;
+    NanoBmapUi* ui = mBmap.get();
+    ui->editOsk = false;
+    if (!ui->editing || ui->editControl.empty()) return;
+    std::string text = bmap::labels::cleanLabel(typed);
+    // Thimsy's own text (as stored or as shown) is the default: no user label, unless a user label of
+    // the row's group would then show instead of it (the typed text is kept as the row's own).
+    if (!ui->editGroupLabel && (text == ui->editDefault || text == ui->editDefaultShown)) text.clear();
+    bmap::labels::LabelMap user;
+    if (!ui->labelsPath.empty()) bmap::labels::readLabels(ui->labelsPath, ui->result.gameKey, &user);
+    bmap::labels::Edit e;
+    e.game = ui->result.gameKey;
+    e.control = ui->editControl;
+    e.text = text;
+    // A folded row's text is the whole group's: its directions' own labels go (else they still show).
+    e.alsoRemove = bmap::labels::clearFor(user, ui->editControl, ui->editAliases, text.empty());
+    e.title = ui->gameTitle;
+    e.rom = ui->ctx.romPath;
+    e.now = (int64_t)time(nullptr);
+    const bmap::labels::Status st = ui->labelsPath.empty() ? bmap::labels::Status::kIoError
+                                                           : bmap::labels::writeEdit(ui->labelsPath, e);
+    if (st != bmap::labels::Status::kOk) {
+        ui->editHint = bmap::labels::statusText(st);
+        ALOGW("buttonmap: label not saved (%s %s): %s", e.game.c_str(), e.control.c_str(), ui->editHint.c_str());
+        bmapEditShow(ui, mWidth, mHeight);
+        mDisplayDirty = true;
+        return;
+    }
+    ui->editHint.clear();
+    if (esdeStoreMode()) esdeNoteWrite(ui->labelsPath);
+    bmapEditRebuild();
+}
+
+// The pad's moves in edit mode (NavInput's, with its repeat): up, down, a page, left and right in the box.
+void NanoMenu::bmapEditNav(int a) {
+    using K = bmap::labels::Editor::Key;
+    if (!bmapActive()) return;
+    NanoBmapUi* ui = mBmap.get();
+    K k = K::Up;
+    switch ((bmap::NavAction)a) {
+        case bmap::NavAction::kLineUp: k = K::Up; break;
+        case bmap::NavAction::kLineDown: k = K::Down; break;
+        case bmap::NavAction::kPageUp: k = K::PageUp; break;
+        case bmap::NavAction::kPageDown: k = K::PageDown; break;
+        case bmap::NavAction::kPrevSection: k = K::Left; break;
+        case bmap::NavAction::kNextSection: k = K::Right; break;
+        default: return;
+    }
+    bmapEditCommand((int)ui->editor.key(k));
 }
 
 namespace {
@@ -568,6 +1129,37 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         return false;
     }
     if (isTouchCode(type, code)) return false;
+    // A touch-only menu over a game in Dual Screen (the map opened from Nano's menus there, as Game
+    // Options > Button Labels): the pad is the game's, so the map and its editor leave it to the pad gate
+    // after this, as a pop-up does; touch drives them. The map raised over the game alone keeps the pad,
+    // and a press with the Anbernic button held is still a chord.
+    if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(type, code)) {
+        // A direction taken with the Anbernic button held, which was let go first, ends here: its release
+        // is the game's, so nothing else would stop it repeating (review54).
+        ui->input = bmap::NavInput(bmap::NavConfig());
+        ui->stickX = ui->stickY = 0;
+        return false;
+    }
+    // The editor's keyboard is up (wiibmap53): its keys are the keyboard's (Back its backspace), but not
+    // the release of the button that opened it.
+    if (ui->editOsk && mOskActive) {
+        if (type == EV_KEY && value == 0 && ui->swallowUp.erase(code)) return true;
+        // The function button stays the map's (wiibmap53 review): its release must not raise the Quick
+        // Menu under the map and the keyboard. Its chords too (Anbernic + Start / Select / the Button Map
+        // Button): the chord closes the keyboard and the map, as it closes the map; the rest do nothing.
+        if (type == EV_KEY && (code == KEY_F10 || code == BTN_MODE)) return true;
+        if (type == EV_KEY && value != 0 && mAnbernicHeld && anbernicPhysicallyDown()) {
+            if (value != 1) return true;
+            ui->swallowUp.insert(code);
+            auto it = ui->fdPads.find(fd);
+            const bmap::PadModel pad = it != ui->fdPads.end() ? it->second : padFor(deviceOfFd(fd), ui->gp);
+            const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
+            if (setting != "NONE" && padModelCode(fd, code) == bmap::buttonMapEvdev(setting, pad))
+                bmapClose(true, "the chord again");
+            return true;
+        }
+        return false;
+    }
     if (type == EV_KEY && value == 0) {
         ui->swallowUp.erase(code);   // released while open: nothing left to drop
         // Start + Select or the hotkey combo + the bottom button opened it, or Back was held for a
@@ -588,13 +1180,17 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
     const int64_t now = android::uptimeMillis();
     auto act = [&](bmap::NavAction a) {
         if (a == bmap::NavAction::kNone) return;
+        if (ui->editing) {   // edit mode: the moves go to the editor (bmapEditNav)
+            bmapEditNav((int)a);
+            return;
+        }
         if (a == bmap::NavAction::kClose) {
-            bmapClose();
+            bmapClose(true, "a pad button");
             return;
         }
         if (a == bmap::NavAction::kToggleView) {
             if (!ui->result.drawing.empty()) {
-                ui->table = !ui->table;
+                bmapNextView(ui);
                 bmapLayout(ui, mWidth, mHeight);
                 ui->nav.scrollTo(0);
             }
@@ -612,8 +1208,12 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         const bool down = value != 0;
         if (code == KEY_F10 || code == BTN_MODE) return true;
         if (down && (code == KEY_BACK || code == KEY_ESC || code == BTN_RIGHT)) {
-            bmapClose();
             ui->swallowUp.insert(code);
+            if (ui->editing) {   // one level a press: the box, edit mode, then the map
+                bmapEditCommand((int)ui->editor.key(bmap::labels::Editor::Key::Back));
+                return true;
+            }
+            bmapClose(true, code == KEY_BACK ? "Back (down)" : code == KEY_ESC ? "Esc (down)" : "mouse right");
             return true;
         }
         if (code == KEY_PAGEUP || code == KEY_PAGEDOWN) {
@@ -636,14 +1236,42 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         if (down && mAnbernicHeld && anbernicPhysicallyDown()) {
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
             if (padModelCode(fd, code) == bmap::buttonMapEvdev(setting, pad)) {
-                bmapClose();
+                bmapClose(true, "the chord again");
                 ui->swallowUp.insert(code);
                 return true;
             }
         }
         if (p == bmap::Phys::kCount) return true;
+        const bmap::NavConfig nc = bmap::navConfigFor(pad);
+        // Edit mode (wiibmap53), by position through the pad that sent the key: OK edits the row, North
+        // resets it, Select resets all (asks first), Back leaves; the moves below go to the editor.
+        if (ui->editing) {
+            using K = bmap::labels::Editor::Key;
+            K k = K::Up;
+            bool have = true;
+            if (p == nc.back) k = K::Back;
+            else if (p == nc.ok) k = K::Ok;
+            else if (p == nc.edit) k = K::North;
+            else if (p == bmap::Phys::Select) k = K::Select;
+            else have = false;
+            if (have) {
+                if (down) {
+                    ui->swallowUp.insert(code);   // its release must not reach the keyboard or the menu
+                    bmapEditCommand((int)ui->editor.key(k));
+                }
+                return true;
+            }
+            if (p == bmap::Phys::Start || p == nc.toggle) return true;
+            act(ui->input.button(p, down, now));
+            return true;
+        }
+        // North: edit the labels (wiibmap53); with the function button held it is a chord, not this.
+        if (down && p == nc.edit && !(mAnbernicHeld && anbernicPhysicallyDown())) {
+            bmapEditBegin();
+            return true;
+        }
         // Back and Start are the pad's own (navConfigFor reads them off the pad that sent this).
-        bmap::NavInput probe(bmap::navConfigFor(pad));
+        bmap::NavInput probe(nc);
         const bmap::NavAction a = down ? probe.button(p, true, now) : bmap::NavAction::kNone;
         if (a == bmap::NavAction::kClose || a == bmap::NavAction::kToggleView) {
             act(a);
@@ -705,8 +1333,46 @@ void NanoMenu::bmapTouchFrame() {
     } else if (upEdge) {
         ui->nav.touchMove(px, py, now);
         const bmap::NavAction a = ui->nav.touchUp(now);
+        float tx = 0, ty = 0;
+        if (ui->editing) {   // edit mode (wiibmap53): a tap selects a row, a tap on the selected row edits it
+            using K = bmap::labels::Editor::Key;
+            const bool tapped = ui->nav.tapped(&tx, &ty);
+            // A tap on the footer (its keys' row, "Done" among them) or outside the map leaves edit mode, as
+            // Back does: on a touch-only screen over a game the pad is the game's, and touch must always find
+            // the way out (review54; the panel fills a square screen but for a thin edge).
+            if (a == bmap::NavAction::kClose && !ui->editor.confirmOpen()) {
+                bmapEditCommand((int)ui->editor.key(K::Back));
+            } else if (tapped) {
+                const bmart::Layout& L = ui->layout;
+                auto in = [&](const bmart::Rect& r) { return tx >= r.x && ty >= r.y && tx < r.r() && ty < r.b(); };
+                if (ui->editor.confirmOpen()) {
+                    if (in(L.yesBox)) {
+                        if (!ui->editor.confirmOnYes()) ui->editor.key(K::Right);
+                        bmapEditCommand((int)ui->editor.key(K::Ok));
+                    } else if (in(L.noBox) || !in(L.confirmBox)) {
+                        bmapEditCommand((int)ui->editor.key(K::Back));
+                    }
+                } else if (in(L.footer)) {
+                    bmapEditCommand((int)ui->editor.key(K::Back));
+                } else if (in(L.body)) {
+                    const float cy = ty - L.body.y + ui->nav.scroll();
+                    int row = -1;
+                    for (size_t i = 0; i < L.rowItem.size() && row < 0; i++) {
+                        const int item = L.rowItem[i];
+                        if (item >= 0 && item < (int)L.items.size() && cy >= L.items[item].y &&
+                            cy < L.items[item].y + L.items[item].h)
+                            row = (int)i;
+                    }
+                    bmapEditCommand((int)ui->editor.tap(row));
+                }
+            }
+            ui->dirty = true;
+            mLastInputMs = now;
+            mDisplayDirty = true;
+            return;
+        }
         if (a == bmap::NavAction::kClose) {
-            bmapClose();
+            bmapClose(true, "touch");
             return;
         }
         ui->dirty = true;
@@ -722,7 +1388,8 @@ void NanoMenu::bmapTick() {
     NanoBmapUi* ui = mBmap.get();
     const int64_t now = android::uptimeMillis();
     const bmap::NavAction a = ui->input.tick(now);
-    if (a != bmap::NavAction::kNone && ui->nav.apply(a)) ui->dirty = true;
+    if (a != bmap::NavAction::kNone && ui->editing) bmapEditNav((int)a);   // a held direction repeats in edit mode
+    else if (a != bmap::NavAction::kNone && ui->nav.apply(a)) ui->dirty = true;
     if (ui->nav.tick(now)) ui->dirty = true;
     // A held direction repeats and a fling coasts with no input: keep the frames coming.
     mDisplayDirty = true;

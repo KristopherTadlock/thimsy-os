@@ -4,8 +4,8 @@
 // io/RunPaths.h over temporary folders: a folder is given its owner and mode through its own
 // descriptor and a link in its place is refused with its target untouched; a folder the group or
 // others can write is not the session's own; a job file that is a link, a FIFO or too long is
-// refused, and the FIFO without waiting on it; a log file is made in the session's folder only,
-// never through a link or a second name.
+// refused, and the FIFO without waiting on it; a log file is made in a folder only its owner can
+// write only, never through a link or a second name.
 #include <dirent.h>
 #include <fcntl.h>
 #include <string.h>
@@ -159,7 +159,7 @@ TEST(RunPaths, ALinkForTheJobOrForItsFolderIsNotFollowed) {
     EXPECT_EQ(text, "");
 }
 
-TEST(RunPaths, ALogFileIsMadeForItsUserInTheSessionsFolderOnly) {
+TEST(RunPaths, ALogFileIsMadeForItsUserInAnOwnerOnlyFolderOnly) {
     Tmp t;
     ASSERT_EQ(mkdir(t.p("log").c_str(), 0755), 0);
     std::string err;
@@ -188,9 +188,11 @@ TEST(RunPaths, ALogFileIsMadeForItsUserInTheSessionsFolderOnly) {
     EXPECT_FALSE(giveFileIn(t.p("log"), "stage.log", geteuid(), getegid(), 0644, &err));
     EXPECT_NE(err.find("one name"), std::string::npos) << err;
     EXPECT_EQ(modeOf(t.p("victim")), 0600u);
-    // A folder others can write is not the session's: a file there could be swapped under root.
+    // A folder others can write is nobody's own: a file there could be swapped under root. (The
+    // folder Nano's logs live in is nano's own 0700, which onlyOwnerWrites takes; a test running
+    // as one user cannot make a folder another user's to show it.)
     ASSERT_EQ(chmod(t.p("log").c_str(), 0777), 0);
     EXPECT_FALSE(giveFileIn(t.p("log"), "new.log", geteuid(), getegid(), 0644, &err));
-    EXPECT_NE(err.find("not the session's own folder"), std::string::npos) << err;
+    EXPECT_NE(err.find("only its owner can write"), std::string::npos) << err;
     EXPECT_NE(access(t.p("log/new.log").c_str(), F_OK), 0);
 }

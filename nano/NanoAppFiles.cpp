@@ -168,7 +168,8 @@ std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::stri
 }
 
 std::vector<std::string> sdGameExts(const std::string& emulator) {
-    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi"};
+    // Azahar 2127.0 added ROM bundles (a game with its updates and DLC in one file): .bcci, .bcxi, .bcia.
+    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi", "bcci", "bcxi", "bcia"};
     if (emulator == "ppsspp") return {"iso", "cso", "chd", "zso"};
     if (emulator == "armsx2") return {"iso", "chd", "cso", "zso"};
     if (emulator == "drastic") return {"nds", "dsi", "srl", "zip", "7z", "rar"};
@@ -444,8 +445,22 @@ static std::string storageTreeDir(const std::string& uri) {
     const size_t colon = id.find(':');
     if (colon == std::string::npos || colon == 0) return std::string();
     const std::string vol = id.substr(0, colon), rel = id.substr(colon + 1);
+    // The address is the app's (its prefs): no control character, no '/' in the volume, and no part
+    // of the folder as it is used (after the trim) that climbs out of the volume (review53).
+    for (char c : id)
+        if ((unsigned char)c < 0x20 || c == 0x7f) return std::string();
+    if (vol.find('/') != std::string::npos) return std::string();
     const std::string root = vol == "primary" ? std::string("/storage/emulated/0") : "/storage/" + vol;
-    return sdTrimDir(rel.empty() ? root : root + "/" + rel);
+    const std::string dir = sdTrimDir(rel.empty() ? root : root + "/" + rel);
+    for (size_t at = 0; at <= dir.size();) {
+        size_t end = dir.find('/', at);
+        if (end == std::string::npos) end = dir.size();
+        const std::string part = dir.substr(at, end - at);
+        if (part == "." || part == ".." || (part.size() > 0 && part.find_first_not_of(". \t") == std::string::npos))
+            return std::string();
+        at = end + 1;
+    }
+    return dir;
 }
 
 // CITRA_DIRECTORY, a folder picked through Android.
