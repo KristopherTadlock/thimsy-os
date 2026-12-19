@@ -64,7 +64,6 @@ impl RecordEntry {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {
-    #[serde(default = "two")]
     version: u32,
     /// Card-relative path (`/` separated) -> what was written there.
     #[serde(default)]
@@ -72,9 +71,6 @@ struct Record {
     /// Fields a newer writer added, kept (LIBRARY-FORMAT.md 1.3).
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
-}
-fn two() -> u32 {
-    2
 }
 impl Default for Record {
     fn default() -> Self {
@@ -150,7 +146,10 @@ pub fn layout_folders(cat: &Catalog) -> Vec<String> {
 /// separators of either flavour, no FAT-illegal characters, no trailing
 /// dot or space, not a Windows device name.
 fn plain_name(name: &str) -> bool {
+    // Room for the temp suffix and the card's 255-unit name limit.
     if name.is_empty()
+        || name.len() > 240
+        || name.chars().count() > 240
         || name == "."
         || name == ".."
         || name.ends_with(['.', ' '])
@@ -160,7 +159,7 @@ fn plain_name(name: &str) -> bool {
     {
         return false;
     }
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches([' ', '.']).to_ascii_uppercase();
     !matches!(
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL"
@@ -188,18 +187,27 @@ fn walk_files(dir: &Path) -> Result<(Vec<(PathBuf, String)>, Vec<String>)> {
             .collect::<std::io::Result<_>>()?;
         entries.sort_by_key(|e| e.path());
         for e in entries {
+            // Relative path from components, never string surgery: a
+            // backslash in a Unix name is a name character (and one
+            // plain_name rejects), not a separator.
             let rel = e
                 .path()
                 .strip_prefix(dir)
-                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .map(|r| {
+                    r.components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
                 .unwrap_or_default();
             let name = e.file_name();
             let Some(name) = name.to_str() else {
                 skipped.push(rel);
                 continue;
             };
-            if name == ".DS_Store" || name == "Thumbs.db" || name.starts_with("._") {
-                skipped.push(rel);
+            // Dot-names are invisible to card readers (LIBRARY-FORMAT
+            // 1.6); they are not copied and not noise in the report.
+            if name.starts_with('.') || name == "Thumbs.db" {
                 continue;
             }
             let ft = e.file_type()?;
@@ -233,7 +241,7 @@ fn dest_blocked(root: &Path, rel: &str) -> bool {
         match std::fs::symlink_metadata(&at) {
             Ok(m) if m.is_dir() => {}
             Ok(_) => return true,
-            Err(_) => return false, // missing: made later, parents checked
+            Err(_) => {} // missing: made later; deeper parts still checked
         }
     }
     match std::fs::symlink_metadata(root.join(rel)) {
@@ -325,8 +333,17 @@ fn copy_recorded(
     if dest.is_file() {
         let cur = crate::util::sha256_file(&dest, |_, _| {})?;
         if cur == src_hash {
-            // Already there: not adopted. Only a file the record
-            // already credits to the pack-ins stays refreshable.
+            // Already there: not adopted. But when the record already
+            // credits this path to the pack-ins, heal its hash: a run
+            // cut between rename and record flush otherwise wedges
+            // every later refresh.
+            if origin == Origin::Packin {
+                if let Some(RecordEntry::Full { sha256, origin: o }) = record.files.get_mut(rel) {
+                    if *o == Origin::Packin {
+                        *sha256 = src_hash.clone();
+                    }
+                }
+            }
             return Ok(CopyOutcome::Identical);
         }
         // Refresh only our own unmodified pack-in.
@@ -339,8 +356,13 @@ fn copy_recorded(
         }
     }
     if !dry_run {
-        copy_via_temp(src, &dest, rel, &src_hash)?;
-        rep.progress_for("Writing {partition}", rel, 1, 1);
+        // One file's failure (full card, read-only file) is reported,
+        // not fatal to the rest of the job.
+        if let Err(e) = copy_via_temp(src, &dest, rel, &src_hash) {
+            rep.warn(format!("{rel}: {e:#}"));
+            return Ok(CopyOutcome::KeptChanged);
+        }
+        rep.progress("Preparing storage", 1, 1);
     }
     record.files.insert(
         rel.to_string(),
@@ -383,8 +405,9 @@ const GENERIC_EXTS: [&str; 16] = [
 /// extension from Nano's list. `None` is reported, never guessed.
 pub fn place_rom(cat: &Catalog, rel: &str) -> Option<String> {
     let parts: Vec<&str> = rel.split('/').collect();
-    if parts.len() > 1 {
-        let parent = parts[parts.len() - 2];
+    // The nearest ancestor folder that names a system wins, so
+    // nes/sub/game.bin and scummvm/monkey/x.scummvm still place.
+    for parent in parts[..parts.len().saturating_sub(1)].iter().rev() {
         if let Some(s) = cat
             .systems
             .iter()
@@ -427,27 +450,57 @@ fn load_record(root: &Path) -> Result<Record> {
     // An unreadable record is never overwritten (LIBRARY-FORMAT.md 1.2).
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("{RECORD} on the card cannot be read"))?;
-    let record: Record =
+    let mut record: Record =
         serde_json::from_str(&text).with_context(|| format!("{RECORD} on the card does not parse"))?;
     record.validate()?;
+    // A v1 record's entries are the user's, whatever a hand edit says:
+    // only v2 records pack-in origin. Migrate on the next write.
+    if record.version < 2 {
+        for entry in record.files.values_mut() {
+            if let RecordEntry::Full { sha256, origin } = entry {
+                *origin = Origin::User;
+                *sha256 = sha256.to_lowercase();
+            }
+        }
+        record.version = 2;
+    } else {
+        for entry in record.files.values_mut() {
+            if let RecordEntry::Full { sha256, .. } = entry {
+                *sha256 = sha256.to_lowercase();
+            }
+        }
+    }
     Ok(record)
 }
 
 fn write_record(root: &Path, record: &Record) -> Result<()> {
     let text = serde_json::to_string_pretty(record)?;
     let dest = root.join(RECORD);
-    let tmp = root.join(format!("{RECORD}.tmp.{}", std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .with_context(|| format!("writing {RECORD} on the card"))?;
+    let mut tmp = root.join(format!("{RECORD}.tmp.{}", std::process::id()));
+    let mut f = None;
+    for n in 0..16 {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => {
+                f = Some(file);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                tmp = root.join(format!("{RECORD}.tmp.{}-{n}", std::process::id()));
+            }
+            Err(e) => return Err(e).context(format!("writing {RECORD} on the card")),
+        }
+    }
+    let mut f = f.with_context(|| format!("writing {RECORD} on the card"))?;
     use std::io::Write;
     let result = (|| -> Result<()> {
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
         drop(f);
         std::fs::rename(&tmp, &dest)?;
+        #[cfg(unix)]
+        if let Ok(d) = std::fs::File::open(root) {
+            let _ = d.sync_all();
+        }
         Ok(())
     })();
     if result.is_err() {
@@ -563,10 +616,12 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
 
         if let Some((files, skipped)) = &packins {
             rep.stage("storage_copy", "Preparing storage");
-            report.kept_changed.extend(skipped.iter().cloned());
+            report.unplaced.extend(skipped.iter().cloned());
             for (src, rel) in files {
                 // Only the pack-in layout crosses: ROMs/ and ES-DE/.
+                // Anything else is reported, not silently dropped.
                 if !(rel.starts_with("ROMs/") || rel.starts_with("ES-DE/")) {
+                    report.unplaced.push(rel.clone());
                     continue;
                 }
                 let outcome = copy_recorded(

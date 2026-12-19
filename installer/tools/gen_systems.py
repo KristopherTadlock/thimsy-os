@@ -34,8 +34,19 @@ for line in src.read_text(encoding="utf-8").splitlines():
         print(f"nano-systems.txt: duplicate folder {folder!r}")
         sys.exit(1)
     seen.add(folder.lower())
-    m = re.search(r"(?:^|\s)exts=(\S+)", line)
-    exts = m.group(1).split(",") if m else []
+    found = re.findall(r"(?:^|\s)exts=(\S*)", line)
+    if len(found) > 1:
+        print(f"nano-systems.txt: {folder} lists exts= twice")
+        sys.exit(1)
+    exts = found[0].split(",") if found and found[0] else []
+    if found and not exts:
+        print(f"nano-systems.txt: {folder} has an empty exts=")
+        sys.exit(1)
+    # Nano's exts= are intent filters; a few are another system's
+    # format entirely and would misplace ROMs (.d64 is Commodore 64,
+    # not Nintendo 64). Dropped here, recorded in DECISIONS.
+    exts = [e for e in exts if e.lower() not in {".d64", ".ciso"}]
+    exts = list(dict.fromkeys(exts))
     for e in exts:
         if not re.fullmatch(r"\.[A-Za-z0-9]+", e):
             print(f"nano-systems.txt: bad extension {e!r} for {folder}")

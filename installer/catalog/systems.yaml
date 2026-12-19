@@ -6,7 +6,7 @@ systems:
   - { folder: "gb" }
   - { folder: "gbc" }
   - { folder: "gba" }
-  - { folder: "n64", extensions: [".n64", ".v64", ".z64", ".ndd", ".d64", ".zip", ".7z"] }
+  - { folder: "n64", extensions: [".n64", ".v64", ".z64", ".ndd", ".zip", ".7z"] }
   - { folder: "nds" }
   - { folder: "genesis" }
   - { folder: "mastersystem" }
@@ -20,7 +20,7 @@ systems:
   - { folder: "wii" }
   - { folder: "n3ds" }
   - { folder: "xbox" }
-  - { folder: "ps2", extensions: [".iso", ".chd", ".gz", ".mdf", ".bin", ".ciso", ".cso", ".img"] }
+  - { folder: "ps2", extensions: [".iso", ".chd", ".gz", ".mdf", ".bin", ".cso", ".img"] }
   - { folder: "saturn" }
   - { folder: "segacd" }
   - { folder: "sega32x" }
