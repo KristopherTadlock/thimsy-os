@@ -1,0 +1,247 @@
+// The Thimsy Linux boot-card job: device -> Linux card -> Done, with
+// the check-before-erase safety binding, Prepare storage preview and
+// report, and the preseed profile choice.
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:thimsy_installer/engine/engine.dart';
+import 'package:thimsy_installer/engine/fake_engine.dart';
+import 'package:thimsy_installer/main.dart';
+import 'package:thimsy_installer/state/app_state.dart';
+
+Finder key(String k) => find.byKey(ValueKey(k));
+
+Future<AppState> start(WidgetTester tester, FakeEngine engine) async {
+  tester.view.physicalSize = const Size(1600, 2200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final state = AppState(engine, onAndroid: false);
+  await tester.pumpWidget(ThimsyInstallerApp(state: state));
+  await tester.pumpAndSettle();
+  return state;
+}
+
+Future<void> tap(WidgetTester tester, Finder f) async {
+  await tester.ensureVisible(f);
+  await tester.pumpAndSettle();
+  await tester.tap(f);
+  await tester.pumpAndSettle();
+}
+
+Future<AppState> toLinuxCard(
+  WidgetTester tester,
+  FakeEngine engine, {
+  String device = 'anbernic-rg-arc-d',
+}) async {
+  final state = await start(tester, engine);
+  await tap(tester, key('device-$device'));
+  await tap(tester, key('next'));
+  expect(state.step, WizardStep.linuxCard);
+  expect(find.text('Make a Thimsy Linux card'), findsOneWidget);
+  return state;
+}
+
+Future<void> fillCard(WidgetTester tester) async {
+  await tester.enterText(key('card-image'), '/dl/thimsy-linux.img');
+  await tester.enterText(key('card-drive'), '/dev/sdb');
+  await tester.enterText(key('card-size'), '31914983424');
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  test('catalog linux devices carry their preseed profiles', () async {
+    final cat = await FakeEngine(step: Duration.zero).catalog();
+    final arcD = cat.devices.firstWhere((d) => d.id == 'anbernic-rg-arc-d');
+    final arcS = cat.devices.firstWhere((d) => d.id == 'anbernic-rg-arc-s');
+    final cube = cat.devices.firstWhere((d) => d.id == 'anbernic-rg-cube');
+    expect(arcD.linux, isTrue);
+    expect(arcD.linuxProfiles, ['small', 'medium']);
+    expect(arcS.linuxProfiles, ['small']);
+    expect(cube.linux, isFalse);
+    expect(cube.linuxProfiles, isEmpty);
+  });
+
+  testWidgets('ARC-D: candidate notice, profiles, check then erase then '
+      'write, BL31 note, Done', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    expect(key('linux-candidate'), findsOneWidget);
+    expect(find.textContaining('untested'), findsWidgets);
+    // BL31 is warned about before any erase, not only after the write.
+    expect(key('card-bl31-before'), findsOneWidget);
+    expect(key('linux-profile-small'), findsOneWidget);
+    expect(key('linux-profile-medium'), findsOneWidget);
+    expect(state.linuxProfileId, 'small');
+    // No flashing steps on the rail for a Linux device.
+    expect(key('rail-profile'), findsNothing);
+    expect(key('rail-install'), findsNothing);
+    expect(key('rail-linuxCard'), findsOneWidget);
+    // Nothing can be erased before the check passes.
+    expect(
+      tester.widget<FilledButton>(key('write-card')).onPressed,
+      isNull,
+    );
+    expect(
+      tester.widget<CheckboxListTile>(key('card-erase-confirm')).onChanged,
+      isNull,
+    );
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    expect(key('card-checked'), findsOneWidget);
+    expect(find.textContaining('nothing was written'), findsOneWidget);
+    expect(state.cardChecked, isTrue);
+    expect(engine.calls, contains(contains('sdcard-write')));
+    expect(engine.calls.last, contains('dry-run'));
+    // Still not writable until the erase tick.
+    expect(
+      tester.widget<FilledButton>(key('write-card')).onPressed,
+      isNull,
+    );
+    await tap(tester, key('card-erase-confirm'));
+    expect(state.canWriteCard, isTrue);
+    await tap(tester, key('write-card'));
+    expect(key('card-written'), findsOneWidget);
+    expect(key('card-bl31'), findsOneWidget);
+    expect(engine.calls.last, isNot(contains('dry-run')));
+    expect(state.linuxJobDone, isTrue);
+    await tap(tester, key('next'));
+    expect(state.step, WizardStep.done);
+    expect(key('linux-done'), findsOneWidget);
+    // Done does not celebrate a card that cannot boot yet.
+    expect(find.text('Card written — not ready to use'), findsOneWidget);
+    expect(find.text('Thimsy is installed'), findsNothing);
+  });
+
+  testWidgets('changing the drive after the check drops the erase '
+      'confirmation', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    await tap(tester, key('card-erase-confirm'));
+    expect(state.canWriteCard, isTrue);
+    await tester.enterText(key('card-drive'), '/dev/sdc');
+    await tester.pumpAndSettle();
+    expect(state.cardChecked, isFalse);
+    expect(state.cardEraseConfirmed, isFalse);
+    expect(state.canWriteCard, isFalse);
+    expect(
+      tester.widget<FilledButton>(key('write-card')).onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('a protected drive shows its own error, no Windows dialog',
+      (tester) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..cardFailure = const ErrorEvent(
+        code: 'drive_protected',
+        message: 'that is the system drive',
+      );
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    expect(find.text("That drive can't be written"), findsOneWidget);
+    expect(find.text('Use a Windows PC'), findsNothing);
+    expect(state.cardChecked, isFalse);
+    expect(state.hostError, isNull);
+  });
+
+  testWidgets('on a non-Linux host the card step says so and the check '
+      'fails inline', (tester) async {
+    final engine = FakeEngine(step: Duration.zero, host: 'macos');
+    final state = await toLinuxCard(tester, engine);
+    expect(key('linux-host-only'), findsOneWidget);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    expect(find.text("This computer can't do that step"), findsOneWidget);
+    expect(state.cardChecked, isFalse);
+  });
+
+  testWidgets('Prepare storage: preview writes nothing, report lists '
+      'kept and unplaced, real run finishes the job', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await tester.enterText(key('storage-root'), '/media/card');
+    await tester.enterText(key('storage-roms'), '/home/you/ROMs');
+    await tester.pumpAndSettle();
+    // Prepare only repeats a preview the user has seen.
+    expect(
+      tester.widget<FilledButton>(key('prepare-storage')).onPressed,
+      isNull,
+    );
+    await tap(tester, key('preview-storage'));
+    expect(key('storage-done'), findsOneWidget);
+    expect(find.text('Preview only: nothing was written.'), findsOneWidget);
+    expect(find.textContaining('Would make folders'), findsOneWidget);
+    expect(find.text('ROMs/gb/notes.txt'), findsOneWidget);
+    expect(find.text('mystery.zip'), findsOneWidget);
+    expect(state.linuxJobDone, isFalse);
+    expect(engine.calls.last, contains('dry-run'));
+    await tap(tester, key('prepare-storage'));
+    expect(find.text('Storage prepared'), findsOneWidget);
+    expect(state.linuxJobDone, isTrue);
+    expect(engine.calls.last, isNot(contains('dry-run')));
+    expect(engine.calls.last, contains('roms=/home/you/ROMs'));
+  });
+
+  testWidgets('preseed saves the chosen profile; a refusal is shown',
+      (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await tap(tester, key('linux-profile-medium'));
+    expect(state.linuxProfileId, 'medium');
+    await tester.enterText(key('preseed-root'), '/media/data');
+    await tester.pumpAndSettle();
+    await tap(tester, key('run-preseed'));
+    expect(key('preseed-done'), findsOneWidget);
+    expect(find.textContaining('medium'), findsWidgets);
+    expect(engine.calls.last, 'preseed anbernic-rg-arc-d medium /media/data');
+    expect(state.linuxJobDone, isTrue);
+
+    // Replacing is not offered before a refusal.
+    expect(key('preseed-force'), findsNothing);
+    engine.preseedFailure = const ErrorEvent(
+      code: 'bad_input',
+      message: 'an existing different install.json is kept',
+    );
+    await tap(tester, key('run-preseed'));
+    expect(key('preseed-force'), findsOneWidget);
+    await tap(tester, key('preseed-force'));
+    await tap(tester, key('run-preseed'));
+    expect(key('preseed-done'), findsOneWidget);
+    expect(engine.calls.last, contains('force'));
+  });
+
+  testWidgets('ARC-S offers only the small profile', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(
+      tester,
+      engine,
+      device: 'anbernic-rg-arc-s',
+    );
+    expect(key('linux-profile-small'), findsOneWidget);
+    expect(key('linux-profile-medium'), findsNothing);
+    expect(state.linuxProfileId, 'small');
+  });
+
+  testWidgets('a failed re-check spends the erase approval', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    await tap(tester, key('card-erase-confirm'));
+    expect(state.canWriteCard, isTrue);
+    engine.cardFailure = const ErrorEvent(
+      code: 'drive_changed',
+      message: 'the drive changed',
+    );
+    await tap(tester, key('check-card'));
+    expect(state.cardChecked, isFalse);
+    expect(state.cardEraseConfirmed, isFalse);
+    expect(state.canWriteCard, isFalse);
+    expect(
+      tester.widget<FilledButton>(key('write-card')).onPressed,
+      isNull,
+    );
+  });
+}

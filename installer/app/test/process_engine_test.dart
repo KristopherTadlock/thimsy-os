@@ -43,6 +43,12 @@ case "$1" in
   detect)
     exec sleep 30
     ;;
+  sdcard-write|storage)
+    echo '{"type":"result","ok":true,"dry_run":true,"games_bytes":5}'
+    ;;
+  preseed)
+    echo '{"type":"result","ok":true,"path":"/m/thimsy/install.json","profile":"small"}'
+    ;;
   drivers)
     case "$*" in
       *--install*)
@@ -346,5 +352,46 @@ void main() {
     );
     expect(info.ok, isFalse);
     expect(info.reason, 'fat32');
+  });
+
+  test('linux card commands pass their arguments', () async {
+    final card = await engine
+        .sdcardWrite(
+          device: 'anbernic-rg-arc-d',
+          image: '/dl/i.img',
+          drive: '/dev/sdb',
+          confirmSize: 31914983424,
+          dryRun: true,
+        )
+        .events
+        .toList();
+    expect((card.last as ResultEvent).ok, isTrue);
+    expect(
+      engine.stderrLog.last,
+      'args: sdcard-write --device anbernic-rg-arc-d --image /dl/i.img '
+      '--drive /dev/sdb --confirm-size 31914983424 --dry-run '
+      '--lang en --json',
+    );
+    await engine
+        .storage(root: '/media/card', roms: '/home/you/ROMs', dryRun: true)
+        .events
+        .toList();
+    expect(
+      engine.stderrLog.last,
+      'args: storage --root /media/card --roms /home/you/ROMs '
+      '--dry-run --lang en --json',
+    );
+    final preseed = await engine.preseed(
+      device: 'anbernic-rg-arc-s',
+      profile: 'small',
+      root: '/media/data',
+      force: true,
+    );
+    expect(preseed.str('profile'), 'small');
+    expect(
+      engine.stderrLog.last,
+      'args: preseed --device anbernic-rg-arc-s --profile small '
+      '--root /media/data --force --lang en --json',
+    );
   });
 }

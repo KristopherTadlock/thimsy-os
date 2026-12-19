@@ -18,6 +18,7 @@ import 'done_screen.dart';
 import 'first_boot_screen.dart';
 import 'install_screen.dart';
 import 'journey_screen.dart';
+import 'linux_card_screen.dart';
 import 'profile_screen.dart';
 import 'review_screen.dart';
 import 'unlock_screen.dart';
@@ -80,10 +81,12 @@ class _HomeShellState extends State<HomeShell> {
   /// before the app exits.
   Future<AppExitResponse> _onExitRequested() async {
     final s = context.read<AppState>();
-    if (_guardClose &&
-        s.stopNeedsConfirmation &&
-        !await confirmStopInstall(context)) {
-      return AppExitResponse.cancel;
+    if (_guardClose && s.stopNeedsConfirmation) {
+      final cardWriting = s.cardRun.running && !s.cardRunDry;
+      final stop = cardWriting
+          ? await confirmStopCard(context)
+          : await confirmStopInstall(context);
+      if (!stop) return AppExitResponse.cancel;
     }
     await s.shutdown();
     return AppExitResponse.exit;
@@ -91,6 +94,7 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _screen(WizardStep step) => switch (step) {
     WizardStep.device => const DeviceScreen(),
+    WizardStep.linuxCard => const LinuxCardScreen(),
     WizardStep.profile => const ProfileScreen(),
     WizardStep.journey => const JourneyScreen(),
     WizardStep.build => const BuildScreen(),
