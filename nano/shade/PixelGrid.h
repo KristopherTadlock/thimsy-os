@@ -311,6 +311,14 @@ void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine
 /* Whether two grids are the same within the agreement tolerances. */
 int pg_same_grid(const pg_grid* a, const pg_grid* b, const pg_tuning* t);
 
+/* How far past a lock's ends content may reach and still be the locked picture (nano-144
+ * 96912f2c, SYNC54 slice 8): half a native pixel, at least a texel. Content reaching just
+ * past an end (a bright edge texel, a notification touching the picture) keeps the lock;
+ * farther past it, the picture moved or resized. s is the grid's texels per native pixel. */
+double pg_lock_reach(double s);
+/* Whether content [start, end) reaches farther than pg_lock_reach past either end of g. */
+int pg_content_outside_lock(const pg_grid* g, double start, double end);
+
 /* ---- Temporal tracker ------------------------------------------------------------------------- */
 
 typedef struct {

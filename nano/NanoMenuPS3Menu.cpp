@@ -28,6 +28,7 @@
 #include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
+#include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
 #include "NanoScraper.h"   // nanoscraper::cacheKey for the per-game custom boxart cache path
@@ -56,6 +57,7 @@
 
 #include <chrono>
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,6 +104,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
 #include "NanoButtonMap.h"
 #include "NanoArcadeRemap.h"      // Game Options > Arcade Layout
+#include "NanoDsLayout.h"         // Game Options > Screen Layout (DS/3DS screen profiles)
 #include "NanoButtonMapArcade.h"
 #include "NanoPadMerge.h"
 #include "NanoPadActions.h"    // Custom Button Actions: the rules' keys and reader, shared with thimsy-padd (C-4e)
@@ -1434,6 +1437,7 @@ enum {
     QA_EXT_PAD,          // an External Controllers row: open its Player Number level (it.b = the pad's id)
     QA_EXT_PAD_SET,      // a Player Number row: ask for that number (it.b = the number)
     QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
+    QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
 };
 
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
@@ -2038,6 +2042,11 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     const bool kioskRow = ps3FeatureRowAvailable("Kiosk Mode");   // W40-D10: only with Applications
     if (kiosk) quickLeafItem(out, "Kiosk Mode (ON)", "Kiosk Mode", 5, "kiosk", kioskDesc.c_str());
     out.push_back(quickActionItem("Power", QA_POWER_SUBMENU, 54));
+    // The game's Button Map (wiibmap53), where its labels are changed: over a game, an emulator or a
+    // browser the map covers (not over other apps: nothing to map). After Power, so the cursor still
+    // lands where it did (D11's row after Close: Kiosk Mode or Power) until the owner says otherwise
+    // (OWNER_DECISIONS_45.md wiibmap53-8).
+    if (bmapQuickRowShown()) out.push_back(quickActionItem("Button Map", QA_BUTTON_MAP, 5));
     // Resume Audio Player: only while music plays in the background (musicTick rebuilds the
     // categories as it starts and stops).
     if (mMusicResumeShown) out.push_back(quickActionItem("Resume Audio Player", QA_RESUME_AUDIO, 3));
@@ -2066,11 +2075,14 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
                         : (!strcmp(pm, "powersave") ? "Power Saver" : "Normal"); }
 }
 
-// Close Game / Close App shows: the overlay is up over an app or game that has focus (NanoFocus.h),
-// launched by Nano or not; never at Nano's home (the cold-boot home, the overlay as the launcher, or
-// ES-DE's home copy of the Quick Menu, which are all the wallpaper mode or not the overlay).
+// Close Game / Close App shows: the overlay is up over a live app or game that has focus
+// (NanoFocus.h, launched by Nano or not; the platform's liveness facts through the LaunchWatch
+// seam, judged by NanoCloseLabel.h's rowShown, SYNC54 slice 5); never at Nano's home (the
+// cold-boot home, the overlay as the launcher, or ES-DE's home copy of the Quick Menu, which
+// are all the wallpaper mode or not the overlay), and not once the app has gone.
 bool NanoMenu::quickCloseRowShown() const {
-    return mOverlayMode && !mOverlayWallpaper && mRaiseFocus.any();
+    if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return false;
+    return nanoclose::rowShown(mOverlayMode, mOverlayWallpaper, mRaiseFocus, closeLiveFacts());
 }
 
 // Where the cursor lands when the Quick Menu is raised (D11): the row after Close while it shows.
@@ -2079,6 +2091,50 @@ int NanoMenu::quickMenuLandingRow() const {
     const auto& items = mPs3Cats[mPs3QuickCatIdx].items;
     const bool closeFirst = !items.empty() && items[0].kind == PS3_QUICK && items[0].a == QA_CLOSE_APP;
     return nanoclose::landingRow(closeFirst, (int)items.size());
+}
+
+// Rebuilds the Quick Menu's rows (quickMenuRefresh) and keeps each cursor on the row it was on, found
+// by what the row is (kind, action and label); a row that went (the Close row) sends it to row 0, the
+// landing row when there is no Close row (D11). Rebuilt whether the Quick Menu is open or not: the
+// category's rows are what the next toggleQuickMenu shows, and in the ES-DE themes the Quick Menu is
+// never open here (esdeReturnHome emptied the stack). closerow52 (build 51 finding and its review).
+void NanoMenu::quickMenuRebuildKeepCursor() {
+    const int q = mPs3QuickCatIdx;
+    if (q < 0 || q >= (int)mPs3Cats.size()) return;
+    struct Pick { bool valid = false; int kind = 0; int a = 0; std::string label; };
+    auto pickOf = [](const std::vector<Ps3Item>& items, int sel) {
+        Pick p;
+        if (sel >= 0 && sel < (int)items.size()) {
+            p.valid = true; p.kind = items[sel].kind; p.a = items[sel].a; p.label = items[sel].label;
+        }
+        return p;
+    };
+    auto rowOf = [](const std::vector<Ps3Item>& items, const Pick& p) {
+        if (p.valid)
+            for (size_t i = 0; i < items.size(); i++)
+                if (items[i].kind == p.kind && items[i].a == p.a && items[i].label == p.label) return (int)i;
+        return 0;
+    };
+    const bool current = mPs3CatIdx == q;
+    const int catSel = q < (int)mPs3CatItemSel.size() ? mPs3CatItemSel[q] : 0;
+    const Pick catPick = pickOf(mPs3Cats[q].items, current ? mPs3ItemIdx : catSel);
+    std::vector<Pick> levelPicks;
+    for (const auto& lvl : mPs3Stack)
+        levelPicks.push_back(lvl.title == "Quick Menu" ? pickOf(lvl.items, lvl.sel) : Pick());
+    quickMenuRefresh();
+    const int sel = rowOf(mPs3Cats[q].items, catPick);
+    if (q < (int)mPs3CatItemSel.size()) mPs3CatItemSel[q] = sel;
+    if (current) {
+        mPs3ItemIdx = sel;
+        mPs3AnimItem = (float)sel; mPs3ItemAnimStart = -1.0f;
+    }
+    for (size_t i = 0; i < mPs3Stack.size() && i < levelPicks.size(); i++)
+        if (mPs3Stack[i].title == "Quick Menu") mPs3Stack[i].sel = rowOf(mPs3Stack[i].items, levelPicks[i]);
+    // The DSi / Minima carousel follows the cursor at once instead of sliding by the row that went.
+    if (current && (mNdsTheme || mMinimaTheme)) {
+        mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    }
+    mDisplayDirty = true;
 }
 
 // The Quick Menu is over an app, not the home: an app with focus for this raise (NanoFocus.h, which
@@ -2426,6 +2482,12 @@ void NanoMenu::buildSecondScreenSubmenu(Ps3Level& out) {
 // state, then pushes the Power submenu - works for every theme (XMB / DSi / Minima; DSi and Minima
 // key off mNdsAtRoot + mPs3Stack, the XMB off mPs3CatIdx + mPs3Stack).
 void NanoMenu::openQuickPowerMenu() {
+    // One overlay at a time (single53): the Power menu replaces the button map, never opens under it (a
+    // map raised alone over a game left Nano's menu unprepared: it is set up now).
+    if (bmapActive()) {
+        bmapClose(false, "a power hold");
+        if (mOverlayXmbDeferred) overlayPrepareXmb(0);
+    }
     esdeOverlayCloseAll();   // the ES-DE media viewer / game information would hide it
     mAppsReturn = QsReturn(); mAppsSummoned = false;
     if (!mPs3MenuBuilt) initPs3Menu();
@@ -2733,6 +2795,41 @@ bool NanoMenu::gameOptResolve() {
     return true;
 }
 
+// The DS/3DS screen profiles (NanoDsLayout.h, dslayout53): the console of a system whose games open
+// in WatermelonDS, SeedlessDS or Azahar (its emulator now, or a DS/3DS system's own folder). False
+// for any other system.
+static bool dsLayoutConsole(const std::string& launchPkg, const std::string& romDir, nanodsl::Console* out) {
+    bool known = false;
+    *out = nanodsl::consoleOf(launchPkg, &known);
+    if (known) return true;
+    if (!launchPkg.empty()) return false;   // another standalone emulator (DraStic ...)
+    if (romDir == "nds") { *out = nanodsl::Console::kDs; return true; }
+    if (romDir == "3ds") { *out = nanodsl::Console::k3ds; return true; }
+    return false;
+}
+
+// "Emulator's Own (changed in WatermelonDS)": the app the game opens in stood down (the user changed
+// its layout there) until a profile is picked here again.
+static std::string dsLayoutKeptNote(const nanodsl::Choices& c, const std::string& launchPkg) {
+    if (!c.kept.count(launchPkg)) return std::string();
+    const char* app = launchPkg == nanodsl::kMelonPkg ? "WatermelonDS"
+                      : launchPkg == nanodsl::kSeedlessPkg ? "SeedlessDS" : "Azahar";
+    char b[192];
+    snprintf(b, sizeof(b), trDyn("Emulator's Own (changed in %s)"), app);
+    return b;
+}
+
+// "Set in WatermelonDS (Side by Side)": the game has its own layout in WatermelonDS (its game settings,
+// or what R3 saved during the game), which wins over the choice here (dslayout53-8, Q16).
+static std::string dsLayoutMelonNote(const nanodsl::Choices& c, const std::string& launchPkg, const std::string& key,
+                                     nanodsl::Item item) {
+    std::string v;
+    if (launchPkg != nanodsl::kMelonPkg || !nanodsl::melonGameValue(c, key, item, &v)) return std::string();
+    char b[192];
+    snprintf(b, sizeof(b), trDyn("Set in WatermelonDS (%s)"), trDyn(v.c_str()));
+    return b;
+}
+
 void NanoMenu::buildGameOptions(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Game Options";
     if (!gameOptResolve()) return;
@@ -2762,6 +2859,37 @@ void NanoMenu::buildGameOptions(Ps3Level& out) {
                 "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in "
                 "RetroArch always wins.");
     }
+    // A DS or 3DS game in WatermelonDS, SeedlessDS or Azahar: its screen profile (dslayout53).
+    {
+        XmbSystem s = sys;
+        applyGameEmulator(rom, s);
+        nanodsl::Console con;
+        if (dsLayoutConsole(s.launchPkg, s.romDir, &con) && (s.launchPkg.empty() || s.isStandalone())) {
+            bool app = false;
+            nanodsl::consoleOf(s.launchPkg, &app);
+            if (app) {
+                const nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+                const std::string key = nanodsl::romKey(rom);
+                const std::string kept = dsLayoutKeptNote(c, s.launchPkg);
+                const std::string inMelon = dsLayoutMelonNote(c, s.launchPkg, key, nanodsl::Item::kLayout);
+                const std::string swapInMelon = dsLayoutMelonNote(c, s.launchPkg, key, nanodsl::Item::kSwap);
+                add("Screen Layout", "dslayout", 22,
+                    !kept.empty()       ? kept
+                    : !inMelon.empty()  ? inMelon
+                                        : std::string(trDyn(nanodsl::gameValue(c, con, key, nanodsl::Item::kLayout).c_str())),
+                    "How the two screens fill the screen: Auto picks big + little to suit the screen. "
+                    "Emulator's Own keeps the emulator's layout. Applies the next time the game starts.");
+                add("Swap Top and Bottom", "dsswap", 22,
+                    kept.empty() && !swapInMelon.empty()
+                        ? swapInMelon
+                        : std::string(trDyn(nanodsl::gameValue(c, con, key, nanodsl::Item::kSwap).c_str())),
+                    "Puts the touch screen first (big, upper or left). In Dual Screen the touch screen goes "
+                    "on the monitor and the top screen on this device, where touch then does nothing.");
+            }
+        }
+    }
+    // What each button does in this game, shown in the Button Map (wiibmap53): its edit mode for this game.
+    add("Button Labels", "buttonlabels", 5, "", "Name what each button does in this game. Shown in the Button Map.");
     add("Rename / Edit Title", "romrename", 25, "", "The name shown for this game, also used to search for its box art.");
     if (rom.rfind("content://", 0) != 0 && !(rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0))
         add("Delete Game", "romdelete", 25, "", "Delete this game's file, and its media if you choose.");
@@ -3181,6 +3309,9 @@ void NanoMenu::buildGpButtons(Ps3Level& out) {
     if (gpLeaf(out, "Neo Geo Layout", nullptr, 5))
         out.items.back().desc = "Neo Geo games' A B C D. NEOGEO mini: A left, B bottom, C top, D right. Classic: A bottom, "
                                 "B right, C left, D top.";
+    // wiictl53: Thimsy's per-game Wii Remote layouts in Dolphin (written at provisioning, NanoDolphinWii.h).
+    if (gpLeaf(out, "Wii Layouts", nullptr, 5))
+        out.items.back().desc = "Thimsy's controls for each Wii game in Dolphin. Off: Dolphin's own settings for every game.";
 }
 void NanoMenu::buildGpCalTest(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Calibrate & Test"; out.screenKind = 0;
@@ -3832,8 +3963,15 @@ void NanoMenu::gamepadCalibOpen() {
     mGpCalStep = 0;
     for (int i = 0; i < 4; i++) { mGpCalCen[i] = 0; mGpCalMin[i] = 0; mGpCalMax[i] = 0; }
     mGpCalTrigMax[0] = mGpCalTrigMax[1] = 0;
-    mGpCalDead = 8; mGpCalSens = 100;
-    mGpCalRsx = 3; mGpCalRsy = 4;   // ABS_RX / ABS_RY, retargeted in tick if absent
+    mGpCalDead = nanopadaxes::kCalibDeadzoneDefault; mGpCalSens = 100;   // NanoPadAxes.h
+    {
+        // The codes gammapad's virtual pad sends the right stick on (Z/RZ but on the 0x02fd layout):
+        // gammapad applies cal_axisN by those codes (NanoPadAxes.h, padaxes53).
+        char pid[PROPERTY_VALUE_MAX] = {};
+        property_get("persist.gammaos.gamepad.device_pid", pid, "");
+        const nanopadaxes::StickAxes rs = nanopadaxes::rightStickAxes(nanopadaxes::devicePid(pid));
+        mGpCalRsx = rs.x; mGpCalRsy = rs.y;
+    }
     mGpSelectDownMs = 0;
     mGpScreenOpenMs = mGpCalStepMs = (long)android::uptimeMillis();
     mPs3DlgBlurValid = false;                 // force a fresh frosted-wave capture on open
@@ -3844,10 +3982,6 @@ void NanoMenu::gamepadCalibOpen() {
 void NanoMenu::gpCalibTick() {
     if (!mGpCalibActive) return;
     auto raw = [&](int c){ auto it = mGpAxis.find(c); return it != mGpAxis.end() ? it->second : 0; };
-    // Retarget the right stick to Z/RZ if RX/RY never appear on this pad.
-    if (mGpAxis.find(ABS_RX) == mGpAxis.end() && mGpAxis.find(ABS_Z) != mGpAxis.end()) {
-        mGpCalRsx = ABS_Z; mGpCalRsy = ABS_RZ;
-    }
     int codes[4] = { ABS_X, ABS_Y, mGpCalRsx, mGpCalRsy };
     if (mGpCalStep == 0) {
         for (int i = 0; i < 4; i++) mGpCalCen[i] = raw(codes[i]);   // resting centre
@@ -3894,11 +4028,12 @@ void NanoMenu::gpCalibSave() {
         snprintf(val, sizeof(val), "%d,%d,%d,%d,%.3f,0", cen, mn, mx, deadRaw, sens);
         property_set(key, val);
     };
-    // Left stick -> ABS_X/ABS_Y; right stick always to the daemon's fixed ABS_RX/ABS_RY.
+    // Left stick -> ABS_X/ABS_Y; the right stick to the codes the virtual pad sends it on (ABS_Z/ABS_RZ,
+    // ABS_RX/ABS_RY on the 0x02fd layout), which gammapad's calibration is looked up by.
     save(ABS_X, mGpCalCen[0], mGpCalMin[0], mGpCalMax[0]);
     save(ABS_Y, mGpCalCen[1], mGpCalMin[1], mGpCalMax[1]);
-    save(ABS_RX, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);
-    save(ABS_RY, mGpCalCen[3], mGpCalMin[3], mGpCalMax[3]);
+    save(mGpCalRsx, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);
+    save(mGpCalRsy, mGpCalCen[3], mGpCalMin[3], mGpCalMax[3]);
     // Bump the config version so the gammapad daemon reloads the calibration.
     char cv[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.gamepad.config_version", cv, "0");
@@ -5735,7 +5870,8 @@ void NanoMenu::buildCatItemVisibilityList(const std::string& catId, Ps3Level& ou
 enum {
     GSF_ENABLED = 0, GSF_NAME, GSF_SHORT, GSF_LTYPE, GSF_EMULATOR, GSF_CORE, GSF_PACKAGE,
     GSF_ARGS, GSF_INTENT, GSF_EXTS, GSF_SCAN, GSF_ICON, GSF_TINT,
-    GSF_SCRAPER, GSF_SCRAPE_USER, GSF_SCRAPE_PASS, GSF_SCRAPE_NOW, GSF_CLEAR_ART, GSF_RESET, GSF_DELETE
+    GSF_SCRAPER, GSF_SCRAPE_USER, GSF_SCRAPE_PASS, GSF_SCRAPE_NOW, GSF_CLEAR_ART, GSF_RESET, GSF_DELETE,
+    GSF_DS_LAYOUT, GSF_DS_SWAP   // the DS/3DS screen profile for every game of the system (dslayout53)
 };
 
 // Per-system scraper-override row value: "Default" (inherit global) or the chosen
@@ -5776,6 +5912,19 @@ void NanoMenu::buildGameSystemEditor(int sysIdx, Ps3Level& out) {
         sys.launchType == XLT_CUSTOM_PACKAGE
             ? (sys.packageName.empty() ? "Select..." : sys.packageName)
             : (sys.coreSo.empty() ? "Select..." : sys.coreSo));
+    // WatermelonDS, SeedlessDS or Azahar: the screen profile of the system's games (NanoDsLayout.h).
+    {
+        nanodsl::Console con;
+        bool app = false;
+        nanodsl::consoleOf(sys.launchPkg, &app);
+        if (app && dsLayoutConsole(sys.launchPkg, sys.romDir, &con)) {
+            const nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+            const std::string kept = dsLayoutKeptNote(c, sys.launchPkg);
+            add("Screen Layout", GSF_DS_LAYOUT,
+                kept.empty() ? std::string(trDyn(nanodsl::systemValue(c, con, nanodsl::Item::kLayout).c_str())) : kept);
+            add("Swap Top and Bottom", GSF_DS_SWAP, trDyn(nanodsl::systemValue(c, con, nanodsl::Item::kSwap).c_str()));
+        }
+    }
     if (sys.launchType != XLT_CUSTOM_PACKAGE)
         add("Core (.so)", GSF_CORE, sys.coreSo.empty() ? "(none)" : sys.coreSo);
     if (sys.launchType == XLT_CUSTOM_PACKAGE)
@@ -5855,6 +6004,25 @@ void NanoMenu::gsEditField(int field) {
         case GSF_CLEAR_ART:    gsOpenClearArtConfirm(); return;
         case GSF_RESET:   gsOpenResetConfirm(); return;
         case GSF_DELETE:  gsOpenRemoveConfirm(idx); return;
+        case GSF_DS_LAYOUT:
+        case GSF_DS_SWAP: {
+            // The system's screen profile, stored now and written into the app at its next launch.
+            nanodsl::Console con;
+            if (dsLayoutConsole(mXmbSystems[idx].launchPkg, mXmbSystems[idx].romDir, &con)) {
+                nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+                const nanodsl::Item item = field == GSF_DS_LAYOUT ? nanodsl::Item::kLayout : nanodsl::Item::kSwap;
+                nanodsl::cycleSystem(&c, con, item);
+                if (!nanodsl::saveChoices(nanodsl::kChoicesFile, c)) ALOGW("NanoMenu: %s not written", nanodsl::kChoicesFile);
+            }
+            if (!mPs3Stack.empty()) {
+                const int keep = mPs3Stack.back().sel;
+                buildGameSystemEditor(idx, mPs3Stack.back());
+                mPs3Stack.back().sel = keep;
+            }
+            ps3Sfx(PS3_SFX_OK);
+            mDisplayDirty = true;
+            return;
+        }
         default: break;
     }
     // Text fields (prefilled OSK).
@@ -7148,6 +7316,30 @@ void NanoMenu::ps3XmbSelect() {
                             buildGameOptions(mPs3Stack.back());
                             mPs3Stack.back().sel = keep;
                         }
+                    } else if (act == "dslayout" || act == "dsswap") {
+                        // The game's screen profile (NanoDsLayout.h): stored now, written into the app at
+                        // the next launch (an app that is running would save its own over it).
+                        XmbSystem s = mXmbSystems[mGameOptSys];
+                        applyGameEmulator(mGameOptPath, s);
+                        nanodsl::Console con;
+                        if (dsLayoutConsole(s.launchPkg, s.romDir, &con)) {
+                            nanodsl::Choices c = nanodsl::loadChoices(nanodsl::kChoicesFile);
+                            const nanodsl::Item item = act == "dslayout" ? nanodsl::Item::kLayout : nanodsl::Item::kSwap;
+                            const std::string key = nanodsl::romKey(mGameOptPath);
+                            nanodsl::cycleGame(&c, con, key, item);
+                            if (!nanodsl::saveChoices(nanodsl::kChoicesFile, c))
+                                ALOGW("NanoMenu: %s not written", nanodsl::kChoicesFile);
+                            showXmbMessage(trDyn(item == nanodsl::Item::kLayout ? "Screen Layout" : "Swap Top and Bottom"),
+                                           std::string(trDyn(nanodsl::gameValue(c, con, key, item).c_str())) + " - "
+                                               + trDyn("Applies the next time the game starts"), 200);
+                        }
+                        if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.back())) {
+                            int keep = mPs3Stack.back().sel;
+                            buildGameOptions(mPs3Stack.back());
+                            mPs3Stack.back().sel = keep;
+                        }
+                    } else if (act == "buttonlabels") {
+                        bmapOpenGameLabels(mGameOptSys, mGameOptPath);   // the map in edit mode (wiibmap53)
                     } else if (act == "esdefav") {
                         esdeToggleFavoriteRom(mGameOptPath, mGameOptSys);
                     } else if (act == "rominfo" && (mEsdeTheme || mEsdeSettingsMinima)) {
@@ -7640,6 +7832,7 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_BRIGHTNESS:   mPs3BrightSlider = true; mShowBrightnessBar = true; mBrightnessBarTimer = 90; return;
                 case QA_PERFORMANCE:  openPerformanceChooser(); return;
                 case QA_CLOSE_APP:    overlayCloseChosen(); return;  // the firmware asks first (D12)
+                case QA_BUTTON_MAP:   bmapOpenFromQuickMenu(); mDisplayDirty = true; return;   // wiibmap53
                 case QA_PANEL_APP_BACK:
                     panelAppBack();
                     return;
@@ -10262,6 +10455,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"ABXY Swap", SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0", "0:Off,1:On"},
     // The Neo Geo games' layout (D2, NanoArcadeRemap.h kNeoLayoutProp): NEOGEO mini by default.
     {"Neo Geo Layout", SettingSource::kProp, "persist.gammaos.nano.neogeo_layout", "mini", "mini:NEOGEO mini,classic:Classic"},
+    // Thimsy's per-game Wii Remote layouts in Dolphin (NanoDolphinWii.h, wiictl53): on by default.
+    {"Wii Layouts", SettingSource::kProp, "persist.gammaos.dolphin.wii_layouts", "1", "0:Off,1:On"},
     {"Invert Left Stick", SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0", "0:Off,1:On"},
     {"Invert Right Stick", SettingSource::kProp, "persist.gammaos.gamepad.invert_right", "0", "0:Off,1:On"},
     {"Analog to D-Pad", SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0", "0:Off,1:On"},
@@ -11010,6 +11205,11 @@ void NanoMenu::refreshBoundValuesInStack() {
         refresh(mPs3Cats[mPs3CatIdx].items);
 }
 
+namespace {
+// Where the custom preset that is on draws (defined with the Global Shaders rows below).
+std::string shaderCustomTarget();
+} // namespace
+
 std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // External Controllers' rows carry their value (a player number, a controller's name): a pad's
     // name never matches a row below by chance.
@@ -11044,7 +11244,7 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // the label of the current value instead of the raw spec.
     if (it.kind == PS3_QUICK && it.a == QA_SHADER_OPT_MENU && !it.value.empty())
         return shaderOptCurrentLabel(it.value);
-    // GammaShader "Custom Shader" row: show the current preset's basename, and
+    // GammaShader "Custom Shader" row: show the current preset's basename, where it draws, and
     // flag it when SurfaceFlinger reports the preset cannot render (too many
     // passes / parse / compile). The GL chain publishes sys.gammaos.shader.status,
     // so the marker is only authoritative for the custom-gl engine; on a platform
@@ -11072,6 +11272,12 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
             // The status values and their reasons are the shared model's (shade/GlobalShaderModel.h).
             const char* reason = gs_status_reason(gs_status_parse(st));
             if (reason) return base + "  " + trDyn(reason);
+        }
+        // It runs: where it draws, in the Apply To row's own labels (slang design 10). A surface
+        // preset at the home does not look broken: it applies when a game runs.
+        if (gs_type_is_custom(curType)) {
+            if (shaderCustomTarget() == "composition") return base + "  " + trDyn("Whole Screen");
+            return base + "  " + trDyn(quickAppBehind() ? "Just Games" : "Applies when a game runs");
         }
         return base;
     }
@@ -11963,6 +12169,8 @@ const int kNumShaderTypes = GS_MENU_COUNT;
 const char* kShaderMetaDir  = "/data/media/0/GammaShader";
 const char* kShaderMetaPath = "/data/media/0/GammaShader/" GS_PARAM_META_FILE;
 const char* kShaderValsPath = "/data/media/0/GammaShader/" GS_PARAM_VALUES_FILE;
+const char* kShaderTargetPath = "/data/media/0/GammaShader/" GS_TARGET_FILE;
+const char* kShaderParamsDir = "/data/media/0/GammaShader/" GS_OVERRIDE_DIR;
 // Roots the custom-preset browser starts from; each one's folder is the platform's
 // (platform/seams/ShaderCompile.h: Android's GammaShader, RetroArch's app-private shaders and
 // its internal-storage config, which nano reads as root and SurfaceFlinger loads in place; Linux's
@@ -12009,6 +12217,142 @@ std::string gsFormat(float v, int decimals) {
     char buf[48];
     gs_format_value(v, decimals, buf, sizeof(buf));
     return buf;
+}
+
+// A preset's saved values (slang-global-shaders.md 9.6): GammaShader/.params/<name>.ovr, <name>
+// the first 32 hex digits of the sha256 of the preset's canonical path (sb_path_name, the cache
+// index's name too), holding only the values that differ from the preset's own. Nano writes it on
+// a slider's confirm and deletes it on Reset and when nothing differs; picking a preset writes
+// .shader_params from it, so the values return with the preset. The format and its strict reader
+// are the shared model's (gs_override_* in shade/GlobalShaderModel.h); where Nano launches the
+// compile, the launch policy reads it again before it publishes the bundle (ShadeCompile.h).
+//
+// The canonical path: Android's /sdcard and /storage/emulated/0 mapping first (4.2), then
+// realpath, which on Linux resolves the path links: the same path the launcher canonicalises the
+// preset property to, so both name the same override file. "" when the preset is gone.
+std::string shaderCanonicalPreset(const std::string& raw) {
+    std::string p = raw;
+    const struct { const char* from; size_t n; } kMap[] = {{"/sdcard", 7}, {"/storage/emulated/0", 19}};
+    for (const auto& m : kMap)
+        if (p.compare(0, m.n, m.from) == 0 && (p.size() == m.n || p[m.n] == '/')) {
+            p = "/data/media/0" + p.substr(m.n);
+            break;
+        }
+    char buf[PATH_MAX];
+    return realpath(p.c_str(), buf) ? std::string(buf) : std::string();
+}
+
+std::string shaderOverridePath(const std::string& canonical) {
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(canonical.c_str(), name);
+    return std::string(kShaderParamsDir) + "/" + name + GS_OVERRIDE_EXT;
+}
+
+// A small file whole (the meta, the values, an override file): false when it is missing,
+// unreadable or over the limit, which the callers tell apart with stat where it matters.
+bool shaderReadSmallFile(const std::string& path, std::string* out) {
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return false;
+    out->clear();
+    char buf[8192];
+    size_t got;
+    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
+        out->append(buf, got);
+        if (out->size() > (4u << 20)) break;   // the launch policy's read limit (ShaderCompileFiles.h)
+    }
+    const bool ok = feof(f) != 0 && out->size() <= (4u << 20);
+    fclose(f);
+    return ok;
+}
+
+// By atomic rename, as .shader_params has always been written: a reader never sees half a file.
+// The temporary name is this process's and is not followed through a link, as the launch
+// policy's writer does (ShaderCompileFiles.h): GammaShader is shared storage, and a planted
+// link at a fixed ".tmp" name would have the write land on whatever it names.
+bool shaderWriteAtomic(const std::string& path, const std::string& text) {
+    const std::string tmp = path + ".tmp." + std::to_string((long)getpid());
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0666);
+    if (fd < 0) return false;
+    size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += (size_t)n;
+    }
+    const bool wrote = done == text.size();
+    if (wrote) {
+        fchmod(fd, 0666);
+        fsync(fd);
+    }
+    close(fd);
+    if (!wrote) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+void shaderWriteValues(const std::string& text) {
+    mkdir(kShaderMetaDir, 0775);
+    shaderWriteAtomic(kShaderValsPath, text);
+}
+
+// .shader_params from a preset's override file: its saved values, or empty (the preset's own)
+// when it has none, when the file is bad, or when the preset is gone. No meta is needed, so the
+// values are in place before the compile publishes one.
+void shaderApplyOverrides(const std::string& rawPreset) {
+    std::string values;
+    const std::string canonical = shaderCanonicalPreset(rawPreset);
+    std::string text;
+    if (!canonical.empty() && shaderReadSmallFile(shaderOverridePath(canonical), &text)) {
+        std::string buf(text.size() + 1, '\0');
+        const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &buf[0], buf.size());
+        if (n > 0) values.assign(buf.data(), (size_t)n);
+    }
+    shaderWriteValues(values);
+}
+
+// The one-time migration (9.6): with no override file for the preset, .shader_params holds its
+// values from before the override file existed, and the ones that differ from the preset's own
+// (the meta on disk) are saved into it. Where the launch policy runs it does this itself with
+// the meta the compile just wrote (ShadeCompile.h); this is the menu's copy for the builds with
+// no driver (Android, whose SurfaceFlinger publishes the meta) and for a preset being picked
+// away from, whose values would otherwise be overwritten by the next preset's.
+void shaderMigrateOverrides(const std::string& rawPreset) {
+    const std::string canonical = shaderCanonicalPreset(rawPreset);
+    if (canonical.empty()) return;
+    const std::string path = shaderOverridePath(canonical);
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0) return;   // already saved (a bad file is not migrated over)
+    std::string meta, values;
+    if (!shaderReadSmallFile(kShaderMetaPath, &meta) || !shaderReadSmallFile(kShaderValsPath, &values) ||
+        values.empty())
+        return;
+    std::vector<gs_override_entry> entries;
+    size_t s = 0;
+    while (s < meta.size()) {
+        size_t e = meta.find('\n', s);
+        if (e == std::string::npos) e = meta.size();
+        gs_param_meta m;
+        if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
+            gs_override_entry entry{};
+            memcpy(entry.id, m.id, sizeof(entry.id));
+            entry.initial = entry.value = m.initial;
+            entry.decimals = m.decimals;
+            entries.push_back(entry);
+        }
+        s = e + 1;
+    }
+    if (gs_override_migrate(values.data(), values.size(), entries.data(), (int)entries.size()) == 0) return;
+    const int need = gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), nullptr, 0);
+    if (need <= 0) return;
+    std::string out((size_t)need + 1, '\0');
+    gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
+    out.resize((size_t)need);
+    mkdir(kShaderMetaDir, 0775);
+    mkdir(kShaderParamsDir, 0775);
+    shaderWriteAtomic(path, out);
 }
 } // namespace
 
@@ -12110,19 +12454,45 @@ void NanoMenu::loadShaderParamMeta() {
 
 // Rewrite .shader_params with EVERY custom param as id=value (native reloads on mtime).
 void NanoMenu::writeShaderParams() {
-    mkdir(kShaderMetaDir, 0775);
-    std::string tmp = std::string(kShaderValsPath) + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "w");
-    if (!f) return;
+    std::string text;
     for (const auto& p : mShaderParams) {
         if (!p.isFile) continue;
         char line[GS_PARAM_ID_MAX + 64];
         gs_param_values_line(p.id.c_str(), p.cur, p.dec, line, sizeof(line));
-        fputs(line, f);
+        text += line;
     }
-    fflush(f); fsync(fileno(f)); fclose(f);
-    chmod(tmp.c_str(), 0666);
-    rename(tmp.c_str(), kShaderValsPath);
+    shaderWriteValues(text);
+}
+
+// Save the custom preset's values in its override file (9.6), on a slider's confirm: only the
+// values that differ from the preset's own, and no file at all when none does. A parameter the
+// preset no longer declares is not in mShaderParams, so it is dropped here, as 9.6 says.
+void NanoMenu::shaderSaveOverrides() {
+    const std::string canonical = shaderCanonicalPreset(
+        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    if (canonical.empty()) return;
+    std::vector<gs_override_entry> entries;
+    for (const auto& p : mShaderParams) {
+        if (!p.isFile) continue;
+        gs_override_entry entry{};
+        snprintf(entry.id, sizeof(entry.id), "%s", p.id.c_str());
+        entry.initial = p.def;
+        entry.value = p.cur;
+        entry.decimals = p.dec;
+        entries.push_back(entry);
+    }
+    const std::string path = shaderOverridePath(canonical);
+    const int need = gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), nullptr, 0);
+    if (need <= 0) {
+        unlink(path.c_str());   // back at the preset's own values: nothing to save
+        return;
+    }
+    std::string out((size_t)need + 1, '\0');
+    gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
+    out.resize((size_t)need);
+    mkdir(kShaderMetaDir, 0775);
+    mkdir(kShaderParamsDir, 0775);
+    shaderWriteAtomic(path, out);
 }
 
 void NanoMenu::shaderApplyParamLive(int idx) {
@@ -12172,9 +12542,13 @@ void NanoMenu::shaderResetActive() {
             property_set(key.c_str(), gsFormat(r->def, r->decimals).c_str());
         }
     } else if (gs_type_is_custom(type)) {
-        // Clear the overrides file so native falls back to each param's initial value.
-        FILE* f = fopen(kShaderValsPath, "w"); if (f) fclose(f);
-        // And Apply To back to the preset's own target.
+        // The preset's own values and target again (9.5): its override file deleted, .shader_params
+        // emptied so native falls back to each param's initial value, Apply To at Preset's Choice
+        // (the launch policy republishes the bundle with the preset's own target on the change).
+        const std::string canonical = shaderCanonicalPreset(
+            readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+        if (!canonical.empty()) unlink(shaderOverridePath(canonical).c_str());
+        shaderWriteValues("");
         property_set("persist.gammaos.shader.custom.target", "");
     }
     shaderLoadParams();
@@ -12551,6 +12925,12 @@ void NanoMenu::shaderCompileStart() {
     if (sStarted) return;
     sStarted = true;
     nanoshade::start(shaderCompileRoots(retroarchDirRaw()));
+    // With no driver in this process (Android, where SurfaceFlinger compiles the preset itself),
+    // the one-time migration of .shader_params into the preset's override file is the menu's, at
+    // the first start (9.6). Where the driver runs, the launch policy does it with the meta the
+    // compile just wrote, before it publishes the bundle.
+    if (!nanoshade::running() && isCustomShaderType(shaderCurType()))
+        shaderMigrateOverrides(readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
 }
 
 // Open the custom-preset browser at the RetroArch subfolder that matches the active
@@ -12637,15 +13017,21 @@ void NanoMenu::buildShaderBrowser(const std::string& path, Ps3Level& out) {
 // metadata poll so the Parameters row picks up the new params.
 void NanoMenu::shaderSelectPreset(const std::string& path) {
     if (path.empty()) return;
-    property_set("persist.gammaos.shader.custom.preset", path.c_str());
+    // The preset being left keeps its values: with no override file yet, .shader_params still
+    // holds them from before the override file existed, and the pick below overwrites it (9.6's
+    // migration, at the last moment it can still be done for that preset).
+    shaderMigrateOverrides(readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    // The new preset's own saved values, or none: .shader_params is written from its override
+    // file before the preset property changes, so neither SurfaceFlinger nor the launch policy
+    // ever runs it with the previous shader's values by matching id (e.g. a CURV/scanlines
+    // override bleeding across CRT presets and suppressing its effect), and its saved values
+    // return with it. Fresh preset -> native republishes meta and the target file.
+    shaderApplyOverrides(path);
+    unlink(kShaderMetaPath);
+    unlink(kShaderTargetPath);
     // A new preset starts at its own target (Apply To: Preset's Choice).
     property_set("persist.gammaos.shader.custom.target", "");
-    // Fresh preset -> native republishes meta; also clear the parameter overrides
-    // so a new shader starts at its own defaults instead of inheriting a previous
-    // shader's values by matching id (e.g. a CURV/scanlines override bleeding
-    // across CRT presets and suppressing its effect).
-    unlink(kShaderMetaPath);
-    unlink(kShaderValsPath);
+    property_set("persist.gammaos.shader.custom.preset", path.c_str());
     mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
     mShaderParams.clear();
     // Where Nano launches the compile: look the preset up now, also when it is the one already on
@@ -13094,13 +13480,16 @@ void NanoMenu::closePs3Dialog(bool apply) {
         return;
     }
     // GammaShader parameter slider (no binding): the value was written live as the
-    // user slid; confirm keeps it, cancel reverts to the value at open. Then refresh
-    // the open Parameters row's inline value.
+    // user slid; confirm keeps it and saves the preset's values in its override file (9.6, on
+    // confirm only, so a drag does not rewrite a second file each step), cancel reverts to the
+    // value at open. Then refresh the open Parameters row's inline value.
     if (mShaderParamEdit >= 0) {
         int idx = mShaderParamEdit; mShaderParamEdit = -1;
         if (!apply && idx < (int)mShaderParams.size()) {
             mShaderParams[idx].cur = mShaderParamOrig;
             shaderApplyParamLive(idx);
+        } else if (apply && idx < (int)mShaderParams.size() && mShaderParams[idx].isFile) {
+            shaderSaveOverrides();
         }
         shaderRebuildOpenLevel();
         mPs3DlgSlider = false;
@@ -13206,9 +13595,14 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     hotkeyTakeButton(b, v);
                     writeSettingValue(b->source, b->key, v);
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
-                    // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3.
+                    // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3,
+                    // and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8): provisioning
+                    // runs raComboSync first, then the rules.
                     if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))
-                        std::thread([] { nanohotkeys::raComboSync(); }).detach();
+                        std::thread([] { nanohotkeys::provision(""); }).detach();
+                    // Wii Layouts: Thimsy's game files written or removed now (provisioning runs the step).
+                    if (!strcmp(b->key, "persist.gammaos.dolphin.wii_layouts"))
+                        std::thread([] { nanohotkeys::provision(""); }).detach();
                     esdeStoreSettingChanged(b->key);   // one ES-DE has too goes to its es_settings.xml
                     mPs3BindCache[b->label] = v;
                     for (const auto& o : kPs3Bindings)   // other rows on the same setting (DPAD/Analog Swap)
@@ -13392,10 +13786,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                         bool on = (v != "0" && v != "false");
                         const char* cmd = nullptr;
                         if (!strcmp(b->label, "Airplane Mode"))
-                            // The radios through platform/seams/Radios.h (the firmware runs cmd
-                            // connectivity airplane-mode as this row did; Linux turns the radios
-                            // through SystemActions), off the render thread (CU-MENU-A-3).
-                            std::thread([on]{ nanoseam::radios::setAirplaneMode(on); }).detach();
+                            airplaneModeApply(on);   // shared with the Settings tree row (latest wins)
                         else if (!strcmp(b->label, "Wi-Fi"))
                             cmd = on ? "cmd wifi set-wifi-enabled enabled 2>/dev/null"
                                      : "cmd wifi set-wifi-enabled disabled 2>/dev/null";
@@ -14188,7 +14579,12 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         // a mounting given by flags still follows it. 0 on the firmware and for the overlay's canvas.
         nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
     }
-    nanotouch::calibrate(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nx, ny);
+    // The user's osk_touch calibration, when any of its keys is on (the platform's mounting above
+    // was skipped then): the keys state the digitizer against the picture with no home turn, so
+    // the home's Screen Orientation turn is turned back after them, as a mounting by flags is
+    // (CU-W40-D4-5; CU-REVIEW-12). 0 on the firmware and for the overlay's canvas, as above.
+    nanotouch::applyUserCalibration(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY,
+                                    sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a
     // landscape-native panel) in the SF-composited overlay: the digitizer keeps
     // reporting panel-native axes while mWidth/mHeight become the rotated logical
@@ -15263,18 +15659,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
             if (mPs3OptCtxPayload.empty()) return;
             if (panelLaunch(mPs3OptCtxPayload)) return;
             if (mOverlayMode) { overlayLaunchPackage(mPs3OptCtxPayload); return; }
-            if (!isLaunchReady()) { showLaunchBusyToast(); return; }
-            commitLaunch(LaunchTuple()
-                    .app(mPs3OptCtxPayload.c_str())
-                    .launchedPkg(mPs3OptCtxPayload.c_str())
-                    .romPath("")
-                    .core(""));
-            property_set("persist.gammaos.nano.qr_prepared", "0");
-            property_set("persist.gammaos.nano.qr_core", "");
-            property_set("sys.gammaos.nano.return_apps", "1");
-            armAppLaunchTrigger();
-            commitLaunch(LaunchTuple().dropInput("1"));
-            mWaitForRelease = true;
+            launchInstalledApp(mPs3OptCtxPayload, true);   // an app in plainAppComponent (Flycast) by its component
         }
         return;
     }
