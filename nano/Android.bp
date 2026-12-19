@@ -141,12 +141,19 @@ cc_binary {
         "NanoSdAdopt.cpp",       // a card's ES-DE folder used whatever the moves do (host-tested)
         "NanoAppFiles.cpp",      // emulator settings parsers + microSD move source allowlist
         "NanoHakuxSetup.cpp",    // hakuX's games folder, set up for it (host-tested)
+        "NanoMaliSx2Upgrade.cpp", // an earlier build's MaliSX2 moved to the image's (host-tested)
+        "NanoMenuMaliSx2.cpp",
         "NanoScummvmList.cpp",   // ScummVM's games, as its own game list has them (host-tested)
         "NanoMenuHakux.cpp",
         "NanoRomSeed.cpp",       // emulators' ROM folders seeded from the system folders (host-tested)
+        "NanoM64Library.cpp",    // M64Plus FZ's game library written for it (host-tested)
         "NanoMenuRomSeed.cpp",
         "NanoRaConfig.cpp",      // RetroArch folders + config rewrite (host-tested)
         "NanoOwnedFiles.cpp",    // what Nano wrote on its own: migrations, owned files (host-tested)
+        "NanoTriggerPins.cpp",   // emulators' saved L2/R2 key pins moved to the trigger axes (host-tested)
+        "NanoDolphinWii.cpp",    // Thimsy's Wii Remote layouts for Dolphin (host-tested)
+        "NanoDsLayout.cpp",      // DS/3DS screen profiles: geometry, choices, the apps' settings (host-tested)
+        "NanoDsLayoutApply.cpp", // ... written before WatermelonDS, SeedlessDS or Azahar starts
         "NanoArcadeRemap.cpp",   // Thimsy's per-game arcade remaps at launch (host-tested)
         "NanoFileJob.cpp",       // copy engine (folder copies, microSD moves, File Explorer)
         "NanoBiosUi.cpp",
@@ -179,6 +186,8 @@ cc_binary {
         "NanoButtonMapArcade.cpp",    // button map: the arcade cores' per-game tables (host-tested)
         "NanoButtonMapNav.cpp",       // button map: D-pad, stick and touch navigation (host-tested)
         "NanoButtonMapArt.cpp",       // button map: the panel's layout and CPU drawing (host-tested)
+        "NanoButtonLabels.cpp",       // button map: per-game labels, keys and their file (host-tested)
+        "NanoButtonLabelEdit.cpp",    // button map: the labels' edit mode (host-tested)
         "NanoMenuButtonMap.cpp",      // button map: the chords, the context, the panel over any theme
         "NanoI18n.cpp",
         "NanoBidi.cpp",
@@ -474,6 +483,7 @@ cc_binary {
     srcs: [
         "rescue/nano_rescue.cpp",
         "NanoRescueCore.cpp",
+        "NanoRescueText.cpp",
         "NanoCpuRaster.cpp",
         "NanoAppSuspendClient.cpp",
         "NanoDeviceKeys.cpp",
@@ -810,6 +820,7 @@ filegroup {
         "NanoButtonMapArcade.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
+        "NanoButtonLabels.cpp",   // the games' labels, read (wiibmap53)
         "NanoAppFiles.cpp",
         "NanoBiosUtil.cpp",
         "NanoBiosCatalog.cpp",
@@ -864,14 +875,21 @@ cc_test_host {
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
         "NanoButtonMapArcade.cpp",
+        "NanoButtonLabels.cpp",
+        "NanoButtonLabelEdit.cpp",
         "NanoRaConfig.cpp",
         "NanoOwnedFiles.cpp",
+        "NanoTriggerPins.cpp",
+        "NanoDolphinWii.cpp",
+        "NanoDsLayout.cpp",
         "NanoArcadeRemap.cpp",
         "NanoProvisionFile.cpp",
         "NanoHotkeys.cpp",
         "NanoSystemsHeal.cpp",
         "NanoHakuxSetup.cpp",
+        "NanoMaliSx2Upgrade.cpp",
         "NanoRomSeed.cpp",
+        "NanoM64Library.cpp",
         "NanoScummvmList.cpp",
         "NanoDisplayTarget.cpp",
         "NanoTypec.cpp",
@@ -887,6 +905,8 @@ cc_test_host {
         "NanoPrompt.cpp",
         "NanoCpuRaster.cpp",    // the CPU Quick Menu's drawing (NanoCpuRaster_test)
         "NanoRescueCore.cpp",   // the CPU Quick Menu's logic
+        "NanoRescueText.cpp",   // the CPU Quick Menu's text (NanoRescueText_test)
+        "platform/firmware/StorageNames.cpp",    // the storage names NanoLaunch/NanoRomSeed respell (CU-W40-C1-6)
         ":drastic_nano_layout_srcs",
     ],
     include_dirs: ["frameworks/base/cmds/drastic-nano"],   // DsScreenLayout.h
@@ -909,6 +929,7 @@ cc_test_host {
     static_libs: [
         "libtinyxml2",
         "libziparchive",
+        "libft2.nodep",   // NanoRescueText.cpp
     ],
     shared_libs: [
         "libbase",
@@ -1051,6 +1072,7 @@ cc_test_host {
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
         "NanoButtonMapArcade.cpp",
+        "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
         "NanoBidi.cpp",
@@ -1091,6 +1113,7 @@ cc_binary_host {
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
         "NanoButtonMapArcade.cpp",
+        "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
         "NanoI18n.cpp",   // --i18n: the panel in another language
