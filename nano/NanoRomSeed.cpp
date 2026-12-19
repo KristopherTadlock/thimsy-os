@@ -15,13 +15,15 @@
  */
 
 #include "NanoRomSeed.h"
-#include "NanoStorageNames.h"
+#include "platform/seams/StorageNames.h"   // the storage names respelled below (CU-W40-C1-6)
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+
+#include <stdint.h>
 
 #include <algorithm>
 #include <set>
@@ -62,6 +64,8 @@ bool allowedRel(const std::string& rel) {
         if (b == std::string::npos) b = rel.size();
         const std::string part = rel.substr(a, b - a);
         if (part.empty() || part == "." || part == "..") return false;
+        // A space at either end does not survive the grant command's trim (review 52, as hakuX's isFolderName).
+        if (part.front() == ' ' || part.back() == ' ') return false;
         for (unsigned char c : part)
             if (c < 0x20 || c == 0x7f || c == ':' || c == '|' || c == '\\') return false;
         if (first) {
@@ -350,8 +354,9 @@ bool folderOf(const std::string& path, Folder* out) {
     std::string p = path;
     while (p.size() > 1 && p.back() == '/') p.pop_back();
     if (p.empty() || p[0] != '/' || p.find("//") != std::string::npos) return false;
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
     std::string volume, rest;
-    for (const char* pre : nanostorage::kInternalNamesWithSelf) {
+    for (const char* pre : n.internalWithSelf) {
         if (startsWith(p, pre)) {
             volume = "primary";
             rest = p.substr(strlen(pre));
@@ -359,7 +364,7 @@ bool folderOf(const std::string& path, Folder* out) {
         }
     }
     if (volume.empty()) {
-        for (const char* pre : {nanostorage::kVolumes, nanostorage::kVolumesRaw}) {
+        for (const char* pre : {n.volumes, n.volumesRaw}) {
             if (!startsWith(p, pre)) continue;
             const size_t sl = p.find('/', strlen(pre));
             if (sl == std::string::npos) return false;
@@ -376,8 +381,9 @@ bool folderOf(const std::string& path, Folder* out) {
 }
 
 std::string folderPath(const Folder& f) {
-    return (f.volume == "primary" ? std::string(nanostorage::kInternalStorage)
-                                  : nanostorage::kVolumes + f.volume + "/") + f.rel;
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    return (f.volume == "primary" ? std::string(n.internalStorage)
+                                  : n.volumes + f.volume + "/") + f.rel;
 }
 
 std::string folderUri(const Folder& f) { return std::string(kTree) + pctEncode(f.volume + ":" + f.rel); }
@@ -542,6 +548,187 @@ Result mergeRetroarch(std::string* text, const std::vector<std::string>& values,
     return Result::kMerged;
 }
 
+Result mergeFlycast(std::string* text, const std::vector<std::string>& values, std::string* why) {
+    std::string joined;
+    for (const auto& v : values) {
+        if (v.empty() || v.find(';') != std::string::npos || v.find('"') != std::string::npos) continue;
+        joined += (joined.empty() ? "" : ";") + v;
+    }
+    if (joined.empty()) return Result::kUnchanged;
+    Lines l = splitLines(*text);
+    int config = -1, configs = 0;
+    for (size_t i = 0; i < l.v.size(); i++) {
+        const std::string t = trim(noCr(l.v[i]));
+        if (!t.empty() && t[0] == '[' && strcasecmp(t.c_str(), "[config]") == 0) {
+            configs++;
+            config = (int)i;
+        }
+    }
+    if (configs > 1) {
+        *why = "more than one [config] section";
+        return Result::kSkip;
+    }
+    const std::string line = "Dreamcast.ContentPath = " + joined;
+    if (config < 0) {
+        l.v.push_back(withEol(l, "[config]"));
+        l.v.push_back(withEol(l, line));
+        l.finalNewline = true;
+        *text = joinLines(l);
+        return Result::kMerged;
+    }
+    size_t end = l.v.size(), at = (size_t)-1, lastBody = (size_t)-1;
+    std::string current;
+    for (size_t i = (size_t)config + 1; i < l.v.size(); i++) {
+        const std::string t = trim(noCr(l.v[i]));
+        if (!t.empty() && t[0] == '[') { end = i; break; }
+        if (!t.empty() && t[0] != '#' && t[0] != ';') lastBody = i;
+        std::string v;
+        if (keyValue(t, "Dreamcast.ContentPath", &v)) {
+            at = i;   // the last one counts
+            current = v;
+        }
+    }
+    if (at != (size_t)-1) {
+        if (current.size() >= 2 && current.front() == '"' && current.back() == '"') current = trim(current.substr(1, current.size() - 2));
+        if (!current.empty()) return Result::kUnchanged;   // the player's folders, one or several
+        l.v[at] = withEol(l, line);
+    } else {
+        const size_t pos = std::min(lastBody != (size_t)-1 ? lastBody + 1 : (size_t)config + 1, end);
+        l.v.insert(l.v.begin() + (long)pos, withEol(l, line));
+        if (pos == l.v.size() - 1) l.finalNewline = true;
+    }
+    *text = joinLines(l);
+    return Result::kMerged;
+}
+
+namespace {
+
+// A line's text for section and key matching: no CR, no byte order mark (PPSSPP writes one before [General]).
+std::string iniText(const Lines& l, size_t i) {
+    std::string t = noCr(l.v[i]);
+    if (i == 0 && t.compare(0, 3, "\xEF\xBB\xBF") == 0) t.erase(0, 3);
+    return trim(t);
+}
+
+// A place as PPSSPP might spell it, compared: /storage spelling, no slash at the end, lower case.
+std::string ppssppPlace(std::string p) {
+    p = trim(p);
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    for (const char* pre : {"/data/media/0", "/sdcard", "/storage/self/primary"}) {
+        const std::string q = pre;
+        if (p == q || startsWith(p, q + "/")) {
+            p = "/storage/emulated/0" + p.substr(q.size());
+            break;
+        }
+    }
+    if (startsWith(p, "/mnt/media_rw/")) p = "/storage/" + p.substr(14);
+    return lower(p);
+}
+
+}  // namespace
+
+Result mergePpssppAt(std::string* text, const std::vector<std::string>& values, const std::string& iniPath,
+                     std::string* why) {
+    if (values.empty()) return Result::kUnchanged;
+    Lines l = splitLines(*text);
+    int general = -1, generals = 0, pinned = -1, pinneds = 0;
+    for (size_t i = 0; i < l.v.size(); i++) {
+        const std::string t = iniText(l, i);
+        if (t.empty() || t[0] != '[') continue;
+        if (strcasecmp(t.c_str(), "[General]") == 0) { generals++; general = (int)i; }
+        if (strcasecmp(t.c_str(), "[PinnedPaths]") == 0) { pinneds++; pinned = (int)i; }
+    }
+    if (generals > 1 || pinneds > 1) {
+        *why = generals > 1 ? "more than one [General] section" : "more than one [PinnedPaths] section";
+        return Result::kSkip;
+    }
+    // The end of a section (the next one's header) and its last line that is not blank or a comment.
+    auto bounds = [&](int at, size_t* end, size_t* lastBody) {
+        *end = l.v.size();
+        *lastBody = (size_t)at;
+        for (size_t i = (size_t)at + 1; i < l.v.size(); i++) {
+            const std::string t = iniText(l, i);
+            if (!t.empty() && t[0] == '[') { *end = i; break; }
+            if (!t.empty() && t[0] != '#' && t[0] != ';') *lastBody = i;
+        }
+    };
+    bool changed = false;
+    // [General] CurrentDirectory: only from PPSSPP's own default places.
+    if (general >= 0) {
+        std::string stick;
+        if (iniPath.size() > strlen(kPpssppIniRel) &&
+            strcasecmp(iniPath.c_str() + iniPath.size() - strlen(kPpssppIniRel), kPpssppIniRel) == 0)
+            stick = ppssppPlace(iniPath.substr(0, iniPath.size() - strlen(kPpssppIniRel)));
+        std::set<std::string> defaults = {"", "/storage/emulated/0", "/storage/emulated/0/psp"};
+        if (!stick.empty()) {
+            defaults.insert(stick);
+            defaults.insert(stick + "/psp");
+        }
+        size_t end, lastBody, at = (size_t)-1;
+        bounds(general, &end, &lastBody);
+        std::string current;
+        for (size_t i = (size_t)general + 1; i < end; i++) {
+            std::string v;
+            if (keyValue(iniText(l, i), "CurrentDirectory", &v)) {
+                at = i;   // the last one counts
+                current = v;
+            }
+        }
+        const std::string line = withEol(l, "CurrentDirectory = " + values[0]);
+        if (defaults.count(ppssppPlace(current)) && ppssppPlace(current) != ppssppPlace(values[0])) {
+            if (at != (size_t)-1) {
+                l.v[at] = line;
+            } else {
+                l.v.insert(l.v.begin() + (long)(lastBody + 1), line);
+                if (pinned > (int)lastBody) pinned++;
+            }
+            changed = true;
+        }
+    }
+    // [PinnedPaths] Path<n>: the folders it does not list yet.
+    std::set<std::string> keys;
+    long maxIndex = -1;
+    size_t end = l.v.size(), lastBody = 0, lastPath = (size_t)-1;
+    if (pinned >= 0) {
+        bounds(pinned, &end, &lastBody);
+        for (size_t i = (size_t)pinned + 1; i < end; i++) {
+            const std::string t = iniText(l, i);
+            const size_t eq = t.find('=');
+            if (eq == std::string::npos) continue;
+            const std::string k = trim(t.substr(0, eq));
+            if (k.size() > 4 && strncasecmp(k.c_str(), "Path", 4) == 0 && k.find_first_not_of("0123456789", 4) == std::string::npos) {
+                maxIndex = std::max(maxIndex, strtol(k.c_str() + 4, nullptr, 10));
+                lastPath = i;
+                const std::string v = trim(t.substr(eq + 1));
+                if (!v.empty()) keys.insert(sameFolderKey(v));
+            }
+        }
+    }
+    const std::vector<std::string> add = missingFrom(values, keys);
+    if (!add.empty()) {
+        std::vector<std::string> fresh;
+        for (size_t i = 0; i < add.size(); i++)
+            fresh.push_back(withEol(l, "Path" + std::to_string(maxIndex + 1 + (long)i) + " = " + add[i]));
+        if (pinned < 0) {
+            l.v.push_back(withEol(l, "[PinnedPaths]"));
+            for (const auto& f : fresh) l.v.push_back(f);
+            l.finalNewline = true;
+        } else {
+            const size_t at = std::min(lastPath != (size_t)-1 ? lastPath + 1 : lastBody + 1, end);
+            l.v.insert(l.v.begin() + (long)at, fresh.begin(), fresh.end());
+            if (at + fresh.size() == l.v.size()) l.finalNewline = true;
+        }
+        changed = true;
+    }
+    if (!changed) return Result::kUnchanged;
+    *text = joinLines(l);
+    return Result::kMerged;
+}
+
+Result mergePpsspp(std::string* text, const std::vector<std::string>& values, std::string* why) {
+    return mergePpssppAt(text, values, std::string(), why);
+}
+
 Result mergeAzahar(std::string* text, const std::vector<std::string>& values, std::string* why) {
     if (values.empty()) return Result::kUnchanged;
     std::string t = *text;
@@ -559,17 +746,11 @@ Result mergeAzahar(std::string* text, const std::vector<std::string>& values, st
 
 namespace {
 
-// onlyIfThere: the set is edited only when the file already has it (a key not read from the emulator's
-// source is never created).
-Result mergeSet(std::string* text, const char* name, const std::vector<std::string>& values, std::string* why,
-                bool onlyIfThere = false) {
+// The <set> NAME of tree URIs gets the missing folders (made when the file has none).
+Result mergeSet(std::string* text, const char* name, const std::vector<std::string>& values, std::string* why) {
     std::string t = *text;
     if (!prefsReady(&t, why)) return Result::kSkip;
     const Spot s = findElement(t, "set", name);
-    if (onlyIfThere && s.kind != Spot::kValue && s.kind != Spot::kEmpty && s.kind != Spot::kBad) {
-        *why = std::string(name) + " is not in the file (key not checked against the emulator's source)";
-        return Result::kSkip;
-    }
     if (s.kind == Spot::kBad) {
         *why = std::string(name) + " is cut short";
         return Result::kSkip;
@@ -617,17 +798,217 @@ Result mergeWatermelon(std::string* text, const std::vector<std::string>& values
 }
 
 Result mergeSeedless(std::string* text, const std::vector<std::string>& values, std::string* why) {
-    return mergeSet(text, "folders", values, why, true);
+    return mergeSet(text, "folders", values, why);
+}
+
+Result mergeYaba2(std::string* text, const std::vector<std::string>& values, std::string* why) {
+    static const char kKey[] = "pref_game_directory";
+    std::string t = *text;
+    if (!prefsReady(&t, why)) return Result::kSkip;
+    const Spot s = findElement(t, "string", kKey);
+    if (s.kind == Spot::kBad) {
+        *why = std::string(kKey) + " is cut short";
+        return Result::kSkip;
+    }
+    const std::string cur = s.kind == Spot::kValue ? xmlDecode(t.substr(s.valBegin, s.valEnd - s.valBegin)) : std::string();
+    std::set<std::string> have;
+    for (size_t a = 0; a <= cur.size();) {
+        size_t b = cur.find(';', a);
+        if (b == std::string::npos) b = cur.size();
+        if (b > a) have.insert(sameFolderKey(cur.substr(a, b - a)));
+        a = b + 1;
+    }
+    std::vector<std::string> listable;
+    for (const auto& v : values)
+        if (v.find(';') == std::string::npos && !trim(v).empty()) listable.push_back(v);
+    const std::vector<std::string> add = missingFrom(listable, have);
+    if (add.empty()) return Result::kUnchanged;
+    // As the app's saveDirectoryList writes it: each folder followed by ';'. What is there stays as it is.
+    std::string next = cur;
+    if (!next.empty() && next.back() != ';') next += ';';
+    for (const auto& a : add) next += a + ";";
+    putString(&t, kKey, xmlEscape(next));
+    *text = t;
+    return Result::kMerged;
+}
+
+Result mergeVersionNote(std::string* text, int code, std::string* why) {
+    std::string t = *text;
+    if (!prefsReady(&t, why)) return Result::kSkip;
+    // Android writes an int as <int name="NAME" value="N" />.
+    const std::string open = "<int name=\"last_version_code\"";
+    const size_t a = t.find(open);
+    const std::string el = "<int name=\"last_version_code\" value=\"" + std::to_string(code) + "\" />";
+    if (a == std::string::npos) {
+        t.insert(t.rfind("</map>"), "    " + el + "\n");
+    } else {
+        const size_t end = t.find("/>", a);
+        const size_t v = t.find("value=\"", a);
+        if (end == std::string::npos || v == std::string::npos || v > end) {
+            *why = "last_version_code is not as Android writes it";
+            return Result::kSkip;
+        }
+        const size_t q = t.find('"', v + 7);
+        if (q == std::string::npos || q > end) {
+            *why = "last_version_code is not as Android writes it";
+            return Result::kSkip;
+        }
+        const std::string n = t.substr(v + 7, q - v - 7);
+        char* stop = nullptr;
+        const long have = strtol(n.c_str(), &stop, 10);
+        if (n.empty() || *stop) {
+            *why = "last_version_code is not a number";
+            return Result::kSkip;
+        }
+        if (have != 0) return Result::kUnchanged;   // the app's own note (or one Nano wrote) stays
+        t.replace(a, end + 2 - a, el);
+    }
+    *text = t;
+    return Result::kMerged;
+}
+
+// ---- Joey64's launcher settings: an androidx DataStore Preferences file (a protobuf) ----
+//
+// The file is repeated field 1, one per setting: a message with the key (field 1, a string) and the value
+// (field 2). A value that is a set of strings is field 6 holding repeated field 1 strings (rom_folders, the
+// folders Joey64 lists games from). Only that one setting is touched: every other entry is copied as it is.
+
+namespace {
+
+bool pbReadVarint(const std::string& s, size_t* pos, size_t end, uint64_t* v) {
+    *v = 0;
+    for (int shift = 0; *pos < end && shift < 64; shift += 7) {
+        const unsigned char b = (unsigned char)s[(*pos)++];
+        *v |= (uint64_t)(b & 0x7f) << shift;
+        if (!(b & 0x80)) return true;
+    }
+    return false;
+}
+
+void pbPutVarint(std::string* out, uint64_t v) {
+    while (v >= 0x80) {
+        out->push_back((char)((v & 0x7f) | 0x80));
+        v >>= 7;
+    }
+    out->push_back((char)v);
+}
+
+// One length-delimited field: its tag byte, its length and its bytes.
+void pbPutField(std::string* out, char tag, const std::string& body) {
+    out->push_back(tag);
+    pbPutVarint(out, body.size());
+    out->append(body);
+}
+
+// The next length-delimited field of [*pos, end) with the tag byte `tag`: its bytes in *body.
+bool pbReadField(const std::string& s, size_t* pos, size_t end, char tag, std::string* body) {
+    if (*pos >= end || s[*pos] != tag) return false;
+    (*pos)++;
+    uint64_t len;
+    if (!pbReadVarint(s, pos, end, &len) || len > end - *pos) return false;
+    body->assign(s, *pos, (size_t)len);
+    *pos += (size_t)len;
+    return true;
+}
+
+}  // namespace
+
+Result mergeJoey64(std::string* text, const std::vector<std::string>& values, std::string* why) {
+    const std::string& t = *text;
+    std::string out;
+    bool found = false, changed = false;
+    for (size_t pos = 0; pos < t.size();) {
+        const size_t entryStart = pos;
+        std::string entry;
+        if (!pbReadField(t, &pos, t.size(), 0x0a, &entry)) {
+            *why = "not a DataStore settings file";
+            return Result::kSkip;
+        }
+        size_t e = 0;
+        std::string key, value;
+        if (!pbReadField(entry, &e, entry.size(), 0x0a, &key) || !pbReadField(entry, &e, entry.size(), 0x12, &value) ||
+            e != entry.size()) {
+            *why = "a setting is not as Joey64 writes it";
+            return Result::kSkip;
+        }
+        if (key != "rom_folders") {
+            out.append(t, entryStart, pos - entryStart);   // copied byte for byte
+            continue;
+        }
+        if (found) {
+            *why = "rom_folders is there twice";
+            return Result::kSkip;
+        }
+        found = true;
+        size_t v = 0;
+        std::string set;
+        if (!pbReadField(value, &v, value.size(), 0x32, &set) || v != value.size()) {
+            *why = "rom_folders is not a set of folders";
+            return Result::kSkip;
+        }
+        std::set<std::string> keys;
+        for (size_t i = 0; i < set.size();) {
+            std::string one;
+            if (!pbReadField(set, &i, set.size(), 0x0a, &one)) {
+                *why = "rom_folders is not a set of folders";
+                return Result::kSkip;
+            }
+            keys.insert(sameFolderKey(one));
+        }
+        const std::vector<std::string> add = missingFrom(values, keys);
+        if (add.empty()) {
+            out.append(t, entryStart, pos - entryStart);
+            continue;
+        }
+        for (const auto& a : add) pbPutField(&set, 0x0a, a);
+        std::string newValue, newEntry;
+        pbPutField(&newValue, 0x32, set);
+        pbPutField(&newEntry, 0x0a, key);
+        pbPutField(&newEntry, 0x12, newValue);
+        pbPutField(&out, 0x0a, newEntry);
+        changed = true;
+    }
+    if (!found) {
+        const std::vector<std::string> add = missingFrom(values, {});
+        if (add.empty()) return Result::kUnchanged;
+        std::string set, value, entry;
+        for (const auto& a : add) pbPutField(&set, 0x0a, a);
+        pbPutField(&value, 0x32, set);
+        pbPutField(&entry, 0x0a, "rom_folders");
+        pbPutField(&entry, 0x12, value);
+        pbPutField(&out, 0x0a, entry);
+        changed = true;
+    }
+    if (!changed) return Result::kUnchanged;
+    *text = out;
+    return Result::kMerged;
 }
 
 const std::vector<Writer>& writers() {
     static const std::vector<Writer> kWriters = {
-        {"com.armsx2", true, false, true, mergeArmsx2},
-        {"org.dolphinemu.dolphinemu", true, true, true, mergeDolphin},
-        {kRetroarchPkg, false, true, false, mergeRetroarch},
-        {"org.azahar_emu.azahar", true, false, true, mergeAzahar},
-        {"me.magnum.melondualds", true, false, true, mergeWatermelon},
-        {"com.seedlessds.app", true, false, true, mergeSeedless},
+        {"com.armsx2", true, false, true, mergeArmsx2, nullptr},
+        {"org.dolphinemu.dolphinemu", true, true, true, mergeDolphin, nullptr},
+        {kRetroarchPkg, false, true, false, mergeRetroarch, nullptr, true},
+        {"org.azahar_emu.azahar", true, false, true, mergeAzahar, nullptr, true},
+        {"me.magnum.melondualds", true, false, true, mergeWatermelon, nullptr},
+        // romseed53-7: made when SeedlessDS has none (never opened, or its data cleared): it reads a missing file as an
+        // empty library.
+        {"com.seedlessds.app", true, false, true, mergeSeedless, nullptr, false, false, true},
+        {"com.joeysretro.joey64", true, false, true, mergeJoey64, nullptr},
+        // Flycast's emu.cfg is in its home folder, which the device finds (fileOf); plain paths, no grant.
+        {kFlycastPkg, false, true, false, mergeFlycast, nullptr, true},
+        // PPSSPP's ppsspp.ini is on its memory stick (memstick_dir.txt), which the device finds (fileOf); plain
+        // paths, no grant (Nano gives it all-files access).
+        {kPpssppPkg, false, true, false, mergePpsspp, mergePpssppAt},
+        // romseed53-3: M64Plus FZ has no folder setting. Its library (files/romInfoCache.cfg) is written by
+        // NanoM64Library (Env::library) after the folders are granted: it opens each game by a document URI
+        // under one of its grants.
+        {"org.mupen64plusae.v3.fzurita", true, false, true, nullptr, nullptr, false, true},
+        // romseed53-7: YabaSanshiro 2's game folders (pref_game_directory), plain paths: it has All files access and
+        // reads its folders by path. Made when it has no settings file, with its version note first (its first
+        // start would otherwise reset every setting).
+        {"org.devmiyax.yabasanshioro2", false, false, false, mergeYaba2, nullptr, false, false, true,
+         "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", kYaba2VersionCode},
     };
     return kWriters;
 }
@@ -646,16 +1027,94 @@ bool hasWriter(const std::string& pkg) {
     return false;
 }
 
+std::vector<std::string> seedersFor(const std::vector<std::string>& names, const std::string& player, bool retroarchCan) {
+    // The systems each standalone emulator with a writer was made for (ES-DE's names and Nano's folder names).
+    static const struct { const char* pkg; std::vector<const char*> systems; } kCanPlay[] = {
+        {"com.armsx2", {"ps2"}},
+        {"org.dolphinemu.dolphinemu", {"gc", "gamecube", "ngc", "wii"}},
+        {"org.azahar_emu.azahar", {"n3ds", "3ds"}},
+        {"me.magnum.melondualds", {"nds"}},
+        {"com.seedlessds.app", {"nds"}},
+        {"com.joeysretro.joey64", {"n64"}},
+        {kFlycastPkg, {"dreamcast", "dc", "naomi", "naomi2", "naomigd", "atomiswave"}},
+        {kPpssppPkg, {"psp", "pspminis"}},
+        {kM64Pkg, {"n64"}},   // romseed53-3: its library, not a folder setting
+        {kYaba2Pkg, {"saturn"}},   // romseed53-7
+    };
+    std::vector<std::string> out;
+    auto addOnce = [&](const std::string& p) {
+        if (hasWriter(p) && std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+    };
+    if (!player.empty()) addOnce(player);
+    for (const auto& row : kCanPlay) {
+        bool can = false;
+        for (const auto& n : names)
+            for (const char* sys : row.systems) can = can || lower(trim(n)) == sys;
+        if (can) addOnce(row.pkg);
+    }
+    if (retroarchCan) addOnce(kRetroarchPkg);
+    return out;
+}
+
+std::string volumeOf(const std::string& path) {
+    for (const char* pre : {"/data/media/0", "/sdcard", "/storage/emulated/0", "/storage/self/primary"}) {
+        const std::string p = pre;
+        if (path == p || startsWith(path, p + "/")) return "primary";
+    }
+    for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
+        if (!startsWith(path, pre)) continue;
+        const size_t start = strlen(pre);
+        const size_t sl = path.find('/', start);
+        const std::string v = path.substr(start, sl == std::string::npos ? std::string::npos : sl - start);
+        return isVolumeId(v) ? v : std::string();
+    }
+    return std::string();
+}
+
+std::string makeDirFor(const std::string& romsRoot, const std::string& configuredRoot, const std::string& romDir,
+                       const std::function<bool(const std::string& volume)>& mounted,
+                       const std::set<std::string>& done, const std::vector<std::string>& aliases) {
+    const std::string dir = (romsRoot.empty() ? std::string("/storage/emulated/0/ROMs") : romsRoot) + "/" + romDir;
+    Folder f;
+    if (!folderOf(dir, &f)) return std::string();
+    const std::string want = volumeOf(configuredRoot);
+    if (want.empty() || want != f.volume || !mounted(f.volume)) return std::string();
+    if (done.count(sameFolderKey(folderUri(f)))) return std::string();
+    // The system has a folder offered or made before, on any volume (a card that is out or not mounted
+    // yet too): a done key whose last part is one of its folder names.
+    for (const auto& k : done) {
+        const size_t cut = k.find_last_of("/:");
+        const std::string last = cut == std::string::npos ? k : k.substr(cut + 1);
+        if (last.empty()) continue;
+        for (const auto& a : aliases)
+            if (lower(a) == last) return std::string();
+    }
+    return dir;
+}
+
 std::vector<Seed> plan(const std::string& romsRoot, const std::vector<SystemFolders>& systems,
                        const std::function<bool(const std::string& volume)>& mounted,
-                       const std::function<bool(const std::string& path)>& exists) {
+                       const std::function<bool(const std::string& path)>& exists,
+                       const std::function<bool(const std::string& path)>& make) {
     std::vector<Seed> seeds;
     for (const auto& s : systems) {
         if (!hasWriter(s.pkg)) continue;
         Seed* seed = nullptr;
         for (auto& x : seeds)
             if (x.pkg == s.pkg) seed = &x;
-        for (const auto& d : s.dirs) {
+        std::vector<std::string> dirs = s.dirs;
+        // A fresh install has no folder for the system yet: the emulator is given the one Nano would scan
+        // first, made now, so it is set up before the first game is copied in.
+        if (make && !s.makeDir.empty()) {
+            bool there = false;
+            for (const auto& d : dirs) {
+                Folder f;
+                there = there || (folderOf(d, &f) && mounted(f.volume) && exists(d));
+            }
+            Folder f;
+            if (!there && folderOf(s.makeDir, &f) && mounted(f.volume) && make(s.makeDir)) dirs.push_back(s.makeDir);
+        }
+        for (const auto& d : dirs) {
             Folder f;
             if (!folderOf(d, &f) || !mounted(f.volume) || !exists(d)) continue;
             if (!seed) {
@@ -697,7 +1156,17 @@ std::vector<Seed> plan(const std::string& romsRoot, const std::vector<SystemFold
             if (one.empty()) continue;
             seed.folders = one;
         } else {
-            std::stable_sort(seed.folders.begin(), seed.folders.end(), [](const Folder& a, const Folder& b) {
+            // ES-DE's ROM folder first (romseed53 review: a single setting takes the first folder, and an empty
+            // internal default must not win over the card the games are on), then internal storage, then the
+            // cards by volume.
+            Folder root;
+            const bool haveRoot = !romsRoot.empty() && folderOf(romsRoot, &root);
+            auto inRoot = [&](const Folder& f) {
+                return haveRoot && f.volume == root.volume && startsWith(lower(f.rel) + "/", lower(root.rel) + "/");
+            };
+            std::stable_sort(seed.folders.begin(), seed.folders.end(), [&](const Folder& a, const Folder& b) {
+                const bool ar = inRoot(a), br = inRoot(b);
+                if (ar != br) return ar;
                 const bool ap = a.volume != "primary", bp = b.volume != "primary";
                 return ap != bp ? !ap : (ap && a.volume < b.volume);
             });
@@ -707,81 +1176,229 @@ std::vector<Seed> plan(const std::string& romsRoot, const std::vector<SystemFold
     return out;
 }
 
+namespace {
+
+// romseed53-3: an emulator with no folder setting whose game library Nano writes (M64Plus FZ). Its folders are
+// granted first (it opens each game by a document URI under one of its grants; a scan of its own drops the
+// games no grant covers), then the library is written by env.library. Not while it runs.
+Report seedLibrary(const Env& env, const Seed& seed) {
+    Report r;
+    r.pkg = seed.pkg;
+    auto done = [&](Outcome o, const std::string& note) {
+        r.outcome = o;
+        r.note = note;
+        return r;
+    };
+    if (!env.library) return done(Outcome::kSkipped, "no library writer");
+    if (env.running(seed.pkg)) return done(Outcome::kLater, "running");
+    const std::set<std::string> before = env.offered ? env.offered(seed.pkg) : std::set<std::string>();
+    const std::set<std::string> given = env.grantedOf ? env.grantedOf(seed.pkg) : before;
+    std::vector<std::string> keys;
+    for (const auto& f : seed.folders) {
+        const std::string k = sameFolderKey(folderUri(f));
+        if (!given.count(k) && !env.grant(seed.pkg, f)) return done(Outcome::kLater, "a folder was not given");
+        if (!before.count(k)) keys.push_back(k);
+    }
+    if (env.noteOffered && !keys.empty()) env.noteOffered(seed.pkg, keys);
+    Report lib = env.library(seed);
+    lib.pkg = seed.pkg;
+    return lib;
+}
+
+// romseed53-7: the writer's version note set (mergeVersionNote), made when it is not there. True when it holds a
+// version now.
+bool noteVersion(const Env& env, const Writer& w) {
+    const std::string path = env.root + w.versionNote;
+    std::string text;
+    bool made = false;
+    if (!env.read(path, false, &text)) {
+        if (!env.absent || !env.absent(path, false)) return false;
+        text = kEmptyPrefs;
+        made = true;
+    }
+    std::string out = text, why;
+    const Result r = mergeVersionNote(&out, w.versionCode, &why);
+    if (r == Result::kUnchanged) return true;
+    if (r == Result::kSkip) return false;
+    return env.write(path, false, made ? std::string() : text, out);
+}
+
+// One settings file of an emulator seeded; rec names its record (the package, or "<pkg>@<file>").
+Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::string& file, const std::string& rec) {
+    Report r;
+    r.pkg = seed.pkg;
+    if (rec != seed.pkg) r.file = file;
+    auto done = [&](Outcome o, const std::string& note) {
+        r.outcome = o;
+        r.note = note;
+        return r;
+    };
+    if (file.empty()) return done(Outcome::kLater, kNoSettingsYet);
+    std::string text;
+    // romseed53-7: an app that reads a missing file as empty (SeedlessDS's library, YabaSanshiro 2's settings) gets
+    // one from Nano, so its list is there the first time it opens (owner 2026-12-16: "seedless library is no
+    // preseeded"). Only a file that is surely not there: one that cannot be read is waited for, as before.
+    bool made = false;
+    if (!env.read(file, w.shared, &text)) {
+        if (!w.create || !env.absent || !env.absent(file, w.shared)) return done(Outcome::kLater, kNoSettingsYet);
+        text = kEmptyPrefs;
+        made = true;
+    }
+    if (text.size() > kMaxFileSize) return done(Outcome::kSkipped, "settings file too big");
+    auto merge = [&](std::string* t, const std::vector<std::string>& v, std::string* why) {
+        return w.mergeAt ? w.mergeAt(t, v, file, why) : w.merge(t, v, why);
+    };
+    // As written (Dolphin.ini) or with JSON's escaped slashes (ARMSX2's romsDirs, org.json: "\/").
+    // A whole value only (review53): a longer path or URI the value begins (ROMs/psp for ROMs) is another
+    // folder. The value ends at the text's end or a separator; a trailing slash is the same folder.
+    auto listedIn = [](const std::string& t, const std::string& v) {
+        auto ends = [&](size_t at) {
+            if (at < t.size() && t[at] == '/') at++;
+            else if (at + 1 < t.size() && t[at] == '\\' && t[at + 1] == '/') at += 2;
+            if (at >= t.size()) return true;
+            const char c = t[at];
+            return c == '"' || c == '\'' || c == ';' || c == ',' || c == '\n' || c == '\r' || c == '<'
+                    || c == ']' || c == '|' || c == ' ' || c == '\t' || c == '&';
+        };
+        auto whole = [&](const std::string& x) {
+            if (x.empty()) return false;
+            for (size_t at = t.find(x); at != std::string::npos; at = t.find(x, at + 1))
+                if (ends(at + x.size())) return true;
+            return false;
+        };
+        std::string escaped;
+        for (char c : v) {
+            if (c == '/') escaped += '\\';
+            escaped += c;
+        }
+        return whole(v) || whole(escaped);
+    };
+    auto listed = [&](const std::string& v) { return listedIn(text, v); };
+    // Folders Nano offered this emulator before are not offered again: one the user took out of the
+    // emulator's list stays out. A file Nano makes is the app's first: its data was cleared (or it was reinstalled)
+    // since any earlier offer, which went with it, so every folder is offered again (romseed53-7).
+    const std::set<std::string> before = made || !env.offered ? std::set<std::string>() : env.offered(rec);
+    // What the emulator holds a grant for now (rec may be "<pkg>@<file>": the grant is the package's).
+    const std::set<std::string> given = env.grantedOf ? env.grantedOf(seed.pkg) : before;
+    std::vector<std::string> values, keys;
+    std::vector<Folder> fresh;
+    std::vector<Folder> regrant;
+    for (const auto& f : seed.folders) {
+        const std::string v = w.uri ? folderUri(f) : folderPath(f);
+        const std::string k = sameFolderKey(v);
+        if (before.count(k)) {
+            // romseed53: offered before and still listed, but not granted now (reinstalled or its data cleared,
+            // its settings restored from the card): given again.
+            if (w.needsGrant && !given.count(k) && listed(v)) regrant.push_back(f);
+            continue;
+        }
+        values.push_back(v);
+        keys.push_back(k);
+        fresh.push_back(f);
+    }
+    for (const auto& f : regrant)
+        if (!env.grant(seed.pkg, f)) return done(Outcome::kLater, "a folder was not given");
+    if (values.empty()) return done(Outcome::kUnchanged, "offered before");
+    std::string merged = text, why;
+    const Result res = merge(&merged, values, &why);
+    if (res == Result::kSkip) return done(Outcome::kSkipped, why);
+    // A single setting takes one folder, and none while it holds a value: only the folders the file names
+    // after the merge were offered (romseed53 review: Flycast's ContentPath set in build 52 kept a newly
+    // eligible NAOMI folder from ever being offered). The rest are offered again at a later run.
+    if (w.single) {
+        const std::string& now = res == Result::kMerged ? merged : text;
+        std::vector<std::string> v2, k2;
+        std::vector<Folder> f2;
+        for (size_t i = 0; i < values.size(); i++) {
+            if (!listedIn(now, values[i])) continue;
+            v2.push_back(values[i]);
+            k2.push_back(keys[i]);
+            f2.push_back(fresh[i]);
+        }
+        values.swap(v2);
+        keys.swap(k2);
+        fresh.swap(f2);
+    }
+    auto remember = [&]() {
+        if (env.noteOffered && !keys.empty()) env.noteOffered(rec, keys);
+    };
+    if (res == Result::kUnchanged) {
+        // Listed already, but never offered by this Nano: settings that came back from the card (a fresh
+        // install, an adopted card) name the folders, whose grants were the old install's. Folders the
+        // file names are given again (the same grant twice changes nothing); without the grant ARMSX2
+        // and Dolphin list no games (review51).
+        // The first refusal stops the round: each grant can wait seconds for the bridge.
+        if (w.needsGrant) {
+            for (size_t i = 0; i < fresh.size(); i++) {
+                if (!listed(values[i]) || (env.grantedOf && given.count(keys[i]))) continue;   // granted already
+                if (!env.grant(seed.pkg, fresh[i])) return done(Outcome::kLater, "a folder was not given");
+            }
+        }
+        remember();
+        return done(Outcome::kUnchanged, "");
+    }
+    // It writes its settings back from memory when it closes: not while it runs.
+    if (env.running(seed.pkg)) return done(Outcome::kLater, "running");
+    if (w.needsGrant) {
+        for (const auto& f : fresh)
+            if (!env.grant(seed.pkg, f)) return done(Outcome::kLater, "a folder was not given");
+        if (env.running(seed.pkg)) return done(Outcome::kLater, "running");
+    }
+    // romseed53-7: the version note first (YabaSanshiro 2 resets every setting at a start with settings and no note).
+    if (w.versionNote && !noteVersion(env, w)) return done(Outcome::kLater, "version note not written");
+    // A file Nano makes has nothing to keep a copy of.
+    if (!made && !env.backup(seed.pkg, file, text)) return done(Outcome::kLater, "no backup copy");
+    if (!env.write(file, w.shared, made ? std::string() : text, merged)) return done(Outcome::kLater, "write failed");
+    std::string again, ignore;
+    const bool verified = env.read(file, w.shared, &again) && merge(&again, values, &ignore) == Result::kUnchanged;
+    remember();
+    return done(Outcome::kSeeded, verified ? std::to_string(values.size()) + " folder(s)" : "written, not verified");
+}
+
+}  // namespace
+
 std::vector<Report> sync(const Env& env, const std::vector<Seed>& seeds) {
     std::vector<Report> reports;
-    for (const auto& seed : seeds) {
+    // The settings files first, the libraries (which read every new game) last.
+    std::vector<const Seed*> order;
+    for (int pass = 0; pass < 2; pass++)
+        for (const auto& seed : seeds) {
+            bool lib = false;
+            for (const auto& x : writers())
+                if (seed.pkg == x.pkg) lib = x.library;
+            if (lib == (pass == 1)) order.push_back(&seed);
+        }
+    for (const Seed* sp : order) {
+        const Seed& seed = *sp;
         const Writer* w = nullptr;
         for (const auto& x : writers())
             if (seed.pkg == x.pkg) w = &x;
         if (!w || seed.folders.empty()) continue;
-        Report r;
-        r.pkg = seed.pkg;
-        auto done = [&](Outcome o, const std::string& note) {
-            r.outcome = o;
-            r.note = note;
+        if (!env.installed(seed.pkg)) {
+            Report r;
+            r.pkg = seed.pkg;
+            r.outcome = Outcome::kNotInstalled;
             reports.push_back(r);
-        };
-        if (!env.installed(seed.pkg)) { done(Outcome::kNotInstalled, ""); continue; }
-        const std::string file = env.fileOf ? env.fileOf(seed.pkg) : std::string();
-        if (file.empty()) { done(Outcome::kLater, "no settings file yet"); continue; }
-        std::string text;
-        if (!env.read(file, w->shared, &text)) { done(Outcome::kLater, "no settings file yet"); continue; }
-        if (text.size() > kMaxFileSize) { done(Outcome::kSkipped, "settings file too big"); continue; }
-        // Folders Nano offered this emulator before are not offered again: one the user took out of the
-        // emulator's list stays out.
-        const std::set<std::string> before = env.offered ? env.offered(seed.pkg) : std::set<std::string>();
-        std::vector<std::string> values, keys;
-        std::vector<Folder> fresh;
-        for (const auto& f : seed.folders) {
-            const std::string v = w->uri ? folderUri(f) : folderPath(f);
-            if (before.count(sameFolderKey(v))) continue;
-            values.push_back(v);
-            keys.push_back(sameFolderKey(v));
-            fresh.push_back(f);
-        }
-        if (values.empty()) { done(Outcome::kUnchanged, "offered before"); continue; }
-        auto remember = [&]() { if (env.noteOffered) env.noteOffered(seed.pkg, keys); };
-        std::string merged = text, why;
-        const Result res = w->merge(&merged, values, &why);
-        if (res == Result::kSkip) { done(Outcome::kSkipped, why); continue; }
-        if (res == Result::kUnchanged) {
-            // Listed already, but never offered by this Nano: settings that came back from the card (a fresh
-            // install, an adopted card) name the folders, whose grants were the old install's. Folders the
-            // file names are given again (the same grant twice changes nothing); without the grant ARMSX2
-            // and Dolphin list no games (review51).
-            // As written (Dolphin.ini) or with JSON's escaped slashes (ARMSX2's romsDirs, org.json: "\/").
-            // The first refusal stops the round: each grant can wait seconds for the bridge.
-            if (w->needsGrant) {
-                bool granted = true;
-                for (size_t i = 0; i < fresh.size() && granted; i++) {
-                    std::string escaped;
-                    for (char c : values[i]) {
-                        if (c == '/') escaped += '\\';
-                        escaped += c;
-                    }
-                    if (text.find(values[i]) != std::string::npos || text.find(escaped) != std::string::npos)
-                        granted = env.grant(seed.pkg, fresh[i]);
-                }
-                if (!granted) { done(Outcome::kLater, "a folder was not given"); continue; }
-            }
-            remember();
-            done(Outcome::kUnchanged, "");
             continue;
         }
-        // It writes its settings back from memory when it closes: not while it runs.
-        if (env.running(seed.pkg)) { done(Outcome::kLater, "running"); continue; }
-        if (w->needsGrant) {
-            bool granted = true;
-            for (const auto& f : fresh) granted = granted && env.grant(seed.pkg, f);
-            if (!granted) { done(Outcome::kLater, "a folder was not given"); continue; }
-            if (env.running(seed.pkg)) { done(Outcome::kLater, "running"); continue; }
+        if (w->library) {
+            reports.push_back(seedLibrary(env, seed));
+            continue;
         }
-        if (!env.backup(seed.pkg, file, text)) { done(Outcome::kLater, "no backup copy"); continue; }
-        if (!env.write(file, w->shared, text, merged)) { done(Outcome::kLater, "write failed"); continue; }
-        std::string again, ignore;
-        const bool verified = env.read(file, w->shared, &again) && w->merge(&again, values, &ignore) == Result::kUnchanged;
-        remember();
-        done(Outcome::kSeeded, verified ? std::to_string(values.size()) + " folder(s)" : "written, not verified");
+        // The settings file is the platform's (Env::fileOf: the EmulatorPaths seam for a fixed
+        // file, found for RetroArch/Flycast/PPSSPP), never a path in this table.
+        const std::string file = env.fileOf ? env.fileOf(seed.pkg) : std::string();
+        reports.push_back(seedFile(env, *w, seed, file, seed.pkg));
+        // romseed53: RetroArch's launches can pass another config than its default one (its folder on the card):
+        // each is seeded, with its own record.
+        if (env.moreFilesOf) {
+            std::vector<std::string> seen = {file};
+            for (const auto& more : env.moreFilesOf(seed.pkg)) {
+                if (more.empty() || std::find(seen.begin(), seen.end(), more) != seen.end()) continue;
+                seen.push_back(more);
+                reports.push_back(seedFile(env, *w, seed, more, seed.pkg + "@" + more));
+            }
+        }
     }
     return reports;
 }
@@ -790,6 +1407,173 @@ bool allSettled(const std::vector<Report>& reports) {
     for (const auto& r : reports)
         if (r.outcome == Outcome::kLater) return false;
     return true;
+}
+
+namespace {
+bool onlyAwaitsSettings(const Report& r, const std::set<std::string>& players) {
+    return r.outcome == Outcome::kLater && r.note == kNoSettingsYet && !players.count(r.pkg);
+}
+}  // namespace
+
+bool allSettled(const std::vector<Report>& reports, const std::set<std::string>& players) {
+    for (const auto& r : reports)
+        if (r.outcome == Outcome::kLater && !onlyAwaitsSettings(r, players)) return false;
+    return true;
+}
+
+std::set<std::string> awaitingSettings(const std::vector<Report>& reports, const std::set<std::string>& players) {
+    std::set<std::string> out;
+    for (const auto& r : reports)
+        if (onlyAwaitsSettings(r, players)) out.insert(r.pkg);
+    return out;
+}
+
+// ---- urigrants.xml ----
+
+namespace {
+
+// One <uri-grant>'s attributes that count.
+struct UriGrant {
+    std::string targetPkg, uri;
+    long long targetUserId = 0, modeFlags = 0;
+    bool haveUser = false, haveMode = false;
+};
+
+void takeGrant(const UriGrant& g, const std::string& pkg, std::set<std::string>* keys) {
+    if (g.targetPkg == pkg && !g.uri.empty() && g.haveMode && (g.modeFlags & 1) && (!g.haveUser || g.targetUserId == 0))
+        keys->insert(sameFolderKey(g.uri));
+}
+
+// Android's binary XML (BinaryXmlSerializer / FastDataOutput): "ABX\0", then tokens: a byte, its low four bits
+// the command, its high four the value's type; names are interned strings (a u16 index, or 0xFFFF and a new
+// string); strings a u16 length and modified UTF-8; numbers big-endian.
+bool abxGrants(const std::string& b, const std::string& pkg, std::set<std::string>* keys) {
+    size_t at = 4;
+    std::vector<std::string> pool;
+    auto u16 = [&](unsigned* v) {
+        if (at + 2 > b.size()) return false;
+        *v = ((unsigned)(unsigned char)b[at] << 8) | (unsigned char)b[at + 1];
+        at += 2;
+        return true;
+    };
+    auto utf = [&](std::string* out) {
+        unsigned n;
+        if (!u16(&n) || at + n > b.size()) return false;
+        *out = b.substr(at, n);
+        at += n;
+        return true;
+    };
+    auto interned = [&](std::string* out) {
+        unsigned i;
+        if (!u16(&i)) return false;
+        if (i == 0xFFFF) {
+            if (!utf(out)) return false;
+            pool.push_back(*out);
+            return true;
+        }
+        if (i >= pool.size()) return false;
+        *out = pool[i];
+        return true;
+    };
+    auto number = [&](size_t n, long long* out) {
+        if (at + n > b.size()) return false;
+        unsigned long long v = 0;
+        for (size_t i = 0; i < n; i++) v = (v << 8) | (unsigned char)b[at + i];
+        at += n;
+        *out = n == 4 ? (long long)(int32_t)(uint32_t)v : (long long)v;
+        return true;
+    };
+    // A value of a type: its text for the strings, its number for the integers.
+    auto value = [&](int type, std::string* text, long long* num, bool* isNum) {
+        *isNum = false;
+        unsigned n;
+        switch (type) {
+            case 1: case 12: case 13: return true;                          // null, true, false
+            case 2: return utf(text);
+            case 3: return interned(text);
+            case 4: case 5: return u16(&n) && (at += n) <= b.size();     // bytes
+            case 6: case 7: *isNum = true; return number(4, num);           // int
+            case 8: case 9: *isNum = true; return number(8, num);           // long
+            case 10: return number(4, num);                                 // float
+            case 11: return number(8, num);                                 // double
+            default: return false;
+        }
+    };
+    bool inGrant = false;
+    UriGrant g;
+    while (at < b.size()) {
+        const int token = (unsigned char)b[at++];
+        const int cmd = token & 0x0f, type = token >> 4;
+        if (cmd == 2 || cmd == 3) {   // a start or end tag: its name
+            std::string name;
+            if (!interned(&name)) return false;
+            if (inGrant) takeGrant(g, pkg, keys);
+            inGrant = cmd == 2 && name == "uri-grant";
+            g = UriGrant();
+        } else if (cmd == 15) {       // an attribute: its name, then its value
+            std::string name, text;
+            long long num = 0;
+            bool isNum;
+            if (!interned(&name) || !value(type, &text, &num, &isNum)) return false;
+            if (!inGrant) continue;
+            if (name == "targetPkg") g.targetPkg = text;
+            else if (name == "uri") g.uri = text;
+            else if (name == "targetUserId" && isNum) { g.targetUserId = num; g.haveUser = true; }
+            else if (name == "userHandle" && isNum) { g.targetUserId = num; g.haveUser = true; }
+            else if (name == "modeFlags" && isNum) { g.modeFlags = num; g.haveMode = true; }
+        } else if (cmd <= 10) {       // document, text, comment and the like: a value of its type
+            std::string text;
+            long long num;
+            bool isNum;
+            if (!value(type, &text, &num, &isNum)) return false;
+        } else {
+            return false;
+        }
+    }
+    if (inGrant) takeGrant(g, pkg, keys);
+    return true;
+}
+
+// The text form (persist.sys.binary_xml off): <uri-grant name="value" ... />.
+bool textGrants(const std::string& t, const std::string& pkg, std::set<std::string>* keys) {
+    if (t.find("<uri-grants") == std::string::npos) return false;
+    for (size_t at = t.find("<uri-grant "); at != std::string::npos; at = t.find("<uri-grant ", at + 1)) {
+        const size_t end = t.find('>', at);
+        if (end == std::string::npos) return false;
+        const std::string el = t.substr(at, end - at);
+        UriGrant g;
+        auto attr = [&](const char* name, std::string* out) {
+            const std::string pre = std::string(" ") + name + "=\"";
+            const size_t a = el.find(pre);
+            if (a == std::string::npos) return false;
+            const size_t q = el.find('"', a + pre.size());
+            if (q == std::string::npos) return false;
+            *out = xmlDecode(el.substr(a + pre.size(), q - a - pre.size()));
+            return true;
+        };
+        std::string v;
+        attr("targetPkg", &g.targetPkg);
+        attr("uri", &g.uri);
+        if (attr("targetUserId", &v) || attr("userHandle", &v)) { g.targetUserId = strtoll(v.c_str(), nullptr, 10); g.haveUser = true; }
+        if (attr("modeFlags", &v)) { g.modeFlags = strtoll(v.c_str(), nullptr, 10); g.haveMode = true; }
+        takeGrant(g, pkg, keys);
+    }
+    return true;
+}
+
+}  // namespace
+
+bool persistedGrants(const std::string& file, const std::string& pkg, std::set<std::string>* keys) {
+    keys->clear();
+    if (file.empty()) return true;
+    if (file.size() >= 4 && file.compare(0, 4, std::string("ABX\0", 4)) == 0) {
+        if (abxGrants(file, pkg, keys)) return true;
+        keys->clear();
+        return false;
+    }
+    if (textGrants(file, pkg, keys)) return true;
+    keys->clear();
+    return false;
 }
 
 }  // namespace nanoromseed
