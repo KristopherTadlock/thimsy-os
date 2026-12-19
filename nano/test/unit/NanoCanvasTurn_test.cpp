@@ -185,6 +185,44 @@ TEST(CanvasTurn, SwapsAxes) {
     EXPECT_TRUE(ct::swapsAxes(270));
 }
 
+// The full-screen effects' half turn (CU-W40-D4-5): with the swap above it is the whole
+// fragment-space turn, the force-SurfaceFlinger branch's table in NanoMenuEffects.cpp (its
+// q == 1 and q == 2). A turned home takes it from the content turn, so every pairing of an
+// install rotation with a Screen Orientation turn samples the effect the way the menu faces:
+// the swap and the half turn together are the inverse of the content turn's rotation matrix,
+// in the shader's own arithmetic (swap, then flip each axis the half turn names).
+TEST(CanvasTurn, EffectHalfTurnIsTheOtherHalfOfTheFragmentTurn) {
+    EXPECT_FALSE(ct::effectHalfTurn(0));
+    EXPECT_TRUE(ct::effectHalfTurn(90));
+    EXPECT_TRUE(ct::effectHalfTurn(180));
+    EXPECT_FALSE(ct::effectHalfTurn(270));
+    EXPECT_FALSE(ct::effectHalfTurn(360));
+    EXPECT_FALSE(ct::effectHalfTurn(-90));   // 270
+    EXPECT_TRUE(ct::effectHalfTurn(-180));   // 180
+    EXPECT_FALSE(ct::effectHalfTurn(45));    // not a turn
+    // The shader's sampling (NanoMenuShaders.cpp), on a point of the target: swap, then the flips.
+    auto sample = [](int deg, float u, float v) {
+        float x = ct::swapsAxes(deg) ? v : u;
+        float y = ct::swapsAxes(deg) ? 1.0f - u : v;
+        if (ct::effectHalfTurn(deg)) { x = 1.0f - x; y = 1.0f - y; }
+        return Ndc{x, y};
+    };
+    // A logical point, turned into the target by the content turn's matrix, samples back to itself.
+    for (int install : {0, 90, 180, 270}) {
+        for (int home : {0, 90, 180, 270}) {
+            const int content = ct::contentTurn(install, home);
+            float r[4];
+            ct::rotationMatrix(content, r);
+            for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
+                const Ndc t = times(r, p);                    // the target's NDC
+                const Ndc got = sample(content, (t.x + 1.0f) / 2.0f, (t.y + 1.0f) / 2.0f);
+                EXPECT_FLOAT_EQ(got.x, (p.x + 1.0f) / 2.0f) << install << "+" << home;
+                EXPECT_FLOAT_EQ(got.y, (p.y + 1.0f) / 2.0f) << install << "+" << home;
+            }
+        }
+    }
+}
+
 // ORIENT (W40-D4b): the Screen Orientation row's turn, as WindowManager turns a landscape display.
 TEST(CanvasTurn, HomeTurnForTheScreenOrientation) {
     EXPECT_EQ(ct::homeTurnFor("landscape"), 0);
