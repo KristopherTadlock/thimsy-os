@@ -249,6 +249,10 @@ pub struct LinuxInstall {
     /// records that this device needs it.
     #[serde(default)]
     pub bl31_swap: bool,
+    /// Linux profiles offered on this device (small/medium/large/ultra),
+    /// for the install.json preseed. Empty: any known profile.
+    #[serde(default)]
+    pub profiles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -533,6 +537,11 @@ impl Catalog {
             if let Some(l) = &d.linux {
                 if l.min_card_bytes < 1024 * 1024 * 1024 {
                     bail!("device {}: linux min_card_bytes is implausibly small", d.id);
+                }
+                for p in &l.profiles {
+                    if !crate::preseed::LINUX_PROFILES.contains(&p.as_str()) {
+                        bail!("device {}: unknown linux profile {p:?}", d.id);
+                    }
                 }
                 if let Some(img) = &l.image {
                     if !plain(&img.file) || img.parts.iter().any(|x| !plain(&x.file)) {

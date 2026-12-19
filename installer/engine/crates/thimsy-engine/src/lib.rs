@@ -25,6 +25,7 @@ pub mod manifest;
 pub mod pac;
 pub mod pack;
 pub mod package;
+pub mod preseed;
 pub mod resolve;
 pub mod runlog;
 pub mod sdcard;
