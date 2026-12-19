@@ -390,6 +390,9 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             armed_ = true;
             chordUsed_ = false;
             fnSystem_ = cfg_.fnToSystem;
+            // A key already held makes it a chord's hold, not the clean hold thimsy-rescue times
+            // (the hold to quit is armed the same way, below).
+            fnHoldClean_ = !others;
             fnDownAt_ = now;
             fnController_ = controller;
             // Held on its own: devkeys::functionHold (never Android's HOME here), with Hold to Quit
@@ -501,6 +504,24 @@ void Chords::publishFunction(std::vector<ChordAction>* out) {
     out->push_back(a);
 }
 
+void Chords::publishHold(std::vector<ChordAction>* out) {
+    // The clean hold (CU-W40-D13-4): armed on its own over a game, the menu hidden, a Nano menu
+    // over the game for thimsy-rescue to draw the CPU menu through, and not used in a chord. Any
+    // of those ending (a chord key, fn_used, the menu opening, the hold to quit, the emergency,
+    // the game ending, the pad going) ends the published hold at the next keys() or tick(), as
+    // publishFunction's state does.
+    const bool on = fnHoldClean_ && armed_ && !chordUsed_ && fnSystem_ && game_ && !shown_ && cfg_.overlay &&
+                    functionHeld();
+    if (on == fnHoldShown_) return;
+    fnHoldShown_ = on;
+    ChordAction a;
+    a.kind = ChordAction::Kind::FunctionHold;
+    a.down = on;
+    a.controller = fnController_;
+    a.holdSinceMs = on ? fnDownAt_ / kMs : 0;
+    out->push_back(a);
+}
+
 std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edges, int64_t nowNs,
                                 std::vector<ChordAction>* out) {
     tick(nowNs, out);
@@ -523,6 +544,7 @@ std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edge
         if (press(controller, p.second, nowNs, out)) keep.insert(p.first);
     }
     publishFunction(out);
+    publishHold(out);
     return keep;
 }
 
@@ -619,6 +641,7 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
         action(ChordAction::Kind::Emergency, kBuiltIn, out);
     }
     publishFunction(out);
+    publishHold(out);
 }
 
 int64_t Chords::nextDeadlineNs() const {

@@ -821,6 +821,11 @@ void Router::runActions() {
                 // The function button's state, for the session's function + Volume (C-9b).
                 host_->set(pp::kFnKey, a.down ? "1" : "0");
                 break;
+            case ChordAction::Kind::FunctionHold:
+                // The clean hold's start, for thimsy-rescue's no-summon take-over (PLAN D5,
+                // CU-W40-D13-4): the CLOCK_MONOTONIC ms it began, "0" when it ends.
+                host_->set(pp::kFnHoldKey, a.down ? pp::fnHoldValue(a.holdSinceMs) : "0");
+                break;
             case ChordAction::Kind::Menu:
                 // No Nano menu over this game: the profile's own "menu" action (RetroArch's
                 // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
