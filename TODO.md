@@ -3003,10 +3003,10 @@ Slice 01 (mechanics) merged nano-144 e71728c4; shared code is in, Linux wiring r
 - [x] 2. ROM seeding writers via EmulatorPaths (incl. Yaba2 version-note + intent-file literals behind seams; writer list for shipped set — owner question kept in CU-SYNC54-7).
 - [x] 3. Hotkeys from first game, Linux overlays, padd delivery.
 - [x] 4. PPSSPP 2.0 package bump + ExternalDisplay non-leak pin (tarball hash pending first download, G10).
-- [ ] 5. Overlay/pause/close lifecycle refinement (scheduled cancellable retry, worker read-back, target-specific resume) + device verification.
-- [ ] 6. Dock ghost-on-wake shared rule with Linux DRM facts.
-- [ ] 7. Search unification, SD-notice strings, airplane row alignment.
-- [ ] 8. Pixel-grid lock rule into PixelGrid.c + parity test.
-- [ ] 9. Xbox triggers/axes + owner identity decision (045e:0b13 vs 5448:0001).
-- [ ] 10. Wii/DS/3DS/Dolphin/Azahar/Yaba standalone wave (Q-21/Q-23b/Q-25).
-- [ ] 11. Audio-resume gate-lift audit; AudioFlinger mechanism stays Android exception.
+- [x] 5. Overlay/pause/close lifecycle refinement (scheduled cancellable retry, worker read-back, target-specific resume; CU-SYNC54-11). Device verification still owed (busy-binder retry/resume/swap, close-row liveness, Android and Linux).
+- [x] 6. Dock ghost-on-wake shared rule with Linux DRM facts (CU-SYNC54-12). Device check still owed: dock removed while asleep/dozing, wake single-screen, replug.
+- [x] 7. Search unification, SD-notice strings, airplane row alignment (CU-SYNC54-13). Device check still owed: search presentation/return, airplane radios.
+- [x] 8. Pixel-grid lock rule into PixelGrid.c + parity test (CU-SYNC54-14; two parity failures pre-exist at base). Device check still owed: coarse-lock reach on a unit.
+- [x] 9. Xbox triggers/axes + owner identity decision (045e:0b13 vs 5448:0001) — host audit CU-SYNC54-15, identity unchanged pending owner.
+- [x] 10. Wii/DS/3DS/Dolphin/Azahar/Yaba standalone wave (Q-21/Q-23b/Q-25) — inert-on-Linux verified CU-SYNC54-16, packages owner-gated.
+- [x] 11. Audio-resume gate-lift audit; AudioFlinger mechanism stays Android exception (CU-SYNC54-17, device audibility owed).
