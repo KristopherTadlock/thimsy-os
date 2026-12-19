@@ -378,6 +378,7 @@ void (*sDrmPlatformFrameHook)() = nullptr;
 void (*sDrmPlatformStopHook)() = nullptr;
 int (*sDrmPanelMainPortHook)() = nullptr;
 int (*sDrmPanelMountTurnHook)(int port) = nullptr;
+void (*sDrmDisplaysChangedHook)() = nullptr;
 
 // ---------------------------------------------------------------------------
 // EGL setup
@@ -1150,6 +1151,7 @@ void drmRescanDisplays() {
         if (drmTryAddDisplay(sDrmFd, crtcs[c], connId, "rescan")) {
             ALOGW("NanoMenu DRM rescan: brought up late CRTC %u (now %zu displays)",
                   crtcs[c], sDrmDisplays.size());
+            if (sDrmDisplaysChangedHook) sDrmDisplaysChangedHook();
             // A new display came up. We don't re-allocate the secondary AHB
             // here because the GL context for AHB allocation lives on the
             // render thread and drmRescanDisplays is called from the main

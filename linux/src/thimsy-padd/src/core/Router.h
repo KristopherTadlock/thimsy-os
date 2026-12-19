@@ -89,9 +89,10 @@
 // it on, write it "0", as gammapad does.
 //
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
-// and a launch is in front, each pad's event is asked of the dock wake before the merger or a mirror
-// sees it; a button asks the session's "wake" (sys.thimsy.session.request), at most once per 2 s, and
-// the game does not get it.
+// and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each
+// pad's event is asked of the dock wake before the merger or a mirror sees it; a button asks the
+// session's "wake" (sys.thimsy.session.request), at most once per 2 s, and the game (or Nano's
+// menu) does not get it.
 //
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
 // whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands;

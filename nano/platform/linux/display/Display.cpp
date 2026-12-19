@@ -320,6 +320,12 @@ class LinuxDisplay : public nanoplat::Display {
     // also clears what an earlier Nano left.
     void publishPanelMain() { setProp(kPanelMainConnectorKey, kms_->panelMain()); }
 
+    // publishPanelMainNow (Display.h): a late panel lit by the boot window's rescan.
+    void publishPanelMainIfHome() {
+        if (overlay_ || released_ || !scannedOut_ || !kms_->active()) return;
+        publishPanelMain();
+    }
+
     // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
     // DisplayRoute reads (it names the panel while the ask stands, and Nano follows, followRoute).
     bool panelAskedForNotice() override { return panelAsked_; }
@@ -662,6 +668,11 @@ class LinuxDisplay : public nanoplat::Display {
 };
 
 }  // namespace
+
+void publishPanelMainNow() {
+    LinuxDisplay* d = sHomeDisplay.load();
+    if (d != nullptr) d->publishPanelMainIfHome();
+}
 
 int rotationFromPanelOrientation(const std::string& enumName) {
     // The kernel's names (drm_connector.c), from the device tree's rotation by

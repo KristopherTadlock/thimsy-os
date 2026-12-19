@@ -651,8 +651,9 @@ TEST(CoreOptions, TheListsShape) {
 // writes, so on Linux the seeding waited 120 seconds and gave up, every time. Linux is ready once
 // Nano's first frame is out (sys.boot_completed) and the session's drive list is read with no drive
 // on its way; none of Android's keys is needed. Round 2 (S1): the list counts only once the boot's
-// first drive scan has happened (rcD's deferred-done), since the session's first list is empty
-// whatever is plugged in. Last in this file: it installs the process's platform.
+// first drive scan has happened, since the session's first list is empty whatever is plugged in;
+// the signal is the session's sys.thimsy.boot.deferred_done (rcD reaped, its waiting uevents
+// read), not rcD's deferred-done breadcrumb alone. Last in this file: it installs the platform.
 TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     compat_test::ScratchDir dir;
     ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
@@ -698,6 +699,8 @@ TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     mark("deferred-start");
     EXPECT_FALSE(nanoseam::romSeedReady());   // rcD is announcing the drives (D10cards)
     mark("deferred-done");
+    EXPECT_FALSE(nanoseam::romSeedReady());   // rcD done; the session has not read its events yet
+    property_set("sys.thimsy.boot.deferred_done", "1");
     EXPECT_TRUE(nanoseam::romSeedReady());    // scanned, no drive: internal storage, ready
     publish(drive("checking"));
     EXPECT_FALSE(nanoseam::romSeedReady());   // the games drive is being checked

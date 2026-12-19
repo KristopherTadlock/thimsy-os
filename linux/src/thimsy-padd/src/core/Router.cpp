@@ -708,8 +708,10 @@ void Router::followGame() {
     hot_.setStage(!stagePid.empty());
     asleep_ = host_->get(pp::kPowerStateKey) == "sleeping";
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
-    // Dock wake: under a game only; at the home Nano's sleep loop reads the buttons itself.
-    const bool armed = DockWake::armedFrom(host_->get(pp::kDockIdleKey), !launch.empty());
+    // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
+    // itself (core/DockWake.h).
+    const bool armed = DockWake::armedFrom(host_->get(pp::kDockIdleKey), !launch.empty(),
+                                           host_->get(pp::kNanoScreenOffKey) == "1");
     if (armed != dockWake_.armed()) {
         host_->route(armed ? "docked and asleep: a controller's button will wake the device"
                            : "dock wake off");

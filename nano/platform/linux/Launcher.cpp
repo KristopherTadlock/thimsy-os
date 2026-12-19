@@ -757,6 +757,19 @@ GameFacts gameFactsNow() {
             f.output = output;
         }
     }
+    if (!f.docked && !f.dualMonitor &&
+        trimmed(getProp(display::kMainNowKey)) == display::kMainPanel &&
+        trimmed(getProp(display::kMainKeptKey)) != display::kMainPanel) {
+        // A Main Screen trial is still open (the panel is main now, but was never kept): the
+        // session does not keep it for a launch -- Nano, which asks Keep This Main Screen?, has
+        // gone -- and leases the game the monitor, the second screen the trial names. The launch
+        // is the monitor's, as above, not the panel's the trial would suggest.
+        const std::string second = trimmed(getProp(display::kSecondKey));
+        if (!second.empty() && second != display::kPanelOutput) {
+            f.dualMonitor = true;
+            f.output = second;
+        }
+    }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
     for (int n = 1; n <= kPlayers; n++)
