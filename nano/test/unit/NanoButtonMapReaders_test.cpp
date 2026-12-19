@@ -3100,6 +3100,7 @@ ReaderPaths linuxPaths() {
     p.ppssppMemstick = "/storage/.config/ppsspp";
     p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
     p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
+    p.yabasanshiro2Keymap = "/storage/.config/yabasanshiro2/keymap_v2.json";
     p.portsSystem = "ports";
     return p;
 }
@@ -4110,4 +4111,25 @@ TEST(ButtonMapLabels, DpadFoldsOnlyWithOneLabelAndNoLabelsChangeNothing) {
     ASSERT_NE(nullptr, rowFor(r, "dpad-up"));
     EXPECT_EQ("Look up", rowFor(r, "dpad-up")->label());
     EXPECT_EQ("Move", rowFor(r, "dpad-left")->label());
+}
+
+// YabaSanshiro 2's Linux frontend: its keymap_v2.json (the app's keys, SDL names),
+// defaults when absent, the note when unreadable (CU-YABA2-LINUX-1).
+TEST(ButtonMapLinux, YabaSanshiro2Keymap) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    ReaderEnv e = linuxEnvAt(r);
+    ReadResult rr = readEmulator(e, yabaGame(), cat());
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    EXPECT_EQ("YabaSanshiro 2", rr.emulatorName);
+    EXPECT_FALSE(bind(rr, "btn-a")->in.empty());
+    writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json",
+              "{\"BUTTON_A\":\"b\",\"BUTTON_B\":\"a\",\"MENU\":\"back\"}");
+    rr = readEmulator(e, yabaGame(), cat());
+    EXPECT_EQ(Source::kConfig, rr.source);
+    EXPECT_NE(bind(rr, "btn-a")->in, bind(rr, "btn-b")->in);
+    writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json", "{broken");
+    rr = readEmulator(e, yabaGame(), cat());
+    EXPECT_EQ(Source::kDefaults, rr.source);
+    EXPECT_TRUE(hasNoteIn(rr.notes, "Settings file not readable by YabaSanshiro 2, defaults shown"));
 }

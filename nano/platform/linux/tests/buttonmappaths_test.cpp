@@ -78,6 +78,7 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_EQ("/storage/.config/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/storage/.config/scummvm/scummvm.ini", p.scummvmIni);
     EXPECT_EQ("/storage/.config/drastic/config/drastic.cfg", p.drasticCfg);
+    EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("ports", p.portsSystem);
 }
 

@@ -1,5 +1,7 @@
-"""Saturn emulators: the Beetle Saturn core is the default, the YabaSanshiro core is gone everywhere,
-and YabaSanshiro 2 (the standalone app) is an alternative, not a default."""
+"""Saturn emulators on Android: the Beetle Saturn core is the default, the YabaSanshiro core is
+gone everywhere, and YabaSanshiro 2 (the standalone app) is an alternative, not a default.
+Linux is the exception (CU-YABA2-LINUX-1): its YabaSanshiro 2 standalone is the default there,
+pinned by linux/tests/test_emulator_defs.py; nothing here reads the Linux definitions."""
 import glob
 import json
 import os

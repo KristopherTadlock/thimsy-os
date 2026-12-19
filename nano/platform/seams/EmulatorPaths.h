@@ -89,6 +89,13 @@ std::string biosManifestDir();
 // emulator definition `package` names can run here (nanolinux::romSeedInstalledFor, C2), so
 // RetroArch is seeded and Android's apps never are. The host: false.
 bool romSeedInstalled(const std::string& package);
+// Whether this platform has a seeding writer for `package` at all. False is cleanly
+// inert (the seeding neither waits for nor retries its settings file); true with no
+// settings file yet is waited for. Linux: RetroArch, Flycast and PPSSPP only --
+// YabaSanshiro 2's Linux frontend has no game-folder list to seed (Nano is the
+// library; CU-YABA2-LINUX-1), and the other Android writers have no Linux build.
+// The firmware and the host: true (their writers are the Android ones).
+bool romSeedWriterOnPlatform(const std::string& package);
 // The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
 // gives it); "" when this platform names none. The firmware's: the Android files the writer table
 // named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's, SeedlessDS's, Joey64's,

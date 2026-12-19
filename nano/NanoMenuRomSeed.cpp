@@ -118,7 +118,7 @@ std::vector<std::string> seedersOf(const NanoMenu::XmbSystem& s) {
             for (const auto& k : c.keys) raCan = raCan || k.compare(0, 5, "core:") == 0;
     std::vector<std::string> out;
     for (const auto& p : nanoromseed::seedersFor({s.id, s.romDir, esde}, player, raCan))
-        if (p == player || nanoseam::romSeedInstalled(p)) out.push_back(p);
+        if ((p == player || nanoseam::romSeedInstalled(p)) && nanoseam::romSeedWriterOnPlatform(p)) out.push_back(p);
     return out;
 }
 

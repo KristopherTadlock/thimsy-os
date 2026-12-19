@@ -1,0 +1,5 @@
+# YabaSanshiro 2 standalone, the Saturn default on Linux
+# (CU-YABA2-LINUX-1): every tier, as Flycast and Mupen64Plus in
+# cores-extra.fragment; a device that cannot run it is hidden by its
+# definition, not left out of the image (OA-22).
+BR2_PACKAGE_YABASANSHIRO2=y

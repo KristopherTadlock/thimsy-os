@@ -770,7 +770,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             case SLOT_HAKUX: b = P(kHakuxConsole); break;
             case SLOT_HAKUX_C: b = P(kHakuxC); break;
             case SLOT_SEEDLESSDS: b = P(kSeedlessSys); break;
-            case SLOT_YABA2: b = P(kYaba2Files); break;
+            case SLOT_YABA2: {
+                if (!(b = fixedDir("yabasanshiro2")).empty()) break;
+                b = P(kYaba2Files); break;
+            }
             case SLOT_MAME4DROID: b = P(kMame4droidRoms); break;
             default: break;
         }
@@ -1106,7 +1109,52 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             const int score = (c.rec & regionBit(region)) ? 3 : r == (int)region ? 2 : 1;
             if (score > bestScore) { bestScore = score; best = (int)i; }
         }
-        if (best >= 0) {
+        if (best >= 0 && !fixedDir("yabasanshiro2").empty()) {
+            // Linux (CU-YABA2-LINUX-1): the standalone's settings file names the BIOS
+            // (bios=<file> in yabasanshiro2.ini beside its bios folder); unset or gone
+            // takes the recommended region's file, bios=builtin chosen stays. No
+            // Android prefs or version note on this platform.
+            const std::string ini = dirName(dirName(ops[best].dst)) + "/yabasanshiro2.ini";
+            std::string text;
+            appFileRead(ini, &text, R);
+            std::string cur;   // the ini's bios= (iniMainGet is ScummVM-section only)
+            for (size_t pos = 0; pos < text.size();) {
+                size_t end = text.find('\n', pos);
+                if (end == std::string::npos) end = text.size();
+                const std::string line = text.substr(pos, end - pos);
+                const size_t eq = line.find('=');
+                if (eq != std::string::npos && sdTrimDir(line.substr(0, eq)) == "bios")
+                    cur = sdTrimDir(line.substr(eq + 1));
+                pos = end + 1;
+            }
+            const std::string name = baseName(ops[best].dst);
+            const bool gone = !cur.empty() && cur != "builtin"
+                && (cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
+            if (cur.empty() || gone) {
+                std::string out;
+                bool done = false;
+                for (size_t pos = 0; pos <= text.size();) {
+                    size_t end = text.find('\n', pos);
+                    if (end == std::string::npos) end = text.size();
+                    std::string line = text.substr(pos, end - pos);
+                    const size_t eq = line.find('=');
+                    if (!done && eq != std::string::npos && sdTrimDir(line.substr(0, eq)) == "bios") {
+                        line = "bios=" + name;
+                        done = true;
+                    }
+                    out += line;
+                    if (end == text.size()) break;
+                    out += '\n';
+                    pos = end + 1;
+                }
+                if (!done) {
+                    if (!out.empty() && out.back() != '\n') out += '\n';
+                    out += "bios=" + name + "\n";
+                }
+                if (appFileWrite(ini, out, env.run, R)) ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
+                else ALOGW("bios: YabaSanshiro 2's BIOS setting could not be written");
+            }
+        } else if (best >= 0) {
             std::string prefs;
             appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
             const std::string type = sdPrefsGet(prefs, "pref_bios_type"), cur = sdPrefsGet(prefs, "pref_bios_selected");
