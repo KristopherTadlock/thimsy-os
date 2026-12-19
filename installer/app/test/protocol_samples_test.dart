@@ -294,15 +294,19 @@ void main() {
     expect((s.events.last as ResultEvent).ok, isFalse);
   });
 
-  // Logged runs (build, prepare, flash, drivers --install) first say where
-  // their log is; the rest never do.
+  // Logged runs (build, prepare, flash, drivers --install, preseed,
+  // sdcard-write/storage without --dry-run) first say where their log
+  // is; the rest never do. The drive-protected sample is a dry-run
+  // probe refusal, so it has no log.
   group('log_file', () {
     for (final name in samples.keys.toList()..sort()) {
       final logged =
           name.startsWith('build') ||
           name.startsWith('prepare') ||
           name.startsWith('flash') ||
-          name.startsWith('error-') ||
+          name.startsWith('preseed') ||
+          (name.startsWith('error-') &&
+              name != 'error-drive-protected.jsonl') ||
           name == 'drivers-failed.jsonl';
       test('$name: ${logged ? 'first' : 'no'} log_file', () {
         final s = sample(name);

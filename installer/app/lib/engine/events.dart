@@ -256,10 +256,11 @@ class DeviceInfo {
   bool installableOn(String host) => installOn(host) != 'none';
 
   /// True when this computer is a tested route to a flash, or the
-  /// device is a Linux boot-card device (its card/storage/preseed job
-  /// runs here, untested on candidate hardware).
+  /// device is a Linux boot-card device and this is a computer its
+  /// card/storage/preseed job runs on (untested on candidate
+  /// hardware; never an Android host, which installs nothing).
   bool worksOn(String host) {
-    if (linux) return true;
+    if (linux) return host != 'android';
     final s = installOn(host);
     return s == 'automated' || s == 'guided';
   }

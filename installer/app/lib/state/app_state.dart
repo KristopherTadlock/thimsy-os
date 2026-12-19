@@ -1370,7 +1370,7 @@ class AppState extends ChangeNotifier {
         if (h != null) h.cancel(),
       stopDetect(),
       _cancelPrepare(),
-      if (_preseedFuture != null) _preseedFuture!,
+      ?_preseedFuture,
     ]);
   }
 
