@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright (C) 2026 The Thimsy OS Project
+//
+// Test 12.7 (docs/linux/slang-global-shaders.md): the per-preset override file (9.6), against
+// GlobalShaderModel.h directly. Format, then parse, gives the same values; an older file's target
+// line is skipped; a missing file, a wrong first line, a preset path that does not match, unknown
+// lines, a value equal to the preset's own (not written), an empty set (no file: the caller
+// deletes it), an id the preset no longer declares, and the one-time migration from
+// .shader_params. The file is the only place the user's choices live, and it sits in storage
+// other apps can write, so bad input must mean "no overrides", never a part of them or a crash.
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "shade/GlobalShaderModel.h"
+#include "shade/ShadeBundle.h"
+
+namespace {
+
+const char kPreset[] = "/data/media/0/GammaShader/crt/crt-geom.slangp";
+
+// CURVATURE at the preset's own 0.50, SCANLINE_WEIGHT moved from 1.0 to 2.0, GAMMA at its own.
+std::vector<gs_override_entry> entries() {
+    std::vector<gs_override_entry> e(3);
+    strcpy(e[0].id, "CURVATURE");
+    e[0].initial = e[0].value = 0.5f;
+    e[0].decimals = 2;
+    strcpy(e[1].id, "SCANLINE_WEIGHT");
+    e[1].initial = 1.0f;
+    e[1].value = 2.0f;
+    e[1].decimals = 1;
+    strcpy(e[2].id, "GAMMA");
+    e[2].initial = e[2].value = 1.0f;
+    e[2].decimals = 2;
+    return e;
+}
+
+std::string format(const std::vector<gs_override_entry>& e, const char* preset = kPreset) {
+    const int need = gs_override_format(e.data(), (int)e.size(), preset, nullptr, 0);
+    if (need <= 0) return std::string();
+    std::string out((size_t)need + 1, '\0');
+    EXPECT_EQ(gs_override_format(e.data(), (int)e.size(), preset, &out[0], out.size()), need);
+    out.resize((size_t)need);
+    return out;
+}
+
+int applyTo(const std::string& text, std::vector<gs_override_entry>* e, const char* preset = kPreset) {
+    return gs_override_apply(text.data(), text.size(), preset, e->data(), (int)e->size());
+}
+
+std::string valuesText(const std::string& text, const char* preset = kPreset) {
+    std::string buf(text.size() + 1, '\0');
+    const int n = gs_override_values_text(text.data(), text.size(), preset, &buf[0], buf.size());
+    return n > 0 ? std::string(buf.data(), (size_t)n) : std::string();
+}
+
+}  // namespace
+
+TEST(ShaderOverride, TheNameIsTheCacheIndexName) {
+    // The first 32 hex digits of sha256(canonical preset path), the cache index's name too (9.6):
+    // sha256sum of the path, truncated, is the oracle.
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(kPreset, name);
+    EXPECT_STREQ(name, "ff1a8e941e6c40063c48997b8c48e063");
+    EXPECT_EQ(std::string(GS_OVERRIDE_DIR) + "/" + name + GS_OVERRIDE_EXT,
+              ".params/ff1a8e941e6c40063c48997b8c48e063.ovr");
+}
+
+TEST(ShaderOverride, FormatThenParseGivesTheSameValues) {
+    const std::string text = format(entries());
+    // Only the value that differs from the preset's own is written.
+    EXPECT_EQ(text, "thimsy-overrides 1\n"
+                    "preset /data/media/0/GammaShader/crt/crt-geom.slangp\n"
+                    "param SCANLINE_WEIGHT 2.0\n");
+    std::vector<gs_override_entry> back = entries();
+    back[1].value = back[1].initial;
+    EXPECT_EQ(applyTo(text, &back), 1);
+    EXPECT_FLOAT_EQ(back[0].value, 0.5f);
+    EXPECT_FLOAT_EQ(back[1].value, 2.0f);
+    EXPECT_FLOAT_EQ(back[2].value, 1.0f);
+    // And the .shader_params it stands for, without a meta.
+    EXPECT_EQ(valuesText(text), "SCANLINE_WEIGHT=2.0\n");
+    // Formatting what was parsed gives the same file again.
+    EXPECT_EQ(format(back), text);
+}
+
+TEST(ShaderOverride, AValueEqualToThePresetsOwnIsNotWrittenAndAnEmptySetIsNoFile) {
+    std::vector<gs_override_entry> e = entries();
+    e[1].value = e[1].initial;
+    EXPECT_EQ(gs_override_format(e.data(), (int)e.size(), kPreset, nullptr, 0), 0);
+    EXPECT_TRUE(format(e).empty());  // the caller deletes the file
+    // Compared as text at the meta's decimals: float noise under the last decimal writes no line,
+    // a step at the last decimal does.
+    e[0].value = 0.504f;
+    EXPECT_TRUE(format(e).empty());
+    e[0].value = 0.51f;
+    EXPECT_NE(format(e).find("param CURVATURE 0.51\n"), std::string::npos);
+    EXPECT_FALSE(gs_override_differs(0.5f, 0.504f, 2));
+    EXPECT_TRUE(gs_override_differs(0.51f, 0.5f, 2));
+}
+
+TEST(ShaderOverride, AnOlderTargetLineAndUnknownLinesAreSkipped) {
+    const std::string text = "thimsy-overrides 1\n"
+                             "preset /data/media/0/GammaShader/crt/crt-geom.slangp\n"
+                             "target composition\n"
+                             "note written by a later version\n"
+                             "\n"
+                             "param CURVATURE 0.75\n";
+    std::vector<gs_override_entry> e = entries();
+    EXPECT_EQ(applyTo(text, &e), 1);
+    EXPECT_FLOAT_EQ(e[0].value, 0.75f);
+    EXPECT_EQ(valuesText(text), "CURVATURE=0.75\n");
+}
+
+TEST(ShaderOverride, ABadFileCountsAsNoOverrides) {
+    const std::string head = "thimsy-overrides 1\npreset " + std::string(kPreset) + "\n";
+    const std::string bad[] = {
+        "",                                                              // a missing file's text
+        "thimsy-overrides 2\npreset " + std::string(kPreset) + "\nparam CURVATURE 0.75\n",  // a wrong first line
+        "thimsy-overrides 1\n",                                          // no preset line
+        "thimsy-overrides 1\npreset /elsewhere/crt-geom.slangp\nparam CURVATURE 0.75\n",  // another preset's file
+        "thimsy-overrides 1\npreset " + std::string(kPreset) + " \nparam CURVATURE 0.75\n",
+        head + "preset " + kPreset + "\nparam CURVATURE 0.75\n",         // a second preset line
+        head + "param CURVATURE\n",                                      // no value
+        head + "param CURVATURE 0.75 extra\n",                           // a third token
+        head + "param CURVATURE 0.75x\n",                                // a value that is not a number
+        head + "param CURVATURE nan\n",
+        head + "param CURVATURE inf\n",
+        head + "param =0.75\n",                                          // no id
+        head + "param CURV=ATURE 0.75\n",
+        // A good line before a bad one: still no overrides, never a part of them.
+        head + "param CURVATURE 0.75\nparam GAMMA bogus\n",
+    };
+    for (const std::string& text : bad) {
+        SCOPED_TRACE(text);
+        std::vector<gs_override_entry> e = entries();
+        EXPECT_EQ(applyTo(text, &e), 0);
+        EXPECT_FLOAT_EQ(e[0].value, 0.5f);  // untouched
+        EXPECT_TRUE(valuesText(text).empty());
+        EXPECT_FALSE(gs_override_valid(text.data(), text.size(), kPreset));
+    }
+    // A NUL byte anywhere, even in an unknown line.
+    std::string nul = head + "note a";
+    nul.push_back('\0');
+    nul += "b\nparam CURVATURE 0.75\n";
+    std::vector<gs_override_entry> e = entries();
+    EXPECT_EQ(applyTo(nul, &e), 0);
+    // The same file read for another preset is no overrides for it.
+    EXPECT_EQ(applyTo(format(entries()), &e, "/data/media/0/GammaShader/other.slangp"), 0);
+}
+
+TEST(ShaderOverride, AnIdThePresetNoLongerDeclaresIsIgnoredAndDroppedAtTheNextWrite) {
+    const std::string text = "thimsy-overrides 1\n"
+                             "preset /data/media/0/GammaShader/crt/crt-geom.slangp\n"
+                             "param GONE 3.0\n"
+                             "param CURVATURE 0.75\n";
+    std::vector<gs_override_entry> e = entries();
+    EXPECT_EQ(applyTo(text, &e), 1);
+    EXPECT_FLOAT_EQ(e[0].value, 0.75f);
+    // It rides into .shader_params (the runner ignores it), and the next write drops it.
+    EXPECT_EQ(valuesText(text), "GONE=3.0\nCURVATURE=0.75\n");
+    EXPECT_EQ(format(e).find("GONE"), std::string::npos);
+}
+
+TEST(ShaderOverride, TheMigrationFromShaderParams) {
+    // .shader_params as the old version left it: every value, one moved, one the preset no longer
+    // declares, comments and spacing as its reader allows.
+    const std::string values = "# the current preset's values\n"
+                               "CURVATURE=0.50\n"
+                               "SCANLINE_WEIGHT = 2.0\n"
+                               "GONE=3.0\n";
+    std::vector<gs_override_entry> e = entries();
+    e[1].value = 9.0f;  // migration starts from the preset's own, not from what is in memory
+    EXPECT_EQ(gs_override_migrate(values.data(), values.size(), e.data(), (int)e.size()), 1);
+    EXPECT_FLOAT_EQ(e[0].value, 0.5f);
+    EXPECT_FLOAT_EQ(e[1].value, 2.0f);
+    EXPECT_EQ(format(e), format(entries()));
+    // Nothing moved, or no file: nothing to save, so no override file is written.
+    const std::string same = "CURVATURE=0.5\nSCANLINE_WEIGHT=1.0\nGAMMA=1\n";
+    EXPECT_EQ(gs_override_migrate(same.data(), same.size(), e.data(), (int)e.size()), 0);
+    EXPECT_TRUE(format(e).empty());
+    EXPECT_EQ(gs_override_migrate("", 0, e.data(), (int)e.size()), 0);
+    EXPECT_EQ(gs_override_migrate(nullptr, 0, e.data(), (int)e.size()), 0);
+}
+
+TEST(ShaderOverride, CrlfAndNoLastNewlineAndAPresetPathWithSpaces) {
+    const char* preset = "/data/media/0/GammaShader/my presets/crt geom.slangp";
+    std::vector<gs_override_entry> e = entries();
+    const std::string text = format(e, preset);
+    EXPECT_NE(text.find("preset /data/media/0/GammaShader/my presets/crt geom.slangp\n"), std::string::npos);
+    std::string crlf;
+    for (char c : text) {
+        if (c == '\n') crlf += "\r\n";
+        else crlf += c;
+    }
+    crlf.resize(crlf.size() - 2);  // and no last newline
+    std::vector<gs_override_entry> back = entries();
+    back[1].value = back[1].initial;
+    EXPECT_EQ(applyTo(crlf, &back, preset), 1);
+    EXPECT_FLOAT_EQ(back[1].value, 2.0f);
+    // A header and preset line alone are a valid file with no overrides in it.
+    const std::string empty = "thimsy-overrides 1\npreset " + std::string(kPreset) + "\n";
+    EXPECT_TRUE(gs_override_valid(empty.data(), empty.size(), kPreset));
+    EXPECT_EQ(applyTo(empty, &back), 0);
+    EXPECT_TRUE(valuesText(empty).empty());
+}
