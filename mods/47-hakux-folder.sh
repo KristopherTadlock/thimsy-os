@@ -37,7 +37,7 @@ PACK="hakux.tar.zst"
 # driver; MaliSX2's is listed beside it. The driver pack is a .tar.gz, which
 # both bases' setup can extract.
 PANVK_ZIP="Mesa-PanVK-26.3.1-thimsy8.zip"
-MALISX2_ZIP="malisx2-0.6.1.zip"
+MALISX2_ZIP="malisx2-0.7.1.zip"
 DRIVER_PACK="hakux-panvk.tar.gz"
 work="$(realpath -m "$2")/hakux-folder"
 source "$MODS/../scripts/modlib.sh"
