@@ -23326,7 +23326,7 @@ index 00000000000..0147ea8d58a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..ec208c3d2f0
+index 00000000000..126250a6ca1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 @@ -0,0 +1,1504 @@
@@ -24745,7 +24745,7 @@ index 00000000000..ec208c3d2f0
 +
 +    cv.clip = L.body;
 +    const int dy = L.body.y - (int)lroundf(scroll);
-+    const float lw = std::max(1.5f, L.bodyPx / 12.0f);
++    const float lw = std::max(2.0f, L.bodyPx / 9.0f);   // 2.1 px on the Cube, 4 px at 1080p (owner, test 54)
 +    std::unique_ptr<NSVGrasterizer, void (*)(NSVGrasterizer*)> rast(nullptr, nsvgDeleteRasterizer);
 +    for (const auto& it : L.items) {
 +        if (it.y + it.h <= scroll || it.y >= scroll + L.body.h) continue;
@@ -35837,10 +35837,10 @@ index 00000000000..95f91d54df1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp
 new file mode 100644
-index 00000000000..15b15be4abe
+index 00000000000..fd86dbbe649
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,379 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36113,6 +36113,41 @@ index 00000000000..15b15be4abe
 +    return io;
 +}
 +
++// owner54-2: the driver setup unpacked as Azahar's driver in use (mods/45-azahar-malisx2.sh, which leaves
++// files/gpu_driver/.thimsy_package naming the zip) is listed in Azahar's GPU driver screen: the zip in the user
++// folder's gpu_drivers. That screen marks the driver in use only when a listed zip matches it, and with none it
++// reads entry -1 when it closes (2127.1.1 DriverViewModel.onCloseDriverManager): leaving it without a tap closed
++// Azahar. Only while that driver is still in use (Azahar deletes the folder when another is picked), only when
++// the user folder has no file of that name, owned like the folder. The caller holds kRaConfigLock.
++constexpr const char* kAzaharDriverNote = "/data/data/org.azahar_emu.azahar/files/gpu_driver/.thimsy_package";
++
++void azaharDriverListed(const std::string& user) {
++    if (user.empty()) return;
++    std::string name;
++    if (!readFile(kAzaharDriverNote, &name)) return;
++    while (!name.empty() && (name.back() == '\n' || name.back() == '\r' || name.back() == ' ')) name.pop_back();
++    if (name.empty() || name.size() > 64 || name[0] == '.' || name.size() < 5 ||
++        name.compare(name.size() - 4, 4, ".zip") != 0 ||
++        name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos)
++        return;
++    // Only into a user folder that is there (a card that is not mounted yet, or a folder the user deleted, is
++    // not made again; review), and only its gpu_drivers folder is made.
++    struct stat st;
++    if (lstat(user.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
++    const std::string dir = user + "/gpu_drivers";
++    const std::string dst = dir + "/" + name;
++    if (lstat(dst.c_str(), &st) == 0 || errno != ENOENT) return;
++    std::string zip;
++    if (!readFile("/system/etc/" + name, &zip)) return;
++    if (const int err = nanora::raMakeDirLike(dir)) {
++        ALOGW("azahar driver: %s not made (%s)", dir.c_str(), strerror(err));
++        return;
++    }
++    const int err = nanora::raReplaceFile(dst, zip, [](bool exists, const std::string&) { return !exists; });
++    if (err) ALOGW("azahar driver: %s not listed (%s)", dst.c_str(), strerror(err));
++    else ALOGI("azahar driver: listed %s", dst.c_str());
++}
++
 +}  // namespace
 +
 +void beforeLaunch(const std::string& pkg) {
@@ -36139,13 +36174,15 @@ index 00000000000..15b15be4abe
 +    p.running = runningPackages();
 +    p.melonVersion = pkg == kMelonPkg ? versionCode(kMelonPkg) : -1;
 +    p.seedlessVersion = pkg == kSeedlessPkg ? versionCode(kSeedlessPkg) : -1;
-+    p.melonShader = property_get_bool(kMelonShaderProp, false);
++    // On unless set to 0 (owner54-6: sharp bilinear in every emulator that has shaders).
++    p.melonShader = property_get_bool(kMelonShaderProp, true);
 +    p.azaharShader = property_get_bool(kAzaharShaderProp, false);
 +    p.seedlessDual = property_get_bool(kSeedlessDualProp, false);
 +    if (pkg == kAzaharPkg) {
 +        std::string prefs, uri;
 +        const std::string dir = readFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
 +        if (!dir.empty()) p.azaharUser = nanora::raRawPath(dir);
++        azaharDriverListed(p.azaharUser);
 +    }
 +    p.io = deviceIo();
 +    const Result r = run(p);
@@ -43855,10 +43892,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..105f8839302
+index 00000000000..657ae2795a3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1371 @@
+@@ -0,0 +1,1561 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -44115,6 +44152,75 @@ index 00000000000..105f8839302
 +    if (!nanoowned::recordFile(st.sidecar, r)) ALOGW("hotkeys: %s: the L3/R3 binds could not be recorded", path.c_str());
 +}
 +
++// ---- "once" rules (owner54-6): a setting Nano gives an app once, such as a shader. Set whatever the key holds,
++// then recorded in the sidecar under "<file>#once" (owner "settings-once") and never set again: a value the
++// user picks later, or a key the app removes when its option is turned off (PPSSPP, Dolphin), stays. No
++// sidecar (host runs without one): nothing is set.
++constexpr const char* kOnceOwner = "settings-once";
++std::string onceRecordKey(const std::string& path) { return path + "#once"; }
++
++std::set<std::string> onceDone(const ProvisionState& st, const std::string& path) {
++    std::set<std::string> out;
++    nanoowned::FileRecord r;
++    if (!st.sidecar.empty() && nanoowned::fileRecord(st.sidecar, onceRecordKey(path), &r) && r.owner == kOnceOwner)
++        out.insert(r.keys.begin(), r.keys.end());
++    return out;
++}
++
++bool onceRecord(const ProvisionState& st, const std::string& path, const std::set<std::string>& keys) {
++    if (st.sidecar.empty() || keys.empty()) return false;
++    nanoowned::FileRecord r;
++    r.file = onceRecordKey(path);
++    r.owner = kOnceOwner;
++    std::string text;
++    for (const auto& k : keys) {
++        r.keys.push_back(k);
++        text += k + "\n";
++    }
++    r.sha256 = nanoowned::sha256Hex(text);
++    if (nanoowned::recordFile(st.sidecar, r)) return true;
++    ALOGW("hotkeys: %s: the settings set once could not be recorded", path.c_str());
++    return false;
++}
++
++// The decision for one key of a "once" rule: false to leave it (set once before, or no sidecar to record it
++// in); else *out is the value, and the key joins *newly (recorded once written, or when it holds it already).
++bool onceValue(const ProvisionState& st, const std::set<std::string>& done, const std::string& key, bool present,
++               const std::string& cur, const std::string& want, std::set<std::string>* newly, std::string* out) {
++    if (st.sidecar.empty() || done.count(key)) return false;
++    newly->insert(key);
++    if (present && cur == want) return false;
++    *out = want;
++    return true;
++}
++
++// done and newly recorded together, before anything is written; false: not recorded, write nothing.
++bool onceRecordAll(const ProvisionState& st, const std::string& path, const std::set<std::string>& done,
++                   const std::set<std::string>& newly) {
++    std::set<std::string> all = done;
++    all.insert(newly.begin(), newly.end());
++    return onceRecord(st, path, all);
++}
++
++// A write that failed after its record (the app changed the file meanwhile, an I/O error): the record as it
++// was, so the next run tries again.
++void onceRestore(const ProvisionState& st, const std::string& path, const std::set<std::string>& done) {
++    if (done.empty()) nanoowned::forgetFile(st.sidecar, onceRecordKey(path));
++    else onceRecord(st, path, done);
++}
++
++// Every key of a "once" rule (or the file of an "onceFile" one) set once already: the rule has nothing left to do.
++bool onceSettled(const ProvisionState& st, const std::string& path, const njson::Value& rule) {
++    if (st.sidecar.empty()) return false;
++    const std::set<std::string> done = onceDone(st, path);
++    if (rule.getBool("onceFile")) return done.count("@file") > 0;
++    const njson::Value* values = rule.find("values");
++    if (!values || !values->isObject() || values->obj.empty()) return false;
++    for (const auto& kv : values->obj)
++        if (!done.count(rule.getString("format") == "xml_prefs" ? xmlEscape(kv.first) : kv.first)) return false;
++    return true;
++}
++
 +// The keycode of an Azahar-style binding ("engine:gamepad,code:107"): "" when it has none.
 +std::string bindCode(const std::string& v) {
 +    for (const auto& part : split(v, ","))
@@ -44217,6 +44323,9 @@ index 00000000000..105f8839302
 +    if (!values || !values->isObject()) return false;
 +    const bool sticks = rule.getBool("stickClicks");
 +    const bool freeKey = rule.getBool("freeKey");
++    const bool once = mode == "once";
++    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
++    std::set<std::string> newly;
 +    std::map<std::string, std::string> owned = sticks ? stickOwned(st, t.path) : std::map<std::string, std::string>();
 +    const std::map<std::string, std::string> ownedBefore = owned;
 +
@@ -44297,7 +44406,9 @@ index 00000000000..105f8839302
 +            }
 +        }
 +        std::string v;
-+        if (!wantValue(mode, sep, present, cur, want, &v)) continue;
++        if (once ? !onceValue(st, done, kv.first, present, cur, want, &newly, &v)
++                 : !wantValue(mode, sep, present, cur, want, &v))
++            continue;
 +        if (sticks) owned[kv.first] = v;
 +        const std::string line = kv.first + assign + (quoted ? "\"" + v + "\"" : v);
 +        if (present) {
@@ -44311,11 +44422,15 @@ index 00000000000..105f8839302
 +        }
 +        changed = true;
 +    }
++    // A "once" setting is recorded before it is written: one that cannot be recorded is not written, so it
++    // is never forced again run after run over the user's later pick (review: an unreadable or full sidecar).
++    if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
 +    bool ok = true;
 +    if (changed) {
 +        if (bom) { if (lines.empty()) lines.push_back(""); lines[0] = kBom + lines[0]; }
 +        ok = writeLines(t, lines);
 +    }
++    if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
 +    if (sticks && ok && owned != ownedBefore) stickRecord(st, t.path, owned);
 +    return ok;
 +}
@@ -44386,11 +44501,14 @@ index 00000000000..105f8839302
 +
 +// Android SharedPreferences XML: <int name="k" value="v" /> entries ("type": int, long, boolean)
 +// or <string name="k">v</string>.
-+bool applyXmlPrefs(Target& t, const njson::Value& rule) {
++bool applyXmlPrefs(Target& t, const njson::Value& rule, const ProvisionState& st) {
 +    std::string text;
 +    if (!readTarget(t, &text)) return false;
 +    const std::string type = rule.getString("type", "string");
 +    const std::string mode = rule.getString("mode", "add");
++    const bool once = mode == "once" && type != "set";
++    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
++    std::set<std::string> newly;
 +    const njson::Value* values = rule.find("values");
 +    const njson::Value* unique = rule.find("unique");
 +    if (!values || !values->isObject()) return false;
@@ -44421,7 +44539,8 @@ index 00000000000..105f8839302
 +        if (type == "set") {
 +            if (present) continue;
 +            v = want;
-+        } else if (!wantValue(mode, ",", present, cur, want, &v)) {
++        } else if (once ? !onceValue(st, done, xmlEscape(kv.first), present, cur, want, &newly, &v)
++                        : !wantValue(mode, ",", present, cur, want, &v)) {
 +            continue;
 +        }
 +        if (valueTakenElsewhere(lines, unique, xmlEscape(kv.first), v)) {
@@ -44442,7 +44561,37 @@ index 00000000000..105f8839302
 +        }
 +        changed = true;
 +    }
-+    return !changed || writeLines(t, lines);
++    if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
++    const bool ok = !changed || writeLines(t, lines);
++    if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
++    return ok;
++}
++
++// owner54-6: a JSON object's top-level string keys ("format": "json_keys"), only as "once" (Joey64's
++// files/video/all.json "shader"). A file that is not a JSON object is left alone; the rest of it is kept.
++bool applyJsonKeys(Target& t, const njson::Value& rule, const ProvisionState& st) {
++    std::string text;
++    njson::Value root;
++    if (rule.getString("mode") != "once") return false;
++    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
++    const njson::Value* values = rule.find("values");
++    if (!values || !values->isObject()) return false;
++    const std::set<std::string> done = onceDone(st, t.path);
++    std::set<std::string> newly;
++    bool changed = false;
++    for (const auto& kv : values->obj) {
++        const std::string want = valueText(kv.second);
++        const njson::Value* cur = root.find(kv.first);
++        const bool present = cur && cur->isString();
++        std::string v;
++        if (!onceValue(st, done, kv.first, present, present ? cur->str : std::string(), want, &newly, &v)) continue;
++        root.set(kv.first) = njson::Value::makeString(v);
++        changed = true;
++    }
++    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
++    const bool ok = !changed || writeLines(t, {njson::serialize(root, true)});
++    if (!newly.empty() && !ok) onceRestore(st, t.path, done);
++    return ok;
 +}
 +
 +// melonDS for Android (WatermelonDS) controller_config.json: {"inputMapper": [{"input": NAME,
@@ -44606,6 +44755,57 @@ index 00000000000..105f8839302
 +    // A value that could not be put back keeps the marker, for the next run.
 +    const bool next = pass.marked || (marked && failed);
 +    if (next != marked) property_set(hkcombo::kRaComboMovedProp, next ? "1" : "0");
++}
++
++// owner54-6: Thimsy's shaders (sharp-bilinear-simple, mods/54-shaders.sh) from the image into the shader folder
++// the apps that take RetroArch shaders read, GammaShader on internal storage (YabaSanshiro 2's custom shader
++// list and RetroArch's global presets point there; Nano's Global Shaders lists it too). Only files that
++// are not there: a copy the user changed or replaced stays. Owned like the folder above (shared storage).
++// The caller holds kRaConfigLock. Not a hotkey: with hotkeys off too.
++constexpr const char* kShaderImage = "/system/etc/nano_shaders";
++constexpr const char* kShaderFolder = "/storage/emulated/0/GammaShader";
++
++void shadersInPlace(const std::string& from, const std::string& to, int depth) {
++    DIR* d = opendir(from.c_str());
++    if (!d) return;
++    std::vector<std::string> names;
++    while (dirent* e = readdir(d)) {
++        const std::string n = e->d_name;
++        if (n != "." && n != "..") names.push_back(n);
++    }
++    closedir(d);
++    if (const int err = nanora::raMakeDirLike(to)) {
++        ALOGW("hotkeys: shaders: %s not made (%s)", to.c_str(), strerror(err));
++        return;
++    }
++    // Folders first: a preset is never there before the shader it names (the rules wait for the preset).
++    std::stable_partition(names.begin(), names.end(), [&](const std::string& n) {
++        struct stat st;
++        return lstat((from + "/" + n).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++    });
++    for (const auto& n : names) {
++        const std::string src = from + "/" + n, dst = to + "/" + n;
++        struct stat st;
++        if (lstat(src.c_str(), &st) != 0) continue;
++        if (S_ISDIR(st.st_mode)) {
++            if (depth < 4) shadersInPlace(src, dst, depth + 1);
++            continue;
++        }
++        if (!S_ISREG(st.st_mode) || st.st_size > (1 << 20)) continue;
++        struct stat have;
++        if (lstat(dst.c_str(), &have) == 0 || errno != ENOENT) continue;
++        std::string text;
++        if (!readFile(src, &text)) continue;
++        const int err = nanora::raReplaceFile(dst, text, [](bool exists, const std::string&) { return !exists; });
++        if (err) ALOGW("hotkeys: shaders: %s not written (%s)", dst.c_str(), strerror(err));
++        else ALOGI("hotkeys: shaders: wrote %s", dst.c_str());
++    }
++}
++
++void shadersInPlace() {
++    struct stat st;
++    if (stat(kShaderImage, &st) != 0 || !S_ISDIR(st.st_mode)) return;
++    shadersInPlace(kShaderImage, nanora::raRawPath(kShaderFolder), 0);
 +}
 +
 +// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once, in
@@ -44844,6 +45044,7 @@ index 00000000000..105f8839302
 +    const std::vector<Profile> profiles = loadProfiles();
 +    raComboSyncLocked(skip, raConfig, profiles);   // also with hotkeys off: that puts RetroArch's back
 +    mameProfilesOnce(skip, raConfig);              // not a hotkey: with hotkeys off too
++    shadersInPlace();                              // owner54-6, before the rules that select them
 +    // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
 +    // as PPSSPP's External Display for Dual Screen) are provisioned.
 +    const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
@@ -45176,7 +45377,8 @@ index 00000000000..105f8839302
 +bool requirementMet(const njson::Value& rule) {
 +    const njson::Value* req = rule.find("requires");
 +    if (!req) return true;
-+    const std::string file = expandPath(req->getString("file"));
++    // Raw, not through shared storage's FUSE (which may still be mounting at a launch).
++    const std::string file = nanora::raRawPath(expandPath(req->getString("file")));
 +    const std::string want = trim(req->getString("line"));
 +    const std::string part = req->getString("contains");
 +    Target t;
@@ -45203,6 +45405,12 @@ index 00000000000..105f8839302
 +}
 +
 +void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& state) {
++    const bool onceRule = rule.getString("mode") == "once" || rule.getBool("onceFile");
++    // Done already: not even its "requires" file is read again (shared storage, at every launch). The record is
++    // never cleared by a missing file (review round 3: at boot app data and storage are not mounted yet, and a
++    // card can be out, so "missing" would re-force the setting over the user's pick): after a Clear Data or a
++    // reinstall the app keeps its own default.
++    if (onceRule && onceSettled(state, path, rule)) return;
 +    if (!requirementMet(rule)) return;
 +    Target t;
 +    if (!openTarget(path, &t)) {
@@ -45214,17 +45422,36 @@ index 00000000000..105f8839302
 +        if (slash == std::string::npos || !makeFolders(path.substr(0, slash), levels) || !openTarget(path, &t)) return;
 +    }
 +    // A missing file is the emulator's to create, unless the rule brings a starting file
-+    // (the emulator's folder exists, so it has been set up).
++    // (the emulator's folder exists, so it has been set up). "onceFile" (owner54-6: RetroArch's global
++    // shader presets): the starting file is made once, recorded as "@file" under "<file>#once", also when
++    // the file was there already, so one the user deletes (RetroArch's way to remove a preset) stays gone.
 +    struct stat st;
++    const bool onceFile = rule.getBool("onceFile");
++    std::set<std::string> doneBefore;
++    if (onceFile) {
++        // Recorded first (also when the file is there already): a file that cannot be recorded is not made.
++        if (state.sidecar.empty()) return;
++        doneBefore = onceDone(state, path);
++        if (doneBefore.count("@file")) return;
++        std::set<std::string> all = doneBefore;
++        all.insert("@file");
++        if (!onceRecord(state, path, all)) return;
++    }
 +    if (fstatat(t.dfd, t.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
 +        const std::string tmpl = rule.getString("template");
-+        if (tmpl.empty() || errno != ENOENT || !writeLines(t, toLines(tmpl), true)) return;
++        const bool missing = errno == ENOENT;
++        if (tmpl.empty() || !missing || !writeLines(t, toLines(tmpl), true)) {
++            if (onceFile) onceRestore(state, path, doneBefore);   // not made: tried again next run
++            return;
++        }
 +    }
++    if (onceFile) return;
 +    const std::string format = rule.getString("format", "ini");
 +    if (format == "ini" || format == "retroarch_cfg") applyLines(t, rule, state);
 +    else if (format == "flycast_mapping") applyFlycast(t, rule);
-+    else if (format == "xml_prefs") applyXmlPrefs(t, rule);
++    else if (format == "xml_prefs") applyXmlPrefs(t, rule, state);
 +    else if (format == "melonds_mapper") applyMelonds(t, rule, state);
++    else if (format == "json_keys") applyJsonKeys(t, rule, state);
 +    else ALOGW("hotkeys: %s: unknown provision format %s", path.c_str(), format.c_str());
 +}
 +
@@ -53745,10 +53972,10 @@ index 88e7cae6699..cc1f5e2680a 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..7d6dd35d7ff
+index 00000000000..ba516bbadbf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1444 @@
+@@ -0,0 +1,1446 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -54036,8 +54263,10 @@ index 00000000000..7d6dd35d7ff
 +    ui->scene = bmart::sceneFor(ui->result, ui->pad);
 +    ui->scene.pal = pal;
 +    ui->pal = pal;
-+    ui->table = false;
-+    ui->view = 0;
++    // Not mapped: a drawing of "Name: —" chips says only what the hint says, at a third of the size
++    // (owner, test 54: "unreadable"). Open on the table (the last view); Y goes to the drawing.
++    ui->table = ui->result.source == bmap::Source::kNotMapped && !ui->result.drawing.empty();
++    ui->view = ui->table ? ui->result.views.size() + 1 : 0;
 +    (void)w; (void)h;
 +    return true;
 +}
@@ -261740,10 +261969,10 @@ index 00000000000..a8b031b1e5c
 +    main(sys.argv[1], sys.argv[2])
 diff --git a/frameworks/base/cmds/gammaos-nano/tools/nano_buttonmap.cpp b/frameworks/base/cmds/gammaos-nano/tools/nano_buttonmap.cpp
 new file mode 100644
-index 00000000000..243b05fa758
+index 00000000000..5c4dded886c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/tools/nano_buttonmap.cpp
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,150 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -261857,7 +262086,9 @@ index 00000000000..243b05fa758
 +        const bmart::Palette pal = scene.pal;
 +        scene = bmart::sceneFor(r, pad);
 +        scene.pal = pal;
-+        scene.table = r.drawing.empty() || v.getBool("table");
++        // As Nano opens it: not mapped opens on the table (the drawing is one Y away; "drawing": true).
++        scene.table = r.drawing.empty() || v.getBool("table") ||
++                      (r.source == bmap::Source::kNotMapped && !v.getBool("drawing"));
 +        if (!i18n.empty()) {
 +            std::string text;
 +            if (!readFile(i18n, &text)) { perror(i18n.c_str()); return 1; }
@@ -265448,7 +265679,7 @@ index dae7c7e0c77..37c5f7bfd2b 100644
          // Instant Apps cannot use FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS
          if (callerInstantApp) {
 diff --git a/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java b/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java
-index 150f406321f..706d2227397 100644
+index 150f406321f..b24f51f4bc1 100644
 --- a/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java
 +++ b/frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java
 @@ -1579,6 +1579,113 @@ public final class CachedAppOptimizer {
@@ -265579,6 +265810,23 @@ index 150f406321f..706d2227397 100644
              Slog.d(TAG_AM, "quick sync unfreeze " + pid + " for " +  reason);
              try {
                  freezeBinder(pid, false, FREEZE_BINDER_TIMEOUT_MS);
+@@ -2577,6 +2691,16 @@ public final class CachedAppOptimizer {
+                     ProcessRecord proc = mFrozenProcesses.get(pid);
+                     // The process might have been killed or unfrozen by others
+                     if (proc != null && proc.getThread() != null && !proc.isKilledByAm()) {
++                        // Thimsy (PLAN.md D6): an app Nano suspended for its overlay is resumed when
++                        // the overlay closes, never killed, for a binder call it got while frozen
++                        // (thimsyResumeLSP); the caller already had its error. Killing it here (the
++                        // freezer's binder-error check runs over every frozen process) restarted the
++                        // game behind the menu: hakuX, whose core is a second process, owner test 54.
++                        if (proc.mOptRecord.isFreezeSticky()) {
++                            Slog.i(TAG_AM, "Thimsy: " + pid + " " + proc.processName
++                                    + " is suspended for Nano: not killed (" + reason + ")");
++                            return;
++                        }
+                         proc.killLocked(reason, reasonCode, subReason, true);
+                     }
+                 }
 diff --git a/frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java b/frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java
 index 12bdc19672b..3727e4d4508 100644
 --- a/frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java
@@ -275103,6 +275351,47 @@ index 559798a3466..d6790b5a638 100644
          // If it's null, show() would have returned false
          checkNotNull(mStatusBar, "Cannot hide toast that wasn't shown");
  
+diff --git a/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java b/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java
+index 45bf473db69..608dc506d94 100644
+--- a/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java
++++ b/frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java
+@@ -628,9 +628,34 @@ public class ComputerEngine implements Computer {
+                     list, false, originalIntent, resolvedType, filterCallingUid);
+         }
+ 
+-        return skipPostResolution ? list : applyPostResolutionFilter(
++        // Thimsy: after the visibility filter, so a caller that cannot see the installer keeps what it sees.
++        return skipPostResolution ? list : thimsyApkToInstallerOnly(applyPostResolutionFilter(
+                 list, instantAppPkgName, allowDynamicSplits, filterCallingUid,
+-                resolveForStart, userId, intent);
++                resolveForStart, userId, intent), resolvedType);
++    }
++
++    /**
++     * Thimsy (owner, test 54: "apks should always install with the package manager"): an APK opened from a file
++     * manager or a download (an implicit intent typed as an APK) goes to the package installer alone when it is
++     * among the answers. An app that takes every file (hakuX's VIEW filter is any type) is not offered beside it, so
++     * there is no chooser. Without the installer among them (none yet, early in boot) the answers stay as they are.
++     */
++    private List<ResolveInfo> thimsyApkToInstallerOnly(List<ResolveInfo> list, String resolvedType) {
++        if (list == null || list.size() < 2
++                || !"application/vnd.android.package-archive".equals(resolvedType)) {
++            return list;
++        }
++        final String installer = mService != null ? mService.mRequiredInstallerPackage : null;
++        if (installer == null) return list;
++        List<ResolveInfo> only = null;
++        for (int i = 0; i < list.size(); i++) {
++            final ResolveInfo ri = list.get(i);
++            if (ri.activityInfo != null && installer.equals(ri.activityInfo.packageName)) {
++                if (only == null) only = new ArrayList<>(1);
++                only.add(ri);
++            }
++        }
++        return only != null ? only : list;
+     }
+ 
+     @NonNull
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 index 0d7e69d0a6b..148680ab3be 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java

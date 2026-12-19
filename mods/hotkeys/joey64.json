@@ -10,5 +10,18 @@
     "rewind": {"driver": "none"},
     "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 5000},
     "disc_next": {"driver": "none"}
-  }
+  },
+  "provision": [
+    {
+      "file": "/data/data/com.joeysretro.joey64/files/video/all.json",
+      "format": "json_keys",
+      "mode": "once",
+      "always": true,
+      "mkdir": true,
+      "template": "{}\n",
+      "values": {
+        "shader": "sharp"
+      }
+    }
+  ]
 }

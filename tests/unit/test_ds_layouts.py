@@ -234,7 +234,12 @@ class Engine(util.TestCase):
                      "Provision.WatermelonDsL3R3OffWhenTheUserLaterUsesTheKey",
                      "Provision.AzaharL3R3OffWhenTheUserLaterUsesTheButton",
                      # merged with hkfirst53 (dslayout53-9): a key in a user's chord is in use too
-                     "Provision.WatermelonDsL3R3ChordCountsAsInUse"):
+                     "Provision.WatermelonDsL3R3ChordCountsAsInUse",
+                     # owner54-6: sharp-bilinear-simple, set once
+                     "Provision.YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick",
+                     "Provision.PpssppSharpBilinearUpscalerOnceAndOffStaysOff",
+                     "Provision.DolphinSharpBilinearResamplingOnce", "Provision.Joey64SharpPixelsOnceInItsVideoFile",
+                     "Provision.RetroArchGlobalPresetsMadeOnceAndShadersOn"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertFalse(re.search(r"FAILED", proc.stdout))
 
@@ -335,7 +340,7 @@ class ScreenProfiles(util.TestCase):
                      "p.seedlessVersion = pkg == kSeedlessPkg ? versionCode(kSeedlessPkg) : -1;",
                      # Dual with the panel as the main screen, and two built-in screens (AYN Thor class)
                      "s.panelMain = true;", "s.secondBuiltIn = true;",
-                     "property_get_bool(kMelonShaderProp, false)", "property_get_bool(kAzaharShaderProp, false)",
+                     "property_get_bool(kMelonShaderProp, true)", "property_get_bool(kAzaharShaderProp, false)",
                      "property_get_bool(kSeedlessDualProp, false)", '"ds layouts: %s %s, %s %dx%d%s, %s%s, %ld ms"',
                      "nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike("):
             self.assertIn(want, src)

@@ -52,7 +52,9 @@ def action_keys(spec):
 
 
 def ra_values():
-    rules = [r for r in profiles()["retroarch"].get("provision", []) if r.get("file") == RA_CONFIG]
+    # The hotkey rules; the shader setting on the same file is a "once" rule with its own test (owner54-6).
+    rules = [r for r in profiles()["retroarch"].get("provision", [])
+             if r.get("file") == RA_CONFIG and r.get("mode") != "once"]
     values = {}
     for r in rules:
         values.update(r["values"])

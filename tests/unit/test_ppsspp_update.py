@@ -31,7 +31,8 @@ class PpssppUpdate(util.TestCase):
     def test_external_display_is_provisioned_unset_only(self):
         with open(f"{util.MODS}/hotkeys/ppsspp.json") as f:
             profile = json.load(f)
-        rules = [r for r in profile["provision"] if r["file"].endswith("/PSP/SYSTEM/ppsspp.ini")]
+        # The Dual Screen default; the post-processing shader on the same file is a "once" rule (owner54-6).
+        rules = [r for r in profile["provision"] if r["file"].endswith("/PSP/SYSTEM/ppsspp.ini") and r["mode"] != "once"]
         self.assertEqual(len(rules), 1)
         self.assertEqual(rules[0]["section"], "Graphics")
         self.assertEqual(rules[0]["mode"], "ifUnset")

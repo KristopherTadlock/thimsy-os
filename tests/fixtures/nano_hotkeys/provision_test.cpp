@@ -566,3 +566,152 @@ TEST(Provision, AzaharL3R3OffWhenTheUserLaterUsesTheButton) {
     provision("azahar", kAzaharRule, file, state(sc, false));
     EXPECT_EQ(iniValue(slurp(file), "hotkey_swap"), "engine:gamepad,code:106");
 }
+
+// ---- owner54-6: sharp-bilinear-simple set once in the emulators that have shaders ("once" rules).
+
+namespace {
+
+const char kYaba[] = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
+const char kYabaShader[] = "/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.glslp";
+
+// The value of <string name="key"> in a SharedPreferences file, "" when not there.
+std::string prefString(const std::string& t, const std::string& key) {
+    const std::string open = "<string name=\"" + key + "\">";
+    const size_t a = t.find(open);
+    if (a == std::string::npos) return "";
+    const size_t b = t.find("</string>", a);
+    return t.substr(a + open.size(), b - a - open.size());
+}
+
+// The shader the "requires" of the shader rules looks for, beside `local`.
+void shaderBeside(const std::string& app, const char* name) {
+    spit(app + "/" + name, "shaders = 1\n\nshader0 = shaders/sharp-bilinear-simple.glsl\nfilter_linear0 = true\n");
+}
+
+}  // namespace
+
+TEST(Provision, YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/prefs.xml";
+    const std::string sc = app + "/owned";
+    spit(file, std::string(kHead) + "<map>\n    <string name=\"pref_filter\">0</string>\n</map>\n");
+    // No shader in GammaShader yet: nothing is set (and nothing recorded).
+    provision("yabasanshiro2", kYaba, file, state(sc, false));
+    EXPECT_EQ(prefString(slurp(file), "pref_filter"), "0");
+    shaderBeside(app, "sharp-bilinear-simple.glslp");
+    EXPECT_EQ(provision("yabasanshiro2", kYaba, file, state(sc, false)), 1);
+    std::string t = slurp(file);
+    EXPECT_EQ(prefString(t, "pref_filter"), "7");
+    EXPECT_EQ(prefString(t, "pref_custom_shader"), kYabaShader);
+    nanoowned::FileRecord rec;
+    ASSERT_TRUE(nanoowned::fileRecord(sc, file + "#once", &rec));
+    EXPECT_EQ(rec.owner, "settings-once");
+    // The user picks another filter: it stays, run after run.
+    t.replace(t.find(">7<"), 3, ">2<");
+    spit(file, t);
+    provision("yabasanshiro2", kYaba, file, state(sc, false));
+    provision("yabasanshiro2", kYaba, file, state(sc, false));
+    EXPECT_EQ(slurp(file), t);
+    // A sidecar that cannot be written (here a folder in its place): nothing is set, so nothing is forced
+    // again at the next run either.
+    const std::string third = app + "/prefs3.xml";
+    const std::string badSc = app + "/owned-dir";
+    mkdir(badSc.c_str(), 0700);
+    spit(third, std::string(kHead) + "<map>\n    <string name=\"pref_filter\">0</string>\n</map>\n");
+    provision("yabasanshiro2", kYaba, third, state(badSc, false));
+    EXPECT_EQ(prefString(slurp(third), "pref_filter"), "0");
+    // With no sidecar to record it in, a "once" rule sets nothing.
+    const std::string other = app + "/prefs2.xml";
+    spit(other, std::string(kHead) + "<map>\n</map>\n");
+    provision("yabasanshiro2", kYaba, other, nanohotkeys::ProvisionState());
+    EXPECT_EQ(prefString(slurp(other), "pref_filter"), "");
+}
+
+TEST(Provision, PpssppSharpBilinearUpscalerOnceAndOffStaysOff) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/ppsspp.ini";
+    const std::string sc = app + "/owned";
+    spit(file, "[Graphics]\nExternalDisplay = 1\n[PostShaderList]\nPostShader1 = Vignette\n");
+    provision("ppsspp", "${sdcard}/PSP/SYSTEM/ppsspp.ini", file, state(sc, false));
+    std::string t = slurp(file);
+    EXPECT_NE(t.find("[PostShaderList]\nPostShader1 = UpscaleSharpBilinear\n"), std::string::npos) << t;
+    // PPSSPP removes the key when the shader is turned off: Nano does not put it back.
+    t.replace(t.find("PostShader1 = UpscaleSharpBilinear\n"), 35, "");
+    spit(file, t);
+    provision("ppsspp", "${sdcard}/PSP/SYSTEM/ppsspp.ini", file, state(sc, false));
+    EXPECT_EQ(slurp(file), t);
+}
+
+TEST(Provision, DolphinSharpBilinearResamplingOnce) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/GFX.ini";
+    const std::string sc = app + "/owned";
+    spit(file, "[Settings]\nDriverLibName = libvulkan_malisx2.so\n");
+    provision("dolphin", "${sdcard}/Android/data/org.dolphinemu.dolphinemu/files/Config/GFX.ini", file, state(sc, false));
+    EXPECT_EQ(slurp(file), "[Settings]\nDriverLibName = libvulkan_malisx2.so\n[Enhancements]\nOutputResampling = 5\n");
+    // Default picked again (Dolphin drops the key): it stays.
+    spit(file, "[Settings]\nDriverLibName = libvulkan_malisx2.so\n[Enhancements]\n");
+    provision("dolphin", "${sdcard}/Android/data/org.dolphinemu.dolphinemu/files/Config/GFX.ini", file, state(sc, false));
+    EXPECT_EQ(slurp(file), "[Settings]\nDriverLibName = libvulkan_malisx2.so\n[Enhancements]\n");
+}
+
+TEST(Provision, Joey64SharpPixelsOnceInItsVideoFile) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string sc = app + "/owned";
+    // Never opened its Video settings: the file is made (its folder too) with the shader.
+    const std::string file = app + "/video/all.json";
+    provision("joey64", "/data/data/com.joeysretro.joey64/files/video/all.json", file, state(sc, false));
+    njson::Value v;
+    ASSERT_TRUE(njson::parse(slurp(file), &v)) << slurp(file);
+    EXPECT_EQ(v.getString("shader"), "sharp");
+    // The user's pick stays; the other settings are kept.
+    spit(file, "{\"shader\": \"none\", \"aspect\": \"stretch\"}\n");
+    provision("joey64", "/data/data/com.joeysretro.joey64/files/video/all.json", file, state(sc, false));
+    ASSERT_TRUE(njson::parse(slurp(file), &v));
+    EXPECT_EQ(v.getString("shader"), "none");
+    // The file gone (a Clear Data, or storage not mounted yet at boot): never set again, so a missing file
+    // can never force it over the user's pick (review round 3).
+    unlink(file.c_str());
+    provision("joey64", "/data/data/com.joeysretro.joey64/files/video/all.json", file, state(sc, false));
+    EXPECT_FALSE(exists(file));
+    // A file that is not JSON is left alone.
+    const std::string other = app + "/video/bad.json";
+    spit(other, "not json");
+    provision("joey64", "/data/data/com.joeysretro.joey64/files/video/all.json", other, state(sc, false));
+    EXPECT_EQ(slurp(other), "not json");
+}
+
+TEST(Provision, RetroArchGlobalPresetsMadeOnceAndShadersOn) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string sc = app + "/owned";
+    shaderBeside(app, "sharp-bilinear-simple.slangp");
+    shaderBeside(app, "sharp-bilinear-simple.glslp");
+    const std::string slangp = app + "/global.slangp";
+    provision("retroarch", "${sdcard}/RetroArch/config/global.slangp", slangp, state(sc, false));
+    EXPECT_EQ(slurp(slangp),
+              "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.slangp\"\n");
+    // Removed in RetroArch (it deletes the file): not made again.
+    unlink(slangp.c_str());
+    provision("retroarch", "${sdcard}/RetroArch/config/global.slangp", slangp, state(sc, false));
+    EXPECT_FALSE(exists(slangp));
+    // The user's own global preset stays as it is.
+    const std::string glslp = app + "/global.glslp";
+    spit(glslp, "#reference \"mine.glslp\"\n");
+    provision("retroarch", "${sdcard}/RetroArch/config/global.glslp", glslp, state(sc, false));
+    EXPECT_EQ(slurp(glslp), "#reference \"mine.glslp\"\n");
+    // Shaders on once in retroarch.cfg; turned off later, they stay off.
+    const std::string cfg = app + "/retroarch.cfg";
+    spit(cfg, "video_shader_enable = \"false\"\n");
+    provision("retroarch", "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg", cfg, state(sc, false));
+    EXPECT_NE(slurp(cfg).find("video_shader_enable = \"true\""), std::string::npos) << slurp(cfg);
+    std::string t = slurp(cfg);
+    t.replace(t.find("video_shader_enable = \"true\""), 28, "video_shader_enable = \"false\"");
+    spit(cfg, t);
+    provision("retroarch", "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg", cfg, state(sc, false));
+    EXPECT_NE(slurp(cfg).find("video_shader_enable = \"false\""), std::string::npos);
+}

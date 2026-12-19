@@ -5,7 +5,12 @@
 // finds no file and does nothing.
 #pragma once
 
+#include <errno.h>
+#include <stdio.h>
+#include <sys/stat.h>
+
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -31,5 +36,22 @@ struct MameMigration {
 };
 enum class MameMigrated : uint8_t { kDone, kAlreadyDone, kRetroArchRuns, kNoFile, kFailed };
 inline MameMigrated migrateMameProfiles(const MameMigration&, std::vector<std::string>*) { return MameMigrated::kNoFile; }
+// The two writers Nano's shader placement uses (owner54-6), as plain file calls: the folder made when its parent
+// is there; the file written when `may` says yes.
+inline int raMakeDirLike(const std::string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0) return S_ISDIR(st.st_mode) ? 0 : ENOTDIR;
+    return mkdir(path.c_str(), 0771) == 0 ? 0 : errno;
+}
+inline int raReplaceFile(const std::string& path, const std::string& text,
+                         const std::function<bool(bool exists, const std::string& current)>& may) {
+    struct stat st;
+    const bool exists = lstat(path.c_str(), &st) == 0;
+    if (!may(exists, std::string())) return ECANCELED;
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return errno;
+    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    return fclose(f) == 0 && ok ? 0 : EIO;
+}
 }  // namespace nanora
 }  // namespace android
