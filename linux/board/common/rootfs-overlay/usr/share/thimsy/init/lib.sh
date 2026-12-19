@@ -247,6 +247,22 @@ thimsy_build_prop() {
 	done < "$R/usr/share/thimsy/build.props"
 }
 
+# thimsy_own_file FILE / thimsy_own_dir DIR: true when the name is a regular
+# file (a folder) this user (root, in the init scripts) owns, and no link.
+# Root's names in a folder Nano's user may write (the config folder,
+# /run/thimsy: CU-REVIEW-2 and -48) are trusted only while this holds: a name
+# nano made first is a link, another kind of file, or nano's own. Builtins
+# only, as this file must be; making such a name again is each script's own
+# work (rm, then a noclobber create, so a name planted in between is not
+# opened through).
+thimsy_own_file() {
+	[ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]
+}
+
+thimsy_own_dir() {
+	[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]
+}
+
 # --- block devices ---------------------------------------------------------
 
 # thimsy_uevent FILE: UE_* from a /sys/class/block/<name>/uevent file.

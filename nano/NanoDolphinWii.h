@@ -1,0 +1,166 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Thimsy's Wii Remote layouts for Dolphin (wiictl53). Dolphin binds no Wii Remote button on Android
+// ([Wiimote1] in WiimoteNew.ini has only the pad's name, its motion-sensor lines, the extension and
+// rumble), so a Wii game ignores the pad and the button map has nothing to show. This step, run in
+// Nano's provisioning and before a Dolphin launch:
+//  - writes Thimsy's Wii Remote profiles (Config/Profiles/Wiimote/Thimsy *.ini, from
+//    /system/etc/nano_dolphin_wii, which mods/dolphin-wii installs), the pad's name filled in;
+//  - points each game of the table (games.json) at its profile with a 3-letter GameSettings file
+//    ("[Controls] WiimoteProfile1 = Thimsy Classic", and for a Classic Controller game
+//    "[Core] SIDevice0 = 0", the GameCube pad unplugged for that game only), while the Nano setting
+//    "Wii Layouts" (persist.gammaos.dolphin.wii_layouts) is on;
+//  - fills Wii Remote 1 with the Thimsy Nunchuk layout, once, and only when it binds nothing (the
+//    default for every Wii game not in the table): its pad name and rumble lines are kept, its
+//    extension becomes the Nunchuk (an unbound remote's extension is no choice of the user's), and
+//    its motion-sensor lines are dropped only where they are Dolphin's own default text;
+//  - puts that layout back when Dolphin saved a game's Thimsy profile over it (its settings screen,
+//    opened during a game, saves the loaded profile into Wii Remote 1): only the profile of the game
+//    Nano launched last (Places.launchId3, recorded at the launch), once; any other change of Wii
+//    Remote 1 is the user's from then on, never touched again. A Wii Remote 1 still as Thimsy filled
+//    it gets a later version of the layout;
+//  - takes Thimsy's lines out of a game's <ID6>.ini (Dolphin copies the 3-letter file's lines there
+//    when its per-game settings are saved: "WiimoteProfile1 = Thimsy <name>" and, for a Classic
+//    game, "PadType0 = 0") when the switch is off or that profile is gone, never another line.
+// It changes only what is Thimsy's: a profile or game file is replaced or deleted only while its text
+// is one Thimsy wrote (its record in the ownership sidecar, NanoOwnedFiles.h, or a hash of a version
+// Thimsy shipped, games.json "history"). A file the user deleted is not written again (its record
+// says so), and a game file whose profile is gone is deleted with it, so Dolphin never stops at
+// "Selected controller profile does not exist". A user's <ID6>.ini always wins over the 3-letter file.
+// A profile that cannot be written now (a card error) never costs its games their files. While
+// Dolphin has a process only the profiles and the 3-letter files are done (Dolphin reads them when a
+// game starts and never writes them); WiimoteNew.ini and the <ID6>.ini files, which Dolphin writes,
+// wait for the next run. The sidecar is read once a run (not once a file). Both Config
+// folders, through Move Emulator Files' links to the card (owner decision wiictl53-card: unlike
+// gpudef-dolphin-3, Thimsy adds its own files there too). No Android dependency: host-tested.
+#pragma once
+
+#include <cstdint>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace android {
+namespace dolwii {
+
+inline constexpr const char* kOwner = "dolphin-wii";          // the sidecar's owner of every record
+inline constexpr const char* kMarker = "# Thimsy profile v1";
+inline constexpr const char* kGameMarker = "# Thimsy game settings v1";
+inline constexpr const char* kPadToken = "@PAD@";
+inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";
+inline constexpr const char* kSwitchProp = "persist.gammaos.dolphin.wii_layouts";   // "0" off, else on
+inline constexpr const char* kPackage = "org.dolphinemu.dolphinemu";
+inline constexpr const char* kDefaultProfile = "Thimsy Nunchuk";
+// The migration id of the Wii Remote 1 fill: this prefix and the Config folder.
+inline constexpr const char* kFillId = "dolphin-wii-default-v1:";
+
+struct Profile {
+    std::string name;   // "Thimsy Nunchuk" (the file is <name>.ini)
+    std::string text;   // with kPadToken for the pad's name, LF line ends
+};
+struct Game {
+    std::string id3, profile;   // profile "default": no file (Wii Remote 1)
+    int sidevice0 = -1;         // >= 0: [Core] SIDevice0 for that game
+    std::string title;
+};
+struct Shipped {                // games.json "history": every version Thimsy shipped
+    std::string name;           // "Thimsy Nunchuk.ini", "GameSettings/RMC.ini"
+    int version = 0;
+    std::string sha256;
+};
+struct Data {
+    std::vector<Profile> profiles;
+    std::vector<Game> games;
+    std::vector<Shipped> history;
+    const Profile* profile(const std::string& name) const;
+};
+// games.json and the profiles it lists (dir/<file>). False when games.json does not parse, a listed
+// profile is missing, or a profile lacks the marker or [Profile].
+bool loadData(const std::string& dir, Data* out, std::string* why = nullptr);
+bool parseGames(const std::string& json, Data* out);
+
+// ---- texts ----
+
+// What a profile file holds for the pad.
+std::string profileText(const Profile& p, const std::string& padName);
+// A game's 3-letter file.
+std::string gameText(const Game& g);
+// The text a hash is taken over: LF line ends, a last line end, and the name in a Device line
+// "Android/<n>/<name>" put back as kPadToken, whatever the name (padName is no longer needed for
+// that; kept for the callers). So a Thimsy profile written for any pad name, the pad's earlier name
+// too (persist.gammaos.gamepad.device_name changed), hashes as shipped.
+std::string normalized(const std::string& text, const std::string& padName);
+// SHA-256 of normalized(text) (lower-case hex).
+std::string textHash(const std::string& text, const std::string& padName);
+// Whether h is a version Thimsy shipped of name ("Thimsy Nunchuk.ini", "GameSettings/RMC.ini").
+bool shippedHash(const Data& d, const std::string& name, const std::string& h);
+
+// key = value lines of one INI section, in order ("" values kept); absent section: empty.
+std::vector<std::pair<std::string, std::string>> sectionLines(const std::string& text, const std::string& section);
+// A profile's [Profile] lines.
+std::vector<std::pair<std::string, std::string>> profileLines(const Profile& p, const std::string& padName);
+
+// Whether [Wiimote1] binds anything: a non-empty value under Buttons/, D-Pad/, IR/, Shake/, Swing/,
+// Tilt/, Nunchuk/, Classic/ or Hotkeys/ (Dolphin's own lines, the motion sensors and rumble, are not
+// a bind).
+bool wiimoteBound(const std::string& iniText);
+// Whether a [Wiimote1]'s binds are a profile's (keys other than Device, Source and the IMU motion
+// lines, which stay the user's; a setting a profile sets to Dolphin's default, False, None or 0, may
+// be absent, as Dolphin saves it so).
+bool sameBinds(const std::vector<std::pair<std::string, std::string>>& section,
+               const std::vector<std::pair<std::string, std::string>>& profile);
+// Dolphin's default text of an IMU line on Android (WiimoteEmu.cpp LoadDefaults): the 12 lines the
+// fill drops. "" for any other key.
+std::string imuDefault(const std::string& key);
+// The fill (section 3 of the design): text gets [Wiimote1] with the Nunchuk body; *written gets the
+// keys and values added. False (text unchanged) when [Wiimote1] binds something.
+bool fillWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName,
+                  std::vector<std::pair<std::string, std::string>>* written);
+// [Wiimote1]'s binds replaced by the Nunchuk body (Device, Source and the motion-sensor lines kept).
+void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::string& padName);
+// A copy Dolphin made of a game's 3-letter lines in its <ID6>.ini: [Controls] WiimoteProfile1 =
+// profile taken out, and when sidevice0 >= 0 (a Classic game) [Controls] PadType0 and [Core]
+// SIDevice0 of that value with it. False (text unchanged) when the file does not name profile.
+bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0);
+
+// ---- the run; the caller holds nanora::kRaConfigLock ----
+
+struct Root {
+    std::string config;         // Dolphin's Config folder, as root reaches it (through Move's links)
+    std::string gameSettings;   // its GameSettings folder, the same way
+};
+struct Places {
+    std::vector<Root> roots;
+    Data data;
+    std::string padName = "Xbox Wireless Controller";   // persist.gammaos.gamepad.device_name
+    std::string sidecar;                                 // nanoowned::kOwnedFile
+    std::set<std::string> running;                       // packages with a process
+    bool gameLayouts = true;                             // kSwitchProp
+    // The game Nano is about to launch in Dolphin (the first 3 letters of its disc id; "" for a run
+    // that is no launch, or a game whose id is unknown): the leak repair watches for its table
+    // profile in Wii Remote 1 at the next run.
+    std::string launchId3;
+};
+enum class Ran : uint8_t { kDone, kRunning, kNoData };
+struct Result {
+    Ran ran = Ran::kDone;
+    std::vector<std::string> written, removed, notes;
+};
+Result run(const Places& p);
+
+}  // namespace dolwii
+}  // namespace android

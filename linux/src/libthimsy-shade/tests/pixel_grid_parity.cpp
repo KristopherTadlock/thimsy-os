@@ -682,6 +682,29 @@ TEST(PixelGridParity, ToastsAndSnapBack) {
     run(two, half, 2200, 34, 1, &now, "nearest at 2.5");
 }
 
+// SYNC54 slice 8 (nano-144 96912f2c): the shared C lock's reach past its ends is
+// max(1, 0.5*s). The renderengine reference in the patch does not have it yet, so this
+// pins the C rule itself rather than parity with a copy of it; the frame scenarios above
+// still run both trackers bit for bit.
+TEST(PixelGridParity, LockReachPastTheEnds) {
+    EXPECT_EQ(1.0, pg_lock_reach(1.1));
+    EXPECT_EQ(1.0, pg_lock_reach(2.0));
+    EXPECT_EQ(1.125, pg_lock_reach(2.25));
+    EXPECT_EQ(2.25, pg_lock_reach(4.5));
+    // A coarse lock (s = 4.5, origin 10, 100 native pixels: ends at 10 and 460): content
+    // reaching 2 texels past either end is still the locked picture; 3 past is a move.
+    const pg_grid coarse{4.5, 10.0, 100, PG_BILINEAR, 0.0, 0};
+    EXPECT_FALSE(pg_content_outside_lock(&coarse, 8.0, 462.0));
+    EXPECT_FALSE(pg_content_outside_lock(&coarse, 10.0 - 2.25, 460.0 + 2.25));
+    EXPECT_TRUE(pg_content_outside_lock(&coarse, 7.0, 460.0));
+    EXPECT_TRUE(pg_content_outside_lock(&coarse, 10.0, 463.0));
+    // A fine lock keeps the one-texel reach it had.
+    const pg_grid fine{1.25, 10.0, 100, PG_BILINEAR, 0.0, 0};   // ends at 10 and 135
+    EXPECT_FALSE(pg_content_outside_lock(&fine, 9.0, 136.0));
+    EXPECT_TRUE(pg_content_outside_lock(&fine, 8.5, 135.0));
+    EXPECT_TRUE(pg_content_outside_lock(&fine, 10.0, 136.5));
+}
+
 TEST(PixelGridParity, SameGrid) {
     const Tuning t;
     pg_tuning tun;

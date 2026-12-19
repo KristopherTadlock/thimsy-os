@@ -138,6 +138,32 @@ bool isValidPackageName(const std::string& pkg);
 // <package>/<class>, the class ^[A-Za-z0-9_.$]+$ (".Short" form allowed).
 bool isValidComponent(const std::string& comp);
 
+// Opening an app itself (Applications, Android Games, the second screen's app list), as opposed to a
+// game in it. Most apps are started by asking Android for the package's launcher activity. An app
+// that opens its game and its own screen through one component named in the manifest (Flycast: an
+// activity-alias, MainActivity, that is the launcher and the game handler, with the real work in
+// NativeGLActivity) is started by that component, the one a game of it is started with, so opening
+// the app and starting a game take the same route. "" when the package has no entry.
+// <package>/<class>, e.g. "com.flycast.emulator/com.flycast.emulator.MainActivity".
+std::string plainAppComponent(const std::string& pkg);
+
+// The tab separated launch intent (nano_launch_intent.txt) that opens pkg itself: its component with
+// ACTION_MAIN and CATEGORY_LAUNCHER. "" when plainAppComponent has none.
+std::string plainAppIntentTabbed(const std::string& pkg);
+
+// The start of a /bin/sh command that leaves the component to open pkg in $ACT: the table's
+// component, or what Android resolves for the package's launcher activity (empty when it has none).
+// Every `am start` that opens an app itself follows it with `case "$ACT" in */*) am start ... -n "$ACT"`.
+std::string plainAppActCommand(const std::string& pkg);
+
+// YabaSanshiro 2's free app (org.devmiyax.yabasanshioro2) takes a game as a path, FileNameEx; before
+// build 52 Nano's catalog entry for it passed FileNameUri, which the free app refuses from another app
+// (its Pro-only notice, then it closes). A launch template stored from that entry (a system's, a
+// game's own emulator, a Recently Played row) is brought up to date in place: true when it changed.
+// Only that component's template; the Pro app's (yabasanshioro2.pro, FileNameUri {file.uri}) and any
+// other is left as it is. Stored templates are single-space separated (the catalog's normalizeWs).
+bool migrateYaba2Intent(std::string* t);
+
 // One directory name from a downloaded list: ^[A-Za-z0-9._-]{1,64}$, not starting with '.'
 // (so neither "." nor ".." nor a hidden staging dir).
 bool isValidRepoName(const std::string& name);

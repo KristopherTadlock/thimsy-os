@@ -37,6 +37,11 @@ constexpr const char kKeyDisplayMode[] = "persist.gammaos.display.mode";
 constexpr const char kKeyDisplayOutput[] = "sys.thimsy.display.output";
 constexpr const char kKeyDisplayHdmi[] = "sys.thimsy.display.hdmi";
 constexpr const char kKeyDisplayExternal[] = "sys.thimsy.display.external";
+// The DRM facts alone, for Nano's ghost-on-wake rule (NanoDockState.h, SYNC54 slice 6): the
+// listed outputs whose connector reads connected, comma-joined in device.json's order, "-"
+// for none (an empty value is "not published"). The session supplies facts; Nano judges
+// whether a monitor it still names is a ghost.
+constexpr const char kKeyDisplayConnected[] = "sys.thimsy.display.connected";
 // Written by Nano (its Linux Display): what it shows on now (for the log and the tests), and its ask
 // for the panel.
 constexpr const char kKeyDisplayShown[] = "sys.thimsy.display.shown";
@@ -70,6 +75,7 @@ struct DisplayRoute {
     std::string output = kDisplayPanel;   // a connector name, or "panel"
     bool hdmi = false;
     bool external = false;
+    std::vector<std::string> connectedListed;   // the facts: listed outputs reading connected
     std::string why;                      // one line for the session's log
 
     bool operator==(const DisplayRoute& o) const {
@@ -108,8 +114,8 @@ inline DisplayRoute chooseDisplayRoute(const DisplayFacts& f) {
     for (const DisplayOutputSpec& o : f.listed) {
         const auto it = f.connected.find(o.connector);
         if (it != f.connected.end() && it->second) {
-            candidate = o.connector;
-            break;
+            r.connectedListed.push_back(o.connector);
+            if (candidate.empty()) candidate = o.connector;
         }
     }
     if (candidate.empty()) {

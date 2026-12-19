@@ -82,7 +82,7 @@ constexpr const char* kHookLib32 = "/usr/lib32/thimsy/libthimsy-plane.so";
 constexpr const char* kSdlLib = "/usr/lib/libSDL2-2.0.so.0";
 constexpr const char* kSdlLib32 = "/usr/lib32/libSDL2-2.0.so.0";
 constexpr const char* kStageLog = "/run/thimsy/log/stage.log";
-constexpr const char* kGameLog = "/run/thimsy/log/game.log";
+constexpr const char* kGameLog = "/run/thimsy/log/nano/game.log";
 
 constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";

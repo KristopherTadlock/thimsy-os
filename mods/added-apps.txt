@@ -6,14 +6,30 @@
 #   file  <file>  dest=<folder on /sdcard>   url=<download>  sha256=<of the file>  source=<source code>
 #       Copied to that folder.
 
-# Dolphin 2609-197 (GameCube / Wii), a development build. GPL-2.0-or-later.
-apk  dolphin-master-2609-197.apk  name=Dolphin GameCube and Wii emulator  package=org.dolphinemu.dolphinemu  url=https://dl.dolphin-emu.org/builds/03/02/dolphin-master-2609-197.apk  sha256=b3e109bd864cda3bde39ef03a620b044ca2b3a49da25e238c3bf4267482b4937  source=https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61
+# Dolphin 2609-382 (GameCube / Wii), a development build: master at a33da0457
+# (2026-12-14). GPL-2.0-or-later.
+# Thimsy build 3, built from source by tools/dolphin (release variant,
+# arm64-v8a, with the fixes in tools/dolphin/patches: no state saved before a
+# game has started, VSync kept on while the speed limit is off) and mirrored in
+# this repo's releases with its -source.tar.xz and -build-manifest.json.
+# Signed with Thimsy's own Dolphin release key (made 2026-12-16, owner: "use
+# our own key"; certificate SHA-256
+# 1f7911be9580bde27d1214b593ebfad308b94d73dc7037b07fccc3b5e131d037), kept
+# outside git; every later Dolphin build must use the same key (README:
+# "Dolphin from source"). The -testkey APK is only for trying on a Cube,
+# never mirrored. Thimsy shipped upstream's 2609-197 before,
+# signed with Dolphin's key, which Android does not update from this APK:
+# setup replaces it, keeping all its data (mods/45-replace-dolphin.sh,
+# mods/dolphin-replace.hook).
+apk  dolphin-2609-382-a33da0457-thimsy3.apk  name=Dolphin GameCube and Wii emulator  package=org.dolphinemu.dolphinemu  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/dolphin-2609-382-a33da0457-thimsy3.apk  sha256=15cc15d16b0b365f6fca2b457e4e058fec53ef5ba05d603621fed22e1dfe649a  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/dolphin-2609-382-a33da0457-thimsy3-source.tar.xz
 
 # ARMSX2 2.9.2 (PlayStation 2), Android 13+ ARMv8.2 build. GPL-3.0.
 apk  ARMSX2-2.9.2.apk  name=ARMSX2 PS2 emulator  package=com.armsx2  url=https://github.com/ARMSX2/ARMSX2/releases/download/2.9.2/ARMSX2-2.9.2-a13-armv8.2-sdk33.apk  sha256=f0234a6cf40adcaed231cd46f5d27110ece1a42c45a07bd3710df9207e1e9eab  source=https://github.com/ARMSX2/ARMSX2/tree/2.9.2
 
-# Azahar 2126.2 (Nintendo 3DS), vanilla build. GPL-3.0.
-apk  azahar-2126.2.apk  name=Azahar 3DS emulator  package=org.azahar_emu.azahar  url=https://github.com/azahar-emu/azahar/releases/download/2126.2/azahar-android-vanilla-2126.2.apk  sha256=b511d1d38012c5ab0dfdb4479335059bb89ef17acfbf0ba45e79107ed4185ba3  source=https://github.com/azahar-emu/azahar/tree/2126.2
+# Azahar 2127.1.1 (Nintendo 3DS), vanilla build. GPL-3.0-or-later (from 2127.0; the app's About says so).
+# Upstream-signed with the same certificate as 2126.2 (APK v2 signer SHA-256 5ba2563e...0af1), so it
+# updates the installed app in place. The sha256 is the release's own (GitHub's asset digest).
+apk  azahar-2127.1.1.apk  name=Azahar 3DS emulator  package=org.azahar_emu.azahar  url=https://github.com/azahar-emu/azahar/releases/download/2127.1.1/azahar-android-vanilla-2127.1.1.apk  sha256=c344402fd9e512fd2100676cfc758198d9391b418f49020d7ba2c74e64d74c83  source=https://github.com/azahar-emu/azahar/tree/2127.1.1
 
 # Joey64 0.2.14 (Nintendo 64), the default N64 emulator (M64Plus FZ stays installed as a choice). GPL-3.0-or-later
 # (its core is a GPLv2+ fork of Mupen64Plus-Next). arm64-v8a only, Android 10+. Fetched from the project's own
@@ -50,7 +66,7 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # is .pro and must never be mirrored), an alternative to the default Beetle
 # Saturn core (nano-systems.txt). GPL (the source files say version 2 or any
 # later; https://www.yabasanshiro.com/download).
-# Thimsy build 2: its author publishes no APK (only Google Play, the App
+# Thimsy build 7: its author publishes no APK (only Google Play, the App
 # Store and the GPL source), so it is built from that source by
 # tools/yabasanshiro2 (release variant, arm64-v8a, with the edits in
 # tools/yabasanshiro2/patches) and mirrored in this repo's releases with its
@@ -59,12 +75,23 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # Build 1 died as it started (the ads SDK refuses the placeholder app ID);
 # build 2 gives it an ID that belongs to no account (patches/0004), signed
 # with the same throwaway key, so it updates build 1 in place.
+# Build 3 adds Thimsy's hotkeys (patches/0005, F2 save, F4 load, F6 fast
+# forward, F8 exit; mods/hotkeys/yabasanshiro2.json) and one render request
+# at a time (patches/0006), the game code read from a launched file
+# (patches/0007), signed with build 2's key (Docker volume
+# yaba2work), so it updates build 2 in place. Build 4 centres the picture
+# on a square screen (patches/0008), same key. Build 5 makes fast forward as
+# fast as the CPU allows (patches/0009), build 6 adds custom shaders
+# (patches/0010) and build 7 lifts the free build's three-game limit, every
+# game in its list playable (patches/0011, owner 2026-12-17), same key and
+# versionCode (372): each installs over the last with pm install -r, keeping
+# its data.
 # SIGNED WITH A THROWAWAY DEBUG KEY made in the build container, not this
 # project's key: the owner can re-sign the mirrored APK with the project key
 # (README: "YabaSanshiro 2 from source"), which changes the sha256 below, and
 # a copy installed from the first key must then be uninstalled before the
 # re-signed one installs.
-apk  YabaSanshiro2-1.20.55-thimsy2.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy2.apk  sha256=ec5e57ff997ab538e6f91e68c2cda8cc17f15360fee8694a87af1f79df597d94  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy2-source.tar.xz
+apk  YabaSanshiro2-1.20.55-thimsy7.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy7.apk  sha256=ba8fab7f5c3690d8b22a11381e4f3309dd85c583c6478a69982e2ec848694b04  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy7-source.tar.xz
 
 # ScummVM 2026.3.0 (point-and-click adventure games). GPL-3.0-or-later.
 # 2026.4.0 has no Android build yet.
@@ -74,11 +101,11 @@ apk  scummvm-2026.3.0.apk  name=ScummVM  package=org.scummvm.scummvm  url=https:
 # support; preseeds Android Games. GPL-3.0.
 apk  ShatteredPD-v4.0.2-Android.apk  name=Shattered Pixel Dungeon  package=com.shatteredpixel.shatteredpixeldungeon  game=1  url=https://github.com/00-Evan/shattered-pixel-dungeon/releases/download/v4.0.2/ShatteredPD-v4.0.2-Android.apk  sha256=ceef4cdd4beddcb3d85379ac004cb4ab5d918b89dc7366b4ce9c4a3585a5e78e  source=https://github.com/00-Evan/shattered-pixel-dungeon/tree/v4.0.2
 
-# MaliSX2 0.6.1, a Vulkan driver for Mali GPUs (it supports the Mali-G57 of the
+# MaliSX2 0.7.1, a Vulkan driver for Mali GPUs (it supports the Mali-G57 of the
 # T820). MIT. 45-armsx2-malisx2.sh and 45-dolphin-malisx2.sh pre-install and
-# select it in ARMSX2 and Dolphin 2609-197; 47-hakux-folder.sh lists it in
+# select it in ARMSX2 and Dolphin 2609-382; 47-hakux-folder.sh lists it in
 # hakuX's GPU driver screen.
-file  malisx2-0.6.1.zip  dest=GPU Drivers  url=https://github.com/bmdhacks/malisx2/releases/download/v0.6.1/malisx2-0.6.1-9fbc7da290.zip  sha256=1fbdb5dee1217d0f97190a60844f83c4504567c8c6bc6399b5a8843840e99206  source=https://github.com/bmdhacks/malisx2/tree/v0.6.1
+file  malisx2-0.7.1.zip  dest=GPU Drivers  url=https://github.com/bmdhacks/malisx2/releases/download/v0.7.1/malisx2-0.7.1-11f03ca291.zip  sha256=0bbaebb4cad149abd194b0d285d9f9c5f938294a08121544124bda1ef172162f  source=https://github.com/bmdhacks/malisx2/tree/v0.7.1
 
 # PanVK (Mesa 26.3.0-devel, panvk-kbase-android 26.3.1 with Thimsy's RG Cube
 # fixes, test build 8), a full Vulkan 1.4 driver for Mali GPUs, as a driver
