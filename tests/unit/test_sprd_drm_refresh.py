@@ -312,6 +312,14 @@ def get_modes(out, modes, y420=True):
 class Refresh(util.TestCase):
     def setUp(self):
         super().setUp()
+        # Fix G (DP_GONE, build 53) is pinned off: these are its pins before it (PREGONE_SHA256);
+        # test_vendor_patches.py SprdDrmDpGone has the release's.
+        pre = sprd_drm.PREGONE_SHA256
+        pin = mock.patch.multiple(sprd_drm, DP_GONE=False, RELEASE_SHA256=pre["release"],
+                                  TABLE1440_SHA256=pre["table1440"], REFRESH_SHA256=pre["refresh"],
+                                  REFRESH_TABLE1440_SHA256=pre["refresh_table1440"])
+        pin.start()
+        self.addCleanup(pin.stop)
         # The pins below whatever the caller's THIMSY_DP_EDID1440 (build.sh EDID_1440) is.
         env = mock.patch.dict(os.environ)
         env.start()

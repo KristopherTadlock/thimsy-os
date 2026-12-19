@@ -4,7 +4,7 @@
 """Writes (or, with --check, checks) nano/test/fixtures/monitor_policy/cases.tsv.
 
 The cases are nano-144's own monitor-mode rules (GammaosScreenArrangement.java and GammaosEdid.java,
-taken from patches/thimsy/0001-thimsy.patch) run on MonitorPolicyCases.java's inputs, so
+taken from the Thimsy patch) run on MonitorPolicyCases.java's inputs, so
 NanoMonitorPolicy_test can hold Linux's C++ port (nano/NanoMonitorPolicy.cpp) to them line for line
 (docs/linux/DECISIONS.md CU-W40-D7-1). Needs a JDK (javac and java).
 
@@ -19,7 +19,8 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-PATCH = ROOT / "patches" / "thimsy" / "0001-thimsy.patch"
+sys.path.insert(0, str(ROOT / "tools" / "nano-tree"))
+from nanotree.series import read_series_dir  # noqa: E402
 HERE = pathlib.Path(__file__).resolve().parent
 FIXTURE = ROOT / "nano" / "test" / "fixtures" / "monitor_policy" / "cases.tsv"
 JAVA_DIR = "frameworks/base/services/core/java/com/android/server/display/"
@@ -30,17 +31,19 @@ def from_patch(name):
     """The added lines of one new file in the patch."""
     want = "+++ b/" + JAVA_DIR + name
     out, on = [], False
-    with open(PATCH, encoding="utf-8") as f:
-        for line in f:
-            if line.rstrip("\n") == want:
-                on = True
-                continue
-            if on and line.startswith("diff --git"):
-                break
-            if on and line.startswith("+"):
-                out.append(line[1:])
+    patch = read_series_dir(str(ROOT / "patches" / "thimsy"))
+    if patch is None:
+        sys.exit("gen_cases: no Thimsy patch under patches/thimsy/")
+    for line in patch.decode("utf-8").splitlines(keepends=True):
+        if line.rstrip("\n") == want:
+            on = True
+            continue
+        if on and line.startswith("diff --git"):
+            break
+        if on and line.startswith("+"):
+            out.append(line[1:])
     if not out:
-        sys.exit(f"gen_cases: {name} is not in {PATCH}")
+        sys.exit(f"gen_cases: {name} is not in the Thimsy patch")
     return "".join(out)
 
 
