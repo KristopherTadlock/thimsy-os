@@ -155,8 +155,7 @@ def compose(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, out: str,
 def export_siblings(layout: Layout, cfg: Upstream, cache: Cache, out: str) -> List[str]:
     """Write each sibling file (a path in the AOSP tree outside Nano's folder) as the base plus the
     patch's section leave it, under OUT/<path>. Returns the siblings that could not be made."""
-    with open(layout.patch, "rb") as f:
-        patch = Patch.parse(f.read())
+    patch = Patch.parse(layout.read_patch())
     sections = {s.path: s for s in patch.sections}
     missing = []
     for path in cfg.siblings:

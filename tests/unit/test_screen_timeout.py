@@ -11,7 +11,7 @@ slept). Settings > Display > Screen timeout now runs on the menu, with its dim:
   sys.gammaos.nano.own_timeout (NanoIdlePolicy.h, its gtest built here): the framework never sees
   a home's d-pad, stick or touch motion (review44 round 1: the RG Cube's cold-boot home dimmed in use).
 
-Every source is what patches/thimsy/0001-thimsy.patch creates; the wiring is read from its
+Every source is what the Thimsy patch creates; the wiring is read from its
 sections.
 """
 import os
@@ -23,7 +23,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 NANO = "frameworks/base/cmds/gammaos-nano"
 POWER = "frameworks/base/services/core/java/com/android/server/power"
@@ -53,7 +52,7 @@ REL_README = f"{NANO}/test/README.md"
 class ScreenTimeout(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = monaudio.sections(cls.patch)
 
     def new(self, rel):

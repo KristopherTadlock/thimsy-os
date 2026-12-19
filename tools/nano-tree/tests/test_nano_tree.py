@@ -25,6 +25,9 @@ from nanotree.compose import files_problems  # noqa: E402
 from nanotree.config import NanoTreeError, Upstream, glob_regex  # noqa: E402
 from nanotree.patchfile import Patch, first_difference, header_path, sha256, splice  # noqa: E402
 from nanotree.regen import keep_committed_binaries  # noqa: E402
+from nanotree.series import (MAX_PART, manifest_sha, parse_manifest,  # noqa: E402
+                             read_series_dir, series_problems, split_patch,
+                             write_series_dir)
 
 NANO = "frameworks/base/cmds/gammaos-nano"
 SIB = "frameworks/base/cmds/drastic-nano/DsScreenLayout.h"
@@ -232,7 +235,8 @@ class Base(unittest.TestCase):
         g("commit", "-q", "-m", "root (nano-144's history)")
         g("branch", "nano144")
         write(os.path.join(f, ".gitattributes"),
-              b"/nano/** -text\npatches/thimsy/0001-thimsy.patch merge=nanopatch -diff\n"
+              b"/nano/** -text\npatches/thimsy/*.patch merge=nanopatch -diff -text\n"
+              b"patches/thimsy/series merge=nanopatch -diff\n"
               b"tools/nano-tree/block.sha256 merge=nanoblock\n")
         cfg = {
             "repo": pathlib.Path(self.u.dir).as_uri(), "base": self.u.base, "path": NANO,
@@ -264,7 +268,11 @@ class Base(unittest.TestCase):
         return os.path.join(self.f, "nano", *rel.split("/"))
 
     def patch(self) -> bytes:
-        return read(os.path.join(self.f, "patches", "thimsy", "0001-thimsy.patch"))
+        """The logical patch: the series concatenated, or the single file."""
+        return read_series_dir(os.path.join(self.f, "patches", "thimsy"))
+
+    def write_patch(self, data: bytes):
+        write_series_dir(os.path.join(self.f, "patches", "thimsy"), data, NANO + "/")
 
     def index_modes(self):
         out = self.g("ls-files", "-s", "nano").decode().splitlines()
@@ -301,6 +309,54 @@ class Unit(unittest.TestCase):
         with self.assertRaises(NanoTreeError):
             bad.block_range("n/")
         self.assertEqual(len(bad.unsorted()), 1)
+
+    def test_series_split(self):
+        """Parts concatenate to the logical patch exactly, never mix Nano and
+        non-Nano sections, and respect the size cap."""
+        def sec(path, size):
+            head = ("diff --git a/%s b/%s\n" % (path, path)).encode()
+            return head + b"+" + b"x" * (size - len(head) - 2) + b"\n"
+        nano = NANO + "/"
+        data = (b"preamble\n" + sec("frameworks/av/a.c", 1000)
+                + sec(nano + "a.cpp", MAX_PART - 100)
+                + sec(nano + "b.cpp", 1000)
+                + sec(nano + "test/t.cpp", 1000)
+                + sec("packages/apps/A.java", 1000))
+        parts = split_patch(data, nano)
+        self.assertEqual(b"".join(b for _n, b in parts), data)
+        self.assertTrue(all(len(b) <= MAX_PART for _n, b in parts))
+        for _name, body in parts:
+            paths = [s.path for s in Patch.parse(body).sections]
+            self.assertEqual(len({p.startswith(nano) for p in paths}), 1, paths)
+        self.assertEqual([n for n, _b in parts],
+                         ["%04d-%s" % (i, n.split("-", 1)[1])
+                          for i, (n, _b) in enumerate(parts, 1)])
+        # Deterministic: the same bytes split the same way.
+        self.assertEqual(split_patch(data, nano), parts)
+
+    def test_series_manifest_and_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            data = b"diff --git a/a/1 b/a/1\n+x\n"
+            write(os.path.join(d, "0001-thimsy.patch"), data)
+            self.assertEqual(read_series_dir(d), data)  # the old single form
+            names = write_series_dir(d, data, NANO + "/")
+            self.assertFalse(os.path.exists(os.path.join(d, "0001-thimsy.patch")))
+            self.assertEqual(read_series_dir(d), data)
+            self.assertEqual(series_problems(d, NANO + "/"), [])
+            with open(os.path.join(d, "series"), "rb") as f:
+                manifest = f.read()
+            self.assertEqual(parse_manifest(manifest), names)
+            self.assertEqual(manifest_sha(manifest), sha256(data))
+            # A stale part and a hand-edited manifest are both reported.
+            write(os.path.join(d, "0099-stale.patch"), b"diff --git a/a/2 b/a/2\n+y\n")
+            self.assertTrue(any("0099-stale" in p for p in series_problems(d, NANO + "/")))
+            os.remove(os.path.join(d, "0099-stale.patch"))
+            write(os.path.join(d, "series"), manifest.replace(b"sha256: ", b"sha256: 0"))
+            self.assertTrue(series_problems(d, NANO + "/"))
+            with self.assertRaises(NanoTreeError):
+                parse_manifest(b"../escape.patch\n")
+            with self.assertRaises(NanoTreeError):
+                parse_manifest(b"0001-a.patch\n0001-a.patch\n")
 
     def test_first_difference(self):
         self.assertIsNone(first_difference(b"a\nb\n", b"a\nb\n"))
@@ -467,8 +523,7 @@ class Regen(Base):
 
     def test_refuses_a_block_changed_outside_regen(self):
         self.make_fork()
-        path = os.path.join(self.f, "patches", "thimsy", "0001-thimsy.patch")
-        write(path, self.patch().replace(b"+line2 thimsy", b"+line2 hand-edited"))
+        self.write_patch(self.patch().replace(b"+line2 thimsy", b"+line2 hand-edited"))
         rc, out, err = self.tool("regen")
         self.assertEqual(rc, 1)
         self.assertIn("import-patch", err)
@@ -523,6 +578,15 @@ class Imports(Base):
         self.g("commit", "-q", "-am", "nano-144 moves")
         self.g("checkout", "-q", "-")
 
+    def merge_nano144(self):
+        """Merge nano144 (single-file patch) into this branch (series): git
+        stops on the modify/delete of 0001-thimsy.patch, and import-patch
+        finishes it. Returns (merge proc, import rc/out/err)."""
+        mb = self.g("merge-base", "HEAD", "nano144").decode().strip()
+        proc = self.merge("nano144")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return proc, self.tool("import-patch", "--old", mb)
+
     def linux_edit(self, rel, data):
         write(self.nano(rel), data)
         self.assertEqual(self.tool("regen")[0], 0)
@@ -563,20 +627,23 @@ class Imports(Base):
                          Patch.parse(self.u.p1).split_block(NANO + "/")[1])
 
     def test_merge_driver(self):
+        """Merging nano-144 (single-file patch) into the series branch: git
+        stops on the modify/delete, import-patch imports its Nano changes
+        and framework sections and rewrites the series."""
         self.make_fork()
         self.driver()
         self.linux_edit("keep.h", edit_line(read(self.nano("keep.h")), 3, "line3 linux"))
         self.commit_nano144(self.u.p2)
-        proc = subprocess.run(["git", "merge", "--no-edit", "nano144"], cwd=self.f, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE)
-        self.assertNotEqual(proc.returncode, 0, "the driver asks for a review when nano/ changed")
-        self.assertIn(b"nanopatch: nano/ was updated", proc.stderr + proc.stdout)
+        proc, (rc, out, err) = self.merge_nano144()
+        self.assertEqual(rc, 0, err)
         self.assertIn(b"line8 nano144", read(self.nano("a.cpp")))
         self.assertIn(b"line3 linux", read(self.nano("keep.h")))
         merged = self.patch()
         self.assertIn(b"other p2", merged)       # nano-144's framework sections
         self.assertIn(b"+line8 nano144", merged)  # its Nano change, regenerated from nano/
         self.assertIn(b"+line3 linux", merged)    # and the fork's
+        self.assertFalse(os.path.exists(
+            os.path.join(self.f, "patches", "thimsy", "0001-thimsy.patch")))
         self.g("add", "-A")
         self.g("commit", "-q", "--no-edit")
         self.assertEqual(self.tool("regen", "--check")[0], 0)
@@ -586,11 +653,12 @@ class Imports(Base):
         self.driver()
         self.linux_edit("keep.h", edit_line(read(self.nano("keep.h")), 3, "line3 linux"))
         self.commit_nano144(self.u.p3)
-        proc = subprocess.run(["git", "merge", "--no-edit", "nano144"], cwd=self.f, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc, (rc, out, err) = self.merge_nano144()
+        self.assertEqual(rc, 0, err)
         self.assertIn(b"other p3", self.patch())
         self.assertIn(b"+line3 linux", self.patch())
+        self.g("add", "-A")
+        self.g("commit", "-q", "--no-edit")
         self.assertEqual(self.tool("regen", "--check")[0], 0)
 
     def nano144_with(self, nano_changes, tag):
@@ -610,9 +678,9 @@ class Imports(Base):
         self.assertIn("CONFLICT nano/build/NOTES.txt: the incoming patch adds this path, but it is fork-only", err)
         self.g("reset", "-q", "--hard")
         self.g("clean", "-qfd", "--", "nano")
-        proc = self.merge("nano144")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(b"fork-only", proc.stderr + proc.stdout)
+        proc, (rc, out, err) = self.merge_nano144()
+        self.assertEqual(rc, 1)
+        self.assertIn("fork-only", err)
         self.g("merge", "--abort")
 
     def test_regen_refuses_a_block_with_a_fork_only_section(self):
@@ -621,31 +689,32 @@ class Imports(Base):
                b"--- /dev/null\n+++ b/%s/build/x\n@@ -0,0 +1 @@\n+x\n" % ((NANO.encode(),) * 3))
         data = self.patch()
         before, block, after = Patch.parse(data).split_block(NANO + "/")
-        write(os.path.join(self.f, "patches", "thimsy", "0001-thimsy.patch"), before + block + sec + after)
+        self.write_patch(before + block + sec + after)
         rc, out, err = self.tool("regen", "--force")
         self.assertNotEqual(rc, 0)
         self.assertIn("fork-only paths", out + err)
 
     def test_merge_driver_refuses_a_dirty_nano(self):
-        """android-safety-4: nano-144's merge regenerates the block from nano/ on disk, so a stray
-        file there would reach the merge commit; the driver stops instead."""
+        """android-safety-4: finishing nano-144's merge regenerates the block
+        from nano/ on disk, so a stray file there would reach the merge
+        commit; import-patch stops instead."""
         self.make_fork()
         self.driver()
-        self.linux_edit("keep.h", edit_line(read(self.nano("keep.h")), 3, "line3 linux"))   # so git runs the driver
+        self.linux_edit("keep.h", edit_line(read(self.nano("keep.h")), 3, "line3 linux"))
         write(self.nano("stray_test.cpp"), b"int stray;\n")
         write(self.nano("platform/linux/fine.cpp"), b"int fine;\n")   # fork-only: never in the patch
         self.commit_nano144(self.u.p3)
         before = self.patch()
-        proc = self.merge("nano144")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(b"nano/ has uncommitted changes or untracked files (stray_test.cpp)", proc.stderr + proc.stdout)
+        proc, (rc, out, err) = self.merge_nano144()
+        self.assertEqual(rc, 1)
+        self.assertIn("nano/ has unstaged changes or untracked files (stray_test.cpp)", err)
         self.assertNotIn(b"stray_test.cpp", self.patch())
         self.assertNotIn(b"int stray", self.patch())
         self.g("merge", "--abort")
         self.assertEqual(self.patch(), before)
         os.remove(self.nano("stray_test.cpp"))
-        proc = self.merge("nano144")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc, (rc, out, err) = self.merge_nano144()
+        self.assertEqual(rc, 0, err)
         self.assertIn(b"other p3", self.patch())
 
     def step_branch(self, name, edits, outside=None, start="master"):
@@ -654,8 +723,7 @@ class Imports(Base):
         for rel, data in edits.items():
             write(self.nano(rel), data)
         if outside:
-            path = os.path.join(self.f, "patches", "thimsy", "0001-thimsy.patch")
-            write(path, self.patch().replace(*outside))
+            self.write_patch(self.patch().replace(*outside))
         self.assertEqual(self.tool("regen")[0], 0)
         self.g("add", "-A")
         self.g("commit", "-q", "-m", name)

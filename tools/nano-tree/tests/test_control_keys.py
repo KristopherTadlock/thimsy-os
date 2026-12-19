@@ -20,7 +20,7 @@ TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(TOOL_DIR))
 sys.path.insert(0, TOOL_DIR)
 
-from nanotree.config import PATCH_REL, Upstream  # noqa: E402
+from nanotree.config import Layout, Upstream  # noqa: E402
 from nanotree.controlkeys import (check_table, covering_row, cpp_fragment_rows, cpp_rows, derive,  # noqa: E402
                                   effective_cpp_rows, expected_cpp_rows, load_props, load_table, merge_rows,
                                   rc_triggers)
@@ -36,8 +36,7 @@ SESSION_CPP = os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Sessi
 
 
 def _derived():
-    with open(os.path.join(ROOT, *PATCH_REL.split("/")), "rb") as f:
-        patch = f.read()
+    patch = Layout(ROOT).read_patch()
     return derive(NANO, patch, Upstream.load(ROOT).prefix, load_props(PROPS))
 
 
