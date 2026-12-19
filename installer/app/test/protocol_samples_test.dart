@@ -29,6 +29,9 @@ const expected = [
   'error-wrong-device.jsonl',
   'error-device-not-found.jsonl',
   'drivers-failed.jsonl',
+  'storage-dry-run.jsonl',
+  'preseed.jsonl',
+  'error-drive-protected.jsonl',
 ];
 
 class Sample {
@@ -358,4 +361,24 @@ void main() {
       );
     });
   }, skip: Platform.isWindows ? 'the stand-in engine is a shell script' : null);
+
+  test('linux card: storage report, preseed, drive refusal', () {
+    final storage = sample('storage-dry-run.jsonl');
+    final result = storage.of<ResultEvent>().single;
+    expect(result.ok, isTrue);
+    expect(result.data['dry_run'], isTrue);
+    expect(result.data['copied'], contains('ROMs/gb/game.gb'));
+    expect(result.data['unplaced'], contains('mystery.zip'));
+    expect(result.data['kept_changed'], isA<List>());
+    final preseed = sample('preseed.jsonl');
+    expect(preseed.of<ResultEvent>().single.str('profile'), 'medium');
+    final refused = sample('error-drive-protected.jsonl');
+    expect(refused.of<ErrorEvent>().single.code, 'drive_protected');
+    expect(errorTitleFor(l, 'drive_protected'), isNotNull);
+    // The catalog sample's Linux devices parse with their profiles.
+    final cat = sample('catalog.jsonl').of<CatalogEvent>().single.catalog;
+    final arc = cat.devices.firstWhere((d) => d.id == 'anbernic-rg-arc-d');
+    expect(arc.linux, isTrue);
+    expect(arc.linuxProfiles, ['small', 'medium']);
+  });
 }
