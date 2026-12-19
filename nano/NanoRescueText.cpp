@@ -22,7 +22,6 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
-#include <iterator>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -33,33 +32,73 @@
 namespace android {
 namespace nanorescuetext {
 
+namespace {
+
+std::string lowerAscii(std::string v) {
+    for (char& c : v) c = (char)tolower((unsigned char)c);
+    return v;
+}
+
+// The subtags of a locale, lower-cased ("zh-Hant-TW" -> zh, hant, tw;
+// "es_ES" -> es, es). Empty subtags are dropped.
+std::vector<std::string> subtags(const std::string& locale) {
+    std::vector<std::string> out;
+    size_t at = 0;
+    while (at <= locale.size()) {
+        const size_t sep = locale.find_first_of("-_", at);
+        const std::string part = lowerAscii(
+            locale.substr(at, sep == std::string::npos ? sep : sep - at));
+        if (!part.empty()) out.push_back(part);
+        if (sep == std::string::npos) break;
+        at = sep + 1;
+    }
+    return out;
+}
+
+bool hasSubtag(const std::vector<std::string>& tags, const char* want) {
+    return std::find(tags.begin(), tags.end(), want) != tags.end();
+}
+
+}  // namespace
+
 std::vector<Font> fontsFor(const std::string& lang) {
     std::vector<Font> fonts{{"/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", 0},
                             {"/system/fonts/Roboto-Regular.ttf", 0}};
-    const std::string l = lang.substr(0, 2);
+    const std::vector<std::string> tags = subtags(lang);
+    const std::string l = tags.empty() ? "" : tags[0];
     // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
     if (l == "ja") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 0});
     else if (l == "ko") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 1});
-    else if (lang == "zh-tw") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 3});
+    else if (l == "zh" && (hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
+                           hasSubtag(tags, "mo") || hasSubtag(tags, "hant")))
+        fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 3});
     else if (l == "zh") fonts.push_back({"/system/fonts/NotoSansCJK-Regular.ttc", 2});
     else if (l == "ar") fonts.push_back({"/system/fonts/NotoNaskhArabic-Regular.ttf", 0});
-    else if (l == "he") fonts.push_back({"/system/fonts/NotoSansHebrew-Regular.ttf", 0});
+    else if (l == "he" || l == "iw") fonts.push_back({"/system/fonts/NotoSansHebrew-Regular.ttf", 0});
     else if (l == "th") fonts.push_back({"/system/fonts/NotoSansThai-Regular.ttf", 0});
     return fonts;
 }
 
 std::string localeCode(const std::string& persistSysLocale) {
-    std::string lang = persistSysLocale.substr(0, persistSysLocale.find('-'));
-    for (char& c : lang) c = (char)tolower((unsigned char)c);
-    if (lang == "iw") lang = "he";
+    if (!persistSysLocale.empty() &&
+        (persistSysLocale[0] == '-' || persistSysLocale[0] == '_'))
+        return "en";   // a region with no language names no language
+    const std::vector<std::string> tags = subtags(persistSysLocale);
+    std::string lang = tags.empty() ? "" : tags[0];
+    // The code names a translation file (i18nLoad): only a plain language
+    // code may through, never a path. Anything else is English, as an
+    // unknown language is in nanoInitLocaleFromSystem.
+    if (lang.size() < 2 || lang.size() > 3 ||
+        lang.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos)
+        return "en";
+    if (lang == "iw") lang = "he";   // Android's older spellings
     if (lang == "no") lang = "nb";
     if (lang == "zh") {
-        const bool tw = persistSysLocale.find("TW") != std::string::npos ||
-                        persistSysLocale.find("HK") != std::string::npos ||
-                        persistSysLocale.find("Hant") != std::string::npos;
+        const bool tw = hasSubtag(tags, "tw") || hasSubtag(tags, "hk") ||
+                        hasSubtag(tags, "mo") || hasSubtag(tags, "hant");
         return tw ? "zh-tw" : "zh-cn";
     }
-    return lang.empty() ? "en" : lang;
+    return lang;
 }
 
 struct Text::Impl {
@@ -79,6 +118,7 @@ struct Text::Impl {
             return false;
         }
         for (const Font& font : fonts) addFace(font);
+        if (faces.empty()) unload();   // no face: no library held either
         return !faces.empty();
     }
 
@@ -119,12 +159,18 @@ struct Text::Impl {
     }
 
     void addFace(const Font& font) {
-        std::ifstream in(font.path, std::ios::binary);
+        if (font.index < 0) return;
+        std::ifstream in(font.path, std::ios::binary | std::ios::ate);
         if (!in) return;
+        const std::streamoff size = in.tellg();
+        // The CJK collection is the largest shipped font by far; a file
+        // past this is not one of them, and its bytes are locked memory.
+        if (size <= 0 || size > ((std::streamoff)256 << 20)) return;
         auto f = std::make_unique<Face>();
-        f->data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        if (f->data.empty() ||
-            FT_New_Memory_Face(lib, f->data.data(), (FT_Long)f->data.size(), font.index, &f->face) != 0)
+        f->data.resize((size_t)size);
+        in.seekg(0);
+        if (!in.read((char*)f->data.data(), size)) return;
+        if (FT_New_Memory_Face(lib, f->data.data(), (FT_Long)f->data.size(), font.index, &f->face) != 0)
             return;
         faces.push_back(std::move(f));
     }
@@ -149,22 +195,21 @@ struct Text::Impl {
     void setSize(FT_Face face, int pxHeight) {
         for (auto& f : faces) {
             if (f->face != face) continue;
-            if (f->size != pxHeight) {
-                FT_Set_Pixel_Sizes(face, 0, std::max(1, pxHeight * 13 / 16));
-                f->size = pxHeight;
-            }
+            if (f->size != pxHeight &&
+                FT_Set_Pixel_Sizes(face, 0, std::max(1, pxHeight * 13 / 16)) == 0)
+                f->size = pxHeight;   // a failed set is retried, not remembered
             return;
         }
     }
 
     int advance(const std::u32string& cps, int pxHeight) {
-        int w = 0;
+        long w = 0;   // a long label at a large size must not wrap the width
         for (char32_t cp : cps) {
             FT_Face f = faceFor(cp);
             setSize(f, pxHeight);
             if (FT_Load_Char(f, cp, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) w += (int)(f->glyph->advance.x >> 6);
         }
-        return w;
+        return (int)std::max(0L, std::min(w, 1L << 20));
     }
 
     FT_Library lib = nullptr;
@@ -184,15 +229,25 @@ bool Text::loadFonts(const std::vector<Font>& fonts) {
 size_t Text::faceCount() const { return mImpl->faces.size(); }
 
 std::string Text::translate(const char* key) const {
+    if (!key) return "";
     return mFt ? std::string(trDyn(key)) : std::string(key);
 }
 
+namespace {
+// The menu's text height comes from the screen; anything past this is a
+// caller bug, and an unbounded height is an unbounded alpha image.
+constexpr int kMaxPxHeight = 512;
+int clampedPx(int pxHeight) { return std::min(pxHeight, kMaxPxHeight); }
+}  // namespace
+
 nanoraster::AlphaImage Text::render(const std::string& utf8, int pxHeight) {
+    pxHeight = clampedPx(pxHeight);
     if (!mFt || pxHeight <= 0) return mBitmap.render(utf8, pxHeight);
     return mImpl->render(utf8, pxHeight);
 }
 
 int Text::measure(const std::string& utf8, int pxHeight) {
+    pxHeight = clampedPx(pxHeight);
     if (!mFt || pxHeight <= 0) return mBitmap.measure(utf8, pxHeight);
     return mImpl->measure(utf8, pxHeight);
 }

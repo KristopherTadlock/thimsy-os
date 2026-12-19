@@ -44,8 +44,10 @@ struct Font {
 // drawn from the first face that has it.
 std::vector<Font> fontsFor(const std::string& lang);
 
-// persist.sys.locale ("en-US", "zh-Hant-TW", "iw-IL", ...) to Nano's translation file code
-// (nanoInitLocaleFromSystem's rule, as nano-rescue read it). Empty is English.
+// persist.sys.locale ("en-US", "zh-Hant-TW", "iw-IL", ...) to Nano's translation file code:
+// nano-rescue's reading of nanoInitLocaleFromSystem's rule (the language, iw/no spelled the
+// new way, Chinese split by script and region). Empty, and anything that is not a plain
+// language code, is English: the code names a translation file.
 std::string localeCode(const std::string& persistSysLocale);
 
 // Either FreeType or the bitmap font, swapped on a locale change.
@@ -78,6 +80,7 @@ private:
 
 // A locale change whole: its translations (i18nLoad) and its fonts (Text::load), for the
 // persist.sys.locale value given. Returns the translation code loaded, for the caller's log.
+// Call it only while the menu is down, on the thread that renders: it frees the old faces.
 std::string loadLocale(Text& text, const std::string& persistSysLocale);
 
 }  // namespace nanorescuetext
