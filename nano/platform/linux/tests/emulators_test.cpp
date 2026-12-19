@@ -335,6 +335,51 @@ TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
     EXPECT_EQ(l.scummvmExtraDefault, "");
 }
 
+TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
+    // SYNC54 slice 2: the shipped set's writers. Flycast's emu.cfg and PPSSPP's ppsspp.ini
+    // are their definitions' config.main; every Android-only writer answers "" (inert),
+    // Mupen64Plus's package included, and RetroArch's config is the menu's seam.
+    auto def = [](const char* id, std::vector<std::string> pkgs, const char* home, const char* main) {
+        emudefs::Definition d;
+        d.id = id;
+        d.packages = std::move(pkgs);
+        d.configHome = home;
+        d.configMain = main;
+        return d;
+    };
+    const std::vector<emudefs::Definition> defs = {
+        def("flycast", {"com.flycast.emulator"}, "/storage/.config/flycast", "/storage/.config/flycast/emu.cfg"),
+        def("ppsspp", {"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}, "/storage/.config/ppsspp",
+            "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"),
+        def("mupen64plus", {"org.mupen64plusae.v3.fzurita"}, "/storage/.config/mupen64plus",
+            "/storage/.config/mupen64plus/mupen64plus.cfg"),
+        def("retroarch", {"com.retroarch.aarch64"}, "/storage/.config/retroarch",
+            "/storage/.config/retroarch/retroarch.cfg"),
+    };
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "com.flycast.emulator"), "/storage/.config/flycast/emu.cfg");
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "org.ppsspp.ppsspp"),
+              "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini");
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, "org.ppsspp.ppssppgold"),
+              "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini");
+    for (const char* pkg : {"org.mupen64plusae.v3.fzurita",   // M64Plus FZ's library: Android-only
+                            "com.seedlessds.app", "com.joeysretro.joey64", "org.devmiyax.yabasanshioro2",
+                            "com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar",
+                            "me.magnum.melondualds", "com.retroarch.aarch64", "org.scummvm.scummvm",
+                            "com.dsemu.drastic", ""})
+        EXPECT_EQ(nanolinux::romSeedSettingsFileFor(defs, pkg), "") << pkg;
+    // No definition, no file; and a definition cannot point the seeding elsewhere: outside
+    // /storage, outside its config home, another file's name, or through "..".
+    EXPECT_EQ(nanolinux::romSeedSettingsFileFor({}, "com.flycast.emulator"), "");
+    for (const char* main : {"/etc/flycast/emu.cfg", "/storage/.config/other/emu.cfg",
+                             "/storage/.config/flycast/retroarch.cfg",
+                             "/storage/.config/flycast/../ppsspp/emu.cfg",
+                             "/storage/.config/flycast//emu.cfg", "emu.cfg"}) {
+        const std::vector<emudefs::Definition> bad = {
+            def("flycast", {"com.flycast.emulator"}, "/storage/.config/flycast", main)};
+        EXPECT_EQ(nanolinux::romSeedSettingsFileFor(bad, "com.flycast.emulator"), "") << main;
+    }
+}
+
 TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
     // CU-W40-C1-7: RetroArch's unix defaults sit beside its config, so the "default" save and
     // state folders are saves/ and states/ under the frontend definition's config home.

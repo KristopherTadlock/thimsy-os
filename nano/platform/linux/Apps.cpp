@@ -41,5 +41,7 @@ void launchOnDisplay(const std::string& /*stopPackage*/, const std::string& /*pa
 
 bool appPresent(const std::string& /*package*/) { return false; }
 
+const char* plainAppIntentFile() { return ""; }
+
 }  // namespace apps
 }  // namespace nanoseam

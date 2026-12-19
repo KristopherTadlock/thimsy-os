@@ -87,5 +87,12 @@ void launchOnDisplay(const std::string& stopPackage, const std::string& package,
 // records "appPresent <package>" and answers true, as if the launched app were still there.
 bool appPresent(const std::string& package);
 
+// The file a plain-app launch's intent is written to for the framework to read
+// (NanoLaunch.h plainAppIntentTabbed; NanoMenu::launchInstalledApp; SYNC54 slice 2):
+// Android "/data/system/nano_launch_intent.txt", as the shared code named it before.
+// Linux "" (no framework intent file: a definition launch starts the program itself).
+// The host: Android's. Any thread; reads nothing.
+const char* plainAppIntentFile();
+
 }  // namespace apps
 }  // namespace nanoseam

@@ -179,7 +179,7 @@ class RomSeedGlue(util.TestCase):
         self.assertIn(f'"{arm}"', files)
         self.assertIn(f'"{azahar}"', files)
         self.assertIn("/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini", files)
-        self.assertNotIn("shared_prefs", engine.replace("/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", ""))   # Yaba2 version note: slice 2 seam
+        self.assertNotIn("shared_prefs", engine)   # Yaba2 version note behind EmulatorPaths (SYNC54 slice 2)
 
     def test_the_engine_stays_pure(self):
         header, engine = shipped(self, "NanoRomSeed.h", "NanoRomSeed.cpp")
@@ -348,7 +348,7 @@ class RomSeedM64Library(util.TestCase):
         self.assertIn("return nanom64::stillAsRead(p, original, [](const std::string& f, std::string* out) { return sdReadFile(f, out); }) &&\n"
                       "               sdWriteAppFile(p, text);", body)
         self.assertIn("le.writeArt = [](const std::string& p, const std::string& bytes) { return sdWriteAppFile(p, bytes); };", body)
-        self.assertIn("le.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };", body)
+        self.assertIn("le.running = emulatorRunning;", body)   # packageRunning + launcher list (SYNC54 slice 2)
         # No work while a game or app is in front; below the home's threads while it reads.
         self.assertIn("le.stop = m64SomethingInFront;", body)
         self.assertIn("setpriority(PRIO_PROCESS, tid, 10);", body)
@@ -404,7 +404,8 @@ class RomSeedSeedlessAndYaba(util.TestCase):
         self.assertIn("inline constexpr int kYaba2VersionCode = 372;", header)
         self.assertIn("{kYaba2Pkg, {\"saturn\"}},", engine)
         self.assertIn("mergeSeedless, nullptr, false, false, true},", engine)
-        self.assertIn('"/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml", kYaba2VersionCode},', engine)
+        self.assertIn("true, kYaba2VersionCode},", engine)   # the note's path is the seam's (SYNC54 slice 2)
+        self.assertIn("env.versionNoteOf", glue)
         self.assertNotIn("onlyIfThere", engine)
         # Made only when surely not there (no file, no SharedPreferences backup; anything else is not absent), only
         # an app's own settings file, and the write refuses once the file is there.

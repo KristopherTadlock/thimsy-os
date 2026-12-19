@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "NanoHotkeys.h"
+#include "NanoProvisionFile.h"
 #include "NanoJson.h"
 #include "NanoOwnedFiles.h"
 
@@ -502,10 +503,10 @@ TEST(FirstGame, NeverTheAppsOwnFolder) {
     // Whatever "mkdir" says, Nano never makes /data/data/<package> or a folder above it.
     for (const char* d : {"/", "", "/data", "/data/data", "/data/data/", "/data/user", "/data/user/0", "/data/user/10/",
                           "/data/user_de/0"})
-        EXPECT_TRUE(nanohotkeys::isAppDataRoot(d)) << d;
+        EXPECT_TRUE(nanoprovision::isAppDataRoot(d)) << d;
     for (const char* d : {"/data/data/com.armsx2", "/data/user/0/com.armsx2", "/data/user/0x", "/data/media/0",
                           "/data/data/me.magnum.melondualds/files"})
-        EXPECT_FALSE(nanohotkeys::isAppDataRoot(d)) << d;
+        EXPECT_FALSE(nanoprovision::isAppDataRoot(d)) << d;
 }
 
 namespace {
