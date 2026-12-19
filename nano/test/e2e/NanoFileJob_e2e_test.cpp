@@ -19,6 +19,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <vector>
@@ -758,6 +759,63 @@ void putMany(const std::string& dir, int files) {
   put(dir + "/shaders/set0/huge.png", bigText(600 << 10, 'c'));
 }
 
+// A cancel asked for part way, held so the workers cannot finish the job before run() sees it:
+// with several threads they can otherwise copy every file while the counting thread waits to run
+// (under load they did, twice), and a cancel asked for at `cancelAt` done is only seen after the
+// last file is counted. io.write holds every write past the first `holdAfter` until run() has
+// polled the cancel, so at most those files and the ones in flight finish; the held writes then
+// go through, so those files still land whole. A write past `holdAfter` + the thread count is a
+// file started after the cancel was seen, in the window before run() sets its halt: it waits out
+// a further two seconds, by when the halt is long set (the blocked workers free the CPU for the
+// counting thread), so a descheduled counting thread cannot let the job run to the end either.
+// The wait is the join's, and only in that window: usually no worker starts another file.
+struct CancelGate {
+  int cancelAt, holdAfter, threads;
+  std::atomic<int> writes{0}, held{0};
+  std::atomic<bool> wanted{false}, seen{false};
+  int heldPolls = 0;   // cancelled() polls while writes are held and the count is short of cancelAt
+  std::mutex mu;
+  std::set<std::string> heldFiles;   // the .nanocopy paths held at the cancel, under mu
+
+  void install(Hooks& h) {
+    h.copyThreads = threads;
+    h.progress = [this](const Counters& c) { if (c.done >= cancelAt) wanted = true; };
+    h.cancelled = [this]() {
+      // A held write can be an early file whose thread was descheduled before it: the count then
+      // stalls short of cancelAt and the cancel is never asked for. run() polls about every
+      // 100 ms while it waits on that file, so 20 such polls ask for the cancel instead of
+      // waiting for good; holdAfter writes are already through by then, so the job is still
+      // part way, never whole.
+      if (!wanted && held > 0 && ++heldPolls >= 20) wanted = true;
+      if (wanted) seen = true;   // the held writes may go on
+      return wanted.load();
+    };
+    h.io.write = [this](int fd, const void* b, size_t n) -> ssize_t {
+      const int ticket = ++writes;
+      if (ticket > holdAfter) {
+        held++;
+        while (!seen) usleep(1000);
+        // A file held at the cancel goes on whole, however many writes it has left; a file
+        // started after it (its path was never held) waits the two seconds above. At most
+        // `threads` files are held at once, so the first threads tickets past holdAfter are
+        // theirs whatever their paths read as.
+        bool startedAfter = ticket > holdAfter + threads;
+        if (startedAfter) {
+          std::lock_guard<std::mutex> lk(mu);
+          startedAfter = heldFiles.insert(fdPath(fd)).second;
+        } else {
+          std::lock_guard<std::mutex> lk(mu);
+          heldFiles.insert(fdPath(fd));
+        }
+        if (startedAfter)
+          for (int i = 0; i < 2000; i++) usleep(1000);
+        held--;
+      }
+      return ::write(fd, b, n);
+    };
+  }
+};
+
 }  // namespace
 
 TEST_F(FileJob, ManySmallAndAFewBigFilesMoveWhole) {
@@ -895,10 +953,8 @@ TEST_F(FileJob, CancelledPartWayMoveGivesEverythingBack) {
   put(card + "/keep.txt", "the card had this");
   const auto before = listFiles(src);
   Hooks h = testHooks();
-  h.copyThreads = 4;
-  int done = 0;
-  h.progress = [&](const Counters& c) { done = c.done; };
-  h.cancelled = [&]() { return done >= 50; };
+  CancelGate gate{50, 100, 4};   // the cancel at 50 done, held past 100 writes (CancelGate)
+  gate.install(h);
   const Result r = run({movePair()}, h);
   EXPECT_FALSE(r.committed);
   EXPECT_GE(r.counters.done, 50);
@@ -910,37 +966,14 @@ TEST_F(FileJob, CancelledPartWayMoveGivesEverythingBack) {
 }
 
 // Cancelled part way, a copy keeps the files that finished whole and leaves no .nanocopy behind.
-// The copy is held once 200 writes are through, until run() has actually polled the cancel: with
-// 8 threads the workers can otherwise finish all 606 files while the counting thread waits to run
-// (under load it did, twice), and a cancel asked for at 100 done is only seen after the last file
-// is counted. Held, at most the 200 writes' files and the 8 in flight can finish, however the
-// threads are scheduled; the held writes then go through, so those files still land whole.
+// The cancel is asked for at 100 done and held past 200 writes (CancelGate), so the 8 workers
+// cannot finish all 606 files before run() polls it, however the threads are scheduled.
 TEST_F(FileJob, CancelledPartWayCopyLeavesOnlyWholeFiles) {
   putMany(src, 600);
   const auto before = listFiles(src);
   Hooks h = testHooks();
-  h.copyThreads = 8;
-  std::atomic<int> writes{0}, held{0};
-  std::atomic<bool> cancelWanted{false}, cancelSeen{false};
-  int heldPolls = 0;   // cancelled() polls while writes are held and the count has not reached 100
-  h.progress = [&](const Counters& c) { if (c.done >= 100) cancelWanted = true; };
-  h.cancelled = [&]() {
-    // A held write can be an early file whose thread was descheduled before it: the count then
-    // stalls below 100 and the cancel is never asked for. run() polls about every 100 ms while
-    // it waits on that file, so 20 such polls ask for the cancel instead of waiting for good;
-    // 200 writes are already through by then, so the copy is still part way, never whole.
-    if (!cancelWanted && held > 0 && ++heldPolls >= 20) cancelWanted = true;
-    if (cancelWanted) cancelSeen = true;   // the copy may go on: no new file is started now
-    return cancelWanted.load();
-  };
-  h.io.write = [&](int fd, const void* b, size_t n) -> ssize_t {
-    if (++writes > 200 && !cancelSeen) {
-      held++;
-      while (!cancelSeen) usleep(1000);
-      held--;
-    }
-    return ::write(fd, b, n);
-  };
+  CancelGate gate{100, 200, 8};
+  gate.install(h);
   const Result r = run({Pair{src, card}}, h);
   EXPECT_GE(r.counters.done, 100);
   EXPECT_LT(r.counters.done, r.counters.total);
