@@ -7,7 +7,7 @@
 #   scripts/build_144.sh --pac-only        # only the .pac, from out/aosp
 #
 # 1. The 1.4.4 system image is compiled from GammaOS's source with
-#    patches/thimsy/0001-thimsy.patch (scripts/aosp/system.sh), which Docker
+#    the Thimsy patch series (patches/thimsy/, scripts/aosp/system.sh), which Docker
 #    can't do: the tree is about 300 GB. On Windows that runs in a WSL distro
 #    kept for it (THIMSY_AOSP_DISTRO, default thimsy-aosp, as user
 #    THIMSY_AOSP_USER, default builder; set it up as the README says), in
@@ -78,9 +78,10 @@ if ((pac)); then
     [[ -f $OUT/$f ]] || { echo "no out/aosp/$f: compile the system first (without --pac-only)" >&2; exit 1; }
   done
   sed 's/^/  /' "$OUT/manifest.txt"
-  want=$(sha256sum "$ROOT/patches/thimsy/0001-thimsy.patch" | cut -d' ' -f1)
+  . "$ROOT/tools/nano-tree/patch_series.sh"
+  want=$(thimsy_patch_sha "$ROOT")
   grep -qx "patch $want" "$OUT/manifest.txt" || {
-    echo "out/aosp/system.img was built from another version of patches/thimsy/0001-thimsy.patch; compile it again" >&2
+    echo "out/aosp/system.img was built from another version of the Thimsy patch; compile it again" >&2
     exit 1
   }
   env_args=()

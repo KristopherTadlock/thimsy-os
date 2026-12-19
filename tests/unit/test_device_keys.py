@@ -4,7 +4,7 @@ Nano's resolver (NanoDeviceKeys.cpp) is tested in AOSP (gammaos_nano_unit_tests)
 fixture cases the Java one runs here, so the two pick the same keys. So is the hotkey combo
 (hotkey_combo_plan.md): what persist.gammaos.hotkeys.combo resolves to and the chord over a game
 (NanoHotkeyCombo.h, also run on the host by test_nano_units). ThimsyDeviceKeys.java and Nano's
-cases are the ones patches/thimsy/0001-thimsy.patch ships.
+cases are the ones the Thimsy patch ships.
 """
 import json
 import os
@@ -174,7 +174,7 @@ class JavaResolver(util.TestCase):
         if not (cls.javac and cls.java):
             cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         resolver = arrangement.shipped_text(patch, POLICY_REL)
         if not (resolver and os.path.isdir(ORG_JSON)):
             cls.build_error = f"no AOSP tree at {util.AOSP}"
