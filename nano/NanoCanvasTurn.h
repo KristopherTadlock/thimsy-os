@@ -18,8 +18,10 @@
 // the screen at a quarter turn, as the Linux overlay's do (the plane hook shows its buffers at the
 // game's mode, the panel's own, so a 480x640 portrait panel gets a 480x640 canvas). Nano lays the
 // Quick Menu out on the turned size, landscape, and draws it turned into the canvas, as the
-// DRM-direct home draws its panel (drmBuildInstallMatrix). The arithmetic is here, shared by the
-// render paths (NanoMenuDrm.cpp, the host's DrmHost.cpp) and the tests.
+// DRM-direct home draws its panel (drmBuildInstallMatrix), the panel's flip correction included
+// (persist.gammaos.nano.drm_flip_h/_v, read by the home's splash and by the overlay's startScanout).
+// The arithmetic is here, shared by the render paths (NanoMenuDrm.cpp, the host's DrmHost.cpp) and
+// the tests.
 
 #pragma once
 
@@ -52,6 +54,21 @@ inline void canvasMatrix(const float install[4], float out[4]) {
     out[1] = -install[1];
     out[2] = install[2];
     out[3] = -install[3];
+}
+
+// A panel flip key's value (persist.gammaos.nano.drm_flip_h/_v): on when it starts with 1, t, T, y
+// or Y, as drmEarlySplash has always read it; anything else (unset included) is off.
+inline bool panelFlipOn(const std::string& value) {
+    return !value.empty() && (value[0] == '1' || value[0] == 't' || value[0] == 'T' ||
+                              value[0] == 'y' || value[0] == 'Y');
+}
+
+// The panel's flip correction on a column-major mat2, composed on the left as initShaders and
+// drmBuildInstallMatrix do: flip_h mirrors left and right (row 0 negated), flip_v top and bottom
+// (row 1 negated).
+inline void applyPanelFlips(float m[4], bool flipH, bool flipV) {
+    if (flipH) { m[0] = -m[0]; m[2] = -m[2]; }
+    if (flipV) { m[1] = -m[1]; m[3] = -m[3]; }
 }
 
 // The fragment-space turn the full-screen effects sample with on a turned canvas (NanoMenuEffects.cpp):
