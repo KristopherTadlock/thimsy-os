@@ -61,6 +61,17 @@ inline bool swapsAxes(int deg) {
     return d == 90 || d == 270;
 }
 
+// The other half of that fragment-space turn (NanoMenuEffects.cpp): coordSwap alone samples a
+// quarter turn the other way, so a 90-degree turn needs the half turn (both axis flips) on top of
+// the swap, and a 180-degree turn is the half turn alone; 0 and 270 need neither. This is the
+// force-SurfaceFlinger branch's table (its q == 1 and q == 2), device-verified there. On the
+// DRM-direct home it is applied only with the Screen Orientation row's home turn (CU-W40-D4-5):
+// with no home turn the install angle's fragment turn stays nano-144's, swap alone.
+inline bool effectHalfTurn(int deg) {
+    const int d = normalized(deg);
+    return d == 90 || d == 180;
+}
+
 // The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the
 // turn added to the panel's own: the turns Android's WindowManager gives a display whose natural
 // orientation is landscape (DisplayRotation: landscape 0, seascape 180, portrait 270, upside-down

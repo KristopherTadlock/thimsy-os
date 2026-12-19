@@ -14188,7 +14188,12 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         // a mounting given by flags still follows it. 0 on the firmware and for the overlay's canvas.
         nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
     }
-    nanotouch::calibrate(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nx, ny);
+    // The user's osk_touch calibration, when any of its keys is on (the platform's mounting above
+    // was skipped then): the keys state the digitizer against the picture with no home turn, so
+    // the home's Screen Orientation turn is turned back after them, as a mounting by flags is
+    // (CU-W40-D4-5; CU-REVIEW-12). 0 on the firmware and for the overlay's canvas, as above.
+    nanotouch::applyUserCalibration(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY,
+                                    sDrmActive ? sDrmHomeTurnDeg : 0, nx, ny);
     // Follow a runtime display rotation (e.g. force_orientation=portrait over a
     // landscape-native panel) in the SF-composited overlay: the digitizer keeps
     // reporting panel-native axes while mWidth/mHeight become the rotated logical
