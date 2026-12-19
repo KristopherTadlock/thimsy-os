@@ -25,7 +25,9 @@
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000, "note": "shown only with its fresh frame"}
 {"expect_no_event": {"ev": "pause", "op": "pause"}, "note": "the game is not paused for a banner"}
 {"expect_no_event": {"ev": "input", "op": "silence", "on": true}, "note": "the game keeps its pad"}
-{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 15000, "note": "its duration ends: the layer is hidden again"}
-{"expect": {"event": {"ev": "overlay", "op": "crop", "applied": true, "crop": "none"}}, "within_ms": 5000, "note": "and the crop is lifted with the hide"}
+{"expect": {"event": {"ev": "overlay", "op": "crop", "applied": true, "crop": "none"}}, "within_ms": 15000, "note": "its duration ends: the crop is lifted (setCrop's crop event comes before its hide)"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 5000, "note": "and the layer is hidden again"}
+{"expect_no_event": {"ev": "pause", "op": "pause"}, "note": "still no pause, through the banner's whole life"}
+{"expect_no_event": {"ev": "input", "op": "silence", "on": true}, "note": "still no silence either"}
 {"expect": {"exited": false}, "note": "the overlay instance stays parked for the next summon"}
 {"quit": true}

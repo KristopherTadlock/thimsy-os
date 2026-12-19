@@ -195,6 +195,15 @@ def parse(text: str, name: str = "scenario") -> List[Dict[str, Any]]:
     return steps
 
 
+def _check_event_match(v: Any, where: str, what: str) -> None:
+    """An event match (expect's "event", expect_no_event): field values an event can carry.
+    Anything else (a number for "ev", a nested object) matches no event ever, which for
+    expect_no_event would pass while checking nothing."""
+    if not isinstance(v, dict) or not isinstance(v.get("ev"), str) or not v["ev"] or \
+            not all(isinstance(x, (str, int, float, bool)) or x is None for x in v.values()):
+        raise ScenarioError("%s: %s needs \"ev\" and scalar field values" % (where, what))
+
+
 def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     v = step[kind]
     if first != (kind == "boot"):
@@ -247,8 +256,8 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
         if "prop" in v:
             _check_prop_cond(v["prop"], where)
-        if "event" in v and (not isinstance(v["event"], dict) or "ev" not in v["event"]):
-            raise ScenarioError("%s: expect.event needs \"ev\"" % where)
+        if "event" in v:
+            _check_event_match(v["event"], where, "expect.event")
     elif kind in ("expect_prop", "expect_persist"):
         _check_prop_cond(v, where)
         if kind == "expect_persist" and not v["key"].startswith("persist."):
@@ -271,8 +280,7 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
             raise ScenarioError("%s: expect_no_shell lists command prefixes" % where)
     elif kind == "expect_no_event":
-        if not isinstance(v, dict) or "ev" not in v:
-            raise ScenarioError("%s: expect_no_event needs \"ev\"" % where)
+        _check_event_match(v, where, "expect_no_event")
     elif kind == "press":
         key_code(v)
         if "hold_ms" in step and (not isinstance(step["hold_ms"], int) or step["hold_ms"] < 0):

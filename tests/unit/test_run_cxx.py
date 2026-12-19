@@ -29,15 +29,20 @@ exit 0
 MAKE = """#!/bin/sh
 echo "make $*" >> "$CXX_LOG"
 # The scenarios mode checks its two products exist (the headless Makefile SKIPs, succeeding,
-# without its libraries): leave them where the O= argument puts them, unless MAKE_CREATES=0.
-if [ "${MAKE_CREATES:-1}" = 1 ]; then
-  o=""
-  for a in "$@"; do case "$a" in O=*) o=${a#O=} ;; esac; done
-  case " $* " in
-    *" headless "*) mkdir -p "$o/headless" && : >"$o/headless/nano-headless" && chmod +x "$o/headless/nano-headless" ;;
-    *" tools "*) mkdir -p "$o/rel" && : >"$o/rel/thimsy-shade-settings" && chmod +x "$o/rel/thimsy-shade-settings" ;;
-  esac
-fi
+# without its libraries): leave them where the O= argument puts them, as MAKE_CREATES says
+# (1: both, 0: neither, headless or shade: only that one).
+o=""
+for a in "$@"; do case "$a" in O=*) o=${a#O=} ;; esac; done
+case " $* " in
+  *" headless "*)
+    case "${MAKE_CREATES:-1}" in 1|headless)
+      mkdir -p "$o/headless" && : >"$o/headless/nano-headless" && chmod +x "$o/headless/nano-headless" ;;
+    esac ;;
+  *" tools "*)
+    case "${MAKE_CREATES:-1}" in 1|shade)
+      mkdir -p "$o/rel" && : >"$o/rel/thimsy-shade-settings" && chmod +x "$o/rel/thimsy-shade-settings" ;;
+    esac ;;
+esac
 exit 0
 """
 
@@ -86,13 +91,13 @@ class RunCxx(util.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
-    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False):
+    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets=""):
         if composed:
             os.makedirs(self.path("root/work/nano-composed"), exist_ok=True)
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "scenarios"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "MAKE_CREATES": creates, "PYTHON_EXIT": python_exit,
-                             "THIMSY_NANO_ASSETS": "", "THIMSY_NANO_HEADLESS": "",
+                             "THIMSY_NANO_ASSETS": assets, "THIMSY_NANO_HEADLESS": "",
                              "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
                              "THIMSY_TEST_MODE": ""})
         with open(self.log, encoding="utf-8") as f:
@@ -174,6 +179,14 @@ class RunCxx(util.TestCase):
         self.assertFalse([line for line in log if "export-assets" in line], log)
         self.assertIn("assets=]", play[0])
 
+    def test_scenarios_a_relative_assets_folder_is_the_checkouts(self):
+        # Relative to the checkout, not to wherever the WSL copy plays from.
+        proc, log = self.scenarios(assets="rel/assets")
+        self.assertOk(proc)
+        play = [line for line in log if "-k NanoHeadless" in line]
+        self.assertIn("assets=" + self.path("root/rel/assets") + "]", play[0])
+        self.assertFalse([line for line in log if "export-assets" in line], log)
+
     def test_scenarios_exports_assets_from_the_composed_tree(self):
         proc, log = self.scenarios(composed=True)
         self.assertOk(proc)
@@ -188,6 +201,23 @@ class RunCxx(util.TestCase):
         proc, log = self.scenarios(refuse="headless")
         self.assertFails(proc, "FAILED:", "nano-headless(refused)")
         self.assertFalse([line for line in log if line.startswith("python3")], log)
+        # Nor is the shade tool built under the same memory pressure for a mode already failed.
+        self.assertFalse([line for line in log if "libthimsy-shade tools" in line], log)
+
+    def test_scenarios_shade_refused_or_not_built_fails_and_plays_nothing(self):
+        proc, log = self.scenarios(refuse="thimsy-padd")
+        self.assertFails(proc, "FAILED:", "thimsy-shade-settings(refused)")
+        self.assertFalse([line for line in log if line.startswith("python3")], log)
+        proc, log = self.scenarios(creates="headless")
+        self.assertFails(proc, "thimsy-shade-settings: not built", "FAILED:",
+                         "thimsy-shade-settings(not-built)")
+        self.assertFalse([line for line in log if line.startswith("python3")], log)
+
+    def test_scenarios_an_assets_export_failure_fails_and_plays_nothing(self):
+        proc, log = self.scenarios(composed=True, python_exit="1")
+        self.assertFails(proc, "FAILED: nano-assets")
+        self.assertEqual(len([line for line in log if line.startswith("python3")]), 1, log)
+        self.assertFalse([line for line in log if "-k NanoHeadless" in line], log)
 
     def test_scenarios_not_built_fails_and_plays_nothing(self):
         # The headless Makefile SKIPs, succeeding, without DEPS.md's libraries: make returns 0

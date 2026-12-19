@@ -40,6 +40,19 @@ BINARY = os.environ.get("THIMSY_NANO_HEADLESS") or os.path.expanduser(
     "~/.cache/thimsy/nano-host/headless/nano-headless")
 
 
+def scenario_names(only, names, required):
+    """The scenarios NanoHeadless plays: THIMSY_SCENARIO's one, else every one. A name that is
+    not there, or (where the mode requires them) none at all, is an error, not an empty pass:
+    tests/run.sh scenarios is green only when scenarios ran."""
+    if only:
+        if only not in names:
+            raise AssertionError("THIMSY_SCENARIO=%s is not a scenario in %s" % (only, SCENARIOS))
+        return [only]
+    if required and not names:
+        raise AssertionError("no scenarios in %s" % SCENARIOS)
+    return names
+
+
 def load_gen():
     spec = importlib.util.spec_from_file_location("glstub_gen", GEN_PY)
     mod = importlib.util.module_from_spec(spec)
@@ -124,6 +137,22 @@ class ScenarioFormat(util.TestCase):
         # a raise would make.
         self.assertIn("set_prop", kinds["overlay_parked_banner.jsonl"])
         self.assertIn("expect_no_event", kinds["overlay_parked_banner.jsonl"])
+        # The negatives stand after the show and again after the hide, so a pause or a
+        # silence anywhere in the banner's life fails it, not only at its start.
+        steps = nano_scenario.load(os.path.join(SCENARIOS, "overlay_parked_banner.jsonl"))
+        self.assertEqual([s["_kind"] for s in steps].count("expect_no_event"), 4)
+
+    def test_scenario_selection(self):
+        # A THIMSY_SCENARIO typo, or no scenarios where the mode requires them, fails rather
+        # than passing with nothing played (tests/run.sh scenarios).
+        names = ["a.jsonl", "b.jsonl"]
+        self.assertEqual(scenario_names(None, names, True), names)
+        self.assertEqual(scenario_names("b.jsonl", names, True), ["b.jsonl"])
+        with self.assertRaises(AssertionError):
+            scenario_names("typo.jsonl", names, False)
+        with self.assertRaises(AssertionError):
+            scenario_names(None, [], True)
+        self.assertEqual(scenario_names(None, [], False), [])
 
     def test_errors(self):
         bad = [
@@ -164,6 +193,9 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"overlay": "yes"}}',                         # W40-D3c
             '{"boot": {}}\n{"expect_no_event": {"op": "pause"}}',   # needs "ev", as expect.event does
             '{"boot": {}}\n{"expect_no_event": []}',
+            '{"boot": {}}\n{"expect_no_event": {"ev": 7}}',         # matches nothing, checks nothing
+            '{"boot": {}}\n{"expect_no_event": {"ev": "pause", "op": {"x": 1}}}',
+            '{"boot": {}}\n{"expect": {"event": {"ev": ["pause"]}}}',
             '{"boot": {}}\n{"feed": []}',
             '{"boot": {}}\n{"feed": {"summon": 1}}',
             '{"boot": {}}\n{"feed": [{"summon": 4}]}',
@@ -796,10 +828,8 @@ class NanoHeadless(util.TestCase):
         assets = os.environ.get("THIMSY_NANO_ASSETS") or None
         fonts = os.environ.get("THIMSY_NANO_FONTS") or None
         names = sorted(f for f in os.listdir(SCENARIOS) if f.endswith(".jsonl"))
-        only = os.environ.get("THIMSY_SCENARIO")
-        for name in names:
-            if only and name != only:
-                continue
+        required = os.environ.get("THIMSY_SCENARIOS_REQUIRED") == "1"
+        for name in scenario_names(os.environ.get("THIMSY_SCENARIO"), names, required):
             with self.subTest(scenario=name):
                 steps = nano_scenario.load(os.path.join(SCENARIOS, name))
                 run = nano_scenario.HeadlessRun(BINARY, steps, self.path(name[:-6]), assets=assets, fonts=fonts,
