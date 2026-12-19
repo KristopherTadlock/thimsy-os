@@ -63,7 +63,7 @@ mount_base() {
 	is_mounted /dev/pts ||
 		"$MOUNT" -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts "$R/dev/pts"
 	run_dirs || thimsy_warn $TAG "/run/thimsy stays root's: a non-root Nano could not use it"
-	nano_logs || thimsy_warn $TAG "Nano's logs stay root's: nano.log is not cut back"
+	nano_logs || thimsy_warn $TAG "Nano's logs were not made in log/nano: nano.log keeps no older half"
 	root_names
 }
 
@@ -124,14 +124,27 @@ run_dirs() {
 # its own folder, so its ring keeps the older half (nano.log.1).
 nano_logs() {
 	mkdir -p "$R/run/thimsy/log/nano" || return 1
+	# Its parent is root's, so nano cannot have put a link in its place; say so anyway before
+	# the chown and chmod by name.
+	[ -L "$R/run/thimsy/log/nano" ] && return 1
 	"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/log/nano" || return 1
 	chmod 0700 "$R/run/thimsy/log/nano" || return 1
 	set --
 	for _f in nano.log game.log overlay.log rescue.log; do
-		{ :; } >> "$R/run/thimsy/log/nano/$_f" || return 1
-		set -- "$@" "$R/run/thimsy/log/nano/$_f"
+		_p="$R/run/thimsy/log/nano/$_f"
+		# Inside its own folder nano can replace a log's name (a rerun after Nano ran): a link
+		# or a FIFO there is dropped, never followed or waited on, and a missing log is made
+		# with noclobber, so a name that appears meanwhile is not opened through either.
+		if [ -L "$_p" ] || { [ -e "$_p" ] && [ ! -f "$_p" ]; }; then
+			rm -f "$_p" || return 1
+		fi
+		if [ ! -e "$_p" ]; then
+			( set -C; : > "$_p" ) 2>/dev/null || return 1
+		fi
+		set -- "$@" "$_p"
 	done
-	"$CHOWN" "$NANO_ID:$NANO_ID" "$@"
+	# -h: a name swapped for a link since the test above gives away the link, never its target.
+	"$CHOWN" -h "$NANO_ID:$NANO_ID" "$@"
 }
 
 # The names root's scripts write through after Nano runs, in folders Nano's
