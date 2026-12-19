@@ -12,7 +12,7 @@ Cube on 2026-11-27 to 29:
 - SurfaceFlinger aborted on an fdsan error: the NV12 converter's wait() still owned the fence fd
   that Mali closed inside eglCreateSyncKHR. The fd is now released before the call.
 
-Reads the sections of patches/thimsy/0001-thimsy.patch. The inputflinger cases run in the AOSP
+Reads the sections of the Thimsy patch. The inputflinger cases run in the AOSP
 build's inputflinger_tests.
 """
 import re
@@ -21,7 +21,6 @@ from tests import util
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 SERVER = "frameworks/base/services/core/java/com/android/server/"
 GUARD = SERVER + "gammaos/NanoProcessGuard.java"
 SUPERVISOR = SERVER + "wm/ActivityTaskSupervisor.java"
@@ -37,7 +36,7 @@ CHOREOGRAPHER_TESTS = ("MouseEventBeforeTheDeviceIsKnownCreatesPointerController
 
 class NanoMode(dual.Sections):
     def test_androids_launcher_never_runs_in_nano_mode(self):
-        guard = arrangement.new_file(util.slurp(PATCH, text=True), GUARD)
+        guard = arrangement.new_file(util.thimsy_patch(text=True), GUARD)
         self.assertIn('public static final String LAUNCHER3 = "com.android.launcher3";', guard)
         self.assertIn("public static final Set<String> EXTRA = Set.of(SEEDVAULT, LAUNCHER3);", guard)
 
@@ -100,7 +99,7 @@ class Input(dual.Sections):
 
 class SurfaceFlinger(dual.Sections):
     def test_the_fence_fd_is_let_go_before_the_driver_takes_it(self):
-        text = arrangement.new_file(util.slurp(PATCH, text=True), CONVERTER)
+        text = arrangement.new_file(util.thimsy_patch(text=True), CONVERTER)
         body = text[text.index("    void wait(base::unique_fd fd) {"):text.index("    // As SkiaGLRenderEngine::flush.")]
         self.assertIn("const EGLint attribs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fd.release(), EGL_NONE};", body)
         self.assertNotIn("fd.get(), EGL_NONE", body)

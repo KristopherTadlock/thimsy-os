@@ -83,7 +83,7 @@ class Rules(util.TestCase):
         """The files the DS rules write are in the apps' own folders, in a file or folder that is
         one of NanoEmuSync's items (emusync::items, as the patch ships it), so a default set here
         reaches the card's copy."""
-        text, = units.nano_sources(["NanoEmuSync.cpp"], util.slurp(units.PATCH, text=True))
+        text, = units.nano_sources(["NanoEmuSync.cpp"], util.thimsy_patch(text=True))
         if text is None:
             self.skipTest("neither the AOSP tree nor the patch has NanoEmuSync.cpp")
         kept = re.findall(r'\{"[a-z0-9_]+", "([a-z0-9_.]+)", false, "([^"]+)"', text)
@@ -110,7 +110,7 @@ class Sync(util.TestCase):
         the app's copy counted as changed, so they go to the card next time. Each copy goes through
         sdKeepCopy, whose name (sdadopt::keepName, NanoSdAdopt's unit test) never writes over an
         earlier .bak that holds something else."""
-        text, = units.nano_sources(["NanoSdMove.cpp"], util.slurp(units.PATCH, text=True))
+        text, = units.nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
         if text is None:
             self.skipTest("neither the AOSP tree nor the patch has NanoSdMove.cpp")
         body = text[text.index("bool cardBroken = false;"):]
@@ -139,7 +139,7 @@ class Engine(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
                 "NanoProvisionFile.h", "NanoProvisionFile.cpp")
         work = self.path("src")

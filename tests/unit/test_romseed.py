@@ -18,7 +18,7 @@ GAMMAOS = "frameworks/base/services/core/java/com/android/server/gammaos"
 
 
 def shipped(case, *names):
-    patch = util.slurp(arrangement.PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     return units.sources_or_skip(case, list(names), patch)
 
 
@@ -149,7 +149,7 @@ class RomSeedGrantList(util.TestCase):
     def test_every_writer_that_needs_a_grant_is_in_the_grant_list(self):
         """NanoUriGrant.APPS holds exactly the apps Nano gives folders: hakuX, ScummVM, Joey64 (its first-run hook) and the writers with a grant;
         RetroArch (a path) is not in it. Dolphin is, so a tree URI in its ISOPath is readable."""
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         (engine,) = shipped(self, "NanoRomSeed.cpp")
         java = arrangement.shipped_text(patch, f"{GAMMAOS}/NanoUriGrant.java")
         self.assertIsNotNone(java)
@@ -166,7 +166,7 @@ class RomSeedGrantList(util.TestCase):
 
 class RomSeedBuildAndDocs(util.TestCase):
     def test_android_bp_lists_the_sources_and_the_test_runs(self):
-        bp = arrangement.shipped_text(util.slurp(arrangement.PATCH, text=True), f"{NANO}/Android.bp")
+        bp = arrangement.shipped_text(util.thimsy_patch(text=True), f"{NANO}/Android.bp")
         if bp is None:
             self.skipTest("no AOSP tree with Android.bp")
         self.assertEqual(2, bp.count('"NanoRomSeed.cpp"'))   # Nano, and the unit test module

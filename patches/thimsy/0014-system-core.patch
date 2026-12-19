@@ -1,0 +1,1090 @@
+diff --git a/packages/services/Mtp/src/com/android/mtp/MtpService.java b/packages/services/Mtp/src/com/android/mtp/MtpService.java
+index 7301f4d70ab..d6962f52a19 100644
+--- a/packages/services/Mtp/src/com/android/mtp/MtpService.java
++++ b/packages/services/Mtp/src/com/android/mtp/MtpService.java
+@@ -55,6 +55,10 @@ public class MtpService extends Service {
+     private static final String TAG = "MtpService";
+     private static final boolean LOGD = false;
+ 
++    // Thimsy: the manufacturer the MTP DeviceInfo reports (Build.MANUFACTURER is "unknown" on the Cube and
++    // other things read it, so only the MTP string is set here); the model stays Build.MODEL.
++    static final String MTP_MANUFACTURER = "Thimsy";
++
+     // We restrict PTP to these subdirectories
+     private static final String[] PTP_DIRECTORIES = new String[] {
+         Environment.DIRECTORY_DCIM,
+@@ -197,7 +201,7 @@ public class MtpService extends Service {
+ 
+             final MtpServer server =
+                     new MtpServer(database, fd, mPtpMode,
+-                            new OnServerTerminated(), Build.MANUFACTURER,
++                            new OnServerTerminated(), MTP_MANUFACTURER,
+                             Build.MODEL, "1.0");
+             database.setServer(server);
+             sServerHolder = new ServerHolder(server, database);
+diff --git a/system/core/healthd/Android.bp b/system/core/healthd/Android.bp
+index 2425c87741a..781ecf983fc 100644
+--- a/system/core/healthd/Android.bp
++++ b/system/core/healthd/Android.bp
+@@ -7,6 +7,14 @@ cc_defaults {
+     cflags: ["-Wall", "-Werror"],
+     vendor_available: true,
+     recovery_available: true,
++    // For the host build of libbatterymonitor_rescan_test.
++    host_supported: true,
++    target: {
++        host: {
++            // glibc marks write() warn_unused_result; dumpState() ignores it, as bionic allows.
++            cflags: ["-Wno-unused-result"],
++        },
++    },
+     export_include_dirs: ["include"],
+     shared_libs: [
+         "libutils",
+@@ -70,6 +78,7 @@ cc_library_headers {
+     name: "libhealthd_headers",
+     vendor_available: true,
+     recovery_available: true,
++    host_supported: true,
+     export_include_dirs: ["include"],
+     header_libs: ["libbatteryservice_headers"],
+     export_header_lib_headers: ["libbatteryservice_headers"],
+@@ -311,6 +320,33 @@ cc_test {
+     ],
+ }
+ 
++cc_test {
++    name: "libbatterymonitor_rescan_test",
++    host_supported: true,
++    srcs: ["BatteryMonitor_rescan_test.cpp"],
++    cflags: ["-Wall", "-Werror"],
++    static_libs: [
++        "libbatterymonitor",
++        "android.hardware.health-V3-ndk",
++    ],
++    shared_libs: [
++        "libbase",
++        "libbinder_ndk",
++        "libcutils",
++        "libhidlbase",
++        "liblog",
++        "libutils",
++        "android.hardware.health@2.0",
++        "android.hardware.health@2.1",
++    ],
++    test_suites: ["general-tests"],
++    target: {
++        darwin: {
++            enabled: false,
++        },
++    },
++}
++
+ cc_test {
+     name: "libhealthd_charger_test",
+     defaults: ["charger_defaults"],
+@@ -318,6 +354,12 @@ cc_test {
+         "AnimationParser_test.cpp",
+         "healthd_mode_charger_test.cpp"
+     ],
++    // The Light HAL the charger blanks the backlight with (healthd_mode_charger.cpp), as for charger.
++    shared_libs: [
++        "android.hardware.light@2.0",
++        "android.hardware.light-V2-ndk",
++        "libbinder_ndk",
++    ],
+     static_libs: [
+         "android.hardware.health@1.0",
+         "android.hardware.health@2.0",
+diff --git a/system/core/healthd/BatteryMonitor.cpp b/system/core/healthd/BatteryMonitor.cpp
+index fef9838e601..98a99124d80 100644
+--- a/system/core/healthd/BatteryMonitor.cpp
++++ b/system/core/healthd/BatteryMonitor.cpp
+@@ -45,7 +45,7 @@
+ #include <utils/Vector.h>
+ 
+ #define POWER_SUPPLY_SUBSYSTEM "power_supply"
+-#define POWER_SUPPLY_SYSFS_PATH "/sys/class/" POWER_SUPPLY_SUBSYSTEM
++#define POWER_SUPPLY_SYSFS_PATH gPowerSupplySysfsPath
+ #define FAKE_BATTERY_CAPACITY 42
+ #define FAKE_BATTERY_TEMPERATURE 424
+ #define MILLION 1.0e6
+@@ -109,6 +109,13 @@ void translateToHidl(const ::aidl::android::hardware::health::HealthInfo& in,
+ 
+ namespace android {
+ 
++static const char* gPowerSupplySysfsPath = "/sys/class/" POWER_SUPPLY_SUBSYSTEM;
++
++// For BatteryMonitor_rescan_test only: points the scans at a fake sysfs tree.
++void BatteryMonitorSetPowerSupplyPathForTest(const char* path) {
++    gPowerSupplySysfsPath = path;
++}
++
+ template <typename T>
+ struct SysfsStringEnumMap {
+     const char* s;
+@@ -362,6 +369,19 @@ static bool isScopedPowerSupply(const char* name) {
+ }
+ 
+ void BatteryMonitor::updateValues(void) {
++    // init() scans once. The off-mode charger can start before a battery driver that is a vendor
++    // module (the RG Cube's), so until a battery turns up every update looks again. The kernel
++    // lists the battery before it adds its files, so a scan can find it without its status or
++    // capacity: the scans go on until both are known.
++    if (mHealthdConfig != nullptr &&
++        (!mBatteryDevicePresent || mHealthdConfig->batteryStatusPath.empty() ||
++         mHealthdConfig->batteryCapacityPath.empty())) {
++        const bool wasPresent = mBatteryDevicePresent;
++        scanPowerSupplies(false);
++        if (!wasPresent && mBatteryDevicePresent)
++            KLOG_WARNING(LOG_TAG, "battery appeared after start\n");
++    }
++
+     initHealthInfo(mHealthInfo.get());
+ 
+     if (!mHealthdConfig->batteryPresentPath.empty())
+@@ -800,14 +820,16 @@ void BatteryMonitor::dumpState(int fd) {
+     }
+ }
+ 
+-void BatteryMonitor::init(struct healthd_config *hc) {
++// Finds the chargers and the battery under POWER_SUPPLY_SYSFS_PATH. Battery paths already set (by
++// the board's healthd_config, or by an earlier scan) are kept, as init() always did, and so is a
++// battery an earlier scan found: a later scan only fills in the paths it lacked.
++void BatteryMonitor::scanPowerSupplies(bool logErrors) {
+     String8 path;
+-    char pval[PROPERTY_VALUE_MAX];
++    mChargerNames.clear();
+ 
+-    mHealthdConfig = hc;
+     std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(POWER_SUPPLY_SYSFS_PATH), closedir);
+     if (dir == NULL) {
+-        KLOG_ERROR(LOG_TAG, "Could not open %s\n", POWER_SUPPLY_SYSFS_PATH);
++        if (logErrors) KLOG_ERROR(LOG_TAG, "Could not open %s\n", POWER_SUPPLY_SYSFS_PATH);
+     } else {
+         struct dirent* entry;
+ 
+@@ -818,9 +840,9 @@ void BatteryMonitor::init(struct healthd_config *hc) {
+                 continue;
+ 
+             std::vector<String8>::iterator itIgnoreName =
+-                    find(hc->ignorePowerSupplyNames.begin(), hc->ignorePowerSupplyNames.end(),
+-                         String8(name));
+-            if (itIgnoreName != hc->ignorePowerSupplyNames.end())
++                    find(mHealthdConfig->ignorePowerSupplyNames.begin(),
++                         mHealthdConfig->ignorePowerSupplyNames.end(), String8(name));
++            if (itIgnoreName != mHealthdConfig->ignorePowerSupplyNames.end())
+                 continue;
+ 
+             // Look for "type" file in each subdirectory
+@@ -1024,6 +1046,13 @@ void BatteryMonitor::init(struct healthd_config *hc) {
+             }
+         }
+     }
++}
++
++void BatteryMonitor::init(struct healthd_config *hc) {
++    char pval[PROPERTY_VALUE_MAX];
++
++    mHealthdConfig = hc;
++    scanPowerSupplies(true);
+ 
+     // Typically the case for devices which do not have a battery and
+     // and are always plugged into AC mains.
+diff --git a/system/core/healthd/BatteryMonitor_rescan_test.cpp b/system/core/healthd/BatteryMonitor_rescan_test.cpp
+new file mode 100644
+index 00000000000..88e0b8f349b
+--- /dev/null
++++ b/system/core/healthd/BatteryMonitor_rescan_test.cpp
+@@ -0,0 +1,189 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// BatteryMonitor against a fake /sys/class/power_supply: a battery registered after init() (a
++// vendor module loading beside the off-mode charger) is found by a later update.
++
++#include <string.h>
++#include <sys/stat.h>
++
++#include <string>
++
++#include <aidl/android/hardware/health/HealthInfo.h>
++#include <android-base/file.h>
++#include <cutils/klog.h>
++#include <gtest/gtest.h>
++#include <healthd/BatteryMonitor.h>
++
++namespace android {
++void BatteryMonitorSetPowerSupplyPathForTest(const char* path);
++}  // namespace android
++
++static int gAppearedLogs = 0;
++
++#if !defined(__ANDROID__)
++// The host libcutils has no kernel log.
++void klog_write(int, const char* fmt, ...) {
++    if (strstr(fmt, "battery appeared after start")) gAppearedLogs++;
++}
++#endif
++
++using aidl::android::hardware::health::BatteryStatus;
++using android::BatteryMonitor;
++using android::base::WriteStringToFile;
++
++namespace {
++
++class BatteryMonitorRescanTest : public ::testing::Test {
++  protected:
++    void SetUp() override { android::BatteryMonitorSetPowerSupplyPathForTest(root_.path); }
++    void TearDown() override {
++        android::BatteryMonitorSetPowerSupplyPathForTest("/sys/class/power_supply");
++    }
++
++    std::string Dir(const std::string& name) { return std::string(root_.path) + "/" + name; }
++
++    void AddSupply(const std::string& name, const std::string& type) {
++        ASSERT_EQ(0, mkdir(Dir(name).c_str(), 0755));
++        Set(name, "type", type);
++    }
++
++    void Set(const std::string& name, const std::string& attr, const std::string& value) {
++        ASSERT_TRUE(WriteStringToFile(value + "\n", Dir(name) + "/" + attr));
++    }
++
++    void AddBattery(const std::string& name, const std::string& status, int capacity) {
++        AddSupply(name, "Battery");
++        Set(name, "status", status);
++        Set(name, "capacity", std::to_string(capacity));
++        Set(name, "present", "1");
++    }
++
++    void AddUsb(bool online) {
++        AddSupply("usb", "USB");
++        Set("usb", "online", online ? "1" : "0");
++    }
++
++    TemporaryDir root_;
++    healthd_config config_{};
++    BatteryMonitor monitor_;
++};
++
++TEST_F(BatteryMonitorRescanTest, BatteryAfterInitIsFound) {
++    monitor_.init(&config_);
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::UNKNOWN, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(0, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_FALSE(monitor_.isChargerOnline());
++    EXPECT_TRUE(config_.batteryCapacityPath.empty());
++
++    AddUsb(true);
++    AddBattery("battery", "Charging", 50);
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(50, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_TRUE(monitor_.getHealthInfo().batteryPresent);
++    EXPECT_TRUE(monitor_.getHealthInfo().chargerUsbOnline);
++    EXPECT_EQ(Dir("battery") + "/capacity", std::string(config_.batteryCapacityPath.c_str()));
++}
++
++TEST_F(BatteryMonitorRescanTest, FoundBatteryIsKept) {
++    monitor_.init(&config_);
++    AddBattery("battery", "Charging", 50);
++    monitor_.updateValues();
++    ASSERT_EQ(50, monitor_.getHealthInfo().batteryLevel);
++
++    // Once found, the paths stay: a second battery does not replace the first.
++    AddBattery("battery2", "Discharging", 10);
++    Set("battery", "capacity", "51");
++    monitor_.updateValues();
++    monitor_.updateValues();
++    EXPECT_EQ(51, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(Dir("battery") + "/status", std::string(config_.batteryStatusPath.c_str()));
++}
++
++TEST_F(BatteryMonitorRescanTest, BatteryAtInitNeedsNoRescan) {
++    AddBattery("battery", "Full", 100);
++    AddUsb(false);
++    monitor_.init(&config_);
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::FULL, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(100, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_FALSE(monitor_.isChargerOnline());
++
++    Set("usb", "online", "1");
++    monitor_.updateValues();
++    EXPECT_TRUE(monitor_.getHealthInfo().chargerUsbOnline);
++}
++
++TEST_F(BatteryMonitorRescanTest, ChargerOnlineFollowsRescans) {
++    monitor_.init(&config_);
++    AddUsb(true);
++    // Many updates while no battery, each rescanning.
++    for (int i = 0; i < 5; i++) monitor_.updateValues();
++    EXPECT_TRUE(monitor_.getHealthInfo().chargerUsbOnline);
++    EXPECT_FALSE(monitor_.getHealthInfo().chargerAcOnline);
++    Set("usb", "online", "0");
++    monitor_.updateValues();
++    EXPECT_FALSE(monitor_.isChargerOnline());
++}
++
++TEST_F(BatteryMonitorRescanTest, BatteryFilesAfterItsFolderAreFound) {
++    monitor_.init(&config_);
++    const int logsBefore = gAppearedLogs;
++
++    // The kernel lists the battery before it adds the rest of its files.
++    AddSupply("battery", "Battery");
++    monitor_.updateValues();
++    EXPECT_TRUE(monitor_.getHealthInfo().batteryPresent);
++    EXPECT_EQ(BatteryStatus::UNKNOWN, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_TRUE(config_.batteryStatusPath.empty());
++    EXPECT_TRUE(config_.batteryCapacityPath.empty());
++
++    Set("battery", "status", "Charging");
++    Set("battery", "capacity", "50");
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(50, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_EQ(Dir("battery") + "/status", std::string(config_.batteryStatusPath.c_str()));
++    EXPECT_EQ(Dir("battery") + "/capacity", std::string(config_.batteryCapacityPath.c_str()));
++#if !defined(__ANDROID__)
++    EXPECT_EQ(logsBefore + 1, gAppearedLogs);
++#else
++    (void)logsBefore;
++#endif
++
++    // With status and capacity known the scans stop: a file added later is not looked for.
++    Set("battery", "present", "1");
++    monitor_.updateValues();
++    EXPECT_TRUE(config_.batteryPresentPath.empty());
++    EXPECT_TRUE(monitor_.getHealthInfo().batteryPresent);
++}
++
++TEST_F(BatteryMonitorRescanTest, BoardPathsAreKept) {
++    const std::string board = Dir("board_capacity");
++    ASSERT_TRUE(WriteStringToFile("77\n", board));
++    config_.batteryCapacityPath = board.c_str();
++    monitor_.init(&config_);
++    AddBattery("battery", "Charging", 50);
++    monitor_.updateValues();
++    EXPECT_EQ(board, std::string(config_.batteryCapacityPath.c_str()));
++    EXPECT_EQ(77, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++}
++
++}  // namespace
+diff --git a/system/core/healthd/healthd_draw.cpp b/system/core/healthd/healthd_draw.cpp
+index 8ed9fb05093..0da20285663 100644
+--- a/system/core/healthd/healthd_draw.cpp
++++ b/system/core/healthd/healthd_draw.cpp
+@@ -261,13 +261,17 @@ HealthdDraw::HealthdDraw(animation* anim)
+ 
+ HealthdDraw::~HealthdDraw() {}
+ 
++bool HealthdDraw::ShowsUnknown(const animation* anim) {
++    return anim->cur_status == BATTERY_STATUS_UNKNOWN || anim->cur_level < 0 ||
++           anim->num_frames == 0;
++}
++
+ void HealthdDraw::redraw_screen(const animation* batt_anim, GRSurface* surf_unknown) {
+     if (!graphics_available) return;
+     clear_screen();
+ 
+     /* try to display *something* */
+-    if (batt_anim->cur_status == BATTERY_STATUS_UNKNOWN || batt_anim->cur_level < 0 ||
+-        batt_anim->num_frames == 0)
++    if (ShowsUnknown(batt_anim))
+         draw_unknown(surf_unknown);
+     else
+         draw_battery(batt_anim);
+diff --git a/system/core/healthd/healthd_draw.h b/system/core/healthd/healthd_draw.h
+index f2657643182..229adf7601a 100644
+--- a/system/core/healthd/healthd_draw.h
++++ b/system/core/healthd/healthd_draw.h
+@@ -45,6 +45,9 @@ class HealthdDraw {
+ 
+   static std::unique_ptr<HealthdDraw> Create(animation *anim);
+ 
++  // Whether redraw_screen() draws the unknown-battery picture for this animation state.
++  static bool ShowsUnknown(const animation* anim);
++
+  protected:
+   virtual void clear_screen();
+ 
+diff --git a/system/core/healthd/healthd_mode_charger.cpp b/system/core/healthd/healthd_mode_charger.cpp
+index 50cd906dc5f..026fa2b4851 100644
+--- a/system/core/healthd/healthd_mode_charger.cpp
++++ b/system/core/healthd/healthd_mode_charger.cpp
+@@ -912,8 +912,15 @@ void Charger::OnHeartbeat() {
+ }
+ 
+ void Charger::OnHealthInfoChanged(const ChargerHealthInfo& health_info) {
+-    if (!have_battery_state_) {
++    // The first real reading after an unknown one restarts the animation, so a "?" drawn (or
++    // blanked) while the battery driver was still loading gives way to the level. Only the first:
++    // a status read that fails now and then would otherwise light the screen at each recovery.
++    const bool known = health_info.battery_status != BatteryStatus::UNKNOWN;
++    const bool became_known = have_battery_state_ && !had_known_status_ && known;
++    if (known) had_known_status_ = true;
++    if (!have_battery_state_ || became_known) {
+         have_battery_state_ = true;
++        idle_blanked_ = false;
+         next_screen_transition_ = curr_time_ms() - 1;
+         RequestDisableSuspend();
+         reset_animation(&batt_anim_);
+diff --git a/system/core/healthd/healthd_mode_charger_test.cpp b/system/core/healthd/healthd_mode_charger_test.cpp
+index b7aace302df..71863e542e4 100644
+--- a/system/core/healthd/healthd_mode_charger_test.cpp
++++ b/system/core/healthd/healthd_mode_charger_test.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <sysexits.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include <iostream>
+@@ -28,6 +29,7 @@
+ #include <gtest/gtest.h>
+ #include <health/utils.h>
+ 
++#include "healthd_draw.h"
+ #include "healthd_mode_charger_hidl.h"
+ 
+ using android::hardware::Return;
+@@ -179,4 +181,120 @@ TEST(ChargerLoadAnimationRes, Product) {
+     ForkTest("product", std::bind(&ExpectChargerResAt, "/product/etc/res/images/"));
+ }
+ 
++
++// A battery read as unknown at first (its driver still loading) and then known.
++
++class FakeChargerConfiguration : public ChargerConfigurationInterface {
++  public:
++    std::optional<bool> ChargerShouldKeepScreenOn() override { return std::nullopt; }
++    bool ChargerIsOnline() override { return true; }
++    void ChargerInitConfig(healthd_config*) override {}
++    int ChargerRegisterEvent(int, BoundFunction, EventWakeup) override { return 0; }
++    bool ChargerEnableSuspend() override { return false; }
++};
++
++class ChargerTestPeer {
++  public:
++    explicit ChargerTestPeer(Charger* charger) : charger_(charger) {
++        charger_->InitDefaultAnimationFrames();
++        charger_->batt_anim_.frames = charger_->owned_frames_.data();
++        charger_->batt_anim_.num_frames = charger_->owned_frames_.size();
++    }
++    const animation& anim() const { return charger_->batt_anim_; }
++    int64_t next_screen_transition() const { return charger_->next_screen_transition_; }
++    bool idle_blanked() const { return charger_->idle_blanked_; }
++
++    // What UpdateScreenState() takes from the health info as an animation starts, before it draws.
++    void LatchAsAnimationStarts() {
++        charger_->batt_anim_.cur_level = charger_->health_info_.battery_level;
++        charger_->batt_anim_.cur_status = static_cast<int>(charger_->health_info_.battery_status);
++    }
++
++    // The state UpdateScreenState() leaves once the animation's cycles are over and it blanked.
++    void FinishAnimation() {
++        charger_->batt_anim_.cur_cycle = 0;
++        charger_->batt_anim_.cur_frame = 0;
++        charger_->batt_anim_.run = false;
++        charger_->next_screen_transition_ = -1;
++        charger_->screen_blanked_ = true;
++        charger_->idle_blanked_ = true;
++    }
++
++  private:
++    Charger* charger_;
++};
++
++static int64_t NowMs() {
++    timespec tm;
++    clock_gettime(CLOCK_MONOTONIC, &tm);
++    return tm.tv_sec * 1000LL + tm.tv_nsec / 1000000LL;
++}
++
++using aidl::android::hardware::health::BatteryStatus;
++
++TEST(ChargerBatteryAppears, UnknownThenChargingRestartsAnimation) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    peer.LatchAsAnimationStarts();
++    EXPECT_TRUE(HealthdDraw::ShowsUnknown(&peer.anim()));
++    peer.FinishAnimation();
++
++    charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    EXPECT_TRUE(peer.anim().run);
++    EXPECT_EQ(0, peer.anim().cur_cycle);
++    EXPECT_EQ(0, peer.anim().cur_frame);
++    EXPECT_NE(-1, peer.next_screen_transition());
++    EXPECT_LE(peer.next_screen_transition(), NowMs());
++    EXPECT_FALSE(peer.idle_blanked());
++    peer.LatchAsAnimationStarts();
++    EXPECT_EQ(50, peer.anim().cur_level);
++    EXPECT_FALSE(HealthdDraw::ShowsUnknown(&peer.anim()));
++}
++
++TEST(ChargerBatteryAppears, StillUnknownDoesNotRestart) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    peer.FinishAnimation();
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    EXPECT_FALSE(peer.anim().run);
++    EXPECT_EQ(-1, peer.next_screen_transition());
++}
++
++TEST(ChargerBatteryAppears, LaterUnknownReadingDoesNotRestart) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    peer.FinishAnimation();
++
++    // A status read that fails now and then must not light the screen at each recovery.
++    for (int i = 0; i < 3; i++) {
++        charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::UNKNOWN});
++        charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    }
++    EXPECT_FALSE(peer.anim().run);
++    EXPECT_EQ(-1, peer.next_screen_transition());
++    EXPECT_TRUE(peer.idle_blanked());
++}
++
++TEST(ChargerBatteryAppears, KnownUpdateDoesNotRestart) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    peer.FinishAnimation();
++    charger.OnHealthInfoChanged({.battery_level = 51, .battery_status = BatteryStatus::CHARGING});
++    EXPECT_FALSE(peer.anim().run);
++    EXPECT_EQ(-1, peer.next_screen_transition());
++}
++
+ }  // namespace android
+diff --git a/system/core/healthd/include/healthd/BatteryMonitor.h b/system/core/healthd/include/healthd/BatteryMonitor.h
+index b30458d3cc4..9d577f332c0 100644
+--- a/system/core/healthd/include/healthd/BatteryMonitor.h
++++ b/system/core/healthd/include/healthd/BatteryMonitor.h
+@@ -93,6 +93,8 @@ class BatteryMonitor {
+                           const struct healthd_config& healthd_config);
+ 
+   private:
++    void scanPowerSupplies(bool logErrors);
++
+     struct healthd_config *mHealthdConfig;
+     Vector<String8> mChargerNames;
+     bool mBatteryDevicePresent;
+diff --git a/system/core/healthd/include_charger/charger/healthd_mode_charger.h b/system/core/healthd/include_charger/charger/healthd_mode_charger.h
+index 7f1267a63db..9c3d0eee372 100644
+--- a/system/core/healthd/include_charger/charger/healthd_mode_charger.h
++++ b/system/core/healthd/include_charger/charger/healthd_mode_charger.h
+@@ -93,6 +93,8 @@ class Charger {
+                                           GRSurface*** surface);
+ 
+   private:
++    friend class ChargerTestPeer;  // healthd_mode_charger_test.cpp
++
+     void InitDefaultAnimationFrames();
+     void UpdateScreenState(int64_t now);
+     int SetKeyCallback(int code, int value);
+@@ -114,6 +116,7 @@ class Charger {
+     void RestoreBacklight();
+ 
+     bool have_battery_state_ = false;
++    bool had_known_status_ = false;
+     bool backlight_primed_ = false;
+     bool screen_blanked_ = false;
+     bool init_screen_ = false;
+diff --git a/system/core/init/init.cpp b/system/core/init/init.cpp
+index aeccd669692..fb94c804743 100644
+--- a/system/core/init/init.cpp
++++ b/system/core/init/init.cpp
+@@ -943,6 +943,7 @@ int SecondStageMain(int argc, char** argv) {
+ 
+     SetStdioToDevNull(argv);
+     InitKernelLogging(argv);
++    InstallRebootLogger();
+     LOG(INFO) << "init second stage started!";
+ 
+     SelinuxSetupKernelLogging();
+diff --git a/system/core/init/reboot.cpp b/system/core/init/reboot.cpp
+index a9c1e362354..3ef1733d86b 100644
+--- a/system/core/init/reboot.cpp
++++ b/system/core/init/reboot.cpp
+@@ -33,6 +33,7 @@
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ 
++#include <atomic>
+ #include <chrono>
+ #include <memory>
+ #include <set>
+@@ -52,6 +53,7 @@
+ #include <cutils/android_reboot.h>
+ #include <fs_mgr.h>
+ #include <libsnapshot/snapshot.h>
++#include <android/log.h>
+ #include <logwrap/logwrap.h>
+ #include <private/android_filesystem_config.h>
+ #include <selinux/selinux.h>
+@@ -610,9 +612,34 @@ static Result<void> UnmountAllApexes() {
+ // reboot_target Reboot target string like "bootloader". Otherwise, it should be an empty string.
+ // run_fsck Whether to run fsck after umount is done.
+ //
++// Shutdown logs also go to pmsg, which pstore keeps across the restart; the kernel log does not.
++// The logger is installed once at start (InstallRebootLogger), before init has other threads:
++// swapping it in DoReboot could leave it empty for a moment while another thread logs.
++static std::atomic<bool> gShutdownLogsToPmsg{false};
++
++static void KernelAndPmsgLogger(android::base::LogId id, android::base::LogSeverity severity,
++                                const char* tag, const char* file, unsigned int line,
++                                const char* message) {
++    android::base::KernelLogger(id, severity, tag, file, line, message);
++    if (!gShutdownLogsToPmsg.load(std::memory_order_relaxed)) return;
++    static const int kPrio[] = {ANDROID_LOG_VERBOSE, ANDROID_LOG_DEBUG, ANDROID_LOG_INFO,
++                                ANDROID_LOG_WARN,    ANDROID_LOG_ERROR, ANDROID_LOG_FATAL,
++                                ANDROID_LOG_FATAL};
++    const size_t i = static_cast<size_t>(severity);
++    __android_log_message m = {sizeof(__android_log_message), LOG_ID_MAIN,
++                               i < arraysize(kPrio) ? kPrio[i] : ANDROID_LOG_INFO,
++                               "init", file, line, message};
++    __android_log_logd_logger(&m);
++}
++
++void InstallRebootLogger() {
++    android::base::SetLogger(KernelAndPmsgLogger);
++}
++
+ static void DoReboot(unsigned int cmd, const std::string& reason, const std::string& reboot_target,
+                      bool run_fsck) {
+     Timer t;
++    gShutdownLogsToPmsg = true;
+     LOG(INFO) << "Reboot start, reason: " << reason << ", reboot_target: " << reboot_target;
+ 
+     bool is_thermal_shutdown = cmd == ANDROID_RB_THERMOFF;
+diff --git a/system/core/init/reboot.h b/system/core/init/reboot.h
+index 551a114f628..f5275c87442 100644
+--- a/system/core/init/reboot.h
++++ b/system/core/init/reboot.h
+@@ -32,6 +32,8 @@ int StopServicesAndLogViolations(const std::set<std::string>& services,
+ void HandlePowerctlMessage(const std::string& command);
+ 
+ bool IsShuttingDown();
++// Second stage init's logger: the kernel log, and pmsg too once a shutdown starts.
++void InstallRebootLogger();
+ }  // namespace init
+ }  // namespace android
+ 
+diff --git a/system/core/rootdir/init.rc b/system/core/rootdir/init.rc
+index 445a058d839..e204103750e 100644
+--- a/system/core/rootdir/init.rc
++++ b/system/core/rootdir/init.rc
+@@ -536,6 +536,59 @@ on early-fs
+     # Once metadata has been mounted, we'll need vold to deal with userdata checkpointing
+     start vold
+ 
++# RG Cube (Unisoc ums9620): the display (sprd-drm) and GPU (mali) drivers are loaded in the
++# background by the vendor's module loader, so the composer, started early here, needs their device
++# nodes first. rgcube-display-wait waits for them (5 s at most) so init goes on meanwhile, and the
++# composer starts when they are there (by ctl.start: a property trigger would run only after the
++# boot action); SurfaceFlinger, started in the post-fs block below, waits for
++# the composer. Its composer is AOSP's default (vendor.hwcomposer-2-4), which other devices also name
++# theirs, so it is started early here only, with the power HAL it waits for before it registers (the
++# hal class starts only after /data is up). Normal boots only: the factory calibration mode loads no
++# display driver.
++on post-fs && property:ro.product.vendor.model=RGCUBE && property:ro.bootmode=normal
++    start vendor.power-default
++    start rgcube-display-wait
++
++service rgcube-display-wait /system/bin/sh -c "i=0; while { [ ! -e /dev/dri/card0 ] || [ ! -e /dev/mali0 ]; } && [ $$i -lt 500 ]; do sleep 0.01; i=$$((i + 1)); done; setprop ctl.start vendor.hwcomposer-2-4"
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:su:s0
++
++# RG Cube: its LED driver (cust-leds, a GPIO LED driver that spends about a second in its probe) loads
++# in a process of its own beside the vendor's module loader, which loads one module at a time. It
++# needs only the SoC's GPIO, as when it loaded in the first stage.
++on early-init && property:ro.product.vendor.model=RGCUBE
++    start rgcube-leds-load
++
++service rgcube-leds-load /vendor/bin/modprobe -s -d /vendor/lib/modules cust-leds
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:vendor_modprobe:s0
++
++# RG Cube: the battery is a module the vendor's loader (started on early-init) loads, and the charger
++# (class_start charger, below) looks for it once, when it starts: started first, it shows "battery
++# unknown" for the whole charge. charger-manager registers "battery" last, after the fuel gauge and
++# the charger chip (aw32257). Before "on charger" below: actions on one trigger run in file order.
++on charger && property:ro.product.vendor.model=RGCUBE
++    start rgcube-chglog
++    wait /sys/class/power_supply/battery 10
++
++# RG Cube, TEMPORARY diagnostics for the off-mode charging screen; remove once it is known to show the
++# battery. Snapshots of the kernel log, the properties and the power supplies 3, 8, 20 and 45 s into
++# charger mode, each replacing the last (size-capped), in /metadata/gammaos/charger-*.txt: /metadata
++# is mounted read-write by the first stage in every boot mode. The next normal boot reads them (adb
++# root). The kernel log does not survive the restart out of charger mode.
++service rgcube-chglog /system/bin/sh -c "d=/metadata/gammaos; mkdir -p $$d; for t in 3 5 12 25; do sleep $$t; dmesg 2>&1 | tail -c 1048576 > $$d/charger-dmesg.txt; getprop 2>&1 | head -c 262144 > $$d/charger-props.txt; { cat /proc/uptime; ls -lZ /sys/class/power_supply/; for p in /sys/class/power_supply/*; do echo $$p $$(cat $$p/type $$p/status $$p/capacity $$p/online 2>&1); done; ps -A -o PID,ARGS; } 2>&1 | head -c 65536 > $$d/charger-psy.txt; sync; done"
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:su:s0
++
+ on post-fs
+     # vdc checkpoint bookkeeping should not block the rest of the boot sequence.
+     exec_background - system system -- /system/bin/vdc checkpoint markBootAttempt
+@@ -1416,6 +1469,21 @@ on property:service.bootanim.nano_action=safemode
+     write /data/misc/bootanim/nano_skip 1
+     setprop sys.powerctl reboot
+ 
++# How a boot ended, for the display service: every reboot or power off through sys.powerctl
++# (Android's shutdown, Nano's nano_action, adb, nano-powerwatch) runs this trigger. The display
++# service reads (and deletes) the file when system_server next starts
++# (GammaosScreenArrangement.CLEAN_END_FILE). "power_hold=0" is a clean end, so a monitor mode it was
++# still applying is not taken for one that crashed the system. The power button held to shut down
++# (PhoneWindowManager's and Nano's 7 s holds, nano-powerwatch's 12 s one: what a user does when the
++# console is stuck or shows no picture) sets sys.gammaos.power_hold=1 first, so it writes
++# "power_hold=1" and counts as a crash. A panic, a watchdog reset or the power chip's own cut-off
++# never writes the file. init's write creates it as root:root 0600 (WriteFile's fixed mode), and
++# system_server (uid system, no DAC capabilities) could not read it, so it is handed to system.
++on shutdown
++    write /data/system/gammaos_clean_shutdown power_hold=${sys.gammaos.power_hold:-0}
++    chown system system /data/system/gammaos_clean_shutdown
++    chmod 0600 /data/system/gammaos_clean_shutdown
++
+ # Keep the DE-storage cache in sync if persist.bootanim.skip_nano is
+ # changed through any other path (Android settings, OTA, factory reset
+ # script). These fire after load_persist_props in post-fs-data, so the
+diff --git a/system/logging/logd/LogSize.cpp b/system/logging/logd/LogSize.cpp
+index b9d41ce1ab0..a42a1d0659b 100644
+--- a/system/logging/logd/LogSize.cpp
++++ b/system/logging/logd/LogSize.cpp
+@@ -59,9 +59,9 @@ size_t GetBufferSizeFromProperties(log_id_t log_id) {
+      * custom log sizes like this should help us confirm (or deny) whether the
+      * problem really is this simple.
+      */
+-    const auto hwType = android::base::GetProperty("ro.hardware.type", "");
+     const auto isDebuggable = android::base::GetBoolProperty("ro.debuggable", false);
+-    if (hwType == "automotive" && isDebuggable) {
++    // Thimsy: any debuggable build takes the size props (ro.logd.size), so a boot fits.
++    if (isDebuggable) {
+         std::string buffer_name = android_log_id_to_name(log_id);
+         std::array<std::string, 4> properties = {
+                 "persist.logd.size." + buffer_name,
+diff --git a/system/sepolicy/build/soong/service_fuzzer_bindings.go b/system/sepolicy/build/soong/service_fuzzer_bindings.go
+index e0f6610da2e..71824c28d29 100644
+--- a/system/sepolicy/build/soong/service_fuzzer_bindings.go
++++ b/system/sepolicy/build/soong/service_fuzzer_bindings.go
+@@ -458,6 +458,7 @@ var (
+ 		"time_detector":                EXCEPTION_NO_FUZZER,
+ 		"time_zone_detector":           EXCEPTION_NO_FUZZER,
+ 		"thermalservice":               EXCEPTION_NO_FUZZER,
++		"thimsy_app_control":           EXCEPTION_NO_FUZZER, // Thimsy: Nano's suspend/close service (raw Binder, root only)
+ 		"tracing.proxy":                EXCEPTION_NO_FUZZER,
+ 		"translation":                  EXCEPTION_NO_FUZZER,
+ 		"transparency":                 EXCEPTION_NO_FUZZER,
+diff --git a/system/sepolicy/prebuilts/api/202404/private/file_contexts b/system/sepolicy/prebuilts/api/202404/private/file_contexts
+index 23049ad63f0..9fe832f7e5e 100644
+--- a/system/sepolicy/prebuilts/api/202404/private/file_contexts
++++ b/system/sepolicy/prebuilts/api/202404/private/file_contexts
+@@ -271,6 +271,7 @@
+ /system/bin/run-as	--	u:object_r:runas_exec:s0
+ /system/bin/bootanimation u:object_r:bootanim_exec:s0
+ /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
++/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
+ /system/bin/syncthing            u:object_r:syncthing_exec:s0
+ /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+ /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+diff --git a/system/sepolicy/prebuilts/api/34.0/private/file_contexts b/system/sepolicy/prebuilts/api/34.0/private/file_contexts
+index 23049ad63f0..9fe832f7e5e 100644
+--- a/system/sepolicy/prebuilts/api/34.0/private/file_contexts
++++ b/system/sepolicy/prebuilts/api/34.0/private/file_contexts
+@@ -271,6 +271,7 @@
+ /system/bin/run-as	--	u:object_r:runas_exec:s0
+ /system/bin/bootanimation u:object_r:bootanim_exec:s0
+ /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
++/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
+ /system/bin/syncthing            u:object_r:syncthing_exec:s0
+ /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+ /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+diff --git a/system/sepolicy/private/app.te b/system/sepolicy/private/app.te
+index e565266fa28..466d6dc95b6 100644
+--- a/system/sepolicy/private/app.te
++++ b/system/sepolicy/private/app.te
+@@ -557,9 +557,12 @@ neverallow {
+   -untrusted_app_32
+ } apk_data_file:file { watch watch_reads };
+ 
+-# GammaOS: allow all apps to access GammaOS properties
+-set_prop(appdomain, persist_gammaos_prop)
++# GammaOS: every app may read GammaOS properties (libgui and framework code in each app process
++# read persist.gammaos.*), but only the domains with their own rule (platform_app, system_app,
++# bluetooth, ...) may write them: Nano runs as root and acts on several of these values. adb shell
++# keeps write access on debug builds, for tuning and recovery.
+ get_prop(appdomain, persist_gammaos_prop)
++userdebug_or_eng(`set_prop(shell, persist_gammaos_prop)')
+ set_prop(appdomain, persist_sys_gammaeq_prop)
+ get_prop(appdomain, persist_sys_gammaeq_prop)
+ set_prop(appdomain, persist_sys_spk_prop)
+diff --git a/system/sepolicy/private/bootanim.te b/system/sepolicy/private/bootanim.te
+index 53cbaaa50f2..8527887054c 100644
+--- a/system/sepolicy/private/bootanim.te
++++ b/system/sepolicy/private/bootanim.te
+@@ -58,6 +58,17 @@ set_prop(bootanim, ctl_bootanim_prop)
+ set_prop(bootanim, persist_gammaos_prop)
+ # nano writes the gamepad button-action config (restricted type)
+ set_prop(bootanim, gammaos_gpaction_prop)
++# nano edits network shares and the scraper accounts
++set_prop(bootanim, gammaos_private_prop)
++get_prop(bootanim, gammaos_private_prop)
++# nano shows Nano mode's pop-ups: it reads the request and sets the reply (ThimsyPromptService)
++get_prop(bootanim, gammaos_prompt_req_prop)
++set_prop(bootanim, gammaos_prompt_reply_prop)
++allow bootanim gammaos_prompt_data_file:dir r_dir_perms;
++allow bootanim gammaos_prompt_data_file:file r_file_perms;
++# nano suspends, resumes and closes the app with focus (thimsy_app_control in system_server)
++allow bootanim thimsy_app_control_service:service_manager find;
++binder_call(bootanim, system_server)
+ 
+ # GammaOS Nano: read RetroArch playlist from /data/media/0/
+ # Traverse /data/media/ directory (media_userdir_file)
+@@ -114,6 +125,11 @@ allow bootanim mnt_media_rw_file:dir { search getattr open read };
+ allow bootanim mnt_media_rw_file:file { read getattr open };
+ allow bootanim mnt_media_rw_file:lnk_file { read getattr };
+ 
++# GammaOS Nano sizes the kernel's write buffer for the storage being written (NanoWriteBuffer.h):
++# it writes vm.dirty_bytes and vm.dirty_background_bytes (labelled proc_dirty in genfs_contexts, so
++# init can write them at boot too). /proc/meminfo, which it is measured by, public/bootanim.te allows.
++allow bootanim proc_dirty:file w_file_perms;
++
+ # GammaOS Nano dynamic game systems: persist the user systems config + icon
+ # overrides at /data/system/nano_systems.json + /data/system/nano_user_icons/
+ # (system_data_file, inherits /data/(.*)?). Atomic write (temp + fsync + rename)
+diff --git a/system/sepolicy/private/file.te b/system/sepolicy/private/file.te
+index c4341af9e6d..13cb00fd99f 100644
+--- a/system/sepolicy/private/file.te
++++ b/system/sepolicy/private/file.te
+@@ -157,3 +157,9 @@ type system_aconfig_storage_file, system_file_type, file_type;
+ 
+ # Type for /vendor/etc/aconfig
+ type vendor_aconfig_storage_file, vendor_file_type, file_type;
++
++# Thimsy: a Nano pop-up's request (/data/system/nano_prompt): system_server writes it, Nano
++# (bootanim) reads it. Not system_data_file, which uid 1000 apps can reach too. The RG Cube boots
++# SELinux permissive, so there only the directory's and file's modes (0700 and 0600, system's)
++# keep its nonce from apps (ThimsyPromptService).
++type gammaos_prompt_data_file, file_type, data_file_type, core_data_file_type;
+diff --git a/system/sepolicy/private/file_contexts b/system/sepolicy/private/file_contexts
+index cbcd8f6d249..a56d2dac2df 100644
+--- a/system/sepolicy/private/file_contexts
++++ b/system/sepolicy/private/file_contexts
+@@ -271,6 +271,7 @@
+ /system/bin/run-as	--	u:object_r:runas_exec:s0
+ /system/bin/bootanimation u:object_r:bootanim_exec:s0
+ /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
++/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
+ /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+ /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+ /system/bin/bootstat		u:object_r:bootstat_exec:s0
+@@ -569,6 +570,7 @@
+ /data/backup(/.*)?		u:object_r:backup_data_file:s0
+ /data/secure/backup(/.*)?	u:object_r:backup_data_file:s0
+ /data/system/ndebugsocket	u:object_r:system_ndebug_socket:s0
++/data/system/nano_prompt(/.*)?	u:object_r:gammaos_prompt_data_file:s0
+ /data/system/unsolzygotesocket  u:object_r:system_unsolzygote_socket:s0
+ /data/drm(/.*)?		u:object_r:drm_data_file:s0
+ /data/resource-cache(/.*)? u:object_r:resourcecache_data_file:s0
+diff --git a/system/sepolicy/private/gammaos_sharefs.te b/system/sepolicy/private/gammaos_sharefs.te
+index 620f639c0c4..9bce10cdd9c 100644
+--- a/system/sepolicy/private/gammaos_sharefs.te
++++ b/system/sepolicy/private/gammaos_sharefs.te
+@@ -47,6 +47,7 @@ allow gammaos_sharefs system_security_cacerts_file:file r_file_perms;
+ # The share list lives in persist.gammaos.share.<n>.*, written by whichever UI configured it. The
+ # daemon only reads: init owns starting and stopping it, so it never has cause to write one back.
+ get_prop(gammaos_sharefs, persist_gammaos_prop)
++get_prop(gammaos_sharefs, gammaos_private_prop)
+ 
+ # Why a share that is switched on is not mounted (sys.gammaos.share.<n>.error), so the editors can
+ # say what is wrong rather than showing "Connecting..." while init retries. Its own type so that
+diff --git a/system/sepolicy/private/genfs_contexts b/system/sepolicy/private/genfs_contexts
+index 2a9273c3262..3fe905fc3c1 100644
+--- a/system/sepolicy/private/genfs_contexts
++++ b/system/sepolicy/private/genfs_contexts
+@@ -79,6 +79,9 @@ genfscon proc /sys/kernel/unprivileged_bpf_ u:object_r:proc_bpf:s0
+ genfscon proc /sys/kernel/usermodehelper u:object_r:usermodehelper:s0
+ genfscon proc /sys/net u:object_r:proc_net:s0
+ genfscon proc /sys/net/core/bpf_ u:object_r:proc_bpf:s0
++# Thimsy: the write buffer's sizes, which init sets at boot (gammaos-nano.rc) and Nano scales.
++genfscon proc /sys/vm/dirty_background_bytes u:object_r:proc_dirty:s0
++genfscon proc /sys/vm/dirty_bytes u:object_r:proc_dirty:s0
+ genfscon proc /sys/vm/dirty_background_ratio u:object_r:proc_dirty:s0
+ genfscon proc /sys/vm/dirty_expire_centisecs u:object_r:proc_dirty:s0
+ genfscon proc /sys/vm/extra_free_kbytes u:object_r:proc_extra_free_kbytes:s0
+diff --git a/system/sepolicy/private/property.te b/system/sepolicy/private/property.te
+index ce86f930056..1f3e056c780 100644
+--- a/system/sepolicy/private/property.te
++++ b/system/sepolicy/private/property.te
+@@ -769,3 +769,16 @@ type gammaos_gpaction_prop, property_type;
+ type ctl_gammaosota_prop, property_type;
+ # gammaos-sharefs connection state (sys.gammaos.share.<n>.error): written only by the daemon.
+ type gammaos_share_state_prop, property_type;
++# Stored network-share and scraper accounts (persist.gammaos.share.*, persist.gammaos.scraper.*):
++# not readable by apps. Nano (bootanim), gammaos-sharefs and Settings / TvSettings only.
++type gammaos_private_prop, property_type;
++# Nano mode's pop-ups (ThimsyPromptService): the request (sys.gammaos.prompt.req) and the banner
++# number (sys.gammaos.prompt.toast) are set by system_server only, the reply and Nano's ready line (sys.gammaos.prompt.reply, .ready) by Nano
++# (bootanim) only. init and vendor_init may set any property. Only where SELinux is enforcing: the
++# RG Cube boots permissive (and the build drops neverallows), so there any process can set them
++# and end a pop-up as a deny. An allow needs the request's nonce, which only the request file
++# holds (gammaos_prompt_data_file), so no app can allow one.
++type gammaos_prompt_req_prop, property_type;
++type gammaos_prompt_reply_prop, property_type;
++neverallow { domain -init -vendor_init -system_server } gammaos_prompt_req_prop:property_service set;
++neverallow { domain -init -vendor_init -bootanim } gammaos_prompt_reply_prop:property_service set;
+diff --git a/system/sepolicy/private/property_contexts b/system/sepolicy/private/property_contexts
+index 5866b3f3986..e92d042449b 100644
+--- a/system/sepolicy/private/property_contexts
++++ b/system/sepolicy/private/property_contexts
+@@ -1686,9 +1686,15 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
+ persist.gammaos.gamepad.act    u:object_r:gammaos_gpaction_prop:s0  prefix
+ persist.gammaos.gamepad.pa     u:object_r:gammaos_gpaction_prop:s0  prefix
+ persist.gammaos.    u:object_r:persist_gammaos_prop:s0  prefix
++persist.gammaos.share.    u:object_r:gammaos_private_prop:s0  prefix
++persist.gammaos.scraper.  u:object_r:gammaos_private_prop:s0  prefix
+ persist.gammargb.   u:object_r:persist_gammaos_prop:s0  prefix
+ persist.gamma.      u:object_r:persist_gammaos_prop:s0  prefix
+ sys.gammaos.        u:object_r:persist_gammaos_prop:s0  prefix
++sys.gammaos.prompt.req    u:object_r:gammaos_prompt_req_prop:s0    exact
++sys.gammaos.prompt.reply  u:object_r:gammaos_prompt_reply_prop:s0  exact
++sys.gammaos.prompt.ready  u:object_r:gammaos_prompt_reply_prop:s0  exact
++sys.gammaos.prompt.toast  u:object_r:gammaos_prompt_req_prop:s0    exact
+ sys.gammaos.ota.    u:object_r:gammaosota_prop:s0  prefix
+ sys.gammaos.share.  u:object_r:gammaos_share_state_prop:s0  prefix
+ ro.gammaos.         u:object_r:persist_gammaos_prop:s0  prefix
+diff --git a/system/sepolicy/private/service.te b/system/sepolicy/private/service.te
+index c4e7cbc2a62..d4e22bc6b4b 100644
+--- a/system/sepolicy/private/service.te
++++ b/system/sepolicy/private/service.te
+@@ -32,3 +32,7 @@ is_flag_enabled(RELEASE_AVF_ENABLE_LLPVM_CHANGES, `
+ 
+ type uce_service,                   service_manager_type;
+ type wearable_sensing_service,      app_api_service, system_server_service, service_manager_type;
++
++# Thimsy: Nano's overlay suspends, resumes and closes the app with focus through system_server
++# (thimsy_app_control, com.android.server.am.ThimsyAppControlService). Only root may call it.
++type thimsy_app_control_service, system_server_service, service_manager_type;
+diff --git a/system/sepolicy/private/service_contexts b/system/sepolicy/private/service_contexts
+index 3138d90cac4..d1517ba6948 100644
+--- a/system/sepolicy/private/service_contexts
++++ b/system/sepolicy/private/service_contexts
+@@ -478,4 +478,6 @@ wifinl80211                               u:object_r:wifinl80211_service:s0
+ wifiaware                                 u:object_r:wifiaware_service:s0
+ wifirtt                                   u:object_r:rttmanager_service:s0
+ window                                    u:object_r:window_service:s0
++# Thimsy: Nano's app control (ThimsyAppControlService)
++thimsy_app_control                        u:object_r:thimsy_app_control_service:s0
+ *                                         u:object_r:default_android_service:s0
+diff --git a/system/sepolicy/private/system_app.te b/system/sepolicy/private/system_app.te
+index 4217c85c838..fcccbbe1f30 100644
+--- a/system/sepolicy/private/system_app.te
++++ b/system/sepolicy/private/system_app.te
+@@ -205,6 +205,9 @@ get_prop(system_app, persist_sys_gammaeq_prop)
+ get_prop(system_app, persist_sys_spk_prop)
+ set_prop(system_app, persist_gammaos_prop)
+ get_prop(system_app, persist_gammaos_prop)
++# Settings / TvSettings network shares (GammaShareConfig)
++set_prop(system_app, gammaos_private_prop)
++get_prop(system_app, gammaos_private_prop)
+ allow system_app shell_exec:file { execute execute_no_trans read open getattr map };
+ 
+ # Allow system apps to start gammaos-ota and set OTA properties
+diff --git a/system/sepolicy/private/system_server.te b/system/sepolicy/private/system_server.te
+index 4624bdbe327..7debde6f1a2 100644
+--- a/system/sepolicy/private/system_server.te
++++ b/system/sepolicy/private/system_server.te
+@@ -468,6 +468,19 @@ allow system_server sysfs_vibrator:file { write append };
+ # TODO: added to match above sysfs rule. Remove me?
+ allow system_server sysfs_usb:file w_file_perms;
+ 
++# GammaOS: Auto reads a monitor's EDID for its native resolution (GammaosEdid,
++# /sys/class/drm/card0-DP-1/edid). DRM connector files have no label of their own. Read only.
++allow system_server sysfs:file r_file_perms;
++
++# Thimsy: Nano mode's pop-ups (ThimsyPromptService). system_server writes the request in
++# /data/system/nano_prompt and its id in sys.gammaos.prompt.req, and reads Nano's reply.
++type_transition system_server system_data_file:dir gammaos_prompt_data_file "nano_prompt";
++allow system_server gammaos_prompt_data_file:dir create_dir_perms;
++allow system_server gammaos_prompt_data_file:file create_file_perms;
++allow system_server gammaos_prompt_data_file:dir relabelto;
++set_prop(system_server, gammaos_prompt_req_prop)
++get_prop(system_server, gammaos_prompt_reply_prop)
++
+ # Access devices.
+ allow system_server device:dir r_dir_perms;
+ allow system_server mdns_socket:sock_file rw_file_perms;
+diff --git a/system/vold/model/PublicVolume.cpp b/system/vold/model/PublicVolume.cpp
+index 8613d216777..049d3ccebb4 100644
+--- a/system/vold/model/PublicVolume.cpp
++++ b/system/vold/model/PublicVolume.cpp
+@@ -192,9 +192,16 @@ status_t PublicVolume::doMount() {
+         return -EIO;
+     }
+ 
++    // GAMMAOS (Thimsy): a visible card's files belong to group sdcard_rw, not media_rw, so the
++    // shipped emulators (given sdcard_rw and external_storage by ProcessList) can write their
++    // emulator_config folder straight to the card at /mnt/media_rw/<id>. Under write load a file
++    // create through MediaProvider's FUSE takes up to 6.5 s; straight on the card it takes ~6 ms.
++    // The FUSE daemon also holds sdcard_rw. media_rw stays off emulators: it opens the internal
++    // storage behind FUSE (/data/media). See sdcard_speed_findings.md.
++    const gid_t visibleGid = AID_SDCARD_RW;
+     if (mFsType == "exfat") {
+         ret = exfat::Mount(mDevPath, mRawPath, AID_ROOT,
+-                 (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007);
++                 (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007);
+     } else if (mFsType == "ext4") {
+         ret = ext4::Mount(mDevPath, mRawPath, false, false, true, mMntOpts,
+                 false, true);
+@@ -204,10 +211,10 @@ status_t PublicVolume::doMount() {
+         ret = iso9660::Mount(mDevPath, mRawPath, AID_MEDIA_RW, AID_MEDIA_RW);
+     } else if (mFsType == "ntfs") {
+         ret = ntfs::Mount(mDevPath, mRawPath, AID_ROOT,
+-                 (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007);
++                 (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007);
+     } else if (mFsType == "vfat") {
+         ret = vfat::Mount(mDevPath, mRawPath, false, false, false, AID_ROOT,
+-                (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007, true);
++                (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007, true);
+     } else {
+         ret = ::mount(mDevPath.c_str(), mRawPath.c_str(), mFsType.c_str(), 0, NULL);
+     }
