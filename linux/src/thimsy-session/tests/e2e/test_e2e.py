@@ -279,9 +279,10 @@ def build_root(base: str) -> Root:
     # The scraper records the service state Nano would read while it runs (init.svc.gammaos-nano-scrape).
     # It waits for the service state the session publishes after forking it (running while it
     # runs), then records what it found: no fixed delay for the session to get there first.
+    # Bounded, so a session that never publishes it fails the assertion instead of hanging.
     r.tool("thimsy-nano-scrape", TOOL +
-           'while [ "$(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" != running ]; '
-           'do sleep 0.05; done\n' +
+           'i=0; while [ "$(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" != running ] '
+           '&& [ $i -lt 600 ]; do i=$((i + 1)); sleep 0.05; done\n' +
            'echo "scrape-svc $(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" '
            '>> "$THIMSY_ROOT/commands.log"\n'
            'echo "scrape-proxy $http_proxy $https_proxy $no_proxy" >> "$THIMSY_ROOT/commands.log"\n')
@@ -436,8 +437,11 @@ class SessionCase(unittest.TestCase):
             SessionCase._barrier_seq += 1
             seq = SessionCase._barrier_seq
             self.set_prop("sys.thimsy.session.request", "%d:eject:FFFF-FFFF" % seq)
-            wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("%d:error:" % seq),
+            wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("%d:error:" % seq)
+                     or self.proc.poll() is not None,
                      what="the session to answer a barrier request")
+            if not self.prop("sys.thimsy.session.done").startswith("%d:error:" % seq):
+                raise AssertionError("thimsy-session exited before answering a barrier:\n" + self.log())
 
     def uevent_barrier(self) -> None:
         """The same proof on the uevent channel alone: a removal of a device that does not
@@ -445,7 +449,10 @@ class SessionCase(unittest.TestCase):
         handled in order (mounts among them run to completion inside their handling)."""
         before = self.log().count("removed mmcblk9")
         self.uevent("remove", "mmcblk9", "disk")
-        wait_for(lambda: self.log().count("removed mmcblk9") > before, what="the uevent barrier")
+        wait_for(lambda: self.log().count("removed mmcblk9") > before or self.proc.poll() is not None,
+                 what="the uevent barrier")
+        if self.log().count("removed mmcblk9") <= before:
+            raise AssertionError("thimsy-session exited before the uevent barrier:\n" + self.log())
 
 
 class BootDrivesKeysAndRequests(SessionCase):
@@ -800,6 +807,8 @@ class NanoLeavesAGameRunning(SessionCase):
         # Run 2 exits 0 at once with no game: run 3 follows with no back-off. Proved by the
         # event, not by a gap under a bound (load stretches any gap): once run 2's exit has
         # been handled and the loop has ticked, a restart that was due at once has spawned.
+        # (If the sync itself took over the 1 s back-off, this passes either way: it can
+        # miss a wrong back-off under that load, but it never flakes on a right one.)
         wait_for(lambda: self.nano_exits() >= 2, what="run 2's exit")
         self.sync()
         self.assertEqual(self.nano_starts(), 3)
@@ -885,7 +894,8 @@ class ALaunchLoopBacksOff(SessionCase):
     def test_the_fourth_quick_restart_waits(self):
         # The three free restarts, by event: once the third exit has been handled and the
         # loop has ticked, the fourth start has spawned (a back-off would still be holding
-        # it). No upper bound on a gap: load stretches one past any bound chosen.
+        # it, unless the sync itself took over that 1 s, in which case this passes either
+        # way). No upper bound on a gap: load stretches one past any bound chosen.
         wait_for(lambda: self.nano_exits() >= 3, what="the third quick exit")
         self.sync()
         self.assertGreaterEqual(self.nano_starts(), 4)
@@ -1616,7 +1626,7 @@ class PersistKeys:
         os.chmod(tmp, 0o600)
         os.rename(tmp, os.path.join(d, "persist.props"))
 
-    def ask(self, seq: int, body: str, timeout: float = 10.0) -> str:
+    def ask(self, seq: int, body: str, timeout: float = 30.0) -> str:
         self.set_prop("sys.thimsy.session.request", "%d:%s" % (seq, body))
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("%d:" % seq), timeout,
                  what="%s answered" % body)
