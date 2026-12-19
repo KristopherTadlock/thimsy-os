@@ -66,6 +66,7 @@ NanoRescueInput_test	-	-
 NanoRescueMenu_test	-	-
 NanoRescueProcs_test	-	-
 NanoRescueShm_test	-	-
+NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoCpuRaster.cpp NanoRescueText.cpp	ft2build.h
 NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
 NanoRomSeed_test	NanoRomSeed.cpp	-

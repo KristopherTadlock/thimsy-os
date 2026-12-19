@@ -1789,6 +1789,19 @@
     "nano:NanoGpuStall.h"
    ]
   },
+  "NanoRescueText.cpp": {
+   "includes": [
+    "lib:freetype:ft2build.h",
+    "nano:NanoBidi.h",
+    "nano:NanoI18n.h",
+    "nano:NanoRescueText.h"
+   ]
+  },
+  "NanoRescueText.h": {
+   "includes": [
+    "nano:NanoCpuRaster.h"
+   ]
+  },
   "NanoRgbFollow.h": {
    "includes": [
     "nano:GammaRgbProcess.h",
@@ -4043,6 +4056,7 @@
     "nano:NanoDeviceKeys.h",
     "nano:NanoRescueAsyncSurface.h",
     "nano:NanoRescueInput.h",
+    "nano:NanoRescueText.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -4949,18 +4963,16 @@
   "rescue/nano_rescue.cpp": {
    "includes": [
     "android:binder/ProcessState.h",
-    "lib:freetype:ft2build.h",
     "nano:NanoAbxy.h",
     "nano:NanoAppSuspendClient.h",
-    "nano:NanoBidi.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
-    "nano:NanoI18n.h",
     "nano:NanoRescueAsyncSurface.h",
     "nano:NanoRescueCore.h",
     "nano:NanoRescueInput.h",
     "nano:NanoRescueProcs.h",
     "nano:NanoRescueShm.h",
+    "nano:NanoRescueText.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
@@ -6009,6 +6021,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoRescueShm.h"
+   ]
+  },
+  "test/unit/NanoRescueText_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoI18n.h",
+    "nano:NanoRescueText.h"
    ]
   },
   "test/unit/NanoRetroArchCmd_test.cpp": {
@@ -8330,6 +8349,17 @@
    ],
    "needs": {}
   },
+  "NanoRescueText.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests",
+    "nano-rescue"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
+  },
   "NanoRomSeed.cpp": {
    "modules": [
     "gammaos-nano",
@@ -9219,9 +9249,6 @@
     "android": [
      "binder/ProcessState.h"
     ],
-    "lib:freetype": [
-     "ft2build.h"
-    ],
     "stub": [
      "binder/IBinder.h",
      "binder/IPCThreadState.h",
@@ -9722,6 +9749,12 @@
    "needs": {}
   },
   "test/unit/NanoRescueShm_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRescueText_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
