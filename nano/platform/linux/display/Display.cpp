@@ -223,6 +223,7 @@ class LinuxDisplay : public nanoplat::Display {
         // No SurfaceFlinger: the home's screen is always Nano's.
         // What an earlier Nano showed is no longer shown: the session waits for this one's.
         setProp(kShownKey, "");
+        setProp(kHomeTurnKey, "");   // and the turn it showed with (the Accel module reads it)
         // An earlier Nano's backlight level is not this one's: NanoMenu sets its own after the
         // splash, and the first apply reads it from the backlight (DISPLAY-2).
         setProp(kBacklightKey, "");
@@ -404,8 +405,17 @@ class LinuxDisplay : public nanoplat::Display {
         } else if (rotation_ >= 0) {
             kms_->setRotationDeg(rotation_);
         }
-        // The Screen Orientation row's turn of the home (Display.h): the panel's only.
-        const int turn = onOutput_ ? 0 : android::canvasturn::homeTurnFor(prop(kHomeOrientationKey));
+        // The Screen Orientation row's turn of the home (Display.h): the panel's only. Auto
+        // takes the Accel module's turn (IIO-ACCEL); until it publishes one, Landscape.
+        const std::string row = prop(kHomeOrientationKey);
+        int turn = 0;
+        if (!onOutput_ && row == "auto") {
+            const std::string accel = prop(kAccelTurnKey);
+            turn = accel == "90" ? 90 : accel == "180" ? 180 : accel == "270" ? 270 : 0;
+        } else if (!onOutput_) {
+            turn = android::canvasturn::homeTurnFor(row);
+        }
+        homeTurn_ = turn;
         kms_->setHomeTurnDeg(turn);
         if (turn != homeTurnLogged_) {
             homeTurnLogged_ = turn;
@@ -421,6 +431,7 @@ class LinuxDisplay : public nanoplat::Display {
         int deg = 0;
         if (!onOutput_) deg = rotation_ >= 0 ? rotation_ : rotationFromSfOrientation(prop(kSfOrientationKey));
         setProp(kRotationKey, std::to_string(deg < 0 ? 0 : deg));
+        setProp(kHomeTurnKey, std::to_string(homeTurn_));
         std::string arranged;
         if (onOutput_) {
             arranged = "docked";
@@ -636,6 +647,7 @@ class LinuxDisplay : public nanoplat::Display {
     bool chosen_ = false;
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set
     int homeTurnLogged_ = 0;
+    int homeTurn_ = 0;   // applyRotation's turn, published as kHomeTurnKey
     bool panelAsked_ = false;  // the panel asked for a dock notice (askPanelForNotice)
     std::atomic<bool> routePending_{false};  // another output named since the last splash (followRoute)
     std::string output_;       // the connector the session named at start; "" for the panels

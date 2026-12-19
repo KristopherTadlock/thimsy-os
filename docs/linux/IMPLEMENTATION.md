@@ -597,7 +597,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `Fan` | device flag `ro.thimsy.device.fan` | SESSION-SYS: device.json's `fan` block (not the importer's `fans`) |
 | `Leds` | device flag `ro.thimsy.device.leds` | RGB-LED: device.json's RGB `leds` block, which thimsy-session's Leds module drives |
 | `LedFollow` | device flag `ro.thimsy.device.leds` and marker `led-follow` | RGB-FOLLOW: Follow Screen's sampler (thimsy-nano installs the marker, W40-D12) |
-| `Accelerometer` | device flag `ro.thimsy.device.accelerometer` | IIO-ACCEL: device.json's `sensors.accel` |
+| `Accelerometer` | device flag `ro.thimsy.device.accelerometer` and runtime key `sys.thimsy.accel.present` | IIO-ACCEL: device.json's `sensors.accel`, and the session's `Accel` module has its sensor (CU-IIO-ACCEL-1) |
 | `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
 | `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: Nano's display publishes it after each splash and take-back, `1` while the CRTC it shows on has a CTM (CU-DISPLAY-2-2) |
 | `MonitorModes` | marker `monitor-modes` | MONITOR-MODES (the rules: `nano/NanoMonitorPolicy.h`, W40-D7a, CU-W40-D7-1; the verbs: `nano/NanoMonitorHolder.h` behind the `MonitorModes` seam, W40-D7b, CU-W40-D7-2; nothing checks the cap: the rows show wherever the held mode is published) |

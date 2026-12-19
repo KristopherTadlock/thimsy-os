@@ -1,6 +1,28 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's sensors). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The motion sensors (IIO accelerometer nodes, mount matrix) the NDK sensor calls read. Stub (CU-REG-BUILD): any object is accepted until IIO-ACCEL fills this block.",
-  "type": "object"
+  "$comment": "A block of device.json (device.schema.json's sensors). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Filled by IIO-ACCEL (thimsy-session's Accel module, linux/src/thimsy-session/src/modules/Accel.h; docs/linux/DECISIONS.md CU-IIO-ACCEL-1). thimsy-prop writes ro.thimsy.device.accelerometer=1 when accel is present; with the Accel module's sys.thimsy.accel.present that is Cap::Accelerometer, which offers Screen Orientation's Auto.",
+  "description": "The motion sensors. accel is the IIO accelerometer the session reads for Screen Orientation's Auto.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "accel": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The built-in accelerometer, as an IIO device. Present only on a device that has one; the Accel module polls it while Screen Orientation is Auto.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+$",
+          "description": "The IIO device's name (/sys/bus/iio/devices/iio:device*/name, such as mxc4005): the device's number is not stable. Absent: the first IIO device with in_accel_x_raw, in_accel_y_raw and in_accel_z_raw."
+        },
+        "mount_matrix": {
+          "type": "array",
+          "minItems": 9,
+          "maxItems": 9,
+          "description": "Row-major 3x3, the sensor's axes to the device's (x right and y up in the natural landscape pose, z out of the screen): a signed permutation, each row and column one entry of 1 or -1 and the rest 0. Absent: the identity, the sensor already in the device's frame (a guess until the first device is checked, Accel.h).",
+          "items": {"type": "integer", "minimum": -1, "maximum": 1}
+        }
+      }
+    }
+  }
 }
