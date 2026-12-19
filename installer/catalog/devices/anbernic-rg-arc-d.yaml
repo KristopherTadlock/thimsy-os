@@ -12,6 +12,7 @@ support:
 linux:
   min_card_bytes: 4294967296
   bl31_swap: true
+  profiles: [small, medium]
 guides:
   unlock:
     route: none

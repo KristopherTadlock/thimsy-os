@@ -6,7 +6,7 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, runlog, sdcard, storage, Reporter};
+use crate::{detect, drivers, flash, job, resolve, preseed, runlog, sdcard, storage, Reporter};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -75,6 +75,14 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// Write the first-start preseed (thimsy/install.json) on a mounted
+    /// data partition.
+    Preseed {
+        device: String,
+        profile: String,
+        root: PathBuf,
+        force: bool,
+    },
     /// Prepare storage on a mounted card (universal_installer.md 7.3).
     Storage {
         root: PathBuf,
@@ -108,6 +116,7 @@ impl Command {
                 | Command::Clean { .. }
                 | Command::SdcardWrite { .. }
                 | Command::Storage { .. }
+                | Command::Preseed { .. }
         )
     }
 }
@@ -214,6 +223,7 @@ fn dispatch(
                         "host_message": (d.install_on(host) == InstallSupport::None).then(|| resolve::host_text(d, host)),
                         "notes": d.notes.iter().map(|n| tr(n)).collect::<Vec<_>>(),
                         "buildable": d.buildable(), "linux": d.linux.is_some(),
+                        "linux_profiles": d.linux.as_ref().map(|l| l.profiles.clone()).unwrap_or_default(),
                     })
                 })
                 .collect();
@@ -336,6 +346,17 @@ fn dispatch(
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
+        }
+        Command::Preseed {
+            device,
+            profile,
+            root,
+            force,
+        } => {
+            let d = cat.device(&device)?;
+            let path = preseed::write_preseed(&root, d, &profile, force)?;
+            out(json!({"type": "result", "ok": true, "path": path,
+                "profile": profile}));
         }
         Command::Storage {
             root,

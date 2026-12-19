@@ -76,10 +76,10 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`) and
-`storage` (not `--dry-run`) write a log file of the run; `catalog`,
-`resolve`, `space`, `detect`, `drivers` without `--install`, `preseed`,
-`bl31` and `dev` don't.
+`unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`),
+`storage` (not `--dry-run`) and `preseed` write a log file of the run;
+`catalog`, `resolve`, `space`, `detect`, `drivers` without
+`--install`, `bl31` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
@@ -94,7 +94,7 @@ The first event of a logged run is `log_file` with its path (without
   wouldn't.
 - Name: `<UTC YYYYMMDD-HHMMSS>Z-<command>[-<detail>].log`, the detail being
   `<device>-<profile>` (`build`), the job folder's name (`prepare`,
-  `flash`) or the device id (`unlock`, `drivers`); `-2`, `-3`... when the
+  `flash`) or the device id (`unlock`, `drivers`, `sdcard-write`, `preseed`); `-2`, `-3`... when the
   name is taken. Each folder keeps its newest 30 logs; files not named
   like this are left alone.
 - Content (UTF-8 text): a header (start time, engine, installer and catalog
@@ -147,6 +147,8 @@ One line:
 - `install` values: `automated`, `guided`, `untested`, `none`.
 - `host_message` (per device): set when this computer can't install the
   device ("… Run Thimsy Installer on a Windows PC to install it."), else null.
+- `linux`: the device has a Thimsy Linux card image; `linux_profiles`
+  lists the profiles its preseed may offer (empty for other devices).
 - `buildable`: this version can build an image for the device at all: the
   catalog has its official firmware and lists a Thimsy package for at least
   one profile (profiles may still be unavailable: see
@@ -654,3 +656,15 @@ links and unusable names). Result carries `folders_made`, `copied`,
 `kept_identical`, `kept_changed`, `unplaced`. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
+
+### `preseed --device ID --profile PROFILE --root DIR [--force] --json`
+Writes `thimsy/install.json` on a mounted data partition: the Linux
+profile the first-boot wizard preselects (A65/D12), as bare keys
+`{"device":…,"installer":…,"profile":…}` and nothing else: thimsy-prop
+prefixes each key with `ro.thimsy.install.` (G1a-12). The profile must be one the device's `linux.profiles` offers.
+An existing different file is kept unless `--force` (the same device and
+profile from an older installer is a no-op); `--force` overrides neither
+links nor a `thimsy/device.json` naming another device (`bad_input`).
+Result: `{"ok":true,"path":…,"profile":…}`; an unoffered profile is
+`profile_unavailable`. Wi-Fi and time zone are not preseeded (no
+decision collects them in the installer).
