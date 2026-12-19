@@ -76,7 +76,7 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock` and `drivers --install` write a log file of the run; `catalog`,
+`unlock`, `drivers --install` and `sdcard-write` (not `--dry-run`) write a log file of the run; `catalog`,
 `resolve`, `space`, `detect`, `drivers` without `--install` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
@@ -113,7 +113,7 @@ The first event of a logged run is `log_file` with its path (without
 
 ### When the last line is a `result`
 
-- `build`, `flash`, `unlock`, `drivers` and `clean` (the streaming commands)
+- `build`, `flash`, `unlock`, `drivers`, `clean` and `sdcard-write` (the streaming commands)
   always end with a `result` line in JSON mode: `{"type":"result","ok":false}`
   right after an `error` (plus `status`/`detail` for `drivers`, below).
 - `catalog`, `resolve`, `space` and `detect` print one line of their own type
@@ -610,3 +610,25 @@ A failed `drivers` ends with the current state:
   `min_installer`). The message says which and why; nothing was downloaded
   for it.
 - `cancelled`: the app went away before the first write was confirmed.
+
+### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--dry-run] --json`
+Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
+streams the disk image onto the whole drive, creates GPT entry 6 (the
+games drive, Linux reserved, named `games`) at full card size with the
+backup GPT at the card's end, and reads the image region back. The first
+boot (`D60firstboot`) formats the games drive exFAT and copies the
+pack-ins, as on a card written by any other tool. `--confirm-size` is the
+drive size the user approved; any other size is `drive_changed`. System
+disks, partitions, fixed internal disks (eMMC included) and drives with
+anything mounted, in swap or held by dm/md/LVM are `drive_protected`; a card
+too small for the image plus a 64 MiB games drive is `drive_too_small`.
+Real-card writing is Linux-host only for now; other hosts answer
+`unsupported_host` until their drive enumeration and elevation land.
+An old library's complete exFAT where the games drive goes is re-adopted
+(basic data, its own extent), never formatted, as D60firstboot does.
+Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false}`
+(`--dry-run` runs every pre-write check and reports `games_bytes` with
+`"dry_run":true`). Stages: `write_card`, then `verify_card`. A device
+whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
+the swap is not part of this command yet.
+`catalog` devices gain `"linux": true|false`.

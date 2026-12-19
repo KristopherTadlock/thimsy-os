@@ -25,6 +25,17 @@ pub enum Code {
     /// Update mode refused: the device doesn't run the base the update
     /// relies on.
     FullInstallNeeded,
+    /// The chosen drive is protected: a system disk, a partition, a fixed
+    /// internal disk, or a file (universal_installer.md 7.3).
+    DriveProtected,
+    /// The card is too small for the image and its games drive.
+    DriveTooSmall,
+    /// The drive's size is not the size the user confirmed.
+    DriveChanged,
+    /// Writing the card failed.
+    WriteFailed,
+    /// The card did not read back as written.
+    VerifyFailed,
     Internal,
 }
 
@@ -46,6 +57,11 @@ impl Code {
             Code::BadPackage => "bad_package",
             Code::Busy => "busy",
             Code::FullInstallNeeded => "full_install_needed",
+            Code::DriveProtected => "drive_protected",
+            Code::DriveTooSmall => "drive_too_small",
+            Code::DriveChanged => "drive_changed",
+            Code::WriteFailed => "write_failed",
+            Code::VerifyFailed => "verify_failed",
             Code::Internal => "internal",
         }
     }

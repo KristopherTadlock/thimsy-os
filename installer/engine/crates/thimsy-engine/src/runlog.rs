@@ -65,6 +65,11 @@ pub fn target(cmd: &Command, user_dir: &dyn Fn() -> Option<PathBuf>) -> Option<T
         Command::Prepare { job, .. } => (existing(job, job_logs(job)), "prepare", job_name(job)),
         Command::Flash { job, .. } => (existing(job, job_logs(job)), "flash", job_name(job)),
         Command::Unlock { device } => (user_dir(), "unlock", Some(device.clone())),
+        Command::SdcardWrite {
+            device,
+            dry_run: false,
+            ..
+        } => (user_dir(), "sdcard-write", Some(device.clone())),
         Command::Drivers {
             device,
             install: true,
