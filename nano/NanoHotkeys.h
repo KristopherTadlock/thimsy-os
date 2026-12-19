@@ -39,6 +39,20 @@ struct RaFiles {
     std::function<std::string(const std::string&)> raw;
 };
 
+// What a rule may depend on besides its file.
+struct ProvisionState {
+    // The hotkey combo in effect is L3 + R3 with Universal Hotkeys on (hkcombo::raComboActive). A rule
+    // marked "stickClicks" (the DS and 3DS apps' L3 Swap Screens and R3 Cycle Layout, dslayout53-8)
+    // binds nothing then, and the binds Nano made with it are taken off again: the game sees both stick
+    // clicks at every combo chord, which would also swap and cycle the screens. They come back when the
+    // combo changes or Universal Hotkeys goes off.
+    bool comboOnSticks = false;
+    // The ownership sidecar (NanoOwnedFiles.h) where the binds a "stickClicks" rule made are recorded,
+    // under "<file>#l3r3" (owner "l3r3-binds"): only those are ever taken off. Empty: none recorded,
+    // none taken off.
+    std::string sidecar;
+};
+
 // What provision, arcadeRemap and raComboSync act on (W37-arcade). This file is built into the unit
 // tests, which have no platform (docs/linux/IMPLEMENTATION.md B.6), so the platform's part comes in
 // as a parameter: NanoHotkeysRun.cpp's provision, arcadeRemap and raComboSync fill it from
@@ -57,6 +71,11 @@ struct Host {
     // The core options this platform sets for this device (W40-D2d, CU-CORES-4: Linux's from the
     // emulator definitions' core_options), written ifUnset by provision. Unset: none (Android).
     std::function<std::vector<nanora::CoreOptions>()> coreOptions;
+    // The L3/R3 screen keys' state (provisionState on the firmware); unset: provisionState().
+    std::function<ProvisionState()> state;
+    // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
+    // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
+    bool androidSteps = false;
 };
 // A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 // on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
@@ -64,12 +83,73 @@ struct Host {
 Host nanoHost();
 
 // Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,
-// which may write its settings back when it exits) and of the emulators that run. Only edits files
-// that already exist. Runs raComboSync first, with Universal Hotkeys on or off, D1's MAME profiles
-// and the platform's core options (Host::coreOptions), while RetroArch's settings folder is there. provision() is provisionWith the platform's
-// Host (NanoHotkeysRun.cpp).
+// which may write its settings back when it exits). Edits files that already exist; a rule with a
+// "template" also makes its file when it is missing (and with "mkdir" the folders it needs inside
+// the app's own folder), as the app would write it. Runs raComboSync first, with Universal Hotkeys
+// on or off, D1's MAME profiles and the platform's core options (Host::coreOptions), while
+// RetroArch's settings folder is there, and the move of the emulators' L2/R2 key pins to the
+// trigger axes (NanoTriggerPins.h), also with them off. A profile whose app is being launched
+// (launchMarkCovers) is left to the launch. provision() is provisionWith the platform's Host
+// (NanoHotkeysRun.cpp).
 void provision(const std::string& skipPkg);
 void provisionWith(const Host& host, const std::string& skipPkg);
+
+// The app-private folder the launch-time run is kept to: /data/data/<package>/... (local storage,
+// the folders Nano can make). Shared storage (FUSE) and the card are left to the background run.
+inline constexpr const char* kAppDataRoot = "/data/data/";
+
+// The profiles a launch of `pkg` provisions (provisionBeforeLaunch): the ones that name pkg and
+// have a rule on a file under appRoot, unless one of their packages has a process (an app kept
+// running writes its settings when it closes). The fallback profile ("*") names no app of its own.
+std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
+                                           const std::set<std::string>& running,
+                                           const std::string& appRoot = kAppDataRoot);
+
+// The state now: the combo and Universal Hotkeys' properties and the device's stick clicks, as
+// raComboSync reads them; the sidecar at nanoowned::kOwnedFile.
+ProvisionState provisionState();
+
+// What the launch-time run reads from the device, passed in so the host tests can run it.
+struct LaunchInputs {
+    std::string lockPath;         // the provisioning lock (nanora::kRaConfigLock on the device)
+    int waitMs = 500;             // how long a busy lock is waited for
+    bool hotkeysOn = true;        // Universal Hotkeys on (off: only the rules marked "always")
+    bool kept = false;            // a kept app (Keep in background): it may still be running
+    std::string appRoot = kAppDataRoot;
+    std::function<std::set<std::string>()> running;   // the packages with a process, read under the lock
+    // The L3/R3 screen keys' state (provisionState on the device), read only when rules run; unset:
+    // ProvisionState() (no combo on the sticks, nothing recorded).
+    std::function<ProvisionState()> state;
+    long long nowMs = 0;          // CLOCK_BOOTTIME in ms, for the launch mark
+};
+enum class LaunchRun {
+    kNoRules,   // no profile of pkg has a rule (nothing done, no mark)
+    kKept,      // a kept app: left to the background run (it may be running)
+    kBusy,      // the lock stayed busy for waitMs: left to the run holding it
+    kRunning,   // the app has a process
+    kDone,      // its rules were run
+};
+LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::string& pkg, const LaunchInputs& in);
+
+// The launch mark (property kLaunchMarkProp, "<pkg> <boottime ms>"): set by a launch of an app with
+// rules, so a background provisioning run (provision) that began before the launch does not edit
+// that app's files while it starts (the app would undo the edits, or delete a file its first-start
+// updates can't read). It counts for kLaunchMarkMs.
+inline constexpr const char* kLaunchMarkProp = "sys.gammaos.nano.hotkeys_launch";
+inline constexpr long long kLaunchMarkMs = 10000;
+bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);
+
+// Just before Nano starts `pkg` (its settings synced from the card first): the launched app's own
+// provision rules on its private files only, so a first game right after an install or a Clear
+// Data already has its hotkeys (WatermelonDS, SeedlessDS and others make their key files late or
+// only on demand). A busy lock is waited for up to half a second; nothing when the app has a
+// process or is a kept app (`kept`, Nano's own sign, as a process list can miss a process named
+// otherwise); no work for an app without rules. Logs the time it took (a warning from 50 ms).
+void provisionBeforeLaunch(const std::string& pkg, bool kept = false);
+
+// The folders Nano never makes, whatever a rule's "mkdir" says: an app's own folder is Android's to
+// make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above them).
+bool isAppDataRoot(const std::string& dir);
 
 // Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 // launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and
@@ -79,6 +159,12 @@ void provisionWith(const Host& host, const std::string& skipPkg);
 // arcadeRemapWith the platform's Host (NanoHotkeysRun.cpp).
 void arcadeRemap(const std::string& corePath, const std::string& romPath);
 void arcadeRemapWith(const Host& host, const std::string& corePath, const std::string& romPath);
+
+// Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h), just before Nano launches Dolphin: as
+// provisioning runs them, under the config lock (not waited for); while Dolphin has a process only
+// the profiles and game files. romPath and systemId (the ROM folder) name the game, whose disc id
+// the Wii Remote 1 leak repair watches for at the next run; "" when the launch is no game's.
+void dolphinWiiBeforeLaunch(const std::string& romPath = std::string(), const std::string& systemId = std::string());
 
 // RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start
 // while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while
@@ -111,7 +197,7 @@ std::string throughMoveLinks(const std::string& path, const std::function<bool(c
 bool isCardEmulatorFolder(const std::string& path);
 
 // One provision rule on the settings file at `path` (nanoprovision::provisionFile, NanoProvisionFile.h).
-void provisionFile(const std::string& path, const njson::Value& rule);
+void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& st = ProvisionState());
 
 }  // namespace nanohotkeys
 }  // namespace android

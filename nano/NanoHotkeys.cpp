@@ -1,21 +1,30 @@
 #include "NanoHotkeys.h"
+#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
+#include "NanoAbxy.h"
 #include "NanoArcadeRemap.h"
 #include "NanoButtonMapArcade.h"
+#include "NanoButtonMapReaders.h"
 #include "NanoAppFiles.h"
 #include "NanoDeviceKeys.h"
+#include "NanoDolphinWii.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoOwnedFiles.h"
 #include "NanoProvisionFile.h"
 #include "NanoRaConfig.h"
+#include "NanoTriggerPins.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <stdlib.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -54,10 +63,21 @@ using nanoprovision::writeLines;
 using nanoprovision::toLines;
 using nanoprovision::trim;
 
+// ${sdcard} is /storage/emulated/0. ${azahar} is Azahar's user folder (CITRA_DIRECTORY, a folder
+// picked through Android, where 2127.0 on keeps config/config.ini with its button and hotkey binds);
+// with none set (Azahar not set up yet) the path is "", and the rule waits.
 std::string expandPath(std::string p) {
     const std::string var = "${sdcard}";
     size_t at = p.find(var);
     if (at != std::string::npos) p.replace(at, var.size(), "/storage/emulated/0");
+    const std::string az = "${azahar}";
+    at = p.find(az);
+    if (at != std::string::npos) {
+        std::string prefs, uri;
+        const std::string dir = readFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
+        if (dir.empty()) return std::string();
+        p.replace(at, az.size(), dir);
+    }
     return p;
 }
 
@@ -74,6 +94,25 @@ RaFiles filesOf(const Host& host) {
     else f.ready = false;
     if (!f.raw) f.raw = [](const std::string& p) { return p; };
     return f;
+}
+
+// The packages with a running process (an emulator still open, or still closing): the
+// firmware's scan, for the launch-time run and the Android steps (Host::running is the
+// platform's list for the background run).
+std::set<std::string> runningPackages() {
+    std::set<std::string> out;
+    DIR* d = opendir("/proc");
+    if (!d) return out;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        std::string cmd;
+        if (!readFile(std::string("/proc/") + e->d_name + "/cmdline", &cmd) || cmd.empty()) continue;
+        cmd = cmd.c_str();                        // the first argument: the process name
+        out.insert(cmd.substr(0, cmd.find(':')));  // "com.app:service" belongs to com.app
+    }
+    closedir(d);
+    return out;
+}
 }
 
 // RetroArch's packages: its profile's, else the builds Thimsy knows.
@@ -201,6 +240,174 @@ void coreOptionsIfUnset(const std::set<std::string>& skip, const RaFiles& ra,
     }
 }
 
+
+// Xbox-style triggers (NanoTriggerPins.h, xbox_triggers_plan.md): the built-in pad sends its triggers
+// only as axes, so the emulators' saved pins on the old L2/R2 keys (104/105) move to the axes, once
+// per emulator (RetroArch: once per config, so the card's launch config is done when it is mounted,
+// also after a first run that found only the internal default; Azahar's at every run: its Auto-map
+// puts them back), never while the emulator runs.
+// Not a hotkey: with Universal Hotkeys off too. The lock is held.
+// Only while gammapad's live virtual pad has no BTN_TL2/BTN_TR2 (virtualPadAnalogOnly).
+bool virtualPadAnalogOnly() {
+    for (int i = 0; i < 64; i++) {
+        const std::string path = "/dev/input/event" + std::to_string(i);
+        const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (!nanoabxy::isGammapadPad(fd)) { close(fd); continue; }
+        constexpr size_t kBits = 8 * sizeof(unsigned long);
+        unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
+        const bool read = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0;
+        close(fd);
+        auto has = [&](int b) { return ((keys[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+        return trigpins::padAnalogOnly(read, has(BTN_TL2), has(BTN_TR2));
+    }
+    return trigpins::padAnalogOnly(false, false, false);
+}
+
+void triggerPinsLocked(const std::set<std::string>& skip, const std::string& raConfig, const MovedFolders& moved) {
+    trigpins::Places p;
+    p.raConfigs.push_back(nanora::kRaDefCfgRaw);
+    if (!raConfig.empty()) p.raConfigs.push_back(nanora::raRawPath(raConfig));
+    p.raDefaultConfigDir = nanora::raRawPath(std::string(nanora::kRaDefSd) + "/config");
+    // Dolphin's folders may be links to the card (Move Emulator Files): edited where they point.
+    for (const char* dir : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
+                            "/storage/emulated/0/dolphin-emu/Config"}) {
+        const std::string real = throughMoveLinks(dir, isCardEmulatorFolder);
+        if (!real.empty()) p.dolphinConfigDirs.push_back(nanora::raRawPath(real));
+    }
+    const std::string controls = relocatedFile("/storage/emulated/0/PSP/SYSTEM/controls.ini", moved);
+    p.ppssppSystemDir = nanora::raRawPath(controls.substr(0, controls.rfind('/')));
+    p.seedlessKeymaps.push_back("/data/data/com.seedlessds.app/shared_prefs/keymap.xml");
+    p.seedlessConfig = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml";   // _AnalogTriggers
+    for (const char* f : {"keymap_v2.json", "keymap_player2_v2.json"}) {
+        const std::string real = throughMoveLinks(
+            std::string("/storage/emulated/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/") + f, isCardEmulatorFolder);
+        if (!real.empty()) p.yabaKeymaps.push_back(nanora::raRawPath(real));
+    }
+    p.azaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
+    {   // 2127.0 on: config/config.ini (and config/custom/*.ini) in its user folder, when one is set
+        std::string prefs, uri;
+        const std::string dir = readFile(p.azaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
+        if (!dir.empty()) p.azaharConfigDir = nanora::raRawPath(dir + "/config");
+    }
+    char pad[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
+    p.padName = pad;
+    p.sidecar = nanoowned::kOwnedFile;
+    p.running = skip;
+    p.padAnalogOnly = virtualPadAnalogOnly();
+    const trigpins::Result r = trigpins::run(p);
+    for (const auto& f : r.changed) ALOGI("hotkeys: %s: the L2/R2 key pins moved to the trigger axes", f.c_str());
+    for (const auto& n : r.notes) ALOGW("hotkeys: %s", n.c_str());
+}
+
+// Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h): in both Config folders, edited where
+// Move Emulator Files' links point (a card that is out is skipped), whether Universal Hotkeys is on
+// or off. The caller holds kRaConfigLock. launchId3: the game a launch is about to start ("" none).
+void dolphinWiiLocked(const std::set<std::string>& skip, const std::string& launchId3 = std::string()) {
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    dolwii::Places p;
+    std::string why;
+    if (!dolwii::loadData(dolwii::kDataDir, &p.data, &why)) {
+        ALOGW("dolphin wii: %s", why.c_str());
+        return;
+    }
+    for (const char* base : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files",
+                             "/storage/emulated/0/dolphin-emu"}) {
+        const std::string config = throughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
+        const std::string games = throughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
+        if (config.empty()) continue;
+        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
+    }
+    char pad[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
+    p.padName = pad;
+    p.sidecar = nanoowned::kOwnedFile;
+    p.running = skip;
+    p.gameLayouts = property_get_bool(dolwii::kSwitchProp, true);
+    p.launchId3 = launchId3;
+    const dolwii::Result r = dolwii::run(p);
+    for (const auto& f : r.written) ALOGI("dolphin wii: wrote %s", f.c_str());
+    for (const auto& f : r.removed) ALOGI("dolphin wii: removed %s", f.c_str());
+    for (const auto& n : r.notes) ALOGW("dolphin wii: %s", n.c_str());
+    // Its time, as it runs on the launch path too (a few small files, the sidecar read once).
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    const long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+    if (ms >= 50 || !r.written.empty() || !r.removed.empty())
+        ALOGI("dolphin wii: %ld ms%s%s", ms, launchId3.empty() ? "" : ", launching ", launchId3.c_str());
+}
+
+// One profile's provision rules, in their order (a rule may need the file an earlier one made).
+// With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
+// as PPSSPP's External Display for Dual Screen). With onlyUnder, only the rules on a file below it
+// (the launch-time run: the app's private files). state: the L3/R3 screen keys' (ProvisionState),
+// for the "stickClicks" rules of both runs. The caller holds the lock.
+void provisionProfileRules(const Profile& p, bool hotkeysOn, const MovedFolders& moved, const std::string& raConfig,
+                           const ProvisionState& state, const std::string& onlyUnder = std::string(),
+                           const std::string& raDefault = std::string()) {
+    const njson::Value* rules = p.json.find("provision");
+    if (!rules || !rules->isArray()) return;
+    for (const auto& rule : rules->arr) {
+        if (!hotkeysOn && !rule.getBool("always")) continue;
+        if (!onlyUnder.empty() && rule.getString("file").compare(0, onlyUnder.size(), onlyUnder) != 0) continue;
+        const std::string file = expandPath(rule.getString("file"));
+        if (file.empty()) continue;   // ${azahar} with no user folder yet
+        for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig,
+                                          raDefault.empty() ? std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg" : raDefault)) {
+            // Dolphin's moved folders are links to the card: written there, by the card's own path.
+            const std::string real = throughMoveLinks(path, isCardEmulatorFolder);
+            if (!real.empty()) provisionFile(real, rule, state);
+        }
+    }
+}
+
+bool hasRules(const Profile& p) {
+    const njson::Value* rules = p.json.find("provision");
+    return rules && rules->isArray() && !rules->arr.empty();
+}
+
+// A rule on a file below `root` (the launch-time run's rules).
+bool hasRulesUnder(const Profile& p, const std::string& root) {
+    const njson::Value* rules = p.json.find("provision");
+    if (!rules || !rules->isArray()) return false;
+    return std::any_of(rules->arr.begin(), rules->arr.end(), [&](const njson::Value& r) {
+        return r.getString("file").compare(0, root.size(), root) == 0;
+    });
+}
+
+bool namesPackage(const Profile& p, const std::string& pkg) {
+    return std::find(p.packages.begin(), p.packages.end(), pkg) != p.packages.end();
+}
+
+long long bootMs() {
+    struct timespec t;
+    clock_gettime(CLOCK_BOOTTIME, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// The provisioning lock, waited for up to waitMs (polled: a run holding it is short, and the launch
+// must not hang on one that is not). false when it stayed busy.
+bool lockWithin(int fd, int waitMs) {
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
+        if (errno != EWOULDBLOCK && errno != EINTR) return false;
+        struct timespec t1;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        const long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        if (ms >= waitMs) return false;
+        usleep(20000);
+    }
+}
+
+long msSince(const struct timespec& t0) {
+    struct timespec t1;
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    return (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+}
+
 }  // namespace
 
 std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
@@ -245,6 +452,7 @@ Host nanoHost() {
     h.choicesFile = nanoarcade::kChoicesFile;
     h.sidecar = nanoowned::kOwnedFile;
     h.profileDirs = {kDirs[0], kDirs[1]};
+    h.androidSteps = true;   // Nano's own files: the firmware's layout
     return h;
 }
 
@@ -269,25 +477,129 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
         mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
         if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
     }
-    if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) {
-        close(lock);
-        return;
-    }
+    // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
+    // as PPSSPP's External Display for Dual Screen) are provisioned.
+    const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
+    ProvisionState state = host.state ? host.state() : provisionState();
+    if (!host.sidecar.empty()) state.sidecar = host.sidecar;
     const MovedFolders moved = movedFolders();
+    // Looked at again before the steps that write into emulators' own files: one started since this
+    // run began (a launch skips its own Dolphin step while this run holds the lock) is left (review53).
+    auto runningNow = [&host, &skip]() {
+        const std::set<std::string> now = host.androidSteps ? runningPackages() : runningOf(host);
+        skip.insert(now.begin(), now.end());
+        return skip;
+    };
+    if (host.androidSteps) {
+        triggerPinsLocked(runningNow(), raConfig, moved);   // not a hotkey: with hotkeys off too
+        dolphinWiiLocked(runningNow());                     // Thimsy's Wii Remote layouts: with hotkeys off too
+    }
     for (const auto& p : profiles) {
         if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return skip.count(pk) > 0; }))
             continue;
-        const njson::Value* rules = p.json.find("provision");
-        if (!rules || !rules->isArray()) continue;
-        for (const auto& rule : rules->arr)
-            for (const auto& path :
-                 ruleFiles(relocatedFile(expandPath(rule.getString("file")), moved), raConfig, ra.defaultCfg)) {
-                // Dolphin's moved folders are links to the card: written there, by the card's own path.
-                const std::string real = throughMoveLinks(path, isCardEmulatorFolder);
-                if (!real.empty()) provisionFile(real, rule);
-            }
+        if (!hasRules(p)) continue;
+        // An app launched since this run began (its process may not be there yet): the launch runs
+        // its rules before it starts; edits now could meet the app starting up.
+        char mark[PROPERTY_VALUE_MAX] = {};
+        property_get(kLaunchMarkProp, mark, "");
+        if (mark[0] && launchMarkCovers(mark, p, bootMs())) {
+            ALOGI("hotkeys: %s is being launched; left to its launch", p.id.c_str());
+            continue;
+        }
+        provisionProfileRules(p, hotkeysOn, moved, raConfig, state, std::string(), ra.defaultCfg);
     }
     close(lock);   // releases the lock
+}
+
+bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs) {
+    const size_t sp = mark.rfind(' ');
+    if (sp == std::string::npos || sp == 0 || sp + 1 >= mark.size()) return false;
+    char* end = nullptr;
+    const long long at = strtoll(mark.c_str() + sp + 1, &end, 10);
+    if (!end || *end != '\0' || at <= 0 || nowMs < at || nowMs - at >= kLaunchMarkMs) return false;
+    return namesPackage(p, mark.substr(0, sp));
+}
+
+std::vector<const Profile*> launchProfiles(const std::vector<Profile>& profiles, const std::string& pkg,
+                                           const std::set<std::string>& running, const std::string& appRoot) {
+    std::vector<const Profile*> out;
+    if (pkg.empty() || pkg == "*") return out;
+    for (const auto& p : profiles) {
+        if (!namesPackage(p, pkg) || !hasRulesUnder(p, appRoot)) continue;
+        if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return running.count(pk) > 0; }))
+            continue;
+        out.push_back(&p);
+    }
+    return out;
+}
+
+LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::string& pkg, const LaunchInputs& in) {
+    if (pkg.empty() || pkg == "*") return LaunchRun::kNoRules;
+    // The mark: for every app with rules (its shared-storage ones too, which only the background
+    // run does), so that run leaves the app alone while it starts.
+    if (std::none_of(profiles.begin(), profiles.end(), [&](const Profile& p) { return namesPackage(p, pkg) && hasRules(p); }))
+        return LaunchRun::kNoRules;
+    property_set(kLaunchMarkProp, (pkg + " " + std::to_string(in.nowMs)).c_str());
+    // An app without rules on its private files stops here, before the lock and the process list.
+    if (launchProfiles(profiles, pkg, {}, in.appRoot).empty()) return LaunchRun::kNoRules;
+    if (in.kept) return LaunchRun::kKept;
+    const int lock = open(in.lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lock < 0) return LaunchRun::kBusy;
+    if (!lockWithin(lock, in.waitMs)) {
+        close(lock);
+        return LaunchRun::kBusy;
+    }
+    const std::vector<const Profile*> todo =
+        launchProfiles(profiles, pkg, in.running ? in.running() : std::set<std::string>(), in.appRoot);
+    // Private files only: no moved folders (PPSSPP's, Flycast's) and no RetroArch config there. The
+    // L3/R3 screen keys follow the hotkey combo as in the background run (WatermelonDS's are private).
+    const ProvisionState state = !todo.empty() && in.state ? in.state() : ProvisionState();
+    for (const Profile* p : todo)
+        provisionProfileRules(*p, in.hotkeysOn, MovedFolders(), std::string(), state, in.appRoot);
+    close(lock);   // releases the lock
+    return todo.empty() ? LaunchRun::kRunning : LaunchRun::kDone;
+}
+
+void provisionBeforeLaunch(const std::string& pkg, bool kept) {
+    if (pkg.empty()) return;
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    LaunchInputs in;
+    in.lockPath = nanora::kRaConfigLock;
+    in.hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
+    in.kept = kept;
+    in.running = runningPackages;
+    in.state = provisionState;
+    in.nowMs = bootMs();
+    const LaunchRun r = provisionForLaunch(loadProfiles(), pkg, in);
+    if (r == LaunchRun::kNoRules) return;
+    const long ms = msSince(t0);
+    const char* what = r == LaunchRun::kKept      ? " (a kept app: left to the background run)"
+                       : r == LaunchRun::kBusy    ? " (provisioning stayed busy: left to it)"
+                       : r == LaunchRun::kRunning ? " (it is running)"
+                                                  : "";
+    if (ms >= 50) ALOGW("hotkeys: %s's rules before its launch: %ld ms, slow%s", pkg.c_str(), ms, what);
+    else ALOGI("hotkeys: %s's rules before its launch: %ld ms%s", pkg.c_str(), ms, what);
+}
+
+void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
+    if (!nanoseam::hotkeyAndroidEmulatorFiles()) return;   // Linux Dolphin: slice 10
+    // The game's id from its disc header (0x80 bytes; a GCZ's first block): its table profile is
+    // what Wii Remote 1 could take in a leak during this game.
+    std::string id3;
+    if (!romPath.empty()) {
+        const bmap::DolphinDisc d = bmap::dolphinDisc(bmap::ReaderEnv(), romPath, systemId);
+        if (d.isWii && d.id6.size() == 6) id3 = d.id6.substr(0, 3);
+    }
+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lock < 0) return;
+    // The launch must not wait on a provisioning run (which does the same).
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        close(lock);
+        return;
+    }
+    dolphinWiiLocked(runningPackages(), id3);
+    close(lock);
 }
 
 void arcadeRemapWith(const Host& host, const std::string& corePath, const std::string& romPath) {
@@ -430,7 +742,26 @@ std::vector<std::string> ruleFiles(const std::string& path, const std::string& r
     return out;
 }
 
-void provisionFile(const std::string& path, const njson::Value& rule) { nanoprovision::provisionFile(path, rule); }
+ProvisionState provisionState() {
+    char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
+    property_get(hkcombo::kProp, combo, "");
+    property_get(hkcombo::kLegacyProp, legacy, "");
+    ProvisionState s;
+    // As raComboSync: the combo PhoneWindowManager resolves (L3 + R3 on a device without stick clicks
+    // is Start + Select), with Universal Hotkeys on.
+    s.comboOnSticks = hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks),
+                                             property_get_bool("persist.gammaos.hotkeys.enable", true));
+    s.sidecar = nanoowned::kOwnedFile;
+    return s;
+}
+
+void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& state) {
+    nanoprovision::RuleState st;
+    st.comboOnSticks = state.comboOnSticks;
+    st.sidecar = state.sidecar;
+    st.expandPath = [](const std::string& p) { return expandPath(p); };
+    nanoprovision::provisionFile(path, rule, st);
+}
 
 }  // namespace nanohotkeys
 }  // namespace android

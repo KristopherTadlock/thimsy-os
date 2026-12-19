@@ -48,6 +48,11 @@ struct FocusInputs {
     std::string launchedPkg;  // sys.gammaos.nano.launched_pkg (informational: the app Nano started)
     std::string romHostPkg;   // the package this launch's ROM runs in (launch_app while a ROM launch)
     bool romLaunch = false;   // gameOnMonitor()'s ROM signals: launch_game, launch_rom, this launch's game file
+    bool appLaunched = false; // sys.gammaos.nano.app_launched
+    // fgGone() of sys.gammaos.gamepad.fg_live: fg_pkg names a task that is not in front or a process
+    // that does not run.
+    bool fgGone = false;
+    std::string leftPkg;      // sys.gammaos.nano.left_pkg: the app Nano left running behind its home
 };
 
 struct Focus {
@@ -73,10 +78,39 @@ inline bool isSystemPkg(const std::string& pkg) {
     return false;
 }
 
+// Whether the package fg_pkg names is gone, from sys.gammaos.gamepad.fg_live (system_server writes it
+// with fg_pkg, GammapadVibrationBridge): "0" no live task or no process; a process id: that process
+// (pidAlive says whether it still runs); "-1": in front, process not known. Not published (the
+// property does not exist) or any other text: not known, so not gone: the rule never hides an app on
+// a guess.
+template <class PidAlive>
+inline bool fgGone(bool published, const std::string& value, PidAlive pidAlive) {
+    if (!published || value.empty()) return false;
+    long n = 0;
+    for (size_t i = (value[0] == '-' ? 1 : 0); i < value.size(); i++) {
+        if (value[i] < '0' || value[i] > '9') return false;
+        n = n * 10 + (value[i] - '0');
+        if (n > 100000000L) return false;
+    }
+    if (value[0] == '-') return false;   // -1 (or any negative): in front, process not known
+    if (n == 0) return true;
+    return !pidAlive((int)n);
+}
+
+// An app Nano left running behind its home (Keep Running in Background, a foreground service) is
+// still the top task and so still fg_pkg, but it has no focus: Nano's home is in front. It has focus
+// again once Nano launches it (app_launched) or system_server sees it come forward (it clears the
+// record then).
+inline bool leftBehind(const std::string& fgPkg, const std::string& leftPkg, bool appLaunched) {
+    return !appLaunched && !leftPkg.empty() && fgPkg == leftPkg;
+}
+
 // Rules, in order (PLAN.md section 2.0):
 //   1. the cold-boot home, or the overlay already up as the launcher: Nano's menus have focus;
 //   2. a drastic-nano session: the native game;
 //   3. no focused package, or one of the system's: nothing;
+//   3b. a package that is not really there (task not in front, process gone) or one Nano left behind
+//      its home: nothing;
 //   4. a ROM launch whose own package has focus: the game; any other package: an app (a browser a
 //      game opened, RetroArch opened from its own icon, an app Nano never started).
 inline Focus resolve(const FocusInputs& in) {
@@ -87,6 +121,7 @@ inline Focus resolve(const FocusInputs& in) {
         return f;
     }
     if (isSystemPkg(in.fgPkg)) return f;
+    if (in.fgGone || leftBehind(in.fgPkg, in.leftPkg, in.appLaunched)) return f;
     f.pkg = in.fgPkg;
     f.kind = (in.romLaunch && !in.romHostPkg.empty() && in.fgPkg == in.romHostPkg) ? FocusKind::Game
                                                                                   : FocusKind::App;
@@ -114,6 +149,8 @@ struct ReturnInputs {
     std::string raisePkg;             // the app the overlay was raised over (its Focus), or empty
     std::string fgPkg;                // sys.gammaos.gamepad.fg_pkg
     bool fgPublished = false;         // the property exists (system_server has published it)
+    bool fgGone = false;              // fgGone(): fg_pkg names a task not in front or a dead process
+    std::string leftPkg;              // sys.gammaos.nano.left_pkg
 };
 
 // ShaderControl's NanoPauseActivity, which Nano puts in front of the game under the PSP clock: the game
@@ -126,6 +163,7 @@ inline bool appToReturnTo(const ReturnInputs& in) {
     if (in.fgPublished && in.fgPkg.empty()) return false;   // no task left at all
     if (in.appLaunched) return true;
     if (!in.raisePkg.empty() && (in.fgPkg == in.raisePkg || in.fgPkg == kNanoPausePkg)) return true;
+    if (in.fgGone || leftBehind(in.fgPkg, in.leftPkg, in.appLaunched)) return false;   // not in front
     return !isSystemPkg(in.fgPkg);   // another app came up under the menu
 }
 

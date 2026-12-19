@@ -24,6 +24,12 @@ while IFS= read -r line; do
     f["${pair%%=*}"]="${pair#*=}"
   done < <(tr '\t' '\n' <<<"$rest")
 
+  # A line prepared before its build (mods/added-apps.txt): its values are filled once the
+  # file is built and mirrored.
+  if [[ "$line" == *TO-FILL-AFTER-BUILD* ]]; then
+    echo "added-apps.txt: $file still has values TO FILL AFTER BUILD (url, sha256, source)" >&2
+    exit 1
+  fi
   cached="$CACHE/${f[sha256]}"
   if [[ ! -f "$cached" ]]; then
     curl -fsSL --retry 3 -o "$cached.partial" "${f[url]}"

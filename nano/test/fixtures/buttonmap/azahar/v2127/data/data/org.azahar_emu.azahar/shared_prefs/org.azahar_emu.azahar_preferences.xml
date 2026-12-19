@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="CITRA_DIRECTORY">content://com.android.externalstorage.documents/tree/primary%3Aazahar</string>
+    <boolean name="InputMapping_Migrated" value="true" />
+    <int name="InputMapping_HostAxis_96" value="700" />
+    <int name="InputMapping_HostAxis_104" value="707" />
+</map>

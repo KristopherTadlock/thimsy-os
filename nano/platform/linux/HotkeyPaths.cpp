@@ -37,6 +37,8 @@ std::vector<std::string> dirsFor(bool safeMode) {
 
 namespace nanoseam {
 
+bool hotkeyAndroidEmulatorFiles() { return false; }
+
 std::vector<std::string> hotkeyProfileDirs() {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get(android::nanoemudefs::kSafeModeKey, v, "");

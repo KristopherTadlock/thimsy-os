@@ -65,6 +65,20 @@ Place resolve(const Systems& systems, const std::string& sysId, const std::strin
     return out;
 }
 
+// Which home the menu is in. The ES-DE home lends its settings levels (Game Options among them) to the
+// Minima theme while one is open (mEsdeSettingsMinima: mEsdeTheme is false then, the menu is still the ES-DE
+// home), so the ES-DE home is either flag. A search opened from a game list's options is launched from just
+// that state: placing the menu by mEsdeTheme alone left the ES-DE game cursor on the game the list had before
+// the search, and that old game is what the ES-DE return then saved.
+inline bool esdeHome(bool esdeTheme, bool esdeSettingsMinima) { return esdeTheme || esdeSettingsMinima; }
+
+// Whether the launched game's place goes in the one-shot property that the fresh home reads: only where this
+// process exits (PERSIST) and the home that starts next has no place of its own. The ES-DE and DSi homes
+// save their own right after the menu is placed.
+inline bool usesProperty(bool persist, bool esdeTheme, bool esdeSettingsMinima, bool ndsTheme) {
+    return persist && !esdeHome(esdeTheme, esdeSettingsMinima) && !ndsTheme;
+}
+
 // "<system id>|<rom key>", as the one-shot property that carries the place across a restart of Nano.
 // The id never holds a '|'; the key may (only the first '|' splits). False for anything malformed.
 inline std::string encode(const std::string& sysId, const std::string& romKey) {

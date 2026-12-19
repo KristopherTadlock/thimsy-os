@@ -1,0 +1,89 @@
+{
+  "title": "Wii",
+  "subtitle": "Dolphin · RG Cube",
+  "badge": "From your Dolphin settings",
+  "notes": [
+    "Wii Remote held sideways"
+  ],
+  "drawing": "wii_sideways",
+  "rows": [
+    {
+      "anchor": "dpad",
+      "console": "D-Pad",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "btn-b",
+      "console": "B",
+      "keys": "L2"
+    },
+    {
+      "anchor": "btn-a",
+      "console": "A",
+      "keys": "L1"
+    },
+    {
+      "anchor": "btn-plus",
+      "console": "+",
+      "keys": "Start"
+    },
+    {
+      "anchor": "btn-home",
+      "console": "Home",
+      "keys": "Select + R3"
+    },
+    {
+      "anchor": "btn-minus",
+      "console": "-",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "1",
+      "keys": "B / Y"
+    },
+    {
+      "anchor": "btn-2",
+      "console": "2",
+      "keys": "A / X"
+    },
+    {
+      "anchor": "",
+      "console": "Pointer",
+      "keys": "Right stick"
+    },
+    {
+      "anchor": "",
+      "console": "Recenter pointer",
+      "keys": "R3"
+    },
+    {
+      "anchor": "",
+      "console": "Shake",
+      "keys": "R1 / R2"
+    }
+  ],
+  "hotkeys": [
+    {
+      "keys": "Anbernic + R1",
+      "action": "Save state"
+    },
+    {
+      "keys": "Anbernic + L1",
+      "action": "Load state"
+    },
+    {
+      "keys": "Anbernic + R2",
+      "action": "Fast forward"
+    },
+    {
+      "keys": "Hold Anbernic for 3 s",
+      "action": "Quit game"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

@@ -35,8 +35,11 @@
 #include "NanoMenu.h"
 #include "NanoAppFiles.h"
 #include "NanoBiosUtil.h"
+#include "NanoButtonLabels.h"
+#include "NanoDsLayoutApply.h"
 #include "NanoEmuSync.h"
 #include "NanoEsdeSystemName.h"
+#include "NanoHotkeys.h"
 #include "NanoI18n.h"
 #include "NanoJson.h"
 #include "NanoPlatform.h"
@@ -382,6 +385,12 @@ static void sdRelabel(const std::string& path, bool recursive, int timeoutMs) {
 // first (it rewrites its settings when it closes).
 bool sdWriteAppFile(const std::string& path, const std::string& text) {
     return nanobios::appFileWrite(path, text, [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); });
+}
+
+// romseed53-7: makes it, as sdWriteAppFile does, only while neither it nor its .bak is there, up to the last step
+// (nanobios::appFileCreate).
+bool sdCreateAppFile(const std::string& path, const std::string& text) {
+    return nanobios::appFileCreate(path, text, [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); });
 }
 
 // An app's SharedPreferences file as the app would load it: its backup when there is one (the
@@ -1032,6 +1041,24 @@ void NanoMenu::esdeMoveStart() {
         }
         root.set("items") = std::move(items);
         staged = stageItems("nano/names.json", njson::serialize(root, true), "rom") && staged;
+    }
+    if (!emuItems.arr.empty()) {
+        njson::Value root = njson::Value::makeObject();
+        root.set("version") = njson::Value::makeNumber(1);
+        root.set("items") = std::move(emuItems);
+        staged = stageItems("nano/emulators.json", njson::serialize(root, true), "game") && staged;
+    }
+    // The games' Button Map labels (wiibmap53, NanoButtonLabels.h): merged into the card's by game, as the
+    // others. A file that does not read is not moved (and stays: it is not removed below).
+    {
+        std::string labels;
+        // A newer Thimsy's file (version 2) is not merged into the card's version 1 either: it would
+        // lose the guard that keeps this Thimsy from writing it (wiibmap53 review).
+        if (sdReadFile(bmap::labels::kInternalPath, &labels) && sdadopt::itemsReadable(labels) &&
+            bmap::labels::fileMovable(labels))
+            staged = stageItems(bmap::labels::kEsdeRel, labels, "game") && staged;
+        else if (access(bmap::labels::kInternalPath, F_OK) == 0)
+            ALOGW("sdmove: %s does not read or is a newer Thimsy's; left where it is", bmap::labels::kInternalPath);
     }
     if (!staged) {
         fail("Nano's game data could not be prepared. Nothing was moved.");
@@ -3441,14 +3468,27 @@ std::string NanoMenu::emuSdSlotCard() {
     return !card.empty() && sdIsSlot(card) ? card : std::string();
 }
 
-// Before a game or app starts: its settings as the card has them (the card adopted).
+// Before a game or app starts: its settings as the card has them (the card adopted), then its own
+// hotkey rules (NanoHotkeys.h provisionBeforeLaunch), so a first game after an install or a Clear
+// Data has its hotkeys, then the DS/3DS screen profile (NanoDsLayoutApply.h, dslayout53) over them,
+// so the next sync takes Nano's layout to the card rather than an old card copy undoing it. The
+// hotkey rules come before the profile: after an install or a Clear Data they make the files the
+// profile needs to find (WatermelonDS's preferences and files folder, SeedlessDS's shared_prefs),
+// so the first game has its screen layout too (Dual Screen included). Both edit their own keys of the
+// files they share (WatermelonDS's preferences, SeedlessDS's seedless_config.xml), one after the
+// other, each under the provisioning lock. A kept app may still be running (a process list can miss
+// one named otherwise): its hotkey files are left to the background run. Every launch path of both
+// homes calls this.
 void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
-    if (pkg.empty() || !emuSdMode()) return;
-    const std::string card = emuSdSlotCard();
-    if (card.empty()) return;
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(kEmuSdCardProp, v, "");
-    if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
+    if (pkg.empty()) return;
+    const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
+    if (!card.empty()) {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(kEmuSdCardProp, v, "");
+        if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
+    }
+    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));
+    nanodsl::beforeLaunch(pkg);
 }
 
 // A card new to this device (never synced here) that has emulator files while this device kept its
@@ -4119,6 +4159,13 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
                               "/data/system/nano_hidden_games.txt", "/data/system/nano_collections.txt",
                               "/data/system/nano_scrape/names.json"})
             unlink(f);
+        // The labels went with them, when they read (wiibmap53); one that did not is left in place.
+        {
+            std::string labels;
+            if (sdReadFile(bmap::labels::kInternalPath, &labels) && sdadopt::itemsReadable(labels) &&
+                bmap::labels::fileMovable(labels))
+                unlink(bmap::labels::kInternalPath);
+        }
         if (mSdMoveOldScrapeDir != mSdMoveCard + "/nano") unlink((mSdMoveOldScrapeDir + "/index.json").c_str());
         esdeGamelistDrain(kEsdeDrainMs);
         esdeStoreReload(false);

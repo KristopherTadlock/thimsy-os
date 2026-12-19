@@ -28,25 +28,28 @@
 # With SYSTEM_IMG (all_modes) the copy in vendor_dlkm is test 42's
 # MOD-Y1-E (sprd_drm.py's defaults: 4K at 30 Hz and 4K at 60 Hz 4:2:0 when the
 # monitor lists them, and fix E) with fix F, the unplug lock, and EDID1440,
-# the monitor's own 2560x1440 timing (a26a8f82; EDID_1440=0 gives build 43's
-# 47ad1bd2, and IRQ_LOCK = False in sprd_drm.py with it MOD-Y1-E, 6eefac58,
-# again). Recovery's
+# the monitor's own 2560x1440 timing, and fix G (build 53: an unplug while
+# DisplayPort is off is reported, its audio refuses while unpowered): 3576c5d6
+# (a26a8f82 before fix G; EDID_1440=0 gives build 43's timing, 2afb8274, or
+# 47ad1bd2 before fix G, and DP_GONE = False and IRQ_LOCK = False in
+# sprd_drm.py with it MOD-Y1-E, 6eefac58, again). Recovery's plain module is
+# 2af6bc5d (ffa6102f before fix G). Recovery's
 # copy (and vendor_dlkm's without SYSTEM_IMG) is the plain module, which never
 # has the extra modes. Each result
 # must be byte for byte the module sprd_drm.py pins (RELEASE_SHA256; with
 # REFRESH_MODES=1, vendor_dlkm's is held to REFRESH_SHA256), or the build stops.
 #
 # REFRESH_MODES=1 (with SYSTEM_IMG only) puts the DisplayPort driver's test
-# module in vendor_dlkm instead of the release's (a26a8f82): that one with CEA
-# 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, 6e1f349f;
+# module in vendor_dlkm instead of the release's (3576c5d6): that one with CEA
+# 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, 67073ef7, 6e1f349f before fix G;
 # refresh_matching_plan.md phase 2), not run on a Cube yet. That build is named
 # ..._v1.0a_REFRESH.pac, with that version in Settings and REFRESH after the
 # release in Nano's System Information ("Thimsy 1.0a
 # test 43 REFRESH"), so it never replaces the release's. REFRESH_MODES=0 keeps
 # the release's; unset, the default, follows sprd_drm.py's REFRESH, which is off.
 #
-# EDID_1440=0 (with SYSTEM_IMG) gives vendor_dlkm build 43's module (47ad1bd2;
-# f9a237f2 with REFRESH_MODES=1): the 2560x1440 mode at the mode table's own
+# EDID_1440=0 (with SYSTEM_IMG) gives vendor_dlkm build 43's timing (2afb8274;
+# 90b5f036 with REFRESH_MODES=1; 47ad1bd2 and f9a237f2 before fix G): the 2560x1440 mode at the mode table's own
 # timing (59.93 Hz, 297 MHz). Unset, the default, follows sprd_drm.py's
 # EDID1440 (on by default in build 44): a 2560x1440 at about 60 Hz the
 # monitor's EDID lists, when the Cube can drive it, else the table's timing.

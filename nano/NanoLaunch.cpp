@@ -15,7 +15,7 @@
  */
 
 #include "NanoLaunch.h"
-#include "NanoStorageNames.h"
+#include "platform/seams/StorageNames.h"   // the storage names respelled below (CU-W40-C1-6)
 
 #include <cerrno>
 #include <cstring>
@@ -87,9 +87,9 @@ static std::string respelled(const std::string& path, const char* from, const ch
 }
 
 std::string appVisiblePath(const std::string& path) {
-    using namespace nanostorage;
-    if (startsWith(path, kInternalRaw)) return respelled(path, kInternalRaw, kInternalApp);
-    if (startsWith(path, kVolumesRaw)) return respelled(path, kVolumesRaw, kVolumes);
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    if (startsWith(path, n.internalRaw)) return respelled(path, n.internalRaw, n.internalApp);
+    if (startsWith(path, n.volumesRaw)) return respelled(path, n.volumesRaw, n.volumes);
     return path;
 }
 
@@ -105,15 +105,16 @@ void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
     std::string work;
     bool external = false;
     bool haveDir = false;
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
     const char* internal = nullptr;
-    for (const char* p : nanostorage::kInternalNames)
+    for (const char* p : n.internal)
         if (!internal && startsWith(fullRomPath, p)) internal = p;
     if (internal) {
         work = fullRomPath.substr(strlen(internal));
-    } else if (startsWith(fullRomPath, nanostorage::kVolumesRaw)) {
-        work = fullRomPath.substr(strlen(nanostorage::kVolumesRaw)); external = true;
-    } else if (startsWith(fullRomPath, nanostorage::kVolumes)) {
-        work = fullRomPath.substr(strlen(nanostorage::kVolumes)); external = true;
+    } else if (startsWith(fullRomPath, n.volumesRaw)) {
+        work = fullRomPath.substr(strlen(n.volumesRaw)); external = true;
+    } else if (startsWith(fullRomPath, n.volumes)) {
+        work = fullRomPath.substr(strlen(n.volumes)); external = true;
     } else if (!fallbackRomDir.empty()) {
         relDirPath = "ROMs/" + fallbackRomDir; haveDir = true;
     } else {
@@ -159,15 +160,17 @@ std::string safContentUri(const std::string& fullRomPath, const std::string& fal
 }
 
 size_t volumePrefixLength(const std::string& path) {
-    for (const char* p : nanostorage::kInternalNames)
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    for (const char* p : n.internal)
         if (startsWith(path, p)) return strlen(p);
-    for (const char* p : {nanostorage::kVolumes, nanostorage::kVolumesRaw}) {
+    for (const char* p : {n.volumes, n.volumesRaw}) {
         if (!startsWith(path, p)) continue;
         const size_t vol = strlen(p), sl = path.find('/', vol);
         if (sl == std::string::npos || sl == vol) return 0;
         const std::string name = path.substr(vol, sl - vol);
-        // Internal storage without its user, and /storage/self's link to it: no volume of their own.
-        if (name == "emulated" || name == "self") return 0;
+        // Internal storage without its user, and its link: no volume of their own (notVolumes).
+        for (const char* notVolume : n.notVolumes)
+            if (name == notVolume) return 0;
         return sl + 1;
     }
     return 0;
@@ -265,10 +268,10 @@ bool usesFileContent(const std::string& tmpl, const std::string& extraArgs) {
 }
 
 std::string storagePath(const std::string& path) {
-    using namespace nanostorage;
-    if (startsWith(path, kInternalApp)) return respelled(path, kInternalApp, kInternalStorage);
-    if (startsWith(path, kInternalRaw)) return respelled(path, kInternalRaw, kInternalStorage);
-    if (startsWith(path, kVolumesRaw)) return respelled(path, kVolumesRaw, kVolumes);
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    if (startsWith(path, n.internalApp)) return respelled(path, n.internalApp, n.internalStorage);
+    if (startsWith(path, n.internalRaw)) return respelled(path, n.internalRaw, n.internalStorage);
+    if (startsWith(path, n.volumesRaw)) return respelled(path, n.volumesRaw, n.volumes);
     return path;
 }
 
@@ -456,6 +459,59 @@ bool isValidComponent(const std::string& comp) {
     if (cls.empty() || cls.size() > 255) return false;
     for (char c : cls)
         if (!pkgChar(c) && c != '$') return false;
+    return true;
+}
+
+namespace {
+struct PlainApp {
+    const char* pkg;
+    const char* component;
+};
+// Keep each component the same as the one the app's game launch names (nano-systems.txt, kXmbSystemDefs,
+// the Daijishou template): tests/unit/test_flycast_app_launch.py compares them.
+const PlainApp kPlainApps[] = {
+    {"com.flycast.emulator", "com.flycast.emulator/com.flycast.emulator.MainActivity"},
+};
+}  // namespace
+
+std::string plainAppComponent(const std::string& pkg) {
+    for (const PlainApp& a : kPlainApps)
+        if (pkg == a.pkg) return a.component;
+    return "";
+}
+
+std::string plainAppIntentTabbed(const std::string& pkg) {
+    const std::string comp = plainAppComponent(pkg);
+    if (comp.empty()) return "";
+    return joinTabbed({"-n", comp, "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"});
+}
+
+std::string plainAppActCommand(const std::string& pkg) {
+    const std::string comp = plainAppComponent(pkg);
+    if (!comp.empty()) return "ACT=" + shellQuote(comp) + "; ";
+    return "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+           "-c android.intent.category.LAUNCHER " + shellQuote(pkg) + " 2>/dev/null | tail -1); ";
+}
+
+bool migrateYaba2Intent(std::string* t) {
+    static const std::string kComp = "org.devmiyax.yabasanshioro2/org.uoyabause.android.Yabause";
+    static const std::string kOld = "-e org.uoyabause.android.FileNameUri {file.path}";
+    static const std::string kNew = "-e org.uoyabause.android.FileNameEx {file.path}";
+    if (!t) return false;
+    // The component is the token after "-n", exactly (so not ".pro/..." or any other package).
+    bool ours = false;
+    for (size_t at = 0; (at = t->find("-n ", at)) != std::string::npos; at += 3) {
+        if (at > 0 && (*t)[at - 1] != ' ') continue;
+        const size_t end = t->find(' ', at + 3);
+        if (t->compare(at + 3, (end == std::string::npos ? t->size() : end) - (at + 3), kComp) == 0) {
+            ours = true;
+            break;
+        }
+    }
+    if (!ours) return false;
+    const size_t at = t->find(kOld);
+    if (at == std::string::npos) return false;
+    t->replace(at, kOld.size(), kNew);
     return true;
 }
 

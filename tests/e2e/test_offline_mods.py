@@ -12,7 +12,7 @@ from tests import util
 from tests.e2e.modrun import ModCase
 from tests.fixtures import setup_sandbox, systree
 
-OFFLINE = ("05", "12", "25", "27", "37", "45-armsx2", "45-dolphin", "47", "51", "55", "58")
+OFFLINE = ("05", "12", "25", "27", "37", "45-armsx2", "45-dolphin", "45-replace", "47", "51", "55", "58")
 
 
 class OfflineMods(ModCase):
@@ -97,6 +97,8 @@ class OfflineMods(ModCase):
             controls = files["sdcard/PSP/SYSTEM/controls.ini"].decode()
             self.assertIn("Circle = 10-97\nCross = 10-96\nSquare = 10-99\nTriangle = 10-100\n", controls)
             self.assertIn("Up = 10-19\n", controls)
+            # The triggers are axes only: the trigger keys' tokens go (the axes are there already).
+            self.assertIn("Fast-forward = 10-4036,1-62\nPause = 10-4034\n", controls)
             self.assertEqual(files["sdcard/PSP/SYSTEM/ppsspp.ini"], b"[General]\n")
             self.assertEqual(set(files), {"sdcard/PSP", "sdcard/PSP/SYSTEM", "sdcard/PSP/SYSTEM/controls.ini",
                                           "sdcard/PSP/SYSTEM/ppsspp.ini", "data/data/org.ppsspp.ppsspp"})
@@ -143,7 +145,7 @@ class OfflineMods(ModCase):
         with tarfile.open(pack) as t:
             members = {m.name: m for m in t}
             prefs = t.extractfile("data/data/com.armsx2/shared_prefs/ARMSX2.xml").read().decode()
-        driver = "data/data/com.armsx2/files/drivers/armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290"
+        driver = "data/data/com.armsx2/files/drivers/armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291"
         self.assertIn(f"{driver}/libvulkan_malisx2.so", members)
         self.assertIn(f"{driver}/meta.json", members)
         self.assertNotIn(f"{driver}/README.md", members)
@@ -151,7 +153,7 @@ class OfflineMods(ModCase):
         self.assertEqual(members[f"{driver}/meta.json"].mode, 0o660)
         self.assertEqual((members[f"{driver}/meta.json"].uid, members[driver].mode), (0, 0o771))
         # The two preferences ARMSX2 2.9.2 takes into its settings at its first start.
-        self.assertIn('<string name="customDriverId">armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290</string>', prefs)
+        self.assertIn('<string name="customDriverId">armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291</string>', prefs)
         self.assertIn('<string name="renderer">vulkan</string>', prefs)
         setup = self.setup_sh()
         hook = setup.index("post_armsx2() {")
@@ -171,7 +173,7 @@ class OfflineMods(ModCase):
 
     def test_45_skips_without_armsx2(self):
         self.build(True)
-        os.remove(f"{self.system}/etc/malisx2-0.6.1.zip")
+        os.remove(f"{self.system}/etc/malisx2-0.7.1.zip")
         before = util.manifest(self.system)
         for mod in ("45-armsx2", "45-dolphin"):
             self.assertIn("skipping", self.assertOk(self.run_mod(mod)).stdout)
@@ -195,7 +197,7 @@ class OfflineMods(ModCase):
         text = self.hook_in_setup("post_armsx2() {", "post_armsx2")
         pack = util.slurp(f"{self.system}/etc/armsx2-malisx2.tar.gz")
         prefs = "data/data/com.armsx2/shared_prefs/ARMSX2.xml"
-        driver = "data/data/com.armsx2/files/drivers/armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290/meta.json"
+        driver = "data/data/com.armsx2/files/drivers/armsx2libmali-v0.7.1-malisx2-0.7.1-11f03ca291/meta.json"
         for rerun in (False, True):
             with self.subTest(rerun=rerun):
                 box = setup_sandbox.Sandbox(self.path(f"armsx2-{rerun}"), text)
@@ -277,8 +279,96 @@ class OfflineMods(ModCase):
                 with open(f"{self.system}/bin/setup.sh", "w") as f:
                     f.write(setup.replace("pm install /system/etc/dolphin-master-2609-197.apk\n", ""))
             before = util.manifest(self.system)
-            self.assertIn("Dolphin or malisx2-0.6.1.zip isn't in added-apps.txt; skipping",
+            self.assertIn("Dolphin or malisx2-0.7.1.zip isn't in added-apps.txt; skipping",
                           self.assertOk(self.run_mod("45-dolphin")).stdout)
+            self.assertEqual(util.manifest(self.system), before)
+
+    def test_45_replace_dolphin_nano(self):
+        """Dolphin's post-install hook becomes the replace step, then the hook that was there (MaliSX2), with
+        Dolphin's owner read again in between (a replaced Dolphin has a new user id). A second run changes
+        nothing; without MaliSX2's hook the replace step is the whole hook."""
+        apk = "/system/etc/dolphin-master-2609-197.apk"
+        self.build(True)
+        self.assertOk(self.run_mod("45-dolphin"))
+        proc = self.assertOk(self.run_mod("45-replace"))
+        self.assertIn(f"Setup replaces a Dolphin signed with another key by {apk}, keeping its data", proc.stdout)
+        self.assertIn(f"Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|{apk}||post_dolphin_replace",
+                      util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+        setup = self.setup_sh()
+        self.assertIn(f"\nDOLPHIN_REPLACE_APK={apk}\n", setup)
+        self.assertIn("\npost_dolphin_replace() {\n    dolphin_replace\n"
+                      "    APP_U=$(stat -c %U /data/data/org.dolphinemu.dolphinemu 2>/dev/null)\n"
+                      "    APP_G=$(stat -c %G /data/data/org.dolphinemu.dolphinemu 2>/dev/null)\n"
+                      "    post_dolphin\n}\n", setup)
+        self.assertLess(setup.index("post_dolphin_replace() {"),
+                        setup.index('step "Starting configuration of the Thimsy system..."'))
+        before = util.manifest(self.system)
+        self.assertIn("already post_dolphin_replace", self.assertOk(self.run_mod("45-replace")).stdout)
+        self.assertOk(self.run_mod("45-dolphin"))
+        self.assertEqual(util.manifest(self.system), before)
+        # No MaliSX2 hook before it.
+        self.build(True)
+        self.assertOk(self.run_mod("45-replace"))
+        self.assertIn("    APP_G=$(stat -c %G /data/data/org.dolphinemu.dolphinemu 2>/dev/null)\n}\n", self.setup_sh())
+        self.assertIn(f"|{apk}||post_dolphin_replace", util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+
+    def test_45_replace_dolphin_hook_in_first_boot_setup(self):
+        """GammaOS's real setup.sh with both of Dolphin's hooks: install_apps installs Dolphin, then the replace
+        step runs (the sandbox's pm takes any APK, so it updates in place) and MaliSX2's hook after it."""
+        if not setup_sandbox.available():
+            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.build(True)
+        self.assertOk(self.run_mod("45-dolphin"))
+        self.assertOk(self.run_mod("45-replace"))
+        text = self.hook_in_setup("# Whether Dolphin's INI file FILE sets KEY", "post_dolphin_replace")
+        self.assertLess(text.index("post_dolphin() {"), text.index("post_dolphin_replace() {"))
+        # The sandbox shares the build machine's /dev.
+        text = text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        box = setup_sandbox.Sandbox(self.path("dolphin-replace"), text)
+        apk = "/system/etc/dolphin-master-2609-197.apk"
+        box.apps([f"Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|{apk}||post_dolphin_replace"])
+        with open(os.path.join(box.root, "system/etc/dolphin-malisx2.tar.gz"), "wb") as f:
+            f.write(util.slurp(f"{self.system}/etc/dolphin-malisx2.tar.gz"))
+        box._write("state/mali0", "")
+        result = box.run()
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertNotIn("unknown post-install hook", result.log)
+        self.assertNotIn("not found", result.output + result.log)
+        self.assertEqual(result.installs(), [apk, apk])           # install_apps, then the replace step's -r
+        self.assertIn("Dolphin updated to the image's build.", result.log)
+        config = os.path.join(box.root, self.DOLPHIN_CONFIG)
+        self.assertEqual(util.slurp(f"{config}/Dolphin.ini", text=True), "[Core]\nGFXBackend = Vulkan\n")
+        self.assertEqual(util.slurp(f"{config}/GFX.ini", text=True), "[Settings]\nDriverLibName = libvulkan_malisx2.so\n")
+
+    def test_45_replace_dolphin_12(self):
+        """1.2: the replace lines go right after Dolphin's install line, before MaliSX2's."""
+        self.build(False)
+        self.assertOk(self.run_mod("45-dolphin"))
+        self.assertOk(self.run_mod("45-replace"))
+        setup = self.setup_sh()
+        self.assertRegex(setup, r"pm install /system/etc/dolphin-master-2609-197\.apk\n\n# thimsy: 45-replace-dolphin\.sh "
+                                r"[0-9a-f]{16}\n# Thimsy's own Dolphin in place of one signed with another key")
+        self.assertLess(setup.index("\ndolphin_replace\n"), setup.index("# thimsy: 45-dolphin-malisx2.sh"))
+        self.assertIn("\nDOLPHIN_REPLACE_APK=/system/etc/dolphin-master-2609-197.apk\n", setup)
+        before = util.manifest(self.system)
+        self.assertIn("left as it is", self.assertOk(self.run_mod("45-replace")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
+
+    def test_45_replace_dolphin_skips_without_dolphin(self):
+        for nano in (True, False):
+            self.build(nano)
+            if nano:
+                apps = f"{self.system}/etc/gammaos/apps.list"
+                lines = util.slurp(apps, text=True).splitlines(True)
+                with open(apps, "w") as f:
+                    f.writelines(a for a in lines if "|org.dolphinemu.dolphinemu|" not in a)
+            else:
+                setup = util.slurp(f"{self.system}/bin/setup.sh", text=True)
+                with open(f"{self.system}/bin/setup.sh", "w") as f:
+                    f.write(setup.replace("pm install /system/etc/dolphin-master-2609-197.apk\n", ""))
+            before = util.manifest(self.system)
+            self.assertIn("Dolphin isn't installed by setup (added-apps.txt); skipping",
+                          self.assertOk(self.run_mod("45-replace")).stdout)
             self.assertEqual(util.manifest(self.system), before)
 
     def test_45_dolphin_refuses_a_driver_dolphin_would_not_take(self):
@@ -291,7 +381,7 @@ class OfflineMods(ModCase):
         for meta in bad:
             with self.subTest(meta=meta):
                 self.build(True)
-                systree.malisx2_zip(f"{self.system}/etc/malisx2-0.6.1.zip", meta)
+                systree.malisx2_zip(f"{self.system}/etc/malisx2-0.7.1.zip", meta)
                 before = util.manifest(self.system)
                 proc = self.run_mod("45-dolphin")
                 self.assertNotEqual(proc.returncode, 0)
@@ -299,7 +389,7 @@ class OfflineMods(ModCase):
                 self.assertEqual(util.manifest(self.system), before)
         # A library meta.json names but the zip lacks.
         self.build(True)
-        systree.malisx2_zip(f"{self.system}/etc/malisx2-0.6.1.zip", {**systree.MALISX2_META, "libraryName": "libx.so"})
+        systree.malisx2_zip(f"{self.system}/etc/malisx2-0.7.1.zip", {**systree.MALISX2_META, "libraryName": "libx.so"})
         before = util.manifest(self.system)
         self.assertNotEqual(self.run_mod("45-dolphin").returncode, 0)
         self.assertEqual(util.manifest(self.system), before)
@@ -700,7 +790,7 @@ class OfflineMods(ModCase):
         self.hakux_nano()
         self.panvk_zip()
         if not malisx2:
-            os.remove(f"{self.system}/etc/malisx2-0.6.1.zip")
+            os.remove(f"{self.system}/etc/malisx2-0.7.1.zip")
 
     def hakux_12(self, panvk=True):
         """The 1.2 base as 47-hakux-folder.sh finds it: hakuX installed by setup.sh, with PanVK's package."""
@@ -743,7 +833,7 @@ class OfflineMods(ModCase):
         self.assertLess(setup.index("hakux_gpu_driver() {"), setup.index("post_hakux() {"))
         self.assertIn("[ -e /dev/mali0 ] || return 0", setup)
         self.assertIn("tar -xzf /system/etc/hakux-panvk.tar.gz -C / && own_app_data com.rfandango.haku_x && ", setup)
-        self.assertIn(f"cp /system/etc/{self.PANVK_ZIP} /system/etc/malisx2-0.6.1.zip $store/", setup)
+        self.assertIn(f"cp /system/etc/{self.PANVK_ZIP} /system/etc/malisx2-0.7.1.zip $store/", setup)
         # The mark goes in last, after every other step.
         self.assertIn(f"echo {self.PANVK_ZIP} >$mark && chown \"$u:$g\" $mark && chmod 660 $mark && "
                       "restorecon $mark; then\n", setup)
@@ -818,7 +908,7 @@ class OfflineMods(ModCase):
             self.assertEqual(got, sorted([".hakux_package"] + list(self.PANVK_FILES)))
             self.assertEqual(util.slurp(os.path.join(box.root, drv, ".hakux_package")), self.PANVK_ZIP.encode())
             self.assertEqual(util.slurp(os.path.join(box.root, mark), text=True), self.PANVK_ZIP + "\n")
-            self.assertEqual(sorted(os.listdir(os.path.join(box.root, store))), sorted([self.PANVK_ZIP, "malisx2-0.6.1.zip"]))
+            self.assertEqual(sorted(os.listdir(os.path.join(box.root, store))), sorted([self.PANVK_ZIP, "malisx2-0.7.1.zip"]))
             self.assertEqual(util.slurp(os.path.join(box.root, store, self.PANVK_ZIP)), etc[self.PANVK_ZIP])
             self.assertIn("chown -R root:root /data/data/com.rfandango.haku_x" + ("" if nano else "/files"), result.calls)
             self.assertIn("restorecon -R /data/data/com.rfandango.haku_x/files", result.calls)
@@ -828,7 +918,7 @@ class OfflineMods(ModCase):
             # Under init's umask 077, vold's modes for the Android/data folders and zips, not 0700 and 0600.
             for rel in (sd, f"{sd}/files", store):
                 self.assertEqual(os.stat(os.path.join(box.root, rel)).st_mode & 0o7777, 0o2770, rel)
-            for rel in (f"{store}/{self.PANVK_ZIP}", f"{store}/malisx2-0.6.1.zip", mark):
+            for rel in (f"{store}/{self.PANVK_ZIP}", f"{store}/malisx2-0.7.1.zip", mark):
                 self.assertEqual(os.stat(os.path.join(box.root, rel)).st_mode & 0o777, 0o660, rel)
             self.assertNotIn("no owner captured", log(result))
 
@@ -902,7 +992,7 @@ class OfflineMods(ModCase):
                                                    hook, function="add_setup_functions")
         self.assertOk(proc)
         etc = {n: util.slurp(f"{self.system}/etc/{n}")
-               for n in ("hakux.tar.zst", "hakux-panvk.tar.gz", self.PANVK_ZIP, "malisx2-0.6.1.zip")}
+               for n in ("hakux.tar.zst", "hakux-panvk.tar.gz", self.PANVK_ZIP, "malisx2-0.7.1.zip")}
         self.panvk_cases(text, True, etc)
 
     def test_47_panvk_steps_12(self):
@@ -917,7 +1007,7 @@ class OfflineMods(ModCase):
         self.assertEqual(lines.count("[ -e /dev/mali0 ]"), 1)
         lines = lines.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
         etc = {n: util.slurp(f"{self.system}/etc/{n}")
-               for n in ("hakux-panvk.tar.gz", self.PANVK_ZIP, "malisx2-0.6.1.zip")}
+               for n in ("hakux-panvk.tar.gz", self.PANVK_ZIP, "malisx2-0.7.1.zip")}
         # The 1.2 setup.sh goes on after them: a failed step does not end it.
         self.panvk_cases(f"#!/system/bin/sh\n{lines}echo \"Granting permissions to applications.\"\n", False, etc)
 

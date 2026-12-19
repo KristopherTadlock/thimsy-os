@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -54,6 +55,7 @@ const char* statusName(int status) {
         case kNotRunning: return "not running";
         case kDenied: return "denied";
         case kSuperseded: return "superseded";
+        case kNotFrozen: return "not frozen";
         case kNoService: return "no service";
         case kTimedOut: return "timed out";
         case kTransport: return "transport error";
