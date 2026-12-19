@@ -632,3 +632,18 @@ Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
 the swap is not part of this command yet.
 `catalog` devices gain `"linux": true|false`.
+
+### `storage --root DIR [--packins DIR] [--roms DIR] [--bios DIR] [--dry-run] --json`
+Prepare storage on a mounted card root (universal_installer.md 7.3):
+creates the contract folders (`ES-DE/`, `ROMs/<system>/` for every system
+in Nano's list, `emulator_config/`, `bios/`), copies a pack-in tree
+(`ROMs/` + `ES-DE/`), sorts the user's ROMs (by system folder name, else a
+unique extension from Nano's list; shared extensions are reported in
+`unplaced`, never guessed) and copies BIOS files into `bios/`. It never
+formats and never deletes. `.thimsy-installer.json` on the card records
+what the installer wrote (path + sha256): a pack-in refreshes only its own
+unmodified files; anything else that differs is the user's, kept and
+reported in `kept_changed`. Result carries `folders_made`, `copied`,
+`kept_identical`, `kept_changed`, `unplaced`. Formatting a blank drive
+(GPT + exFAT) is not in this slice: format with the OS, or let the
+device's first boot do it, then run `storage`.

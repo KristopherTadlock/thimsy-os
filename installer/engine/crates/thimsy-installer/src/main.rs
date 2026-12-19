@@ -131,6 +131,24 @@ enum Cmd {
         #[arg(long)]
         install: bool,
     },
+    /// Prepare storage on a mounted card: layout, pack-ins, your ROMs and
+    /// BIOS. Never formats, never deletes, never overwrites your files.
+    Storage {
+        /// The mounted card or drive root.
+        #[arg(long)]
+        root: PathBuf,
+        /// A pack-in tree (ROMs/ and ES-DE/, as thimsy-packins ships).
+        #[arg(long)]
+        packins: Option<PathBuf>,
+        /// Your ROM folder to sort onto the card.
+        #[arg(long)]
+        roms: Option<PathBuf>,
+        /// Your BIOS folder to copy into bios/.
+        #[arg(long)]
+        bios: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Write a Thimsy Linux boot card: the image, then the games drive
     /// created at full card size. Erases the whole card.
     SdcardWrite {
@@ -344,6 +362,19 @@ fn main() {
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::Storage {
+            root,
+            packins,
+            roms,
+            bios,
+            dry_run,
+        } => cli::Command::Storage {
+            root,
+            packins,
+            roms,
+            bios,
+            dry_run,
+        },
         Cmd::SdcardWrite {
             device,
             image,
