@@ -14,7 +14,14 @@
 # - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
 #   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
 #   at every start: the copies in PortMaster.zip are not in the image, and a
-#   PortMaster the user updated from its own menu brings them back.
+#   PortMaster the user updated from its own menu brings them back;
+# - mod_Thimsy.txt, Thimsy's platform file, which a port sources after
+#   control.txt because CFW_NAME is Thimsy (/etc/os-release's NAME; research
+#   note 3.3), is copied from the image at every start for the same reason:
+#   the zip has no such file, a self-update may drop or stale the one on the
+#   card, and a control folder copied before Thimsy shipped one never gets
+#   it from the pin-gated copy above. An image without it only logs: ports
+#   run with funcs.txt's defaults, as they did before it existed.
 # The paths can be moved for the tests: THIMSY_PORTMASTER_SHARE,
 # THIMSY_PORTMASTER_TOOLS, THIMSY_PORTS_DIR, THIMSY_7ZZ, and THIMSY_SYNC (the
 # sync program).
@@ -79,5 +86,18 @@ prepare() {
 			rm -f "$PM_CONTROL/$link"
 		fi
 	done
+	# After the copy above, so it cannot overwrite this with the zip's tree,
+	# and through a temporary name, so a cut copy leaves the old file whole
+	# (the next start copies again either way). The temporary name is removed
+	# first, so the copy never writes through a link planted there, and the
+	# rename replaces whatever link or file the name itself was.
+	if [ -f "$PM_SHARE/mod_Thimsy.txt" ]; then
+		rm -f "$PM_CONTROL/.mod_Thimsy.txt.tmp" || return 1
+		cp "$PM_SHARE/mod_Thimsy.txt" "$PM_CONTROL/.mod_Thimsy.txt.tmp" || return 1
+		chmod 0644 "$PM_CONTROL/.mod_Thimsy.txt.tmp" || return 1
+		mv "$PM_CONTROL/.mod_Thimsy.txt.tmp" "$PM_CONTROL/mod_Thimsy.txt" || return 1
+	else
+		pm_log "$PM_SHARE/mod_Thimsy.txt is not in the image; ports get no Thimsy platform file"
+	fi
 	return 0
 }
