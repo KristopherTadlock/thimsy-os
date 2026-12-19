@@ -668,6 +668,85 @@ class TestS00Base(WorldCase):
                 self.assertFalse(a.startswith(("/run/thimsy/net", "/run/thimsy/ssh", "/tmp"))
                                  or a in ("/run/thimsy/swap.lock", "/run/thimsy/ssh.lock"), c)
 
+    # CU-REVIEW-48 (what CU-REVIEW-2 left): root's names in the config folder are made before Nano
+    # runs, as wifi/ and bluetooth/ (0700) and asound.state (0600), firmware-check and
+    # firmware-check.key (0644, empty until D20sound and D62fwcheck write them). A name that is not
+    # root's own folder or file (a link, a FIFO, a folder where a file belongs) is removed and made
+    # again, and what a link named is not touched; a root file's contents and a root folder's are
+    # kept, with their modes set again. A folder or file of nano's own is removed the same way on a
+    # device; here one user owns everything, so that case cannot be told from root's (as with
+    # own_dir). swapfile and swapfile.mb are D15swap's to make while Nano runs, not made here.
+    @needs_links
+    def test_roots_config_names_are_made_before_nano_runs(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        for d in ("wifi", "bluetooth"):
+            self.assertTrue((cfg / d).is_dir() and not (cfg / d).is_symlink(), d)
+            self.assertEqual((cfg / d).stat().st_mode & 0o7777, 0o700, d)
+        for f, mode in (("asound.state", 0o600), ("firmware-check", 0o644),
+                        ("firmware-check.key", 0o644)):
+            self.assertTrue((cfg / f).is_file() and not (cfg / f).is_symlink(), f)
+            self.assertEqual((cfg / f).stat().st_mode & 0o7777, mode, f)
+            self.assertEqual((cfg / f).read_bytes(), b"", f)
+        self.assertFalse((cfg / "swapfile").exists())
+        self.assertFalse((cfg / "swapfile.mb").exists())
+        # Contents root kept there survive the next boot; the modes are set again.
+        self.w.write("storage/.config/thimsy/asound.state", "state\n")
+        self.w.write("storage/.config/thimsy/firmware-check", "ok\n")
+        self.w.write("storage/.config/thimsy/firmware-check.key", "0.1.0-alpha1 3\n")
+        self.w.write("storage/.config/thimsy/wifi/wpa_supplicant.conf", "network={}\n")
+        self.w.write("storage/.config/thimsy/bluetooth/pairing", "keys\n")
+        for p in ("wifi", "bluetooth", "asound.state", "firmware-check", "firmware-check.key"):
+            os.chmod(str(cfg / p), 0o777)
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual((cfg / "asound.state").read_text(encoding="utf-8"), "state\n")
+        self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
+        self.assertEqual((cfg / "wifi/wpa_supplicant.conf").read_text(encoding="utf-8"),
+                         "network={}\n")
+        self.assertEqual((cfg / "bluetooth/pairing").read_text(encoding="utf-8"), "keys\n")
+        for p, mode in (("wifi", 0o700), ("bluetooth", 0o700), ("asound.state", 0o600),
+                        ("firmware-check", 0o644), ("firmware-check.key", 0o644)):
+            self.assertEqual((cfg / p).stat().st_mode & 0o7777, mode, p)
+        # Names nano could have put there first: each is removed and made again, and the file a
+        # link names keeps its contents and mode.
+        victim = self.w.root / "victim"
+        write_lf(victim, "keep\n")
+        os.chmod(str(victim), 0o600)
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        shutil.rmtree(str(cfg / "wifi"))
+        os.symlink(str(elsewhere), str(cfg / "wifi"))
+        shutil.rmtree(str(cfg / "bluetooth"))
+        write_lf(cfg / "bluetooth", "a file, not the pairings' folder\n")
+        (cfg / "asound.state").unlink()
+        os.symlink(str(victim), str(cfg / "asound.state"))
+        (cfg / "firmware-check").unlink()
+        os.mkfifo(str(cfg / "firmware-check"), 0o600)
+        (cfg / "firmware-check.key").unlink()
+        (cfg / "firmware-check.key" / "inside").mkdir(parents=True)
+        self.w.reboot()
+        self.w.write("dev/kmsg", "")
+        self.w.run(INITD + "/S00base", "start")        # a blocked open of the FIFO would time out
+        for d in ("wifi", "bluetooth"):
+            self.assertTrue((cfg / d).is_dir() and not (cfg / d).is_symlink(), d)
+            self.assertEqual((cfg / d).stat().st_mode & 0o7777, 0o700, d)
+            self.assertEqual(list((cfg / d).iterdir()), [], d)
+        for f, mode in (("asound.state", 0o600), ("firmware-check", 0o644),
+                        ("firmware-check.key", 0o644)):
+            self.assertTrue((cfg / f).is_file() and not (cfg / f).is_symlink(), f)
+            self.assertEqual((cfg / f).stat().st_mode & 0o7777, mode, f)
+            self.assertEqual((cfg / f).read_bytes(), b"", f)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        for name in ("wifi", "bluetooth", "asound.state", "firmware-check", "firmware-check.key"):
+            self.assertIn("/storage/.config/thimsy/%s is not root's own" % name,
+                          self.w.read("dev/kmsg"), name)
+
     def test_a_resolv_conf_that_is_a_file_is_left_alone(self) -> None:
         self.w.mounted_root("179:19")
         self.w.write("etc/resolv.conf", "nameserver 192.0.2.1\n")
@@ -1904,6 +1983,44 @@ class TestD62(WorldCase):
         self.assertEqual(self.hashes(), 3)
         self.assertIn("firmware pack 0.1.0-alpha1 7: 3 files, all match", self.w.boot_log())
 
+    # CU-REVIEW-48: the result, its temporary file and its key are in the config folder, which
+    # nano may write. A key that is a link naming this pack does not skip the check, a temporary
+    # file that is a link is not written through, a folder under the result's name does not take
+    # the result into itself (mv would have), and the key is not written through a link either.
+    @needs_links
+    def test_planted_names_are_not_followed(self) -> None:
+        cfg = self.w.root / "storage/.config/thimsy"
+        victim = self.w.root / "victim"
+        write_lf(victim, "keep\n")
+        key_victim = self.w.root / "key-victim"
+        write_lf(key_victim, "0.1.0-alpha1 3\n")      # this pack's key, through a link
+        os.symlink(str(victim), str(cfg / "firmware-check.tmp"))
+        os.symlink(str(key_victim), str(cfg / "firmware-check.key"))
+        (cfg / "firmware-check" / "inside").mkdir(parents=True)
+        self.w.run(self.D62, "start")
+        self.assertEqual(self.hashes(), 3)            # the linked key did not skip the check
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual(key_victim.read_text(encoding="utf-8"), "0.1.0-alpha1 3\n")
+        self.assertTrue((cfg / "firmware-check").is_file()
+                        and not (cfg / "firmware-check").is_symlink())
+        self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
+        self.assertEqual((cfg / "firmware-check").stat().st_mode & 0o777, 0o644)
+        self.assertTrue((cfg / "firmware-check.key").is_file()
+                        and not (cfg / "firmware-check.key").is_symlink())
+        self.assertEqual((cfg / "firmware-check.key").read_text(encoding="utf-8"),
+                         "0.1.0-alpha1 3\n")
+        self.assertFalse((cfg / "firmware-check.tmp").exists())
+        # A link under the result's name is replaced, not written through, at the next pack.
+        (cfg / "firmware-check").unlink()
+        os.symlink(str(victim), str(cfg / "firmware-check"))
+        self.manifest(4)
+        self.w.run(self.D62, "start")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertFalse((cfg / "firmware-check").is_symlink())
+        self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
+        self.assertEqual((cfg / "firmware-check.key").read_text(encoding="utf-8"),
+                         "0.1.0-alpha1 4\n")
+
     def test_no_pack_is_quiet(self) -> None:
         (self.w.root / "run/thimsy/info/firmware.json").unlink()
         self.w.run(self.D62, "start")
@@ -2626,6 +2743,33 @@ class TestD20Sound(WorldCase):
         self.assertIn("audio.card_index 'one' is not a card number", self.w.boot_log())
 
 
+    # CU-REVIEW-48: asound.state is in the config folder, which nano may write, and alsactl opens
+    # the name itself. A link there is not restored from (the defaults are used) and the store at
+    # stop does not write through it: the name is made root's own file first. S00base's empty file
+    # is no state yet, so the defaults are used then too.
+    @needs_links
+    def test_a_planted_state_link_is_not_followed(self) -> None:
+        self.device("0", None)
+        self.cards("rk817ext")
+        state = self.w.root / "storage/.config/thimsy/asound.state"
+        write_lf(state, "")
+        self.w.run(self.D20, "start")
+        self.assertEqual(self.alsactl(), [])          # empty: no state yet
+        victim = self.w.root / "victim"
+        write_lf(victim, "state\n")
+        state.unlink()
+        os.symlink(str(victim), str(state))
+        self.w.clear_calls()
+        self.w.run(self.D20, "start")
+        self.assertEqual(self.alsactl(), [])          # not restored through the link
+        self.assertIn("asound.state is not root's own file", self.kmsg())
+        self.w.run(self.D20, "stop")
+        self.assertEqual(self.alsactl(), [["-f", "/storage/.config/thimsy/asound.state", "store"]])
+        self.assertTrue(state.is_file() and not state.is_symlink())
+        self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "state\n")
+
+
 class TestD35Bluetooth(WorldCase):
     """D35bluetooth: D-Bus, then bluetoothd, only when device.json says "bluetooth": true and the
     user turned Bluetooth on (persist.thimsy.bluetooth.enabled=1); stop ends bluetoothd, then
@@ -3020,7 +3164,7 @@ class TestTornGpt(unittest.TestCase):
         self.assertLess(start, d60.index("trap '' TERM", start))
         self.assertLess(d60.index("trap '' TERM", start), d60.index("\tfirstboot\n", start))
         rck = (initd / "rcK").read_text(encoding="utf-8")
-        self.assertLess(rck.index('[ -d "$R/run/thimsy/firstboot.lock" ]'), rck.index("kill -TERM -1"))
+        self.assertLess(rck.index('[ -d "$R/run/thimsy/boot/firstboot.lock" ]'), rck.index("kill -TERM -1"))
         self.assertIn("firstboot.lock", d60)
 
 
@@ -3104,6 +3248,32 @@ class TestD60FirstBoot(D60Case):
         self.assertEqual(self.writes()[4], ["--part-type", "/dev/mmcblk1", "5", RESERVED.lower()])
         self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
         self.assertIn("games partition mmcblk1p6 ready", self.w.read("dev/kmsg"))
+
+    # CU-REVIEW-48: the lock, probe and seed names are in boot/, root's own folder, not in
+    # /run/thimsy, which nano may write. Names planted at the old place (a lock folder that would
+    # have read as "already running" for good, probe and seed links) are not used and not
+    # followed, and the boot/ names are gone when the run ends.
+    @needs_links
+    def test_planted_names_in_run_thimsy_do_not_stop_the_first_boot(self) -> None:
+        run = self.w.root / "run/thimsy"
+        (run / "firstboot.lock").mkdir(parents=True)
+        victim = self.w.root / "victim"
+        write_lf(victim, "keep\n")
+        os.symlink(str(victim), str(run / "firstboot.probe"))
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        os.symlink(str(elsewhere), str(run / "firstboot.seed"))
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertNotIn("already running", self.w.boot_log())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        for name in ("firstboot.lock", "firstboot.probe", "firstboot.seed"):
+            self.assertFalse((run / "boot" / name).exists(), name)
+        d60 = (LINUX / "board/common/rootfs-overlay" / INITD / "deferred/D60firstboot").read_text(
+            encoding="utf-8")
+        for var in ("LOCK", "PROBE", "SEED"):
+            self.assertIn("%s=$R/run/thimsy/boot/firstboot." % var, d60, var)
 
     def test_second_run_changes_nothing(self) -> None:
         self.w.run(self.D60, "start")
@@ -3292,7 +3462,7 @@ class TestD60Readopt(D60Case):
         self.assertIn("re-adopting", self.w.boot_log())
         self.assertIn("mmcblk1p6 re-adopted", self.w.read("dev/kmsg"))
         self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
-        self.assertFalse((self.w.root / "run/thimsy/firstboot.probe").exists())
+        self.assertFalse((self.w.root / "run/thimsy/boot/firstboot.probe").exists())
         # and nothing more at the next boot
         self.w.clear_calls()
         self.w.reboot()
@@ -3433,7 +3603,7 @@ class TestD60PackIns(D60Case):
     The index is in Nano's /data tree, which is the config folder's data (the root's /data is a
     link to it); S00base makes data/system before any deferred script runs."""
 
-    SEED = "run/thimsy/firstboot.seed"
+    SEED = "run/thimsy/boot/firstboot.seed"
     CONFIG = "storage/.config/thimsy"
     INDEX_DIR = CONFIG + "/data/system/nano_scrape"
     INDEX = INDEX_DIR + "/index.json"
