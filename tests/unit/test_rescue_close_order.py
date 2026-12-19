@@ -5,7 +5,7 @@ snapshot taken after the kill could count that frame, which then never reads as 
 the overlay is restarted 5 s later for nothing. RescueE2E.ADisplayStuckInABufferCallStillTakesTheClose
 failed about one run in two on linux-next before the change.
 
-The source is what patches/thimsy/0001-thimsy.patch leaves in NanoRescueCore.cpp.
+The source is what the Thimsy patch leaves in NanoRescueCore.cpp.
 """
 from tests import util
 from tests.unit import test_screen_arrangement as arrangement

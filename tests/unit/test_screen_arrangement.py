@@ -3,7 +3,7 @@ mode), or shows the panel's display 0 (mirror mode); unplugged, the panel is dis
 (GammaosScreenArrangement, applied by LogicalDisplayMapper), and the old external display modes are
 cleared once. A monitor runs at Auto, its stored mode or a trial (monitorMode; the store and what
 gammaos-monitor-mode try refuses). Runs GammaosScreenArrangementCheck on the host, compiled from the
-files patches/thimsy/0001-thimsy.patch creates: what the release ships, whatever state the AOSP tree
+files the Thimsy patch creates: what the release ships, whatever state the AOSP tree
 is in (a tree synced to an older patch would otherwise test the old code and pass). Nano's files
 (the check itself) come from nano/ first, where the fork's linux branch keeps Nano's source as files
 and generates the patch's Nano block from them.
@@ -21,7 +21,6 @@ REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangemen
 # absent on nano-144.
 NANO = "frameworks/base/cmds/gammaos-nano"
 NANO_FILES = os.path.join(util.ROOT, "nano")
-PATCH = os.path.join(util.ROOT, "patches", "thimsy", "0001-thimsy.patch")
 SOURCES = (REL_DISPLAY + "/GammaosScreenArrangement.java", REL_DISPLAY + "/GammaosEdid.java", REL_CHECK)
 
 
@@ -103,7 +102,7 @@ class ScreenArrangement(util.TestCase):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         work = tempfile.mkdtemp(prefix="thimsy-screens-")
         try:
-            patch = util.slurp(PATCH, text=True)
+            patch = util.thimsy_patch(text=True)
             sources = []
             for rel in SOURCES:
                 text = nano_file(rel)
@@ -219,7 +218,7 @@ class CrashGuardWiring(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.arrangement = new_file(cls.patch, REL_DISPLAY + "/GammaosScreenArrangement.java")
 
     def constant(self, name):
