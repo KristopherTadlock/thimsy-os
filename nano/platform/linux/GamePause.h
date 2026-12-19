@@ -99,6 +99,7 @@ class LinuxGamePause : public nanoplat::GamePause {
     void stopping() override { abandon(false); }   // the same `pause off`, before the stop rather than after
     void resumeKept() override { resume(); }
     bool letRun(int) override { return true; }
+    bool waitSent(int) override { return true; }   // pause sends at once (no worker queue)
     bool closeAsksFirst() const override { return true; }   // nano-144's No / Yes (OA-80)
     void closeGame(const std::string& package, int pid) override;
     void recover() override {}

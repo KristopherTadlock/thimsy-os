@@ -515,8 +515,11 @@ class FirmwareNetwork : public nanoplat::Network {
         // the "remember last on/off" behaviour of stock Android. We only
         // try this once at thread start so a user who explicitly disabled
         // Wi-Fi from the settings screen isn't fought every 2 seconds.
-        std::string status = runCmdShellout("cmd wifi status 2>/dev/null");
-        bool wifiOff = status.empty()
+        // Never in Airplane Mode (nano-144 review 52): it stays as the player left it across a reboot.
+        const std::string airplane = runCmdShellout("settings get global airplane_mode_on 2>/dev/null");
+        const bool airplaneOn = airplane.compare(0, 1, "1") == 0;
+        std::string status = airplaneOn ? std::string() : runCmdShellout("cmd wifi status 2>/dev/null");
+        bool wifiOff = !airplaneOn && (status.empty()
                     || strContainsCI(status, "Wifi is disabled")
                     || strContainsCI(status, "is disabled");
         if (wifiOff) {

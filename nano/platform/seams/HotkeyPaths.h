@@ -34,4 +34,9 @@ namespace nanoseam {
 // Any thread; reads one property on Linux and never blocks.
 std::vector<std::string> hotkeyProfileDirs();
 
+// The Android emulators' own settings files are on this platform (the trigger-pin move and
+// Dolphin's Wii layouts write into them; NanoHotkeys.cpp Host::androidSteps, CU-SYNC54):
+// firmware and host true, Linux false (its emulators are packages; slices 3/10 wire theirs).
+bool hotkeyAndroidEmulatorFiles();
+
 }  // namespace nanoseam

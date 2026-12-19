@@ -74,6 +74,13 @@ bool readyForFolders() {
             return true;
         sleep(1);
     }
+    // What held it back, so a run that waits in vain is seen in the log (drives52: on the RG Cube an
+    // empty vendor mount point made every run wait and give up without a word).
+    const std::string drive = nanosys::driveNotServed("/mnt/media_rw", readSelfMounts());
+    ALOGW("hakux: not ready after 120 s (boot %d, internal storage %d, drive not served: %s, net bridge %d); "
+          "tried again at the next home start, systems save or closed game",
+          property_get_bool("sys.boot_completed", false) ? 1 : 0, isPrimaryStorageReady() ? 1 : 0,
+          drive.empty() ? "none" : drive.c_str(), nanoNetBridgeUp() ? 1 : 0);
     return false;
 }
 

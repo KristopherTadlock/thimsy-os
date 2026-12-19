@@ -1,0 +1,35 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The DS and 3DS screen profiles (NanoDsLayout.h) on the device: the displays as SurfaceFlinger has
+// them, WatermelonDS's versionCode, Azahar's user folder, the files as root writes them. Called just
+// before WatermelonDS, SeedlessDS or Azahar starts, after NanoEmuSync's copy from the card
+// (NanoMenu::emuSettingsSyncLaunch), so the next sync takes Nano's result to the card rather than an
+// old card copy undoing it.
+#pragma once
+
+#include <string>
+
+namespace android {
+namespace nanodsl {
+
+// Writes the chosen screen profile into the app's settings when pkg is one of the three apps (the
+// game it starts: sys.gammaos.nano.launch_game). Under the RetroArch config lock (provisioning's),
+// waited for at most ~200 ms; never while the app has a process. Logs "ds layouts: N ms".
+void beforeLaunch(const std::string& pkg);
+
+}  // namespace nanodsl
+}  // namespace android

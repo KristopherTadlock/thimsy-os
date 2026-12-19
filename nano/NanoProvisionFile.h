@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -63,6 +64,18 @@ std::string valueText(const njson::Value& v);
 // plain single-link file of a sane size, it changed while being written, the write failed, or the
 // format is unknown.
 bool provisionFile(const std::string& path, const njson::Value& rule);
+
+// What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
+struct RuleState {
+    bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
+    std::string sidecar;          // where "stickClicks" binds are recorded (NanoOwnedFiles.h)
+    std::function<std::string(const std::string&)> expandPath;   // a "requires" file path
+};
+// provisionFile with a state: also "mkdir" (make the file's folder, with a template),
+// "requires" (apply only once another file has a line; not yet counts as applied) and
+// "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
+// user bound the same key elsewhere).
+bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
 
 // An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the
 // section's header when it is missing.

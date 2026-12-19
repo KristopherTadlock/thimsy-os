@@ -331,7 +331,7 @@ class BackHoldWiring(util.TestCase):
     def test_nano_closes_everything_then_stays_as_the_launcher(self):
         overlay = self.post(NANO_REL + "NanoMenuOverlay.cpp")
         go = arrangement.block(overlay, "void NanoMenu::overlayGoToLauncher() {", "\n}\n")
-        order = ["promptOnOverlayHidden()", "overlayCancelAppOsk()", "mCloseConfirm.cancel", "bmapClose(false)",
+        order = ["promptOnOverlayHidden()", "overlayCancelAppOsk()", "mCloseConfirm.cancel", "bmapClose(false, ",
                  "closeOsk()", "closeXmbOpt()", "closePs3Dialog(false)", "gsearchClose()", "closeWifiScreen()",
                  "esdeOverlayCloseAll()", 'overlayStayAsLauncher("Back held")', "toggleQuickMenu()",
                  "closeApplicationsView()", "mBackHeld = false"]

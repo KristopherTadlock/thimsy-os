@@ -61,7 +61,9 @@ const std::vector<Item>& items() {
         {"scummvm", "org.scummvm.scummvm", false, "files/scummvm.ini", {}, false, true},   // settings, games, key maps
         {"vita3k", "org.vita3k.emulator", false, "shared_prefs", {}},
         {"vita3k", "org.vita3k.emulator", true, "config.yml", {}},
-        {"azahar", "org.azahar_emu.azahar", false, "shared_prefs", {}},   // its Android settings and button maps
+        // Azahar's Android settings: its user folder (CITRA_DIRECTORY), game folder and theme. Since 2127.0 its
+        // button maps and emulator settings are in config/config.ini of the user folder, which stays internal.
+        {"azahar", "org.azahar_emu.azahar", false, "shared_prefs", {}},
         {"watermelonds", "me.magnum.melondualds", false, "shared_prefs", {}},
         {"watermelonds", "me.magnum.melondualds", false, "files/controller_config.json", {}},
         // Its layouts (a copy for each screen size). Not files/backgrounds.json: each background's

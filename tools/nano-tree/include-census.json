@@ -130,6 +130,7 @@
   },
   "NanoAppSuspendClient.h": {
    "includes": [
+    "nano:NanoOverlayPause.h",
     "stub:compat/stubs/include/binder/IBinder.h"
    ]
   },
@@ -285,8 +286,32 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoButtonLabelEdit.cpp": {
+   "includes": [
+    "nano:NanoButtonLabelEdit.h"
+   ]
+  },
+  "NanoButtonLabelEdit.h": {
+   "includes": [
+    "nano:NanoConfirm.h"
+   ]
+  },
+  "NanoButtonLabels.cpp": {
+   "includes": [
+    "nano:NanoButtonLabels.h",
+    "nano:NanoButtonMapArcade.h",
+    "nano:NanoButtonMapReaders.h",
+    "nano:NanoJson.h"
+   ]
+  },
+  "NanoButtonLabels.h": {
+   "includes": [
+    "nano:NanoButtonMap.h"
+   ]
+  },
   "NanoButtonMap.cpp": {
    "includes": [
+    "nano:NanoButtonLabels.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoHotkeyCombo.h",
@@ -330,8 +355,10 @@
   },
   "NanoButtonMapReaders.cpp": {
    "includes": [
+    "lib:zlib:zlib.h",
     "nano:NanoAppFiles.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoButtonLabels.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDigest.h",
@@ -364,6 +391,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
@@ -421,6 +449,46 @@
     "stub:compat/stubs/include/ui/StaticDisplayInfo.h"
    ]
   },
+  "NanoDockState.h": {
+   "includes": [
+    "nano:NanoDisplayTarget.h"
+   ]
+  },
+  "NanoDolphinWii.cpp": {
+   "includes": [
+    "nano:NanoDolphinWii.h",
+    "nano:NanoJson.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:NanoRaConfig.h"
+   ]
+  },
+  "NanoDsLayout.cpp": {
+   "includes": [
+    "nano:NanoDsLayout.h",
+    "nano:NanoOwnedFiles.h"
+   ]
+  },
+  "NanoDsLayout.h": {
+   "includes": [
+    "nano:NanoJson.h"
+   ]
+  },
+  "NanoDsLayoutApply.cpp": {
+   "includes": [
+    "nano:NanoAppFiles.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDsLayout.h",
+    "nano:NanoDsLayoutApply.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:NanoRaConfig.h",
+    "nano:NanoSdMove.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h"
+   ]
+  },
   "NanoDvbSub.cpp": {
    "includes": [
     "nano:NanoDvbSub.h"
@@ -443,6 +511,7 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:NanoSystemsHeal.h",
@@ -513,15 +582,19 @@
   },
   "NanoHotkeys.cpp": {
    "includes": [
+    "nano:NanoAbxy.h",
     "nano:NanoAppFiles.h",
     "nano:NanoArcadeRemap.h",
     "nano:NanoButtonMapArcade.h",
+    "nano:NanoButtonMapReaders.h",
     "nano:NanoDeviceKeys.h",
+    "nano:NanoDolphinWii.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoHotkeys.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
+    "nano:NanoTriggerPins.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -574,6 +647,31 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "NanoM64Library.cpp": {
+   "includes": [
+    "lib:zlib:zlib.h",
+    "nano:NanoM64Library.h"
+   ]
+  },
+  "NanoM64Library.h": {
+   "includes": [
+    "nano:NanoRomSeed.h"
+   ]
+  },
+  "NanoMaliSx2Upgrade.cpp": {
+   "includes": [
+    "nano:NanoBiosCatalog.h",
+    "nano:NanoJson.h",
+    "nano:NanoMaliSx2Upgrade.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoMaliSx2Upgrade.h": {
+   "includes": [
+    "nano:NanoBiosCatalog.h",
+    "nano:NanoBiosUtil.h"
+   ]
+  },
   "NanoManual.cpp": {
    "includes": [
     "nano:NanoManual.h"
@@ -608,6 +706,7 @@
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunchCommit.h",
+    "nano:NanoMaliSx2Upgrade.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3Bg.h",
@@ -619,6 +718,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:NanoTriggerKeys.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/MenuFeed.h",
@@ -677,6 +777,7 @@
     "nano:NanoMoveGate.h",
     "nano:NanoNdsBanner.h",
     "nano:NanoOsk.h",
+    "nano:NanoOverlayGate.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoPrompt.h",
     "nano:NanoRescueShm.h",
@@ -684,6 +785,7 @@
     "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
+    "nano:NanoScreenChoice.h",
     "nano:NanoScreenRoles.h",
     "nano:NanoSearchHome.h",
     "nano:NanoSyncthing.h",
@@ -712,11 +814,14 @@
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAbxy.h",
     "nano:NanoArcadeRemap.h",
+    "nano:NanoButtonLabelEdit.h",
+    "nano:NanoButtonLabels.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArt.h",
     "nano:NanoButtonMapNav.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDeviceKeys.h",
+    "nano:NanoDolphinWii.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -737,6 +842,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3Bg.h",
+    "nano:NanoTriggerKeys.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
@@ -877,6 +983,7 @@
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Dock.h",
     "nano:platform/seams/MenuFeed.h",
     "shim:compat/include/android-base/properties.h",
@@ -895,6 +1002,17 @@
     "nano:NanoMenuPS3.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "NanoMenuMaliSx2.cpp": {
+   "includes": [
+    "nano:NanoHakuxSetup.h",
+    "nano:NanoMaliSx2Upgrade.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuUtils.h",
+    "nano:NanoSdMove.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuMedia.cpp": {
@@ -918,6 +1036,7 @@
   },
   "NanoMenuMonitorMode.cpp": {
    "includes": [
+    "nano:NanoAppSuspendClient.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
@@ -1034,6 +1153,7 @@
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDockState.h",
     "nano:NanoFocus.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
@@ -1051,6 +1171,7 @@
     "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
+    "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/LaunchWatch.h",
@@ -1144,6 +1265,7 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoSystemsHeal.h",
     "shim:compat/include/utils/Log.h"
@@ -1217,6 +1339,7 @@
     "nano:NanoButtonMapArcade.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
+    "nano:NanoDsLayout.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
@@ -1235,6 +1358,7 @@
     "nano:NanoMoveApp.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoPadActions.h",
+    "nano:NanoPadAxes.h",
     "nano:NanoPadMerge.h",
     "nano:NanoPadRemap.h",
     "nano:NanoPkgList.h",
@@ -1309,6 +1433,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoTriggerKeys.h",
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1380,15 +1505,20 @@
   "NanoMenuRomSeed.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoEsdeSystemName.h",
+    "nano:NanoFocus.h",
     "nano:NanoHakuxSetup.h",
+    "nano:NanoM64Library.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
     "nano:NanoRaConfig.h",
     "nano:NanoRomSeed.h",
+    "nano:NanoScummvmList.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
     "nano:platform/seams/EmulatorPaths.h",
+    "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -1599,12 +1729,14 @@
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
+    "nano:NanoM64Library.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
     "nano:NanoScummvmList.h",
+    "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/android-base/properties.h",
@@ -1739,6 +1871,7 @@
   },
   "NanoProvisionFile.cpp": {
    "includes": [
+    "nano:NanoOwnedFiles.h",
     "nano:NanoProvisionFile.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1881,8 +2014,11 @@
     "lib:tinyxml2:tinyxml2.h",
     "nano:NanoAppFiles.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoButtonLabels.h",
+    "nano:NanoDsLayoutApply.h",
     "nano:NanoEmuSync.h",
     "nano:NanoEsdeSystemName.h",
+    "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
@@ -1985,6 +2121,13 @@
   "NanoTouch.cpp": {
    "includes": [
     "nano:NanoTouch.h"
+   ]
+  },
+  "NanoTriggerPins.cpp": {
+   "includes": [
+    "nano:NanoOwnedFiles.h",
+    "nano:NanoRaConfig.h",
+    "nano:NanoTriggerPins.h"
    ]
   },
   "NanoTsDemux.cpp": {
@@ -3668,6 +3811,7 @@
     "libthimsy:thimsy/json.h",
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Volumes.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
@@ -4048,6 +4192,7 @@
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoRescueCore.h",
+    "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
    ]
   },
@@ -5604,6 +5749,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoAppLaunch_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLaunch.h"
+   ]
+  },
   "test/unit/NanoArcadeRemap_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5633,6 +5784,20 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoButtonLabelEdit_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoButtonLabelEdit.h"
+   ]
+  },
+  "test/unit/NanoButtonLabels_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoButtonLabels.h",
+    "nano:NanoButtonMapReaders.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoButtonMapArcade_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5652,6 +5817,8 @@
   "test/unit/NanoButtonMapReaders_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "lib:zlib:zlib.h",
+    "nano:NanoButtonLabels.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDigest.h",
@@ -5661,6 +5828,7 @@
   "test/unit/NanoButtonMap_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoButtonLabels.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoDeviceKeys.h",
@@ -5736,11 +5904,36 @@
     "nano:NanoDisplayTarget.h"
    ]
   },
+  "test/unit/NanoDockState_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDisplayTarget.h",
+    "nano:NanoDockState.h"
+   ]
+  },
   "test/unit/NanoDockWake_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoDockWake.h",
     "nano:NanoRumbleRoute.h"
+   ]
+  },
+  "test/unit/NanoDolphinWii_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDolphinWii.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:NanoTriggerPins.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoDsLayout_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDsLayout.h",
+    "nano:NanoJson.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoEmuDefs_test.cpp": {
@@ -5858,6 +6051,22 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoM64Library_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoM64Library.h",
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_zip.h"
+   ]
+  },
+  "test/unit/NanoMaliSx2Upgrade_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMaliSx2Upgrade.h",
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_zip.h"
+   ]
+  },
   "test/unit/NanoMameProfiles_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5930,6 +6139,12 @@
     "nano:NanoOtaCheck.h"
    ]
   },
+  "test/unit/NanoOverlayGate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOverlayGate.h"
+   ]
+  },
   "test/unit/NanoOverlayPause_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5953,6 +6168,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoPadActions.h"
+   ]
+  },
+  "test/unit/NanoPadAxes_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPadAxes.h"
    ]
   },
   "test/unit/NanoPadLights_test.cpp": {
@@ -6164,6 +6385,21 @@
     "nano:NanoTouch.h"
    ]
   },
+  "test/unit/NanoTriggerKeys_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoTriggerKeys.h"
+   ]
+  },
+  "test/unit/NanoTriggerPins_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:NanoTriggerPins.h",
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoTypec_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6295,6 +6531,13 @@
   "test/unit/shaderc/ShadeBundle_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "test/unit/shaderc/ShaderOverride_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shade/GlobalShaderModel.h",
     "nano:shade/ShadeBundle.h"
    ]
   },
@@ -6687,6 +6930,23 @@
    ],
    "needs": {}
   },
+  "NanoButtonLabelEdit.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "NanoButtonLabels.cpp": {
+   "modules": [
+    "drastic_nano_shared_srcs",
+    "gammaos-nano",
+    "gammaos_nano_buttonmap_tests",
+    "gammaos_nano_unit_tests",
+    "nano-buttonmap"
+   ],
+   "needs": {}
+  },
   "NanoButtonMap.cpp": {
    "modules": [
     "drastic_nano_shared_srcs",
@@ -6740,6 +7000,9 @@
    "needs": {
     "lib:openssl": [
      "openssl/evp.h"
+    ],
+    "lib:zlib": [
+     "zlib.h"
     ]
    }
   },
@@ -6807,6 +7070,33 @@
     "nano-rescue"
    ],
    "needs": {}
+  },
+  "NanoDolphinWii.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "NanoDsLayout.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "NanoDsLayoutApply.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "stub": [
+     "gui/SurfaceComposerClient.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
   },
   "NanoDvbSub.cpp": {
    "modules": [
@@ -6962,6 +7252,24 @@
   "NanoLaunchCommit.cpp": {
    "modules": [
     "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "NanoM64Library.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
+  },
+  "NanoMaliSx2Upgrade.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -7259,6 +7567,27 @@
    }
   },
   "NanoMenuIptv.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h"
+    ],
+    "stub": [
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h"
+    ]
+   }
+  },
+  "NanoMenuMaliSx2.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -8537,6 +8866,13 @@
    ],
    "needs": {}
   },
+  "NanoTriggerPins.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoTsDemux.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9385,6 +9721,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoAppLaunch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoArcadeRemap_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9413,6 +9755,18 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoButtonLabelEdit_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoButtonLabels_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoButtonMapArcade_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9432,6 +9786,9 @@
    "needs": {
     "lib:openssl": [
      "openssl/evp.h"
+    ],
+    "lib:zlib": [
+     "zlib.h"
     ]
    }
   },
@@ -9499,7 +9856,25 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoDockState_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoDockWake_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDolphinWii_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDsLayout_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -9616,6 +9991,26 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoM64Library_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
+  },
+  "test/unit/NanoMaliSx2Upgrade_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
+  },
   "test/unit/NanoMameProfiles_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9686,6 +10081,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoOverlayGate_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoOverlayPause_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9705,6 +10106,12 @@
    "needs": {}
   },
   "test/unit/NanoPadActions_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPadAxes_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -9896,6 +10303,18 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoTriggerKeys_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoTriggerPins_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoTypec_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10062,12 +10481,19 @@
    "NanoSdAdopt.cpp": "",
    "NanoAppFiles.cpp": "",
    "NanoHakuxSetup.cpp": "",
+   "NanoMaliSx2Upgrade.cpp": "",
+   "NanoMenuMaliSx2.cpp": "",
    "NanoScummvmList.cpp": "",
    "NanoMenuHakux.cpp": "",
    "NanoRomSeed.cpp": "",
+   "NanoM64Library.cpp": "",
    "NanoMenuRomSeed.cpp": "",
    "NanoRaConfig.cpp": "",
    "NanoOwnedFiles.cpp": "",
+   "NanoTriggerPins.cpp": "",
+   "NanoDolphinWii.cpp": "",
+   "NanoDsLayout.cpp": "",
+   "NanoDsLayoutApply.cpp": "",
    "NanoArcadeRemap.cpp": "",
    "NanoFileJob.cpp": "",
    "NanoBiosUi.cpp": "",
@@ -10099,6 +10525,8 @@
    "NanoButtonMapArcade.cpp": "",
    "NanoButtonMapNav.cpp": "",
    "NanoButtonMapArt.cpp": "",
+   "NanoButtonLabels.cpp": "",
+   "NanoButtonLabelEdit.cpp": "",
    "NanoMenuButtonMap.cpp": "",
    "NanoI18n.cpp": "",
    "NanoBidi.cpp": "",
@@ -10176,7 +10604,8 @@
    "NanoBootChime.cpp": "[core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more",
    "NanoMenuDrasticPark.cpp": "[core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession",
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
-   "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 21 more",
+   "NanoAppSuspendClient.cpp": "[core]/[drm] name what it defines: android::nanoappctl::call, android::nanoappctl::cgroupPathOf, android::nanoappctl::closeFallbackAllowed, android::nanoappctl::freezeNative and 5 more",
+   "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more",
    "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
    "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
   }

@@ -125,6 +125,25 @@ own licenses) and Google, Firebase and AndroidX libraries under their
 licenses. The cloud, ad and purchase keys are removed from the source and the
 APK is signed with a throwaway key, not Thimsy's.
 
+The build downloads Dolphin 2609-382 (GameCube and Wii emulator) from this
+project's mirror release (mods/added-apps.txt,
+dolphin-2609-382-a33da0457-thimsy3.apk): Thimsy built it from Dolphin's source
+(https://github.com/dolphin-emu/dolphin, commit
+a33da0457293a4eafff6f7f2aabd86c739f4b58c) with Thimsy's patches
+(tools/dolphin/patches), Copyright the Dolphin Emulator Project, under the GNU
+General Public License version 2 or, at your option, any later version (the
+source's COPYING and LICENSES). The corresponding source, with Thimsy's build
+files and patches, the licence texts and a build manifest, is in the same
+release (dolphin-2609-382-a33da0457-thimsy3-source.tar.xz and
+-build-manifest.json). The APK is signed with Thimsy's own Dolphin key.
+
+The Nano patch's test fixtures `test/fixtures/azahar/config-2127.1.1-*.ini` and
+`test/fixtures/buttonmap/azahar/v2127/.../config/config.ini` are Azahar
+2127.1.1's own generated config.ini (https://github.com/azahar-emu/azahar),
+whose text comes from Azahar's source, Copyright the Azahar and Citra
+Emulator Projects, GNU General Public License version 2 or any later version.
+They are test data only and are not in the image.
+
 The build downloads PanVK from Mesa 26.3.0-devel (git 795ca7ff3e), built and
 packaged by panvk-kbase-android 26.3.1
 (https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1),

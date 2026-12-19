@@ -69,6 +69,8 @@
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoFocus.h"       // who has focus when the overlay is raised
 #include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
+#include "NanoOverlayGate.h" // one overlay at a time over a game (single53)
+#include "NanoScreenChoice.h" // the main screen swap: holds and the settle wait
 #include "NanoScreenRoles.h"  // the built-in screen as the main screen: where the menus and apps go
 #include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
 #include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
@@ -1189,6 +1191,7 @@ private:
     bool mBuiltInPanelSecond = false;
     uint64_t mBuiltInPanelId = 0;
     bool mCcPanelLit = false;   // the Control Center drew a frame there since it was last hidden
+    bool mMonitorGoneLogged = false;   // followDisplay0 last found an unplugged monitor still listed (nanodock)
     // Dual screen with the built-in screen as the main screen (swaproles49): the monitor is the second
     // screen and takes its surfaces (mDualPanel is on, mTargetMonitor off). The roles are the usual ones
     // (NanoScreenRoles.h), but a monitor has no touchscreen: only a mouse operates it.
@@ -1232,6 +1235,10 @@ private:
     bool mPanelLayerHidden = false;             // the home's panel layer is hidden for the panel's app
     bool mPanelRevealPending = false;           // show it after this frame's draws
     int64_t mPanelStackCheckMs = 0;
+    // The second screen's surface made again at its display's size (nanodisplay::secondSurfaceStale);
+    // mSecondarySeenSize is the size the last look found (dualPanelTick, twice a second).
+    void rebuildSecondarySurfaces(int w, int h);
+    std::pair<int, int> mSecondarySeenSize{0, 0};
     void renderPanelBackdrop();
     // An app on the panel in dual screen mode (Applications, Android Settings), beside the home or a
     // game on the monitor. It is for touch: the controller always stays on the main screen
@@ -1329,7 +1336,12 @@ private:
     nanofocus::Focus overlayResolveFocus(bool launcherRaise, int* nativePid);
     bool romLaunchActive() const;
     bool overlayAppToReturnTo() const;
+    // Ends this raise's focus when its app is no longer there (NanoFocus.h fgGone), twice a second.
+    void overlayFocusTick();
+    int64_t mRaiseFocusCheckMs = 0;
     void overlayStayAsLauncher(const char* why);
+    // The overlay has just become Nano's home: no focus, no Close dialog, no Close row (closerow52).
+    void overlayBecameHome();
     // Dual Screen over a game on the main screen (dualfocus48, D1/R2): the Quick Menu, the Applications
     // view and the power-hold menu are touch-only on the second screen. The game keeps running, keeps
     // the controller (no drop_input) and Nano ignores the pad for them (NanoOverlayPause.h raiseTreatment).
@@ -1344,12 +1356,19 @@ private:
     void imeFallbackTick();   // switches to the other keyboard as root when the service could not
     int mImeFallbackTries = 0;
     bool mDualTouchOnly = false;      // the overlay is up touch-only (no pad, no drop_input, no freeze)
-    bool mBmapOverTouchOnly = false;  // the controller view was opened over a touch-only Quick Menu
     // Dual Screen: the pop-up up now goes to the second screen for touch (not the main screen's app's
     // own request; NanoOverlayPause.h raiseTreatment's promptFromMainApp). promptToSecond decides it.
     bool mPromptToSecond = false;
     bool promptToSecond(const nanoprompt::Request& req) const;
     int64_t mTouchOnlySinceMs = 0;
+    // When a touch-only menu first found the second screen missing while the screens swapped (0: not now);
+    // it waits for the new one until nanoscreen::touchOnlyWaitsForSecond says no (review52b).
+    int64_t mSecondWaitSinceMs = 0;
+    // A touch-only menu that belongs on the second screen is off it while the screens swap (review52b): its
+    // main layer stays hidden, the holds on touch and the mouse stay, Nano ignores the mouse and the game's
+    // hold does not end into it (render thread).
+    bool touchOnlySecondPending() const;
+    bool mainCallSwaps() const { return mMainCall == MSC_TRY || mMainCall == MSC_REVERT; }
     overlaypause::RaiseKind mRaiseKind = overlaypause::RaiseKind::PowerHold;   // this raise's kind
     int64_t mImeAwayCheckMs = 0;
     // Back held 3 s (PhoneWindowManager's go_home request): Nano's menu on top with nothing open on it.
@@ -1358,6 +1377,13 @@ private:
     void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
     nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the pause, Close)
     int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
+    int mRaiseFocusPid = 0;           // the focused app's process, from fg_live while fg_pkg names it (0: not known)
+    // The last pid fg_live gave while fg_pkg named the focused app: mRaiseFocusPid takes a pid only when two
+    // reads in a row give it, as fg_live and fg_pkg are two properties (between their writes a reader can
+    // see the old package with the new package's pid).
+    int mRaiseFocusPidSeen = 0;
+    bool mRaiseSuspended = false;     // this raise suspended mRaiseFocus
+    bool mPspLifecyclePaused = false; // the PSP clock's NanoPauseActivity pause was sent
     // Close Game / Close App (PLAN.md section 2): the row (overlayCloseChosen), the confirmation (No
     // first) where the platform asks first (GamePause::closeAsksFirst), its answer, and the close.
     static constexpr int kDlgCloseApp = 73;   // its dialog theme key
@@ -1646,9 +1672,9 @@ private:
     int mGpCalCen[4] = {0,0,0,0};                   // centre of X,Y,RX,RY
     int mGpCalMin[4], mGpCalMax[4];                 // captured min/max of X,Y,RX,RY
     int mGpCalTrigMax[2] = {0,0};                   // captured max of L2,R2
-    int mGpCalDead = 8;                             // deadzone percent 0..40
+    int mGpCalDead = 0;                             // deadzone percent 0..40 (from 0: NanoPadAxes.h)
     int mGpCalSens = 100;                           // sensitivity percent 50..200
-    int mGpCalRsx = 3, mGpCalRsy = 4;               // right-stick axis codes (ABS_RX/RY default)
+    int mGpCalRsx = 2, mGpCalRsy = 5;               // right-stick axis codes on the virtual pad (NanoPadAxes.h)
     long mGpCalStepMs = 0;                          // when the current step began (A debounce)
     int mGpCalNavLatch = 0;                         // edge latch for HAT/stick slider adjust
 
@@ -1668,6 +1694,10 @@ private:
     // rate drop in threadLoop only engages a full minute after this stamp.
     int64_t mLastInputMs = 0;
     int64_t mLastPressMs = 0;     // a button, D-pad or touch press (not a release or focus change)
+    int mLastKeyDownFd = -1;      // the device of the last pad key pressed (not touch): the pad a menu row that
+                                  // opens the Button Map was pressed with (wiibmap53)
+    int mLastKeyDownCode = -1;    // the last key pressed and when: logged when an overlay closes
+    int64_t mLastKeyDownMs = 0;
 
     // Brightness / power
     bool mSelectSearchArmed = false;  // XMB SELECT tap pending: open the search OSK on release
@@ -2408,6 +2438,18 @@ private:
     std::deque<int> mMenuFeedRuleCodes;
     int mMenuFeedRuleCode = -1;
     void quickMenuButtonReleased();
+    // One overlay at a time over a game (single53, NanoOverlayGate.h): what is up now, and whether the
+    // chord may open its overlay. A swallowed chord is logged.
+    nanogate::State overlayGateState() const;
+    nanogate::Verdict overlayGate(nanogate::Chord chord) const;
+    // nano-144's overlayPauseApp/overlayEnsureAppRunning, through the GamePause hold (CU-SYNC54):
+    // pause asks for the menu's hold (again only when it did not take), resume lets it go once any
+    // main-screen-change hold has ended (swapResumeLater).
+    void overlayPauseApp(bool pause);
+    overlaypause::Target overlaySuspendTarget() const;
+    void overlayForgetSuspend();
+    bool overlayEnsureAppRunning(int timeoutMs);
+    bool overlaySwapSuspended(const overlaypause::Target& t);   // mSwapResumeMutex held or not: t is held now
     // Anbernic + Start: the Applications view (buildAppSubmenu) as the only level, and closing it
     // returns to where it was opened from (mAppsReturn).
     void openApplicationsView();
@@ -3734,6 +3776,7 @@ private:
     bool quickCloseRowShown() const;   // Close Game / Close App shows (PLAN.md section 2.1)
     int quickMenuLandingRow() const;   // the row a Quick Menu raise lands on (D11)
     void quickMenuRefresh();   // Kiosk Mode moved its row
+    void quickMenuRebuildKeepCursor();   // quickMenuRefresh, each cursor kept on its row (closerow52)
     void openQuickPowerMenu();   // power-hold (menu visible) -> Quick Menu Power submenu, all themes
     void toggleQuickMenu();   // the Anbernic button -> Quick Menu, all themes
     bool quickMenuBackResumes() const;
@@ -3805,8 +3848,9 @@ private:
     bool bmapActive() const;
     bmap::MenuFocus bmapMenuFocus();                 // what has focus, in any theme
     bool bmapOverAppOnly() const;                    // the overlay is up for the map alone (qs_summon=3)
-    void bmapOpenOverApp();
-    void bmapClose(bool resumeApp = true);           // over an app the map alone was up: resume it
+    void bmapOpenOverApp(const bmap::DeviceId* rowDev = nullptr);   // rowDev: the Quick Menu row's pad
+    // Over an app the map alone was up: resume it. why: what closed it (logged).
+    void bmapClose(bool resumeApp = true, const char* why = "the overlay");
     bool bmapChordKey(int fd, int code, int value);  // the chords in the menus; true = taken
     // bmapChordKey's open, once its button matched: code is the chord's button (its release is
     // swallowed; 0: none to swallow), dev the device it came from, notAnbernic a pair's chord.
@@ -3815,6 +3859,22 @@ private:
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken
     int padModelCode(int fd, int code) const;
     void bmapTouchFrame();
+    // Per-game labels (wiibmap53, NanoButtonLabels.h): the map opened from the Quick Menu's Button Map
+    // row (the Quick Menu closes and the map opens over the game alone, single53), opened for one game in
+    // Game Options > Button Labels straight in edit mode, and the edit mode itself (North in the map).
+    bool bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame);
+    void bmapOpenFromQuickMenu();
+    void bmapOpenGameLabels(int sysIdx, const std::string& romPath);
+    void bmapEditBegin();
+    void bmapEditEnd(bool closeMap);
+    void bmapEditCommand(int cmd);                   // a labels::Editor::Cmd
+    void bmapEditNav(int navAction);                 // a bmap::NavAction in edit mode
+    void bmapEditRebuild();
+    void bmapEditSubmit(const std::string& typed);
+    bool bmapEditKeyboardOpen() const;               // the editor's keyboard is up: its keys and touch are the keyboard's
+    void bmapEditKeyboardDrop();                     // that keyboard gone at once, nothing submitted (bmapClose)
+    std::string bmapGameTitle(const std::string& romPath);   // the title Nano's lists show for a game
+    bool bmapQuickRowShown();                        // the Quick Menu's Button Map row shows (over a game, emulator or browser)
     // Nano mode's pop-ups (NanoMenuPrompt.cpp, nano_systemui_plan.md 5.2): system_server asks for a
     // debugging confirmation, Nano shows it over whatever is in front and replies which button was
     // pressed. One at a time; every key but power and volume goes to it while it is up.
@@ -4058,10 +4118,51 @@ private:
     bool mMainOk = false;                            // it exited 0 (under mMainMutex)
     std::string mMainOut;                            // what it printed (under mMainMutex)
     long mMainDoneMs = 0;                            // when it returned, uptime (under mMainMutex)
+    long mScreensSwapDoneMs = 0;                     // when a swap or a revert was last answered ok (render thread only)
+    bool mScreensSwapWasRevert = false;              // that answer was a revert's (nanoscreen::swapScreensChangeMs)
     bool mMainRevertDue = false;                     // a revert asked for while another call ran
     bool mMainTrialOpen = false;                     // the Keep This Main Screen? dialog is up
     long mMainTrialShownMs = 0, mMainTrialEndMs = 0, mMainCheckMs = 0;
     std::string mMainNowSeen;                        // main_now at the last check (the plug-in notice)
+    // A running game is held still while the main screen changes under it (dualcrash52, hold52,
+    // nanoscreen::swapHoldAtTryResult). Nano suspends it as the swap is asked for (swapFreezeGame), and
+    // its resume waits for the end of the hold: overlayPauseApp(false) leaves it to swapResumeLater
+    // (a worker that waits out mSwapHoldUntilMs), and mainScreenTick when the Quick Menu is still up.
+    // The hold ends at the swap's settling: the game runs through the Keep This Main Screen? countdown and is
+    // held still again (swapRefreeze) before anything swaps the screens back under it: Nano's own revert
+    // (mainScreenRevert) and the trial's end in system_server (swapArmRefreeze: a timer set where the swap's
+    // answer arrives, so it fires with the overlay down too). A refreeze is the same state as the first
+    // freeze: mSwapFroze under a menu that already paused the game, else a suspend with a waiting resume.
+    // mSwapHoldUntilMs is in uptime ms, written by the render thread and read by that worker.
+    void swapFreezeGame();                           // before the swap is asked for
+    bool swapRefreeze(long holdUntilMs, const char* why);   // any thread: hold the game still again (or longer) until holdUntilMs
+    void swapArmRefreeze(long atMs);                 // refreeze at atMs (0: never) with mSwapRevertHoldMs as the hold
+    void swapDisarmRefreeze() { mSwapRefreezeAtMs.store(0); }
+    void swapRefused();                              // the swap was not made: the game runs again at once
+    void swapForgetTarget();                         // the held game is gone: no refreeze, no hold
+    bool swapTargetGone(const overlaypause::Target& t);   // system_server says t ended and another app is in front
+    void swapResumeLater(const overlaypause::Target& t);
+    uint32_t swapResumeArmLocked(const overlaypause::Target& t);   // mSwapResumeMutex held: t's resume waits (wakes another's)
+    void swapResumeWait(const overlaypause::Target& t, uint32_t gen);   // the worker for an armed resume
+    bool swapResumeCancelLocked(const overlaypause::Target* keep);      // mSwapResumeMutex held: swapResumeCancel's work
+    bool swapResumeCancel(const overlaypause::Target* keep);   // keep: the game suspended or resumed now; true: its own resume was cancelled
+    bool swapHoldInForce();                          // the game is held: suspended for the swap, or its resume waits out the hold
+    void swapLogSettleTiming(const std::string& pkg, bool runs);   // the settle-limit test's timing (TODO.md check 17)
+    std::mutex mSwapResumeMutex;                    // guards the four below
+    overlaypause::Target mSwapResumeTarget;           // the game a waiting resume is for
+    bool mSwapResumePending = false;
+    overlaypause::Target mSwapTarget;                 // the game held for this swap (empty: none), to hold again before the swap back
+    std::atomic<bool> mSwapFroze{false};             // the game is suspended for a main screen change
+    std::atomic<long> mSwapTryDoneMs{0};             // when system_server answered the swap
+    // How long the game waits for the screens to settle after the answer: persist.gammaos.nano.swap_settle_ms
+    // (nanoscreen::swapSettleMs), read once when the swap is asked for. Every hold takes this, not the constant.
+    std::atomic<long> mSwapSettleMs{nanoscreen::kSwapAfterTryMs};
+    std::atomic<long> mSwapAskedMs{0};               // when this swap was asked for (timing log only)
+    std::atomic<long> mDisplaySizeChangedMs{0};      // when display 0's logical size last changed (timing log only)
+    std::atomic<int64_t> mSwapHoldUntilMs{0};
+    std::atomic<int64_t> mSwapRefreezeAtMs{0};       // when the timer holds the game still again (0: not armed)
+    std::atomic<int64_t> mSwapRevertHoldMs{0};       // until when that refreeze holds it (the swap back and kSwapAfterRevertMs)
+    std::atomic<uint32_t> mSwapResumeGen{0};         // a new suspend or resume cancels a waiting resume
     void buildShaderParamsSubmenu(Ps3Level& out);    // the active shader's parameter rows
     void buildShaderBrowser(const std::string& path, Ps3Level& out);  // custom-preset file browser
     void shaderOpenBrowserDefault();                  // open the browser at the RetroArch subfolder for the active type (still traversable up)
@@ -4753,7 +4854,8 @@ private:
     size_t mEsdeRomCaseSig = 0;
     // The ES-DE folder's files, looked at every few seconds (esdeStoreSweep): a change made to them
     // elsewhere (ES-DE, a computer, another card) is read again.
-    enum { kSwGamelist = 1, kSwCollections = 2, kSwSettings = 4, kSwSystems = 8, kSwRoms = 16, kSwNames = 32 };
+    enum { kSwGamelist = 1, kSwCollections = 2, kSwSettings = 4, kSwSystems = 8, kSwRoms = 16, kSwNames = 32,
+           kSwLabels = 64 };   // kSwLabels: the Button Map's labels file, read at each map open: nothing to reload
     struct EsdeSweepItem { std::string path; int kind = 0; long long stamp = -1; std::string exts; long long games = 0; };
     std::vector<EsdeSweepItem> mEsdeSweep;
     int64_t mEsdeSweepMs = 0;
@@ -5018,8 +5120,7 @@ private:
     void writeBufferStart();
     void writeBufferLoop();
     bool mWbufStarted = false;             // the USB-C thread only
-    std::mutex mWbufLock;                  // guards mWbufBusy
-    std::vector<writebuf::BusyMark> mWbufBusy;   // each storage device's last busy look, for the stall watch
+    // The busy looks the stall watch reads are not a member: nano-wbuf outlives this object at exit (wbufShared, NanoMenuMtp.cpp).
     // The storage a copy goes to is busy (the devices of the files the host received in the last 15 s,
     // else any storage device): usbguard::storagePending.
     bool mtpStorageBusy(const std::vector<usbguard::OpenFile>& files, int64_t nowMs);
@@ -5036,6 +5137,7 @@ private:
     void dockTick();                       // on the USB-C thread
     usbguard::DockWake mDockWake;
     usbguard::DockSettle mDockSettle;      // a monitor or dock connecting or leaving: the display changes
+    usbguard::DpAltFlag mDpAlt;            // sys.gammaos.dock.dpalt: the partner has DisplayPort (dockghost52)
     int64_t mDockLookMs = 0;
     bool mDockHeld = false, mDockSeen = false;
     int mDockPadWake = -1;                 // what sys.gammaos.nano.dockwake says (-1 not set by this process)

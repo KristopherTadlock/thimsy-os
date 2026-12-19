@@ -397,3 +397,17 @@ TEST(SdAdopt, AMoveThatFailsIsTriedAgainWhenTheCardComesBack) {
     s.cardId = "1234-ABCD";    // back in, or the next start
     EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
 }
+
+// wiibmap53: the Button Map labels file (nano/button_labels.json) merges by "game" like the others: the
+// card's games as they are, Nano's other games added, the card's own fields kept.
+TEST(SdAdopt, ButtonLabelsMergeByGame) {
+    const std::string card = "{\"version\":1,\"items\":[{\"game\":\"dolphin:RMG\",\"labels\":{\"Shake\":\"Spin\"}}]}";
+    const std::string mine = "{\"version\":1,\"items\":[{\"game\":\"dolphin:RMG\",\"labels\":{\"Shake\":\"Other\"}},"
+                             "{\"game\":\"arcade:sf2\",\"labels\":{\"button1\":\"Jab\"}}]}";
+    std::string out;
+    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out), sdadopt::Merge::Merged);
+    EXPECT_NE(out.find("\"Spin\""), std::string::npos);
+    EXPECT_EQ(out.find("\"Other\""), std::string::npos);
+    EXPECT_NE(out.find("\"arcade:sf2\""), std::string::npos);
+    EXPECT_TRUE(sdadopt::itemsReadable(out));
+}

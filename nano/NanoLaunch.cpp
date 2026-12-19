@@ -462,6 +462,59 @@ bool isValidComponent(const std::string& comp) {
     return true;
 }
 
+namespace {
+struct PlainApp {
+    const char* pkg;
+    const char* component;
+};
+// Keep each component the same as the one the app's game launch names (nano-systems.txt, kXmbSystemDefs,
+// the Daijishou template): tests/unit/test_flycast_app_launch.py compares them.
+const PlainApp kPlainApps[] = {
+    {"com.flycast.emulator", "com.flycast.emulator/com.flycast.emulator.MainActivity"},
+};
+}  // namespace
+
+std::string plainAppComponent(const std::string& pkg) {
+    for (const PlainApp& a : kPlainApps)
+        if (pkg == a.pkg) return a.component;
+    return "";
+}
+
+std::string plainAppIntentTabbed(const std::string& pkg) {
+    const std::string comp = plainAppComponent(pkg);
+    if (comp.empty()) return "";
+    return joinTabbed({"-n", comp, "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"});
+}
+
+std::string plainAppActCommand(const std::string& pkg) {
+    const std::string comp = plainAppComponent(pkg);
+    if (!comp.empty()) return "ACT=" + shellQuote(comp) + "; ";
+    return "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+           "-c android.intent.category.LAUNCHER " + shellQuote(pkg) + " 2>/dev/null | tail -1); ";
+}
+
+bool migrateYaba2Intent(std::string* t) {
+    static const std::string kComp = "org.devmiyax.yabasanshioro2/org.uoyabause.android.Yabause";
+    static const std::string kOld = "-e org.uoyabause.android.FileNameUri {file.path}";
+    static const std::string kNew = "-e org.uoyabause.android.FileNameEx {file.path}";
+    if (!t) return false;
+    // The component is the token after "-n", exactly (so not ".pro/..." or any other package).
+    bool ours = false;
+    for (size_t at = 0; (at = t->find("-n ", at)) != std::string::npos; at += 3) {
+        if (at > 0 && (*t)[at - 1] != ' ') continue;
+        const size_t end = t->find(' ', at + 3);
+        if (t->compare(at + 3, (end == std::string::npos ? t->size() : end) - (at + 3), kComp) == 0) {
+            ours = true;
+            break;
+        }
+    }
+    if (!ours) return false;
+    const size_t at = t->find(kOld);
+    if (at == std::string::npos) return false;
+    t->replace(at, kOld.size(), kNew);
+    return true;
+}
+
 bool isValidRepoName(const std::string& name) {
     if (name.empty() || name.size() > 64 || name[0] == '.') return false;
     for (char c : name) {

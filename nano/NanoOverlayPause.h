@@ -555,6 +555,7 @@ struct Target {
     bool valid() const { return !pkg.empty() || pid > 0; }
     bool operator==(const Target& o) const { return pkg == o.pkg && pid == o.pid; }
     bool operator!=(const Target& o) const { return !(*this == o); }
+    bool operator<(const Target& o) const { return pkg != o.pkg ? pkg < o.pkg : pid < o.pid; }
 };
 
 // How a driver's call ended.
@@ -563,10 +564,95 @@ enum class Sent {
     kFailed,    // it did not (a definite answer)
     kUnknown,   // no answer in time: system_server may still carry it out (a binder call cannot be
                 // cancelled), so a suspend with no answer may freeze the app later
+    kRetry,     // a suspend that froze nothing because the app's binder was busy (nano-144
+                // NOT_FROZEN): the app runs, and the suspend is sent again a little later
 };
 
+// thimsy_app_control's statuses (NanoAppSuspendClient.h names them for the callers, the same
+// values), and the client's own (negative). nano-144's NanoSuspendPlan.h status, ported at
+// CU-SYNC54: kNotFrozen is new in builds 52-54.
+namespace status {
+constexpr int kOk = 0;
+constexpr int kPartial = 1;       // some of the app's processes frozen (or the service failed inside)
+constexpr int kUnsupported = 2;
+constexpr int kRefused = 3;
+constexpr int kNotRunning = 4;
+constexpr int kDenied = 5;
+constexpr int kSuperseded = 6;
+constexpr int kNotFrozen = 7;     // nothing could be frozen (binder busy every try): ask again later
+constexpr int kNoService = -1;
+constexpr int kTimedOut = -2;
+constexpr int kTransport = -3;
+}  // namespace status
+
+// One thimsy_app_control operation, for sentOutcome.
+enum class AppCtlOp { kSuspend, kResume, kTerminate };
+
+// How the service's status ends a request. No answer (stuck, or the call failed on the way) is
+// kUnknown: a suspend may still land, so a resume must follow it. A suspend that froze nothing
+// (kNotFrozen: Dolphin's binder busy at the raise, build 52) is kRetry: it was a success before,
+// so the game ran on under the menu. A resume that found nothing frozen, or lost to a later
+// request, ended this process's suspension all the same.
+inline Sent sentOutcome(AppCtlOp op, int st) {
+    if (st == status::kTimedOut || st == status::kTransport) return Sent::kUnknown;
+    switch (op) {
+    case AppCtlOp::kSuspend:
+        if (st == status::kNotFrozen) return Sent::kRetry;
+        return st == status::kOk || st == status::kPartial ? Sent::kOk : Sent::kFailed;
+    case AppCtlOp::kResume:
+        return st == status::kOk || st == status::kNotRunning || st == status::kSuperseded ? Sent::kOk
+                                                                                            : Sent::kFailed;
+    case AppCtlOp::kTerminate:
+        return st == status::kOk || st == status::kNotRunning ? Sent::kOk : Sent::kFailed;
+    }
+    return Sent::kFailed;
+}
+
+// The delay before each further try of a suspend that froze nothing (Sent::kRetry), in ms: the
+// service already tried for ~150 ms; these give the app's binder a little longer, then it is given
+// up (the game runs under the menu, as before, and the next raise tries again). -1: no try left.
+inline int64_t suspendRetryDelayMs(int attempt) {
+    constexpr int64_t kDelays[] = {200, 400, 800};
+    return attempt >= 0 && attempt < (int)(sizeof(kDelays) / sizeof(kDelays[0])) ? kDelays[attempt] : -1;
+}
+
+// A key's name for the logs: which key closed the Quick Menu or the Button Map (diagnostics,
+// build 52: PPSSPP lost its sound after the map; Back and L2 are bound to PPSSPP's own Pause).
+// Linux evdev codes.
+inline const char* closeKeyName(int code) {
+    switch (code) {
+    case 1: return "Esc";
+    case 28: return "Enter";
+    case 68: return "F10 (function)";
+    case 102: return "Home";
+    case 116: return "Power";
+    case 158: return "Back";
+    case 0x111: return "mouse right";
+    case 0x130: return "South (A)";
+    case 0x131: return "East (B)";
+    case 0x133: return "North (X)";
+    case 0x134: return "West (Y)";
+    case 0x136: return "L1";
+    case 0x137: return "R1";
+    case 0x138: return "L2";
+    case 0x139: return "R2";
+    case 0x13a: return "Select";
+    case 0x13b: return "Start";
+    case 0x13c: return "Mode";
+    default: return "other";
+    }
+}
+
+// Whether a pause is to be asked for: not yet asked in this raise, or asked and the app is not
+// (or no longer going to be) suspended - the suspend gave up (busy) or failed, and a later call
+// in the same raise asks again. Not while one is waiting, in flight or scheduled to be tried
+// again (clientEffective), so no duplicate is queued.
+inline bool needsSuspend(bool raiseSuspended, bool clientEffective) {
+    return !raiseSuspended || !clientEffective;
+}
+
 // One call of nanoplat::GamePause, in the order the overlay made them.
-enum class Kind { kPause, kResume, kAbandon, kLetRun, kClose, kRecover };
+enum class Kind { kPause, kResume, kAbandon, kLetRun, kClose, kRecover, kWait };
 
 struct Request {
     Kind kind = Kind::kPause;
@@ -726,6 +812,8 @@ class PauseWorker {
             o.what = Outcome::kRecovered;
             return o;
         }
+        case Kind::kWait:
+            return Outcome();   // waitSent's ticket: everything before it has been carried out
         }
         return Outcome();
     }
