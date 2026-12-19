@@ -63,7 +63,7 @@ mount_base() {
 	is_mounted /dev/pts ||
 		"$MOUNT" -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts "$R/dev/pts"
 	run_dirs || thimsy_warn $TAG "/run/thimsy stays root's: a non-root Nano could not use it"
-	nano_logs || thimsy_warn $TAG "Nano's logs stay root's: nano.log is not cut back"
+	nano_logs || thimsy_warn $TAG "Nano's logs were not made in log/nano: nano.log keeps no older half"
 	root_names
 }
 
@@ -116,21 +116,35 @@ run_dirs() {
 
 # The log folder stays root's (0755): root's programs and scripts open their
 # logs there by name, and a name nano could plant there would be followed.
-# The four logs nano's programs open by name are made here instead, as nano's
-# files: Nano's ring (nano.log, which thimsy-session also opens as root for
-# Nano's stdout: the same file, and nano cannot put a link in its place) and
-# thimsy-stage's game.log, overlay.log and rescue.log (the stage runs as nano
-# since W40-D14c). Nano cuts its ring back by opening it again with O_TRUNC.
-# The rename that keeps the older half (nano.log.1) fails in root's folder:
-# keeping it needs a folder of nano's own, which thimsy-session, the stage
-# and Nano would have to name.
+# The four logs nano's programs open by name live in log/nano instead, a
+# folder of nano's own (0700): Nano's ring (nano.log, which thimsy-session
+# also opens as root for Nano's stdout, with O_NOFOLLOW so a link nano
+# plants there is never followed) and thimsy-stage's game.log, overlay.log
+# and rescue.log (the stage runs as nano since W40-D14c). Nano can rename in
+# its own folder, so its ring keeps the older half (nano.log.1).
 nano_logs() {
+	mkdir -p "$R/run/thimsy/log/nano" || return 1
+	# Its parent is root's, so nano cannot have put a link in its place; say so anyway before
+	# the chown and chmod by name.
+	[ -L "$R/run/thimsy/log/nano" ] && return 1
+	"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/log/nano" || return 1
+	chmod 0700 "$R/run/thimsy/log/nano" || return 1
 	set --
 	for _f in nano.log game.log overlay.log rescue.log; do
-		{ :; } >> "$R/run/thimsy/log/$_f" || return 1
-		set -- "$@" "$R/run/thimsy/log/$_f"
+		_p="$R/run/thimsy/log/nano/$_f"
+		# Inside its own folder nano can replace a log's name (a rerun after Nano ran): a link
+		# or a FIFO there is dropped, never followed or waited on, and a missing log is made
+		# with noclobber, so a name that appears meanwhile is not opened through either.
+		if [ -L "$_p" ] || { [ -e "$_p" ] && [ ! -f "$_p" ]; }; then
+			rm -f "$_p" || return 1
+		fi
+		if [ ! -e "$_p" ]; then
+			( set -C; : > "$_p" ) 2>/dev/null || return 1
+		fi
+		set -- "$@" "$_p"
 	done
-	"$CHOWN" "$NANO_ID:$NANO_ID" "$@"
+	# -h: a name swapped for a link since the test above gives away the link, never its target.
+	"$CHOWN" -h "$NANO_ID:$NANO_ID" "$@"
 }
 
 # The names root's scripts write through after Nano runs, in folders Nano's

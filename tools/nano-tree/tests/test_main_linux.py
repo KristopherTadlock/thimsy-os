@@ -62,7 +62,7 @@ class MainLinux(unittest.TestCase):
             self.assertNotIn(copied, body, "main_linux.cpp copies a step of nanoBootSequence(): %s" % copied)
         self.assertIn('"/storage/.config/thimsy/persist.props"', text)
         self.assertIn('"/run/thimsy/props"', text)
-        self.assertIn('"/run/thimsy/log/nano.log"', text)
+        self.assertIn('"/run/thimsy/log/nano/nano.log"', text)
         self.assertIn("int gEarlyDrmFd = -1;", text, "main.cpp's global, read by NanoMenu.cpp")
 
 

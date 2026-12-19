@@ -33,6 +33,14 @@ bool onlyOurs(const struct stat& st) {
     return st.st_uid == geteuid() && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
 }
 
+// A folder only its owner can write, the session's own or the file's user's (Nano's log folder,
+// log/nano, is nano's 0700): nobody else can swap a name in it, and the file itself is opened
+// without following a link and worked on by descriptor, so its owner swapping it mid-call can
+// only substitute another file of their own for the chown to that same owner.
+bool onlyOwnerWrites(const struct stat& st, uid_t uid) {
+    return (st.st_uid == geteuid() || st.st_uid == uid) && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+}
+
 std::string ownerText(const struct stat& st) {
     char mode[8];
     snprintf(mode, sizeof mode, "%04o", static_cast<unsigned>(st.st_mode & 07777));
@@ -120,9 +128,10 @@ bool giveFileIn(const std::string& dir, const std::string& name, uid_t uid, gid_
         close(dfd);
         return fail(err, "stat " + dir, e);
     }
-    if (!onlyOurs(ds)) {
+    if (!onlyOwnerWrites(ds, uid)) {
         close(dfd);
-        return refuse(err, dir + " is not the session's own folder (" + ownerText(ds) + "), " + name + " not made");
+        return refuse(err, dir + " is not a folder only its owner can write (" + ownerText(ds) + "), " + name +
+                               " not made");
     }
     const int fd = openat(dfd, name.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, mode);
     const int e = errno;

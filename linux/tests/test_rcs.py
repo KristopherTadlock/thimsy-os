@@ -677,27 +677,48 @@ class TestS00Base(WorldCase):
     # Review fix for #58 to #60 (C2). The log folder stays root's, and the logs Nano's user opens by
     # name are nano's files in it: Nano's ring (log.cpp opens nano.log again and cuts it back) and
     # the stage's game.log, overlay.log and rescue.log (Stage.cpp; the stage runs as nano).
-    def test_nanos_logs_are_nanos_files_in_roots_log_folder(self) -> None:
+    def test_nanos_logs_are_nanos_files_in_nanos_log_folder(self) -> None:
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
         log = self.w.root / "run/thimsy/log"
         self.assertEqual(log.stat().st_mode & 0o7777, 0o755)
         names = ["nano.log", "game.log", "overlay.log", "rescue.log"]
+        nano_log = log / "nano"  # Nano's own folder, so its ring can rename (nano.log.1)
+        self.assertTrue(nano_log.is_dir())
+        self.assertEqual(nano_log.stat().st_mode & 0o7777, 0o700)
         for n in names:
-            self.assertTrue((log / n).is_file(), n)
-            self.assertEqual((log / n).stat().st_mode & 0o777, 0o644, n)
+            self.assertTrue((nano_log / n).is_file(), n)
+            self.assertEqual((nano_log / n).stat().st_mode & 0o777, 0o644, n)
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertIn(["1000:1000"] + ["/run/thimsy/log/" + n for n in names], chown)
+        self.assertIn(["1000:1000", "/run/thimsy/log/nano"], chown)
+        self.assertIn(["-h", "1000:1000"] + ["/run/thimsy/log/nano/" + n for n in names], chown)
         for c in chown:   # the folder itself, and root's logs in it, are never given away
             self.assertNotIn("/run/thimsy/log", c)
             self.assertNotIn("/run/thimsy/log/boot.log", c)
         stage = (LINUX / "src/thimsy-stage/src/Stage.cpp").read_text(encoding="utf-8")
         for n in names[1:]:
             self.assertIn('opts_.logDir + "/%s"' % n, stage)
-        self.assertIn('std::string logDir = "/run/thimsy/log";',
+        self.assertIn('std::string logDir = "/run/thimsy/log/nano";',
                       (LINUX / "src/thimsy-stage/src/Stage.h").read_text(encoding="utf-8"))
-        self.assertIn('kLogFile = "/run/thimsy/log/nano.log";',
+        self.assertIn('kLogFile = "/run/thimsy/log/nano/nano.log";',
                       (LINUX.parent / "nano/platform/linux/main_linux.cpp").read_text(encoding="utf-8"))
+
+    # A rerun after Nano ran: names inside nano's log folder can be planted ones. A link or a
+    # FIFO where a log goes is dropped and remade, never followed (the chown is -h) or waited on.
+    def test_nanos_logs_drop_planted_names_on_a_rerun(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        nano_log = self.w.root / "run/thimsy/log/nano"
+        victim = self.w.root / "victim"
+        victim.write_text("root's\n", encoding="utf-8")
+        (nano_log / "nano.log").unlink()
+        (nano_log / "nano.log").symlink_to(victim)
+        (nano_log / "game.log").unlink()
+        os.mkfifo(nano_log / "game.log")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "root's\n")
+        for n in ("nano.log", "game.log"):
+            self.assertTrue((nano_log / n).is_file() and not (nano_log / n).is_symlink(), n)
 
     # wbuf-6 (DECISIONS.md CU-W40-D8-5): the write buffer's idle size, nano-144's post-fs-data
     # values, which are NanoWriteBufferCap.h's kIdleCap and half of it.
