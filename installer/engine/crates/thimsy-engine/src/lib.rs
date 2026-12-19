@@ -27,6 +27,7 @@ pub mod pack;
 pub mod package;
 pub mod resolve;
 pub mod runlog;
+pub mod sdcard;
 pub mod tools;
 pub mod util;
 

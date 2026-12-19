@@ -231,6 +231,26 @@ fn default_wait() -> u32 {
     300
 }
 
+/// Thimsy Linux on this device: a boot-card disk image instead of an
+/// Android package (universal_installer.md 7.3, A65). The image carries
+/// GPT entries 1-5 (uboot, boot, root, data, info); the installer writes
+/// it to a card and creates entry 6, the games drive, at full card size.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinuxInstall {
+    /// Where the Linux disk image is published, when it is. Absent: the
+    /// user chooses an image file they already have.
+    #[serde(default)]
+    pub image: Option<Package>,
+    /// Smallest card the installer accepts, bytes.
+    pub min_card_bytes: u64,
+    /// The unit's own vendor BL31 is swapped into the card's u-boot
+    /// (RK3566, decision 18). The swap itself is a later slice; the flag
+    /// records that this device needs it.
+    #[serde(default)]
+    pub bl31_swap: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -303,6 +323,9 @@ pub struct Device {
     pub packages: BTreeMap<String, Package>,
     #[serde(default)]
     pub flash: Option<Flash>,
+    /// Thimsy Linux boot-card install, when the device has one.
+    #[serde(default)]
+    pub linux: Option<LinuxInstall>,
     /// What an already-unlocked device must be running for an update
     /// (keeps data) to be safe.
     #[serde(default)]
@@ -454,6 +477,16 @@ impl Catalog {
                     }
                     if !f.update.is_empty() && f.writes_update.is_empty() {
                         bail!("device {}: flash recipe has no writes_update", d.id);
+                    }
+                }
+            }
+            if let Some(l) = &d.linux {
+                if l.min_card_bytes < 1024 * 1024 * 1024 {
+                    bail!("device {}: linux min_card_bytes is implausibly small", d.id);
+                }
+                if let Some(img) = &l.image {
+                    if !plain(&img.file) || img.parts.iter().any(|x| !plain(&x.file)) {
+                        bail!("device {}: linux image file names must be plain names", d.id);
                     }
                 }
             }

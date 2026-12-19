@@ -6,7 +6,7 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, runlog, Reporter};
+use crate::{detect, drivers, flash, job, resolve, runlog, sdcard, Reporter};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -75,6 +75,15 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// Write a Thimsy Linux boot card (universal_installer.md 7.3).
+    SdcardWrite {
+        device: String,
+        image: PathBuf,
+        drive: PathBuf,
+        /// The drive size the user confirmed, bytes.
+        confirm_size: u64,
+        dry_run: bool,
+    },
 }
 
 impl Command {
@@ -89,6 +98,7 @@ impl Command {
                 | Command::Unlock { .. }
                 | Command::Drivers { .. }
                 | Command::Clean { .. }
+                | Command::SdcardWrite { .. }
         )
     }
 }
@@ -194,7 +204,7 @@ fn dispatch(
                         "status": d.status, "support": d.support, "blocks": d.blocks.iter().map(|n| tr(n)).collect::<Vec<_>>(),
                         "host_message": (d.install_on(host) == InstallSupport::None).then(|| resolve::host_text(d, host)),
                         "notes": d.notes.iter().map(|n| tr(n)).collect::<Vec<_>>(),
-                        "buildable": d.buildable(),
+                        "buildable": d.buildable(), "linux": d.linux.is_some(),
                     })
                 })
                 .collect();
@@ -317,6 +327,59 @@ fn dispatch(
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
+        }
+        Command::SdcardWrite {
+            device,
+            image,
+            drive,
+            confirm_size,
+            dry_run,
+        } => {
+            let d = cat.device(&device)?;
+            let linux = d.linux.as_ref().ok_or_else(|| {
+                crate::EngineError::new(
+                    crate::Code::BadInput,
+                    format!("{device} has no Thimsy Linux card image"),
+                )
+            })?;
+            let target = sdcard::check_target(&drive, confirm_size)?;
+            if target.size < linux.min_card_bytes {
+                return Err(crate::EngineError::new(
+                    crate::Code::DriveTooSmall,
+                    format!(
+                        "the card is {} bytes; {device} needs at least {}",
+                        target.size, linux.min_card_bytes
+                    ),
+                )
+                .into());
+            }
+            let mut img = std::fs::File::open(&image)
+                .with_context(|| format!("opening the Linux image {}", image.display()))?;
+            if dry_run {
+                let gpt = sdcard::read_gpt(&mut img)?;
+                sdcard::check_linux_image(&gpt)?;
+                let (first, last) = sdcard::games_span(&gpt, target.size)?;
+                out(json!({"type": "result", "ok": true, "dry_run": true,
+                    "games_bytes": (last - first + 1) * sdcard::SECTOR}));
+            } else {
+                let mut disk = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&drive)
+                    .with_context(|| format!("opening the drive {}", drive.display()))?;
+                // Re-check after opening: the handle is what we write.
+                let again = sdcard::check_target(&drive, confirm_size)?;
+                if again.size != target.size {
+                    return Err(crate::EngineError::new(
+                        crate::Code::DriveChanged,
+                        "the drive changed before writing started",
+                    )
+                    .into());
+                }
+                let r = sdcard::write_linux_card(&mut img, &mut disk, target.size, rep)?;
+                out(json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
+                    "image_sha256": r.image_sha256, "games_bytes": r.games_bytes}));
+            }
         }
         Command::Drivers { device, install } => {
             let d = cat.device(&device)?;
