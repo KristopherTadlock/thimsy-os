@@ -101,15 +101,37 @@ void writeAll(int fd, const char* data, size_t len) {
     }
 }
 
+// Opens the ring file (append, or truncate for a fresh half after rotation) without following a
+// link and without waiting on a FIFO nano's user planted in its log folder: a link or a
+// non-regular file there is dropped and the open retried once, so the ring repairs its own name
+// instead of hanging Nano's logging on it. -1 when it cannot be opened.
+int openRingFile(const std::string& path, bool truncate) {
+    for (int attempt = 0; attempt < 2; attempt++) {
+        const int fd = ::open(path.c_str(),
+                              O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC |
+                                  (truncate ? O_TRUNC : 0),
+                              0644);
+        if (fd >= 0) {
+            struct stat st;
+            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+                const int flags = fcntl(fd, F_GETFL);
+                if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+                return fd;
+            }
+            ::close(fd);
+        } else if (errno != ELOOP && errno != ENXIO) {
+            return -1;  // ENXIO: a FIFO with no reader, dropped below like a link
+        }
+        if (attempt == 0) ::unlink(path.c_str());
+    }
+    return -1;
+}
+
 // Caller holds mu. Opens the ring file's current half on first use.
 void appendToFileLocked(LogState& s, const std::string& text) {
     if (s.filePath.empty()) return;
     if (s.fd < 0) {
-        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
-        if (s.fd < 0 && errno == ELOOP) {  // a planted link in Nano's own log folder: drop it, retry once
-            ::unlink(s.filePath.c_str());
-            s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
-        }
+        s.fd = openRingFile(s.filePath, false);
         if (s.fd < 0) return;
         struct stat st;
         if (fstat(s.fd, &st) == 0) {
@@ -129,7 +151,7 @@ void appendToFileLocked(LogState& s, const std::string& text) {
         ::close(s.fd);
         const std::string older = s.filePath + ".1";
         ::rename(s.filePath.c_str(), older.c_str());
-        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+        s.fd = openRingFile(s.filePath, true);
         s.fileSize = 0;
         if (s.fd < 0) return;
         // Stdio moves to the new half too, so nothing keeps the older half (soon unlinked) open.
