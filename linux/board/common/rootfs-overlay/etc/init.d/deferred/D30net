@@ -34,7 +34,10 @@
 # a file of its own) would be written through, or read as wpa_supplicant's
 # configuration. So the network list is in a folder of root's own, wifi/
 # (0700): wpa_supplicant writes it by a temporary file beside it, which
-# nobody else can then name. A list in the config folder itself (where it was
+# nobody else can then name. S00base makes wifi/ at every boot, before
+# anything runs as nano, removing a name that is not root's own folder
+# (CU-REVIEW-48); this script still refuses one that is not root's, in case
+# S00base could not. A list in the config folder itself (where it was
 # before) is moved there once, only when it is root's own file. /run/thimsy/net
 # is S00base's, made before Nano runs. Each is used only while it is a folder
 # root owns and no link (own_dir): the config folder and /run/thimsy are
@@ -79,7 +82,8 @@ own_dir() {
 # folder moved into it (see the header). False when the name is not root's.
 conf_dir() {
 	mkdir -p "$CONF_DIR" 2>/dev/null
-	own_dir "$CONF_DIR" && chmod 0700 "$CONF_DIR" || return 1
+	# g-s as well: a numeric chmod leaves a folder's setgid bit.
+	own_dir "$CONF_DIR" && chmod 0700 "$CONF_DIR" && chmod g-s "$CONF_DIR" || return 1
 	[ -e "$CONF" ] && return 0
 	if [ -f "$OLD_CONF" ] && [ ! -L "$OLD_CONF" ] && [ -O "$OLD_CONF" ]; then
 		mv -f "$OLD_CONF" "$CONF" ||
