@@ -3438,6 +3438,7 @@ class TestD60PackIns(D60Case):
     INDEX_DIR = CONFIG + "/data/system/nano_scrape"
     INDEX = INDEX_DIR + "/index.json"
     INDEX_TMP = "storage/.config/.thimsy-nano-index.tmp"
+    INDEX_PENDING = "storage/.config/.thimsy-packin-index.pending"
 
     def setUp(self) -> None:
         super().setUp()
@@ -3503,6 +3504,7 @@ class TestD60PackIns(D60Case):
         self.assertEqual(chown, [["-h", "1000:1000", "nano_scrape"],
                                  ["-h", "1000:1000", "/" + self.INDEX_TMP]])
         self.assertFalse((self.w.root / self.INDEX_TMP).exists())
+        self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
         self.assertEqual(sorted(os.listdir(str(self.w.root / self.INDEX_DIR))), ["index.json"])
         props = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
         self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1234-ABCD"], props)
@@ -3661,8 +3663,8 @@ class TestD60PackIns(D60Case):
 
     def test_power_cut_after_the_retype_leaves_no_wrong_index(self) -> None:
         """A cut once the retype is on the card: the drive is ready with its games, and the next
-        boot formats nothing. Today the index is then never written (recorded as open, so this
-        does not ask for that); what must not be there is an index for another serial."""
+        boot formats nothing but writes the owed index (CU-REVIEW-28: the marker written
+        before the retype names the serial), then drops the marker."""
         self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "retype:after"}, check=False)
         self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
         self.assertEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], BASICDATA)
@@ -3671,8 +3673,61 @@ class TestD60PackIns(D60Case):
         self.w.run(self.D60, "start")
         self.assert_done()
         self.assertNotIn("mkfs", self.steps())
-        if (self.w.root / self.INDEX).exists():
-            self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
+        props = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
+        self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1234-ABCD"], props)
+
+    def cut_after_the_retype(self) -> None:
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "retype:after"}, check=False)
+        self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
+        self.assertTrue((self.w.root / self.INDEX_PENDING).exists(), "no marker was left")
+        self.w.reboot()
+
+    def test_the_marker_is_kept_when_the_serial_cannot_be_read(self) -> None:
+        """A boot that cannot read the drive's serial has not shown the marker names another
+        drive: it is kept, and the next boot writes the owed index."""
+        self.cut_after_the_retype()
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "dd"}, check=False)
+        self.assertTrue((self.w.root / self.INDEX_PENDING).exists())
+        self.assertFalse((self.w.root / self.INDEX).exists())
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
+
+    def test_a_marker_without_its_newline_still_names_the_drive(self) -> None:
+        self.cut_after_the_retype()
+        marker = self.w.root / self.INDEX_PENDING
+        marker.write_text(marker.read_text().rstrip("\n"))
+        self.w.run(self.D60, "start")
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertFalse(marker.exists())
+
+    def test_a_failed_index_write_is_tried_again_at_the_next_boot(self) -> None:
+        """seed_index refused (the index folder a link) after the retype: the marker stays,
+        and once the link is gone the next boot writes the index."""
+        elsewhere = self.planted("data/system/nano_scrape")
+        self.w.run(self.D60, "start")
+        self.assert_nothing_through(elsewhere, "/data/system/nano_scrape is a link")
+        self.assertTrue((self.w.root / self.INDEX_PENDING).exists())
+        os.unlink(str(self.w.root / self.INDEX_DIR))
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
+
+    def test_a_marker_for_another_drive_or_no_drive_is_dropped(self) -> None:
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        os.unlink(str(self.w.root / self.INDEX))
+        for marker in ("9999-9999\n", "junk\n"):
+            with self.subTest(marker=marker):
+                self.w.write(self.INDEX_PENDING, marker)
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
+                self.assertFalse((self.w.root / self.INDEX).exists())
 
 
 @needs_sh
