@@ -205,7 +205,7 @@ rm -f "$tmp"   # never write through a link left under the temporary name
 	echo "PRETTY_NAME=\"Thimsy $os_version_q\""
 	if [ -n "$keep_from" ]; then
 		# grep's 1 is "no line kept", not a failure to read.
-		grep -a -v -E '^[[:space:]]*(export[[:space:]]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[[:space:]]*=' \
+		grep -a -v -E '^[ \t]*(export[ \t]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[ \t]*=' \
 			"$keep_from" || [ $? -eq 1 ]
 	fi
 } > "$tmp"
