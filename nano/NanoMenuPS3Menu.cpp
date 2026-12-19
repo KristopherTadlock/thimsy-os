@@ -12064,27 +12064,38 @@ bool shaderReadSmallFile(const std::string& path, std::string* out) {
     size_t got;
     while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
         out->append(buf, got);
-        if (out->size() > (1u << 20)) break;
+        if (out->size() > (4u << 20)) break;   // the launch policy's read limit (ShaderCompileFiles.h)
     }
-    const bool ok = feof(f) != 0 && out->size() <= (1u << 20);
+    const bool ok = feof(f) != 0 && out->size() <= (4u << 20);
     fclose(f);
     return ok;
 }
 
 // By atomic rename, as .shader_params has always been written: a reader never sees half a file.
+// The temporary name is this process's and is not followed through a link, as the launch
+// policy's writer does (ShaderCompileFiles.h): GammaShader is shared storage, and a planted
+// link at a fixed ".tmp" name would have the write land on whatever it names.
 bool shaderWriteAtomic(const std::string& path, const std::string& text) {
-    const std::string tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "w");
-    if (!f) return false;
-    const bool wrote = text.empty() || fwrite(text.data(), 1, text.size(), f) == text.size();
-    fflush(f);
-    fsync(fileno(f));
-    fclose(f);
+    const std::string tmp = path + ".tmp." + std::to_string((long)getpid());
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0666);
+    if (fd < 0) return false;
+    size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += (size_t)n;
+    }
+    const bool wrote = done == text.size();
+    if (wrote) {
+        fchmod(fd, 0666);
+        fsync(fd);
+    }
+    close(fd);
     if (!wrote) {
         unlink(tmp.c_str());
         return false;
     }
-    chmod(tmp.c_str(), 0666);
     return rename(tmp.c_str(), path.c_str()) == 0;
 }
 
