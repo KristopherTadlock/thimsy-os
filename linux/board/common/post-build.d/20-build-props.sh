@@ -165,21 +165,38 @@ chmod 0644 "$out"
 # /etc/os-release (see the header): Thimsy's name and version over
 # Buildroot's, its other lines kept. The version is quoted, with the
 # characters a shell would act on escaped: control.txt sources this file,
-# and THIMSY_OS_VERSION is the builder's to choose.
+# and THIMSY_OS_VERSION is the builder's to choose. A newline in it would
+# still break out of the quoting into a line of its own, so the version
+# must be printable ASCII, as a version is.
+case $os_version in
+*[!\ -~]*)
+	echo "20-build-props.sh: the version must be printable ASCII: \"$os_version\"" >&2
+	exit 1
+	;;
+esac
 os_version_q=$(printf '%s' "$os_version" |
 	sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g')
 etc_os=$target/etc/os-release
 lib_os=$target/usr/lib/os-release
-# The lines to keep come from whichever file is there (a link is read, never
-# written through); a dangling link or no file keeps nothing.
+# The lines to keep come from whichever file is really there. A link is
+# never read through either: an absolute one (Buildroot's /etc/os-release
+# -> /usr/lib/os-release) names the build host's file from here, and its
+# lines would leak into the image in place of the target's own.
 keep_from=
-if [ -f "$etc_os" ]; then
+if [ -f "$etc_os" ] && [ ! -L "$etc_os" ]; then
 	keep_from=$etc_os
-elif [ -f "$lib_os" ]; then
+elif [ -f "$lib_os" ] && [ ! -L "$lib_os" ]; then
 	keep_from=$lib_os
 fi
 mkdir -p "$target/etc" "$target/usr/lib"
+for os_path in "$etc_os" "$lib_os"; do
+	if [ -d "$os_path" ] && [ ! -L "$os_path" ]; then
+		echo "20-build-props.sh: $os_path is a folder, not os-release" >&2
+		exit 1
+	fi
+done
 tmp=$lib_os.tmp
+rm -f "$tmp"   # never write through a link left under the temporary name
 {
 	echo 'NAME="Thimsy"'
 	echo 'ID=thimsy'
@@ -188,7 +205,7 @@ tmp=$lib_os.tmp
 	echo "PRETTY_NAME=\"Thimsy $os_version_q\""
 	if [ -n "$keep_from" ]; then
 		# grep's 1 is "no line kept", not a failure to read.
-		grep -v -E '^(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)=' \
+		grep -a -v -E '^[[:space:]]*(export[[:space:]]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[[:space:]]*=' \
 			"$keep_from" || [ $? -eq 1 ]
 	fi
 } > "$tmp"
