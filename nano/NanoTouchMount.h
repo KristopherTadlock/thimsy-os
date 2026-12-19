@@ -87,6 +87,20 @@ inline void apply(const DigitizerMount& m, int contentTurnDeg, int homeTurnDeg, 
     turnBack(quarterTurnsOf(homeTurnDeg), nx, ny);
 }
 
+// The user's own osk_touch calibration (persist.gammaos.nano.osk_touch_swap / _flipx / _flipy),
+// applied in touchMapRaw in place of the platform's mounting when any of the keys is on, as on
+// nano-144. Like a mounting given by flags, the keys state the digitizer against the picture as
+// the panel shows it with no home turn, so the Screen Orientation row's turn of the home is
+// turned back after them (CU-W40-D4-5, as CU-REVIEW-12 did for the flags). With no key on this
+// does nothing: the platform's mounting (apply above) has already had the point. homeTurnDeg is
+// 0 where no platform turns the home (the firmware, the overlay's canvas), so those are unchanged.
+inline void applyUserCalibration(bool swap, bool flipX, bool flipY, int homeTurnDeg,
+                                 float& nx, float& ny) {
+    if (!swap && !flipX && !flipY) return;
+    calibrate(swap, flipX, flipY, nx, ny);
+    turnBack(quarterTurnsOf(homeTurnDeg), nx, ny);
+}
+
 // A device key's text as a flag: true, 1, yes or on, in any case. Empty or anything else is false.
 inline bool flagText(const std::string& v) {
     std::string s;

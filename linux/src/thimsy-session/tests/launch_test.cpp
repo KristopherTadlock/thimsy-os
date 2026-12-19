@@ -777,7 +777,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(g.argv[0], "/usr/bin/retroarch");
     EXPECT_TRUE(g.newSession);
     EXPECT_TRUE(static_cast<bool>(g.preExec));
-    EXPECT_EQ(g.logFile, services.root() + "/run/thimsy/log/game.log");
+    EXPECT_EQ(g.logFile, services.root() + "/run/thimsy/log/nano/game.log");
     EXPECT_TRUE(hasEntry(g.env, "GALLIUM_DRIVER=softpipe"));
     EXPECT_TRUE(hasEntry(g.env, "SDL_VIDEODRIVER=kmsdrm"));
     EXPECT_TRUE(hasEntry(g.env, "LANG=en_US.UTF-8"));

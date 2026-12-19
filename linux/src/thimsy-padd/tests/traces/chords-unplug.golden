@@ -25,13 +25,17 @@ set sys.thimsy.padd.player.2="- 2dc8:6006 8BitDo Pro 2"
 set sys.thimsy.padd.pads="0:2"
 100 game on
 200 set sys.thimsy.padd.fn="1"
+200 set sys.thimsy.padd.fn_hold="200"
 1000 unmirror event7 (p2)
 1000 set sys.thimsy.padd.player.2=""
 1000 set sys.thimsy.padd.pads=""
 1000 set sys.thimsy.padd.fn="0"
+1000 set sys.thimsy.padd.fn_hold="0"
 4000 set sys.thimsy.padd.fn="1"
+4000 set sys.thimsy.padd.fn_hold="4000"
 4100 chord summon 1 player 1
 4100 set sys.gammaos.nano.qs_summon="1"
 4100 set sys.gammaos.nano.show_overlay="1"
 4100 tap summon 1 player 1 seq 1
 4100 set sys.thimsy.padd.fn="0"
+4100 set sys.thimsy.padd.fn_hold="0"

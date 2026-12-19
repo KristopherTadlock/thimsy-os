@@ -9,10 +9,16 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     is already there: .thimsy-copying marks it, and goes only after the sync;
   * gptokeyb, gptokeyb2, libinterpose and 7-Zip are links to the image's own builds, made at every
     start, and left out when the image lacks one;
+  * mod_Thimsy.txt, Thimsy's platform file (CFW_NAME is Thimsy from /etc/os-release, research
+    3.3), is copied into the control folder at every start, over whatever a PortMaster
+    self-update or an older copy left there, and only logged when the image lacks it; sourced,
+    it sets PM_CAN_MOUNT=N, the Godot options from the panel size, and pm_platform_helper;
   * a /roms/ports that is a link to a folder not made yet gets the folder;
   * start sets harbourmaster's folders and runs PortMaster.sh in the control folder; --prepare
     stops after preparing;
-  * run-port runs the port's script with bash in its own folder, and refuses anything but one file.
+  * run-port runs the port's script with bash in its own folder, and refuses anything but one file;
+  * start merges each port's gameinfo.xml into the ports' gamelist.xml after the GUI exits
+    (gamelist-merge.py), keeping the user's edits and the GUI's own result.
 
     py -3.12 -I -m unittest discover -s linux/tests -t linux -p test_portmaster.py
 """
@@ -28,7 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PKG = HERE.parent / "package" / "thimsy-portmaster"
 BASH = shutil.which("bash")
-SCRIPTS = ("portmaster-prepare", "start", "run-port")
+SCRIPTS = ("portmaster-prepare", "start", "run-port", "gamelist-merge.py")
 
 
 @unittest.skipUnless(BASH, "needs bash")
@@ -45,6 +51,9 @@ class PortMasterScripts(unittest.TestCase):
         for s in SCRIPTS:
             shutil.copy(PKG / s, self.share / s)
             os.chmod(self.share / s, 0o755)
+        # As thimsy-portmaster.mk installs it: beside the scripts, not in the
+        # release's own tree.
+        shutil.copy(PKG / "mod_Thimsy.txt", self.share / "mod_Thimsy.txt")
         self.tools.mkdir()
         for t in ("gptokeyb", "gptokeyb2", "libinterpose.so"):
             (self.tools / t).write_text(t)
@@ -102,6 +111,10 @@ class PortMasterScripts(unittest.TestCase):
         for name, target in links.items():
             self.assertTrue((self.control / name).is_symlink(), name)
             self.assertEqual(os.readlink(str(self.control / name)), str(target), name)
+        # Where a port looks for it: mod_${CFW_NAME}.txt in the control folder.
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+        self.assertFalse((self.control / "mod_Thimsy.txt").is_symlink())
 
     def test_the_copy_waits_for_a_new_release(self) -> None:
         self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
@@ -183,6 +196,90 @@ class PortMasterScripts(unittest.TestCase):
         self.assertIn("gptokeyb2 is left out", r.stderr)
         self.assertTrue((self.control / "gptokeyb").is_symlink())
 
+    def test_mod_thimsy_is_copied_at_every_start(self) -> None:
+        """Research 3.3/A64: the zip has no mod_Thimsy.txt, so the pin-gated copy alone would
+        leave a control folder made before Thimsy shipped one (or one a self-update rewrote)
+        without it for good. Every start puts the image's copy back, same release or not."""
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "mod_Thimsy.txt").write_text("stale, from a self-update\n")
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+        self.assertEqual(list(self.control.glob(".mod_Thimsy.txt.tmp*")), [])
+        # A link planted under the name is replaced, not written through.
+        elsewhere = self.root / "elsewhere.txt"
+        elsewhere.write_text("not the platform file\n")
+        (self.control / "mod_Thimsy.txt").unlink()
+        os.symlink(str(elsewhere), str(self.control / "mod_Thimsy.txt"))
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertFalse((self.control / "mod_Thimsy.txt").is_symlink())
+        self.assertEqual(elsewhere.read_text(), "not the platform file\n")
+        # A folder under the name: the rename must not put the file inside it.
+        (self.control / "mod_Thimsy.txt").unlink()
+        (self.control / "mod_Thimsy.txt").mkdir()
+        (self.control / "mod_Thimsy.txt" / "junk").write_text("junk\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+
+    def test_an_image_without_mod_thimsy_only_logs(self) -> None:
+        # Ports then run with funcs.txt's defaults, as before the file existed:
+        # prepare must not refuse to start them over a missing override.
+        (self.share / "mod_Thimsy.txt").unlink()
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no Thimsy platform file", r.stderr)
+        self.assertFalse((self.control / "mod_Thimsy.txt").exists())
+
+    def test_mod_thimsy_sourced(self) -> None:
+        """As a port sources it: after control.txt, which has sourced device_info.txt
+        (DISPLAY_*) and funcs.txt (PM_CAN_MOUNT defaulted to Y, pm_message_close)."""
+        script = (
+            'PM_CAN_MOUNT=Y; DISPLAY_WIDTH=640; DISPLAY_HEIGHT=480\n'
+            'pm_message_close() { echo closed; }\n'
+            'PortMasterDialogExit() { echo dialog-exit; }\n'
+            'PM_PIPE="$1"\n'
+            '. "$2"\n'
+            'echo "mount=$PM_CAN_MOUNT 32bit=$PORT_32BIT"\n'
+            'echo "godot=$GODOT_OPTS"\n'
+            'echo "godot2=$GODOT2_OPTS"\n'
+            'pm_platform_helper /roms/ports/game/game\n')
+        pipe = self.root / "pipe"
+        pipe.write_text("")
+        r = subprocess.run([BASH, "-c", script, "bash", str(pipe), str(PKG / "mod_Thimsy.txt")],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["mount=N 32bit=N",
+                          "godot=--resolution 640x480 -f",
+                          "godot2=-r 640x480 -f",
+                          "closed", "dialog-exit"])
+        # No panel size known, no message functions, no pipe: still sources, and
+        # the helper is a no-op rather than an error under a port's set -e.
+        script = ('set -eu\n. "$1"\n'
+                  'echo "godot=${GODOT_OPTS-unset} mount=$PM_CAN_MOUNT"\n'
+                  'pm_platform_helper game; echo helper-ok\n')
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("DISPLAY_WIDTH", "DISPLAY_HEIGHT", "PM_PIPE", "PORT_32BIT")}
+        r = subprocess.run([BASH, "-c", script, "bash", str(PKG / "mod_Thimsy.txt")], env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["godot=unset mount=N", "helper-ok"])
+        # A size that is not a size names no Godot options either: the options
+        # are expanded unquoted by a port, so nothing but digits may reach them.
+        script = ('DISPLAY_WIDTH="640 -f --evil"; DISPLAY_HEIGHT=480\n'
+                  '. "$1"\necho "godot=${GODOT_OPTS-unset}"\n')
+        r = subprocess.run([BASH, "-c", script, "bash", str(PKG / "mod_Thimsy.txt")],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["godot=unset"])
+
+    def test_the_package_ships_mod_thimsy_beside_the_scripts(self) -> None:
+        mk = (PKG / "thimsy-portmaster.mk").read_text()
+        self.assertIn("$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/mod_Thimsy.txt", mk)
+        self.assertIn("$(TARGET_DIR)/usr/share/thimsy/portmaster/mod_Thimsy.txt", mk)
+
     def test_no_portmaster_in_the_image(self) -> None:
         (self.share / "PortMaster" / ".thimsy-pin").unlink()
         r = self.run_script("start")
@@ -197,6 +294,19 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(lines[0], "pwd=" + str(self.ports / "PortMaster"))
         p = str(self.ports)
         self.assertEqual(lines[1], "tools=%s ports=%s scripts=%s" % (p, p, p))
+
+    def test_start_merges_the_gamelist_and_keeps_the_guis_result(self) -> None:
+        # A port installed while the GUI was up, and a GUI that fails: the
+        # merge still runs, and start still reports the GUI's failure.
+        ports = self.storage / "ports"
+        (ports / "celeste").mkdir(parents=True)
+        (ports / "Celeste.sh").write_text("#!/bin/bash\n")
+        (ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste</name></game>")
+        (self.share / "PortMaster" / "PortMaster.sh").write_text("exit 3\n")
+        r = self.run_script("start")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("<name>Celeste</name>", (ports / "gamelist.xml").read_text())
 
     def test_run_port_runs_the_script_in_its_folder(self) -> None:
         game = self.storage / "ports" / "Cave Story"
@@ -213,6 +323,116 @@ class PortMasterScripts(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn("usage: run-port", r.stderr)
         self.assertFalse(self.control.exists())
+
+
+class GamelistMerge(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.ports = Path(self._tmp.name) / "ports"
+        (self.ports / "celeste").mkdir(parents=True)
+        (self.ports / "Celeste.sh").write_text("#!/bin/bash\n")
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<gameList><game><path>./Celeste.sh</path><name>Celeste</name>"
+            "<image>./celeste/cover.png</image><desc>Climb.</desc>"
+            "<players>1</players></game></gameList>")
+        (self.ports / "Bare.sh").write_text("#!/bin/bash\n")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def merge(self):
+        import subprocess as sp
+        return sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports)],
+                      capture_output=True, text=True)
+
+    def games(self):
+        import xml.etree.ElementTree as ET
+        root = ET.parse(self.ports / "gamelist.xml").getroot()
+        return {g.findtext("path"): g for g in root.findall("game")}
+
+    def test_merges_gameinfo_and_bare_ports(self) -> None:
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(games["./Celeste.sh"].findtext("name"), "Celeste")
+        self.assertEqual(games["./Celeste.sh"].findtext("image"), "./celeste/cover.png")
+        self.assertEqual(games["./Bare.sh"].findtext("name"), "Bare")
+
+    def test_user_edits_and_unknown_tags_kept(self) -> None:
+        self.merge()
+        text = (self.ports / "gamelist.xml").read_text()
+        text = text.replace("<players>1</players>",
+                            "<players>1</players><favorite>true</favorite>"
+                            "<playcount>7</playcount>")
+        (self.ports / "gamelist.xml").write_text(text)
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste Classic</name></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        game = self.games()["./Celeste.sh"]
+        self.assertEqual(game.findtext("name"), "Celeste Classic")
+        self.assertEqual(game.findtext("favorite"), "true")
+        self.assertEqual(game.findtext("playcount"), "7")
+
+    def test_a_broken_gameinfo_still_lists_its_port(self) -> None:
+        (self.ports / "celeste" / "gameinfo.xml").write_text("<game><name>Cel")
+        r = self.merge()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("listed without it", r.stderr)
+        self.assertEqual(self.games()["./Celeste.sh"].findtext("name"), "Celeste")
+        self.assertIn("./Bare.sh", self.games())   # the rest still merge
+
+    def test_a_document_type_is_refused(self) -> None:
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            '<!DOCTYPE game [<!ENTITY x "Celeste">]><game><name>&x;</name></game>')
+        self.assertEqual(self.merge().returncode, 1)
+        self.assertEqual(self.games()["./Celeste.sh"].findtext("name"), "Celeste")
+
+    def test_spellings_of_one_entry_fold_together(self) -> None:
+        (self.ports / "gamelist.xml").write_text(
+            "<gameList><!-- mine -->"
+            "<game><path>/storage/ports/Celeste.sh</path>"
+            "<favorite>true</favorite></game>"
+            "<game><path>Celeste.sh</path><playcount>7</playcount></game>"
+            "</gameList>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(list(games), ["./Celeste.sh", "./Bare.sh"])
+        self.assertEqual(games["./Celeste.sh"].findtext("favorite"), "true")
+        self.assertEqual(games["./Celeste.sh"].findtext("playcount"), "7")
+        self.assertIn("<!-- mine -->", (self.ports / "gamelist.xml").read_text())
+
+    def test_a_folder_named_for_its_game_and_a_cover_beside_it(self) -> None:
+        (self.ports / "Stardew Valley.sh").write_text("#!/bin/bash\n")
+        folder = self.ports / "stardewvalley"
+        folder.mkdir()
+        (folder / "cover.png").write_text("png")
+        (folder / "gameinfo.xml").write_text(
+            "<game><name>Stardew Valley</name><image>./cover.png</image></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        game = self.games()["./Stardew Valley.sh"]
+        self.assertEqual(game.findtext("image"), "./stardewvalley/cover.png")
+
+    def test_an_outside_cover_and_an_empty_field_clear(self) -> None:
+        self.merge()
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste</name><image>/etc/cover.png</image>"
+            "<desc></desc></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        game = self.games()["./Celeste.sh"]
+        self.assertIsNone(game.find("image"))
+        self.assertIsNone(game.find("desc"))
+        self.assertEqual(game.findtext("players"), "1")   # unmentioned: kept
+
+    def test_a_planted_link_at_the_old_tmp_name_is_not_followed(self) -> None:
+        victim = self.ports.parent / "victim"
+        victim.write_text("important")
+        os.symlink(victim, self.ports / ".gamelist.xml.tmp")
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertEqual(victim.read_text(), "important")
+
+    def test_unreadable_gamelist_left_alone(self) -> None:
+        (self.ports / "gamelist.xml").write_text("not xml")
+        self.assertEqual(self.merge().returncode, 1)
+        self.assertEqual((self.ports / "gamelist.xml").read_text(), "not xml")
 
 
 if __name__ == "__main__":
