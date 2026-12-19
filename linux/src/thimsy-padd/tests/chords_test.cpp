@@ -893,6 +893,30 @@ TEST_F(ChordsTest, NoCleanHoldWhereTheRescueCannotUseIt) {
     EXPECT_TRUE(holdStates.empty());
 }
 
+// A Nano menu over the game arriving under a hold already running (the overlay's path published
+// late in a launch) publishes the hold from then, not from the press: thimsy-rescue gets its whole
+// 2 s, never a hold already old enough to take over. Losing and regaining it restarts the same way.
+TEST_F(ChordsTest, ALateMenuOverTheGameStartsThePublishedHoldThen) {
+    ChordConfig c = chords.config();
+    c.overlay = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 1000);
+    tick(2500);
+    EXPECT_TRUE(holdStates.empty());
+    c.overlay = true;
+    chords.setConfig(c);
+    tick(2600);  // the router's next pass publishes it, timed from here
+    EXPECT_EQ(holdStates, Strings{"hold 2600"});
+    c.overlay = false;
+    chords.setConfig(c);
+    tick(2700);
+    c.overlay = true;
+    chords.setConfig(c);
+    tick(2800);
+    EXPECT_EQ(holdStates, (Strings{"hold 2600", "hold 0", "hold 2800"}));
+    key(kPad, BTN_MODE, false, 2900);
+}
+
 // The emergency ends the clean hold too (Hold to Quit off: only the 10 s hold gives the pad back).
 TEST_F(ChordsTest, TheEmergencyEndsTheCleanHold) {
     ChordConfig c = chords.config();
@@ -1110,6 +1134,18 @@ TEST_F(SharedBackTest, HeldItGoesHomeAfterTheFunctionButtonsHoldToQuit) {
     EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
     key(kPad, KEY_BACK, false, 5000);
     EXPECT_EQ(actions.size(), 2u);
+}
+
+// A menu opening under the hold (thimsy-rescue's CPU menu at 2 s, CU-W40-D13-4) cancels the hold
+// to quit and the go-home guarantee both: keeping Back down under the menu quits nothing.
+TEST_F(SharedBackTest, AMenuOpeningUnderTheHoldCancelsQuitAndGoHome) {
+    key(kPad, KEY_BACK, true, 0);
+    chords.setMenuShown(true);  // the CPU menu, at the 2 s hold
+    tick(10000);
+    EXPECT_TRUE(actions.empty());
+    EXPECT_EQ(holdStates, (Strings{"hold 0", "hold 0"}));
+    key(kPad, KEY_BACK, false, 10100);
+    EXPECT_TRUE(actions.empty());
 }
 
 TEST_F(SharedBackTest, WithNoHoldToQuitItsReleaseAfterGoingHomeOpensNothing) {
