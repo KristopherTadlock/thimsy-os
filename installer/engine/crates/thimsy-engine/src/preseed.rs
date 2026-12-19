@@ -1,9 +1,12 @@
 //! First-start preseed (A65, D12): the installer writes
 //! `thimsy/install.json` so the first-boot wizard shows the chosen Linux
-//! profile preselected instead of asking. The file sits on a partition the
-//! user can write, so it may only add `ro.thimsy.install.*` properties
-//! (G1a-12); this module is the one place that shape is made, and it
-//! refuses anything else.
+//! profile preselected instead of asking. The keys are bare
+//! (`{"profile": "small"}`): thimsy-prop prefixes each with
+//! `ro.thimsy.install.` (G1a-12, libthimsy/tools/thimsy-prop.cpp
+//! installSource), so a full property name here would land as
+//! `ro.thimsy.install.ro_thimsy_install_profile` and preselect nothing.
+//! This module is the one place that shape is made, and it refuses
+//! anything else.
 //!
 //! Wi-Fi and time zone are deliberately not preseeded: no decision says
 //! the installer collects them (Y-4 leaves them to the wizard), so this
@@ -23,8 +26,9 @@ use std::path::{Path, PathBuf};
 /// `linux.profiles` narrows this per device.
 pub const LINUX_PROFILES: [&str; 4] = ["small", "medium", "large", "ultra"];
 
-/// The install.json content for `device` + `profile`: only
-/// `ro.thimsy.install.*` keys, sorted, one trailing newline.
+/// The install.json content for `device` + `profile`: bare keys
+/// (thimsy-prop adds the `ro.thimsy.install.` prefix), sorted, one
+/// trailing newline.
 pub fn install_json(device: &Device, profile: &str) -> Result<String> {
     let linux = device.linux.as_ref().ok_or_else(|| {
         EngineError::new(
@@ -35,7 +39,7 @@ pub fn install_json(device: &Device, profile: &str) -> Result<String> {
     if !LINUX_PROFILES.contains(&profile) {
         bail!("unknown Linux profile {profile:?}");
     }
-    if !linux.profiles.is_empty() && !linux.profiles.iter().any(|p| p == profile) {
+    if !linux.profiles.iter().any(|p| p == profile) {
         return Err(EngineError::new(
             Code::ProfileUnavailable,
             format!("{profile} is not offered on {}", device.id),
@@ -43,25 +47,33 @@ pub fn install_json(device: &Device, profile: &str) -> Result<String> {
         .into());
     }
     let mut map = BTreeMap::new();
-    map.insert("ro.thimsy.install.device", device.id.as_str());
-    map.insert("ro.thimsy.install.installer", crate::INSTALLER_VERSION);
-    map.insert("ro.thimsy.install.profile", profile);
+    map.insert("device", device.id.as_str());
+    map.insert("installer", crate::INSTALLER_VERSION);
+    map.insert("profile", profile);
     Ok(format!("{}\n", serde_json::to_string_pretty(&map)?))
 }
 
-/// Validates install.json content someone else wrote: a JSON object whose
-/// keys are all `ro.thimsy.install.*` with string values.
+/// Validates install.json content someone else wrote: a JSON object of
+/// bare keys with string values. A key must survive thimsy-prop's
+/// sanitising unchanged (`[A-Za-z0-9_-]+`), and a value must fit a
+/// property value (91 bytes, no control characters).
 pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
     let map: BTreeMap<String, serde_json::Value> =
         serde_json::from_str(text).context("install.json does not parse")?;
     let mut out = BTreeMap::new();
     for (k, v) in map {
-        if !k.starts_with("ro.thimsy.install.") {
-            bail!("install.json may only add ro.thimsy.install.* keys, not {k:?}");
+        if k.is_empty()
+            || !k.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            bail!("install.json keys are bare names, not {k:?}");
         }
         let v = v
             .as_str()
             .with_context(|| format!("install.json {k} is not a string"))?;
+        if v.len() > 91 || v.chars().any(|c| c.is_control()) {
+            bail!("install.json {k} is not a usable property value");
+        }
         out.insert(k, v.to_string());
     }
     Ok(out)
@@ -71,7 +83,7 @@ pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
 /// existing different file is kept unless `force`: it may be the user's
 /// or an earlier install's record.
 pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -> Result<PathBuf> {
-    if !root.is_dir() {
+    if !root.is_dir() || root.parent().is_none() {
         return Err(EngineError::new(
             Code::BadInput,
             format!("{} is not a mounted data partition", root.display()),
@@ -81,21 +93,53 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
     let text = install_json(device, profile)?;
     let dir = root.join("thimsy");
     let path = dir.join("install.json");
-    if let Ok(existing) = std::fs::read_to_string(&path) {
-        if existing == text {
-            return Ok(path);
-        }
-        if !force {
-            return Err(EngineError::new(
-                Code::BadInput,
-                "thimsy/install.json already exists with different contents; \
-                 pass --force to replace it",
-            )
-            .into());
+    // Links are never written through: the data partition is
+    // user-writable, and a planted link must not redirect the write.
+    if let Ok(m) = std::fs::symlink_metadata(&dir) {
+        if !m.is_dir() {
+            bail!("thimsy on the data partition is not a folder");
         }
     }
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => {
+            let existing = std::fs::read_to_string(&path)
+                .context("thimsy/install.json exists but cannot be read; keeping it")?;
+            if existing == text {
+                return Ok(path);
+            }
+            if !force {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    "thimsy/install.json already exists with different contents; \
+                     pass --force to replace it",
+                )
+                .into());
+            }
+        }
+        Ok(_) => bail!("thimsy/install.json is not a regular file; keeping it"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).context("checking thimsy/install.json"),
+    }
     std::fs::create_dir_all(&dir)?;
-    crate::util::write_atomic(&path, text.as_bytes())?;
+    // Exclusive temporary, renamed over: a pre-planted link at the
+    // temporary name is never followed.
+    let tmp = dir.join(format!("install.json.tmp.{}", std::process::id()));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    use std::io::Write;
+    let result = (|| -> Result<()> {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result?;
     Ok(path)
 }
 
@@ -113,8 +157,8 @@ mod tests {
         let d = cat.device("anbernic-rg-arc-d").unwrap();
         let text = install_json(d, "small").unwrap();
         let map = check_install_json(&text).unwrap();
-        assert_eq!(map["ro.thimsy.install.profile"], "small");
-        assert_eq!(map["ro.thimsy.install.device"], "anbernic-rg-arc-d");
+        assert_eq!(map["profile"], "small");
+        assert_eq!(map["device"], "anbernic-rg-arc-d");
         // Large is not offered on the ARC (RK3566).
         assert!(install_json(d, "large").is_err());
         assert!(install_json(d, "heavy").is_err());
@@ -125,9 +169,15 @@ mod tests {
 
     #[test]
     fn foreign_keys_are_refused() {
+        // Full property names are not the schema: thimsy-prop prefixes
+        // bare keys, so these would preselect nothing.
         assert!(check_install_json(r#"{"ro.thimsy.family":"rk3566"}"#).is_err());
-        assert!(check_install_json(r#"{"ro.thimsy.install.profile":3}"#).is_err());
+        assert!(check_install_json(r#"{"ro.thimsy.install.profile":"small"}"#).is_err());
+        assert!(check_install_json(r#"{"profile":3}"#).is_err());
         assert!(check_install_json("not json").is_err());
+        // The consumer's own fixture shape (thimsy_prop_test.cpp).
+        let map = check_install_json(r#"{"profile": "small"}"#).unwrap();
+        assert_eq!(map["profile"], "small");
     }
 
     #[test]
@@ -146,6 +196,6 @@ mod tests {
         assert!(write_preseed(dir.path(), d, "small", false).is_err());
         write_preseed(dir.path(), d, "small", true).unwrap();
         let map = check_install_json(&std::fs::read_to_string(&p).unwrap()).unwrap();
-        assert_eq!(map["ro.thimsy.install.profile"], "small");
+        assert_eq!(map["profile"], "small");
     }
 }

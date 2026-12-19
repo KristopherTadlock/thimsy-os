@@ -250,7 +250,7 @@ pub struct LinuxInstall {
     #[serde(default)]
     pub bl31_swap: bool,
     /// Linux profiles offered on this device (small/medium/large/ultra),
-    /// for the install.json preseed. Empty: any known profile.
+    /// for the install.json preseed. Required: no default offer.
     #[serde(default)]
     pub profiles: Vec<String>,
 }
@@ -538,9 +538,18 @@ impl Catalog {
                 if l.min_card_bytes < 1024 * 1024 * 1024 {
                     bail!("device {}: linux min_card_bytes is implausibly small", d.id);
                 }
+                if l.profiles.is_empty() {
+                    bail!(
+                        "device {}: linux.profiles is empty; name the profiles offered                          (Large/Ultra are not offered on RK3566 and H700)",
+                        d.id
+                    );
+                }
+                let mut seen_profiles = std::collections::HashSet::new();
                 for p in &l.profiles {
-                    if !crate::preseed::LINUX_PROFILES.contains(&p.as_str()) {
-                        bail!("device {}: unknown linux profile {p:?}", d.id);
+                    if !crate::preseed::LINUX_PROFILES.contains(&p.as_str())
+                        || !seen_profiles.insert(p)
+                    {
+                        bail!("device {}: unknown or duplicate linux profile {p:?}", d.id);
                     }
                 }
                 if let Some(img) = &l.image {

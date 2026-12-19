@@ -657,8 +657,8 @@ device's first boot do it, then run `storage`.
 
 ### `preseed --device ID --profile PROFILE --root DIR [--force] --json`
 Writes `thimsy/install.json` on a mounted data partition: the Linux
-profile the first-boot wizard preselects (A65/D12), as
-`ro.thimsy.install.{device,installer,profile}` and nothing else
-(G1a-12). The profile must be one the device's `linux.profiles` offers.
+profile the first-boot wizard preselects (A65/D12), as bare keys
+`{"device":…,"installer":…,"profile":…}` and nothing else: thimsy-prop
+prefixes each key with `ro.thimsy.install.` (G1a-12). The profile must be one the device's `linux.profiles` offers.
 An existing different file is kept unless `--force`. Wi-Fi and time zone
 are not preseeded (no decision collects them in the installer).
