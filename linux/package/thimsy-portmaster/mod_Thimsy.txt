@@ -29,10 +29,13 @@ export PM_CAN_MOUNT=N
 # DISPLAY_WIDTH/HEIGHT come from device_info.txt, sourced by control.txt
 # before this file; without them the options are left unset rather than
 # naming a size Thimsy does not know.
-if [ -n "${DISPLAY_WIDTH:-}" ] && [ -n "${DISPLAY_HEIGHT:-}" ]; then
+case "${DISPLAY_WIDTH:-}x${DISPLAY_HEIGHT:-}" in
+*[!0-9x]* | x* | *x | *x*x*) ;;   # not a size: leave the options unset
+*)
 	GODOT2_OPTS="-r ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
 	GODOT_OPTS="--resolution ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
-fi
+	;;
+esac
 
 # Called by a port just before it runs its program. Thimsy has no compositor
 # and no fullscreen helper to run (ROCKNIX's sway one has no counterpart

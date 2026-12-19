@@ -3979,12 +3979,30 @@ class TestPostBuild(unittest.TestCase):
         (target / "usr/lib").mkdir(parents=True)
         write_lf(target / "usr/lib/os-release", buildroot)
         os.symlink("/usr/lib/os-release", str(target / "etc/os-release"))
-        self.assertEqual(cfw(run(target, "v0.3.0-alpha1")), ("Thimsy", "0.3.0-alpha1"))
+        fields = run(target, "v0.3.0-alpha1")
+        self.assertEqual(cfw(fields), ("Thimsy", "0.3.0-alpha1"))
+        # The kept lines are the target's own: the absolute link names the build
+        # host's os-release from here, and reading through it would keep the
+        # host's lines (its ID_LIKE, its URLs) and lose BUILD_ID.
+        self.assertEqual(fields["BUILD_ID"], "kept")
+        self.assertNotIn("ID_LIKE", fields)
 
         # Neither file: one is made, with the dev version when no tag names one.
         target = self.tmp / "os-none"
         target.mkdir()
         self.assertEqual(cfw(run(target, "")), ("Thimsy", "0.0.0-dev"))
+
+        # A version with a newline would break out of the quoting into a line
+        # of its own in a file control.txt sources: refused, not escaped.
+        target = self.tmp / "os-newline"
+        target.mkdir()
+        r = self.sh(posix(LINUX / "board/common/post-build.d/20-build-props.sh"),
+                    posix(target),
+                    env={"BR2_CONFIG": "", "BR2_EXTERNAL_THIMSY_PATH": "",
+                         "THIMSY_VERSION": "v0.2.0", "SOURCE_DATE_EPOCH": "0",
+                         "THIMSY_OS_VERSION": "1.0\nEVIL=$(id)"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((target / "usr/lib/os-release").exists())
 
     @needs_links
     def test_permissions_and_getty(self) -> None:

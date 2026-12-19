@@ -204,7 +204,7 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
                          (PKG / "mod_Thimsy.txt").read_text())
-        self.assertFalse((self.control / ".mod_Thimsy.txt.tmp").exists())
+        self.assertEqual(list(self.control.glob(".mod_Thimsy.txt.tmp*")), [])
         # A link planted under the name is replaced, not written through.
         elsewhere = self.root / "elsewhere.txt"
         elsewhere.write_text("not the platform file\n")
@@ -213,6 +213,13 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
         self.assertFalse((self.control / "mod_Thimsy.txt").is_symlink())
         self.assertEqual(elsewhere.read_text(), "not the platform file\n")
+        # A folder under the name: the rename must not put the file inside it.
+        (self.control / "mod_Thimsy.txt").unlink()
+        (self.control / "mod_Thimsy.txt").mkdir()
+        (self.control / "mod_Thimsy.txt" / "junk").write_text("junk\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
 
     def test_an_image_without_mod_thimsy_only_logs(self) -> None:
         # Ports then run with funcs.txt's defaults, as before the file existed:
@@ -257,6 +264,14 @@ class PortMasterScripts(unittest.TestCase):
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), ["godot=unset mount=N", "helper-ok"])
+        # A size that is not a size names no Godot options either: the options
+        # are expanded unquoted by a port, so nothing but digits may reach them.
+        script = ('DISPLAY_WIDTH="640 -f --evil"; DISPLAY_HEIGHT=480\n'
+                  '. "$1"\necho "godot=${GODOT_OPTS-unset}"\n')
+        r = subprocess.run([BASH, "-c", script, "bash", str(PKG / "mod_Thimsy.txt")],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["godot=unset"])
 
     def test_the_package_ships_mod_thimsy_beside_the_scripts(self) -> None:
         mk = (PKG / "thimsy-portmaster.mk").read_text()

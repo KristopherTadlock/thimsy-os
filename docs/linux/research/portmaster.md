@@ -171,7 +171,7 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
 - **No exec bind mount for the image.** The game partition is exFAT and mounted `noexec`, but the image is its own ext4 filesystem, mounted with exec allowed, so symlinks inside ports work (OA-55 Q22). Only the plain-folder fallback of section 5 needs the earlier proposal's exec bind mount [S30].
 - **Environment set by the launcher:**
   - `HM_TOOLS_DIR=/roms/ports`, `HM_PORTS_DIR=/roms/ports` and `HM_SCRIPTS_DIR=/roms/ports` [S6], ROCKNIX's one-folder layout;
-  - `PM_CAN_MOUNT=N`, so `bind_directories` makes symlinks in `$HOME` instead of bind mounts [S5], which keeps the `pm-bind` verb out (section 3.5) *(guess that a value set before `funcs.txt` is kept: read the line before relying on it)*;
+  - `PM_CAN_MOUNT=N`, so `bind_directories` makes symlinks in `$HOME` instead of bind mounts [S5], which keeps the `pm-bind` verb out (section 3.5) *(as built, CU-W40-D10-6: `mod_Thimsy.txt` exports it after `funcs.txt` has defaulted it to `Y`)*;
   - `HOME`, `XDG_DATA_HOME` and `SDL_GAMECONTROLLERCONFIG_FILE`.
 
 ### 3.3 Platform id
@@ -180,7 +180,7 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
 - `DEVICE_NAME` comes from `/proc/device-tree/model` [S4], which matches Thimsy's `device.json` `model`.
 - `mod_Thimsy.txt` (Thimsy's, MIT) defines `pm_platform_helper` and sets Thimsy's overrides, for example `GODOT_OPTS` with the panel size, as `mod_ROCKNIX.txt` does [S29].
 - Thimsy's `control.txt` is written from PortMaster's MIT files, not from ROCKNIX's `control.txt`, which is GPL-2.0-or-later [S16]. If it does derive from ROCKNIX's, it goes in `linux/gpl/` under that licence.
-- Thimsy's launcher copies its `control.txt` and `mod_Thimsy.txt` into the controlfolder on every start, because a PortMaster self-update may replace them. ROCKNIX's `start_portmaster.sh` does the same copy each time [S15].
+- Thimsy's launcher copies its `control.txt` and `mod_Thimsy.txt` into the controlfolder on every start, because a PortMaster self-update may replace them. ROCKNIX's `start_portmaster.sh` does the same copy each time [S15]. *(As built, CU-W40-D10-6: only `mod_Thimsy.txt` is copied; Thimsy's own `control.txt` is still not written.)*
 
 ### 3.4 Input through thimsy-padd
 
