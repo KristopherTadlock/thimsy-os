@@ -10,7 +10,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 NANO = "frameworks/base/cmds/gammaos-nano"
 SDMOVE = f"{NANO}/NanoSdMove.cpp"
 SYNC_H = f"{NANO}/NanoEmuSync.h"
@@ -27,7 +26,7 @@ def doc(name):
 class HakuxHdd(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = monaudio.sections(cls.patch)
 
     def added(self, rel):

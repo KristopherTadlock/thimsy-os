@@ -6,7 +6,7 @@ GammaOS counted on. UsbDeviceManager now keeps MtpService bound while a computer
 (MtpHostKeep), which holds the process well above the freezer's cutoff for the session and no
 longer.
 
-Runs MtpHostKeepCheck on the host, compiled from the files patches/thimsy/0001-thimsy.patch creates;
+Runs MtpHostKeepCheck on the host, compiled from the files the Thimsy patch creates;
 runs the code the patch adds to UsbDeviceManager's UsbHandler against small stand-ins for Context
 and the rest (bind and unbind order, a failed bind, a binding that died, a user switch); and checks
 where the hook sits, the bind flags, and that no wakelock comes with it.
@@ -19,7 +19,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 USB = "frameworks/base/services/usb/java/com/android/server/usb/"
 REL_JAVA = USB + "MtpHostKeep.java"
 REL_UDM = USB + "UsbDeviceManager.java"
@@ -343,7 +342,7 @@ def added_block(section_lines, marker):
 class MtpHostKeep(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = monaudio.sections(cls.patch)
         cls.udm = cls.sections.get(REL_UDM)
 

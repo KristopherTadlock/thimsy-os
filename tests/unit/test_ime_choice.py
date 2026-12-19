@@ -86,7 +86,7 @@ class Choice(util.TestCase):
         javac, java = util.java_tools()
         if not (javac and java):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
-        choice = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), REL)
+        choice = arrangement.new_file(util.thimsy_patch(text=True), REL)
         self.assertIsNotNone(choice, f"the patch doesn't create {REL}")
         work = tempfile.mkdtemp(prefix="thimsy-imechoice-")
         try:

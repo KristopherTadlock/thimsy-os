@@ -1,6 +1,6 @@
 """The overlay's suspend, Close Game / Close App and the CPU Quick Menu (nano-rescue), PLAN.md sections 1, 2
 and 4: Nano's pure modules and their AOSP tests (test/unit/*_test.cpp, test/e2e/NanoRescue_e2e_test.cpp),
-built with g++ against tests/fixtures/nano_gtest from the files patches/thimsy/0001-thimsy.patch creates, as
+built with g++ against tests/fixtures/nano_gtest from the files the Thimsy patch creates, as
 test_nano_units.py builds Nano's other helpers. The end-to-end test is the GPU lock itself: a fake overlay
 thread blocked inside its "GPU call" on a real heartbeat file, with the real stall detector, menu, drawing
 and actions behind fakes for SurfaceFlinger, binder and init.
@@ -19,7 +19,6 @@ from tests.unit import test_nano_units as units
 from tests.unit import test_screen_arrangement as arrangement
 
 NANO = units.NANO
-PATCH = units.PATCH
 # Every header of the rescue modules: each program gets them all (they include one another).
 # NanoOverlayPause.h holds nano-144's suspend plan and request rules since W34-1 (NanoSuspendPlan.h, folded
 # into the shared pause: the firmware GamePause's appctl driver).
@@ -339,7 +338,7 @@ class NoAppLeft(dual.Sections):
     def test_the_overlay_marks_the_home_for_the_rescue(self):
         overlay = self.left(OVERLAY)
         self.assertIn("if (mHb) nanorescue::setFlag(mHb, nanorescue::kFlagLauncher, mOverlayWallpaper);", overlay)
-        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         self.assertIn("nanofocus::frontPkg(", rescue)
         self.assertIn('if (overlayToo) setProp("sys.gammaos.nano.show_overlay", "0");', rescue)
 
@@ -349,13 +348,13 @@ class NoAppLeft(dual.Sections):
         self.assertIn("if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) "
                       "nanorescue::writerGone(hb);", overlay)
         self.assertIn("                if (mHb) nanorescue::writerGone(mHb);\n                _exit(0);", overlay)
-        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         # A dead overlay's heartbeat is not the home: the pid and init's service are checked.
         self.assertIn("bool overlayRunning(const nanorescue::Snapshot& hb) override {", rescue)
         self.assertIn("return kill((pid_t)hb.pid, 0) == 0;", rescue)
 
     def test_resume_with_no_app_raises_the_home(self):
-        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         self.assertIn('setProp("sys.gammaos.nano.overlay_wallpaper", "1");\n        '
                       'setProp("sys.gammaos.nano.show_overlay", "1");', rescue)
         self.assertIn('propBool("sys.gammaos.nano.overlay_ran");', rescue)
@@ -366,7 +365,7 @@ class QuickMenuScreen(dual.Sections):
     off (sections 4.3, 4.4)."""
 
     def test_the_cpu_menu_is_on_top_of_the_screen_that_shows(self):
-        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         self.assertIn("t.setLayer(control, 0x7FFFFFFF);", rescue)
         self.assertNotIn("0x7FFFFFF8", rescue)
         self.assertIn("nanodisplay::rescuePlace(displays, choice, mControl != nullptr, mLayerStack, overlayUiOnPanel())", rescue)
@@ -396,7 +395,7 @@ class QuickMenuScreen(dual.Sections):
     def test_both_quick_menus_are_on_one_screen(self):
         # Dual screen: the overlay says where its UI is, and the CPU Quick Menu goes there too.
         self.assertIn("if (mHb) nanorescue::setFlag(mHb, nanorescue::kFlagUiOnPanel, on);", self.left(OVERLAY))
-        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         self.assertIn("nanodisplay::rescuePlace(displays, choice, mControl != nullptr, mLayerStack, overlayUiOnPanel())",
                       rescue)
         self.assertIn("return nanorescue::uiOnPanel(s) && s.pid > 1 && kill((pid_t)s.pid, 0) == 0;", rescue)
@@ -415,7 +414,7 @@ class QuickMenuScreen(dual.Sections):
 class Wiring(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def shipped(self, path):
         text = arrangement.shipped_text(self.patch, path)

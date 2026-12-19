@@ -3,7 +3,7 @@ confirmations, SystemUI and Seedvault never started in Nano mode, System > Backu
 service, and gammapad's log.
 
 Runs PromptCheck (tests/fixtures/nano_prompt) against ThimsyPromptCodec, ThimsyPromptPolicy and
-NanoProcessGuard as patches/thimsy/0001-thimsy.patch creates them: who may answer, the fresh-press rule,
+NanoProcessGuard as the Thimsy patch creates them: who may answer, the fresh-press rule,
 timeouts and lost Nanos all end in deny. Builds Nano's side (NanoPrompt.cpp) with g++ to check that
 each side reads what the other writes, and that every language's pop-up text fits at 640x480, 720x720,
 1280x720, 1920x1080 and 480x640 with the longest values. Text checks on the patch cover the hooks,
@@ -22,7 +22,6 @@ from tests.unit import test_nano_units as units
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit import test_text_fit as textfit
 
-PATCH = arrangement.PATCH
 FIX = os.path.join(util.TESTS, "fixtures", "nano_prompt")
 GAMMAOS = "frameworks/base/services/core/java/com/android/server/gammaos"
 JAVA = ("NanoProcessGuard.java", "ThimsyPromptCodec.java", "ThimsyPromptPolicy.java")
@@ -79,7 +78,7 @@ class Java(util.TestCase):
         if not (cls.javac and cls.java_bin):
             cls.error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         cls.work = tempfile.mkdtemp(prefix="thimsy-prompt-")
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
@@ -118,7 +117,7 @@ class Java(util.TestCase):
 
     def test_java_reads_what_nano_writes(self):
         """Every reply and ready line NanoPrompt_test.cpp expects Nano to write is read by system_server."""
-        test = arrangement.shipped_text(util.slurp(PATCH, text=True), f"{NANO}/test/unit/NanoPrompt_test.cpp")
+        test = arrangement.shipped_text(util.thimsy_patch(text=True), f"{NANO}/test/unit/NanoPrompt_test.cpp")
         self.assertIsNotNone(test)
         replies = sorted(set(re.findall(r'"([0-9]+\.[0-9]+\|(?:-|[0-9a-f]{16})\|[^"]+)"', test)))
         self.assertGreaterEqual(len(replies), 4)
@@ -131,7 +130,7 @@ class Java(util.TestCase):
         self.assertEqual(ready, ["77|1|" + types + "|home"])
         self.assertEqual(self.java("ready", input=ready[0] + "\n").stdout, f"77 1 {types} home\n")
         # Every type Nano lists is one system_server asks for.
-        codec = arrangement.new_file(util.slurp(PATCH, text=True), f"{GAMMAOS}/ThimsyPromptCodec.java")
+        codec = arrangement.new_file(util.thimsy_patch(text=True), f"{GAMMAOS}/ThimsyPromptCodec.java")
         for t in types.split(","):
             self.assertIn(f'= "{t}";', codec)
 
@@ -163,7 +162,7 @@ class Java(util.TestCase):
 def build_driver(case, gxx):
     """tests/fixtures/nano_prompt/fit.cpp with NanoPrompt.cpp, NanoJson.cpp and NanoTextWrap.cpp as the
     patch ships them."""
-    patch = util.slurp(PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     rels = ("NanoPrompt.h", "NanoPrompt.cpp", "NanoJson.h", "NanoJson.cpp", "NanoTextWrap.h", "NanoTextWrap.cpp")
     texts = units.sources_or_skip(case, rels, patch)
     work = tempfile.mkdtemp(prefix="thimsy-promptfit-")
@@ -187,7 +186,7 @@ class Fit(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
         paths = [os.path.join(util.AOSP, rel) for rel in textfit.FONTS]
         cls.chain = [textfit.Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
@@ -289,7 +288,7 @@ class Fit(util.TestCase):
 class Patch(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = monaudio.sections(cls.patch)
 
     def added(self, rel):
