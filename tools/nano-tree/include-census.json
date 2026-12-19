@@ -565,7 +565,7 @@
   "NanoLaunch.cpp": {
    "includes": [
     "nano:NanoLaunch.h",
-    "nano:NanoStorageNames.h"
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "NanoLaunchCommit.cpp": {
@@ -1798,7 +1798,7 @@
   "NanoRomSeed.cpp": {
    "includes": [
     "nano:NanoRomSeed.h",
-    "nano:NanoStorageNames.h"
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "NanoScrapeQueue.cpp": {
@@ -2587,6 +2587,11 @@
     "sibling:share_config.h"
    ]
   },
+  "platform/firmware/StorageNames.cpp": {
+   "includes": [
+    "nano:platform/seams/StorageNames.h"
+   ]
+  },
   "platform/firmware/StorePaths.cpp": {
    "includes": [
     "nano:platform/seams/StorePaths.h"
@@ -3031,6 +3036,11 @@
    "includes": [
     "nano:platform/host/HostControl.h",
     "nano:platform/host/ShellGateHost.h"
+   ]
+  },
+  "platform/host/StorageNames.cpp": {
+   "includes": [
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "platform/host/StorePaths.cpp": {
@@ -3570,6 +3580,11 @@
     "nano:platform/linux/ShellGate.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/StorageNames.cpp": {
+   "includes": [
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "platform/linux/StorePaths.cpp": {
@@ -4506,6 +4521,12 @@
     "missing:ShellGate.h",
     "missing:compat_test_util.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/linux/tests/storage_names_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "platform/linux/tests/syncthing_paths_test.cpp": {
@@ -8971,6 +8992,13 @@
     ]
    }
   },
+  "platform/firmware/StorageNames.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "platform/firmware/StorePaths.cpp": {
    "modules": [
     "gammaos-nano"
@@ -10089,6 +10117,7 @@
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/StorageNames.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SyncthingPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
