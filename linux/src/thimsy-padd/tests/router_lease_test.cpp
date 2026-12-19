@@ -484,6 +484,20 @@ TEST(RouterTwoFingerTap, OnOverAGameItOpensTheQuickMenuAsTheFunctionButtonDoes) 
     EXPECT_EQ(a.host.calls, std::vector<std::string>{});
 }
 
+// A summon from elsewhere under a clean hold (the two-finger tap while the function button is
+// held) ends the published hold in the same pass: fn_hold reads "0" before the tap returns, so
+// thimsy-rescue never times a hold a summon already answered (CU-W40-D13-4).
+TEST(RouterTwoFingerTap, ASummonUnderACleanHoldEndsItAtOnce) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}, {pp::kTwoFingerTapKey, "true"}});
+    a.router->tapConnected(7, 0);
+    a.fn(1, 1000);
+    EXPECT_EQ(a.host.store[pp::kFnHoldKey], "1000");
+    EXPECT_TRUE(a.router->twoFingerTap(1500 * kMs));
+    EXPECT_EQ(a.host.store[pp::kFnHoldKey], "0");
+    a.fn(0, 1600);
+    EXPECT_EQ(a.host.store[pp::kFnHoldKey], "0");
+}
+
 TEST(RouterTwoFingerTap, NotWithoutAGameNorWithNoNanoMenuOverIt) {
     // Nano's own screen: its menus read the touches themselves (NanoMenu::multiTouchFrame).
     Arc home({{pp::kOverlayPathKey, "a"}, {pp::kTwoFingerTapKey, "1"}});

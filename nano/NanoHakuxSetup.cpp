@@ -41,10 +41,32 @@ bool isVolumeUuid(const std::string& v) {
     return !v.empty() && v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos;
 }
 
+// One folder name, as the ROM-folder seeding takes them (NanoRomSeed allowedRel, NanoUriGrant): any
+// name but "." and "..", without control characters, ':', '|' (the grant command's separator), '\\'
+// or '/'. Spaces inside a name are names users give folders: the RG Cube's card has
+// "Roms/Microsoft Xbox", which hakuX was never given before (drives52). Not a space at either end
+// (the grant channel trims its argument, so another folder would be granted) and only UTF-8 (the
+// property it goes through refuses anything else, which would hold back every folder).
 bool isFolderName(const std::string& s) {
-    if (s.empty()) return false;
+    if (s.empty() || s == "." || s == ".." || s.front() == ' ' || s.back() == ' ') return false;
     for (unsigned char c : s)
-        if (!isalnum(c) && c != '_' && c != '-') return false;
+        if (c < 0x20 || c == 0x7f || c == ':' || c == '|' || c == '\\' || c == '/') return false;
+    for (size_t i = 0; i < s.size();) {   // well-formed UTF-8, shortest forms, no surrogates
+        const unsigned char c = (unsigned char)s[i];
+        size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        if (n == 0 || i + n > s.size() || (n == 2 && c < 0xC2) || (n == 4 && c > 0xF4)) return false;
+        for (size_t k = 1; k < n; k++)
+            if (((unsigned char)s[i + k] & 0xC0) != 0x80) return false;
+        if (n == 3) {
+            const unsigned char d = (unsigned char)s[i + 1];
+            if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d >= 0xA0)) return false;
+        }
+        if (n == 4) {
+            const unsigned char d = (unsigned char)s[i + 1];
+            if ((c == 0xF0 && d < 0x90) || (c == 0xF4 && d >= 0x90)) return false;
+        }
+        i += n;
+    }
     return true;
 }
 
@@ -89,7 +111,9 @@ bool folderOf(const std::string& path, Folder* out) {
     if (sl == std::string::npos || strcasecmp(rest.substr(0, sl).c_str(), "roms") != 0) return false;
     const std::string name = rest.substr(sl + 1);
     if (!isFolderName(name)) return false;
-    // Any length: a grant too long for the command property goes in a file (sdUriCommand).
+    // Any length: a grant too long for the command property goes in a file (sdUriCommand). The parent is
+    // spelled "ROMs/" as before, so the folders earlier builds gave hakuX keep their grants (drives52
+    // review: another spelling of the same folder would be granted anew and the old one taken back).
     *out = Folder{volume, "ROMs/" + name};
     return true;
 }
