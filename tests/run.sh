@@ -27,8 +27,20 @@
 #           back is the one exception (CU-W40-A3-3): check-unit-0 runs in its place and the last
 #           line says that the reduced unit set ran; under GitHub Actions (GITHUB_ACTIONS=true),
 #           where no Android build shares the machine, that too is a refusal and fails the mode.
+#   scenarios  the host scenarios (nano/test/host/scenarios/*.jsonl): builds nano-headless
+#           (nano/test/host's headless target, under the guard's headless class) and
+#           libthimsy-shade's thimsy-shade-settings (the expect_shader steps read through it), then
+#           plays every scenario through tests/e2e/test_nano_headless.py's NanoHeadless, as slow
+#           mode does where the binary happens to be built. Unlike slow, this mode never skips:
+#           a guard refusal, a headless build the Makefile SKIPs for missing headers
+#           (nano/test/host/DEPS.md), or a jail the machine cannot make (unprivileged user
+#           namespaces) fails it, so a green run means the scenarios ran. It shares cxx's lock,
+#           build trees and WSL copy, and holds the lock while playing, so no other run rebuilds
+#           the binary under a scenario. Assets: THIMSY_NANO_ASSETS as given, else exported from
+#           work/nano-composed when that exists; fonts: THIMSY_NANO_FONTS as given.
+#           THIMSY_SCENARIO=<name>.jsonl plays one scenario.
 #
-# Usage: tests/run.sh [quick|slow|all|nano|linux|cxx] [unittest options, such as -v or -k NAME]
+# Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios] [unittest options, such as -v or -k NAME]
 #
 # THIMSY_TEST_CACHE=<the build's work/cache> adds the tests of the mods that
 # need its downloads; they copy what they use and never write to it.
@@ -39,8 +51,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-quick}"
 case "$mode" in
-  quick | slow | all | nano | linux | cxx) ;;
-  *) echo "usage: tests/run.sh [quick|slow|all|nano|linux|cxx] [unittest options]" >&2; exit 2 ;;
+  quick | slow | all | nano | linux | cxx | scenarios) ;;
+  *) echo "usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios] [unittest options]" >&2; exit 2 ;;
 esac
 shift $(($# ? 1 : 0))
 cd "$ROOT"
@@ -52,14 +64,14 @@ case "$mode" in
       -s tools/nano-tree/tests -t tools/nano-tree/tests "$@" ;;
   linux)
     exec sh linux/tests/run.sh "$@" ;;
-  cxx)
+  cxx | scenarios)
     if [ "$(uname -s)" != Linux ]; then
       # Git Bash and the like: run this mode again inside WSL, on the same checkout.
       win=$(pwd -W 2>/dev/null || pwd)
       drive=$(printf '%s' "$win" | cut -c1 | tr 'A-Z' 'a-z')
       wslroot="/mnt/$drive$(printf '%s' "$win" | cut -c3- | tr '\\' '/')"
       # MSYS_NO_PATHCONV: Git Bash would turn the /mnt/... argument into a Windows path.
-      MSYS_NO_PATHCONV=1 exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "$wslroot/tests/run.sh" cxx "$@"
+      MSYS_NO_PATHCONV=1 exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "$wslroot/tests/run.sh" "$mode" "$@"
     fi
     # One run at a time holds /tmp/thimsy-cxx.lock from the copy below through the last suite, so a
     # run from another worktree can neither replace the copy under this one's suites nor build into
@@ -84,8 +96,10 @@ case "$mode" in
         echo "=== copying the sources to $copy"
         rm -rf "$copy" && mkdir -p "$copy"
         # libthimsy-shade's check also reads Android's files out of the patch and the GoogleTest
-        # stand-in under tests/fixtures.
-        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy/0001-thimsy.patch tests/fixtures/nano_gtest |
+        # stand-in under tests/fixtures. The scenarios mode also plays from the copy: its runner
+        # (tests/e2e, tests/util.py) and the asset exporter (tools/nano-tree).
+        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy/0001-thimsy.patch tests/fixtures/nano_gtest \
+          tests/__init__.py tests/util.py tests/e2e tools/nano-tree |
           tar -C "$copy" -xf -
         cd "$copy"
         ROOT="$copy" ;;
@@ -105,9 +119,59 @@ case "$mode" in
       fi
       nice -n 19 make --no-print-directory -j1 "$@" || failed="$failed $name"
     }
+    host="O=$out/nano-host"
+    if [ "$mode" = scenarios ]; then
+      # nano-headless is a heavy target (nano/test/host/Makefile), so it asks the guard for its
+      # own class; thimsy-shade-settings is libthimsy-shade's, under thimsy-padd's, as its check
+      # is in cxx. The headless Makefile SKIPs (and succeeds) where the libraries of DEPS.md are
+      # missing, so the binary's presence is checked here: no binary, no scenarios, and the mode
+      # fails rather than passing on a skip. Both products are removed first, so a stale one from
+      # an earlier build cannot mask a SKIP (the objects stay; only the link is redone).
+      rm -f "$out/nano-host/headless/nano-headless" "$out/libthimsy-shade/rel/thimsy-shade-settings"
+      suite nano-headless headless -C nano/test/host headless "$host"
+      if [ -z "$failed" ] && [ ! -x "$out/nano-host/headless/nano-headless" ]; then
+        echo "=== nano-headless: not built (the Makefile SKIPs it without the libraries of nano/test/host/DEPS.md)" >&2
+        failed="$failed nano-headless(not-built)"
+      fi
+      suite thimsy-shade-settings thimsy-padd -C linux/src/libthimsy-shade tools O="$out/libthimsy-shade"
+      if [ -z "$failed" ] && [ ! -x "$out/libthimsy-shade/rel/thimsy-shade-settings" ]; then
+        echo "=== thimsy-shade-settings: not built" >&2
+        failed="$failed thimsy-shade-settings(not-built)"
+      fi
+      if [ -n "$failed" ]; then
+        echo "tests/run.sh scenarios: FAILED:$failed" >&2
+        exit 1
+      fi
+      # The jail's /system/etc: the caller's assets, else exported from the composed tree cxx
+      # reads NANO_DATA from. Without either the scenarios still play, on an empty /system/etc.
+      if [ -z "${THIMSY_NANO_ASSETS:-}" ] && [ -n "$nano_data" ]; then
+        echo "=== exporting Nano's assets from $nano_data"
+        rm -rf "$out/scenario-assets"
+        if nice -n 19 python3 tools/nano-tree/nano_tree.py export-assets "$out/scenario-assets" \
+            --from "$nano_data"; then
+          THIMSY_NANO_ASSETS="$out/scenario-assets"
+          export THIMSY_NANO_ASSETS
+        else
+          echo "tests/run.sh scenarios: FAILED: nano-assets" >&2
+          exit 1
+        fi
+      fi
+      echo "=== playing nano/test/host/scenarios/*.jsonl"
+      # THIMSY_SCENARIOS_REQUIRED: NanoHeadless fails instead of skipping where the binary or
+      # the jail is missing, so this mode cannot pass with no scenario played.
+      if THIMSY_TEST_MODE=slow THIMSY_SCENARIOS_REQUIRED=1 \
+          THIMSY_NANO_HEADLESS="$out/nano-host/headless/nano-headless" \
+          THIMSY_SHADE_SETTINGS="$out/libthimsy-shade/rel/thimsy-shade-settings" \
+          nice -n 19 python3 -I -B -W ignore::ResourceWarning -m unittest discover \
+            -s tests/e2e -t "$ROOT" -p test_nano_headless.py -k NanoHeadless -v "$@"; then
+        echo "tests/run.sh scenarios: every scenario passed"
+        exit 0
+      fi
+      echo "tests/run.sh scenarios: FAILED: scenarios" >&2
+      exit 1
+    fi
     suite libthimsy libthimsy -C libthimsy check O="$out/libthimsy"
     # check-compat would run libthimsy's tests again; they ran just above.
-    host="O=$out/nano-host"
     suite nano-compat check-compat -C nano/test/host check-compat COMPAT_WITH_LIBTHIMSY=0 "$host"
     suite nano-stubs check-unit-0 -C nano/test/host check-stubs "$host"
     # The whole unit set (check-unit: the programs that need curl, EGL, FFmpeg, libarchive and the
