@@ -121,7 +121,7 @@ class HostBuild(util.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(src, "mods", "buttonmap-arcade"))
         shutil.copy(os.path.join(util.MODS, "buttonmap-arcade", "mame.tsv"), os.path.join(src, "mods", "buttonmap-arcade"))
-        patch = os.path.join(util.ROOT, "patches", "thimsy", "0001-thimsy.patch")
+        patch = util.thimsy_patch_file(src)
         self.assertOk(subprocess.run(["git", "apply", "--include=%s/NanoButtonMapArcade.cpp" % nano,
                                       "--include=%s/NanoButtonMapArcade.h" % nano, patch],
                                      cwd=src, capture_output=True, text=True))

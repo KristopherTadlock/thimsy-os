@@ -7,7 +7,11 @@ import re
 from typing import Dict, List, Optional
 
 TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The logical Thimsy patch: a series of part files under patches/thimsy/
+# (nanotree/series.py). PATCH_REL is the old single file, which nano-144
+# still holds and reading still accepts.
 PATCH_REL = "patches/thimsy/0001-thimsy.patch"
+PATCH_DIR_REL = "patches/thimsy"
 NANO_DIR = "nano"
 
 
@@ -124,6 +128,9 @@ class Layout:
 
     def __init__(self, root: str):
         self.root = os.path.abspath(root)
+        self.patch_dir = os.path.join(self.root, *PATCH_DIR_REL.split("/"))
+        # The old single file's path; the logical patch is read/written
+        # through read_patch/write_patch (the series, series.py).
         self.patch = os.path.join(self.root, *PATCH_REL.split("/"))
         self.nano = os.path.join(self.root, NANO_DIR)
         self.tool_dir = os.path.join(self.root, "tools", "nano-tree")
@@ -140,6 +147,25 @@ class Layout:
     def write_block_sha(self, digest: str) -> None:
         with open(self.block_sha, "w", encoding="ascii", newline="\n") as f:
             f.write(digest + "\n")
+
+    def read_patch(self) -> bytes:
+        """The logical patch's bytes: the series concatenated, or the old
+        single file where that is all there is (nano-144's form)."""
+        from .series import read_series_dir
+        data = read_series_dir(self.patch_dir)
+        if data is None:
+            raise NanoTreeError("no Thimsy patch in %s (neither series nor %s)"
+                                % (self.patch_dir, os.path.basename(PATCH_REL)))
+        return data
+
+    def write_patch(self, data: bytes, nano_prefix: str) -> List[str]:
+        """Write the logical patch as the series; returns the part names."""
+        from .series import write_series_dir
+        return write_series_dir(self.patch_dir, data, nano_prefix)
+
+    def patch_problems(self, nano_prefix: str) -> List[str]:
+        from .series import series_problems
+        return series_problems(self.patch_dir, nano_prefix)
 
 
 BASE_LINE = re.compile(r"^BASE=([0-9a-f]{40})\s*$", re.M)
