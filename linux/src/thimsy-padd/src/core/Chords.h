@@ -96,7 +96,12 @@
 //
 // The function button's state goes out too (a Function action on each change, C-9b): down while a
 // function button is physically held and padd acts. The session reads it to turn Volume into
-// brightness, and tells padd when it did (ChordConfig::fnUsed), which counts as a chord.
+// brightness, and tells padd when it did (ChordConfig::fnUsed), which counts as a chord. A clean
+// hold goes out beside it (a FunctionHold action, CU-W40-D13-4): the button held on its own over
+// a game with the menu hidden and a Nano menu over it, from the press until a chord, the menu
+// opening, the hold to quit or the emergency ends it. thimsy-rescue reads it for PLAN D5's
+// take-over (the button held 2 s with no summon answered), which on Android nano-rescue times
+// from evdev itself; on Linux padd owns the button, so padd publishes the hold.
 #pragma once
 
 #include <linux/input.h>
@@ -195,19 +200,21 @@ struct ChordAction {
     // Summon: open a view (summon). Hotkey: a profile action (hotkey). Quit: close the game (the 3 s
     // holds, the Quit Game Button, the long Back). Emergency: the 10 s hold. Shader: function +
     // Select. Back: send the game a Back press and release (key). Function: the function button's
-    // state changed (down). Menu: ask for the game's own menu (no Nano menu over it). GoHome: Back
-    // held 3 s (quitSent: this hold's long press already quit the game).
-    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, Menu, GoHome };
+    // state changed (down). FunctionHold: a clean hold started or ended (down; holdSinceMs is when
+    // it began, for thimsy-rescue). Menu: ask for the game's own menu (no Nano menu over it).
+    // GoHome: Back held 3 s (quitSent: this hold's long press already quit the game).
+    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
     int controller = 0;   // the controller that made the chord (Chords::kBuiltIn or a player)
     std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind, disc_next
     int key = -1;         // Back: the code to send on the controller's pad
-    bool down = false;    // Function: held now
+    bool down = false;    // Function, FunctionHold: held now
     bool quitSent = false;  // GoHome: the long press of the same hold already sent Quit
+    int64_t holdSinceMs = 0;  // FunctionHold down: the CLOCK_MONOTONIC ms the hold began
     bool operator==(const ChordAction& o) const {
         return kind == o.kind && summon == o.summon && controller == o.controller && hotkey == o.hotkey &&
-               key == o.key && down == o.down && quitSent == o.quitSent;
+               key == o.key && down == o.down && quitSent == o.quitSent && holdSinceMs == o.holdSinceMs;
     }
 };
 
@@ -257,6 +264,8 @@ class Chords {
     bool comboArmed() const { return combo_.armed; }
     // The function button's state last sent (a Function action), tests.
     bool functionShown() const { return fnShown_; }
+    // A clean hold last sent (a FunctionHold action), tests.
+    bool functionHoldShown() const { return fnHoldShown_; }
 
  private:
     // A function button by its code: BTN_MODE on any pad, the built-in pad's hotkey button, and its
@@ -306,6 +315,8 @@ class Chords {
     void backReleased(uint16_t code, int64_t now, std::vector<ChordAction>* out);
     // Sends the function button's state when it changed.
     void publishFunction(std::vector<ChordAction>* out);
+    // Sends the clean hold's start or end when it changed (thimsy-rescue's D5 take-over).
+    void publishHold(int64_t nowNs, std::vector<ChordAction>* out);
     bool press(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     void release(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
 
@@ -347,6 +358,10 @@ class Chords {
     bool backQuitSent_ = false;
 
     bool fnShown_ = false;  // the function button's state last sent
+    // The hold thimsy-rescue may time: the press had no other key held (fnHoldClean_), and it is
+    // still armed, unused in a chord, over a game with the menu hidden and a Nano menu over it.
+    bool fnHoldClean_ = false;
+    bool fnHoldShown_ = false;  // a clean hold last sent
 };
 
 }  // namespace padd
