@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Thimsy's names wrapper for the libretro MAME core (README.md here; arcade_controls_plan.md
-# §15): wrap.cpp with Nano's NanoButtonMapArcade.cpp / .h, taken from patches/thimsy/0001-thimsy.patch
+# §15): wrap.cpp with Nano's NanoButtonMapArcade.cpp / .h, taken from the Thimsy patch series
 # (new files there, so no AOSP tree is needed).
 #
 #   tools/arcade-core-wrap/build.sh test       # host: the wrapper, a fake core, wrap_test (g++)
@@ -28,7 +28,7 @@ API=24
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/tools/arcade-core-wrap"
-PATCH="$ROOT/patches/thimsy/0001-thimsy.patch"
+PATCH_DIR="$ROOT/patches/thimsy"
 NANO=frameworks/base/cmds/gammaos-nano
 NAME="mamearcade-names-thimsy$THIMSY_BUILD"
 mode="${1:-}"
@@ -52,8 +52,10 @@ trap 'rm -rf "$work"' EXIT
 nano_sources() {
   local dir="$1"
   mkdir -p "$dir/$NANO"
-  if [[ -f "$PATCH" ]]; then
-    (cd "$dir" && git apply --include="$NANO/NanoButtonMapArcade.cpp" --include="$NANO/NanoButtonMapArcade.h" "$PATCH")
+  if [[ -f "$PATCH_DIR/series" || -f "$PATCH_DIR/0001-thimsy.patch" ]]; then
+    . "$ROOT/tools/nano-tree/patch_series.sh"
+    thimsy_patch_cat "$ROOT" > "$work/thimsy.patch"
+    (cd "$dir" && git apply --include="$NANO/NanoButtonMapArcade.cpp" --include="$NANO/NanoButtonMapArcade.h" "$work/thimsy.patch")
   elif [[ -f "$ROOT/$NANO/NanoButtonMapArcade.cpp" && -f "$ROOT/$NANO/NanoButtonMapArcade.h" ]]; then
     cp "$ROOT/$NANO/NanoButtonMapArcade.cpp" "$ROOT/$NANO/NanoButtonMapArcade.h" "$dir/$NANO/"
   fi
