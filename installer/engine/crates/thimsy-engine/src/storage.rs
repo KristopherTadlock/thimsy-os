@@ -1,0 +1,883 @@
+//! Prepare storage (universal_installer.md 7.3): lay out a card's folders,
+//! copy the pack-ins, sort the user's ROMs and BIOS onto it, and update an
+//! existing card without ever formatting or deleting.
+//!
+//! This slice works on a mounted card root (the drive the app picked and
+//! the OS mounted). Formatting a blank drive -- GPT, exFAT with a non-zero
+//! serial, the capacity probe -- is the raw-disk half and lands with the
+//! per-host drive enumeration; until then a new card is formatted by the
+//! OS or by D60firstboot on the device, and this job lays it out.
+//!
+//! Telling the installer's files from the user's (open decision 14) is by
+//! record: `.thimsy-installer.json` on the card lists every file this job
+//! wrote with its sha256 and where it came from. Only a pack-in may
+//! refresh, and only the installer's own unmodified copy; the user's
+//! ROMs and BIOS never overwrite a differing file, a file that was
+//! already there byte-identical is not adopted as the installer's, and
+//! two sources claiming one destination in a run do not overwrite each
+//! other. Nothing is deleted. Links on either side are never followed:
+//! the card contract is regular files and folders only
+//! (LIBRARY-FORMAT.md 1.1).
+
+use crate::catalog::Catalog;
+use crate::error::EngineError;
+use crate::{Code, Reporter};
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The record of what this job wrote, at the card root.
+pub const RECORD: &str = ".thimsy-installer.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Origin {
+    Packin,
+    User,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum RecordEntry {
+    /// Version 1 records: a bare hash, origin unknown. Treated as the
+    /// user's -- never refreshed -- since v1 also recorded files it had
+    /// merely found identical.
+    Bare(String),
+    Full { sha256: String, origin: Origin },
+}
+
+impl RecordEntry {
+    fn sha256(&self) -> &str {
+        match self {
+            RecordEntry::Bare(h) => h,
+            RecordEntry::Full { sha256, .. } => sha256,
+        }
+    }
+    fn origin(&self) -> Origin {
+        match self {
+            RecordEntry::Bare(_) => Origin::User,
+            RecordEntry::Full { origin, .. } => *origin,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Record {
+    version: u32,
+    /// Card-relative path (`/` separated) -> what was written there.
+    #[serde(default)]
+    files: BTreeMap<String, RecordEntry>,
+    /// Fields a newer writer added, kept (LIBRARY-FORMAT.md 1.3).
+    #[serde(flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+impl Default for Record {
+    fn default() -> Self {
+        Record {
+            version: 2,
+            files: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+impl Record {
+    fn validate(&self) -> Result<()> {
+        if self.version == 0 || self.version > 2 {
+            bail!("{RECORD} is version {}, which this installer does not understand", self.version);
+        }
+        for (path, entry) in &self.files {
+            if !plain_rel(path)
+                || entry.sha256().len() != 64
+                || !entry.sha256().bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                bail!("{RECORD} has a bad entry for {path:?}; refusing to guess from it");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct StorageReport {
+    pub folders_made: Vec<String>,
+    pub copied: Vec<String>,
+    /// Already there, byte-identical: left alone.
+    pub kept_identical: Vec<String>,
+    /// There, but different from what the installer wrote (or never wrote):
+    /// the user's file, kept.
+    pub kept_changed: Vec<String>,
+    /// ROMs that could not be placed (unknown or shared extension), and
+    /// source files skipped (links, non-regular, unusable names).
+    pub unplaced: Vec<String>,
+}
+
+pub struct StorageOptions {
+    /// The mounted card root.
+    pub root: PathBuf,
+    /// A pack-in tree as `thimsy-packins` ships it (`ROMs/`, `ES-DE/`).
+    pub packins: Option<PathBuf>,
+    /// The user's ROM folder to sort from.
+    pub roms: Option<PathBuf>,
+    /// The user's BIOS folder to copy from (into `bios/`, never shipped).
+    pub bios: Option<PathBuf>,
+    pub dry_run: bool,
+}
+
+/// The contract folders: every system in Nano's list (a card moves between
+/// devices; open decision 12's all-systems side, recorded in DECISIONS).
+pub fn layout_folders(cat: &Catalog) -> Vec<String> {
+    let mut out = vec![
+        "ES-DE".to_string(),
+        "ES-DE/gamelists".to_string(),
+        "ES-DE/downloaded_media".to_string(),
+        "ROMs".to_string(),
+        "emulator_config".to_string(),
+        "bios".to_string(),
+    ];
+    for s in &cat.systems {
+        out.push(format!("ROMs/{}", s.folder));
+    }
+    out
+}
+
+/// A name the card contract allows (LIBRARY-FORMAT.md 1.1): no path
+/// separators of either flavour, no FAT-illegal characters, no trailing
+/// dot or space, not a Windows device name.
+fn plain_name(name: &str) -> bool {
+    // Room for the temp suffix and the card's 255-unit name limit.
+    if name.is_empty()
+        || name.len() > 240
+        || name.chars().count() > 240
+        || name == "."
+        || name == ".."
+        || name.ends_with(['.', ' '])
+        || name.chars().any(|c| {
+            matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+        })
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches([' ', '.']).to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    )
+}
+
+fn plain_rel(rel: &str) -> bool {
+    !rel.is_empty() && rel.split('/').all(plain_name)
+}
+
+/// Every regular file under `dir`, sorted, as (absolute, relative) pairs,
+/// plus what was skipped. Symlinks are not followed: a link on a card or
+/// in a user's folder must not pull the job outside it, and a skipped
+/// link is reported, not silently dropped. Non-UTF8 names are reported
+/// rather than mangled into a destination another file could claim.
+fn walk_files(dir: &Path) -> Result<(Vec<(PathBuf, String)>, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut skipped = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let mut entries: Vec<_> = std::fs::read_dir(&d)
+            .with_context(|| format!("reading {}", d.display()))?
+            .collect::<std::io::Result<_>>()?;
+        entries.sort_by_key(|e| e.path());
+        for e in entries {
+            // Relative path from components, never string surgery: a
+            // backslash in a Unix name is a name character (and one
+            // plain_name rejects), not a separator.
+            let rel = e
+                .path()
+                .strip_prefix(dir)
+                .map(|r| {
+                    r.components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+                .unwrap_or_default();
+            let name = e.file_name();
+            let Some(name) = name.to_str() else {
+                skipped.push(rel);
+                continue;
+            };
+            // Dot-names are invisible to card readers (LIBRARY-FORMAT
+            // 1.6); they are not copied and not noise in the report.
+            if name.starts_with('.') || name == "Thumbs.db" {
+                continue;
+            }
+            let ft = e.file_type()?;
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if ft.is_file() {
+                // Every component must survive as a card name.
+                if rel.split('/').all(|c| !c.is_empty()) && plain_rel(&rel) {
+                    out.push((e.path(), rel));
+                } else {
+                    skipped.push(rel);
+                }
+            } else {
+                skipped.push(rel);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    skipped.sort();
+    Ok((out, skipped))
+}
+
+/// Whether any existing ancestor of `root/rel` (or the destination
+/// itself) is a link or not a folder/file as expected: writing through
+/// it would leave the card.
+fn dest_blocked(root: &Path, rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let mut at = root.to_path_buf();
+    for part in &parts[..parts.len() - 1] {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return true,
+            Err(_) => {} // missing: made later; deeper parts still checked
+        }
+    }
+    match std::fs::symlink_metadata(root.join(rel)) {
+        Ok(m) => !m.is_file(),
+        Err(_) => false,
+    }
+}
+
+/// Writes `src` to a fresh temporary name beside `dest` (the contract's
+/// `<name>.tmp.<pid>`, LIBRARY-FORMAT.md 1.2), fsyncs, reads back, and
+/// renames over `dest`. The temporary is created exclusively, so a
+/// pre-planted file or link at that name is never truncated, and it is
+/// removed on every failure path.
+fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<()> {
+    let parent = dest.parent().context("destination has no folder")?;
+    std::fs::create_dir_all(parent)?;
+    let base = dest.file_name().context("destination has no name")?.to_string_lossy();
+    let mut tmp = None;
+    for n in 0..100 {
+        let cand = parent.join(if n == 0 {
+            format!("{base}.tmp.{}", std::process::id())
+        } else {
+            format!("{base}.tmp.{}-{n}", std::process::id())
+        });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&cand) {
+            Ok(f) => {
+                tmp = Some((cand, f));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (tmp, mut to) = tmp.context("no free temporary name on the card")?;
+    let result = (|| -> Result<()> {
+        let mut from = std::fs::File::open(src)?;
+        std::io::copy(&mut from, &mut to)?;
+        to.sync_all()?;
+        drop(to);
+        let written = crate::util::sha256_file(&tmp, |_, _| {})?;
+        if written != src_hash {
+            return Err(EngineError::new(
+                Code::VerifyFailed,
+                format!("{rel} did not read back as written"),
+            )
+            .into());
+        }
+        std::fs::rename(&tmp, dest)?;
+        #[cfg(unix)]
+        if let Ok(d) = std::fs::File::open(parent) {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Copies one file onto the card under the record rules. `claims` is
+/// every destination already claimed in this run (case-folded: the card
+/// is case-insensitive), so flattening collisions keep the first file
+/// and report the rest instead of overwriting.
+#[allow(clippy::too_many_arguments)]
+fn copy_recorded(
+    root: &Path,
+    src: &Path,
+    rel: &str,
+    origin: Origin,
+    record: &mut Record,
+    claims: &mut BTreeMap<String, String>,
+    dry_run: bool,
+    rep: &Reporter,
+) -> Result<CopyOutcome> {
+    if rel == RECORD || !plain_rel(rel) || dest_blocked(root, rel) {
+        return Ok(CopyOutcome::KeptChanged);
+    }
+    let dest = root.join(rel);
+    let src_hash = crate::util::sha256_file(src, |_, _| {})?;
+    if let Some(claimed) = claims.get(&rel.to_lowercase()) {
+        return Ok(if *claimed == src_hash {
+            CopyOutcome::Identical
+        } else {
+            CopyOutcome::KeptChanged
+        });
+    }
+    claims.insert(rel.to_lowercase(), src_hash.clone());
+    if dest.is_file() {
+        let cur = crate::util::sha256_file(&dest, |_, _| {})?;
+        if cur == src_hash {
+            // Already there: not adopted. But when the record already
+            // credits this path to the pack-ins, heal its hash: a run
+            // cut between rename and record flush otherwise wedges
+            // every later refresh.
+            if origin == Origin::Packin {
+                if let Some(RecordEntry::Full { sha256, origin: o }) = record.files.get_mut(rel) {
+                    if *o == Origin::Packin {
+                        *sha256 = src_hash.clone();
+                    }
+                }
+            }
+            return Ok(CopyOutcome::Identical);
+        }
+        // Refresh only our own unmodified pack-in.
+        let ours = record
+            .files
+            .get(rel)
+            .is_some_and(|e| e.origin() == Origin::Packin && e.sha256() == cur);
+        if origin != Origin::Packin || !ours {
+            return Ok(CopyOutcome::KeptChanged);
+        }
+    }
+    if !dry_run {
+        // One file's failure (full card, read-only file) is reported,
+        // not fatal to the rest of the job.
+        if let Err(e) = copy_via_temp(src, &dest, rel, &src_hash) {
+            rep.warn(format!("{rel}: {e:#}"));
+            return Ok(CopyOutcome::KeptChanged);
+        }
+        rep.progress("Preparing storage", 1, 1);
+    }
+    record.files.insert(
+        rel.to_string(),
+        RecordEntry::Full {
+            sha256: src_hash,
+            origin,
+        },
+    );
+    Ok(CopyOutcome::Copied)
+}
+
+enum CopyOutcome {
+    Copied,
+    Identical,
+    KeptChanged,
+}
+
+fn tally(report: &mut StorageReport, rel: String, outcome: CopyOutcome) {
+    match outcome {
+        CopyOutcome::Copied => report.copied.push(rel),
+        CopyOutcome::Identical => report.kept_identical.push(rel),
+        CopyOutcome::KeptChanged => report.kept_changed.push(rel),
+    }
+}
+
+/// Extensions that belong to many systems whatever Nano's list says:
+/// the list's `exts=` are intent filters for the systems that have
+/// them, not a ROM-extension table (35 of 41 systems list none), so a
+/// generic extension must never confidently place a file. Only a
+/// distinctive extension listed for exactly one system places by
+/// extension; the rest is reported. A real per-system extension source
+/// is owed (DECISIONS CU-INST-LINUX-2).
+const GENERIC_EXTS: [&str; 16] = [
+    ".zip", ".7z", ".gz", ".bin", ".iso", ".cue", ".chd", ".img", ".mdf", ".cso", ".pbp", ".cdi",
+    ".gdi", ".app", ".rom", ".dat",
+];
+
+/// Which system a ROM belongs to: its parent folder's name when that is
+/// a system (case-insensitively, as the card is), else a distinctive
+/// extension from Nano's list. `None` is reported, never guessed.
+pub fn place_rom(cat: &Catalog, rel: &str) -> Option<String> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    // The nearest ancestor folder that names a system wins, so
+    // nes/sub/game.bin and scummvm/monkey/x.scummvm still place.
+    for parent in parts[..parts.len().saturating_sub(1)].iter().rev() {
+        if let Some(s) = cat
+            .systems
+            .iter()
+            .find(|s| s.folder.eq_ignore_ascii_case(parent))
+        {
+            return Some(s.folder.clone());
+        }
+    }
+    let name = parts.last().copied().unwrap_or(rel);
+    let (stem, ext) = name.rsplit_once('.')?;
+    if stem.is_empty() {
+        return None;
+    }
+    let ext = format!(".{}", ext.to_ascii_lowercase());
+    if GENERIC_EXTS.contains(&ext.as_str()) {
+        return None;
+    }
+    let hits: Vec<&str> = cat
+        .systems
+        .iter()
+        .filter(|s| s.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
+        .map(|s| s.folder.as_str())
+        .collect();
+    match hits.as_slice() {
+        [only] => Some(only.to_string()),
+        _ => None,
+    }
+}
+
+fn load_record(root: &Path) -> Result<Record> {
+    let path = root.join(RECORD);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if !m.is_file() => {
+            bail!("{RECORD} on the card is not a regular file; refusing to write past it")
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Record::default()),
+        Err(e) => return Err(e).context(format!("reading {RECORD} on the card")),
+    }
+    // An unreadable record is never overwritten (LIBRARY-FORMAT.md 1.2).
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("{RECORD} on the card cannot be read"))?;
+    let mut record: Record =
+        serde_json::from_str(&text).with_context(|| format!("{RECORD} on the card does not parse"))?;
+    record.validate()?;
+    // A v1 record's entries are the user's, whatever a hand edit says:
+    // only v2 records pack-in origin. Migrate on the next write.
+    if record.version < 2 {
+        for entry in record.files.values_mut() {
+            if let RecordEntry::Full { sha256, origin } = entry {
+                *origin = Origin::User;
+                *sha256 = sha256.to_lowercase();
+            }
+        }
+        record.version = 2;
+    } else {
+        for entry in record.files.values_mut() {
+            if let RecordEntry::Full { sha256, .. } = entry {
+                *sha256 = sha256.to_lowercase();
+            }
+        }
+    }
+    Ok(record)
+}
+
+fn write_record(root: &Path, record: &Record) -> Result<()> {
+    let text = serde_json::to_string_pretty(record)?;
+    let dest = root.join(RECORD);
+    let mut tmp = root.join(format!("{RECORD}.tmp.{}", std::process::id()));
+    let mut f = None;
+    for n in 0..16 {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => {
+                f = Some(file);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                tmp = root.join(format!("{RECORD}.tmp.{}-{n}", std::process::id()));
+            }
+            Err(e) => return Err(e).context(format!("writing {RECORD} on the card")),
+        }
+    }
+    let mut f = f.with_context(|| format!("writing {RECORD} on the card"))?;
+    use std::io::Write;
+    let result = (|| -> Result<()> {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &dest)?;
+        #[cfg(unix)]
+        if let Ok(d) = std::fs::File::open(root) {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Runs the Prepare-storage job on a mounted card root.
+pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<StorageReport> {
+    if !opts.root.is_dir() || opts.root.parent().is_none() {
+        return Err(EngineError::new(
+            Code::BadInput,
+            format!("{} is not a mounted card or drive", opts.root.display()),
+        )
+        .into());
+    }
+    if cat.systems.is_empty() {
+        return Err(EngineError::new(
+            Code::BadInput,
+            "the catalog lists no systems; refusing to lay out a card from it",
+        )
+        .into());
+    }
+    // Validate and walk every input before anything on the card changes:
+    // a wrong folder must fail with the card untouched.
+    let root_canon = std::fs::canonicalize(&opts.root)?;
+    let mut walked = Vec::new();
+    for (label, dir) in [
+        ("pack-ins", &opts.packins),
+        ("ROMs", &opts.roms),
+        ("BIOS", &opts.bios),
+    ] {
+        if let Some(dir) = dir {
+            if !dir.is_dir() {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    format!("the {label} folder {} cannot be read", dir.display()),
+                )
+                .into());
+            }
+            let canon = std::fs::canonicalize(dir)?;
+            if canon == root_canon || canon.starts_with(&root_canon) || root_canon.starts_with(&canon) {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    format!("the {label} folder is the card itself or inside it"),
+                )
+                .into());
+            }
+            walked.push(Some(walk_files(dir)?));
+        } else {
+            walked.push(None);
+        }
+    }
+    let [packins, roms, bios] = <[Option<_>; 3]>::try_from(walked).unwrap();
+    if let Some((files, _)) = &packins {
+        if !files
+            .iter()
+            .any(|(_, rel)| rel.starts_with("ROMs/") || rel.starts_with("ES-DE/"))
+        {
+            return Err(EngineError::new(
+                Code::BadInput,
+                "that pack-in folder holds no ROMs/ or ES-DE/ tree; nothing was written",
+            )
+            .into());
+        }
+    }
+    let mut record = load_record(&opts.root)?;
+    let mut report = StorageReport::default();
+    let mut claims: BTreeMap<String, String> = BTreeMap::new();
+    let mut written = serde_json::to_string(&record).unwrap_or_default();
+    let flush = |record: &Record, written: &mut String| -> Result<()> {
+        if opts.dry_run {
+            return Ok(());
+        }
+        let text = serde_json::to_string(record).unwrap_or_default();
+        if text != *written {
+            write_record(&opts.root, record)?;
+            *written = text;
+        }
+        Ok(())
+    };
+
+    let run = (|| -> Result<()> {
+        rep.stage("storage_layout", "Preparing storage");
+        let mut blocked: Vec<String> = Vec::new();
+        for folder in layout_folders(cat) {
+            let p = opts.root.join(&folder);
+            let parent_blocked = blocked
+                .iter()
+                .any(|b| folder.starts_with(&format!("{b}/")));
+            if parent_blocked {
+                report.kept_changed.push(folder);
+                continue;
+            }
+            match std::fs::symlink_metadata(&p) {
+                Ok(m) if m.is_dir() => {}
+                Ok(_) => {
+                    // A file or link where a contract folder goes: kept,
+                    // reported, and nothing is written through it.
+                    blocked.push(folder.clone());
+                    report.kept_changed.push(folder);
+                }
+                Err(_) => {
+                    if !opts.dry_run {
+                        std::fs::create_dir_all(&p)
+                            .with_context(|| format!("making {folder} on the card"))?;
+                    }
+                    report.folders_made.push(folder);
+                }
+            }
+        }
+
+        if let Some((files, skipped)) = &packins {
+            rep.stage("storage_copy", "Preparing storage");
+            report.unplaced.extend(skipped.iter().cloned());
+            for (src, rel) in files {
+                // Only the pack-in layout crosses: ROMs/ and ES-DE/.
+                // Anything else is reported, not silently dropped.
+                if !(rel.starts_with("ROMs/") || rel.starts_with("ES-DE/")) {
+                    report.unplaced.push(rel.clone());
+                    continue;
+                }
+                let outcome = copy_recorded(
+                    &opts.root,
+                    src,
+                    rel,
+                    Origin::Packin,
+                    &mut record,
+                    &mut claims,
+                    opts.dry_run,
+                    rep,
+                )?;
+                tally(&mut report, rel.clone(), outcome);
+            }
+            flush(&record, &mut written)?;
+        }
+
+        if let Some((files, skipped)) = &roms {
+            rep.stage("storage_copy", "Preparing storage");
+            report.unplaced.extend(skipped.iter().cloned());
+            for (src, rel) in files {
+                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+                match place_rom(cat, rel) {
+                    Some(system) => {
+                        let dest_rel = format!("ROMs/{system}/{name}");
+                        let outcome = copy_recorded(
+                            &opts.root,
+                            src,
+                            &dest_rel,
+                            Origin::User,
+                            &mut record,
+                            &mut claims,
+                            opts.dry_run,
+                            rep,
+                        )?;
+                        tally(&mut report, dest_rel, outcome);
+                    }
+                    None => report.unplaced.push(rel.clone()),
+                }
+            }
+            flush(&record, &mut written)?;
+        }
+
+        if let Some((files, skipped)) = &bios {
+            rep.stage("storage_copy", "Preparing storage");
+            report.unplaced.extend(skipped.iter().cloned());
+            for (src, rel) in files {
+                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+                let dest_rel = format!("bios/{name}");
+                let outcome = copy_recorded(
+                    &opts.root,
+                    src,
+                    &dest_rel,
+                    Origin::User,
+                    &mut record,
+                    &mut claims,
+                    opts.dry_run,
+                    rep,
+                )?;
+                tally(&mut report, dest_rel, outcome);
+            }
+            flush(&record, &mut written)?;
+        }
+        Ok(())
+    })();
+    // Whatever was copied before a failure is still recorded, so a
+    // refreshed pack-in is not wedged as "user changed" forever.
+    let flushed = flush(&record, &mut written);
+    run?;
+    flushed?;
+    if !opts.dry_run && !opts.root.join(RECORD).exists() {
+        write_record(&opts.root, &record)?;
+    }
+    Ok(report)
+}
+
+// Kept last: `dev i18n-strings` stops reading a file at its first test-only
+// item.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (tempfile::TempDir, Catalog) {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        (d, Catalog::bundled().unwrap())
+    }
+
+    fn opts(root: &Path) -> StorageOptions {
+        StorageOptions {
+            root: root.to_path_buf(),
+            packins: None,
+            roms: None,
+            bios: None,
+            dry_run: false,
+        }
+    }
+
+    fn reporter() -> Reporter {
+        Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()))
+    }
+
+    #[test]
+    fn layout_makes_every_system_folder_and_never_deletes() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(root.join("ROMs/nes")).unwrap();
+        std::fs::write(root.join("ROMs/nes/mine.nes"), b"game").unwrap();
+        let rep = reporter();
+        let r = prepare(&cat, &opts(&root), &rep).unwrap();
+        assert!(root.join("ES-DE/gamelists").is_dir());
+        assert!(root.join("emulator_config").is_dir());
+        assert!(root.join("bios").is_dir());
+        for s in &cat.systems {
+            assert!(root.join("ROMs").join(&s.folder).is_dir(), "{}", s.folder);
+        }
+        assert_eq!(
+            std::fs::read(root.join("ROMs/nes/mine.nes")).unwrap(),
+            b"game"
+        );
+        assert!(!r.folders_made.is_empty());
+        // Second run: nothing to make.
+        let r2 = prepare(&cat, &opts(&root), &rep).unwrap();
+        assert!(r2.folders_made.is_empty());
+        // The record says what version it is.
+        let text = std::fs::read_to_string(root.join(RECORD)).unwrap();
+        assert!(text.contains("\"version\": 2"), "{text}");
+    }
+
+    #[test]
+    fn packins_refresh_only_the_installers_own_files() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let pack = d.path().join("packins");
+        std::fs::create_dir_all(pack.join("ROMs/gb")).unwrap();
+        std::fs::write(pack.join("ROMs/gb/game.gb"), b"v1").unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.packins = Some(pack.clone());
+        std::fs::create_dir_all(&root).unwrap();
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert_eq!(r.copied, ["ROMs/gb/game.gb"]);
+        // A new pack-in version refreshes our unmodified copy...
+        std::fs::write(pack.join("ROMs/gb/game.gb"), b"v2").unwrap();
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert_eq!(r.copied, ["ROMs/gb/game.gb"]);
+        assert_eq!(std::fs::read(root.join("ROMs/gb/game.gb")).unwrap(), b"v2");
+        // ...but a copy the user changed is kept and reported.
+        std::fs::write(root.join("ROMs/gb/game.gb"), b"mine").unwrap();
+        std::fs::write(pack.join("ROMs/gb/game.gb"), b"v3").unwrap();
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert_eq!(r.kept_changed, ["ROMs/gb/game.gb"]);
+        assert_eq!(
+            std::fs::read(root.join("ROMs/gb/game.gb")).unwrap(),
+            b"mine"
+        );
+    }
+
+    #[test]
+    fn identical_files_are_not_adopted_and_sources_do_not_overwrite_each_other() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let pack = d.path().join("packins");
+        let roms = d.path().join("roms");
+        std::fs::create_dir_all(pack.join("ROMs/gb")).unwrap();
+        std::fs::create_dir_all(root.join("ROMs/gb")).unwrap();
+        std::fs::create_dir_all(roms.join("a/gb")).unwrap();
+        std::fs::create_dir_all(roms.join("b/gb")).unwrap();
+        // The user's own file, byte-identical to the pack-in: not adopted,
+        // so the next pack-in version does not overwrite it.
+        std::fs::write(root.join("ROMs/gb/game.gb"), b"v1").unwrap();
+        std::fs::write(pack.join("ROMs/gb/game.gb"), b"v1").unwrap();
+        // Two ROMs flattening onto one destination: first wins.
+        std::fs::write(roms.join("a/gb/dup.gb"), b"AAA").unwrap();
+        std::fs::write(roms.join("b/gb/dup.gb"), b"BBB").unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.packins = Some(pack.clone());
+        o.roms = Some(roms);
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert_eq!(r.kept_identical, ["ROMs/gb/game.gb"]);
+        assert_eq!(std::fs::read(root.join("ROMs/gb/dup.gb")).unwrap(), b"AAA");
+        assert!(r.kept_changed.contains(&"ROMs/gb/dup.gb".to_string()));
+        std::fs::write(pack.join("ROMs/gb/game.gb"), b"v2").unwrap();
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert!(r.kept_changed.contains(&"ROMs/gb/game.gb".to_string()));
+        assert_eq!(std::fs::read(root.join("ROMs/gb/game.gb")).unwrap(), b"v1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_on_the_card_are_not_written_through() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let outside = d.path().join("outside");
+        let pack = d.path().join("packins");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(pack.join("ROMs/gb")).unwrap();
+        std::fs::write(pack.join("ROMs/gb/game.gb"), b"v1").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("ROMs")).unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.packins = Some(pack);
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert!(!outside.join("gb/game.gb").exists());
+        assert!(r.kept_changed.contains(&"ROMs".to_string()));
+        assert!(r.kept_changed.contains(&"ROMs/gb/game.gb".to_string()));
+    }
+
+    #[test]
+    fn roms_sort_by_folder_then_distinctive_extension_only() {
+        let (_d, cat) = fixture();
+        assert_eq!(place_rom(&cat, "nes/game.bin").as_deref(), Some("nes"));
+        assert_eq!(place_rom(&cat, "NES/game.bin").as_deref(), Some("nes"));
+        assert_eq!(place_rom(&cat, "game.n64").as_deref(), Some("n64"));
+        // Generic extensions belong to many systems, whatever the intent
+        // filters in Nano's list say: reported, not guessed. A real ROM
+        // extension the list does not carry is likewise unplaced until a
+        // real extension source lands.
+        assert_eq!(place_rom(&cat, "game.iso"), None);
+        assert_eq!(place_rom(&cat, "game.zip"), None);
+        assert_eq!(place_rom(&cat, "game.bin"), None);
+        assert_eq!(place_rom(&cat, "game.nes"), None);
+        assert_eq!(place_rom(&cat, "notes.txt"), None);
+    }
+
+    #[test]
+    fn bad_inputs_fail_before_the_card_changes() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(&root).unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.roms = Some(d.path().join("nope"));
+        assert!(prepare(&cat, &o, &rep).is_err());
+        assert!(!root.join("ROMs").exists());
+        // An unreadable record is kept, not overwritten.
+        std::fs::write(root.join(RECORD), b"\xff\xfe").unwrap();
+        assert!(prepare(&cat, &opts(&root), &rep).is_err());
+        assert_eq!(std::fs::read(root.join(RECORD)).unwrap(), b"\xff\xfe");
+    }
+
+    #[test]
+    fn dry_run_writes_nothing() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(&root).unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.dry_run = true;
+        let r = prepare(&cat, &o, &rep).unwrap();
+        assert!(!r.folders_made.is_empty());
+        assert!(!root.join("ROMs").exists());
+        assert!(!root.join(RECORD).exists());
+    }
+}
