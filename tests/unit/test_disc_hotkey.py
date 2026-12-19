@@ -135,7 +135,7 @@ class Engine(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
                 "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")
         work = self.path("src")
