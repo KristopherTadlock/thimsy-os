@@ -86,7 +86,7 @@ TEST_F(OrientationHomeTest, ANewTurnOnThePanelStartsNanoAgain) {
     property_set("sys.thimsy.display.shown", "panel");
     EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
     EXPECT_EQ(gRestarts, 1);
-    // The same turn again, and Auto (Landscape's turn on Linux) after Landscape: no new start.
+    // The same turn again, and Auto (no Accel turn published: Landscape's) after Landscape.
     EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
     EXPECT_EQ(gRestarts, 1);
     EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "landscape"));
@@ -95,6 +95,22 @@ TEST_F(OrientationHomeTest, ANewTurnOnThePanelStartsNanoAgain) {
     EXPECT_EQ(gRestarts, 2);
     EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "rev_portrait"));
     EXPECT_EQ(gRestarts, 3);
+}
+
+// IIO-ACCEL: Auto's turn is the Accel module's last stable reading, so choosing Auto in
+// Portrait starts Nano again, and leaving Auto for that same fixed turn does not.
+TEST_F(OrientationHomeTest, AutoTurnsByTheAccelerometer) {
+    property_set("sys.thimsy.display.shown", "panel");
+    property_set("sys.thimsy.accel.turn", "270");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "auto"));
+    EXPECT_EQ(gRestarts, 1);   // Landscape's home, Portrait's turn
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 1);   // the same turn, fixed
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "auto"));
+    EXPECT_EQ(gRestarts, 1);
+    property_set("sys.thimsy.accel.turn", "90");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "landscape"));
+    EXPECT_EQ(gRestarts, 2);   // Auto's 90 to Landscape
 }
 
 TEST_F(OrientationHomeTest, OnAMonitorTheTurnWaitsForThePanel) {
