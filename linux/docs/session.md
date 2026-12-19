@@ -212,15 +212,16 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    through the descriptor, a job file is read only when it is a regular file of that folder (a FIFO
    or a link is refused without waiting on it), and the folders that hold root's own files
    (`/run/thimsy/syncthing`, `/run/thimsy/usb`) are used only while they are root's alone.
-   `/run/thimsy/log` stays root's, 0755; the session makes `nano.log`, `overlay.log`, `rescue.log`
-   and `game.log` there and gives them to nano, the four that Nano's programs open themselves.
-   Nano cannot rename in that folder, so its log ring keeps no `nano.log.1`: at 128 KiB the file is
-   cut to nothing.
+   `/run/thimsy/log` stays root's, 0755; the session makes `log/nano` (0700, nano's) and
+   `nano.log`, `overlay.log`, `rescue.log` and `game.log` in it and gives them to nano, the four
+   that Nano's programs open themselves. Nano can rename in its own folder, so its log ring keeps
+   the older half, `nano.log.1`; root opens these logs only without following a link and without
+   waiting on a FIFO a game planted there.
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
    (`thimsy-session: nano started` in the kernel log). Nano's output goes to
-   `/run/thimsy/log/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
+   `/run/thimsy/log/nano/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
    step 2, and Nano starts when the charge screen ends (Charge screen, below).
 4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
@@ -610,7 +611,7 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    hold (OA-17) is the way out (`overlay.md` 8, "Game is unkillable").
 
 **With no stage installed** (the direct path, for images built without it) step 4 is skipped: the
-session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/game.log`
+session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/nano/game.log`
 for its output, answers `ok`, and ends the launch (step 7) when the game exits. A `wayland`
 definition needs the stage and is refused. A Nano whose launcher still forks the game itself
 (LAUNCH-NANO's test switch, `THIMSY_LAUNCH_FORK=1` in Nano's environment) writes `sys.thimsy.game.pid` and exits; the session waits for that
@@ -1500,13 +1501,13 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
 | `/storage/.config/thimsy/swapfile`, `swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
-| `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
+| `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file); Nano's own output is `log/nano/nano.log` |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
 | `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches) |
 | `/run/thimsy/usb/umtprd.conf`, `umtprd.pid`, `ffs/` | USB file transfer: the responder's config and pid, and FunctionFS (USB file transfer, above); `/run/thimsy/log/umtprd.log` its output |
 | `/run/thimsy/mtp/<slot>` | the 16 drive slots the responder serves, a read-only shared tmpfs with each mounted drive bound into its slot while a computer is connected |
 | `/run/thimsy/log/pad-shell.log` | a button action's shell command's output (Button actions' shell commands) |
-| `/run/thimsy/log/stage.log`, `/run/thimsy/log/game.log` | the stage's output; the game's when no stage passed it a pipe |
+| `/run/thimsy/log/stage.log`, `/run/thimsy/log/nano/game.log` | the stage's output; the game's when no stage passed it a pipe |
 | `/sys/fs/cgroup/thimsy/launch-<n>/{stage,game}` | the running launch's cgroups (cgroup v2, mounted by the session when init has not) |
 | `/usr/share/thimsy/features/stage`, `/usr/bin/thimsy-stage` | read: whether launches go through the stage |
 | `/usr/share/thimsy/emulators/`, `/storage/.config/thimsy/emulators/` | read: a launch's definition, `<id>.json` |

@@ -51,7 +51,7 @@ IMAGE_LINKS = {
 # The writable data tree first boot makes (B.5).
 DATA_DIRS = ("system", "local/tmp", "data", "user/0", "misc", "gammaos_ota")
 # Writable directories of the root.
-ROOT_DIRS = ("tmp", "run/thimsy/props/ro", "run/thimsy/log", "run/thimsy/headless", "storage/emulated/0",
+ROOT_DIRS = ("tmp", "run/thimsy/props/ro", "run/thimsy/log/nano", "run/thimsy/headless", "storage/emulated/0",
              "storage/.config/thimsy", "mnt/media_rw", "dev/input", "proc", "sys", "opt/nano", "etc", "usr")
 # Host folders bound read-only under the jail's /usr tmpfs, when they exist.
 USR_BINDS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32", "share/zoneinfo")
@@ -62,7 +62,7 @@ DEVICE_NODES = ("null", "zero", "random", "urandom")
 HEADLESS_DIR = "/run/thimsy/headless"
 PERSIST_FILE = "/storage/.config/thimsy/persist.props"
 RUN_DIR = "/run/thimsy/props"
-LOG_FILE = "/run/thimsy/log/nano.log"
+LOG_FILE = "/run/thimsy/log/nano/nano.log"
 
 
 class Mount:

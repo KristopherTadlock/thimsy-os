@@ -91,10 +91,11 @@ shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
 to (wpa-action and udhcpc.script write the name servers through the link).
 `/run/thimsy/log` stays root's, 0755; the four logs Nano's user opens by name
-(`nano.log`, and the stage's `game.log`, `overlay.log` and `rescue.log`) are
-made there as nano's files, so Nano cuts `nano.log` back (by opening it again
-with `O_TRUNC`; the rename that would keep the older half as `nano.log.1` needs
-a folder of nano's own). Not covered yet: D60firstboot's lock, probe and seed
+(`nano.log`, and the stage's `game.log`, `overlay.log` and `rescue.log`) live
+in `log/nano`, a folder of nano's own (0700), made there as nano's files, so
+Nano's ring can rename and keep the older half as `nano.log.1`. Root and the
+stage open them there only without following a link and without waiting on a
+FIFO, and a rerun drops a planted link or FIFO instead of following it. Not covered yet: D60firstboot's lock, probe and seed
 names in `/run/thimsy`, D15swap's swap file and its run keys, and D20sound's
 and D62fwcheck's files in the config folder.
 

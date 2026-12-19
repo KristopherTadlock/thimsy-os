@@ -702,17 +702,26 @@ void Session::ownRunDirs() {
 
 // The log files Nano's programs open themselves, as nano since OA-27's switch (W40-D14c):
 // thimsy-stage appends the game's output to game.log and starts the overlay and thimsy-rescue with
-// overlay.log and rescue.log, and Nano's log ring opens nano.log again to cut it back at 128 KiB.
+// overlay.log and rescue.log, and Nano's log ring renames nano.log at 128 KiB to keep its older half.
 // /run/thimsy/log stays root's, 0755: the session opens its own logs there by path with O_CREAT, so
 // nano must not be able to put a link in it, and so nano cannot make a file in it either. The
-// session makes these four and gives them to nano (io/RunPaths.h giveFileIn: no link, no second
-// name). Nano still cannot rename in the folder, so its ring keeps no older half (nano.log.1): the
-// file is cut to nothing instead. Not in a test root, whose user is not root.
+// session makes these four in Nano's own folder, log/nano (0700, nano's), and gives them to nano
+// (io/RunPaths.h giveFileIn: no link, no second name). Nano can rename there, so its ring keeps
+// the older half (nano.log.1) instead of cutting the file to nothing. Root opens these logs only
+// without following a link and without waiting on a FIFO (io/Proc.cpp), so a name a game plants
+// in nano's folder is never followed and never hangs a start. Not in a
+// test root, whose user is not root.
 void Session::ownNanoLogs() {
     if (!kNanoRunsAsNano || !opts_.root.empty()) return;
+    const std::string dir = std::string(kLogDir) + "/nano";
+    std::string err;
+    if (!ownDir(dir, launch::kNanoUid, launch::kNanoGid, 0700, &err)) {
+        log(err);
+        return;
+    }
     for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) {
-        std::string err;
-        if (!giveFileIn(kLogDir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
+        err.clear();
+        if (!giveFileIn(dir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
     }
 }
 
@@ -1059,7 +1068,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // card, or the HDMI card by External Display > Audio Output), and the modules'
                 // contributions.
                 s.env = nanoEnvironment();
-                s.logFile = P(std::string(kLogDir) + "/nano.log");
+                s.logFile = P(std::string(kLogDir) + "/nano/nano.log");
                 std::vector<std::string> plan = jailPlan();
                 // A namespace of its own even with no eMMC, so /sys/class/typec is hidden
                 // (NanoJail.h), unless "/" could not be made shared (jailDirsFor).
