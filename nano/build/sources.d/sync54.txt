@@ -1,0 +1,22 @@
+# CU-SYNC54: nano-144's new shared units and their host tests, in gammaos_nano_unit_tests
+# (Android.bp) and the host build alike.
+[test-unit]
+NanoButtonLabels.cpp
+NanoButtonLabelEdit.cpp
+NanoTriggerPins.cpp
+NanoDolphinWii.cpp
+NanoDsLayout.cpp
+NanoMaliSx2Upgrade.cpp
+NanoM64Library.cpp
+test/unit/NanoAppLaunch_test.cpp
+test/unit/NanoButtonLabelEdit_test.cpp
+test/unit/NanoButtonLabels_test.cpp
+test/unit/NanoDockState_test.cpp
+test/unit/NanoDolphinWii_test.cpp
+test/unit/NanoDsLayout_test.cpp
+test/unit/NanoM64Library_test.cpp
+test/unit/NanoMaliSx2Upgrade_test.cpp
+test/unit/NanoOverlayGate_test.cpp
+test/unit/NanoPadAxes_test.cpp
+test/unit/NanoTriggerKeys_test.cpp
+test/unit/NanoTriggerPins_test.cpp

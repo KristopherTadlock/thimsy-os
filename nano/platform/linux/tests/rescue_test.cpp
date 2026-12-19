@@ -60,6 +60,7 @@ struct Fakes {
     std::vector<std::string> stage, session, logs;
     std::vector<bool> drops;
     bool stageUp = true;
+    int64_t now = 100000;  // the hold key's clock (Options::nowMs)
 
     Options options(const std::string& hbPath) {
         Options o;
@@ -88,6 +89,7 @@ struct Fakes {
             return true;
         };
         o.dropInput = [this](bool on) { drops.push_back(on); };
+        o.nowMs = [this] { return now; };
         o.heartbeatPath = hbPath;
         o.log = [this](const std::string& l) { logs.push_back(l); };
         return withDefaults(std::move(o));
@@ -129,6 +131,42 @@ TEST(RescueReaders, PidsArePositiveDecimals) {
     EXPECT_EQ(pidFrom("12a"), 0);
     EXPECT_EQ(pidFrom("0"), 0);
     EXPECT_EQ(pidFrom("99999999999"), 0);
+}
+
+// The published hold (CU-W40-D13-4): its start timed, a dead padd's or an earlier boot's ignored.
+TEST(RescueReaders, ThePublishedHoldIsTimedFromItsStart) {
+    EXPECT_EQ(functionHeldMsFrom("98000", 100000), 2000);
+    EXPECT_EQ(functionHeldMsFrom("100000", 100000), 0);
+    EXPECT_EQ(functionHeldMsFrom("90000", 100000), 10000);   // the recovery hold's age still counts
+    EXPECT_EQ(functionHeldMsFrom("89999", 100000), -1);      // older: a dead padd's value
+    EXPECT_EQ(functionHeldMsFrom("100001", 100000), -1);     // an earlier boot's clock
+    EXPECT_EQ(functionHeldMsFrom("0", 100000), -1);
+    EXPECT_EQ(functionHeldMsFrom("", 100000), -1);
+    EXPECT_EQ(functionHeldMsFrom("garbage", 100000), -1);
+}
+
+// Linux's systemStuck (PLAN D5's ping): the overlay could not answer a summon.
+TEST(RescueReaders, SystemStuckIsAnOverlayThatCannotAnswer) {
+    nshm::Snapshot hb;
+    hb.version = nshm::kVersion;
+    hb.pid = 4000;
+    const int64_t now = 100000;
+    EXPECT_FALSE(systemStuckFrom(hb, false, true, now));   // no heartbeat yet: only the setting acts
+    EXPECT_TRUE(systemStuckFrom(hb, true, false, now));    // its writer died
+    EXPECT_FALSE(systemStuckFrom(hb, true, true, now));    // alive, hidden, no GPU section
+    hb.state = nshm::OverlayState::GpuUnavailable;
+    EXPECT_TRUE(systemStuckFrom(hb, true, true, now));
+    hb.state = nshm::OverlayState::Hidden;
+    hb.gpuOpStartNs = (uint64_t)(now - android::nanostall::kGpuOpMs) * 1000000ull;
+    EXPECT_FALSE(systemStuckFrom(hb, true, true, now));    // at the cap, not past it
+    hb.gpuOpStartNs = (uint64_t)(now - android::nanostall::kGpuOpMs - 1) * 1000000ull;
+    EXPECT_TRUE(systemStuckFrom(hb, true, true, now));     // a GPU section stuck
+    // A display change overlapping the section is a pause: it gets the longer cap.
+    hb.displayChangeNs = hb.gpuOpStartNs;
+    EXPECT_FALSE(systemStuckFrom(hb, true, true, now));
+    hb.gpuOpStartNs = (uint64_t)(now - android::nanostall::kDisplayChangeCapMs - 1) * 1000000ull;
+    hb.displayChangeNs = hb.gpuOpStartNs;
+    EXPECT_TRUE(systemStuckFrom(hb, true, true, now));
 }
 
 // ---- LinuxEnv -----------------------------------------------------------------------------------
@@ -227,6 +265,45 @@ TEST(RescueEnv, TheSessionsSleepTurnsTheScreenOff) {
     f.props[kPowerStateKey] = "sleeping";
     LinuxEnv env(o);
     EXPECT_FALSE(env.read().screenOn);
+}
+
+// The hold padd publishes, timed by the Env, with a summon during it and the stuck verdict.
+TEST(RescueEnv, ThePublishedHoldIsTimedAndASummonDuringItIsSeen) {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    ASSERT_NE(hb, nullptr);
+    f.alivePids = {4000};
+    LinuxEnv env(o);
+    nrc::Inputs in = env.read();
+    EXPECT_EQ(in.functionHeldMs, 0);
+    EXPECT_FALSE(in.summonDuringHold);
+    EXPECT_FALSE(in.systemStuck);
+
+    f.props[kFnHoldKey] = std::to_string(f.now - 1500);
+    in = env.read();
+    EXPECT_EQ(in.functionHeldMs, 1500);
+    EXPECT_FALSE(in.summonDuringHold);
+    // A summon during the hold: padd answered it, so it is not D5's.
+    f.props[kShowOverlayKey] = "1";
+    in = env.read();
+    EXPECT_TRUE(in.summonDuringHold);
+    f.props[kShowOverlayKey] = "0";
+    in = env.read();
+    EXPECT_TRUE(in.summonDuringHold);   // latched until the hold ends
+    f.props[kFnHoldKey] = "0";
+    in = env.read();
+    EXPECT_EQ(in.functionHeldMs, 0);
+    EXPECT_FALSE(in.summonDuringHold);
+
+    // The overlay dies: the next hold is one nothing can answer.
+    f.alivePids = {};
+    f.props[kFnHoldKey] = std::to_string(f.now - 2000);
+    in = env.read();
+    EXPECT_EQ(in.functionHeldMs, 2000);
+    EXPECT_TRUE(in.systemStuck);
+    nshm::unmap(hb);
 }
 
 // ---- LinuxActions -------------------------------------------------------------------------------
@@ -436,6 +513,105 @@ TEST(RescueCore, ResumeDoesNotOpenTheMenuAgain) {
     f.props[kShowOverlayKey] = "1";
     core.tick();
     EXPECT_TRUE(core.shown());
+    nshm::unmap(hb);
+}
+
+// PLAN D5 on Linux (CU-W40-D13-4): the function button held 2 s with no summon opens the CPU menu
+// only when the overlay could not answer one. A healthy overlay answers the hold itself (the
+// Quick Menu on release, the hold to quit at 3 s, both padd's), so the hold alone opens nothing.
+TEST(RescueCore, AHeldFunctionButtonOpensTheCpuMenuOnlyWhenTheOverlayCannotAnswer) {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    ASSERT_NE(hb, nullptr);
+    f.alivePids = {4000, 777};
+    f.props[kGamePidKey] = "777";
+    FakeClock clock;
+    FakeSurface surface;
+    LinuxEnv env(o);
+    LinuxActions actions(o);
+    android::nanoraster::BitmapText text;
+    nrc::Core core(clock, surface, env, actions, text, nullptr);
+    auto advance = [&](int64_t ms) {
+        clock.now += ms;
+        f.now = clock.now;
+        core.tick();
+    };
+    core.tick();
+    EXPECT_FALSE(core.shown());
+
+    // Healthy: held past 2 s, nothing opens.
+    f.props[kFnHoldKey] = std::to_string(clock.now);
+    advance(2000);
+    EXPECT_FALSE(core.shown());
+    advance(900);
+    EXPECT_FALSE(core.shown());
+    f.props[kFnHoldKey] = "0";
+    advance(100);
+
+    // The overlay is dead: the same hold opens the CPU menu at 2 s, with no summon at all.
+    f.alivePids = {777};
+    f.props[kFnHoldKey] = std::to_string(clock.now);
+    advance(1999);
+    EXPECT_FALSE(core.shown());
+    advance(1);
+    ASSERT_TRUE(core.shown());
+    EXPECT_EQ(core.reason(), android::nanostall::Verdict::HoldNoSummon);
+    EXPECT_EQ(f.props[kRescueActiveKey], "1");
+    EXPECT_EQ(f.stage, (std::vector<std::string>{"rescue-active 1", "pause rescue"}));
+    // Letting go does not close it (the release of the press that opened it is not Resume).
+    f.props[kFnHoldKey] = "0";
+    advance(100);
+    EXPECT_TRUE(core.shown());
+    core.key(android::nanoconfirm::Key::B);   // Resume
+    EXPECT_FALSE(core.shown());
+    nshm::unmap(hb);
+}
+
+// A summon during the hold means padd answered it: that hold never takes over, even if the overlay
+// dies while the button is still down. The next clean hold does.
+TEST(RescueCore, ASummonDuringTheHoldIsNotATakeOver) {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    ASSERT_NE(hb, nullptr);
+    f.alivePids = {4000, 777};
+    f.props[kGamePidKey] = "777";
+    FakeClock clock;
+    FakeSurface surface;
+    LinuxEnv env(o);
+    LinuxActions actions(o);
+    android::nanoraster::BitmapText text;
+    nrc::Core core(clock, surface, env, actions, text, nullptr);
+    auto advance = [&](int64_t ms) {
+        clock.now += ms;
+        f.now = clock.now;
+        core.tick();
+    };
+    core.tick();
+    f.props[kFnHoldKey] = std::to_string(clock.now);
+    advance(1000);
+    f.props[kQsSummonKey] = "1";
+    f.props[kShowOverlayKey] = "1";
+    advance(50);
+    nshm::gpuEnd(hb, (uint64_t)clock.now * 1000000, true);   // the overlay drew: summon answered
+    advance(50);
+    f.props[kShowOverlayKey] = "0";
+    f.props[kQsSummonKey] = "0";
+    advance(50);
+    EXPECT_FALSE(core.shown());
+    f.alivePids = {777};   // the overlay dies with the button still down, past 2 s of hold
+    advance(1500);
+    EXPECT_FALSE(core.shown());
+    // A fresh hold takes over.
+    f.props[kFnHoldKey] = "0";
+    advance(100);
+    f.props[kFnHoldKey] = std::to_string(clock.now);
+    advance(2000);
+    EXPECT_TRUE(core.shown());
+    EXPECT_EQ(core.reason(), android::nanostall::Verdict::HoldNoSummon);
     nshm::unmap(hb);
 }
 

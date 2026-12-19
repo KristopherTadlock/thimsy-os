@@ -113,12 +113,19 @@ NanoSdMove.cpp
 NanoSdAdopt.cpp
 NanoAppFiles.cpp
 NanoHakuxSetup.cpp
+NanoMaliSx2Upgrade.cpp
+NanoMenuMaliSx2.cpp
 NanoScummvmList.cpp
 NanoMenuHakux.cpp
 NanoRomSeed.cpp
+NanoM64Library.cpp
 NanoMenuRomSeed.cpp
 NanoRaConfig.cpp
 NanoOwnedFiles.cpp
+NanoTriggerPins.cpp
+NanoDolphinWii.cpp
+NanoDsLayout.cpp
+NanoDsLayoutApply.cpp
 NanoArcadeRemap.cpp
 NanoFileJob.cpp
 NanoBiosUi.cpp
@@ -150,6 +157,8 @@ NanoButtonMapReaders.cpp
 NanoButtonMapArcade.cpp
 NanoButtonMapNav.cpp
 NanoButtonMapArt.cpp
+NanoButtonLabels.cpp
+NanoButtonLabelEdit.cpp
 NanoMenuButtonMap.cpp
 NanoI18n.cpp
 NanoBidi.cpp
@@ -249,6 +258,8 @@ platform/firmware/Settings.cpp
 platform/firmware/ShaderCompile.cpp
 # platform/firmware/ShareSecrets.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ShareSecrets.cpp
+# platform/firmware/StorageNames.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/StorageNames.cpp
 # platform/firmware/StorePaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/StorePaths.cpp
 # platform/firmware/SyncthingPaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -301,7 +312,9 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: [core]/[drm] name what it defines: android::nanoStartBtStability
 NanoBtStable.cpp
-# LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 21 more
+# NanoAppSuspendClient.cpp: [core]/[drm] name what it defines: android::nanoappctl::call, android::nanoappctl::cgroupPathOf, android::nanoappctl::closeFallbackAllowed, android::nanoappctl::freezeNative and 5 more
+NanoAppSuspendClient.cpp
+# LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more
 LibretroRunner.cpp
 # DrasticRunner.cpp: [core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more
 DrasticRunner.cpp
@@ -381,10 +394,11 @@ NanoI18n.cpp
 NanoScummvmList.cpp
 
 # nano-rescue's shared files that [core] does not hold, for thimsy-rescue (RESCUE, CU-W40-D13-1):
-# the CPU Quick Menu's core and its CPU raster (its binder suspend client is [firmware]'s). Its Linux files (platform/linux/rescue/) are in
-# [linux] through sources.d/rescue.txt; NanoDeviceKeys.cpp and NanoJson.cpp come from [core].
+# the CPU Quick Menu's core, its text and its CPU raster (its binder suspend client is [firmware]'s). Its Linux files (platform/linux/rescue/) are in
+# [linux] through sources.d/rescue.txt; NanoDeviceKeys.cpp, NanoJson.cpp, NanoI18n.cpp and NanoBidi.cpp come from [core].
 [rescue]
 NanoRescueCore.cpp
+NanoRescueText.cpp
 NanoCpuRaster.cpp
 
 # The host unit tests: gammaos_nano_unit_tests' production files, then its test/unit/*_test.cpp
@@ -415,8 +429,8 @@ NanoProvisionFile.cpp
 NanoHotkeys.cpp
 NanoSystemsHeal.cpp
 NanoHakuxSetup.cpp
-NanoScummvmList.cpp
 NanoRomSeed.cpp
+NanoScummvmList.cpp
 NanoDisplayTarget.cpp
 NanoTypec.cpp
 NanoUsbGuard.cpp
@@ -431,6 +445,7 @@ NanoSdAdopt.cpp
 NanoPrompt.cpp
 NanoCpuRaster.cpp
 NanoRescueCore.cpp
+NanoRescueText.cpp
 test/unit/NanoAbxy_test.cpp
 test/unit/NanoAppFiles_test.cpp
 test/unit/NanoArcadeRemap_test.cpp
@@ -491,6 +506,7 @@ test/unit/NanoRescueInput_test.cpp
 test/unit/NanoRescueMenu_test.cpp
 test/unit/NanoRescueProcs_test.cpp
 test/unit/NanoRescueShm_test.cpp
+test/unit/NanoRescueText_test.cpp
 test/unit/NanoRetroArchCmd_test.cpp
 test/unit/NanoReturnPlace_test.cpp
 test/unit/NanoRomSeed_test.cpp

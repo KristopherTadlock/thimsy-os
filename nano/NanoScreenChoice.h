@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 namespace nanoscreen {
@@ -84,6 +85,149 @@ inline bool mainTrialAskAgain(bool dialogActive, int reasks, long msLeft, long g
 // the countdown keeps running meanwhile (when it ends the trial is not kept).
 inline bool mainTrialDeferAsk(bool dialogActive, bool menuOpen, long msLeft) {
     return !dialogActive && menuOpen && msLeft > 0;
+}
+
+// A running game is held still while the main screen changes under it (dualcrash52, hold52). The swap gives
+// display 0 another screen (another size, density and touchscreen) while the game's surface is bound, and
+// PPSSPP crashed when it was resized in the middle of a frame. So Nano suspends the game as the swap is
+// asked for (the same suspend the Quick Menu uses) and lets it run again once the screens have settled:
+// system_server applies the swap before it answers and its modes then take up to kSwapAfterTryMs
+// (GammaosScreenArrangement.SWAP_GAP_MS) to be applied. The game then wakes to a display that has stopped
+// changing and takes its new size and density in order, with nothing drawn meanwhile.
+//
+// The game is held only around a change of screens, not for the whole Keep This Main Screen? countdown (owner
+// decision 2026-12-14, "end the hold after the swap settles": with a mouse that prompt is on the monitor, over
+// nothing, and the Dual Screen overlay never pauses the main-screen game). It runs from the settling to
+// kSwapRefreezeLeadMs before the prompt ends, and is held still again before anything swaps the screens back
+// under it: Nano's own revert (Revert, B, the countdown, no room for the prompt) and the trial's own end in
+// system_server. Then it waits kSwapAfterRevertMs after the revert, for the swap back may be put off by the
+// gap and then applied by the mode watch, which looks once a second, and the screens blank while it is done.
+inline constexpr long kSwapAfterTryMs = 3000;
+
+// The settle wait is a guess at a safe limit, so it can be measured on the Cube without a build per value
+// (owner agreed 2026-12-14): persist.gammaos.nano.swap_settle_ms, read once when a swap is asked for (not per
+// frame), kSwapAfterTryMs when unset. Never longer than kSwapAfterTryMs and never shorter than
+// kSwapSettleMinMs. Every hold below takes the value read for this swap (settleMs), not the constant.
+inline constexpr const char* kSwapSettleProp = "persist.gammaos.nano.swap_settle_ms";
+inline constexpr long kSwapSettleMinMs = 500;
+inline long swapSettleMs(const char* value) {
+    if (!value || !*value) return kSwapAfterTryMs;   // unset or empty
+    char* end = nullptr;
+    const long v = strtol(value, &end, 10);
+    if (end == value || *end != '\0') return kSwapAfterTryMs;   // not a number
+    return v < kSwapSettleMinMs ? kSwapSettleMinMs : (v > kSwapAfterTryMs ? kSwapAfterTryMs : v);
+}
+inline constexpr long kSwapAfterRevertMs = 6000;
+// The longest a game is held before system_server has answered the swap (the call is 3.5 s at most); the
+// answer sets every hold after it. Never held for good.
+inline constexpr long kSwapHoldMaxMs = 25000;
+// The game is held still again this long before the prompt ends (Nano's own revert, sent when the countdown
+// ends, is the first thing to swap the screens back; system_server's own comes a second after it).
+inline constexpr long kSwapRefreezeLeadMs = 1500;
+// A game that would run for less than this between the settling and the refreeze is held through instead:
+// a suspend and a resume that close together gain nothing (a trial much shorter than the usual 15 s).
+inline constexpr long kSwapMinRunMs = 2000;
+// How long Nano's revert waits for the suspend it has just asked for to be carried out, so the screens never
+// swap back before the game is frozen.
+inline constexpr int kSwapFreezeWaitMs = 1500;
+
+// Until when the game is held after the Keep This Main Screen? answer: Keep changes nothing more, so
+// the game waits only for the swap's own settling (tryAnsweredMs is when system_server answered the
+// swap); a revert, an early B or the countdown, swaps back, and that may come late.
+inline constexpr long swapHoldAfterAnswer(long nowMs, bool keep, long tryAnsweredMs, long settleMs) {
+    return keep ? (nowMs > tryAnsweredMs + settleMs ? nowMs : tryAnsweredMs + settleMs)
+                : nowMs + kSwapAfterRevertMs;
+}
+
+// When the prompt ends, counted from when system_server answered the swap (not from when the overlay draws
+// it): trialSecs is what the call printed, trialCapSecs the longest prompt. system_server's own trial ends a
+// second later.
+inline long swapPromptEndMs(int trialSecs, long doneMs, int trialCapSecs) {
+    const int secs = trialSecs - 1 < 1 ? 1 : (trialSecs - 1 > trialCapSecs ? trialCapSecs : trialSecs - 1);
+    return doneMs + 1000L * secs;
+}
+
+// Whether the game runs between the swap's settling and the refreeze, or is held through the countdown.
+inline constexpr bool swapRunsInCountdown(long settledMs, long refreezeMs) {
+    return refreezeMs - settledMs >= kSwapMinRunMs;
+}
+
+// When the game is held still again (uptime ms), worked out where system_server's answer arrives: 0 for a
+// refused swap, a swap with no trial (nothing swaps back) and a trial too short to run in.
+inline long swapRefreezeAtTryResult(bool ok, int trialSecs, long doneMs, int trialCapSecs, long settleMs) {
+    if (!ok || trialSecs <= 0) return 0;
+    const long at = swapPromptEndMs(trialSecs, doneMs, trialCapSecs) - kSwapRefreezeLeadMs;
+    return swapRunsInCountdown(doneMs + settleMs, at) ? at : 0;
+}
+
+// Until when the game is held once it is held still again with no answer to move it: the prompt's end and
+// the late swap back after it (0: refused, or no trial).
+inline long swapRevertHoldAtTryResult(bool ok, int trialSecs, long doneMs, int trialCapSecs) {
+    if (!ok || trialSecs <= 0) return 0;
+    return swapPromptEndMs(trialSecs, doneMs, trialCapSecs) + kSwapAfterRevertMs;
+}
+
+// Whether a game that is running (not held) is held still again for a swap back that may still come:
+// only until the hold the swap back needs would end (revertHoldMs, swapRevertHoldAtTryResult: the prompt's
+// end and kSwapAfterRevertMs after it; 0 for a refused swap or one with no trial). A late answer (a revert or
+// "the trial ended elsewhere" noticed when the overlay is raised long after the trial) finds the swap long
+// over: suspending the game then would freeze it for nothing.
+inline constexpr bool swapSuspendWanted(long nowMs, long revertHoldMs) { return nowMs < revertHoldMs; }
+
+// The Keep This Main Screen? trial is over for good when this long has passed since the prompt's end:
+// system_server's own trial ended a second after it, so a trial still marked open then was left behind
+// while the overlay was down (mainScreenTick runs only while it draws), and is closed, not answered.
+inline constexpr long kMainTrialOverMs = 3000;
+inline constexpr bool mainTrialOver(long nowMs, long promptEndMs) { return nowMs > promptEndMs + kMainTrialOverMs; }
+
+// Until when the game is held once system_server has answered the swap, worked out where the answer
+// arrives (not in the render loop, which does not run while the overlay is down): a refused swap holds
+// nothing; a swap with no trial, only its own settling; a trial the same, then it runs until the refreeze
+// (swapRefreezeAtTryResult), unless it is too short to run in and is held through to the swap back.
+inline long swapHoldAtTryResult(bool ok, int trialSecs, long doneMs, int trialCapSecs, long settleMs) {
+    if (!ok) return 0;
+    if (trialSecs <= 0 || swapRefreezeAtTryResult(ok, trialSecs, doneMs, trialCapSecs, settleMs) > 0)
+        return doneMs + settleMs;
+    return swapRevertHoldAtTryResult(ok, trialSecs, doneMs, trialCapSecs);
+}
+
+// The overlay lowers (or the game would be resumed some other way) while the hold lasts: the resume
+// waits for its end instead. Only a game Nano itself suspended for the swap (or found suspended by the
+// menu) is held; one the swap never touched is resumed as always.
+inline constexpr bool swapHeld(bool froze, long nowMs, long holdUntilMs) { return froze && nowMs < holdUntilMs; }
+
+// When the hold ends with the Quick Menu still up, the game runs again only if that menu is one that
+// leaves it running (touch-only on the second screen, owner rule 2026-12-08); a menu that pauses a game
+// (the single screen kind) keeps owning the pause. With the overlay down the game always runs again.
+inline constexpr bool resumeWhenHoldEnds(bool overlayShown, bool menuLeavesGameRunning) {
+    return !overlayShown || menuLeavesGameRunning;
+}
+
+// How long the screens may still change after system_server answered a call that swaps them (review52b): a
+// swap's modes take up to kSwapAfterTryMs; a revert asked soon after the swap is put off by system_server's gap
+// and applied by its mode watch, up to kSwapAfterRevertMs. Fixed: not the settle wait the owner tunes
+// (persist.gammaos.nano.swap_settle_ms), which only says when the game may run again.
+inline constexpr long swapScreensChangeMs(bool revert) { return revert ? kSwapAfterRevertMs : kSwapAfterTryMs; }
+// Then this much longer, for the second screen's surface and the UI to come onto it.
+inline constexpr long kSwapSecondGraceMs = 2000;
+
+// The screens are swapping (review52b): a swap or a revert is out to system_server (callBusy), or was answered
+// less than swapScreensChangeMs and kSwapSecondGraceMs ago (answeredMs 0: none yet; revert: that answer was a
+// revert's).
+inline constexpr bool screensSwapping(bool callBusy, long nowMs, long answeredMs, bool revert) {
+    return callBusy || (answeredMs > 0 && nowMs - answeredMs < swapScreensChangeMs(revert) + kSwapSecondGraceMs);
+}
+
+// While the screens swap, the second screen can be missing for a moment (display 0 already shows the other
+// screen before system_server says which is main, the new second screen's layer stack is not set yet, or its
+// surface could not be made that frame). A touch-only menu waits for it while the screens are swapping instead
+// of ending and taking the game's controller (review52b); never longer than kSwapSecondWaitMaxMs from the
+// first frame it was missing (missingSinceMs; 0: not missing), whatever a stuck call does. A second screen
+// really gone (a monitor unplugged mid-swap) still ends it, at most swapScreensChangeMs and kSwapSecondGraceMs
+// after the answer.
+inline constexpr long kSwapSecondWaitMaxMs = 15000;
+inline constexpr bool touchOnlyWaitsForSecond(long nowMs, long missingSinceMs, bool swapping) {
+    return swapping && missingSinceMs > 0 && nowMs - missingSinceMs < kSwapSecondWaitMaxMs;
 }
 
 // What Nano says when system_server refused a swap ("Error: REASON",

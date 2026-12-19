@@ -124,4 +124,25 @@ inline std::vector<Row> build(const std::vector<Recent>& recents, const std::vec
     return rows;
 }
 
+
+// Item searchui52 (owner, build 51): the search view looks the same whichever list it was opened from.
+// The ES-DE home draws the shared XMB chrome (instead of its own list) for a native menu level or a modal;
+// the search is one of those modals and it stays drawn while its keyboard is open. This is the whole rule
+// for that choice, with the flags the renderer has: before, the search's keyboard (a modal that hides the
+// plain modal rule) drew the ES-DE home over the search view when no menu level was open (opened from the
+// platform list) and the search view when one was (opened from Game Options in a game list).
+struct EsdeRoute {
+    bool searchActive = false;      // the search view is open
+    bool modalOpen = false;         // any modal (ndsInModal)
+    bool keyboardOpen = false;      // the on-screen keyboard is open
+    bool wizardOnThisPanel = false; // the Wi-Fi / Bluetooth wizard is open and the keyboard shares its panel
+    bool nativeMenuLevel = false;   // a menu level is open (mPs3Stack not empty)
+    bool discList = false;          // the disc picker's own ES-DE list is the modal
+};
+inline bool esdeDrawsXmbChrome(const EsdeRoute& r) {
+    if (r.searchActive) return true;   // the search view and its keyboard, from wherever the search was opened
+    if (r.discList) return false;
+    return (r.modalOpen && (!r.keyboardOpen || r.wizardOnThisPanel)) || r.nativeMenuLevel;
+}
+
 }  // namespace nanosearchhome
