@@ -121,6 +121,9 @@ class ShadeIo {
     // Atomic (a temporary name, then rename). false on an I/O error.
     virtual bool writeFile(const std::string& path, const std::string& data) = 0;
     virtual void removeFile(const std::string& path) = 0;
+    // Makes a folder writeFile then writes into (GammaShader/.params, the override files' home,
+    // 9.6); one that is there already is fine.
+    virtual void makeDir(const std::string& path) { (void)path; }
     // realpath(3); "" when the path does not resolve.
     virtual std::string canonical(const std::string& path) = 0;
     virtual std::string getProperty(const char* key) = 0;
@@ -614,6 +617,9 @@ class ShadeLauncher {
         writeError(o.errorText);
         if (o.status == GS_STATUS_OK) {
             const std::string key = indexKey(io_, cfg_.cacheDir, job_.preset);
+            // The preset's saved values are in .shader_params before its bundle is published
+            // (9.6), so the runner adopts the two together.
+            if (!key.empty()) applyOverrides(job_.preset);
             if (!key.empty() && publishKey(key)) {
                 io_.setProperty(kCompileKey, "ok");
                 return;
@@ -666,7 +672,7 @@ class ShadeLauncher {
         const Lookup l = lookup(io_, cfg_.cacheDir, preset, cfg_.compiler);
         lastWhy_ = l.why;
         if (l.need == Need::Reuse) {
-            reuse(l.key);
+            reuse(l.key, preset);
             return;
         }
         job_ = CompileJob();
@@ -697,7 +703,7 @@ class ShadeLauncher {
     }
 
     // A cached bundle: what shaderc would have written to GammaShader, then the key.
-    void reuse(const std::string& key) {
+    void reuse(const std::string& key, const std::string& preset) {
         const std::string dir = joinPath_(cfg_.cacheDir, key);
         std::string meta;
         if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) io_.writeFile(userFile(GS_PARAM_META_FILE), meta);
@@ -708,6 +714,7 @@ class ShadeLauncher {
             gs_shader_target_format(own, line, sizeof(line));
             io_.writeFile(userFile(GS_TARGET_FILE), line);
         }
+        applyOverrides(preset);  // the saved values, before the bundle is published (9.6)
         if (publishKey(key)) {
             writeError("");
             io_.setProperty(kCompileKey, "ok");
@@ -716,6 +723,70 @@ class ShadeLauncher {
             io_.setProperty(kBundleKey, "");
             io_.setProperty(kCompileKey, "compile_fail");
         }
+    }
+
+    // The preset's saved values (9.6), put in .shader_params before its bundle is published, at
+    // boot, on a pick and when a custom type is turned on: GammaShader/.params/<name>.ovr, <name>
+    // the cache index's name for the canonical preset path. A bad file counts as no overrides, so
+    // .shader_params is emptied and the preset's own values stand. With no override file, the
+    // one-time migration: .shader_params holds this preset's values from before the override file
+    // existed, and the ones that differ from the preset's own (the meta shaderc or the reuse just
+    // wrote) are saved into it, so nothing the user set is lost; .shader_params itself is left as
+    // it is then, and emptied when nothing in it differs. The menu writes .shader_params itself
+    // on a pick and on a slider step, and the override file on a slider's confirm; this is the
+    // same file read back where the bundle is published, so a preset changed by anything else
+    // (a restored backup) still gets its own values and no other preset's.
+    void applyOverrides(const std::string& preset) {
+        char name[SB_KEY_HEX + 1];
+        sb_path_name(preset.c_str(), name);
+        const std::string dir = joinPath_(cfg_.userDir, GS_OVERRIDE_DIR);
+        const std::string path = joinPath_(dir, std::string(name) + GS_OVERRIDE_EXT);
+        std::string text;
+        if (io_.readFile(path, &text)) {
+            std::string values(text.size() + 1, '\0');
+            const int n = gs_override_values_text(text.data(), text.size(), preset.c_str(), &values[0], values.size());
+            values.resize(n > 0 ? static_cast<size_t>(n) : 0);
+            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), values);
+            return;
+        }
+        FileStat st;
+        if (io_.statFile(path, &st)) {  // there, but unreadable or too long: a bad file, no overrides
+            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), "");
+            return;
+        }
+        std::string values;
+        if (!io_.readFile(userFile(GS_PARAM_VALUES_FILE), &values) || values.empty()) {
+            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), "");
+            return;
+        }
+        std::string meta;
+        if (!io_.readFile(userFile(GS_PARAM_META_FILE), &meta)) return;  // cannot judge yet; leave the values
+        std::vector<gs_override_entry> entries;
+        size_t s = 0;
+        while (s < meta.size()) {
+            size_t e = meta.find('\n', s);
+            if (e == std::string::npos) e = meta.size();
+            gs_param_meta m;
+            if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
+                gs_override_entry entry{};
+                std::copy(m.id, m.id + sizeof(entry.id), entry.id);
+                entry.initial = entry.value = m.initial;
+                entry.decimals = m.decimals;
+                entries.push_back(entry);
+            }
+            s = e + 1;
+        }
+        if (gs_override_migrate(values.data(), values.size(), entries.data(), static_cast<int>(entries.size())) == 0) {
+            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), "");
+            return;
+        }
+        const int need = gs_override_format(entries.data(), static_cast<int>(entries.size()), preset.c_str(), nullptr, 0);
+        if (need <= 0) return;
+        std::string out(static_cast<size_t>(need) + 1, '\0');
+        gs_override_format(entries.data(), static_cast<int>(entries.size()), preset.c_str(), &out[0], out.size());
+        out.resize(static_cast<size_t>(need));
+        io_.makeDir(dir);
+        io_.writeFile(path, out);
     }
 
     // <effective target>:<key> and target_now, from the bundle's own target. false when the

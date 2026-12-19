@@ -757,6 +757,262 @@ static inline int gs_param_values_next(const char* text, size_t len, size_t* pos
     return 0;
 }
 
+/* ---- A custom preset's saved values: GammaShader/.params/<name>.ovr (9.6) --------------------- */
+
+/* The per-preset override file, written and read by Nano only (the launch policy reads it before
+ * it publishes a bundle, and migrates .shader_params into it once): the values the user set for
+ * one preset, so they return when the preset is picked again and survive a cache rebuild. <name>
+ * is the first 32 hex digits of the sha256 of the preset's canonical path, sb_path_name in
+ * ShadeBundle.h, the cache index's name too. The format, one item per line:
+ *
+ *   thimsy-overrides 1
+ *   preset /data/media/0/GammaShader/crt/crt-geom.slangp
+ *   param CURVATURE 0.50
+ *
+ * Only values that differ from the preset's own are written, compared as text at the meta's
+ * decimals, so float noise never writes a line; when nothing is left to save the file is deleted
+ * (gs_override_format returns 0 and the caller deletes it). There is no target line: the target is
+ * persist.gammaos.shader.custom.target, and a target line in an older file is an unknown line,
+ * skipped like any other, so a later version can add items. The file sits in shared storage other
+ * apps can write, so the reader is strict: a first line that is not the header, a preset line
+ * that does not name this preset (a copied file, a hash collision), a second preset line, a NUL
+ * byte or a malformed param line make the whole file count as no overrides, never a part of it.
+ * A parameter the preset no longer declares is ignored on read and dropped at the next write. */
+#define GS_OVERRIDE_DIR ".params"
+#define GS_OVERRIDE_EXT ".ovr"
+#define GS_OVERRIDE_HEADER "thimsy-overrides 1"
+
+/* One parameter of the preset that is on, as the override file sees it: the meta's id, initial
+ * value and decimals, and the current value (the initial until an override or a slider sets it). */
+typedef struct {
+    char id[GS_PARAM_ID_MAX];
+    float initial;
+    float value;
+    int decimals;
+} gs_override_entry;
+
+/* Whether value is saved for a parameter whose own value is initial: their texts at the meta's
+ * decimals differ. */
+static inline int gs_override_differs(float value, float initial, int decimals) {
+    char a[48], b[48];
+    gs_format_value(value, decimals, a, sizeof(a));
+    gs_format_value(initial, decimals, b, sizeof(b));
+    return strcmp(a, b) != 0;
+}
+
+/* The override file's text for entries[0..n) and the preset at canonical_preset, with a param
+ * line only for a value that differs from the preset's own (and is finite, with an id a param
+ * line can hold). Returns the bytes the text needs, without the NUL, snprintf's way (out may be
+ * NULL when out_len is 0, to size it); 0 when nothing differs, so the caller deletes the file
+ * instead, and for a preset path a preset line cannot hold (empty, or with a newline). */
+static inline int gs_override_format(const gs_override_entry* entries, int n, const char* canonical_preset,
+                                     char* out, size_t out_len) {
+    int need = 0, i, any = 0;
+    if (entries == NULL || n <= 0 || canonical_preset == NULL || canonical_preset[0] == '\0' ||
+        strchr(canonical_preset, '\n') != NULL || strchr(canonical_preset, '\r') != NULL)
+        return 0;
+    for (i = 0; i < n; i++) {
+        const gs_override_entry* e = &entries[i];
+        if (e->id[0] == '\0' || strpbrk(e->id, " \t=") != NULL || !gs_finite(e->value)) continue;
+        if (gs_override_differs(e->value, e->initial, e->decimals)) any = 1;
+    }
+    if (!any) return 0;
+#define GS_OVR_ADD(...)                                                                                                \
+    do {                                                                                                               \
+        const int wrote_ = snprintf(out != NULL && (size_t)need < out_len ? out + need : NULL,                         \
+                                    out != NULL && (size_t)need < out_len ? out_len - (size_t)need : 0, __VA_ARGS__);  \
+        if (wrote_ > 0) need += wrote_;                                                                                \
+    } while (0)
+    GS_OVR_ADD("%s\npreset %s\n", GS_OVERRIDE_HEADER, canonical_preset);
+    for (i = 0; i < n; i++) {
+        const gs_override_entry* e = &entries[i];
+        char num[48];
+        if (e->id[0] == '\0' || strpbrk(e->id, " \t=") != NULL || !gs_finite(e->value)) continue;
+        if (!gs_override_differs(e->value, e->initial, e->decimals)) continue;
+        gs_format_value(e->value, e->decimals, num, sizeof(num));
+        GS_OVR_ADD("param %s %s\n", e->id, num);
+    }
+#undef GS_OVR_ADD
+    return need;
+}
+
+/* The next line of text[*pos..len), without its newline or a trailing \r: 1 with the line's start
+ * and length, 0 at the end. A last line with no newline counts. */
+static inline int gs_override_line_(const char* text, size_t len, size_t* pos, size_t* start, size_t* line_len) {
+    size_t e;
+    if (*pos >= len) return 0;
+    *start = *pos;
+    e = *pos;
+    while (e < len && text[e] != '\n') e++;
+    *pos = e < len ? e + 1 : e;
+    if (e > *start && text[e - 1] == '\r') e--;
+    *line_len = e - *start;
+    return 1;
+}
+
+/* A param line's value token, strictly: a decimal number and nothing else (the writer's %.*f, a
+ * hand edit's exponent allowed), finite. 1 with *value set, else 0. */
+static inline int gs_override_number_(const char* text, size_t n, float* value) {
+    size_t i = 0;
+    int digits = 0, ok;
+    char num[64];
+    if (n == 0 || n >= sizeof(num)) return 0;
+    if (text[i] == '+' || text[i] == '-') i++;
+    while (i < n && text[i] >= '0' && text[i] <= '9') {
+        i++;
+        digits++;
+    }
+    if (i < n && text[i] == '.') {
+        i++;
+        while (i < n && text[i] >= '0' && text[i] <= '9') {
+            i++;
+            digits++;
+        }
+    }
+    if (digits == 0) return 0;
+    if (i < n && (text[i] == 'e' || text[i] == 'E')) {
+        int exp_digits = 0;
+        i++;
+        if (i < n && (text[i] == '+' || text[i] == '-')) i++;
+        while (i < n && text[i] >= '0' && text[i] <= '9') {
+            i++;
+            exp_digits++;
+        }
+        if (exp_digits == 0) return 0;
+    }
+    if (i != n) return 0;
+    gs_copy_field_(num, sizeof(num), text, n);
+    *value = gs_parse_float(num, &ok);
+    return ok;
+}
+
+/* One line after the header and the preset line: 1 for a param line, with its id and value token
+ * (and the value), 0 for an unknown line (a target line among them), -1 for a malformed param or
+ * preset line, which makes the whole file count as no overrides. */
+static inline int gs_override_param_line_(const char* line, size_t len, const char** id, size_t* id_len,
+                                         const char** token, size_t* token_len, float* value) {
+    size_t i, s;
+    if (len >= 6 && memcmp(line, "preset", 6) == 0 && (len == 6 || line[6] == ' ' || line[6] == '\t')) return -1;
+    if (len < 5 || memcmp(line, "param", 5) != 0 || (len > 5 && line[5] != ' ' && line[5] != '\t')) return 0;
+    i = 5;
+    while (i < len && (line[i] == ' ' || line[i] == '\t')) i++;
+    s = i;
+    while (i < len && line[i] != ' ' && line[i] != '\t') i++;
+    *id = line + s;
+    *id_len = i - s;
+    if (*id_len == 0 || *id_len >= GS_PARAM_ID_MAX || memchr(*id, '=', *id_len) != NULL) return -1;
+    while (i < len && (line[i] == ' ' || line[i] == '\t')) i++;
+    s = i;
+    while (i < len && line[i] != ' ' && line[i] != '\t') i++;
+    *token = line + s;
+    *token_len = i - s;
+    while (i < len && (line[i] == ' ' || line[i] == '\t')) i++;
+    if (i != len || !gs_override_number_(*token, *token_len, value)) return -1;
+    return 1;
+}
+
+/* Whether text[0..len) is an override file for the preset at canonical_preset: the header, then
+ * its preset line, then no malformed param or preset line. Unknown lines are skipped. */
+static inline int gs_override_valid(const char* text, size_t len, const char* canonical_preset) {
+    size_t pos = 0, start, line_len, preset_len;
+    const char* id;
+    const char* token;
+    size_t id_len, token_len;
+    float value;
+    if (text == NULL || canonical_preset == NULL || canonical_preset[0] == '\0') return 0;
+    if (memchr(text, '\0', len) != NULL) return 0;
+    if (!gs_override_line_(text, len, &pos, &start, &line_len)) return 0;
+    if (line_len != strlen(GS_OVERRIDE_HEADER) || memcmp(text + start, GS_OVERRIDE_HEADER, line_len) != 0) return 0;
+    if (!gs_override_line_(text, len, &pos, &start, &line_len)) return 0;
+    preset_len = strlen(canonical_preset);
+    if (line_len != 7 + preset_len || memcmp(text + start, "preset ", 7) != 0 ||
+        memcmp(text + start + 7, canonical_preset, preset_len) != 0)
+        return 0;
+    while (gs_override_line_(text, len, &pos, &start, &line_len))
+        if (gs_override_param_line_(text + start, line_len, &id, &id_len, &token, &token_len, &value) < 0) return 0;
+    return 1;
+}
+
+/* Reads an override file into entries[0..n): each param line whose id an entry has sets that
+ * entry's value (a later line for one id wins); an id no entry has is ignored. Returns how many
+ * param lines were applied; 0 for a file that is not this preset's override file, with no entry
+ * touched, so a bad file means no overrides and never a part of them. */
+static inline int gs_override_apply(const char* text, size_t len, const char* canonical_preset,
+                                    gs_override_entry* entries, int n) {
+    size_t pos = 0, start, line_len;
+    int applied = 0, line_no = 0;
+    if (entries == NULL || n <= 0 || !gs_override_valid(text, len, canonical_preset)) return 0;
+    while (gs_override_line_(text, len, &pos, &start, &line_len)) {
+        const char* id;
+        const char* token;
+        size_t id_len, token_len;
+        float value;
+        int i;
+        if (++line_no <= 2) continue; /* the header and the preset line, checked above */
+        if (gs_override_param_line_(text + start, line_len, &id, &id_len, &token, &token_len, &value) != 1) continue;
+        for (i = 0; i < n; i++) {
+            if (strlen(entries[i].id) == id_len && memcmp(entries[i].id, id, id_len) == 0) {
+                entries[i].value = value;
+                applied++;
+                break;
+            }
+        }
+    }
+    return applied;
+}
+
+/* The .shader_params text an override file stands for, id=value a line, the value's token as the
+ * file holds it (no meta is needed to write it, so a preset's values are in place before its
+ * compile publishes the meta). Returns the bytes needed, snprintf's way; 0 for a file that is not
+ * this preset's, or one with no param line, so the caller writes an empty .shader_params and the
+ * preset's own values stand. An id the preset no longer declares rides along, ignored by the
+ * runner and dropped at the next write. */
+static inline int gs_override_values_text(const char* text, size_t len, const char* canonical_preset, char* out,
+                                          size_t out_len) {
+    size_t pos = 0, start, line_len;
+    int need = 0, line_no = 0;
+    if (!gs_override_valid(text, len, canonical_preset)) return 0;
+    while (gs_override_line_(text, len, &pos, &start, &line_len)) {
+        const char* id;
+        const char* token;
+        size_t id_len, token_len;
+        float value;
+        int wrote;
+        if (++line_no <= 2) continue;
+        if (gs_override_param_line_(text + start, line_len, &id, &id_len, &token, &token_len, &value) != 1) continue;
+        wrote = snprintf(out != NULL && (size_t)need < out_len ? out + need : NULL,
+                         out != NULL && (size_t)need < out_len ? out_len - (size_t)need : 0, "%.*s=%.*s\n",
+                         (int)id_len, id, (int)token_len, token);
+        if (wrote > 0) need += wrote;
+    }
+    return need;
+}
+
+/* The one-time migration (9.6): .shader_params holds the current preset's values from before the
+ * override file existed. Entries start at their initial values and take the file's values for the
+ * ids they have (an id the preset no longer declares is dropped); the caller then writes
+ * gs_override_format's text, or no file when it returns 0. Returns how many entries differ from
+ * the preset's own, the lines that would be written. */
+static inline int gs_override_migrate(const char* values_text, size_t len, gs_override_entry* entries, int n) {
+    size_t pos = 0;
+    int i, differing = 0;
+    char id[GS_PARAM_ID_MAX];
+    float value;
+    if (entries == NULL || n <= 0) return 0;
+    for (i = 0; i < n; i++) entries[i].value = entries[i].initial;
+    if (values_text != NULL)
+        while (gs_param_values_next(values_text, len, &pos, id, sizeof(id), &value))
+            for (i = 0; i < n; i++)
+                if (strcmp(entries[i].id, id) == 0) {
+                    entries[i].value = value;
+                    break;
+                }
+    for (i = 0; i < n; i++)
+        if (gs_finite(entries[i].value) && gs_override_differs(entries[i].value, entries[i].initial, entries[i].decimals))
+            differing++;
+    return differing;
+}
+
 #ifdef __cplusplus
 }
 #endif
