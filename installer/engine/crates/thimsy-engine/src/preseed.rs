@@ -37,7 +37,11 @@ pub fn install_json(device: &Device, profile: &str) -> Result<String> {
         )
     })?;
     if !LINUX_PROFILES.contains(&profile) {
-        bail!("unknown Linux profile {profile:?}");
+        return Err(EngineError::new(
+            Code::BadInput,
+            format!("unknown Linux profile {profile:?}"),
+        )
+        .into());
     }
     if !linux.profiles.iter().any(|p| p == profile) {
         return Err(EngineError::new(
@@ -62,6 +66,11 @@ pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
         serde_json::from_str(text).context("install.json does not parse")?;
     let mut out = BTreeMap::new();
     for (k, v) in map {
+        // Only the three keys the installer writes: anything else
+        // would become a ro.thimsy.install.* property nobody vetted.
+        if !matches!(k.as_str(), "device" | "installer" | "profile") {
+            bail!("install.json has an unexpected key {k:?}");
+        }
         if k.is_empty()
             || !k.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -73,6 +82,9 @@ pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
             .with_context(|| format!("install.json {k} is not a string"))?;
         if v.len() > 91 || v.chars().any(|c| c.is_control()) {
             bail!("install.json {k} is not a usable property value");
+        }
+        if k == "profile" && !LINUX_PROFILES.contains(&v) {
+            bail!("install.json profile {v:?} is not a Linux profile");
         }
         out.insert(k, v.to_string());
     }
@@ -107,6 +119,15 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
             if existing == text {
                 return Ok(path);
             }
+            // Same device and profile from an older installer is the
+            // same preseed, not a conflict.
+            if let Ok(old) = check_install_json(&existing) {
+                if old.get("device").map(String::as_str) == Some(device.id.as_str())
+                    && old.get("profile").map(String::as_str) == Some(profile)
+                {
+                    return Ok(path);
+                }
+            }
             if !force {
                 return Err(EngineError::new(
                     Code::BadInput,
@@ -119,6 +140,22 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
         Ok(_) => bail!("thimsy/install.json is not a regular file; keeping it"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e).context("checking thimsy/install.json"),
+    }
+    // Beside device.json (D12): when the card says which device it
+    // is, a mismatch means the wrong partition or the wrong card.
+    let marker = dir.join("device.json");
+    if let Ok(text) = std::fs::read_to_string(&marker) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
+                if id != device.id {
+                    return Err(EngineError::new(
+                        Code::BadInput,
+                        format!("that card is for {id}, not {}", device.id),
+                    )
+                    .into());
+                }
+            }
+        }
     }
     std::fs::create_dir_all(&dir)?;
     // Exclusive temporary, renamed over: a pre-planted link at the

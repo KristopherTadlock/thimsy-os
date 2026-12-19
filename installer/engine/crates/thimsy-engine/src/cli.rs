@@ -223,6 +223,7 @@ fn dispatch(
                         "host_message": (d.install_on(host) == InstallSupport::None).then(|| resolve::host_text(d, host)),
                         "notes": d.notes.iter().map(|n| tr(n)).collect::<Vec<_>>(),
                         "buildable": d.buildable(), "linux": d.linux.is_some(),
+                        "linux_profiles": d.linux.as_ref().map(|l| l.profiles.clone()).unwrap_or_default(),
                     })
                 })
                 .collect();
