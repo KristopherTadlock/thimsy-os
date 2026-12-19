@@ -16,6 +16,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cerrno>
 #include <cstdio>
@@ -571,6 +572,9 @@ void NanoMenu::buildSettingsTree() {
         b.list("gp_neogeo_layout", "Neo Geo Layout",
                SettingSource::kProp, "persist.gammaos.nano.neogeo_layout", "mini",
                "mini:NEOGEO mini,classic:Classic");
+        // Thimsy's per-game Wii Remote layouts in Dolphin (NanoDolphinWii.h, wiictl53).
+        b.toggle("gp_wii_layouts", "Wii Layouts",
+                 SettingSource::kProp, "persist.gammaos.dolphin.wii_layouts", "1");
         b.toggle("gp_invert_left", "Invert Left Stick",
                  SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0");
         b.toggle("gp_invert_right", "Invert Right Stick",
@@ -597,11 +601,15 @@ void NanoMenu::buildSettingsTree() {
                SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
         b.text("gp_axis_btn", "Axis to Button",
                SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", "");
-        // Button-to-axis: digital button emulates an analog trigger axis, e.g.
-        // "312:10,313:9" = L2 -> Brake, R2 -> Gas. Press = full (32767), release = 0.
-        // Format is "btn:axis[:value[:keep]]"; keep=1 also forwards the original
-        // digital button (e.g. "312:10:32767:1,313:9:32767:1" keeps L2/R2 working
-        // as buttons too).
+        // Button-to-axis: a digital button emulates an analog axis, e.g. "304:10" =
+        // A pulls the left trigger (Brake) fully. Press = value (default 32767), release = 0.
+        // Format is "btn:axis[:value[:keep]]"; keep=1 also forwards the original button.
+        // The virtual pad's triggers are analog only (gammapad README, Triggers): there
+        // is no L2/R2 key, so a rule on 312/313 never applies to a pad's own analog
+        // trigger (it would write a full pull over the analog value) and keep does
+        // nothing for them. A pad with digital L2/R2 only already gets a full pull
+        // without a rule; gammapad's one-time triggers_v2 rewrite removes the old
+        // "312:10,313:9" default and the keep field of other 312/313 rules.
         b.text("gp_btn_axis", "Button to Trigger Axis",
                SettingSource::kProp, "persist.gammaos.gamepad.btn_axis", "");
         b.text("gp_ff_device", "FF Vibrate Device",
@@ -1173,6 +1181,21 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
     return "";
 }
 
+// Airplane Mode, from either row (the Settings tree's toggle and the XMB menu's): the radios
+// through platform/seams/Radios.h (the firmware runs cmd connectivity airplane-mode; Linux
+// turns the radios through SystemActions), off the render thread (PARITY PA-89, CU-W40-C8-2).
+// One at a time, latest toggle wins (settingrows::LatestToggle): a superseded toggle applies
+// nothing, so the radios cannot end opposite the row.
+void NanoMenu::airplaneModeApply(bool on) {
+    static settingrows::LatestToggle latest;
+    const unsigned gen = latest.next();
+    std::thread([on, gen] {
+        static std::mutex order;
+        std::lock_guard<std::mutex> lk(order);
+        if (latest.current(gen)) nanoseam::radios::setAirplaneMode(on);
+    }).detach();
+}
+
 void NanoMenu::settingsToggleValue(int nodeIdx) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
     const auto& n = mSettingsNodes[nodeIdx];
@@ -1195,12 +1218,9 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
         std::lock_guard<std::mutex> lk(mSettingsValueMutex);
         mSettingsValueCache[nodeIdx] = newVal;
     }
-    // Airplane Mode turns the radios off and back as the Quick Menu's toggle does, off the render
-    // thread (PARITY PA-89, CU-W40-C8-2).
-    if (effect == settingrows::ToggleEffect::AirplaneMode) {
-        const bool on = !isOn;
-        std::thread([on] { nanoseam::radios::setAirplaneMode(on); }).detach();
-    }
+    // Airplane Mode turns the radios off and back as the Quick Menu's toggle does
+    // (airplaneModeApply, shared with the XMB row).
+    if (effect == settingrows::ToggleEffect::AirplaneMode) airplaneModeApply(!isOn);
     // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
     // grouping is baked into each system's cache; a stale cache would keep the old
     // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
