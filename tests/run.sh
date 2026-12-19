@@ -15,10 +15,12 @@
 #           elsewhere), thimsy-pdf-render, thimsy-charge, thimsy-sharefs, thimsy-stage,
 #           libthimsy-shade (check: the grid, the core and the crop; not check-gl), libthimsy-plane
 #           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
-#           Makefile skips where pkg-config finds none of their headers). The stubs, headless and
+#           Makefile skips where pkg-config finds none of their headers) and overlay-z (check: the
+#           core's tests, no libdrm, GL or SDL; MEM_FLOOR_KB=0, as the guard replaces its own
+#           memory floor). The stubs, headless and
 #           shaderc suites run under check-unit-0's guard class, the platform one under
-#           check-compat's, thimsy-btagent's, thimsy-pdf-render's, thimsy-charge's, libthimsy-shade's
-#           and libthimsy-plane's under thimsy-padd's, thimsy-update, thimsy-sharefs and
+#           check-compat's, thimsy-btagent's, thimsy-pdf-render's, thimsy-charge's, libthimsy-shade's,
+#           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-update, thimsy-sharefs and
 #           thimsy-stage under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
@@ -235,6 +237,8 @@ case "$mode" in
     suite libthimsy-shade thimsy-padd -C linux/src/libthimsy-shade check O="$out/libthimsy-shade"
     suite libthimsy-plane thimsy-padd -C linux/src/libthimsy-plane check O="$out/libthimsy-plane"
     suite libthimsy-plane-shell thimsy-padd -C linux/src/libthimsy-plane check-shell O="$out/libthimsy-plane"
+    # overlay-z's core tests (no libdrm/GL/SDL); the guard above replaces its own memory floor.
+    suite overlay-z thimsy-padd -C linux/tools/overlay-z check O="$out/overlay-z" MEM_FLOOR_KB=0
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1

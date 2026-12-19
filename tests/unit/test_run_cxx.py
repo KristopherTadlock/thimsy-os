@@ -118,6 +118,10 @@ class RunCxx(util.TestCase):
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-shade check"), "guard thimsy-padd")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-plane check"), "guard thimsy-padd")
         self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-plane check-shell"), "guard thimsy-padd")
+        self.assertEqual(self.guard_of(log, "-C linux/tools/overlay-z check"), "guard thimsy-padd")
+        # Its own memory floor is off: the guard above replaces it.
+        self.assertTrue([line for line in log if "linux/tools/overlay-z check" in line
+                         and "MEM_FLOOR_KB=0" in line], log)
         # Every component under linux/src with a Makefile that has a check target has its suite.
         src = os.path.join(util.ROOT, "linux", "src")
         for name in sorted(os.listdir(src)):
