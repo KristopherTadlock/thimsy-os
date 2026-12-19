@@ -87,6 +87,13 @@ public:
     void touchDown(float x, float y, int64_t ms);
     void touchMove(float x, float y, int64_t ms);
     NavAction touchUp(int64_t ms);                  // kClose (tap outside), the section move it made, or kNone
+    // The last touchUp was a tap inside the panel (no drag, no fling stopped): where, in layout pixels
+    // (the edit mode selects the row there, wiibmap53).
+    bool tapped(float* x, float* y) const {
+        if (x) *x = mTapX;
+        if (y) *y = mTapY;
+        return mTapped;
+    }
     void touchCancel();
     bool tick(int64_t ms);                          // a fling: true while it moves
     bool flinging() const { return mFling; }
@@ -102,6 +109,8 @@ private:
     // touch
     float mSx = 1, mSy = 1;
     bool mDown = false, mMoved = false, mMulti = false, mStoppedFling = false;
+    bool mTapped = false;
+    float mTapX = 0, mTapY = 0;
     int mAxis = 0;                      // 1 across, 2 up-down
     float mX0 = 0, mY0 = 0, mX = 0, mY = 0, mScroll0 = 0;
     float mVel = 0, mLastPos = 0;       // finger along y, px per ms
@@ -115,6 +124,10 @@ private:
 struct NavConfig {
     Phys back = Phys::kCount;      // Nano's Back on this pad (the one sending BTN_EAST)
     Phys toggle = Phys::kCount;    // table / drawing (the one sending BTN_WEST)
+    // The edit mode's keys (wiibmap53; NavInput ignores them): Nano's OK (BTN_SOUTH) and the button
+    // sending BTN_NORTH ("Edit labels" in the map, "Reset" in edit mode).
+    Phys ok = Phys::kCount;
+    Phys edit = Phys::kCount;
     int repeatDelayMs = 350, repeatMs = 90;
     float deadzone = 0.5f;         // the stick counts past this...
     float release = 0.35f;         // ...and stops below this
