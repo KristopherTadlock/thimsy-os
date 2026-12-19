@@ -6,7 +6,7 @@
 // sensors.accel block (linux/schema/device.d/sensors.schema.json; thimsy-prop derives
 // ro.thimsy.device.accelerometer from it) gets:
 //
-//   sys.thimsy.accel.present  "1" while the named IIO device is there and a sample reads,
+//   sys.thimsy.accel.present  "1" while the declared IIO device is there and a sample reads,
 //                             else "0". With the device flag it is Nano's Cap::Accelerometer, so
 //                             Auto is offered only where this reader can turn the home.
 //   sys.thimsy.accel.turn     the home's turn in degrees (0, 90, 180, 270, in the Screen

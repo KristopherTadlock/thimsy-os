@@ -47,7 +47,13 @@ bool parseConfig(const json::Value& device, Config* out, std::string* err) {
     Config c;
     if (!a["name"].isNull()) {
         c.name = a["name"].asString("");
-        if (c.name.empty() || c.name.find('/') != std::string::npos) {
+        // An IIO name as the schema spells it: anything else (a path, a space) matches no
+        // device's name file and would only leave Auto hidden with no reason in the log
+        // beyond "not there yet".
+        const bool nameOk = !c.name.empty() &&
+            c.name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                     "0123456789_.-") == std::string::npos;
+        if (!nameOk) {
             if (err) *err = "sensors.accel.name is not an IIO device name";
             return false;
         }
@@ -110,6 +116,10 @@ bool readSample(const Sysfs& sysfs, const std::string& dir, const Config& cfg, S
     double sharedScale = 1;
     bool sharedPresent = false;
     if (!readNumber(sysfs, dir + "/in_accel_scale", 1, &sharedScale, &sharedPresent)) return false;
+    // A scale is a positive factor (the mount matrix carries the signs): zero or negative
+    // would leave present reading 1 over a sensor that can never turn the home, or turn it
+    // the wrong way.
+    if (sharedPresent && !(sharedScale > 0)) return false;
     double v[3] = {0, 0, 0};
     bool scaled = sharedPresent;
     const char axes[3] = {'x', 'y', 'z'};
@@ -121,9 +131,11 @@ bool readSample(const Sysfs& sysfs, const std::string& dir, const Config& cfg, S
         double scale = sharedScale, offset = 0;
         bool present = false;
         if (!readNumber(sysfs, chan + "_scale", sharedScale, &scale, &present)) return false;
+        if (present && !(scale > 0)) return false;
         scaled = scaled || present;
         if (!readNumber(sysfs, chan + "_offset", 0, &offset, &present)) return false;
         v[i] = (static_cast<double>(raw) + offset) * scale;
+        if (!isfinite(v[i])) return false;
     }
     Sample s;
     s.x = cfg.mount[0] * v[0] + cfg.mount[1] * v[1] + cfg.mount[2] * v[2];
@@ -205,7 +217,11 @@ class AccelModule : public Module {
     }
 
     void onUevent(Context& ctx, const Uevent&) override {
-        if (declared_ && dir_.empty()) {
+        // A sensor that probes late, and one that goes away or is replaced under a fixed
+        // row (where nothing polls, so present would otherwise stay 1 over a sensor that
+        // is gone). The same device still there is nothing: no re-seed past the stability
+        // run for a uevent that changed nothing.
+        if (declared_ && accel::findDevice(ctx.sysfs(), cfg_) != dir_) {
             discover(ctx, false);
             schedule(ctx);
         }

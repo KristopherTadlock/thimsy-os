@@ -7,13 +7,15 @@
 // arithmetic, the turn for each pose with its flat and diagonal refusals, the stability
 // run, and the module itself: present/turn published, the poll only in Auto, a stable new
 // turn asking for restart-nano only while the home shows on the panel awake with no game,
-// the cooldown, a sensor that probes late or stops reading, and a device without one.
+// the cooldown, a sensor that probes late, stops reading or goes away, a scale that is
+// not a positive factor, and a device without one.
 #include <math.h>
 #include <string>
 
 #include "gtest/gtest.h"
 #include "modules/Accel.h"
 #include "session_sys_fake.h"
+#include "thimsy/uevent.h"
 
 using namespace sessionsys_test;
 
@@ -76,6 +78,7 @@ TEST(AccelRules, ParseTheBlock) {
              R"({"sensors": {"accel": "mxc4005"}})",                         // not an object
              R"({"sensors": {"accel": {"name": ""}}})",
              R"({"sensors": {"accel": {"name": "a/b"}}})",
+             R"({"sensors": {"accel": {"name": "a b"}}})",
              R"({"sensors": {"accel": {"mount_matrix": [1,0,0]}}})",         // not 9
              R"({"sensors": {"accel": {"mount_matrix": [2,0,0, 0,1,0, 0,0,1]}}})",
              R"({"sensors": {"accel": {"mount_matrix": [1,1,0, 0,0,1, 0,0,0]}}})",  // no permutation
@@ -120,11 +123,19 @@ TEST(AccelRules, FindAndReadTheSensor) {
     EXPECT_NEAR(v.x, 9.81, 1e-9);
     EXPECT_NEAR(v.y, 1.0, 1e-9);
 
-    // What does not read: a raw channel's garbage, a scale that is there and bad.
+    // What does not read: a raw channel's garbage, a scale that is there and bad, and a
+    // scale that is not a positive factor (zero would read present over a dead sensor).
     s.write(std::string(kDir) + "/in_accel_y_raw", "garbage\n");
     EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));
     pose(s, 0, 1000, 0);
     s.write(std::string(kDir) + "/in_accel_scale", "fast\n");
+    EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));
+    s.write(std::string(kDir) + "/in_accel_scale", "0\n");
+    EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));
+    s.write(std::string(kDir) + "/in_accel_scale", "-0.00981\n");
+    EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));
+    s.write(std::string(kDir) + "/in_accel_scale", "0.00981\n");
+    s.write(std::string(kDir) + "/in_accel_x_scale", "0\n");
     EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));
 }
 
@@ -255,6 +266,30 @@ TEST(Accel, ASensorThatProbesLateOrStopsReading) {
     pose(rig.svc, 0, 1000, 0);
     rig.advance(accel::kRediscoverMs);
     EXPECT_EQ(rig.svc.store().get(accel::kPresentKey), "1");
+}
+
+TEST(Accel, ASensorThatGoesAwayUnderAFixedRow) {
+    Rig rig;
+    fakeHardware(rig.svc);
+    ASSERT_TRUE(rig.svc.setDevice(kDevice));
+    rig.svc.store().set(accel::kOrientationKey, "landscape");   // nothing polls
+    rig.start(makeAccelModule());
+    ASSERT_EQ(rig.svc.store().get(accel::kPresentKey), "1");
+    Uevent ev;
+    ev.action = "remove";
+    ev.subsystem = "iio";
+    rig.host->uevent(ev);   // still there: nothing changes, no re-seed
+    EXPECT_EQ(rig.svc.store().get(accel::kPresentKey), "1");
+    EXPECT_EQ(rig.svc.store().get(accel::kTurnKey), "0");
+    rig.svc.write(std::string(kDir) + "/name", "gone\n");   // the device went away
+    rig.host->uevent(ev);
+    EXPECT_EQ(rig.svc.store().get(accel::kPresentKey), "0");
+    EXPECT_EQ(rig.svc.store().get(accel::kTurnKey), "");
+    rig.svc.write(std::string(kDir) + "/name", "mxc4005\n");   // and it probes again
+    ev.action = "add";
+    rig.host->uevent(ev);
+    EXPECT_EQ(rig.svc.store().get(accel::kPresentKey), "1");
+    EXPECT_EQ(rig.svc.store().get(accel::kTurnKey), "0");
 }
 
 TEST(Accel, NoAccelerometerNoWork) {

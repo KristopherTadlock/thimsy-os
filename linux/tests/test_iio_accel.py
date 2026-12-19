@@ -37,6 +37,8 @@ class TestSensorsBlock(unittest.TestCase):
         for bad in ({"anything": 1},                             # a field it does not know
                     {"accel": {"anything": 1}},
                     {"accel": {"name": ""}},
+                    {"accel": {"name": "a/b"}},
+                    {"accel": {"name": "a b"}},
                     {"accel": {"name": 3}},
                     {"accel": {"mount_matrix": [1, 0, 0]}},      # not 9
                     {"accel": {"mount_matrix": [2, 0, 0, 0, 1, 0, 0, 0, 1]}},
