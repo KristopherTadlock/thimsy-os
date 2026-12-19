@@ -110,6 +110,61 @@ class Programs(util.TestCase):
                            "OverlayPauseWorker.CloseKillsFrozenWithoutAThawFirst",
                            "OverlayPauseWorker.ASuspendWithNoAnswerStillGetsItsResume")
 
+    def test_a_suspend_that_froze_nothing_is_tried_again(self):
+        """pause53 (Dolphin ran on under the Quick Menu, build 52): NOT_FROZEN is a Retry for a suspend only; it
+        is tried again after 200, 400 and 800 ms and counts as suspended meanwhile (no duplicate); a Resume,
+        a Terminate or a close cancels it, so a game is never frozen after its menu closed; then it gives up;
+        a later ask in the same raise is sent only when the first suspend did not take. single53 (one overlay
+        at a time): one raise is one suspend and its close one resume, also when raises and closes come
+        fast."""
+        self.expect_passed(self.run_program("overlaypause"), "SuspendRetry.NotFrozenIsARetryForASuspendOnly",
+                           "SuspendRetry.TheOverlayAsksAgainOnlyWhenTheFirstSuspendDidNotTake",
+                           "SuspendRetry.CloseKeyNamesForTheLogs")
+
+    def test_the_overlay_asks_again_and_the_worker_waits_for_retries(self):
+        """The wiring a host build can't run: overlayPauseApp's guard asks the queue, the worker sends a due
+        retry and logs a give-up, nano-rescue counts NOT_FROZEN as a failure, the closes are logged with
+        their key."""
+        from tests.unit import test_nano_app_control as appctl
+        patch = util.slurp(PATCH, text=True)
+
+        def text(rel):   # what the patch adds to rel (each of these files may be one the patch only changes)
+            return appctl.added(patch, rel)
+        overlay = arrangement.shipped_text(patch, NANO + "/NanoMenuOverlay.cpp")
+        body = overlay
+        self.assertIn("overlaypause::needsSuspend(mRaiseSuspended,", body)
+        self.assertIn("overlaySwapSuspended(overlaySuspendTarget())", body)
+        self.assertNotIn("if (mRaiseSuspended || !mRaiseFocus.any()) return;", body)
+        # The retry is the firmware GamePause worker's (CU-SYNC54): inline tries at
+        # suspendRetryDelayMs, not nano-144's scheduled queue (slice 5 may schedule them).
+        client = arrangement.shipped_text(patch, NANO + "/platform/firmware/GamePause.cpp")
+        self.assertIn("overlaypause::sentOutcome(op, status)", client)
+        self.assertIn("overlaypause::suspendRetryDelayMs(attempt)", client)
+        self.assertIn("bool waitSent(int timeoutMs) override", client)
+        # single53 (one overlay at a time, owner 2026-12-16): the Button Map never opens over the Quick Menu,
+        # so pause53's "the map asks again" is gone: the chord (bmapChordKey and its body bmapOpenHere,
+        # wiibmap53) neither suspends nor raises anything.
+        bmap_src = arrangement.shipped_text(patch, NANO + "/NanoMenuButtonMap.cpp")
+        for fn in ("bool NanoMenu::bmapChordKey(", "bool NanoMenu::bmapOpenHere("):
+            bmap_open = bmap_src[bmap_src.index(fn):]
+            bmap_open = bmap_open[:bmap_open.index("\n}\n")]
+            self.assertNotIn("overlayPauseApp(", bmap_open, fn)
+            self.assertNotIn("overlayMenuRaised(", bmap_open, fn)
+        self.assertNotIn("bmapAsksSuspendAgain", arrangement.shipped_text(patch, NANO + "/NanoOverlayPause.h"))
+        # The Quick Menu's Button Map row (wiibmap53) closes the Quick Menu and gives the map over the game
+        # alone the map's own raise, as a summon of the map on the raised layer does (the suspend stays asked
+        # for on a single screen; in Dual Screen the map takes the pad unpaused, R2).
+        row = bmap_src[bmap_src.index("void NanoMenu::bmapOpenFromQuickMenu() {"):]
+        row = row[:row.index("\n}\n")]
+        self.assertIn("overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);", row)
+        header = text(NANO + "/NanoAppSuspendClient.h")
+        self.assertIn("constexpr int kNotFrozen = 7;", header)
+        rescue = text(RESCUE)
+        self.assertIn("status == nanoappctl::kOk || status == nanoappctl::kPartial) return CallResult::Ok;", rescue)
+        bmap = text(NANO + "/NanoMenuButtonMap.cpp")
+        self.assertIn('ALOGI("buttonmap: closed by %s', bmap)
+        self.assertIn("overlaypause::closeKeyName(mLastKeyDownCode)", overlay)
+
     def test_dual_screen_touch_only_decision(self):
         """Dual Screen over a game (dualfocus48, D1, R1, R2): the Quick Menu, Applications and power-hold menus are
         touch-only, so they neither freeze the game nor drop its input nor read the pad; a single screen and a
@@ -215,8 +270,71 @@ class NoAppLeft(dual.Sections):
         self.assertIn('String pkg = "";', bridge)
         self.assertIn("if (!pkg.equals(mLastFgPkg)) {", bridge)
         # Every update on the main thread, in order: the listener posts instead of writing.
-        self.assertIn("mMainHandler.post(() -> publishForegroundPackage(pkg));", bridge)
+        self.assertRegex(bridge, r"mMainHandler\.post\(\(\) -> \{\s*clearLeftPackage\(\);\s*publishForegroundPackage\(pkg\);\s*\}\);")
+        # No other one-argument call (one made straight on the listener's binder thread).
+        self.assertEqual(bridge.count("publishForegroundPackage(pkg);"), 1)
         self.assertIn("mMainHandler.post(() -> updateForegroundPackage());", bridge)
+
+    def test_close_app_follows_the_live_task_and_process(self):
+        """closeapp52: fg_pkg also names a stopped task, a dead process, or an app Nano left behind its home;
+        fg_live and left_pkg let Nano and nano-rescue drop it (NanoFocus.h fgGone, leftBehind)."""
+        bridge = self.added("frameworks/base/services/core/java/com/android/server/gamepad/GammapadVibrationBridge.java")
+        self.assertIn('SystemProperties.set("sys.gammaos.gamepad.fg_live", live);', bridge)
+        self.assertIn("} else if (!top.isVisible && !top.isVisibleRequested && !asleepLately()) {", bridge)
+        # Review 52: a top task made not visible by the sleeping display is not gone.
+        self.assertIn("if (pm != null && !pm.isInteractive()) mAsleepSeenMs = now;", bridge)
+        # fg_live goes out before fg_pkg.
+        self.assertLess(bridge.index("publishLive(pkg, top);"), bridge.index('SystemProperties.set("sys.gammaos.gamepad.fg_pkg", pkg);'))
+        self.assertIn('SystemProperties.set("sys.gammaos.nano.left_pkg", "");', bridge)
+        overlay = self.left(OVERLAY)
+        self.assertIn("in.fgGone = overlayFgGone();", overlay)
+        self.assertIn("void NanoMenu::overlayFocusTick() {", overlay)
+        self.assertIn("    overlayFocusTick();\n", overlay)
+        tick = overlay[overlay.index("void NanoMenu::overlayFocusTick() {"):]
+        tick = tick[:tick.index("\n}\n")]
+        # A removed task (exit, force-stop) leaves fg_pkg published and empty: the focus ends too.
+        self.assertIn("} else if (fg.empty()) {\n            gone = overlayFgPublished();", tick)
+        # While fg_pkg names the app, fg_live decides and its pid is noted; once another package is in
+        # front (an app kept behind whose task is the top one now), the noted process decides.
+        # The pid is taken only when two reads in a row give it (fg_live and fg_pkg are two writes: one read
+        # can pair this app with the next app's pid); the raise's own read is only the first of the two.
+        self.assertIn("const int pid = overlayFgLivePid();\n"
+                      "            if (pid != 0 && pid == mRaiseFocusPidSeen) mRaiseFocusPid = pid;\n"
+                      "            mRaiseFocusPidSeen = pid;\n"
+                      "            gone = overlayFgGone();", tick)
+        show_read = overlay[overlay.index("mRaiseFocus = overlayResolveFocus(launcherRaise, &mRaiseNativePid);"):]
+        show_read = show_read[:show_read.index("mRaiseSuspended = false;")]
+        self.assertIn("mRaiseFocusPid = 0;", show_read)
+        self.assertIn("mRaiseFocusPidSeen = (!mRaiseFocus.pkg.empty() &&", show_read)
+        self.assertNotIn("mRaiseFocusPid = (", show_read)
+        # An app that finished (its process may stay cached) while an app kept behind it is in front:
+        # system_server names it in fg_prev_gone once it has no task left; else its noted process decides.
+        self.assertIn('gone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "") == mRaiseFocus.pkg ||\n'
+                      "                   (mRaiseFocusPid > 1 && kill(mRaiseFocusPid, 0) != 0);", tick)
+        self.assertIn('SystemProperties.set("sys.gammaos.gamepad.fg_prev_gone", gone);', bridge)
+        publish = bridge[bridge.index("private void publishForegroundPackage(String pkg, ActivityManager.RunningTaskInfo top) {"):]
+        # Written before fg_pkg, so a reader of fg_pkg then fg_prev_gone sees the value for the change it read.
+        self.assertLess(publish.index("publishPrevGone(mLastFgPkg, pkg);"),
+                        publish.index('SystemProperties.set("sys.gammaos.gamepad.fg_pkg", pkg);'))
+        prev = bridge[bridge.index("private void publishPrevGone(String old, String now) {"):]
+        prev = prev[:prev.index("\n    }\n")]
+        # Still a task: "" (a value from an earlier exit never ends a later focus), and watched until it goes.
+        self.assertIn("if (hasTask(old)) {\n                mPrevPkg = old;\n                gone = \"\";", prev)
+        self.assertIn('if (now.equals(gone)) gone = "";', prev)
+        # Looked at again on each update (the poll every second) while it still has a task.
+        self.assertIn("if (!mPrevPkg.isEmpty() && !hasTask(mPrevPkg)) {\n                setPrevGone(mPrevPkg);", bridge)
+        has = bridge[bridge.index("private static boolean hasTask(String pkg) {"):]
+        has = has[:has.index("\n    }\n")]
+        self.assertIn("Display.INVALID_DISPLAY", has)
+        self.assertIn("return true;\n        }", has)   # not known: not gone
+        # The noted pid never outlives the focus it was for (and the raise starts it again).
+        self.assertEqual(overlay.count("mRaiseFocus = nanofocus::Focus();"), overlay.count("mRaiseFocusPidSeen = 0;"))
+        self.assertEqual(overlay.count("mRaiseFocus = nanofocus::Focus();") + 1, overlay.count("mRaiseFocusPid = 0;"))
+        # What the raise suspended is resumed while the focus still names it, then the focus ends.
+        self.assertLess(tick.index("overlayPauseApp(false);"), tick.index("mRaiseFocus = nanofocus::Focus();"))
+        self.assertEqual(overlay.count('property_set("sys.gammaos.nano.left_pkg", '), 3)
+        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        self.assertIn("in.focus.fgGone = nanofocus::fgGone(", rescue)
 
     def test_the_overlay_marks_the_home_for_the_rescue(self):
         overlay = self.left(OVERLAY)
