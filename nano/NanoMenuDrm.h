@@ -162,11 +162,15 @@ extern bool sDrmGlRotation;
 extern bool sDrmYFlipForPrime;
 // User-requested orientation correction for panels that scan out mirrored
 // relative to the logical image. Read from persist.gammaos.nano.drm_flip_h
-// and persist.gammaos.nano.drm_flip_v at boot by drmEarlySplash(). Applied
-// to sDrmRotMat in initShaders() so vertex-space rendering is pre-flipped
-// before PRIME scanout, and surfaced to fragment-space FX/XMB shaders via
-// uXFlip and the composed uYFlip so procedural wallpapers stay consistent
-// with the corrected vertex orientation. Defaults false (no-op).
+// and persist.gammaos.nano.drm_flip_v by drmReadFlipProps(): at boot by
+// drmEarlySplash() for the home, and at startScanout by the Linux overlay
+// process, which never splashes (its canvas over a game is flipped as the
+// home is, nanoSetCanvasTurn). Applied to sDrmRotMat in initShaders() so
+// vertex-space rendering is pre-flipped before PRIME scanout, and surfaced
+// to fragment-space FX/XMB shaders via uXFlip and the composed uYFlip so
+// procedural wallpapers stay consistent with the corrected vertex
+// orientation. Defaults false (no-op); cleared where a monitor is shown
+// instead of the panel (the flips correct the panel, never a monitor).
 extern bool sDrmFlipH;
 extern bool sDrmFlipV;
 extern bool sDrmVblankBroken;
@@ -295,6 +299,10 @@ void drmPaceWithoutVsync();
 bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out);
 bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stage);
 void drmRescanDisplays();
+// Read the panel's flip keys (persist.gammaos.nano.drm_flip_h/_v) into sDrmFlipH/sDrmFlipV, as
+// drmEarlySplash does for the home. The overlay process, which starts no splash, calls it at
+// startScanout when its canvas is on the panel (Linux's Display; the host's fake display).
+void drmReadFlipProps();
 void drmEarlySplash(int existingFd = -1);
 // Tear down everything drmEarlySplash() set up: RMFB the dumb buffer fb_ids,
 // DROP_MASTER, close the DRM fd, clear sDrmActive/sDrmDisplays/sDrmZeroCopy,
@@ -379,8 +387,9 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
 // DRM-direct. See the definition in NanoMenuDrm.cpp.
 void nanoSetOverlayRenderRotation(int rot);
 // A canvas Nano draws turned (NanoCanvasTurn.h; the Linux overlay over a portrait panel, ORIENT): its
-// turn (0, 90, 180, 270) and its size. A turn sets sDrmRotMat to the home's install matrix for it
-// (less the scanout y-flip) and sDrmGlRotation; 0 leaves the matrix alone. No-op DRM-direct.
+// turn (0, 90, 180, 270) and its size. A turn, or a panel flip with no turn, sets sDrmRotMat to the
+// home's install matrix for it (less the scanout y-flip, the flips included) and sDrmGlRotation; 0
+// with no flip leaves the matrix alone. No-op DRM-direct.
 void nanoSetCanvasTurn(int deg, int canvasW, int canvasH);
 // The turn of what Nano draws into: the DRM-direct home's (drmContentTurnDeg), else a turned canvas's
 // (0 when neither turns).

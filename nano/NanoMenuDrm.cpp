@@ -1202,6 +1202,29 @@ void drmReleaseEarly() {
 
 static int drmCrtcIndex(int fd, uint32_t crtcId);   // below (drmSetupZeroCopy's)
 
+// GammaOS: Read user-requested flip props. Some panels scan out mirrored
+// relative to the logical image and need a software correction that
+// SurfaceFlinger's install-orientation string can't express. These props
+// are applied on top of sDrmRotationDeg in initShaders() (the home) and in
+// nanoSetCanvasTurn() (the overlay's canvas over a game, which starts no
+// splash: Linux's Display calls this at its startScanout), and their state
+// is surfaced to fragment-space procedural shaders so wallpaper FX stay
+// consistent with the corrected vertex orientation.
+//   persist.gammaos.nano.drm_flip_h : 1 → mirror horizontally (left <-> right)
+//   persist.gammaos.nano.drm_flip_v : 1 → mirror vertically   (top  <-> bottom)
+void drmReadFlipProps() {
+    char flipProp[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.nano.drm_flip_h", flipProp, "0");
+    sDrmFlipH = android::canvasturn::panelFlipOn(flipProp);
+    flipProp[0] = 0;
+    property_get("persist.gammaos.nano.drm_flip_v", flipProp, "0");
+    sDrmFlipV = android::canvasturn::panelFlipOn(flipProp);
+    if (sDrmFlipH || sDrmFlipV) {
+        ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
+              sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
+    }
+}
+
 void drmEarlySplash(int existingFd) {
     int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
     int fd;
@@ -1314,30 +1337,8 @@ void drmEarlySplash(int existingFd) {
         }
     }
 
-    // GammaOS: Read user-requested flip props. Some panels scan out mirrored
-    // relative to the logical image and need a software correction that
-    // SurfaceFlinger's install-orientation string can't express. These props
-    // are applied on top of sDrmRotationDeg in initShaders(), and their state
-    // is surfaced to fragment-space procedural shaders so wallpaper FX stay
-    // consistent with the corrected vertex orientation.
-    //   persist.gammaos.nano.drm_flip_h : 1 → mirror horizontally (left <-> right)
-    //   persist.gammaos.nano.drm_flip_v : 1 → mirror vertically   (top  <-> bottom)
-    {
-        char flipProp[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.nano.drm_flip_h", flipProp, "0");
-        sDrmFlipH = (flipProp[0] == '1' || flipProp[0] == 't' ||
-                     flipProp[0] == 'T' || flipProp[0] == 'y' ||
-                     flipProp[0] == 'Y');
-        flipProp[0] = 0;
-        property_get("persist.gammaos.nano.drm_flip_v", flipProp, "0");
-        sDrmFlipV = (flipProp[0] == '1' || flipProp[0] == 't' ||
-                     flipProp[0] == 'T' || flipProp[0] == 'y' ||
-                     flipProp[0] == 'Y');
-        if (sDrmFlipH || sDrmFlipV) {
-            ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
-                  sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
-        }
-    }
+    // The panel's flip correction (drmReadFlipProps above; the overlay reads it at its startScanout).
+    drmReadFlipProps();
 
     // The platform's output is a monitor (DISP-OUT): the install orientation and the flips correct
     // the built-in panel, never a monitor, which is shown as it is.
@@ -1623,8 +1624,7 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
     // user Display Rotation must NOT get it, or that one orientation comes out
     // mirrored/upside-down while every other rotation is correct.
     if (deg == 0 && sDrmRotationDeg == 0) { out[1] = -out[1]; out[3] = -out[3]; }
-    if (sDrmFlipH) { out[0] = -out[0]; out[2] = -out[2]; }
-    if (sDrmFlipV) { out[1] = -out[1]; out[3] = -out[3]; }
+    android::canvasturn::applyPanelFlips(out, sDrmFlipH, sDrmFlipV);
 }
 
 // GammaOS hardware rotation key (force-SF home): nano's own SurfaceFlinger layer is NOT turned
@@ -1656,7 +1656,10 @@ void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
     sCanvasTurnDeg = d;
     sCanvasW = canvasW;
     sCanvasH = canvasH;
-    if (d == 0) return;
+    // No turn and no panel flip: the identity the canvas has always drawn with. A flip alone still
+    // takes the home's matrix (drmBuildInstallMatrix carries it), as initShaders forces the matrix
+    // path for a flip at a 0-degree install; the scissors key off sDrmGlRotation too.
+    if (d == 0 && !sDrmFlipH && !sDrmFlipV) return;
     float install[4];
     drmBuildInstallMatrix(install, d);
     android::canvasturn::canvasMatrix(install, sDrmRotMat);

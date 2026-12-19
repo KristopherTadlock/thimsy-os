@@ -15,7 +15,7 @@
  */
 
 // nano/NanoCanvasTurn.h: a canvas Nano draws turned, the Linux overlay over a portrait panel
-// (ORIENT, W40-D4a).
+// (ORIENT, W40-D4a), and the panel's flip correction on it (drm_flip_h/_v).
 
 #include "NanoCanvasTurn.h"
 
@@ -25,15 +25,16 @@ namespace ct = android::canvasturn;
 
 namespace {
 
-// drmBuildInstallMatrix's cases with no user flips (NanoMenuDrm.cpp): the rotated cases, and the
-// 0-degree install's PRIME y-flip.
-void install(int deg, float out[4]) {
+// drmBuildInstallMatrix's cases (NanoMenuDrm.cpp): the rotated cases, the 0-degree install's PRIME
+// y-flip, and the panel's flips on top (applyPanelFlips, as drmBuildInstallMatrix composes them).
+void install(int deg, float out[4], bool flipH = false, bool flipV = false) {
     switch (deg) {
         case 90:  out[0] = 0.0f;  out[1] = -1.0f; out[2] = 1.0f;  out[3] = 0.0f;  break;
         case 180: out[0] = -1.0f; out[1] = 0.0f;  out[2] = 0.0f;  out[3] = -1.0f; break;
         case 270: out[0] = 0.0f;  out[1] = 1.0f;  out[2] = -1.0f; out[3] = 0.0f;  break;
         default:  out[0] = 1.0f;  out[1] = -0.0f; out[2] = 0.0f;  out[3] = -1.0f; break;
     }
+    ct::applyPanelFlips(out, flipH, flipV);
 }
 
 struct Ndc {
@@ -94,6 +95,76 @@ TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPicture) {
             EXPECT_FLOAT_EQ(a.y, b.y) << deg;
         }
     }
+}
+
+// The flip keys as drmEarlySplash reads them (drmReadFlipProps): 1, t, T, y, Y on; the rest off.
+TEST(CanvasTurn, PanelFlipOnReadsTheKeysAsTheSplashDoes) {
+    EXPECT_TRUE(ct::panelFlipOn("1"));
+    EXPECT_TRUE(ct::panelFlipOn("true"));
+    EXPECT_TRUE(ct::panelFlipOn("T"));
+    EXPECT_TRUE(ct::panelFlipOn("yes"));
+    EXPECT_TRUE(ct::panelFlipOn("Y"));
+    EXPECT_FALSE(ct::panelFlipOn("0"));
+    EXPECT_FALSE(ct::panelFlipOn(""));
+    EXPECT_FALSE(ct::panelFlipOn("false"));
+    EXPECT_FALSE(ct::panelFlipOn("on"));
+}
+
+// A flip mirrors its row of the matrix (initShaders' and drmBuildInstallMatrix's composition).
+TEST(CanvasTurn, ApplyPanelFlipsMirrorsEachRow) {
+    float m[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    ct::applyPanelFlips(m, false, false);
+    EXPECT_FLOAT_EQ(m[0], 1.0f);
+    EXPECT_FLOAT_EQ(m[3], 4.0f);
+    ct::applyPanelFlips(m, true, false);
+    EXPECT_FLOAT_EQ(m[0], -1.0f);
+    EXPECT_FLOAT_EQ(m[1], 2.0f);
+    EXPECT_FLOAT_EQ(m[2], -3.0f);
+    EXPECT_FLOAT_EQ(m[3], 4.0f);
+    ct::applyPanelFlips(m, false, true);
+    EXPECT_FLOAT_EQ(m[0], -1.0f);
+    EXPECT_FLOAT_EQ(m[1], -2.0f);
+    EXPECT_FLOAT_EQ(m[2], -3.0f);
+    EXPECT_FLOAT_EQ(m[3], -4.0f);
+}
+
+// With a flip set, the copied canvas is still the home's picture point for point, at every turn:
+// the overlay over a game faces and mirrors the way the home does.
+TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPictureWithFlips) {
+    const Ndc points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {-0.5f, 0.75f}, {0.25f, -1.0f}};
+    for (int deg : {0, 90, 180, 270}) {
+        for (bool flipH : {false, true}) {
+            for (bool flipV : {false, true}) {
+                float home[4], canvas[4];
+                install(deg, home, flipH, flipV);
+                ct::canvasMatrix(home, canvas);
+                for (const Ndc& p : points) {
+                    const Ndc a = times(home, p);
+                    const Ndc b = copied(times(canvas, p));
+                    EXPECT_FLOAT_EQ(a.x, b.x) << deg << " h=" << flipH << " v=" << flipV;
+                    EXPECT_FLOAT_EQ(a.y, b.y) << deg << " h=" << flipH << " v=" << flipV;
+                }
+            }
+        }
+    }
+}
+
+// A flip with no turn (a landscape panel that scans out mirrored): the canvas matrix is the mirror
+// itself, so nanoSetCanvasTurn takes it instead of leaving the identity.
+TEST(CanvasTurn, AFlipWithNoTurnIsTheMirror) {
+    float home[4], canvas[4];
+    install(0, home, true, false);
+    ct::canvasMatrix(home, canvas);
+    EXPECT_FLOAT_EQ(canvas[0], -1.0f);
+    EXPECT_FLOAT_EQ(canvas[1], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[2], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[3], 1.0f);
+    install(0, home, false, true);
+    ct::canvasMatrix(home, canvas);
+    EXPECT_FLOAT_EQ(canvas[0], 1.0f);
+    EXPECT_FLOAT_EQ(canvas[1], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[2], 0.0f);
+    EXPECT_FLOAT_EQ(canvas[3], -1.0f);
 }
 
 // At no turn the canvas matrix is the identity the overlay has always drawn with.
