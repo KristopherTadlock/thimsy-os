@@ -4,7 +4,9 @@
 //! docs/protocol-samples) see the same lines the app does.
 
 use crate::catalog::{Catalog, InstallSupport};
+use crate::error::EngineError;
 use crate::host::Host;
+use crate::Code;
 use crate::i18n::tr;
 use crate::{bl31, detect, drivers, flash, job, resolve, preseed, runlog, sdcard, storage, Reporter};
 use anyhow::{bail, Context, Result};
@@ -355,14 +357,42 @@ fn dispatch(
             out(json!({"type": "result", "ok": true}));
         }
         Command::Bl31 { fit, bl31: src, out: out_path } => {
+            let meta = std::fs::metadata(&fit)?;
+            if !meta.is_file() || meta.len() > bl31::UBOOT_PARTITION_BYTES as u64 {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    "the FIT is not a regular file within the uboot partition size",
+                )
+                .into());
+            }
             let blob = std::fs::read(&fit)?;
             match (src, out_path) {
                 (Some(src), Some(out_path)) => {
+                    let same = |a: &std::path::Path, b: &std::path::Path| {
+                        std::fs::canonicalize(a).ok().is_some_and(|x| {
+                            std::fs::canonicalize(b).ok().as_ref() == Some(&x)
+                        })
+                    };
+                    if same(&out_path, &fit) || same(&out_path, &src) {
+                        return Err(EngineError::new(
+                            Code::BadInput,
+                            "--out must not overwrite the FIT or the BL31 source",
+                        )
+                        .into());
+                    }
                     let segs = bl31::read_source(&src)?;
                     let new = bl31::swap(&blob, &segs, Some(bl31::UBOOT_PARTITION_BYTES))?;
                     crate::util::write_atomic(&out_path, &new)?;
+                    let sha = crate::util::sha256_file(&out_path, |_, _| {})?;
+                    if sha != crate::util::sha256_hex(&new) {
+                        return Err(EngineError::new(
+                            Code::VerifyFailed,
+                            "the written FIT did not read back as written",
+                        )
+                        .into());
+                    }
                     out(json!({"type": "result", "ok": true, "out": out_path,
-                        "segments": segs.len(), "bytes": new.len()}));
+                        "segments": segs.len(), "bytes": new.len(), "sha256": sha}));
                 }
                 (None, None) => {
                     let bad = bl31::check_hashes(&blob)?;

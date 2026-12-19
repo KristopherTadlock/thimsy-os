@@ -297,12 +297,25 @@ fn build_fdt(root: &Node, rsv: &[(u64, u64)], pad_to: usize) -> Vec<u8> {
     out
 }
 
-/// One BL31 image: load address, entry point, bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One BL31 image: load address, entry point, bytes. Debug never
+/// prints the bytes: segment contents are the unit's own firmware.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Segment {
     pub load: u64,
     pub entry: u64,
     pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for Segment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Segment {{ load: {:#x}, entry: {:#x}, data: {} bytes }}",
+            self.load,
+            self.entry,
+            self.data.len()
+        )
+    }
 }
 
 fn image_data(blob: &[u8], fdt_size: usize, node: &Node) -> Result<Vec<u8>> {
@@ -431,6 +444,13 @@ pub fn fit_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     });
     let mut out = Vec::new();
     for n in nodes {
+        // Raw bytes labelled compressed would not boot; compressed
+        // bytes labelled raw would not either. Refuse both.
+        if let Some(c) = n.text("compression") {
+            if c != "none" {
+                bail!("BL31 image {:?} is compressed ({c}); not handled", n.name);
+            }
+        }
         let load = n
             .num("load")?
             .with_context(|| format!("BL31 image {:?} has no load address", n.name))?;
@@ -571,6 +591,10 @@ pub fn read_source(path: &Path) -> Result<Vec<Segment>> {
     if path.is_dir() {
         return read_extract(path);
     }
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() || meta.len() > UBOOT_PARTITION_BYTES as u64 {
+        bail!("{} is not a BL31 source file within the uboot partition size", path.display());
+    }
     let blob = std::fs::read(path)?;
     if blob.starts_with(b"\x7fELF") {
         return elf_segments(&blob);
@@ -592,6 +616,11 @@ pub fn read_source(path: &Path) -> Result<Vec<Segment>> {
 }
 
 fn new_bl31_nodes(template: &Node, segs: &[Segment], external: bool) -> Result<Vec<Node>> {
+    if let Some(c) = template.text("compression") {
+        if c != "none" {
+            bail!("the template BL31 image is compressed ({c}); raw segments cannot take its place");
+        }
+    }
     let mut nodes = Vec::new();
     for (i, s) in segs.iter().enumerate() {
         let mut n = Node {

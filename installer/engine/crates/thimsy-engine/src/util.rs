@@ -214,16 +214,44 @@ pub fn add(a: u64, b: u64) -> Result<u64> {
 
 /// Atomically writes a small file (write to `<name>.tmp`, then rename).
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    // Exclusive temporary: a pre-planted link at a predictable name
+    // is never followed or truncated.
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = std::path::PathBuf::from(tmp);
-    {
-        let mut f = File::create(&tmp)?;
+    tmp.push(format!(".tmp.{}", std::process::id()));
+    let mut tmp = std::path::PathBuf::from(tmp);
+    let mut f = None;
+    for n in 0..16 {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => {
+                f = Some(file);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let mut t = path.as_os_str().to_owned();
+                t.push(format!(".tmp.{}-{n}", std::process::id()));
+                tmp = std::path::PathBuf::from(t);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut f = f.ok_or_else(|| anyhow::anyhow!("cannot create a temporary beside {}", path.display()))?;
+    let result = (|| -> Result<()> {
         f.write_all(data)?;
         f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        if let Some(parent) = path.parent() {
+            if let Ok(d) = File::open(parent) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    result
 }
 
 pub fn human_bytes(n: u64) -> String {
