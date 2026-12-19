@@ -829,6 +829,7 @@ private:
     void startSettingsValueRefresh();
     std::string getSettingsCachedValue(int nodeIdx) const;
     void settingsToggleValue(int nodeIdx);
+    void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
     void settingsCycleListValue(int nodeIdx, int direction);
     void settingsSetTextValue(int nodeIdx, const std::string& val);
     // Gamepad > External Controllers (OA-77; the owner's 2026-12-06 answer): the PS3 menus' External
@@ -3774,6 +3775,7 @@ private:
                        const char* spec, const char* desc = nullptr);
     bool quickAppBehind() const;
     bool quickCloseRowShown() const;   // Close Game / Close App shows (PLAN.md section 2.1)
+    nanoclose::LiveFacts closeLiveFacts() const;   // the seam's facts for the row (LaunchWatch)
     int quickMenuLandingRow() const;   // the row a Quick Menu raise lands on (D11)
     void quickMenuRefresh();   // Kiosk Mode moved its row
     void quickMenuRebuildKeepCursor();   // quickMenuRefresh, each cursor kept on its row (closerow52)

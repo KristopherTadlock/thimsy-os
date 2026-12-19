@@ -899,6 +899,15 @@ class GamePause {
     // where the driver can tell).
     virtual void pause(const std::string& package, int pid, unsigned reasons) = 0;
     virtual void resume() = 0;
+    // resume, but only the game named: a main screen change's waiting resume (NanoMenuOverlay.cpp's
+    // swapResumeWait) must not thaw a different game a newer raise holds (SYNC54 slice 5). A game
+    // that is not held, or another game held, is left as it is. Any thread; returns at once.
+    virtual void resumeTarget(const std::string& package, int pid) = 0;
+    // The worker's read-back: this game is held now, or a suspend of it is scheduled to be tried
+    // again (the firmware's busy-binder retry), so the ask still stands. The menu asks instead of
+    // reckoning from its own flags (overlaySwapSuspended; needsSuspend's clientEffective). Any
+    // thread; reads the platform's own state and does not block.
+    virtual bool held(const std::string& package, int pid) = 0;
 
     // The game is closing while paused (Close Game, Kill All, a launch over it, a power-off, the
     // microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only lets

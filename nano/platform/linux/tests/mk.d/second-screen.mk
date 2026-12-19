@@ -6,4 +6,4 @@
 # seam's GPU side (SecondScreenSeam.cpp: buffers, the copy, the EGL surface) needs EGL and GLES and is
 # not built here (G10 checks it).
 PLAT_TESTS += secondscreen_test
-PLAT_SRCS_secondscreen_test := display/SecondScreen.cpp display/Display.cpp display/PanelOrientation.cpp
+PLAT_SRCS_secondscreen_test := display/SecondScreen.cpp display/Display.cpp display/PanelOrientation.cpp Dock.cpp

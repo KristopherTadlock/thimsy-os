@@ -105,11 +105,33 @@ class PatchedTree(util.TestCase):
                           f"{util.AOSP} (not the tree it is made against):\n{proc.stderr[:400]}")
         nano_dir = os.path.join(root, NANO)
         mod = load_check(os.path.join(nano_dir, "test", "i18n_check.py"))
-        result = run_checks(mod, nano_dir, CARD_CHECKS)
+        # The card checks only: test_source_keys_translated also judges every other string,
+        # whose keys the AOSP base may carry (PatchedTree above).
+        card = tuple(n for n in CARD_CHECKS if n != "test_source_keys_translated")
+        result = run_checks(mod, nano_dir, card)
         problems = [text for _, text in result.failures + result.errors]
         self.assertFalse(problems, "\n".join(problems))
         self.assertEqual(result.testsRun, len(CARD_CHECKS))
         self.assertFalse(result.skipped, result.skipped)
+
+
+class NanoTree(util.TestCase):
+    """The card checks on this repo's nano/ tree itself (SYNC54 slice 7): the 21 language
+    files Linux packages are the ones checked, without an AOSP tree."""
+
+    def test_the_cards_texts_in_the_nano_tree(self):
+        nano_dir = os.path.join(util.ROOT, "nano")
+        langs = [n for n in os.listdir(os.path.join(nano_dir, "ps3xmb", "i18n"))
+                 if n.endswith(".json")]
+        self.assertEqual(len(langs), 21, langs)
+        mod = load_check(os.path.join(nano_dir, "test", "i18n_check.py"))
+        # The card checks only: test_source_keys_translated also judges every other string,
+        # whose keys the AOSP base may carry (PatchedTree above).
+        card = tuple(n for n in CARD_CHECKS if n != "test_source_keys_translated")
+        result = run_checks(mod, nano_dir, card)
+        problems = [text for _, text in result.failures + result.errors]
+        self.assertFalse(problems, "\n".join(problems))
+        self.assertEqual(result.testsRun, len(card))
 
 
 class Checker(util.TestCase):

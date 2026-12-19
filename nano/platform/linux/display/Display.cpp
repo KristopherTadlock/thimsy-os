@@ -51,7 +51,9 @@
 #include "NanoCanvasTurn.h"     // canvasturn::homeTurnFor (ORIENT W40-D4b)
 #include "NanoDisplayColour.h"  // DISPLAY-2
 #include "NanoDisplayTarget.h"  // nanodisplay::kArrangedProp
+#include "NanoDockState.h"      // the ghost-on-wake rule (SYNC54 slice 6)
 #include "NanoFrameFlag.h"      // FrameFlag::wake: a new output named (followRoute)
+#include "platform/seams/Dock.h"   // the session's DRM facts for that rule
 
 namespace nanolinux {
 namespace display {
@@ -391,10 +393,20 @@ class LinuxDisplay : public nanoplat::Display {
         ALOGI("rotation: %d degrees (from %s)", deg, source);
     }
 
-    // The output the session names: a connector name, or "" for the panels (also "panel" and unset).
+    // The output the session names: a connector name, or "" for the panels (also "panel" and
+    // unset). A named monitor whose connector the DRM facts say is gone (the dock removed
+    // while asleep) is a ghost: the panel, until the session names a real output
+    // (NanoDockState.h's shared rule; the session supplies the facts, Dock seam).
     static std::string namedOutput() {
         const std::string named = trimmed(prop(kOutputKey));
-        return named == kPanelOutput ? std::string() : named;
+        if (named == kPanelOutput || named.empty()) return std::string();
+        const nanoseam::dock::Facts f = nanoseam::dock::facts();
+        const android::nanodock::WakeFacts wake{f.known, f.monitorNamed, f.monitorConnected};
+        if (f.monitor == named && android::nanodock::ghostMonitor(wake)) {
+            ALOGI("output: %s is named but not connected (a ghost): the panel", named.c_str());
+            return std::string();
+        }
+        return named;
     }
 
     // What Nano shows now, as it publishes it.

@@ -1181,6 +1181,21 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
     return "";
 }
 
+// Airplane Mode, from either row (the Settings tree's toggle and the XMB menu's): the radios
+// through platform/seams/Radios.h (the firmware runs cmd connectivity airplane-mode; Linux
+// turns the radios through SystemActions), off the render thread (PARITY PA-89, CU-W40-C8-2).
+// One at a time, latest toggle wins (settingrows::LatestToggle): a superseded toggle applies
+// nothing, so the radios cannot end opposite the row.
+void NanoMenu::airplaneModeApply(bool on) {
+    static settingrows::LatestToggle latest;
+    const unsigned gen = latest.next();
+    std::thread([on, gen] {
+        static std::mutex order;
+        std::lock_guard<std::mutex> lk(order);
+        if (latest.current(gen)) nanoseam::radios::setAirplaneMode(on);
+    }).detach();
+}
+
 void NanoMenu::settingsToggleValue(int nodeIdx) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
     const auto& n = mSettingsNodes[nodeIdx];
@@ -1203,20 +1218,9 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
         std::lock_guard<std::mutex> lk(mSettingsValueMutex);
         mSettingsValueCache[nodeIdx] = newVal;
     }
-    // Airplane Mode turns the radios off and back as the Quick Menu's toggle does, off the render
-    // thread (PARITY PA-89, CU-W40-C8-2). One at a time, latest toggle wins (nano-144 review 52):
-    // two quick toggles' threads could otherwise run out of order and leave the radios the
-    // opposite of the row, so a superseded toggle applies nothing.
-    if (effect == settingrows::ToggleEffect::AirplaneMode) {
-        const bool on = !isOn;
-        static std::atomic<unsigned> airplaneGen{0};
-        const unsigned gen = ++airplaneGen;
-        std::thread([on, gen] {
-            static std::mutex order;
-            std::lock_guard<std::mutex> lk(order);
-            if (gen == airplaneGen.load()) nanoseam::radios::setAirplaneMode(on);
-        }).detach();
-    }
+    // Airplane Mode turns the radios off and back as the Quick Menu's toggle does
+    // (airplaneModeApply, shared with the XMB row).
+    if (effect == settingrows::ToggleEffect::AirplaneMode) airplaneModeApply(!isOn);
     // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
     // grouping is baked into each system's cache; a stale cache would keep the old
     // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
