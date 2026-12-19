@@ -17,7 +17,7 @@ NanoButtonMapNano_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp N
 NanoButtonMapReaders_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoButtonMap_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoCanvasTurn_test	-	-
-NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsHeal.cpp	@ps3xmb
+NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsHeal.cpp platform/firmware/StorageNames.cpp	@ps3xmb
 NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-
 NanoCpuRaster_test	NanoCpuRaster.cpp	-
@@ -38,9 +38,9 @@ NanoHotkeyCombo_test	NanoJson.cpp	-
 NanoI18n_test	NanoJson.cpp NanoI18n.cpp	-
 NanoIdlePolicy_test	-	-
 NanoJson_test	NanoJson.cpp	-
-NanoLaunchDisk_test	NanoLaunch.cpp	-
+NanoLaunchDisk_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoLaunchGuard_test	-	-
-NanoLaunch_test	NanoJson.cpp NanoLaunch.cpp	@ps3xmb
+NanoLaunch_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	@ps3xmb
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
 NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
@@ -68,7 +68,7 @@ NanoRescueProcs_test	-	-
 NanoRescueShm_test	-	-
 NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
-NanoRomSeed_test	NanoRomSeed.cpp	-
+NanoRomSeed_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp	-
 NanoRumbleRoute_test	-	-
 NanoScrapePlan_test	-	-
 NanoScreenChoice_test	-	-
@@ -91,7 +91,7 @@ NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
 NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
-esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp	-
+esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoProxyKey_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
