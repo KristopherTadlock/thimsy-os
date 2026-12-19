@@ -111,6 +111,14 @@ TEST_F(OrientationHomeTest, AutoTurnsByTheAccelerometer) {
     property_set("sys.thimsy.accel.turn", "90");
     EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "landscape"));
     EXPECT_EQ(gRestarts, 2);   // Auto's 90 to Landscape
+    // No turn published (the sensor went away): Auto is Landscape's turn, as Display reads it.
+    property_set("sys.thimsy.accel.turn", "");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "auto"));
+    EXPECT_EQ(gRestarts, 2);
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 3);
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "auto"));
+    EXPECT_EQ(gRestarts, 4);   // Portrait's home, Auto's unpublished Landscape
 }
 
 TEST_F(OrientationHomeTest, OnAMonitorTheTurnWaitsForThePanel) {

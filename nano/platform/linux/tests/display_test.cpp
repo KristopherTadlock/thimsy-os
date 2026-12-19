@@ -521,6 +521,22 @@ TEST_F(DisplayTest, AutoTurnsTheHomeByTheAccelerometer) {
     EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "0");
 }
 
+// IIO-ACCEL: a take-back (the monitor re-splash, a route move) reads Auto's turn again and
+// publishes it, so the Accel module does not restart Nano for a turn the home already shows;
+// NanoMenu takes the size again on that path (monitorOutputTick).
+TEST_F(DisplayTest, AutoReadsTheTurnAgainAtATakeBack) {
+    property_set("persist.gammaos.nano.orientation", "auto");
+    property_set("sys.thimsy.accel.turn", "0");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "0");
+    property_set("sys.thimsy.accel.turn", "270");   // turned while the child held the panel
+    ASSERT_TRUE(d->releaseForChild());
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.homeTurn, 270);
+    EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "270");
+}
+
 TEST_F(DisplayTest, TheScreenOrientationKeepsItsTurnAfterAGame) {
     property_set("persist.gammaos.nano.orientation", "portrait");
     std::unique_ptr<nanoplat::Display> d = make();
