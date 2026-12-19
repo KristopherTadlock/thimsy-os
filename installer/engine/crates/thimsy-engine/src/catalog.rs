@@ -471,16 +471,23 @@ impl Catalog {
     fn validate(&self) -> Result<()> {
         let mut folders = std::collections::HashSet::new();
         for s in &self.systems {
+            // The card is case-insensitive and FAT-shaped: folders that
+            // differ only by case, or carry illegal characters, would
+            // collide or fail on the card.
             if s.folder.is_empty()
-                || s.folder.contains(['/', '\\'])
+                || s.folder.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                || s.folder.ends_with(['.', ' '])
                 || s.folder == "."
                 || s.folder == ".."
-                || !folders.insert(&s.folder)
+                || !folders.insert(s.folder.to_lowercase())
             {
                 bail!("bad or duplicate system folder {:?}", s.folder);
             }
             for e in &s.extensions {
-                if !e.starts_with('.') || e.len() < 2 {
+                if !e.starts_with('.')
+                    || e.len() < 2
+                    || !e[1..].bytes().all(|b| b.is_ascii_alphanumeric())
+                {
                     bail!("system {}: bad extension {e:?}", s.folder);
                 }
             }
@@ -574,6 +581,24 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_systems_match_nanos_list() {
+        // systems.yaml is generated from mods/nano-systems.txt by
+        // installer/tools/gen_systems.py; this holds it current.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../mods/nano-systems.txt");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let want: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| l.split_whitespace().next().unwrap())
+            .collect();
+        let c = Catalog::bundled().unwrap();
+        let got: Vec<&str> = c.systems.iter().map(|s| s.folder.as_str()).collect();
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn bundled_catalog_loads() {

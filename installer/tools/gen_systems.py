@@ -6,6 +6,7 @@ not define the card). Only the ROMs folder name and, where the list gives
 them, the extensions are carried; everything else stays Nano's business.
 Run from the repository root; a unit test holds the output current.
 """
+import json
 import pathlib
 import re
 import sys
@@ -14,14 +15,31 @@ root = pathlib.Path(__file__).resolve().parents[2]
 src = root / "mods" / "nano-systems.txt"
 out = root / "installer" / "catalog" / "systems.yaml"
 
+if sys.argv[1:] not in ([], ["--check"]):
+    print(__doc__)
+    print("usage: gen_systems.py [--check]")
+    sys.exit(2)
+
 systems = []
-for line in src.read_text().splitlines():
+seen = set()
+for line in src.read_text(encoding="utf-8").splitlines():
     line = line.strip()
     if not line or line.startswith("#"):
         continue
     folder = line.split()[0]
-    m = re.search(r"\bexts=(\S+)", line)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", folder):
+        print(f"nano-systems.txt: bad folder name {folder!r}")
+        sys.exit(1)
+    if folder.lower() in seen:
+        print(f"nano-systems.txt: duplicate folder {folder!r}")
+        sys.exit(1)
+    seen.add(folder.lower())
+    m = re.search(r"(?:^|\s)exts=(\S+)", line)
     exts = m.group(1).split(",") if m else []
+    for e in exts:
+        if not re.fullmatch(r"\.[A-Za-z0-9]+", e):
+            print(f"nano-systems.txt: bad extension {e!r} for {folder}")
+            sys.exit(1)
     systems.append((folder, exts))
 
 lines = [
@@ -30,15 +48,20 @@ lines = [
     "systems:",
 ]
 for folder, exts in systems:
+    # JSON strings are YAML strings: quoted, so a name can never break
+    # or inject into the generated file.
     if exts:
-        lines.append(f"  - {{ folder: {folder}, extensions: [{', '.join(exts)}] }}")
+        lines.append(
+            f"  - {{ folder: {json.dumps(folder)}, "
+            f"extensions: [{', '.join(json.dumps(e) for e in exts)}] }}"
+        )
     else:
-        lines.append(f"  - {{ folder: {folder} }}")
+        lines.append(f"  - {{ folder: {json.dumps(folder)} }}")
 text = "\n".join(lines) + "\n"
-if "--check" in sys.argv:
-    if out.read_text() != text:
+if sys.argv[1:] == ["--check"]:
+    if not out.exists() or out.read_bytes() != text.encode("utf-8"):
         print("installer/catalog/systems.yaml is stale: run installer/tools/gen_systems.py")
         sys.exit(1)
 else:
-    out.write_text(text)
+    out.write_bytes(text.encode("utf-8"))
     print(f"{len(systems)} systems -> {out}")

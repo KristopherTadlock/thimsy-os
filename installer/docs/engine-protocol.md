@@ -76,8 +76,10 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock`, `drivers --install` and `sdcard-write` (not `--dry-run`) write a log file of the run; `catalog`,
-`resolve`, `space`, `detect`, `drivers` without `--install` and `dev` don't.
+`unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`) and
+`storage` (not `--dry-run`) write a log file of the run; `catalog`,
+`resolve`, `space`, `detect`, `drivers` without `--install`, `preseed`,
+`bl31` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
@@ -113,7 +115,8 @@ The first event of a logged run is `log_file` with its path (without
 
 ### When the last line is a `result`
 
-- `build`, `flash`, `unlock`, `drivers`, `clean` and `sdcard-write` (the streaming commands)
+- `build`, `flash`, `unlock`, `drivers`, `clean`, `sdcard-write`,
+  `storage`, `preseed` and `bl31` (the streaming commands)
   always end with a `result` line in JSON mode: `{"type":"result","ok":false}`
   right after an `error` (plus `status`/`detail` for `drivers`, below).
 - `catalog`, `resolve`, `space` and `detect` print one line of their own type
@@ -641,9 +644,13 @@ in Nano's list, `emulator_config/`, `bios/`), copies a pack-in tree
 unique extension from Nano's list; shared extensions are reported in
 `unplaced`, never guessed) and copies BIOS files into `bios/`. It never
 formats and never deletes. `.thimsy-installer.json` on the card records
-what the installer wrote (path + sha256): a pack-in refreshes only its own
-unmodified files; anything else that differs is the user's, kept and
-reported in `kept_changed`. Result carries `folders_made`, `copied`,
+what the installer wrote (path + sha256 + origin): a pack-in refreshes
+only its own unmodified files, the user's ROMs/BIOS never overwrite a
+differing file, and anything else that differs is the user's, kept and
+reported in `kept_changed`. Links are never followed on either side.
+Only a distinctive extension places a ROM by extension (generic ones
+like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
+links and unusable names). Result carries `folders_made`, `copied`,
 `kept_identical`, `kept_changed`, `unplaced`. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
