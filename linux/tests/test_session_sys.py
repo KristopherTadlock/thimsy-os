@@ -308,6 +308,52 @@ class TestD15Swap(WorldCase):
         self.assertEqual(calls_of(self.w, "fallocate"), [])
         self.assertEqual(self.keys(), ("error:the data partition is not mounted", "0"))
 
+    # CU-REVIEW-48: swapfile and swapfile.mb are in the config folder, which nano may write, and
+    # D15swap makes them again while Nano runs. Links planted under both names (the size one
+    # naming this size, so the kept file would have been turned on as it was) are not followed:
+    # fallocate, mkswap and swapon get root's own new file, 0600, and the files the links named
+    # are untouched.
+    @needs_links
+    def test_planted_links_are_not_followed(self) -> None:
+        cfg = self.w.root / "storage/.config/thimsy"
+        victim = self.w.root / "victim"
+        write_lf(victim, "12345\n")     # a number: the fake df reads a swap file's length from it
+        size_victim = self.w.root / "size-victim"
+        write_lf(size_victim, "128\n")
+        os.symlink(str(victim), str(cfg / "swapfile"))
+        os.symlink(str(size_victim), str(cfg / "swapfile.mb"))
+        self.want("512")        # room for 128, as in test_room_decides_the_size
+        self.run_start()
+        self.assertEqual(victim.read_text(encoding="utf-8"), "12345\n")
+        self.assertEqual(size_victim.read_text(encoding="utf-8"), "128\n")
+        self.assertTrue((cfg / "swapfile").is_file() and not (cfg / "swapfile").is_symlink())
+        self.assertEqual((cfg / "swapfile").stat().st_mode & 0o777, 0o600)
+        self.assertTrue((cfg / "swapfile.mb").is_file()
+                        and not (cfg / "swapfile.mb").is_symlink())
+        self.assertEqual((cfg / "swapfile.mb").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.w.read("storage/.config/thimsy/swapfile.mb").strip(), "128")
+        self.assertEqual(calls_of(self.w, "fallocate"),
+                         [["-l", str(128 * 1048576), "/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(calls_of(self.w, "mkswap"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(self.keys(), ("on", "128"))
+
+    # A folder under the swap file's name and a FIFO under the size's: neither is read or kept,
+    # and both names are made again as root's own files (a blocked read of the FIFO would time
+    # the test out).
+    def test_a_planted_folder_and_fifo_are_made_again(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        cfg = self.w.root / "storage/.config/thimsy"
+        (cfg / "swapfile" / "inside").mkdir(parents=True)
+        os.mkfifo(str(cfg / "swapfile.mb"), 0o600)
+        self.want("512")
+        self.run_start()
+        self.assertTrue((cfg / "swapfile").is_file() and not (cfg / "swapfile").is_symlink())
+        self.assertTrue((cfg / "swapfile.mb").is_file()
+                        and not (cfg / "swapfile.mb").is_symlink())
+        self.assertEqual(self.keys(), ("on", "128"))
+
     def test_stop_turns_it_off_and_keeps_the_file(self) -> None:
         self.size_kb(4194304, 3000000)
         self.want("512")

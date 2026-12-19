@@ -67,8 +67,17 @@ TAG=D60firstboot
 RESERVED=8da63339-0007-60c0-c436-083ac8230908
 BASICDATA=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 LOG=$R/run/thimsy/log/firstboot.log
-LOCK=$R/run/thimsy/firstboot.lock
-PROBE=$R/run/thimsy/firstboot.probe
+# The lock, the probe file and the seed mount point are in boot/, root's own
+# folder (0755, S00base's mount_base), not in /run/thimsy itself, which
+# Nano's user may write (1775; CU-REVIEW-48, what CU-REVIEW-2 left). They
+# are made and removed as this runs, beside Nano, so they cannot be made
+# before Nano runs and kept: a name nano made first there was a lock that
+# never opened (mkdir failed, "already running", and the games partition
+# was never made), a probe file dd wrote the disk's bytes through, or a
+# seed folder the new drive was mounted on and the pack-in games copied
+# into, wherever the link led. In boot/ nano can make none of them.
+LOCK=$R/run/thimsy/boot/firstboot.lock
+PROBE=$R/run/thimsy/boot/firstboot.probe
 # The pack-in games (thimsy-packins), and where the new drive is mounted to
 # copy them; Nano's box art index and the key that tells Nano to read it again.
 # The index folder is /data/system/nano_scrape, by its own name: /data is the
@@ -76,7 +85,7 @@ PROBE=$R/run/thimsy/firstboot.probe
 # and seed_index checks where it really is. The new index is written in
 # /storage/.config, which is root's and on the same filesystem, and moved in.
 PACKINS=$R/usr/share/thimsy/pack-ins
-SEED=$R/run/thimsy/firstboot.seed
+SEED=$R/run/thimsy/boot/firstboot.seed
 NANO_INDEX_REL=data/system/nano_scrape
 NANO_INDEX_TMP=$R/storage/.config/.thimsy-nano-index.tmp
 # Root's marker, written (and synced) before the retype when pack-ins were
@@ -731,7 +740,7 @@ firstboot() {
 
 case ${1:-start} in
 start)
-	mkdir -p "$R/run/thimsy/log"
+	mkdir -p "$R/run/thimsy/log" "$R/run/thimsy/boot"
 	if ! mkdir "$LOCK" 2>/dev/null; then
 		thimsy_log $TAG "already running"
 		exit 0

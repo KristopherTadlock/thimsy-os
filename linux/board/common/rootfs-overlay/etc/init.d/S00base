@@ -161,8 +161,9 @@ nano_logs() {
 #   swap.lock, ssh.lock   D15swap's and D50ssh's locks, opened with O_CREAT;
 #   the file /etc/resolv.conf links to (Buildroot's skeleton: in /tmp), which
 #   wpa-action and udhcpc.script write the name servers through.
-# D35bluetooth's lock is in /run. D60firstboot's lock, probe and seed names
-# are made and removed as it runs, so they are not covered here.
+# D35bluetooth's lock is in /run, and D60firstboot's lock, probe and seed
+# names are in boot/ above, root's own folder (CU-REVIEW-48): made and
+# removed as it runs, they could not be made here and kept.
 root_names() {
 	chmod 0700 "$R/run/thimsy/ssh"
 	for _f in swap.lock ssh.lock; do
@@ -455,6 +456,58 @@ persist_files() {
 # boot, not nano's as the plan has it: the persist file is replaced by a
 # rename in it, which needs the folder writable, and the sticky bit keeps nano
 # from renaming root's ssh/ and home/ (whose keys bind_home trusts).
+
+# Root's names in the config folder (CU-REVIEW-48, what CU-REVIEW-2 left):
+# wifi/ and bluetooth/ (D30net's network list and D35bluetooth's pairings,
+# 0700) and the files D20sound and D62fwcheck write through, asound.state
+# (0600), firmware-check and firmware-check.key (0644: Nano reads the
+# result). The folder is root:nano 1770 (nano_owner), so nano can make a
+# name there first and root would write through its link, or keep its
+# folder and hand it the network list or the pairing keys; D30net and
+# D35bluetooth already refused a folder that was not root's, which left the
+# radio off for good. So each is made here, at every boot, before anything
+# runs as nano, and the sticky bit then keeps nano from replacing it. A
+# name that is there but is not root's own file or folder (a link, a FIFO, a
+# folder or file of nano's, left by an earlier boot) is removed and made
+# again: nothing root trusted was ever kept under it, as the scripts that
+# use it refused it or had not run. A root file that is there keeps its
+# contents (the saved mixer state, the last check and its key); an empty
+# one is a first boot, which D20sound and D62fwcheck read as none yet.
+# Not here: swapfile and swapfile.mb, which D15swap deletes and makes again
+# while Nano runs, and firmware-check.tmp, which D62fwcheck moves away.
+# Those three are made by their scripts so that a planted link is not
+# followed (a noclobber create after the old name is removed).
+config_names() {
+	[ -d "$THIMSY_CONFIG" ] || return 0
+	_rc=0
+	for _d in wifi bluetooth; do
+		_p=$THIMSY_CONFIG/$_d
+		if { [ -e "$_p" ] || [ -L "$_p" ]; } && ! thimsy_own_dir "$_p"; then
+			thimsy_warn $TAG "${_p#"$R"} is not root's own folder: removed and made again"
+			rm -rf "$_p" || _rc=1
+		fi
+		[ -d "$_p" ] || mkdir "$_p" 2>/dev/null || _rc=1
+		# g-s as well: a numeric chmod leaves a folder's setgid bit, and a
+		# folder made in a setgid config folder inherits it.
+		thimsy_own_dir "$_p" && chmod 0700 "$_p" && chmod g-s "$_p" || _rc=1
+	done
+	for _f in asound.state:600 firmware-check:644 firmware-check.key:644; do
+		_p=$THIMSY_CONFIG/${_f%:*}
+		_m=${_f##*:}
+		if { [ -e "$_p" ] || [ -L "$_p" ]; } && ! thimsy_own_file "$_p"; then
+			thimsy_warn $TAG "${_p#"$R"} is not root's own file: removed and made again"
+			rm -rf "$_p" || _rc=1
+		fi
+		if [ ! -e "$_p" ]; then
+			# Nothing runs as nano yet, so the name cannot be planted
+			# between the removal and this; noclobber says so anyway.
+			(umask 077 && set -C && : > "$_p") 2>/dev/null || _rc=1
+		fi
+		thimsy_own_file "$_p" && chmod "$_m" "$_p" || _rc=1
+	done
+	return $_rc
+}
+
 nano_owner() {
 	[ -d "$THIMSY_CONFIG" ] || return 0
 	persist_files || return 1
@@ -557,6 +610,7 @@ start)
 	factory_reset
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
 	nano_owner || thimsy_warn $TAG "Nano's trees on /storage stay root's"
+	config_names || thimsy_warn $TAG "root's names in the config folder were not all made"
 	bind_home || thimsy_warn $TAG "/root is not bound to /storage: root's home is read-only"
 	thimsy_mark s00-done
 	;;
