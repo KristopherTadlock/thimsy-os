@@ -59,7 +59,7 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 			-exec rm -rf {} + || exit 1; \
 	done
 	echo "$(THIMSY_PORTMASTER_VERSION)" > $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster/.thimsy-pin
-	for f in portmaster-prepare start run-port; do \
+	for f in portmaster-prepare start run-port gamelist-merge.py; do \
 		$(INSTALL) -D -m 0755 $(THIMSY_PORTMASTER_PKGDIR)/$$f \
 			$(TARGET_DIR)/usr/share/thimsy/portmaster/$$f || exit 1; \
 	done

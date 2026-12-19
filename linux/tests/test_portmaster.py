@@ -217,3 +217,56 @@ class PortMasterScripts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GamelistMerge(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.ports = Path(self._tmp.name) / "ports"
+        (self.ports / "celeste").mkdir(parents=True)
+        (self.ports / "Celeste.sh").write_text("#!/bin/bash\n")
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<gameList><game><path>./Celeste.sh</path><name>Celeste</name>"
+            "<image>./celeste/cover.png</image><desc>Climb.</desc>"
+            "<players>1</players></game></gameList>")
+        (self.ports / "Bare.sh").write_text("#!/bin/bash\n")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def merge(self):
+        import subprocess as sp
+        return sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports)],
+                      capture_output=True, text=True)
+
+    def games(self):
+        import xml.etree.ElementTree as ET
+        root = ET.parse(self.ports / "gamelist.xml").getroot()
+        return {g.findtext("path"): g for g in root.findall("game")}
+
+    def test_merges_gameinfo_and_bare_ports(self) -> None:
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(games["./Celeste.sh"].findtext("name"), "Celeste")
+        self.assertEqual(games["./Celeste.sh"].findtext("image"), "./celeste/cover.png")
+        self.assertEqual(games["./Bare.sh"].findtext("name"), "Bare")
+
+    def test_user_edits_and_unknown_tags_kept(self) -> None:
+        self.merge()
+        text = (self.ports / "gamelist.xml").read_text()
+        text = text.replace("<players>1</players>",
+                            "<players>1</players><favorite>true</favorite>"
+                            "<playcount>7</playcount>")
+        (self.ports / "gamelist.xml").write_text(text)
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste Classic</name></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        game = self.games()["./Celeste.sh"]
+        self.assertEqual(game.findtext("name"), "Celeste Classic")
+        self.assertEqual(game.findtext("favorite"), "true")
+        self.assertEqual(game.findtext("playcount"), "7")
+
+    def test_unreadable_gamelist_left_alone(self) -> None:
+        (self.ports / "gamelist.xml").write_text("not xml")
+        self.assertEqual(self.merge().returncode, 1)
+        self.assertEqual((self.ports / "gamelist.xml").read_text(), "not xml")
