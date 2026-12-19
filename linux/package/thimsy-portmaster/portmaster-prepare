@@ -88,14 +88,21 @@ prepare() {
 	done
 	# After the copy above, so it cannot overwrite this with the zip's tree,
 	# and through a temporary name, so a cut copy leaves the old file whole
-	# (the next start copies again either way). The temporary name is removed
-	# first, so the copy never writes through a link planted there, and the
-	# rename replaces whatever link or file the name itself was.
+	# (the next start copies again either way). The temporary name is this
+	# process's own (two prepares at once, the browser and a port, must not
+	# copy over each other) and is removed first, so the copy never writes
+	# through a link planted there; the rename replaces whatever link or
+	# file the name itself was, and a folder left under it goes first, or
+	# the rename would put the file inside it and no port would source it.
 	if [ -f "$PM_SHARE/mod_Thimsy.txt" ]; then
-		rm -f "$PM_CONTROL/.mod_Thimsy.txt.tmp" || return 1
-		cp "$PM_SHARE/mod_Thimsy.txt" "$PM_CONTROL/.mod_Thimsy.txt.tmp" || return 1
-		chmod 0644 "$PM_CONTROL/.mod_Thimsy.txt.tmp" || return 1
-		mv "$PM_CONTROL/.mod_Thimsy.txt.tmp" "$PM_CONTROL/mod_Thimsy.txt" || return 1
+		local tmp="$PM_CONTROL/.mod_Thimsy.txt.tmp.$$"
+		rm -f "$tmp" || return 1
+		cp "$PM_SHARE/mod_Thimsy.txt" "$tmp" || { rm -f "$tmp"; return 1; }
+		chmod 0644 "$tmp" || { rm -f "$tmp"; return 1; }
+		if [ -d "$PM_CONTROL/mod_Thimsy.txt" ] && [ ! -L "$PM_CONTROL/mod_Thimsy.txt" ]; then
+			rm -rf "$PM_CONTROL/mod_Thimsy.txt" || { rm -f "$tmp"; return 1; }
+		fi
+		mv "$tmp" "$PM_CONTROL/mod_Thimsy.txt" || { rm -f "$tmp"; return 1; }
 	else
 		pm_log "$PM_SHARE/mod_Thimsy.txt is not in the image; ports get no Thimsy platform file"
 	fi
