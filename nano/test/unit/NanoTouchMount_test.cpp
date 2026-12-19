@@ -146,6 +146,45 @@ TEST(TouchMount, ACalibratedMountStillFollowsTheHomesTurn) {
     expectPt(applied(DigitizerMount(), 180, {0.1f, 0.2f}, 180), 0.1f, 0.2f);
 }
 
+// The user's own osk_touch calibration under a turned home (CU-W40-D4-5): with any of its keys
+// on it replaces the platform's mounting (touchMapRaw), and like a mounting given by flags it
+// states the digitizer against the picture with no home turn, so the home's turn is turned back
+// after it. Flags that describe a panel turned by i quarters then land where the turning
+// mounting does on such a panel, for every home turn, as in ACalibratedMountStillFollowsTheHomesTurn.
+TEST(TouchMount, TheUsersOskCalibrationStillFollowsTheHomesTurn) {
+    auto osk = [](bool swap, bool flipX, bool flipY, int homeDeg, Pt p) {
+        nanotouch::applyUserCalibration(swap, flipX, flipY, homeDeg, p.x, p.y);
+        return p;
+    };
+    // The calibrations that are turnBack(i), as in the flags test above.
+    const bool keys[4][3] = {{false, false, false},   // no key: not a calibration (below)
+                             {true, false, true},     // turnBack(1)
+                             {false, true, true},     // turnBack(2)
+                             {true, true, false}};   // turnBack(3)
+    DigitizerMount turning;
+    turning.known = true;
+    turning.turnWithPanel = true;
+    for (int i = 1; i < 4; i++) {
+        for (int h = 0; h < 4; h++) {
+            const int content = ((i + h) % 4) * 90;
+            const Pt want = applied(turning, content, {0.1f, 0.2f}, h * 90);
+            const Pt got = osk(keys[i][0], keys[i][1], keys[i][2], h * 90, {0.1f, 0.2f});
+            EXPECT_FLOAT_EQ(got.x, want.x) << "install " << i * 90 << " home " << h * 90;
+            EXPECT_FLOAT_EQ(got.y, want.y) << "install " << i * 90 << " home " << h * 90;
+        }
+    }
+    // One case by hand: flipX alone, the home turned 180: mirrored, then the half turn, as the
+    // flags mounting of the same shape gives.
+    expectPt(osk(false, true, false, 180, {0.1f, 0.2f}), 0.1f, 0.8f);
+    // No home turn (the firmware, the overlay's canvas, an unturned home): the keys alone,
+    // nano-144's calibration unchanged.
+    expectPt(osk(true, true, false, 0, {0.1f, 0.2f}), 0.8f, 0.1f);
+    // No key on: nothing, whatever the home's turn, so a point the platform's mounting already
+    // turned back is not turned again.
+    expectPt(osk(false, false, false, 90, {0.1f, 0.2f}), 0.1f, 0.2f);
+    expectPt(osk(false, false, false, 180, {0.1f, 0.2f}), 0.1f, 0.2f);
+}
+
 TEST(TouchMount, FlagText) {
     for (const char* t : {"true", "TRUE", "True", "1", "yes", "on", "ON"}) EXPECT_TRUE(nanotouch::flagText(t)) << t;
     for (const char* f : {"", "false", "0", "no", "off", "2", "truthy"}) EXPECT_FALSE(nanotouch::flagText(f)) << f;
