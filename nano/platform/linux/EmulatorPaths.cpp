@@ -96,6 +96,14 @@ bool romSeedInstalledFor(const std::vector<emudefs::Definition>& defs, const emu
     return runnableDefinition(defs, package, facts, root) != nullptr;
 }
 
+std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs, bool state) {
+    const emudefs::Definition* ra = emudefs::libretroFrontend(defs);
+    if (!ra || ra->configHome.empty()) return std::string();
+    std::string home = ra->configHome;
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+    return home + (state ? "/states" : "/saves");
+}
+
 }  // namespace nanolinux
 
 namespace nanoseam {
@@ -197,8 +205,7 @@ std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
 // romseed on Linux (C2): an emulator is installed when its definition can run here, by the rule the
 // BIOS installer uses (romSeedInstalledFor). Of the writers, only RetroArch's has a Linux emulator,
 // and the menu finds its config through the Launcher seam (retroarchFiles); the others are Android
-// apps with no Linux definition, so no settings file is named. RetroArch's "default" folders: none,
-// so beside the content.
+// apps with no Linux definition, so no settings file is named.
 bool romSeedInstalled(const std::string& package) {
     return nanolinux::romSeedInstalledFor(defs(), nanolinux::deviceFacts(), std::string(), package);
 }
@@ -216,7 +223,11 @@ bool romSeedReady() {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     return volumes != nullptr && nanolinux::drivesSettled(*volumes);
 }
-std::string retroarchDefaultSaveDir() { return std::string(); }
-std::string retroarchDefaultStateDir() { return std::string(); }
+// RetroArch's "default" folders on Linux (CU-W40-C1-7): saves/ and states/ beside its config,
+// from its definition (retroarchDefaultDirFor). The shipped retroarch.cfg keeps saves and states
+// beside the ROM (savefiles_in_content_dir, LIBRARY-FORMAT.md 4.17), which overrides these; they
+// are where Nano looks when a user turns that off and leaves the folder "default".
+std::string retroarchDefaultSaveDir() { return nanolinux::retroarchDefaultDirFor(defs(), false); }
+std::string retroarchDefaultStateDir() { return nanolinux::retroarchDefaultDirFor(defs(), true); }
 
 }  // namespace nanoseam

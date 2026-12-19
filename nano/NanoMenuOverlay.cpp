@@ -3279,9 +3279,7 @@ void NanoMenu::overlayLaunchGame() {
                 apk.clear();
             }
         }
-        std::string ime = overlayShellCapture(
-                "settings get secure default_input_method 2>/dev/null");
-        if (ime == "null") ime.clear();
+        const std::string ime = nanoseam::keyboards::defaultId();   // "" when none (Keyboards.h)
         const std::string dataDir = "/data/user/0/com.retroarch.aarch64";
         const std::string ext = "/storage/emulated/0/Android/data/com.retroarch.aarch64/files";
         cmd = "am start -n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture"
