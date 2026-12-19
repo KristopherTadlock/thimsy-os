@@ -5,10 +5,12 @@
 ################################################################################
 
 # PPSSPP at the Android app's version: mods/10-update-emulators.sh ships
-# PPSSPP 1.20.4 (IMPLEMENTATION.md E.3). A git site, because the release
-# tarballs GitHub makes leave out PPSSPP's submodules (FFmpeg, glslang,
+# PPSSPP 2.0 (IMPLEMENTATION.md E.3; SYNC54 slice 4, CU-SYNC54-9). The v2.0
+# tag is upstream's (peeled commit 30ac244e, checked 2026-12-18); the
+# tarball hash stays pending until the first download (ppsspp.hash, G10).
+# A git site, because the release tarballs GitHub makes leave out PPSSPP's submodules (FFmpeg, glslang,
 # SPIRV-Cross and others).
-PPSSPP_VERSION = v1.20.4
+PPSSPP_VERSION = v2.0
 PPSSPP_SITE = https://github.com/hrydgard/ppsspp.git
 PPSSPP_SITE_METHOD = git
 PPSSPP_GIT_SUBMODULES = YES

@@ -14,14 +14,18 @@
  * limitations under the License.
  */
 
-// Apps: stopping an emulator or app and letting it read shared storage, for the shared code that
-// used Android's `am` and `appops` (C1, OA-4 follow-up; CU-W40-C1).
+// Apps: stopping an emulator or app, letting it read shared storage, and starting one in place of
+// another, for the shared code that used Android's `am`, `appops` and `monkey` (C1, OA-4 follow-up;
+// CU-W40-C1; the Control Center's launches, CU-W40-C1-4).
 //
 // Each platform:
 //   Android (platform/firmware/Apps.cpp): the commands the shared code ran before, moved unchanged:
 //     `am force-stop <package>` through the shell (the overlay's and the menus' stops), the same
-//     without a shell and with a time limit (NanoSdMove's stops), and `appops set --uid <package>
-//     MANAGE_EXTERNAL_STORAGE allow` (Move to microSD and the PS3 folder's grants).
+//     without a shell and with a time limit (NanoSdMove's stops), `appops set --uid <package>
+//     MANAGE_EXTERNAL_STORAGE allow` (Move to microSD and the PS3 folder's grants), and the
+//     Control Center's compound stop-then-start commands (NanoControlCenter.cpp's
+//     ccLaunchBottomApp: a dual-stack app full-screen through `monkey`, an app on one panel's
+//     display through `cmd package resolve-activity` and `am start --display`).
 //   Linux (platform/linux/Apps.cpp): no Android packages, so nothing to stop or grant. A launched game
 //     runs only after Nano exits (Launcher::nanoExitsOnLaunch, REV4-1), and the session, not Nano,
 //     owns it then (Close App is GamePause's); every program can read the drives. Each call returns at
@@ -30,8 +34,9 @@
 //     which stops and grants the shared code asked for.
 //
 // Threads: any. forceStop and forceStopWithin block until the stop has run (Android: until `am`
-// returns, within timeoutMs for the second); allowAllFilesAccess blocks until `appops` returns. Never
-// call them from the render loop: the callers run them on their own threads or on a user's action.
+// returns, within timeoutMs for the second); allowAllFilesAccess blocks until `appops` returns; the
+// launches block until their command has run. Never call them from the render loop: the callers
+// run them on their own threads or on a user's action.
 #pragma once
 
 #include <string>
@@ -54,6 +59,40 @@ int forceStopWithin(const std::string& package, int timeoutMs);
 // Android: `appops set --uid <package> MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1`. Linux:
 // nothing (no permission is needed). The host: records "allowAllFilesAccess <package>".
 void allowAllFilesAccess(const std::string& package);
+
+// Starts `package`'s launcher activity on the default display, stopping `stopPackage` first when
+// it is another package ("" stops nothing): the Control Center's dual-stack launch, which replaces
+// whatever app was on top. Android: one shell command, `am force-stop '<stopPackage>' 2>/dev/null;
+// monkey -p '<package>' -c android.intent.category.LAUNCHER 1 2>/dev/null` (the stop left out when
+// there is nothing to stop), as ccLaunchBottomApp ran it. Linux: nothing (no Android packages; the
+// shell gate refused the compound command before, so nothing launched there either). The host:
+// records "launchReplacing <stopPackage> <package>".
+void launchReplacing(const std::string& stopPackage, const std::string& package);
+
+// Starts `package`'s launcher activity on display `display`, stopping `stopPackage` first when it
+// is another package ("" stops nothing): the Control Center's launch of an app on one panel (the
+// bottom panel's, or the top one's when a dual-stack app is replaced). Android: one shell command,
+// `am force-stop '<stopPackage>' 2>/dev/null; ACT=$(cmd package resolve-activity --brief -a
+// android.intent.action.MAIN -c android.intent.category.LAUNCHER '<package>' 2>/dev/null | tail
+// -1); case "$ACT" in */*) am start --display <display> -n "$ACT" 2>/dev/null;; esac`, as
+// ccLaunchBottomApp ran it. Linux: nothing, as launchReplacing. The host: records
+// "launchOnDisplay <stopPackage> <package> <display>".
+void launchOnDisplay(const std::string& stopPackage, const std::string& package, int display);
+
+// Whether `package` is still present as an app the user can see: a visible standard task carrying
+// it as its affinity, or a resumed activity of it (the Control Center's bottom-app exit poll,
+// ccPollBottomAppExit, which debounces three absent answers). Android: one shell command over
+// `dumpsys activity activities`, as the poll ran it. Linux: false (no Android app was launched;
+// the shell gate refused the poll's command before, which read as gone the same way). The host:
+// records "appPresent <package>" and answers true, as if the launched app were still there.
+bool appPresent(const std::string& package);
+
+// The file a plain-app launch's intent is written to for the framework to read
+// (NanoLaunch.h plainAppIntentTabbed; NanoMenu::launchInstalledApp; SYNC54 slice 2):
+// Android "/data/system/nano_launch_intent.txt", as the shared code named it before.
+// Linux "" (no framework intent file: a definition launch starts the program itself).
+// The host: Android's. Any thread; reads nothing.
+const char* plainAppIntentFile();
 
 }  // namespace apps
 }  // namespace nanoseam

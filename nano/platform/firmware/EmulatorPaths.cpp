@@ -117,10 +117,22 @@ std::string romSeedSettingsFile(const std::string& package) {
         {"me.magnum.melondualds",
          "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml"},
         {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml"},
+        {"com.joeysretro.joey64",
+         "/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb"},
+        {"org.mupen64plusae.v3.fzurita", "/data/data/org.mupen64plusae.v3.fzurita/files/romInfoCache.cfg"},
+        {"org.devmiyax.yabasanshioro2",
+         "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml"},
     };
     for (const auto& f : kFiles)
         if (package == f.package) return f.file;
     return std::string();
+}
+
+std::string romSeedVersionNoteFile(const std::string& package) {
+    // YabaSanshiro 2's app_metadata.xml (NanoRomSeed.h mergeVersionNote; SYNC54 slice 2).
+    return package == "org.devmiyax.yabasanshioro2"
+               ? "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml"
+               : std::string();
 }
 
 // NanoMenuXmb.cpp's discLdciPath and discStatePath, before the seam: the Cube's RetroArch defaults.

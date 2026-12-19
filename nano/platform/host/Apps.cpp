@@ -16,7 +16,8 @@
 
 // The host's Apps (platform/seams/Apps.h; CU-W40-C1): records each call in the system seams' record
 // (FakeSys.h), so a scenario can assert which stops and grants the shared code asked for, and changes
-// nothing: "forceStop <package>", "forceStopWithin <package>", "allowAllFilesAccess <package>".
+// nothing: "forceStop <package>", "forceStopWithin <package>", "allowAllFilesAccess <package>",
+// "launchReplacing <stopPackage> <package>", "launchOnDisplay <stopPackage> <package> <display>".
 
 #include "platform/seams/Apps.h"
 
@@ -35,6 +36,22 @@ int forceStopWithin(const std::string& package, int /*timeoutMs*/) {
 }
 
 void allowAllFilesAccess(const std::string& package) { nanohost::recordSys("allowAllFilesAccess " + package); }
+
+void launchReplacing(const std::string& stopPackage, const std::string& package) {
+    nanohost::recordSys("launchReplacing " + stopPackage + " " + package);
+}
+
+void launchOnDisplay(const std::string& stopPackage, const std::string& package, int display) {
+    nanohost::recordSys("launchOnDisplay " + stopPackage + " " + package + " " +
+                        std::to_string(display));
+}
+
+bool appPresent(const std::string& package) {
+    nanohost::recordSys("appPresent " + package);
+    return true;
+}
+
+const char* plainAppIntentFile() { return "/data/system/nano_launch_intent.txt"; }
 
 }  // namespace apps
 }  // namespace nanoseam
