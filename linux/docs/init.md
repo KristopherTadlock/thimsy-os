@@ -607,9 +607,16 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    `sys.gammaos.nano.scrape_reload` is set. Only after the retype: a power
    cut before it makes the next boot format again, with a new serial, and an
    index written for the earlier format would be kept as Nano's own and name
-   a folder that never comes (round 2, S2). A cut between the retype and the
-   index leaves the drive ready and no index (the art is then in ES-DE's
-   lists only; open in TODO.md). Last, `change` into the partition's `uevent`
+   a folder that never comes (round 2, S2). Before the retype, when the
+   pack-in games were copied, root writes the serial to
+   `/storage/.config/.thimsy-packin-index.pending` (0600, root's folder) and
+   syncs: a cut between the retype and the index, or a failed index write,
+   leaves that marker, and a later boot with entry 6 basic data and named
+   `games` writes the owed index (`recover_index`, CU-W40-D9b-2) once the
+   marker's serial is still the partition's, then removes the marker. A
+   marker naming another serial, or no serial, is dropped; one whose serial
+   cannot be read that boot is kept for the next. An adopted library has no
+   marker and still gets nothing. Last, `change` into the partition's `uevent`
    so the session looks at it again.
 
    The index is in nano's tree, and Nano and its games run by now, so root
@@ -636,7 +643,7 @@ The state is read from the GPT (`sfdisk --dump`) on every run:
 | missing, a THIMSY exFAT at the start | step 0, then re-adoption (below), then step 4 |
 | missing | steps 0 to 4 |
 | Linux reserved, named `games` | ours, not finished: steps 2 to 4 (formatting again is safe: nothing but a cut pack-in copy can be on it) |
-| basic data, named `games` | step 4 if entry 5 is still `info` and basic data, else done |
+| basic data, named `games` | the owed pack-in index, if its marker is there (step 3); step 4 if entry 5 is still `info` and basic data, else done |
 | anything else | the user's: left alone, and `info` too |
 
 So at no moment is there a basic-data entry without a complete filesystem,
