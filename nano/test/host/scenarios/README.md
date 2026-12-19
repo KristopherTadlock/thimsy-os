@@ -2,9 +2,11 @@
 
 `docs/linux/IMPLEMENTATION.md` D.3. Each `*.jsonl` file here is one scenario: Nano's real code
 (`nano_core` over the host platform and the GL stub) booted in a jail and driven like a user would,
-checked through what Nano writes and does. `tests/e2e/test_nano_headless.py` plays every file
-(`slow` mode; it skips while `nano-headless` is not built, which needs the libraries of
-`nano/test/host/DEPS.md`: step G10). The parser and runner are `tests/e2e/nano_scenario.py`; the
+checked through what Nano writes and does. `tests/run.sh scenarios` builds `nano-headless` (which
+needs the libraries of `nano/test/host/DEPS.md`: step G10) and `thimsy-shade-settings`, then plays
+every file through `tests/e2e/test_nano_headless.py`; that mode never skips, so a guard refusal, a
+missing library or a jail the machine cannot make fails it. (`slow` mode plays them too, skipping
+while `nano-headless` is not built.) The parser and runner are `tests/e2e/nano_scenario.py`; the
 jail is `tests/e2e/nano_jail.py`.
 
 The same scenarios run before and after each G7 step (the platform interfaces), so a move behind
@@ -45,6 +47,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
 | `expect_launch` | `{"kind": "Core"\|"Package", "core", "rom_endswith", "package"}` | waits until the fake launcher records a launch with those values (below) |
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
+| `expect_no_event` | {fields} | fails if an event of the current Nano process so far matches, as `expect`'s `event` matches one that does |
 | `expect_shader` | `{"enabled": bool, "type": name\|"off"\|"unknown", "params": {suffix: number}, "orientation": "auto"\|"vertical"\|"horizontal"}` | waits until libthimsy-shade's runner reads these from the jail's store: `thimsy-shade-settings` (`make -C linux/src/libthimsy-shade tools`), named by `THIMSY_SHADE_SETTINGS`, on `persist.props` and the run dir |
 | `press` | key name or code | key down, `hold_ms` (default 80), key up, each followed by `SYN_REPORT` |
 | `feed` | list of `{"summon": 1\|2\|3}`, `{"press": key, "hold_ms": N}`, `{"event": [type, code, value]}` | writes the events into the menu feed (`nano/platform/host/FakeMenuFeed.h`), padd's tap on Linux: a summon record (type 0xF5, code the summon: 1 Quick Menu, 2 Applications, 3 button map), a key down and up each followed by `SYN_REPORT`, or any event. Nano reads them only while it holds the game's input (`drop_input`); before that they are dropped, as Linux's standby read drops them |
@@ -149,10 +152,12 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
 | `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here |
 | `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
+| `overlay_parked_banner.jsonl` | round 2 T2: a toast published as system_server publishes one (`toast.json`, then `sys.gammaos.prompt.toast`) over the parked overlay: one frame, the layer cropped to the banner and shown not stale, the game neither paused nor silenced (`expect_no_event`); when its duration ends the layer is hidden with the crop lifted and the instance stays parked |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
 The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download` and `overlay_quick_menu` are first guesses at the XMB's layout,
-marked `TODO(G10)`: they are fixed from the first run's captures and events.
+marked `TODO(G10)`: they are fixed from the first run's captures and events. `overlay_parked_banner`
+has no key sequence, but its waits are likewise first guesses until its first run.
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)
 

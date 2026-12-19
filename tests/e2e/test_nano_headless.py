@@ -8,6 +8,8 @@ scenarios in nano/test/host/scenarios/.
 - NanoHeadless plays every scenario (slow; skips unless nano-headless is built: THIMSY_NANO_HEADLESS
   or ~/.cache/thimsy/nano-host/headless/nano-headless, which `make -C nano/test/host headless`
   builds once the libraries of nano/test/host/DEPS.md are installed, step G10).
+  `tests/run.sh scenarios` builds it and plays them with THIMSY_SCENARIOS_REQUIRED=1, under which
+  NanoHeadless fails instead of skipping, so that mode cannot pass with no scenario played.
 
 Everything skips where there is no nano/ (nano-144 before the merge back).
 """
@@ -118,6 +120,10 @@ class ScenarioFormat(util.TestCase):
         self.assertIn("expect_persist", kinds["setting_persisted.jsonl"])
         self.assertIn("capture", kinds["boot_home.jsonl"])
         self.assertIn("press", kinds["navigate.jsonl"])
+        # Round 2 T2: the parked banner's scenario drives the toast and forbids the pause/silence
+        # a raise would make.
+        self.assertIn("set_prop", kinds["overlay_parked_banner.jsonl"])
+        self.assertIn("expect_no_event", kinds["overlay_parked_banner.jsonl"])
 
     def test_errors(self):
         bad = [
@@ -156,6 +162,8 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"http": {"files": {"h/a": "x"}, "zips": {"h/a": {"b": "c"}}}}}',
             '{"boot": {"http": {"routes": {}}}}',
             '{"boot": {"overlay": "yes"}}',                         # W40-D3c
+            '{"boot": {}}\n{"expect_no_event": {"op": "pause"}}',   # needs "ev", as expect.event does
+            '{"boot": {}}\n{"expect_no_event": []}',
             '{"boot": {}}\n{"feed": []}',
             '{"boot": {}}\n{"feed": {"summon": 1}}',
             '{"boot": {}}\n{"feed": [{"summon": 4}]}',
@@ -628,6 +636,19 @@ class RunnerWithAFakeNano(util.TestCase):
         feeds = [(e["type"], e["code"], e["value"]) for e in run.events.all if e.get("ev") == "feed"]
         self.assertEqual(feeds, [(245, 1, 1), (1, 305, 1), (0, 0, 0), (1, 305, 0), (0, 0, 0)])
 
+    def test_expect_no_event(self):
+        """A negative event check (the parked banner's no pause, no silence): passes while no such
+        event has happened, fails on one that has."""
+        self.run_text('{"boot": {"shell": {"unexpected": "allow"}}}\n'
+                      '{"expect": {"present_count_at_least": 1}}\n'
+                      '{"expect_no_event": {"ev": "pause", "op": "pause"}}\n'
+                      '{"quit": true}', "noevent-ok")
+        with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
+            self.run_text('{"boot": {"shell": {"unexpected": "allow"}}}\n'
+                          '{"expect": {"present_count_at_least": 1}}\n'
+                          '{"expect_no_event": {"ev": "present"}}', "noevent-bad")
+        self.assertIn("events that must not happen", str(cm.exception))
+
     def test_a_crash_is_not_a_launch(self):
         """test-quality-3: Nano aborting after launch_app but before do_launch is no hand-off."""
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
@@ -710,6 +731,21 @@ class RunnerChecks(util.TestCase):
         run.launch_from = run.launch_matched + 1      # an expect_launch matched it
         self.assertFalse(run._launched(self.SNES))
 
+    def test_expect_no_event_over_recorded_events(self):
+        """The parked banner's negative check without a jail: only the current process's events
+        count, and a matching one fails the step."""
+        run = self.run_over([{"ev": "start"}, {"ev": "overlay", "op": "show", "applied": True}])
+        run.do({"_kind": "expect_no_event", "_where": "t:1",
+                "expect_no_event": {"ev": "pause", "op": "pause"}})
+        with self.assertRaises(nano_scenario.ScenarioFailure):
+            run.do({"_kind": "expect_no_event", "_where": "t:2",
+                    "expect_no_event": {"ev": "overlay", "op": "show"}})
+        # An earlier process's pause is not this one's.
+        run = self.run_over([{"ev": "start"}, {"ev": "pause", "op": "pause"}, {"ev": "exit", "code": 0},
+                             {"ev": "start"}])
+        run.do({"_kind": "expect_no_event", "_where": "t:3",
+                "expect_no_event": {"ev": "pause", "op": "pause"}})
+
     def test_exit_statuses_and_sanitizer_reports(self):
         run = self.run_over([{"ev": "start"}])
         run.starts = 1
@@ -741,10 +777,19 @@ class NanoHeadless(util.TestCase):
 
     def setUp(self):
         super().setUp()
+        # tests/run.sh scenarios sets this: there, a missing binary or jail is a failure, never
+        # a skip that lets the mode pass with no scenario played.
+        required = os.environ.get("THIMSY_SCENARIOS_REQUIRED") == "1"
         if not os.path.isfile(BINARY):
-            self.skipTest("nano-headless is not built (%s; make -C nano/test/host headless, step G10)" % BINARY)
+            msg = "nano-headless is not built (%s; make -C nano/test/host headless, step G10)" % BINARY
+            if required:
+                self.fail(msg)
+            self.skipTest(msg)
         if not Jail.available():
-            self.skipTest("unprivileged user namespaces are not available")
+            msg = "unprivileged user namespaces are not available"
+            if required:
+                self.fail(msg)
+            self.skipTest(msg)
 
     def test_scenarios(self):
         scale = float(os.environ.get("THIMSY_HEADLESS_TIME_SCALE", "1"))

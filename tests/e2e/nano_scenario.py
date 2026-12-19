@@ -56,7 +56,7 @@ SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING
                      "runtime error:", "SUMMARY: AddressSanitizer", "SUMMARY: UndefinedBehaviorSanitizer")
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
-         "expect_shader",
+         "expect_no_event", "expect_shader",
          "press", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
@@ -270,6 +270,9 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     elif kind == "expect_no_shell":
         if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
             raise ScenarioError("%s: expect_no_shell lists command prefixes" % where)
+    elif kind == "expect_no_event":
+        if not isinstance(v, dict) or "ev" not in v:
+            raise ScenarioError("%s: expect_no_event needs \"ev\"" % where)
     elif kind == "press":
         key_code(v)
         if "hold_ms" in step and (not isinstance(step["hold_ms"], int) or step["hold_ms"] < 0):
@@ -685,6 +688,14 @@ class HeadlessRun:
                    and any(str(e.get("cmd", "")).startswith(p) for p in v)]
             if bad:
                 raise ScenarioFailure("%s: shell commands that must not run: %s" % (where, bad))
+        elif kind == "expect_no_event":
+            # No event of the current process so far matches, as expect's event matches one that
+            # does: a negative the scenario places after the step that must not have caused it.
+            self.events.poll()
+            bad = [e for e in self.events.since_start()
+                   if all(e.get(k) == x for k, x in v.items())]
+            if bad:
+                raise ScenarioFailure("%s: events that must not happen: %s" % (where, bad))
         elif kind == "press":
             self.press(key_code(v), step.get("hold_ms", 80), step.get("device"))
         elif kind == "feed":

@@ -1,8 +1,10 @@
 # Copyright (C) 2026 The Thimsy OS Project
 # SPDX-License-Identifier: Apache-2.0
-"""tests/run.sh cxx's own rules, on a copy of the script with a stand-in build guard and make:
-which suites it asks make for and under which guard class, what a refused suite does, and what
-the mode says and returns when the guard holds check-unit back (CU-W40-A3-3). Nothing is built.
+"""tests/run.sh cxx's and scenarios' own rules, on a copy of the script with a stand-in build
+guard, make and python3: which suites each mode asks make for and under which guard class, what
+a refused suite does, what cxx says and returns when the guard holds check-unit back
+(CU-W40-A3-3), and that scenarios builds nano-headless, fails where it is not built or the guard
+refuses it, and only then plays the scenarios, required. Nothing is built.
 """
 import os
 import shutil
@@ -26,7 +28,23 @@ exit 0
 
 MAKE = """#!/bin/sh
 echo "make $*" >> "$CXX_LOG"
+# The scenarios mode checks its two products exist (the headless Makefile SKIPs, succeeding,
+# without its libraries): leave them where the O= argument puts them, unless MAKE_CREATES=0.
+if [ "${MAKE_CREATES:-1}" = 1 ]; then
+  o=""
+  for a in "$@"; do case "$a" in O=*) o=${a#O=} ;; esac; done
+  case " $* " in
+    *" headless "*) mkdir -p "$o/headless" && : >"$o/headless/nano-headless" && chmod +x "$o/headless/nano-headless" ;;
+    *" tools "*) mkdir -p "$o/rel" && : >"$o/rel/thimsy-shade-settings" && chmod +x "$o/rel/thimsy-shade-settings" ;;
+  esac
+fi
 exit 0
+"""
+
+PYTHON = """#!/bin/sh
+echo "python3 $* [mode=$THIMSY_TEST_MODE required=$THIMSY_SCENARIOS_REQUIRED" \\
+  "headless=$THIMSY_NANO_HEADLESS shade=$THIMSY_SHADE_SETTINGS assets=$THIMSY_NANO_ASSETS]" >> "$CXX_LOG"
+exit ${PYTHON_EXIT:-0}
 """
 
 PKG_CONFIG = """#!/bin/sh
@@ -39,7 +57,7 @@ exit 1
 
 # What the mode runs besides the guard, make and pkg-config; flock is left out, so the copy never
 # waits for (or takes) the machine's /tmp/thimsy-cxx.lock.
-TOOLS = ("bash", "sh", "dirname", "uname", "cksum", "cut", "nice")
+TOOLS = ("bash", "sh", "dirname", "uname", "cksum", "cut", "nice", "mkdir", "chmod", "rm")
 
 
 class RunCxx(util.TestCase):
@@ -56,6 +74,7 @@ class RunCxx(util.TestCase):
             os.symlink(found, os.path.join(self.bin, tool))
         self.write("bin/make", MAKE, mode=0o755)
         self.write("bin/pkg-config", PKG_CONFIG, mode=0o755)
+        self.write("bin/python3", PYTHON, mode=0o755)
         self.write("root/linux/tools/build_guard.sh", GUARD)
         shutil.copy(os.path.join(util.TESTS, "run.sh"), self.write("root/tests/run.sh", ""))
         self.log = self.path("log")
@@ -64,6 +83,18 @@ class RunCxx(util.TestCase):
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "cxx"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "GITHUB_ACTIONS": github, "HAVE_PKGS": pkgs})
+        with open(self.log, encoding="utf-8") as f:
+            return proc, f.read().splitlines()
+
+    def scenarios(self, refuse="", creates="1", python_exit="0", composed=False):
+        if composed:
+            os.makedirs(self.path("root/work/nano-composed"), exist_ok=True)
+        proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "scenarios"],
+                        env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
+                             "REFUSE": refuse, "MAKE_CREATES": creates, "PYTHON_EXIT": python_exit,
+                             "THIMSY_NANO_ASSETS": "", "THIMSY_NANO_HEADLESS": "",
+                             "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
+                             "THIMSY_TEST_MODE": ""})
         with open(self.log, encoding="utf-8") as f:
             return proc, f.read().splitlines()
 
@@ -127,3 +158,45 @@ class RunCxx(util.TestCase):
         self.assertOk(proc)
         self.assertEqual(proc.stdout.splitlines()[-1], "tests/run.sh cxx: every suite passed")
         self.guard_of(log, "-C nano/test/host check-unit")
+
+    def test_scenarios_builds_headless_then_plays_them_required(self):
+        proc, log = self.scenarios()
+        self.assertOk(proc)
+        self.assertEqual(proc.stdout.splitlines()[-1], "tests/run.sh scenarios: every scenario passed")
+        self.assertEqual(self.guard_of(log, "-C nano/test/host headless"), "guard headless")
+        self.assertEqual(self.guard_of(log, "-C linux/src/libthimsy-shade tools"), "guard thimsy-padd")
+        play = [line for line in log if "-k NanoHeadless" in line]
+        self.assertEqual(len(play), 1, log)
+        self.assertIn("[mode=slow required=1", play[0])
+        self.assertIn("/nano-host/headless/nano-headless", play[0])
+        self.assertIn("/libthimsy-shade/rel/thimsy-shade-settings", play[0])
+        # No composed tree and no THIMSY_NANO_ASSETS: no export, the scenarios play without assets.
+        self.assertFalse([line for line in log if "export-assets" in line], log)
+        self.assertIn("assets=]", play[0])
+
+    def test_scenarios_exports_assets_from_the_composed_tree(self):
+        proc, log = self.scenarios(composed=True)
+        self.assertOk(proc)
+        export = [line for line in log if "export-assets" in line]
+        self.assertEqual(len(export), 1, log)
+        self.assertIn("tools/nano-tree/nano_tree.py export-assets", export[0])
+        self.assertIn("--from " + self.path("root/work/nano-composed"), export[0])
+        play = [line for line in log if "-k NanoHeadless" in line]
+        self.assertIn("/scenario-assets]", play[0])
+
+    def test_scenarios_refused_by_the_guard_fails_and_plays_nothing(self):
+        proc, log = self.scenarios(refuse="headless")
+        self.assertFails(proc, "FAILED:", "nano-headless(refused)")
+        self.assertFalse([line for line in log if line.startswith("python3")], log)
+
+    def test_scenarios_not_built_fails_and_plays_nothing(self):
+        # The headless Makefile SKIPs, succeeding, without DEPS.md's libraries: make returns 0
+        # and leaves no binary, and the mode must fail rather than pass on NanoHeadless's skip.
+        proc, log = self.scenarios(creates="0")
+        self.assertFails(proc, "nano-headless: not built", "FAILED:", "nano-headless(not-built)")
+        self.assertFalse([line for line in log if line.startswith("python3")], log)
+
+    def test_scenarios_a_failing_scenario_fails_the_mode(self):
+        proc, log = self.scenarios(python_exit="1")
+        self.assertFails(proc, "FAILED: scenarios")
+        self.assertNotIn("every scenario passed", proc.stdout)
