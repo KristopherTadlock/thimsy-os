@@ -1,7 +1,7 @@
 """Wake on plug: a power source that keeps dropping out and coming back (a power bank or dock that
 cuts out at a full battery's small current, a charger detected again as another type, Nano's USB-C
 monitor try) wakes the screen once, not over and over (owner bug 2, 2026-11-29). Runs
-GammaosPlugWakeCheck on the host, compiled from the files patches/thimsy/0001-thimsy.patch creates,
+GammaosPlugWakeCheck on the host, compiled from the files the Thimsy patch creates,
 checks that PowerManagerService asks GammaosPlugWake before it wakes the screen for a plug change,
 and that Nano's USB-C monitor try reads what it needs to leave a charger alone while the Cube is
 asleep or its battery full.
@@ -14,7 +14,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 REL_JAVA = "frameworks/base/services/core/java/com/android/server/power/GammaosPlugWake.java"
 REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosPlugWakeCheck.java"
 REL_PMS = "frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java"
@@ -28,7 +27,7 @@ REL_README = "frameworks/base/cmds/gammaos-nano/test/README.md"
 class PlugWake(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = monaudio.sections(cls.patch)
 
     def test_check_passes(self):

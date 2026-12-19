@@ -31,7 +31,7 @@ def code(text):
 
 class OtaNotices(util.TestCase):
     def sources(self, *names):
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         return units.sources_or_skip(self, list(names), patch)
 
     def test_the_result_waits_for_the_home(self):

@@ -265,7 +265,10 @@ class ToolFragments(unittest.TestCase):
     def test_android_bp_globs_the_firmware_platform(self):
         bp = _read(os.path.join(NANO, "Android.bp"))
         self.assertIn('"platform/firmware/*.cpp",', bp)
-        self.assertNotRegex(bp, r'"platform/firmware/[A-Za-z]+\.cpp"')
+        # gammaos-nano globs the firmware platform; gammaos_nano_unit_tests links the one
+        # firmware file its tests need (StorageNames.cpp, CU-W40-C1-6) by name.
+        nano_mod = bp[bp.index('name: "gammaos-nano"'):bp.index('name: "gammaos_nano_unit_tests"')]
+        self.assertNotRegex(nano_mod, r'"platform/firmware/[A-Za-z]+\.cpp"')
 
 
 if __name__ == "__main__":

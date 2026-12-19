@@ -23,8 +23,9 @@ import subprocess
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .androidbp import Blueprint, expand_globs
-from .config import PATCH_REL, NanoTreeError
-from .patchfile import Patch
+from .config import PATCH_DIR_REL, NanoTreeError
+from .patchfile import Patch, sha256
+from .series import patch_at_rev
 
 C_FAMILY = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".S", ".def")
 INCLUDE = re.compile(rb'^[ \t]*#[ \t]*include[ \t]*([<"])([^>"\r\n]+)[>"]', re.M)
@@ -351,25 +352,29 @@ class Repo:
                 self._cat.kill()
             self._cat = None
 
-    def patch_blob(self, rev: str) -> Optional[str]:
-        rc, out = self.git("rev-parse", "--verify", "-q", "%s:%s" % (rev, PATCH_REL), check=False)
-        return out.decode().strip() if rc == 0 else None
+    def show(self, rev: str, path: str) -> Optional[bytes]:
+        return self.cat("%s:%s" % (rev, path))
+
+    def patch_at(self, rev: str) -> Optional[bytes]:
+        """The logical patch at REV, in either form (series or single file)."""
+        return patch_at_rev(self, rev)
 
     def block_at(self, rev: str, prefix: str) -> Dict[str, bytes]:
-        """The patch's Nano block at REV, cached by blob id; {} when REV has no patch."""
-        blob = self.patch_blob(rev)
-        if blob is None:
+        """The patch's Nano block at REV, cached by the logical patch's hash;
+        {} when REV has no patch."""
+        data = self.patch_at(rev)
+        if data is None:
             return {}
-        if blob not in self._blobs:
-            data = self.cat(blob)
-            self._blobs[blob] = block_map(data, prefix) if data is not None else {}
-        return self._blobs[blob]
+        key = sha256(data)
+        if key not in self._blobs:
+            self._blobs[key] = block_map(data, prefix)
+        return self._blobs[key]
 
     def surface_commits(self, base: str, head: str, prefix: str, paths: Set[str]) -> List[Commit]:
         """The non-merge commits in BASE..HEAD that changed the patch, oldest first, each with the
         paths of PATHS whose Nano-block section it changed."""
         _, out = self.git("log", "--no-merges", "--reverse", "--format=%H%x00%P%x00%B%x01",
-                          "%s..%s" % (base, head), "--", PATCH_REL)
+                          "%s..%s" % (base, head), "--", PATCH_DIR_REL)
         commits = []
         for rec in out.decode("utf-8", "replace").split("\x01"):
             rec = rec.strip("\n")
@@ -394,6 +399,5 @@ class Repo:
             data = self.cat(tree[rel])
             return data if data is not None else b""
 
-        blob = self.patch_blob(rev)
-        patch = self.cat(blob) if blob else None
+        patch = self.patch_at(rev)
         return compute_surface(sorted(tree), read, prefix, outside_sections(patch, prefix) if patch else ())

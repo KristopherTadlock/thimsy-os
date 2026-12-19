@@ -1,0 +1,58 @@
+{
+  "comment": [
+    "SYNC54's rows (CU-SYNC54): nano-144's new persist keys."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.dolphin.wii_layouts",
+      "class": "A",
+      "ini": "android.dolphin_wii_layouts",
+      "type": "bool",
+      "default": "1",
+      "encoding": "1/0",
+      "note": "Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h): Android Dolphin's files; Linux wiring is slice 10."
+    },
+    {
+      "match": "persist.gammaos.ds.melon_sharp",
+      "class": "A",
+      "ini": "android.ds_melon_sharp",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "DS sharp shader for WatermelonDS (NanoDsLayout.h); Linux DS is slice 10."
+    },
+    {
+      "match": "persist.gammaos.ds.azahar_sharp",
+      "class": "A",
+      "ini": "android.ds_azahar_sharp",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "DS sharp shader for Azahar (NanoDsLayout.h); Linux 3DS is slice 10."
+    },
+    {
+      "match": "persist.gammaos.ds.seedless_dual",
+      "class": "A",
+      "ini": "android.ds_seedless_dual",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "SeedlessDS dual-screen layout (NanoDsLayout.h); Linux DS is slice 10."
+    },
+    {
+      "match": "persist.gammaos.gamepad.digital_triggers",
+      "class": "D",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "gammapad's virtual pad sends BTN_TL2/BTN_TR2 keys as well as trigger axes (NanoTriggerKeys.h); pad identity is the owner's slice-9 question."
+    },
+    {
+      "match": "persist.gammaos.nano.swap_settle_ms",
+      "class": "D",
+      "type": "int",
+      "default": "3000",
+      "note": "How long a game waits for the screens to settle after a main-screen swap answer (NanoScreenChoice.h, dualcrash52)."
+    }
+  ]
+}
