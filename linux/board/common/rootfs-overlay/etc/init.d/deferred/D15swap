@@ -20,6 +20,20 @@
 # time (flock on /run/thimsy/swap.lock), so rcD's and the session's runs do
 # not interleave. A kernel without swap (no /proc/swaps) is reported, not an
 # error of the boot. zram is not used: a device.json option could add it.
+#
+# The swap file and its size are in the config folder, which Nano's user
+# may write (1770; CU-REVIEW-48, what CU-REVIEW-2 left), and this script
+# deletes and makes them again while Nano runs (the session reruns it when
+# the key changes), so S00base cannot make them before Nano and keep them.
+# A name nano made first would be written through: fallocate, chmod and
+# mkswap on a link write a swap header over whatever it names, and a swap
+# file of nano's own, turned on, is memory nano can write. So the kept file
+# is used again only while both names are root's own regular files
+# (thimsy_own_file), and a new one is made by removing the old name and
+# creating the file with noclobber (O_EXCL), 0600: a link planted in
+# between makes the create fail, not be followed, and the sticky bit then
+# keeps nano from replacing root's file. swapfile.mb is written the same
+# way.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D15swap
@@ -68,7 +82,26 @@ swap_off() {
 }
 
 remove() {
-	rm -f "$SWAPFILE" "$SIZEFILE"
+	# -rf: a folder planted under either name goes too. rm removes a link
+	# itself, never what it names, and nothing of root's is kept under a
+	# name that is not root's own file.
+	rm -rf "$SWAPFILE" "$SIZEFILE"
+}
+
+# make_new FILE: FILE as a new empty file of root's, 0600, whatever was
+# under the name before. The create is noclobber, so a name planted after
+# the removal is not opened through; that plant is removed and the create
+# tried again, a few times, in case Nano's user is racing this script.
+make_new() {
+	_i=0
+	while [ "$_i" -lt 3 ]; do
+		rm -rf "$1" || return 1
+		if (umask 077 && set -C && : > "$1") 2>/dev/null; then
+			thimsy_own_file "$1" && return 0
+		fi
+		_i=$((_i + 1))
+	done
+	return 1
 }
 
 # fail WHY: no swap, the reason published.
@@ -140,7 +173,7 @@ start() {
 	done
 
 	have=0
-	if [ -f "$SWAPFILE" ] && [ -r "$SIZEFILE" ]; then
+	if thimsy_own_file "$SWAPFILE" && thimsy_own_file "$SIZEFILE"; then
 		_h=
 		read -r _h < "$SIZEFILE" || :
 		number "$_h"
@@ -171,6 +204,10 @@ start() {
 	[ "$grant" -ge 64 ] || fail "not enough space"
 
 	if [ "$have" = "$grant" ]; then
+		# Root's own file (above), in the sticky config folder, so nano
+		# cannot have put another under the name since; 0600 again, in
+		# case an earlier image left it readable or writable.
+		chmod 600 "$SWAPFILE" || fail "chmod failed"
 		if active; then
 			publish on "$grant"
 			return 0
@@ -189,9 +226,11 @@ start() {
 		return 0
 	fi
 	remove
+	make_new "$SWAPFILE" || fail "the swap file's name is taken"
 	"$FALLOCATE" -l $((grant * 1048576)) "$SWAPFILE" || fail "fallocate failed"
 	chmod 600 "$SWAPFILE" || fail "chmod failed"
 	"$MKSWAP" "$SWAPFILE" > /dev/null 2>&1 || fail "mkswap failed"
+	make_new "$SIZEFILE" || fail "the swap size's name is taken"
 	printf '%s\n' "$grant" > "$SIZEFILE" || fail "cannot write ${SIZEFILE#"$R"}"
 	"$SWAPON" "$SWAPFILE" || fail "swapon failed"
 	thimsy_log $TAG "swap on: $grant MB (a new file)"
