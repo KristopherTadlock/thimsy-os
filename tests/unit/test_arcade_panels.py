@@ -32,7 +32,7 @@ class ArcadePanels(util.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tool = load_tool()
-        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.catalog_text = arrangement.new_file(cls.patch, CTL + "/controllers.json")
         cls.catalog = json.loads(cls.catalog_text)
 

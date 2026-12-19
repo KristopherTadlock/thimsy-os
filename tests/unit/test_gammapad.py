@@ -1,7 +1,7 @@
 """gammapad's rumble and its single instance (owner bugs 4 and 5, 2026-11-29).
 
 Builds gammapad's host unit tests (frameworks/native/services/gammapad/test/*_test.cpp, as
-patches/thimsy/0001-thimsy.patch ships them) with g++ against the GoogleTest stand-in
+the Thimsy patch ships them) with g++ against the GoogleTest stand-in
 (tests/fixtures/nano_gtest) and small stand-ins for android-base (tests/fixtures/gammapad):
 where a game's rumble goes (RumbleRoute.h), the single-instance guard (InstanceLock.h), the wake
 of a docked Cube asleep under an app (DockWake.h), and the face buttons through InputTransformer (every pad by position; ABXY Swap swaps every pad). Checks
@@ -25,7 +25,6 @@ from tests import util
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 GP = "frameworks/native/services/gammapad"
 GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 STUBS = os.path.join(util.TESTS, "fixtures", "gammapad")
@@ -54,7 +53,7 @@ HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "ForceFeedback.h",
 def texts_or_skip(case, rels):
     """The texts of gammapad's files RELS as the release ships them (arrangement.shipped_text). One
     neither the patch creates nor the AOSP tree has as the patch leaves it skips the test."""
-    patch = util.slurp(PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     out = []
     for rel in rels:
         text = arrangement.shipped_text(patch, f"{GP}/{rel}")
@@ -259,7 +258,7 @@ class Sections(dual.Sections):
         self.assertIn('name: "gammapad_unit_tests"', bp)
         self.assertIn('"test/*_test.cpp"', bp)
         for _, test in PROGRAMS.values():
-            self.assertIn(f"diff --git a/{GP}/{test} b/{GP}/{test}", util.slurp(PATCH, text=True))
+            self.assertIn(f"diff --git a/{GP}/{test} b/{GP}/{test}", util.thimsy_patch(text=True))
 
 
 class TriggerWiring(dual.Sections):
