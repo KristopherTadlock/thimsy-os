@@ -86,6 +86,12 @@ constexpr const char* kGpuJson = "/usr/share/thimsy/gpu.json";
 constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
 
 constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
+// "1" once rcD has finished AND the session has read the uevents that were waiting when it did
+// (reap, Role::Deferred): D60firstboot's announcement of the games drive is among them, so a
+// reader that waits for this key (Nano's ROM seeding) never sees the empty list from before it.
+// rcD's own deferred-done breadcrumb cannot say that: it is written before the session's loop
+// has read the event. "0" from the session's start until then (linux/docs/session.md).
+constexpr const char* kKeyDeferredDone = "sys.thimsy.boot.deferred_done";
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
@@ -242,6 +248,7 @@ class Session : public Services {
     void publishVolumes();
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
+    void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
     void handleRequest(const Request& r, bool wantsAnswer);
@@ -974,6 +981,7 @@ bool Session::init() {
     }
     struct stat st;
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
+    if (!deferredRan) store_->set(kKeyDeferredDone, "0");   // rcD has not run this boot (above)
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
     bool paddAlive = padd > 1 && alive(padd);
     if (paddAlive) paddPid_ = padd;
@@ -1027,6 +1035,10 @@ bool Session::init() {
         // A respawned session: D10cards' coldplug has happened already, so look for drives here.
         log("deferred services ran before this session; scanning drives");
         coldplug();
+        // This session scanned the drives itself, so its list is the scan's result. (An rcD an
+        // earlier session started may still be running; its later announcements still arrive as
+        // uevents and update the list, as any drive's do.)
+        store_->set(kKeyDeferredDone, "1");
     }
     if (opts_.fakeHw) {
         std::string replay;
@@ -1138,7 +1150,11 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 SpawnSpec s;
                 s.argv = {P("/etc/init.d/rcD"), "start"};
                 s.logFile = P(std::string(kLogDir) + "/deferred.log");
-                spawnChild(s, Role::Deferred);
+                if (spawnChild(s, Role::Deferred) <= 0) {
+                    // No rcD will finish: nothing is coming to announce the drives, so a reader
+                    // waiting for the first scan must not wait for a reap that never comes.
+                    store_->set(kKeyDeferredDone, "1");
+                }
                 kmsg("deferred services starting");
                 break;
             }
@@ -1977,6 +1993,13 @@ void Session::onPropChanged(const std::string& key) {
     if (key != kKeyRequest && key != kKeyDone) modules_.keyChanged(key);
 }
 
+void Session::drainUevents() {
+    if (!uevents_) return;
+    std::vector<Uevent> list;
+    if (!uevents_->read(&list)) log("reading uevents failed");
+    for (const Uevent& ev : list) handleUevent(ev);
+}
+
 void Session::reap() {
     for (;;) {
         int st = 0;
@@ -2027,6 +2050,11 @@ void Session::reap() {
             }
             case Role::Deferred:
                 log("deferred services: rcD finished (" + how + ")");
+                // The events rcD's scripts sent (D60firstboot's games drive above all) were
+                // queued before rcD exited; read them before saying the scan is done, so the
+                // key means the list already holds what they announced (kKeyDeferredDone).
+                drainUevents();
+                store_->set(kKeyDeferredDone, "1");
                 break;
             case Role::Tool:
                 break;
@@ -2136,12 +2164,9 @@ int Session::loop() {
                     if (persist) modules_.persistChanged();
                     break;
                 }
-                case kTagUevent: {
-                    std::vector<Uevent> list;
-                    if (uevents_ && !uevents_->read(&list)) log("reading uevents failed");
-                    for (const Uevent& ev : list) handleUevent(ev);
+                case kTagUevent:
+                    drainUevents();
                     break;
-                }
                 case kTagEvdev: {
                     std::vector<KeyEvent> list;
                     if (!evdev_.read(fd, monoNow(), &list)) {

@@ -415,6 +415,24 @@ TEST_F(DisplayTest, PanelMainFollowsTheTakeBack) {
     EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
 }
 
+// A panel that lights late in the boot window (drmRescanDisplays): the splash wrote panel_main
+// for the one panel then up, and the rescan's hook republishes it for the two now lit, instead
+// of waiting for the next take-back.
+TEST_F(DisplayTest, PanelMainFollowsALatePanel) {
+    rec.panelMain = "";   // one panel at the splash
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "");
+    rec.panelMain = "DSI-2";   // the second panel lit late
+    publishPanelMainNow();
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
+    // With a child in front the card is not Nano's: nothing is republished.
+    ASSERT_TRUE(d->releaseForChild());
+    rec.panelMain = "";
+    publishPanelMainNow();
+    EXPECT_EQ(propOr(kPanelMainConnectorKey, ""), "DSI-2");
+}
+
 // The overlay process holds no card: the key is the home's.
 TEST_F(DisplayTest, PanelMainIsNotTheOverlaysToWrite) {
     property_set(kPanelMainConnectorKey, "DSI-2");
