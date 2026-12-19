@@ -348,11 +348,32 @@ impl Device {
     }
 }
 
+/// One game system on a prepared card (catalog/systems.yaml, generated
+/// from mods/nano-systems.txt by installer/tools/gen_systems.py).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemFolder {
+    /// The `ROMs/<folder>` name.
+    pub folder: String,
+    /// Extensions Nano's list names for it, where it names any. Sorting a
+    /// user's ROMs by extension only ever uses these; a shared extension
+    /// is reported, never guessed (open decision 15).
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemsFile {
+    systems: Vec<SystemFolder>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Catalog {
     pub root: CatalogRoot,
     pub profiles: Vec<Profile>,
     pub devices: Vec<Device>,
+    pub systems: Vec<SystemFolder>,
     /// Raw files, for translation tables (`i18n/<code>.yaml`).
     pub files: Vec<(String, String)>,
 }
@@ -392,6 +413,7 @@ impl Catalog {
         let mut root = None;
         let mut profiles = Vec::new();
         let mut devices = Vec::new();
+        let mut systems = Vec::new();
         for (name, text) in &files {
             if name == "catalog.yaml" {
                 root = Some(
@@ -402,6 +424,10 @@ impl Catalog {
                 profiles.push(
                     serde_yaml::from_str::<Profile>(text).with_context(|| format!("in {name}"))?,
                 );
+            } else if name == "systems.yaml" {
+                systems = serde_yaml::from_str::<SystemsFile>(text)
+                    .with_context(|| format!("in {name}"))?
+                    .systems;
             } else if name.starts_with("devices/") {
                 devices.push(
                     serde_yaml::from_str::<Device>(text).with_context(|| format!("in {name}"))?,
@@ -414,6 +440,7 @@ impl Catalog {
             root,
             profiles,
             devices,
+            systems,
             files: files.clone(),
         };
         cat.validate()?;
@@ -442,6 +469,29 @@ impl Catalog {
     }
 
     fn validate(&self) -> Result<()> {
+        let mut folders = std::collections::HashSet::new();
+        for s in &self.systems {
+            // The card is case-insensitive and FAT-shaped: folders that
+            // differ only by case, or carry illegal characters, would
+            // collide or fail on the card.
+            if s.folder.is_empty()
+                || s.folder.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                || s.folder.ends_with(['.', ' '])
+                || s.folder == "."
+                || s.folder == ".."
+                || !folders.insert(s.folder.to_lowercase())
+            {
+                bail!("bad or duplicate system folder {:?}", s.folder);
+            }
+            for e in &s.extensions {
+                if !e.starts_with('.')
+                    || e.len() < 2
+                    || !e[1..].bytes().all(|b| b.is_ascii_alphanumeric())
+                {
+                    bail!("system {}: bad extension {e:?}", s.folder);
+                }
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         let plain = |f: &str| !f.is_empty() && !f.contains(['/', '\\']) && f != "." && f != "..";
         for d in &self.devices {
@@ -531,6 +581,24 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_systems_match_nanos_list() {
+        // systems.yaml is generated from mods/nano-systems.txt by
+        // installer/tools/gen_systems.py; this holds it current.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../mods/nano-systems.txt");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let want: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| l.split_whitespace().next().unwrap())
+            .collect();
+        let c = Catalog::bundled().unwrap();
+        let got: Vec<&str> = c.systems.iter().map(|s| s.folder.as_str()).collect();
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn bundled_catalog_loads() {
