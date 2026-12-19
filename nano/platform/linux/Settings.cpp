@@ -48,6 +48,7 @@ using nanoplat::SettingSource;
 // The Screen Orientation row and where Nano shows (display/Display.h's kHomeOrientationKey and
 // kShownKey; not included here, so the settings build without the display).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
+constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";   // the Accel module's (IIO-ACCEL)
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";
 constexpr const char kShownPanel[] = "panel";
 
@@ -571,6 +572,15 @@ Resolved resolve(SettingSource source, const std::string& key, bool shaders, con
     return r;
 }
 
+// The turn a Screen Orientation value gives the home now: a fixed choice's, or Auto's from
+// the Accel module's last stable reading (IIO-ACCEL; Landscape until it publishes one), as
+// display/Display.cpp applies it at Nano's start.
+int homeTurnNow(const std::string& token) {
+    if (token != "auto") return android::canvasturn::homeTurnFor(token);
+    const std::string accel = getProp(kAccelTurnKey);
+    return accel == "90" ? 90 : accel == "180" ? 180 : accel == "270" ? 270 : 0;
+}
+
 class LinuxSettings : public nanoplat::Settings {
  public:
     LinuxSettings(nanoplat::SystemActions* radios, RestartHome restartHome)
@@ -604,7 +614,7 @@ class LinuxSettings : public nanoplat::Settings {
             return false;
         }
         const bool homeOrientation = source == SettingSource::kProp && key == kHomeOrientationKey;
-        const int turnBefore = homeOrientation ? android::canvasturn::homeTurnFor(getProp(r.store.c_str())) : 0;
+        const int turnBefore = homeOrientation ? homeTurnNow(getProp(r.store.c_str())) : 0;
         std::string stored;
         if (!encode(r.encoding, value, &stored)) {
             ALOGW("settings: %s %s: not a value it takes (%zu bytes); the write does nothing", sourceName(source),
@@ -616,7 +626,7 @@ class LinuxSettings : public nanoplat::Settings {
                   value.size());
             return false;
         }
-        if (homeOrientation) restartForTurn(turnBefore, android::canvasturn::homeTurnFor(stored));
+        if (homeOrientation) restartForTurn(turnBefore, homeTurnNow(stored));
         return true;
     }
 

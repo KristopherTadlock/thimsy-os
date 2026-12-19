@@ -12,7 +12,7 @@
 # installs.
 #
 # On every run the tree's files are made exactly the base commit with
-# patches/thimsy/0001-thimsy.patch applied (scripts/aosp/sync_patch.py), so an
+# the Thimsy patch series (patches/thimsy/) applied (scripts/aosp/sync_patch.py), so an
 # edit made in the tree by hand and not yet in the patch is undone, never
 # built: the manifest's patch sha256 is what the image was built from. The
 # sync rewrites only the files that differ, so later builds are incremental
@@ -53,10 +53,12 @@ PLAN_MARK=.thimsy-plan.sha256
 
 [[ $# -eq 2 ]] || { sed -n '5,6p' "$0" >&2; exit 2; }
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-PATCH=$ROOT/patches/thimsy/0001-thimsy.patch
+PATCH_DIR=$ROOT/patches/thimsy
+# shellcheck source=../../tools/nano-tree/patch_series.sh
+. "$ROOT/tools/nano-tree/patch_series.sh"
 AOSP=$(realpath -m "$1")
 EXPORT=$(realpath -m "$2")
-[[ -f $PATCH ]] || { echo "no $PATCH" >&2; exit 1; }
+[[ -f $PATCH_DIR/series || -f $PATCH_DIR/0001-thimsy.patch ]] || { echo "no Thimsy patch in $PATCH_DIR" >&2; exit 1; }
 [[ $(id -u) -ne 0 ]] || { echo "run as a normal user, not root (AOSP refuses root builds)" >&2; exit 1; }
 
 log() { printf '\n== %s  %s\n' "$(date '+%H:%M:%S')" "$*"; }
@@ -89,7 +91,7 @@ if [[ $(git rev-parse -q --verify HEAD 2>/dev/null) != "$BASE" ]]; then
   rm -f "$MARK" "$PLAN_MARK"
   GIT_LFS_SKIP_SMUDGE=1 git -c advice.detachedHead=false checkout -q -f "$BASE"
 fi
-want=$(sha256sum "$PATCH" | cut -d' ' -f1)
+want=$(thimsy_patch_sha "$ROOT")
 had=$(cat "$MARK" 2>/dev/null || true)
 # Always, even when the marker says this patch is applied: the tree is edited
 # by hand (the patch is a diff of it), and an edit that isn't in the patch
@@ -99,7 +101,7 @@ had=$(cat "$MARK" 2>/dev/null || true)
 # doesn't apply changes nothing.
 log "syncing ${BASE:0:9} with the patch (${want:0:12})"
 rm -f "$MARK"
-sync_out=$(python3 -I "$ROOT/scripts/aosp/sync_patch.py" "$AOSP" "$BASE" "$PATCH") || {
+sync_out=$(python3 -I "$ROOT/scripts/aosp/sync_patch.py" "$AOSP" "$BASE" "$PATCH_DIR") || {
   printf '%s\n' "$sync_out" >&2; exit 1; }
 printf '%s\n' "$sync_out"
 if [[ $had != "$want" || $(head -1 <<<"$sync_out") != "wrote 0 file(s), removed 0" ]]; then

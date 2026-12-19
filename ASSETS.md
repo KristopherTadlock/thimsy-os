@@ -9,7 +9,7 @@ the official 1.2 release's system image as is, and this audit does not cover tha
 "Shipped" means the file is in `out/target/product/tdgsi_arm64_ab/installed-files.txt` (build of
 2026-11-11), or a mod installs it. Upstream GammaOS (TheGammaSqueeze) reaches us as one squashed
 commit (`0bc531e2d64`). So git history can only tell upstream files (in that commit) from this
-project's files (in `patches/thimsy/0001-thimsy.patch`). The patch adds no binary asset; its only new
+project's files (in the Thimsy patch series, `patches/thimsy/`). The patch adds no binary asset; its only new
 asset is `bootscreen/thimsy.svg`.
 
 Evidence grades: **CONFIRMED** means the file's metadata, the history or the content proves it.

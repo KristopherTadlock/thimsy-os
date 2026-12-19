@@ -105,7 +105,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | Direction | Packet | Meaning |
 |---|---|---|
 | stage to session | `hello 1` | the protocol's version, first |
-| stage to session | `spawn [stdin] [stdout] stderr` + one fd per name | fork the game. `stdin`: the read end of RetroArch's command pipe; `stdout`: the write end of its reply pipe (RetroArch answers stdin commands on stdout); `stderr`: the write end of the log pipe (copied to `/run/thimsy/log/game.log`). Without `stdin` the game's stdin is `/dev/null`; without `stdout` its stdout is the `stderr` fd |
+| stage to session | `spawn [stdin] [stdout] stderr` + one fd per name | fork the game. `stdin`: the read end of RetroArch's command pipe; `stdout`: the write end of its reply pipe (RetroArch answers stdin commands on stdout); `stderr`: the write end of the log pipe (copied to `/run/thimsy/log/nano/game.log`). Without `stdin` the game's stdin is `/dev/null`; without `stdout` its stdout is the `stderr` fd |
 | session to stage | `spawned <pid>` + the game's pidfd | the game runs (no fd: the stage opens a pidfd itself) |
 | session to stage | `spawn-failed <why>` | the stage exits 1 |
 | session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |

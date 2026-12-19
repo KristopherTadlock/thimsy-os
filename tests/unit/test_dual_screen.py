@@ -16,7 +16,7 @@ the secondary screen).
 And Move to Other Screen (dual_screen_43_plan.md section 6, phase 2): system_server moves a running
 app's task between the screens (`cmd window gammaos-move-task`, GammaosTaskMove.java), with its rules
 run on the host (tests/fixtures/task_move/TaskMoveCheck.java), and Nano's Quick Menu rows ask for it.
-Reads the sections of patches/thimsy/0001-thimsy.patch: these files are all in the GammaOS base.
+Reads the sections of the Thimsy patch: these files are all in the GammaOS base.
 """
 import json
 import os
@@ -27,7 +27,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 PROP = "sys.gammaos.display.second"
 SERVER = "frameworks/base/services/core/java/com/android/server/"
 REL_LDM = SERVER + "display/LogicalDisplayMapper.java"
@@ -108,7 +107,7 @@ def function(text, signature):
 class Sections(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        cls.sections = monaudio.sections(util.thimsy_patch(text=True))
 
     def section(self, rel):
         self.assertIn(rel, self.sections, f"the patch doesn't change {rel}")
@@ -504,7 +503,7 @@ class MoveApp(Sections):
         javac, java = util.java_tools()
         if not (javac and java):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         work = tempfile.mkdtemp(prefix="thimsy-taskmove-")
         try:
             srcs = []
@@ -527,7 +526,7 @@ class MoveApp(Sections):
 
     def test_the_rules_have_no_android_dependency(self):
         # Pure, so the host runs them; the mover has the framework's types.
-        move = arrangement.new_file(util.slurp(PATCH, text=True), REL_MOVE)
+        move = arrangement.new_file(util.thimsy_patch(text=True), REL_MOVE)
         self.assertEqual(re.findall(r"(?m)^import (?!java\.)", move), [])
         self.assertIn('public static final String COMMAND = "gammaos-move-task";', move)
 
@@ -539,7 +538,7 @@ class MoveApp(Sections):
         self.assertIn("return GammaosTaskMove.exitCode(reply);", sc)
 
     def test_the_mover_checks_first_and_never_throws(self):
-        mover = arrangement.new_file(util.slurp(PATCH, text=True), REL_MOVER)
+        mover = arrangement.new_file(util.thimsy_patch(text=True), REL_MOVER)
         body = mover[mover.index("static String moveLocked("):]
         # Everything is checked before the first reparent: Task.reparent only logs a refusal.
         first_move = body.index("moveRootTaskToTaskDisplayArea(task.mTaskId, toTda, true /* onTop */);")

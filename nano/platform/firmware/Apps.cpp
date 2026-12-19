@@ -18,7 +18,9 @@
 // seam, moved here as one form each. forceStop is the overlay's and the menus' `am force-stop`
 // through the shell (NanoMenuOverlay.cpp, NanoMenuPS3Folder.cpp, NanoControlCenter.cpp,
 // NanoSdMove.cpp's ES-DE stop); forceStopWithin is NanoSdMove's stop without a shell (runArgv,
-// NanoSdMove.cpp); allowAllFilesAccess is the `appops` grant of Move to microSD and the PS3 folder.
+// NanoSdMove.cpp); allowAllFilesAccess is the `appops` grant of Move to microSD and the PS3 folder;
+// launchReplacing and launchOnDisplay are the Control Center's compound stop-then-start commands
+// (ccLaunchBottomApp), moved unchanged (CU-W40-C1-4).
 // Two things are not as nano-144 wrote them at every site: the overlay's and the Control Center's
 // stops sent only standard error to /dev/null and now send standard output there too (as the
 // PS3 folder's and NanoSdMove's stops always did; `am force-stop` prints nothing on success), and
@@ -26,6 +28,7 @@
 
 #include "platform/seams/Apps.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 #include <string>
@@ -47,6 +50,41 @@ int forceStopWithin(const std::string& package, int timeoutMs) {
 void allowAllFilesAccess(const std::string& package) {
     (void)system(("appops set --uid " + nanolaunch::shellQuote(package) +
                   " MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1").c_str());
+}
+
+void launchReplacing(const std::string& stopPackage, const std::string& package) {
+    std::string c;
+    if (!stopPackage.empty() && stopPackage != package)
+        c += "am force-stop " + nanolaunch::shellQuote(stopPackage) + " 2>/dev/null; ";
+    c += "monkey -p " + nanolaunch::shellQuote(package) +
+         " -c android.intent.category.LAUNCHER 1 2>/dev/null";
+    (void)system(c.c_str());
+}
+
+void launchOnDisplay(const std::string& stopPackage, const std::string& package, int display) {
+    std::string c;
+    if (!stopPackage.empty() && stopPackage != package)
+        c += "am force-stop " + nanolaunch::shellQuote(stopPackage) + " 2>/dev/null; ";
+    c += "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+         "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(package) +
+         " 2>/dev/null | tail -1); ";
+    char amc[160];
+    snprintf(amc, sizeof(amc),
+             "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", display);
+    c += amc;
+    (void)system(c.c_str());
+}
+
+bool appPresent(const std::string& package) {
+    // One dumpsys, two greps; exit 0 == still present, non-zero == gone this poll.
+    const std::string cmd =
+        "D=$(dumpsys activity activities 2>/dev/null); "
+        "echo \"$D\" | grep -F " + nanolaunch::shellQuote(":" + package + " ") +
+        " | grep -q 'visible=true' && exit 0; "
+        "echo \"$D\" | grep -E 'ResumedActivity|topResumedActivity|Resumed:' | grep -qF " +
+        nanolaunch::shellQuote(" " + package + "/") + " && exit 0; "
+        "exit 1";
+    return system(cmd.c_str()) == 0;
 }
 
 }  // namespace apps

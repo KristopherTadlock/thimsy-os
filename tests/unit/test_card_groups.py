@@ -4,7 +4,7 @@ emulator Thimsy ships and setup installs, and only when the installed app is sig
 Thimsy ships for it. A package name alone is not enough, and DraStic, which Thimsy no longer ships,
 gets nothing.
 
-Runs NanoCardGroupsCheck against NanoCardGroups as patches/thimsy/0001-thimsy.patch creates them, checks
+Runs NanoCardGroupsCheck against NanoCardGroups as the Thimsy patch creates them, checks
 that the list names only emulators the build ships, and reads the wiring from the patch's sections.
 """
 import os
@@ -15,7 +15,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 GAMMAOS = "frameworks/base/services/core/java/com/android/server/gammaos"
 REL_GROUPS = f"{GAMMAOS}/NanoCardGroups.java"
 REL_BRIDGE = f"{GAMMAOS}/NanoPermGrantBridge.java"
@@ -36,7 +35,7 @@ def string_list(text, start):
 class CardGroups(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = monaudio.sections(cls.patch)
 
     def new(self, rel):

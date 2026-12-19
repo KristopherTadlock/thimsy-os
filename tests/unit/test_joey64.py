@@ -43,7 +43,7 @@ def profile_ids(name):
 
 
 def patch_section(name):
-    patch = text(f"{util.ROOT}/patches/thimsy/0001-thimsy.patch")
+    patch = util.thimsy_patch(text=True)
     head = f"diff --git a/frameworks/base/cmds/gammaos-nano/{name} "
     return patch.split(head, 1)[1].split("\ndiff --git ", 1)[0]
 
@@ -157,7 +157,7 @@ class Defaults(util.TestCase):
         self.assertTrue(re.search(p["acceptedFilenameRegex"], "game.ndd"))
 
     def test_nano_knows_joey64_as_an_n64_emulator(self):
-        patch = text(f"{util.ROOT}/patches/thimsy/0001-thimsy.patch")
+        patch = util.thimsy_patch(text=True)
         self.assertIn('{"joey64", "n64"}', patch)          # NanoButtonMap.cpp defaultSystemFor
         # The first-launch fallback table's N64 row (NanoMenuXmb.cpp) is Joey64's too.
         self.assertIn(f'"-n {PACKAGE}/{PACKAGE}.MainActivity -a android.intent.action.VIEW -d {{file.uri}}",', patch)
@@ -166,7 +166,7 @@ class Defaults(util.TestCase):
             self.assertIn(f'{{"joey64", "{PACKAGE}", false, "{rel}", {{}}}},', patch)
 
     def test_m64plus_fz_is_still_installed_and_a_choice(self):
-        patch = text(f"{util.ROOT}/patches/thimsy/0001-thimsy.patch")
+        patch = util.thimsy_patch(text=True)
         self.assertIn(f"n64.{FZ}", patch)
         self.assertIn(FZ, text(f"{M}/hotkeys/mupen64plus-fz.json"))
         self.assertIn("m64plus-fz", profile_ids("heavy"))
@@ -503,7 +503,7 @@ public class PbCheck {
 
     def test_system_server_accepts_joey64_folders(self):
         """NanoUriGrant.APPS lists the apps whose folders it grants: without Joey64 in it every grant is refused."""
-        patch = util.slurp(util.ROOT + "/patches/thimsy/0001-thimsy.patch", text=True)
+        patch = util.thimsy_patch(text=True)
         m = re.search(r"final class NanoUriGrant \{.*?APPS = \{(.*?)\};", patch, re.S)
         self.assertIsNotNone(m)
         self.assertIn(f'"{PACKAGE}"', m.group(1))
