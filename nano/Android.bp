@@ -889,6 +889,7 @@ cc_test_host {
         "NanoCpuRaster.cpp",    // the CPU Quick Menu's drawing (NanoCpuRaster_test)
         "NanoRescueCore.cpp",   // the CPU Quick Menu's logic
         "NanoRescueText.cpp",   // the CPU Quick Menu's text (NanoRescueText_test)
+        "platform/firmware/StorageNames.cpp",    // the storage names NanoLaunch/NanoRomSeed respell (CU-W40-C1-6)
         ":drastic_nano_layout_srcs",
     ],
     include_dirs: ["frameworks/base/cmds/drastic-nano"],   // DsScreenLayout.h

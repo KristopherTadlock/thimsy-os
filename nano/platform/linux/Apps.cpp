@@ -17,7 +17,9 @@
 // Linux's Apps (platform/seams/Apps.h; CU-W40-C1). Linux has no Android packages: a launched game
 // runs only after Nano has exited (Launcher::nanoExitsOnLaunch), and thimsy-session owns it until it
 // ends (Close App is the GamePause seam's), so Nano has nothing of its own to stop; and every program
-// may read the drives, so nothing is granted. Each call returns at once, as having worked.
+// may read the drives, so nothing is granted; and there is no Android app for the Control Center
+// to start on a panel (its compound command was refused by the shell gate before CU-W40-C1-4, so
+// nothing launched there either). Each call returns at once, as having worked.
 
 #include "platform/seams/Apps.h"
 
@@ -31,6 +33,13 @@ void forceStop(const std::string& /*package*/) {}
 int forceStopWithin(const std::string& /*package*/, int /*timeoutMs*/) { return 0; }
 
 void allowAllFilesAccess(const std::string& /*package*/) {}
+
+void launchReplacing(const std::string& /*stopPackage*/, const std::string& /*package*/) {}
+
+void launchOnDisplay(const std::string& /*stopPackage*/, const std::string& /*package*/,
+                     int /*display*/) {}
+
+bool appPresent(const std::string& /*package*/) { return false; }
 
 }  // namespace apps
 }  // namespace nanoseam

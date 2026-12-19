@@ -249,6 +249,8 @@ platform/firmware/Settings.cpp
 platform/firmware/ShaderCompile.cpp
 # platform/firmware/ShareSecrets.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ShareSecrets.cpp
+# platform/firmware/StorageNames.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/StorageNames.cpp
 # platform/firmware/StorePaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/StorePaths.cpp
 # platform/firmware/SyncthingPaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

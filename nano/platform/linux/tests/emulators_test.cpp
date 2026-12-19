@@ -335,6 +335,24 @@ TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
     EXPECT_EQ(l.scummvmExtraDefault, "");
 }
 
+TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
+    // CU-W40-C1-7: RetroArch's unix defaults sit beside its config, so the "default" save and
+    // state folders are saves/ and states/ under the frontend definition's config home.
+    emudefs::Definition ra;
+    ra.kind = emudefs::Kind::RetroArch;
+    ra.launch.push_back(emudefs::LinuxLaunch());
+    ra.launch[0].frontendLibretro = true;
+    ra.configHome = "/storage/.config/retroarch";
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/storage/.config/retroarch/saves");
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "/storage/.config/retroarch/states");
+    ra.configHome = "/storage/.config/retroarch/";
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/storage/.config/retroarch/saves");
+    // No frontend, or none naming a config home: no default folder (beside the content).
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({}, false), "");
+    ra.configHome.clear();
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "");
+}
+
 TEST(BiosLayout, TheDefaultsAreAndroids) {
     // A worker given no layout, and the firmware's (which changes none), keeps Android's places.
     const android::nanobios::Layout l;

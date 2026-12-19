@@ -108,7 +108,7 @@ READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonm
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
     # Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed, item romseed49; pure).
-    "romseed": (("NanoRomSeed.h", "NanoStorageNames.h"), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
+    "romseed": (("NanoRomSeed.h", "platform/seams/StorageNames.h"), ("NanoRomSeed.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoRomSeed_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
@@ -136,8 +136,8 @@ PLAIN = {
                    ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
     # Item dolfix: a game URI's folders spelled as the volume lists them (NanoLaunch's volumePrefixLength
     # and diskSpelling), apart from NanoLaunch_test, which needs NanoJson and the launch templates.
-    "launchdisk": (("NanoLaunch.h", "NanoStorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
-                   ("NanoLaunch.cpp",), "test/unit/NanoLaunchDisk_test.cpp"),
+    "launchdisk": (("NanoLaunch.h", "platform/seams/StorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                   ("NanoLaunch.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoLaunchDisk_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
     "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
@@ -258,7 +258,7 @@ class HostTests(util.TestCase):
             for rel in helpers:
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
                 self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"]
-                                       + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
+                                       + ["-I", FILEJOB_STUBS, "-I", work, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
                 objs.append(obj)
             exe = os.path.join(work, name)
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN
@@ -439,8 +439,8 @@ class HostTests(util.TestCase):
         if not os.path.isdir(templates):
             self.skipTest(f"no AOSP tree with Nano's launch templates at {util.AOSP}")
         proc = self.build_and_run_sources(
-            "launch", ("NanoJson.h", "NanoLaunch.h", "NanoStorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
-            ("NanoJson.cpp", "NanoLaunch.cpp"), "test/unit/NanoLaunch_test.cpp", [],
+            "launch", ("NanoJson.h", "NanoLaunch.h", "platform/seams/StorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+            ("NanoJson.cpp", "NanoLaunch.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoLaunch_test.cpp", [],
             env_extra={"NANO_DAIJISHOU_DIR": templates})
         for name in ("NanoLaunchUri.SafSubfoldersAndVolumes", "NanoLaunchEquivalence.BundledTemplatesFound",
                      "NanoLaunchFileId.ScummvmTemplatePassesTheId"):

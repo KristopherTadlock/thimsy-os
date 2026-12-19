@@ -15,7 +15,7 @@
  */
 
 #include "NanoRomSeed.h"
-#include "NanoStorageNames.h"
+#include "platform/seams/StorageNames.h"   // the storage names respelled below (CU-W40-C1-6)
 
 #include <ctype.h>
 #include <stdio.h>
@@ -350,8 +350,9 @@ bool folderOf(const std::string& path, Folder* out) {
     std::string p = path;
     while (p.size() > 1 && p.back() == '/') p.pop_back();
     if (p.empty() || p[0] != '/' || p.find("//") != std::string::npos) return false;
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
     std::string volume, rest;
-    for (const char* pre : nanostorage::kInternalNamesWithSelf) {
+    for (const char* pre : n.internalWithSelf) {
         if (startsWith(p, pre)) {
             volume = "primary";
             rest = p.substr(strlen(pre));
@@ -359,7 +360,7 @@ bool folderOf(const std::string& path, Folder* out) {
         }
     }
     if (volume.empty()) {
-        for (const char* pre : {nanostorage::kVolumes, nanostorage::kVolumesRaw}) {
+        for (const char* pre : {n.volumes, n.volumesRaw}) {
             if (!startsWith(p, pre)) continue;
             const size_t sl = p.find('/', strlen(pre));
             if (sl == std::string::npos) return false;
@@ -376,8 +377,9 @@ bool folderOf(const std::string& path, Folder* out) {
 }
 
 std::string folderPath(const Folder& f) {
-    return (f.volume == "primary" ? std::string(nanostorage::kInternalStorage)
-                                  : nanostorage::kVolumes + f.volume + "/") + f.rel;
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    return (f.volume == "primary" ? std::string(n.internalStorage)
+                                  : n.volumes + f.volume + "/") + f.rel;
 }
 
 std::string folderUri(const Folder& f) { return std::string(kTree) + pctEncode(f.volume + ":" + f.rel); }
