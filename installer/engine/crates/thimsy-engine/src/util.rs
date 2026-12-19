@@ -221,7 +221,11 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let mut tmp = std::path::PathBuf::from(tmp);
     let mut f = None;
     for n in 0..16 {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
             Ok(file) => {
                 f = Some(file);
                 break;
@@ -234,7 +238,8 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
-    let mut f = f.ok_or_else(|| anyhow::anyhow!("cannot create a temporary beside {}", path.display()))?;
+    let mut f =
+        f.ok_or_else(|| anyhow::anyhow!("cannot create a temporary beside {}", path.display()))?;
     let result = (|| -> Result<()> {
         f.write_all(data)?;
         f.sync_all()?;

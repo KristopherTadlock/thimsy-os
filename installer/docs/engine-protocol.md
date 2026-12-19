@@ -668,15 +668,19 @@ links nor a `thimsy/device.json` naming another device (`bad_input`).
 Result: `{"ok":true,"path":…,"profile":…}`; an unoffered profile is
 `profile_unavailable`. Wi-Fi and time zone are not preseeded (no
 decision collects them in the installer).
-An existing different file is kept unless `--force`. Wi-Fi and time zone
-are not preseeded (no decision collects them in the installer).
 
 ### `bl31 FIT [--bl31 SRC --out OUT] --json`
 Without `--bl31`: lists the FIT's images and configurations and checks
-every hash node (`images`, `hash_problems`; `ok` is false when a hash
-does not match or its algorithm is unsupported). With it: writes the FIT
+every hash node (`images` is a list of description lines,
+`hash_problems` the failures; `ok` is false when a hash does not match
+or its algorithm is unsupported — the exit code stays 0, so read `ok`).
+With it: writes the FIT
 with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
 ELF, a FIT read from the unit, or an extract directory; a BL3X trust
 image and a signed FIT are refused. The result must fit the 8 MiB
-uboot partition. Reports carry names, addresses and sizes only, never
-segment bytes.
+uboot partition; `--out` may not overwrite the FIT, the source, or a
+file inside an extract source. Result:
+`{"ok":true,"out":…,"segments":N,"bytes":N,"sha256":…}` (read back
+after writing). Reports carry names, addresses and sizes only, never
+segment bytes. Refusals (signed, BL3X, compressed, malformed) are
+`internal` until stable codes land with the app flow.

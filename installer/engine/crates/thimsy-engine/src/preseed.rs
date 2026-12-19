@@ -37,11 +37,9 @@ pub fn install_json(device: &Device, profile: &str) -> Result<String> {
         )
     })?;
     if !LINUX_PROFILES.contains(&profile) {
-        return Err(EngineError::new(
-            Code::BadInput,
-            format!("unknown Linux profile {profile:?}"),
-        )
-        .into());
+        return Err(
+            EngineError::new(Code::BadInput, format!("unknown Linux profile {profile:?}")).into(),
+        );
     }
     if !linux.profiles.iter().any(|p| p == profile) {
         return Err(EngineError::new(

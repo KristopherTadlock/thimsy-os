@@ -6,9 +6,11 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::error::EngineError;
 use crate::host::Host;
-use crate::Code;
 use crate::i18n::tr;
-use crate::{bl31, detect, drivers, flash, job, resolve, preseed, runlog, sdcard, storage, Reporter};
+use crate::Code;
+use crate::{
+    bl31, detect, drivers, flash, job, preseed, resolve, runlog, sdcard, storage, Reporter,
+};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -356,7 +358,11 @@ fn dispatch(
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
         }
-        Command::Bl31 { fit, bl31: src, out: out_path } => {
+        Command::Bl31 {
+            fit,
+            bl31: src,
+            out: out_path,
+        } => {
             let meta = std::fs::metadata(&fit)?;
             if !meta.is_file() || meta.len() > bl31::UBOOT_PARTITION_BYTES as u64 {
                 return Err(EngineError::new(
@@ -369,11 +375,18 @@ fn dispatch(
             match (src, out_path) {
                 (Some(src), Some(out_path)) => {
                     let same = |a: &std::path::Path, b: &std::path::Path| {
-                        std::fs::canonicalize(a).ok().is_some_and(|x| {
-                            std::fs::canonicalize(b).ok().as_ref() == Some(&x)
-                        })
+                        std::fs::canonicalize(a)
+                            .ok()
+                            .is_some_and(|x| std::fs::canonicalize(b).ok().as_ref() == Some(&x))
                     };
-                    if same(&out_path, &fit) || same(&out_path, &src) {
+                    let inside_src = src.is_dir()
+                        && std::fs::canonicalize(&src).ok().is_some_and(|d| {
+                            out_path
+                                .parent()
+                                .and_then(|p| std::fs::canonicalize(p).ok())
+                                .is_some_and(|p| p == d || p.starts_with(&d))
+                        });
+                    if same(&out_path, &fit) || same(&out_path, &src) || inside_src {
                         return Err(EngineError::new(
                             Code::BadInput,
                             "--out must not overwrite the FIT or the BL31 source",
@@ -476,8 +489,7 @@ fn dispatch(
             }
             if dry_run {
                 let gpt = sdcard::read_gpt(&mut img)?;
-                let (first, last) =
-                    sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
+                let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
                 out(json!({"type": "result", "ok": true, "dry_run": true,
                     "games_bytes": (last - first + 1) * sdcard::SECTOR}));
             } else {
@@ -524,10 +536,12 @@ fn dispatch(
                     );
                 }
                 let r = sdcard::write_linux_card(&mut img, &mut disk, target.size, rep)?;
-                out(json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
+                out(
+                    json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
                     "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
                     "games_adopted": r.games_adopted,
-                    "bl31_swap_required": linux.bl31_swap}));
+                    "bl31_swap_required": linux.bl31_swap}),
+                );
             }
         }
         Command::Drivers { device, install } => {

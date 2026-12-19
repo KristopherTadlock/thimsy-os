@@ -71,6 +71,8 @@ impl Node {
         if v.last() == Some(&0) {
             parts.pop();
         }
+        // An empty loadables prop is no loadables, not one named "".
+        parts.retain(|p| !p.is_empty());
         Some(parts)
     }
     fn num(&self, prop: &str) -> Result<Option<u64>> {
@@ -174,6 +176,9 @@ fn parse_fdt(blob: &[u8]) -> Result<FitParts> {
     while pos < end {
         let tok = be32(blob, pos)?;
         pos += 4;
+        if pos > end {
+            bail!("FDT: structure block ends inside a token");
+        }
         match tok {
             1 => {
                 if stack.len() >= 64 {
@@ -519,14 +524,20 @@ pub fn elf_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     if segs.is_empty() {
         bail!("the ELF has no loadable segment");
     }
-    if !segs
-        .iter()
-        .any(|s| s.load <= entry && entry < s.load + s.data.len() as u64)
-    {
+    if !segs.iter().any(|s| {
+        s.load <= entry
+            && entry
+                .checked_sub(s.load)
+                .is_some_and(|o| o < s.data.len() as u64)
+    }) {
         bail!("the ELF entry point is not in any loadable segment");
     }
     segs.sort_by_key(|s| {
-        if s.load <= entry && entry < s.load + s.data.len() as u64 {
+        if s.load <= entry
+            && entry
+                .checked_sub(s.load)
+                .is_some_and(|o| o < s.data.len() as u64)
+        {
             0
         } else {
             1
@@ -537,6 +548,12 @@ pub fn elf_segments(blob: &[u8]) -> Result<Vec<Segment>> {
 
 fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
     let meta_path = dir.join("bl31.json");
+    if std::fs::metadata(&meta_path).is_ok_and(|m| m.len() > 64 * 1024) {
+        bail!(
+            "{}: too large to be a bl31 extract index",
+            meta_path.display()
+        );
+    }
     let text = std::fs::read_to_string(&meta_path)
         .with_context(|| format!("{}: cannot read", meta_path.display()))?;
     let meta: serde_json::Value = serde_json::from_str(&text)
@@ -548,7 +565,11 @@ fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
             meta_path.display()
         );
     }
+    if segments.unwrap().len() > 16 {
+        bail!("{}: too many BL31 segments", meta_path.display());
+    }
     let mut segs = Vec::new();
+    let mut total = 0u64;
     let mut seen = std::collections::HashSet::new();
     for s in segments.unwrap() {
         let name = s["file"].as_str().unwrap_or_default();
@@ -562,8 +583,13 @@ fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
                 meta_path.display()
             );
         }
-        if std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| !m.is_file()) {
+        let meta = std::fs::symlink_metadata(dir.join(name))?;
+        if !meta.is_file() {
             bail!("{name} is not a regular file");
+        }
+        total += meta.len();
+        if meta.len() > UBOOT_PARTITION_BYTES as u64 || total > UBOOT_PARTITION_BYTES as u64 {
+            bail!("{name} is larger than the uboot partition");
         }
         let data = std::fs::read(dir.join(name))?;
         if data.is_empty() {
@@ -593,7 +619,10 @@ pub fn read_source(path: &Path) -> Result<Vec<Segment>> {
     }
     let meta = std::fs::metadata(path)?;
     if !meta.is_file() || meta.len() > UBOOT_PARTITION_BYTES as u64 {
-        bail!("{} is not a BL31 source file within the uboot partition size", path.display());
+        bail!(
+            "{} is not a BL31 source file within the uboot partition size",
+            path.display()
+        );
     }
     let blob = std::fs::read(path)?;
     if blob.starts_with(b"\x7fELF") {
@@ -618,7 +647,9 @@ pub fn read_source(path: &Path) -> Result<Vec<Segment>> {
 fn new_bl31_nodes(template: &Node, segs: &[Segment], external: bool) -> Result<Vec<Node>> {
     if let Some(c) = template.text("compression") {
         if c != "none" {
-            bail!("the template BL31 image is compressed ({c}); raw segments cannot take its place");
+            bail!(
+                "the template BL31 image is compressed ({c}); raw segments cannot take its place"
+            );
         }
     }
     let mut nodes = Vec::new();
@@ -669,7 +700,7 @@ fn new_bl31_nodes(template: &Node, segs: &[Segment], external: bool) -> Result<V
     Ok(nodes)
 }
 
-fn fix_config(cfg: &mut Node, old: &[String], new: &[String]) {
+fn fix_config(cfg: &mut Node, old: &[String], new: &[String], is_default: bool) {
     let fw = cfg.text("firmware");
     let fw_was_bl31 = fw.as_ref().is_some_and(|f| old.contains(f));
     let mut rest: Vec<String> = new.to_vec();
@@ -677,10 +708,17 @@ fn fix_config(cfg: &mut Node, old: &[String], new: &[String]) {
         cfg.set("firmware", enc_str(&new[0]));
         rest.remove(0);
     }
+    // Reachability is only forced on the default configuration (and
+    // ones that already named the old BL31): a variant config that
+    // deliberately excludes BL31 keeps excluding it.
+    let referenced = fw_was_bl31
+        || cfg
+            .strlist("loadables")
+            .is_some_and(|l| l.iter().any(|x| old.contains(x)));
+    if !referenced && !is_default {
+        return;
+    }
     let Some(loadables) = cfg.strlist("loadables") else {
-        // The new BL31 must be reachable from the configuration: as
-        // loadables beside a non-BL31 firmware, or the rest beside the
-        // BL31 firmware. Orphaned atf nodes would never load.
         if !rest.is_empty() {
             cfg.set("loadables", enc_strlist(&rest));
         }
@@ -727,6 +765,14 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
                 s.load
             );
         }
+    }
+    let entry = segs[0].entry;
+    if !segs.iter().any(|s| {
+        entry
+            .checked_sub(s.load)
+            .is_some_and(|o| o < s.data.len() as u64)
+    }) {
+        bail!("the BL31 entry point {entry:#x} is not in any segment");
     }
     let mut spans: Vec<(u64, u64)> = segs
         .iter()
@@ -795,14 +841,17 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
     {
         bail!("the FIT is signed; a signed FIT cannot be rewritten here");
     }
-    for cfg in &mut root
+    let configs = root
         .children
         .iter_mut()
         .find(|c| c.name == "configurations")
-        .unwrap()
-        .children
-    {
-        fix_config(cfg, &old_names, &new_names);
+        .unwrap();
+    let default = configs
+        .text("default")
+        .or_else(|| configs.children.first().map(|c| c.name.clone()));
+    for cfg in &mut configs.children {
+        let is_default = Some(&cfg.name) == default.as_ref();
+        fix_config(cfg, &old_names, &new_names, is_default);
     }
     // External images get placeholder offsets of the final width first, so
     // the FDT's size is known before the payload is laid out.
