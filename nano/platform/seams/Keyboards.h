@@ -15,17 +15,18 @@
  */
 
 // Keyboards: which on-screen keyboard the system uses, for the shared code that switched Android's
-// input methods with `ime` and read the current one from `dumpsys input_method` (Nano's own keyboard,
-// the build's default, and the system's keyboard for a field on Dual Screen's second screen; C1, OA-4
-// follow-up; CU-W40-C1).
+// input methods with `ime`, read the current one from `dumpsys input_method`, and read the default
+// one for a RetroArch launch's IME extra (Nano's own keyboard, the build's default, and the
+// system's keyboard for a field on Dual Screen's second screen; C1, OA-4 follow-up; CU-W40-C1;
+// the default, CU-W40-C1-5).
 //
 // Each platform:
 //   Android (platform/firmware/Keyboards.cpp): the commands the shared code ran before, moved
 //     unchanged: `ime enable <id>; ime set <id>`, `dumpsys input_method | grep -m1 mCurMethodId`,
-//     `ime list -s` and `ime reset`.
+//     `ime list -s`, `ime reset` and `settings get secure default_input_method`.
 //   Linux (platform/linux/Keyboards.cpp): no input-method service. Nano draws its own keyboard over a
 //     field of its own (NanoOsk), so there is nothing to switch: select answers true at once (no retry),
-//     the current keyboard and the list are empty, and reset does nothing.
+//     the current keyboard, the default and the list are empty, and reset does nothing.
 //   The host (platform/host/Keyboards.cpp): records "keyboard select <id>" and "keyboard reset"
 //     (FakeSys.h) and answers as Linux.
 //
@@ -52,6 +53,11 @@ std::string enabledList();
 
 // Back to the system's default input methods (Android: `ime reset`), as its own setup would.
 void reset();
+
+// The system's default input method's id (Android: `settings get secure default_input_method`,
+// trailing blanks trimmed, its "null" for unset read as none); "" when there is none or it cannot
+// be read. The overlay's RetroArch launch passes it as the IME extra while it is non-empty.
+std::string defaultId();
 
 }  // namespace keyboards
 }  // namespace nanoseam

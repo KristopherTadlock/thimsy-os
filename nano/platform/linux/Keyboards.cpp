@@ -35,5 +35,7 @@ std::string enabledList() { return std::string(); }
 
 void reset() {}
 
+std::string defaultId() { return std::string(); }
+
 }  // namespace keyboards
 }  // namespace nanoseam

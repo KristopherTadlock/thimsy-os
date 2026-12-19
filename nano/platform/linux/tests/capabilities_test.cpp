@@ -155,6 +155,18 @@ TEST_F(CapabilityRulesTest, DeviceKeys) {
     EXPECT_TRUE(nanolinux::caps::create()->has(Cap::TouchViz));
 }
 
+// IIO-ACCEL: Cap::Accelerometer is the device flag and the Accel module's reader together,
+// so Auto is offered only where the reader has its sensor.
+TEST_F(CapabilityRulesTest, AccelerometerNeedsTheReader) {
+    ASSERT_EQ(property_set("ro.thimsy.device.accelerometer", "1"), 0);
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_FALSE(caps->has(Cap::Accelerometer));   // declared, but no sensor read yet
+    ASSERT_EQ(property_set("sys.thimsy.accel.present", "1"), 0);
+    EXPECT_TRUE(caps->has(Cap::Accelerometer));    // the same object: the observer saw it
+    ASSERT_EQ(property_set("sys.thimsy.accel.present", "0"), 0);
+    EXPECT_FALSE(caps->has(Cap::Accelerometer));
+}
+
 TEST_F(CapabilityRulesTest, RuntimeKeysAreFollowed) {
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_FALSE(caps->has(Cap::Mtp));

@@ -198,7 +198,30 @@ bool folderHasRom(const std::string& path, const std::string& acceptExts) {
     return false;
 }
 
-bool drivesServed(const std::string& mediaRw, const std::string& mounts) {
+// A folder name vold gives a volume: its file system's UUID (FAT and exFAT 1234-ABCD, NTFS sixteen hex
+// digits, ext4 8-4-4-4-12), hex digits and '-' only, or the volume's id when it has no UUID
+// (public:179,1). vold makes the folder before its file system check, which can take a while.
+static bool isVolumeName(const std::string& n) {
+    if (n.compare(0, 7, "public:") == 0) return n.size() > 7;
+    return n.size() >= 4 && n.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos;
+}
+
+// A path as /proc/self/mounts writes it: a space, tab, newline or backslash as \\ooo.
+static std::string unescapeMountPath(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\\' && i + 3 < s.size() && s[i + 1] >= '0' && s[i + 1] <= '3'
+            && s[i + 2] >= '0' && s[i + 2] <= '7' && s[i + 3] >= '0' && s[i + 3] <= '7') {
+            out += (char)((s[i + 1] - '0') * 64 + (s[i + 2] - '0') * 8 + (s[i + 3] - '0'));
+            i += 3;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+std::string driveNotServed(const std::string& mediaRw, const std::string& mounts) {
     std::set<std::string> points;   // "<source> <mount point> <type> ...": volume names have no spaces
     for (size_t pos = 0; pos < mounts.size();) {
         size_t eol = mounts.find('\n', pos);
@@ -207,21 +230,34 @@ bool drivesServed(const std::string& mediaRw, const std::string& mounts) {
         if (a != std::string::npos && a < eol) {
             size_t b = mounts.find(' ', a + 1);
             if (b == std::string::npos || b > eol) b = eol;
-            points.insert(mounts.substr(a + 1, b - a - 1));
+            points.insert(unescapeMountPath(mounts.substr(a + 1, b - a - 1)));
         }
         pos = eol + 1;
     }
     DIR* d = opendir(mediaRw.c_str());
-    if (!d) return true;
-    bool served = true;
-    for (struct dirent* de; served && (de = readdir(d)) != nullptr;) {
-        if (de->d_name[0] == '.') continue;
+    if (!d) return std::string();
+    std::string waiting;
+    for (struct dirent* de; waiting.empty() && (de = readdir(d)) != nullptr;) {
+        const std::string name = de->d_name;
+        if (name.empty() || name[0] == '.') continue;
         struct stat st;
-        if (stat((mediaRw + "/" + de->d_name).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        served = points.count(std::string("/storage/") + de->d_name) > 0;
+        if (stat((mediaRw + "/" + name).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        // A drive is a folder vold named after the volume (its file system's UUID: hex digits and '-')
+        // or anything mounted there. A bare folder with another name is a mount point the vendor's init
+        // makes and never mounts (the RG Cube's usbdisk, made at every boot): no drive, nothing to wait
+        // for (drives52: it held back every ROM-folder seed, hakuX folder sync and split-folder repair).
+        // Known, as before: a drive vold mounts but does not show apps (a USB stick it does not treat as
+        // removable storage for apps) never gets its /storage mount and is waited for in vain.
+        const bool mounted = points.count(mediaRw + "/" + name) > 0 || points.count("/mnt/media_rw/" + name) > 0;
+        if (!mounted && !isVolumeName(name)) continue;
+        if (points.count("/storage/" + name) == 0) waiting = name;
     }
     closedir(d);
-    return served;
+    return waiting;
+}
+
+bool drivesServed(const std::string& mediaRw, const std::string& mounts) {
+    return driveNotServed(mediaRw, mounts).empty();
 }
 
 std::vector<FoundFolder> findSplitOffFolders(const std::vector<std::string>& roots,

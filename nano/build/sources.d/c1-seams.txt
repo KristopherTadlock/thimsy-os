@@ -1,0 +1,10 @@
+# CU-W40-C1-4 to 7: the StorageNames seam's Linux implementation and the host's fake (the
+# firmware's is Android.bp's platform/firmware/*.cpp glob; the header is nano/platform/seams/).
+# The unit tests link the firmware's file, so NanoLaunch.cpp and NanoRomSeed.cpp respell
+# Android's names there (CU-W40-C1-2's wait is over).
+[linux]
+platform/linux/StorageNames.cpp
+[host]
+platform/host/StorageNames.cpp
+[test-unit]
+platform/firmware/StorageNames.cpp
