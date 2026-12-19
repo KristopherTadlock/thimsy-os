@@ -11,6 +11,7 @@
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -267,7 +268,20 @@ bool Stage::setUp() {
     }
 
     makeDirs(opts_.logDir);
-    gameLogFd_ = open((opts_.logDir + "/game.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+    // Never through a link, and never waiting on a FIFO planted in nano's log folder: only a
+    // regular file is kept (O_NONBLOCK cleared again for the writes that follow).
+    gameLogFd_ = open((opts_.logDir + "/game.log").c_str(),
+                      O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+    if (gameLogFd_ >= 0) {
+        struct stat st;
+        if (fstat(gameLogFd_, &st) != 0 || !S_ISREG(st.st_mode)) {
+            ::close(gameLogFd_);
+            gameLogFd_ = -1;
+        } else {
+            const int flags = fcntl(gameLogFd_, F_GETFL);
+            if (flags >= 0) fcntl(gameLogFd_, F_SETFL, flags & ~O_NONBLOCK);
+        }
+    }
 
     // The unplug watch, only for a launch on an external output.
     const bool external = isExternalConnector(launch_.output);
