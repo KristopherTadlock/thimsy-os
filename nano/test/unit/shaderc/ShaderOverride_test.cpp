@@ -99,6 +99,11 @@ TEST(ShaderOverride, AValueEqualToThePresetsOwnIsNotWrittenAndAnEmptySetIsNoFile
     EXPECT_NE(format(e).find("param CURVATURE 0.51\n"), std::string::npos);
     EXPECT_FALSE(gs_override_differs(0.5f, 0.504f, 2));
     EXPECT_TRUE(gs_override_differs(0.51f, 0.5f, 2));
+    // -0.0 is the preset's own 0.0: no "-0.00" line that would keep the file alive for good.
+    e[0].initial = 0.0f;
+    e[0].value = -0.0f;
+    EXPECT_FALSE(gs_override_differs(-0.0f, 0.0f, 2));
+    EXPECT_TRUE(format(e).empty());
 }
 
 TEST(ShaderOverride, AnOlderTargetLineAndUnknownLinesAreSkipped) {
@@ -130,6 +135,9 @@ TEST(ShaderOverride, ABadFileCountsAsNoOverrides) {
         head + "param CURVATURE inf\n",
         head + "param =0.75\n",                                          // no id
         head + "param CURV=ATURE 0.75\n",
+        head + "param #CURVATURE 0.75\n",                                // not an identifier
+        head + "param 9CURVATURE 0.75\n",
+        head + "param CURV-ATURE 0.75\n",
         // A good line before a bad one: still no overrides, never a part of them.
         head + "param CURVATURE 0.75\nparam GAMMA bogus\n",
     };
@@ -205,4 +213,31 @@ TEST(ShaderOverride, CrlfAndNoLastNewlineAndAPresetPathWithSpaces) {
     EXPECT_TRUE(gs_override_valid(empty.data(), empty.size(), kPreset));
     EXPECT_EQ(applyTo(empty, &back), 0);
     EXPECT_TRUE(valuesText(empty).empty());
+}
+
+TEST(ShaderOverride, ARepeatedIdIsWrittenOnceWithItsLastValue) {
+    // A meta with the parameter twice: the file holds one line, the last entry's value, as a
+    // reader applying the lines in order would leave it.
+    std::vector<gs_override_entry> e = entries();
+    e.push_back(e[1]);
+    e[1].value = 3.0f;
+    e[3].value = 2.0f;
+    const std::string text = format(e);
+    EXPECT_EQ(text.find("SCANLINE_WEIGHT"), text.rfind("SCANLINE_WEIGHT"));
+    EXPECT_NE(text.find("param SCANLINE_WEIGHT 2.0\n"), std::string::npos);
+    // And when the last entry is back at the preset's own, nothing is written for the id.
+    e[3].value = e[3].initial;
+    EXPECT_TRUE(format(e).empty());
+}
+
+TEST(ShaderOverride, AnIdThatIsNotAnIdentifierIsNotWritten) {
+    // The writer's side of the strict reader: an id from a damaged meta cannot break the line
+    // it is written on or start a comment in .shader_params.
+    std::vector<gs_override_entry> e = entries();
+    strcpy(e[1].id, "SCANLINE\nparam GAMMA 9");
+    EXPECT_TRUE(format(e).empty());
+    strcpy(e[1].id, "#SCANLINE_WEIGHT");
+    EXPECT_TRUE(format(e).empty());
+    strcpy(e[1].id, "_SCANLINE_WEIGHT2");
+    EXPECT_NE(format(e).find("param _SCANLINE_WEIGHT2 2.0\n"), std::string::npos);
 }
