@@ -27,6 +27,13 @@ THIMSY_PADD_KEY(kFnKey, "sys.thimsy.padd.fn")
 // chord, so its release opens no Quick Menu and its hold to quit ends (Android's mNanoChordUsed).
 THIMSY_PADD_KEY(kFnUsedKey, "sys.thimsy.padd.fn_used")
 THIMSY_PADD_WATCH(kFnUsedKey)
+// The function button held on its own over a game, for thimsy-rescue's no-summon take-over
+// (PLAN D5; DECISIONS.md CU-W40-D13-4): the CLOCK_MONOTONIC ms the hold began (fnHoldValue),
+// written when a clean hold starts and "0" when it ends or stops being clean (a chord, the menu
+// opening, the hold to quit, the emergency). A hold with no Nano menu over the game, with the
+// button given to games, or with another key already held is never published. Cleared when padd
+// starts and stops, as kFnKey is.
+THIMSY_PADD_KEY(kFnHoldKey, "sys.thimsy.padd.fn_hold")
 
 // The running game's process group, the session's own key (Nano's Launcher writes it today). padd
 // acts over a game when the stage's pid is set, or, with no stage, when this one is (C-7a).

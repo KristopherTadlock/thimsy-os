@@ -69,7 +69,8 @@
 // PADD-CHORDS' actions stay: function + Select flips the global shader's switch
 // (RouterHost::toggleShader); a Back let go on its own over a game is sent to the game then, a press
 // and release on Thimsy Gamepad; the function button's state is written to sys.thimsy.padd.fn on each
-// change, for the session's function + Volume. Every runActions first moves the hotkey layer to the
+// change, for the session's function + Volume, and its clean hold to sys.thimsy.padd.fn_hold, for
+// thimsy-rescue's no-summon take-over (CU-W40-D13-4). Every runActions first moves the hotkey layer to the
 // call's time (Chords::tick), so a state change no key brought (a game starting, the menu opening, a
 // pad going) goes out with that call. The overlay's key requests ("key <code>" on its connection) are
 // taps on Thimsy Keys, whether or not intercept is on (overlay.md 5.5).

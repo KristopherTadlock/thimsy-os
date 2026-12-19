@@ -21,7 +21,9 @@
 // GLES or GBM, so a GPU the game wedged cannot stop it.
 //
 // The loop wakes on the tap and every kTickMs while the core wants ticks, else every kIdleMs, when it
-// reads the summon keys (Linux has no property watcher; padd mirrors the summon into them).
+// reads the summon keys and the function button's published hold (Linux has no property watcher;
+// padd mirrors the summon into them and publishes the hold, CU-W40-D13-4), so a 2 s hold is seen
+// within kIdleMs of its time even while nothing is up.
 
 #define LOG_TAG "ThimsyRescue"
 
