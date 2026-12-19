@@ -1437,6 +1437,35 @@ TEST_F(LauncherTest, DualScreenFactsFollowTheMainScreen) {
     EXPECT_EQ(f.output, "HDMI-A-1");
 }
 
+// A launch while a Main Screen trial is open: main_now reads "panel" and the output is the
+// panel, but the trial was never kept (persist.gammaos.display.main is not "panel"), so the
+// session leases the game the monitor -- the second screen -- and the launch is the monitor's.
+TEST_F(LauncherTest, ALaunchDuringAMainScreenTrialIsTheMonitors) {
+    property_set("ro.thimsy.device.panel.rotation", "90");
+    property_set("sys.thimsy.display.docked", "0");
+    property_set("sys.gammaos.display.main_now", "panel");
+    property_set("sys.thimsy.display.output", "panel");
+    property_set("sys.thimsy.display.second", "HDMI-A-1");
+    property_set("persist.gammaos.display.main", "");
+    GameFacts f = nanolinux::launcher::gameFactsNow();
+    EXPECT_TRUE(f.dualMonitor);
+    EXPECT_EQ(f.output, "HDMI-A-1");
+    EXPECT_TRUE(nanolinux::launcher::onMonitor(f));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
+    // Kept: the panel really is the main screen, and the launch is its.
+    property_set("persist.gammaos.display.main", "panel");
+    f = nanolinux::launcher::gameFactsNow();
+    EXPECT_FALSE(f.dualMonitor);
+    EXPECT_EQ(f.output, "");
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    // A trial with no second screen named is no monitor to launch on.
+    property_set("persist.gammaos.display.main", "");
+    property_set("sys.thimsy.display.second", "");
+    f = nanolinux::launcher::gameFactsNow();
+    EXPECT_FALSE(f.dualMonitor);
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+}
+
 // RA-PADS: RetroArch's ports from padd's players, by their event nodes' order (check C-7), and
 // each player's device reserved as preferred.
 TEST(LauncherPads, PortsFromPaddsPlayers) {
