@@ -109,9 +109,11 @@ bool romSeedReady();
 // ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
 // The folder RetroArch uses when retroarch.cfg's savefile_directory, or savestate_directory, is
 // "default" (NanoDiscs.h SaveDir::defaultDir). Firmware: the Cube's RetroArch,
-// /storage/emulated/0/RetroArch/saves and /states. Linux and the host: "", RetroArch's own rule
-// without a frontend default: beside the content (NanoDiscs saveFolder). Not verified against a Linux
-// build of RetroArch (TODO.md, C1).
+// /storage/emulated/0/RetroArch/saves and /states. Linux: saves/ and states/ beside its config
+// (its definition's config home, /storage/.config/retroarch; RetroArch's unix defaults, as
+// ButtonMapPaths.cpp's raSavesDir already read them; CU-W40-C1-7), "" when no definition names
+// one. The host: "", RetroArch's own rule without a frontend default: beside the content
+// (NanoDiscs saveFolder). Not verified against a Linux build of RetroArch on a device.
 std::string retroarchDefaultSaveDir();
 std::string retroarchDefaultStateDir();
 
