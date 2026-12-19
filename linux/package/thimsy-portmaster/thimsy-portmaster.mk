@@ -48,7 +48,7 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 	oga_controls retrodeck muos *.armhf *.x86_64 libs.x86_64
 
 # /usr/share/thimsy/portmaster/PortMaster   the release, with .thimsy-pin
-# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port}
+# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py}
 # /roms/ports -> /storage/ports             ES-DE's and PortMaster's folder
 define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 	rm -rf $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster

@@ -2,116 +2,339 @@
 # SPDX-License-Identifier: MIT
 """Merge each installed port's gameinfo.xml into <ports>/gamelist.xml (W40-D10).
 
-Nano reads that file for the ports playlist, so a port's name, cover and
-description come from its own gameinfo.xml. Paths stay relative (./<Name>.sh,
-covers relative to the ports folder) so the list follows the card. Existing
-entries keep unknown tags and the user's edits (favourites, play counts):
-only the fields gameinfo.xml owns are refreshed. Entries whose script is
-gone are kept, as the user's own. A malformed gameinfo.xml or gamelist is
-left alone and reported; the merge never destroys a list it cannot read.
+The file sits with the ports in ROCKNIX's place (docs/linux/research/
+portmaster.md section 4) for Nano's ports playlist; Nano reading it instead
+of ES-DE's gamelists/ports/gamelist.xml is still to do, so today nothing
+shows it. Paths stay relative (./<Name>.sh, covers relative to the ports
+folder) so the list follows the card. Existing entries keep unknown tags
+and the user's edits (favourites, play counts): only the fields
+gameinfo.xml owns are refreshed, and a field it gives empty is cleared.
+Entries whose script is gone are kept, as the user's own. A malformed
+gameinfo.xml is reported and its port still listed bare; a malformed
+gamelist is left alone. The merge never destroys a list it cannot read.
 
 Usage: gamelist-merge.py [ports-dir]   (default /storage/ports)
 """
 import os
+import re
+import stat
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 FIELDS = ("name", "image", "desc", "releasedate", "developer", "publisher",
           "players", "genre")
+# The same ports folder under its other names: /roms/ports is the image's
+# link to /storage/ports, so an entry or cover written against either
+# spelling names a file in this folder.
+ALIASES = ("/roms/ports", "/storage/ports")
+# A gameinfo.xml or gamelist past this is not one: refuse it rather than
+# spend the card's memory on a downloaded port's XML.
+MAX_GAMEINFO = 1 << 20
+MAX_GAMELIST = 8 << 20
 
 
-def gameinfo_for(ports: Path, script: Path):
-    """The port's gameinfo.xml: in the folder named for the script (any case),
-    else beside the script as <stem>.gameinfo.xml."""
-    stem = script.stem.lower()
-    for child in sorted(ports.iterdir()):
-        if child.is_dir() and child.name.lower() == stem:
-            info = child / "gameinfo.xml"
-            if info.is_file():
-                return info
+def parse_xml(path: Path, limit: int):
+    """One XML file's root, comments and processing instructions kept (the
+    user's notes in a gamelist survive a merge). A document type is
+    refused outright: neither file needs one, and its entities are the
+    classic expansion attack on a parser. Raises ET.ParseError or OSError."""
+    with open(path, "rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ET.ParseError(f"over {limit} bytes")
+    if re.search(rb"<!\s*(?:DOCTYPE|ENTITY)", data, re.IGNORECASE):
+        raise ET.ParseError("a document type is not allowed here")
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True,
+                                                 insert_pis=True))
+    return ET.fromstring(data, parser=parser)
+
+
+def local(tag):
+    """An element tag without its namespace, if it has one."""
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def child(game, field):
+    for el in game:
+        if local(el.tag) == field:
+            return el
+    return None
+
+
+def squashed(name):
+    """A script or folder name for matching a port to its folder:
+    "Stardew Valley" and "stardewvalley" are the same port."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def gameinfo_index(ports: Path):
+    """Every <folder>/gameinfo.xml under ports, by squashed folder name and
+    by the script its <path> names (a folder need not be named for its
+    script at all). Unreadable files are indexed by folder only, so the
+    merge can still report them against their port."""
+    by_folder = {}
+    by_path = {}
+    try:
+        children = sorted(ports.iterdir())
+    except OSError:
+        return by_folder, by_path
+    for folder in children:
+        if not folder.is_dir():
+            continue
+        info = folder / "gameinfo.xml"
+        if not info.is_file():
+            continue
+        by_folder.setdefault(squashed(folder.name), info)
+        try:
+            root = parse_xml(info, MAX_GAMEINFO)
+        except (ET.ParseError, OSError):
+            continue
+        game = root if local(root.tag) == "game" else None
+        if game is None:
+            game = next((el for el in root if local(el.tag) == "game"), None)
+        path = child(game, "path") if game is not None else None
+        if path is not None and path.text and path.text.strip():
+            by_path.setdefault(Path(path.text.strip()).name, info)
+    return by_folder, by_path
+
+
+def gameinfo_for(ports: Path, script: Path, index):
+    """The port's gameinfo.xml: the one whose <path> names the script, else
+    in the folder named for the script (any case or spacing), else beside
+    the script as <stem>.gameinfo.xml."""
+    by_folder, by_path = index
+    if script.name in by_path:
+        return by_path[script.name]
+    info = by_folder.get(squashed(script.stem))
+    if info is not None:
+        return info
     beside = ports / (script.stem + ".gameinfo.xml")
     return beside if beside.is_file() else None
 
 
+def image_value(value, info: Path, ports: Path):
+    """A cover path relative to the ports folder, or None to clear it.
+
+    gameinfo.xml spells the cover against the ports folder
+    (./celeste/cover.png) or its own folder (./cover.png); whichever file
+    is there decides. An absolute path inside the ports folder, under any
+    of its names, is made relative; one outside it, and a relative path
+    climbing out, is not the port's cover and clears the field rather
+    than pointing the list outside the ports."""
+    roots = {str(ports), str(ports.resolve()), *ALIASES}
+    if os.path.isabs(value):
+        for root in roots:
+            if value == root or value.startswith(root.rstrip("/") + "/"):
+                return "./" + value[len(root.rstrip("/")) + 1:]
+        return None
+    rel = value[2:] if value.startswith("./") else value
+    if rel == ".." or rel.startswith("../") or "/../" in rel:
+        return None
+    if (ports / rel).is_file():
+        return "./" + rel
+    beside = info.parent / rel
+    if beside.is_file():
+        try:
+            return "./" + str(beside.resolve().relative_to(ports.resolve()))
+        except ValueError:
+            return None
+    return "./" + rel
+
+
 def fields_from(info: Path, ports: Path):
-    root = ET.parse(info).getroot()
-    game = root if root.tag == "game" else root.find("game")
+    """The fields gameinfo.xml owns: a value, or None for one it gives
+    empty (cleared). A field it does not mention is not in the dict, so
+    the existing entry keeps it."""
+    root = parse_xml(info, MAX_GAMEINFO)
+    game = root if local(root.tag) == "game" else None
+    if game is None:
+        game = next((el for el in root if local(el.tag) == "game"), None)
     if game is None:
         return {}
     out = {}
     for field in FIELDS:
-        el = game.find(field)
-        if el is None or el.text is None or not el.text.strip():
+        el = child(game, field)
+        if el is None:
             continue
-        value = el.text.strip()
-        if field == "image" and os.path.isabs(value):
-            try:
-                value = "./" + os.path.relpath(value, ports)
-            except ValueError:
-                pass
-        out[field] = value
+        value = "".join(el.itertext()).strip()
+        if not value:
+            out[field] = None
+        elif field == "image":
+            out[field] = image_value(value, info, ports)
+        else:
+            out[field] = value
     return out
 
 
+def entry_key(path_text, ports: Path):
+    """The script an existing entry names, for matching it to a port:
+    "./Celeste.sh", "Celeste.sh" and the ports folder's absolute
+    spellings are one entry. Anything else keys by its whole text, so an
+    entry for a game elsewhere is never folded into a port's."""
+    text = path_text.strip()
+    roots = {str(ports), str(ports.resolve()), *ALIASES}
+    for root in roots:
+        prefix = root.rstrip("/") + "/"
+        if text.startswith(prefix) and "/" not in text[len(prefix):]:
+            return text[len(prefix):]
+    name = text[2:] if text.startswith("./") else text
+    return name if "/" not in name else text
+
+
 def merge(ports: Path) -> int:
-    if not ports.is_dir():
+    if not ports.exists():
         return 0
+    if not ports.is_dir():
+        print(f"gamelist-merge: {ports} is not a folder", file=sys.stderr)
+        return 1
     gamelist = ports / "gamelist.xml"
     if gamelist.is_file():
         try:
-            tree = ET.parse(gamelist)
-            root = tree.getroot()
-            if root.tag != "gameList":
+            root = parse_xml(gamelist, MAX_GAMELIST)
+            if local(root.tag) != "gameList":
                 raise ET.ParseError("root is not gameList")
-        except ET.ParseError as e:
+        except (ET.ParseError, OSError) as e:
             print(f"gamelist-merge: {gamelist} unreadable ({e}); left alone",
                   file=sys.stderr)
             return 1
     else:
         root = ET.Element("gameList")
-        tree = ET.ElementTree(root)
-    by_path = {}
-    for game in root.findall("game"):
-        path = game.findtext("path")
-        if path:
-            by_path[path.strip()] = game
+    tree = ET.ElementTree(root)
     changed = False
-    for script in sorted(ports.glob("*.sh")):
+    # A namespaced list is rewritten without the namespace: the readers
+    # look for plain <game> and would find none of it.
+    for el in root.iter():
+        if isinstance(el.tag, str) and el.tag != local(el.tag):
+            el.tag = local(el.tag)
+            changed = True
+    # One entry per script: duplicates (an absolute and a relative entry
+    # for one port, say) fold into the first, keeping every tag the first
+    # lacks, so a favourite on one and a play count on the other both stay.
+    by_script = {}
+    for game in [el for el in root if local(el.tag) == "game"]:
+        path = child(game, "path")
+        if path is None or not (path.text or "").strip():
+            continue
+        key = entry_key(path.text, ports)
+        first = by_script.get(key)
+        if first is None:
+            by_script[key] = game
+            continue
+        have = {local(el.tag) for el in first}
+        for el in list(game):
+            if local(el.tag) not in have:
+                first.append(el)
+                have.add(local(el.tag))
+        root.remove(game)
+        changed = True
+    index = gameinfo_index(ports)
+    failed = False
+    try:
+        scripts = sorted(p for p in ports.iterdir()
+                         if p.suffix.lower() == ".sh" and p.is_file()
+                         and not p.name.startswith("."))
+    except OSError as e:
+        print(f"gamelist-merge: {ports} unreadable ({e})", file=sys.stderr)
+        return 1
+    for script in scripts:
         rel = "./" + script.name
-        info = gameinfo_for(ports, script)
+        info = gameinfo_for(ports, script, index)
         fields = {}
         if info is not None:
             try:
                 fields = fields_from(info, ports)
-            except ET.ParseError as e:
-                print(f"gamelist-merge: {info} unreadable ({e}); skipped",
-                      file=sys.stderr)
-                continue
-        game = by_path.get(rel)
+            except (ET.ParseError, OSError) as e:
+                # The port is still listed, bare or as it was: a broken
+                # gameinfo.xml must not hide an installed port.
+                print(f"gamelist-merge: {info} unreadable ({e}); "
+                      f"{script.name} listed without it", file=sys.stderr)
+                failed = True
+        game = by_script.get(script.name)
         if game is None:
             game = ET.SubElement(root, "game")
             ET.SubElement(game, "path").text = rel
-            by_path[rel] = game
+            by_script[script.name] = game
             changed = True
+        else:
+            path = child(game, "path")
+            if path.text != rel:
+                path.text = rel
+                changed = True
+        # A field gameinfo.xml owns once, however many times an old entry
+        # repeats it: the first stays, the rest are stale copies.
+        for field in FIELDS:
+            seen = False
+            for el in list(game):
+                if local(el.tag) != field:
+                    continue
+                if seen:
+                    game.remove(el)
+                    changed = True
+                seen = True
         for field, value in fields.items():
-            el = game.find(field)
+            el = child(game, field)
+            if value is None:
+                if el is not None and field != "name":
+                    game.remove(el)
+                    changed = True
+                continue
             if el is None:
                 el = ET.SubElement(game, field)
             if el.text != value:
                 el.text = value
                 changed = True
-        if "name" not in fields and game.find("name") is None:
+        if not fields.get("name") and child(game, "name") is None:
             ET.SubElement(game, "name").text = script.stem
             changed = True
-    if not changed and gamelist.is_file():
-        return 0
-    ET.indent(tree, space="  ")
-    tmp = gamelist.with_name(".gamelist.xml.tmp")
-    tree.write(tmp, encoding="utf-8", xml_declaration=True)
-    os.replace(tmp, gamelist)
-    return 0
+        elif fields.get("name") is None and "name" in fields:
+            name = child(game, "name")
+            if name is not None and name.text != script.stem:
+                name.text = script.stem
+                changed = True
+    if changed or not gamelist.is_file():
+        ET.indent(tree, space="  ")
+        # A fresh name no port can have planted a link at, written and
+        # synced before the rename, so a power cut leaves the old list or
+        # the new one, never half of either. The old list's mode stays.
+        try:
+            mode = stat.S_IMODE(gamelist.stat().st_mode) \
+                if gamelist.is_file() else 0o644
+            fd, tmp_name = tempfile.mkstemp(dir=ports,
+                                            prefix=".gamelist.xml.",
+                                            suffix=".tmp")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    tree.write(f, encoding="utf-8", xml_declaration=True)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(tmp_name, mode)
+                os.replace(tmp_name, gamelist)
+            except BaseException:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
+            try:
+                dir_fd = os.open(ports, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass   # a plain-folder card need not sync a folder
+        except OSError as e:
+            print(f"gamelist-merge: {gamelist} not written ({e})",
+                  file=sys.stderr)
+            return 1
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    sys.exit(merge(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/storage/ports")))
+    if len(sys.argv) > 2:
+        print(__doc__.splitlines()[-2], file=sys.stderr)
+        sys.exit(2)
+    sys.exit(merge(Path(sys.argv[1]) if len(sys.argv) > 1
+                   else Path("/storage/ports")))
