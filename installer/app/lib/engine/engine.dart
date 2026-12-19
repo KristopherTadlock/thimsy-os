@@ -115,4 +115,45 @@ abstract class Engine {
   /// Returns the `result` event; throws [EngineException] when the engine
   /// reports a failure (a declined or failed install).
   Future<ResultEvent> drivers({required String device, bool install = false});
+
+  /// `sdcard-write`: writes a Thimsy Linux boot card onto the whole
+  /// drive [drive] (never a partition). [confirmSize] is the exact drive
+  /// size in bytes the user confirmed; the engine refuses any other size
+  /// (`drive_changed`), system/fixed/mounted drives (`drive_protected`)
+  /// and cards too small for the image plus a games drive. With
+  /// [dryRun] every pre-write check runs and nothing is written. The
+  /// result carries `games_bytes`, `games_adopted` and
+  /// `bl31_swap_required` (dry run too, so both can be warned about
+  /// before anything is erased).
+  EngineRun sdcardWrite({
+    required String device,
+    required String image,
+    required String drive,
+    required int confirmSize,
+    bool dryRun = false,
+  });
+
+  /// `storage`: Prepare storage on the mounted card root [root]. Never
+  /// formats and never deletes; the result lists `folders_made`,
+  /// `copied`, `kept_identical`, `kept_changed` (the user's files, kept)
+  /// and `unplaced` (not guessed). [dryRun] previews the same report
+  /// and writes nothing.
+  EngineRun storage({
+    required String root,
+    String? packins,
+    String? roms,
+    String? bios,
+    bool dryRun = false,
+  });
+
+  /// `preseed`: writes `thimsy/install.json` on the mounted data root
+  /// [root], preselecting [profile] (one of the device's
+  /// `linux_profiles`) in the first-boot wizard. An existing different
+  /// file is kept unless [force]. Throws [EngineException] on failure.
+  Future<ResultEvent> preseed({
+    required String device,
+    required String profile,
+    required String root,
+    bool force = false,
+  });
 }

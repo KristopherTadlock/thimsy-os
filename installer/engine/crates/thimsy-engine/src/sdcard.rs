@@ -436,7 +436,7 @@ fn is_pinned(g: &[u8; 16]) -> bool {
 /// (an old library a re-written image must keep), `None` for anything
 /// else. A read error is an error, never "no library": guessing wrong
 /// here formats the user's games.
-fn probe_library(
+pub(crate) fn probe_library(
     disk: &mut (impl Read + Seek),
     first: u64,
     last_usable: u64,

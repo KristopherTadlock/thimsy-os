@@ -126,7 +126,7 @@ void main() {
       for (final m in makers) tester.getTopLeft(key('maker-$m')).dy,
     ];
     expect(tops, [...tops]..sort());
-    expect(shownDeviceIds(tester), hasLength(12));
+    expect(shownDeviceIds(tester), hasLength(14));
   });
 
   testWidgets('search filters by name ignoring spaces and punctuation', (
@@ -174,7 +174,7 @@ void main() {
 
     await tap(tester, key('device-no-results-clear'));
     expect(key('device-no-results'), findsNothing);
-    expect(shownDeviceIds(tester), hasLength(12));
+    expect(shownDeviceIds(tester), hasLength(14));
     expect(
       tester.widget<TextField>(key('device-search')).controller!.text,
       isEmpty,
@@ -184,7 +184,7 @@ void main() {
     await search(tester, 'qwerty');
     expect(key('device-no-results'), findsOneWidget);
     await tap(tester, key('device-search-clear'));
-    expect(shownDeviceIds(tester), hasLength(12));
+    expect(shownDeviceIds(tester), hasLength(14));
     expect(key('device-search-clear'), findsNothing);
   });
 
@@ -199,7 +199,7 @@ void main() {
       findsOneWidget,
     );
     await tap(tester, key('device-show-all'));
-    expect(shownDeviceIds(tester), hasLength(12));
+    expect(shownDeviceIds(tester), hasLength(14));
   });
 
   testWidgets('dropdown selects the device and highlights its card', (
@@ -208,7 +208,7 @@ void main() {
     final state = await start(tester);
     // The dropdown lists every device, sorted by maker then name.
     await tap(tester, dropdownField);
-    expect(find.byType(MenuItemButton), findsNWidgets(12));
+    expect(find.byType(MenuItemButton), findsNWidgets(14));
     await tap(tester, menuItem('Retroid Pocket Mini'));
 
     expect(state.deviceId, 'retroid-pocket-mini');

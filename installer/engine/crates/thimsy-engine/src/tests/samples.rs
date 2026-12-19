@@ -387,3 +387,66 @@ fn samples_build_flash_and_errors() {
     sample("clean-dry-run.jsonl", &normalise(l, &paths));
     no_hooks();
 }
+
+#[test]
+fn samples_linux_card() {
+    // The Linux boot-card job the app drives: Prepare storage preview,
+    // the preseed, and a card write refused before anything is written
+    // (a regular file is not a drive outside test-hooks).
+    let g = global(None, "linux");
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("card");
+    std::fs::create_dir_all(&root).unwrap();
+    let roms = tmp.path().join("roms");
+    std::fs::create_dir_all(roms.join("gb")).unwrap();
+    std::fs::write(roms.join("gb/game.gb"), b"game").unwrap();
+    std::fs::write(roms.join("mystery.zip"), b"zip").unwrap();
+    let paths = [(tmp.path(), "<fixture>")];
+    let (code, l) = run(
+        &g,
+        Command::Storage {
+            root: root.clone(),
+            packins: None,
+            roms: Some(roms),
+            bios: None,
+            dry_run: true,
+        },
+    );
+    assert_eq!(code, 0, "{l:#?}");
+    sample("storage-dry-run.jsonl", &normalise(l, &paths));
+
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let user_logs = tmp.path().join("user logs");
+    crate::runlog::test::USER_DIR.with(|d| *d.borrow_mut() = Some(user_logs.clone()));
+    let (code, l) = run(
+        &g,
+        Command::Preseed {
+            device: "anbernic-rg-arc-d".into(),
+            profile: "medium".into(),
+            root: data,
+            force: false,
+        },
+    );
+    assert_eq!(code, 0, "{l:#?}");
+    sample(
+        "preseed.jsonl",
+        &normalise(l, &[(tmp.path(), "<fixture>"), (&user_logs, "<user-logs>")]),
+    );
+
+    let drive = tmp.path().join("not-a-drive.img");
+    std::fs::write(&drive, vec![0u8; 4096]).unwrap();
+    let (code, l) = run(
+        &g,
+        Command::SdcardWrite {
+            device: "anbernic-rg-arc-d".into(),
+            image: tmp.path().join("thimsy-linux.img"),
+            drive,
+            confirm_size: 4096,
+            dry_run: true,
+        },
+    );
+    assert_eq!(code, 1, "{l:#?}");
+    sample("error-drive-protected.jsonl", &normalise(l, &paths));
+    no_hooks();
+}

@@ -16,9 +16,41 @@ class DoneScreen extends StatelessWidget {
     final s = context.watch<AppState>();
     final job = s.job;
     return StepPage(
-      title: s.exportOnly ? l.imageReadyTitle : l.doneInstalledTitle,
+      title: s.device?.linux == true
+          ? l.stepDone
+          : s.exportOnly
+          ? l.imageReadyTitle
+          : l.doneInstalledTitle,
       children: [
-        if (s.exportOnly)
+        if (s.device?.linux == true)
+          // What Done may claim depends on what actually ran: a card
+          // that still needs its BL31 is not ready, and storage/preseed
+          // alone wrote no card at all.
+          if (s.cardRun.ok && !s.cardRunDry)
+            if (s.cardRun.result?.data['bl31_swap_required'] == true)
+              Notice(
+                key: const ValueKey('linux-done'),
+                icon: Icons.warning_amber_outlined,
+                title: l.linuxDoneBl31Title,
+                body: l.linuxDoneBl31Body,
+                color: Theme.of(context).colorScheme.error,
+              )
+            else
+              Notice(
+                key: const ValueKey('linux-done'),
+                icon: Icons.celebration,
+                title: l.allDone,
+                body: l.linuxDoneBody,
+                color: Colors.green,
+              )
+          else
+            Notice(
+              key: const ValueKey('linux-done'),
+              icon: Icons.folder_copy_outlined,
+              title: l.linuxDoneNoCardTitle,
+              body: l.linuxDoneNoCardBody,
+            )
+        else if (s.exportOnly)
           Notice(
             key: const ValueKey('finish-on-windows'),
             icon: Icons.desktop_windows,
@@ -45,8 +77,10 @@ class DoneScreen extends StatelessWidget {
               label: Text(l.openJobFolder),
             ),
           ),
-        const SizedBox(height: 24),
-        const FreeUpSection(),
+        if (s.device?.linux != true) ...[
+          const SizedBox(height: 24),
+          const FreeUpSection(),
+        ],
       ],
     );
   }

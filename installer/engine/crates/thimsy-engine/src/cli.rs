@@ -240,6 +240,8 @@ fn dispatch(
                         "notes": d.notes.iter().map(|n| tr(n)).collect::<Vec<_>>(),
                         "buildable": d.buildable(), "linux": d.linux.is_some(),
                         "linux_profiles": d.linux.as_ref().map(|l| l.profiles.clone()).unwrap_or_default(),
+                        "linux_bl31_swap": d.linux.as_ref().is_some_and(|l| l.bl31_swap),
+                        "linux_min_card_bytes": d.linux.as_ref().map_or(0, |l| l.min_card_bytes),
                     })
                 })
                 .collect();
@@ -517,9 +519,44 @@ fn dispatch(
                     Some(expected) => Some(sdcard::check_image_sha256(&mut img, expected, rep)?),
                     None => None,
                 };
+                // What a real write would keep and still owe, so the app
+                // can say both before anything is erased: an old library
+                // re-adopted at its own extent, and the BL31 swap.
+                let mut disk = std::fs::File::open(&drive).map_err(|e| {
+                    crate::EngineError::new(
+                        crate::Code::DriveProtected,
+                        format!("opening the drive {}: {e}", drive.display()),
+                    )
+                })?;
+                // The handle must be the drive that was checked, as on
+                // the real write path.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let (hm, dm) = (disk.metadata()?, std::fs::metadata(&drive)?);
+                    if hm.dev() != dm.dev() || hm.ino() != dm.ino() || hm.rdev() != dm.rdev() {
+                        return Err(crate::EngineError::new(
+                            crate::Code::DriveChanged,
+                            "the drive changed before the check",
+                        )
+                        .into());
+                    }
+                }
+                let adopted = sdcard::probe_library(&mut disk, first, last).map_err(|e| {
+                    crate::EngineError::new(
+                        crate::Code::DriveProtected,
+                        format!("reading the drive where the games drive goes: {e:#}"),
+                    )
+                })?;
+                let (games_last, games_adopted) = match adopted {
+                    Some(sectors) if sectors > 0 => (first + sectors - 1, true),
+                    _ => (last, false),
+                };
                 out(json!({"type": "result", "ok": true, "dry_run": true,
                     "image_sha256": image_sha256,
-                    "games_bytes": (last - first + 1) * sdcard::SECTOR}));
+                    "games_bytes": (games_last - first + 1) * sdcard::SECTOR,
+                    "games_adopted": games_adopted,
+                    "bl31_swap_required": linux.bl31_swap}));
             } else {
                 let mut open = std::fs::OpenOptions::new();
                 open.read(true).write(true);

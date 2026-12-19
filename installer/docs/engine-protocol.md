@@ -46,6 +46,9 @@ the real catalog.
 | `clean-dry-run.jsonl` | `clean --dry-run` after the flashes above |
 | `detect.jsonl` | `detect` with the RG Cube in download mode |
 | `drivers-failed.jsonl` | `drivers --install` on Windows, UAC prompt declined |
+| `storage-dry-run.jsonl` | `storage --dry-run` with a ROM folder |
+| `preseed.jsonl` | `preseed` for the RG ARC-D, medium |
+| `error-drive-protected.jsonl` | `sdcard-write --dry-run` to a regular file |
 
 ## Common event objects (streaming commands)
 
@@ -148,7 +151,9 @@ One line:
 - `host_message` (per device): set when this computer can't install the
   device ("… Run Thimsy Installer on a Windows PC to install it."), else null.
 - `linux`: the device has a Thimsy Linux card image; `linux_profiles`
-  lists the profiles its preseed may offer (empty for other devices).
+  lists the profiles its preseed may offer (empty for other devices),
+  `linux_bl31_swap` says its card needs the unit's BL31 swapped in
+  before it can boot, and `linux_min_card_bytes` is its smallest card.
 - `buildable`: this version can build an image for the device at all: the
   catalog has its official firmware and lists a Thimsy package for at least
   one profile (profiles may still be unavailable: see
@@ -593,7 +598,8 @@ A failed `drivers` ends with the current state:
 `device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
 `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
 `unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`.
+`bad_input`, `bad_package`, `internal`, `drive_protected`,
+`drive_too_small`, `drive_changed`, `write_failed`, `verify_failed`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
@@ -615,6 +621,13 @@ A failed `drivers` ends with the current state:
   `min_installer`). The message says which and why; nothing was downloaded
   for it.
 - `cancelled`: the app went away before the first write was confirmed.
+- `drive_protected`: the card target is not a writable whole drive (system
+  disk, partition, fixed internal disk, mounted/held, read-only, a file).
+- `drive_too_small`: the card is below the device's minimum or the image
+  plus a 64 MiB games drive.
+- `drive_changed`: the drive found is not the size (or serial) confirmed.
+- `write_failed` / `verify_failed`: writing the card, or reading it back,
+  failed; the card must be written again from the start.
 
 ### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
@@ -637,11 +650,15 @@ the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
 Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false}`
 (`--dry-run` runs every pre-write check, the hash included, and reports
 `games_bytes` and the checked `image_sha256` (null when no hash was
-expected) with `"dry_run":true`). Stages: `check_image` (only when a hash
-is expected), `write_card`, then `verify_card`. A device
+expected) with `"dry_run":true`, plus `games_adopted` and
+`bl31_swap_required`, so the app can warn about both before anything is
+erased; `games_bytes` is the adopted library's extent when one is
+kept). Stages: `check_image` (only when a hash is expected),
+`write_card`, then `verify_card`. A device
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
 the swap is not part of this command yet.
-`catalog` devices gain `"linux": true|false`.
+`catalog` devices gain `"linux": true|false`, `linux_profiles`,
+`linux_bl31_swap` and `linux_min_card_bytes`.
 
 ### `storage --root DIR [--packins DIR] [--roms DIR] [--bios DIR] [--dry-run] --json`
 Prepare storage on a mounted card root (universal_installer.md 7.3):
