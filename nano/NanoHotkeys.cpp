@@ -1,4 +1,5 @@
 #include "NanoHotkeys.h"
+#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
 #include "NanoAbxy.h"
 #include "NanoArcadeRemap.h"
 #include "NanoButtonMapArcade.h"
@@ -582,6 +583,7 @@ void provisionBeforeLaunch(const std::string& pkg, bool kept) {
 }
 
 void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
+    if (!nanoseam::hotkeyAndroidEmulatorFiles()) return;   // Linux Dolphin: slice 10
     // The game's id from its disc header (0x80 bytes; a GCZ's first block): its table profile is
     // what Wii Remote 1 could take in a leak during this game.
     std::string id3;

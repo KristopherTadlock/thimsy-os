@@ -48828,11 +48828,12 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..f11cdf3c30d
+index 00000000000..1eaefa23cde
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,765 @@
+@@ -0,0 +1,767 @@
 +#include "NanoHotkeys.h"
++#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
 +#include "NanoButtonMapArcade.h"
@@ -49416,6 +49417,7 @@ index 00000000000..f11cdf3c30d
 +}
 +
 +void dolphinWiiBeforeLaunch(const std::string& romPath, const std::string& systemId) {
++    if (!nanoseam::hotkeyAndroidEmulatorFiles()) return;   // Linux Dolphin: slice 10
 +    // The game's id from its disc header (0x80 bytes; a GCZ's first block): its table profile is
 +    // what Wii Remote 1 could take in a leak during this game.
 +    std::string id3;
@@ -300386,7 +300388,7 @@ index 00000000000..1b10c749ea8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp
 new file mode 100644
-index 00000000000..9ce3e040b1a
+index 00000000000..286c6cbf08a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp
 @@ -0,0 +1,383 @@
@@ -300719,7 +300721,7 @@ index 00000000000..9ce3e040b1a
 +    for (int y = 0; y < 720; y++)
 +        for (int x = 0; x < 960; x++) {
 +            const size_t i = (size_t)y * 960 + x;
-+            if (b.px[i] != menuOnly[i]) ASSERT_TRUE(d.box.contains(Rect{x, y, 1, 1}));
++            if (b.px[i] != menuOnly[i]) { ASSERT_TRUE(d.box.contains(Rect{x, y, 1, 1})); }
 +        }
 +    paintDialog(c, d, dt, 1);
 +    EXPECT_FALSE(anyPixel(c, d.no, th.selected));

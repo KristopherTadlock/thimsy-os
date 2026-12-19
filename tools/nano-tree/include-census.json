@@ -595,6 +595,7 @@
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:NanoTriggerPins.h",
+    "nano:platform/seams/HotkeyPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
