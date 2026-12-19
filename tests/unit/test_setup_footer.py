@@ -10,7 +10,7 @@ button. A continues on every one of them (Start too); on the pages with options 
 change the selected one. The buttons do what the footer shows: no hidden row takes a d-pad press, and
 the pages with options take no press while they fade in.
 
-Read from patches/thimsy/0001-thimsy.patch: NanoBiosUi.cpp as it creates it, and what it leaves in
+Read from the Thimsy patch: NanoBiosUi.cpp as it creates it, and what it leaves in
 the files it changes (NanoMenuSetupWizard.cpp, NanoMenuXmb.cpp, NanoMenuPS3Menu.cpp, NanoMenu.h).
 Nothing is built or drawn here: the patch's text only.
 """
@@ -21,7 +21,6 @@ from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit import test_text_fit as textfit
 
-PATCH = arrangement.PATCH
 NANO = "frameworks/base/cmds/gammaos-nano"
 # The labels the setup footers show: strings Nano translates already.
 LABELS = ("Continue", "Back", "Skip")
@@ -60,7 +59,7 @@ def code_lines(text):
 class SetupFooter(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.bios = shipped_or_section(cls.patch, "NanoBiosUi.cpp")
         cls.wizard = shipped_or_section(cls.patch, "NanoMenuSetupWizard.cpp")
         cls.xmb = shipped_or_section(cls.patch, "NanoMenuXmb.cpp")

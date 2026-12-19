@@ -64,6 +64,29 @@ def signers(text):
     return out
 
 
+def fetched_libraries(src):
+    """What Dolphin's CMake would fetch while it configures (dolphin_fetchcontent_declare in
+    Externals/*/CMakeLists.txt; build.sh fetches each first): {name: {repository, commit, patched}},
+    patched being the patch its PATCH_COMMAND applies, or None."""
+    fetched = {}
+    externals = os.path.join(src, "Externals")
+    for folder in sorted(os.listdir(externals)) if os.path.isdir(externals) else []:
+        path = os.path.join(externals, folder, "CMakeLists.txt")
+        if not os.path.isfile(path):
+            continue
+        text = open(path, encoding="utf-8").read()
+        m = re.search(r"^dolphin_fetchcontent_declare\(\s*(\w+)", text, re.M)
+        if not m:
+            continue
+        patch = re.search(r"^\s*PATCH_COMMAND .* apply \$\{CMAKE_CURRENT_LIST_DIR\}/(\S+)$", text, re.M)
+        fetched[m.group(1)] = {
+            "repository": re.search(r"^\s*GIT_REPOSITORY (\S+)$", text, re.M).group(1),
+            "commit": re.search(r"^\s*GIT_TAG ([0-9a-f]{40})$", text, re.M).group(1),
+            "patched": f"Externals/{folder}/{patch.group(1)}" if patch else None,
+        }
+    return fetched
+
+
 def main():
     out, src, here, outdir, repo, commit, build, variant, badging_file, certs_file, *skipped = sys.argv[1:]
     app = os.path.join(src, "Source/Android")
@@ -81,14 +104,7 @@ def main():
         if not line.startswith("-"):
             sha, path = line[1:].split()[:2]
             submodules[path] = sha
-    # What Dolphin's CMake would fetch while it configures (build.sh fetches it first).
-    fetched = {}
-    cubeb_list = os.path.join(src, "Externals/cubeb/CMakeLists.txt")
-    if os.path.exists(cubeb_list):
-        text = open(cubeb_list, encoding="utf-8").read()
-        fetched["cubeb"] = {"repository": re.search(r"^\s*GIT_REPOSITORY (\S+)$", text, re.M).group(1),
-                            "commit": re.search(r"^\s*GIT_TAG ([0-9a-f]{40})$", text, re.M).group(1),
-                            "patched": "Externals/cubeb/cubeb.patch"}
+    fetched = fetched_libraries(src)
     apk = badging(open(badging_file, encoding="utf-8").read())
     cmake = os.environ.get("ANDROID_CMAKE", "")
     manifest = {

@@ -23,7 +23,7 @@ def _block(text, start, end):
 class TwoFingerTapPins(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         cls.java = _block(patch, "private final class NanoTwoFingerTap", "private void nanoSummonQuickMenu")
         cls.summon = _block(patch, "private void nanoSummonQuickMenu", "private void nanoSummonApplications")
         cls.over_app = _block(patch, "private boolean nanoOverApp(", "private boolean nanoAppHasFocus")
