@@ -71,8 +71,16 @@ case "$mode" in
       drive=$(printf '%s' "$win" | cut -c1 | tr 'A-Z' 'a-z')
       wslroot="/mnt/$drive$(printf '%s' "$win" | cut -c3- | tr '\\' '/')"
       # MSYS_NO_PATHCONV: Git Bash would turn the /mnt/... argument into a Windows path.
-      MSYS_NO_PATHCONV=1 exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "$wslroot/tests/run.sh" "$mode" "$@"
+      # The scenarios mode's environment crosses with it (WSLENV: /p translates a Windows path).
+      WSLENV="${WSLENV:+$WSLENV:}THIMSY_NANO_ASSETS/p:THIMSY_NANO_FONTS/p:THIMSY_SCENARIO:THIMSY_HEADLESS_TIME_SCALE" \
+        MSYS_NO_PATHCONV=1 exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "$wslroot/tests/run.sh" "$mode" "$@"
     fi
+    # A relative assets or fonts folder is the checkout's, wherever the copy below plays from.
+    for v in THIMSY_NANO_ASSETS THIMSY_NANO_FONTS; do
+      if [ -n "${!v:-}" ]; then
+        case "${!v}" in /*) ;; *) export "$v=$ROOT/${!v}" ;; esac
+      fi
+    done
     # One run at a time holds /tmp/thimsy-cxx.lock from the copy below through the last suite, so a
     # run from another worktree can neither replace the copy under this one's suites nor build into
     # the same objects meanwhile (test-quality-2). Fd 9 keeps it; children inherit it.
@@ -127,16 +135,20 @@ case "$mode" in
       # missing, so the binary's presence is checked here: no binary, no scenarios, and the mode
       # fails rather than passing on a skip. Both products are removed first, so a stale one from
       # an earlier build cannot mask a SKIP (the objects stay; only the link is redone).
-      rm -f "$out/nano-host/headless/nano-headless" "$out/libthimsy-shade/rel/thimsy-shade-settings"
+      rm -rf "$out/nano-host/headless/nano-headless" "$out/libthimsy-shade/rel/thimsy-shade-settings"
       suite nano-headless headless -C nano/test/host headless "$host"
       if [ -z "$failed" ] && [ ! -x "$out/nano-host/headless/nano-headless" ]; then
         echo "=== nano-headless: not built (the Makefile SKIPs it without the libraries of nano/test/host/DEPS.md)" >&2
         failed="$failed nano-headless(not-built)"
       fi
-      suite thimsy-shade-settings thimsy-padd -C linux/src/libthimsy-shade tools O="$out/libthimsy-shade"
-      if [ -z "$failed" ] && [ ! -x "$out/libthimsy-shade/rel/thimsy-shade-settings" ]; then
-        echo "=== thimsy-shade-settings: not built" >&2
-        failed="$failed thimsy-shade-settings(not-built)"
+      # Only with a binary to play: a refused or unbuilt headless has already failed the
+      # mode, and building the shade tool then is work under the same memory pressure.
+      if [ -z "$failed" ]; then
+        suite thimsy-shade-settings thimsy-padd -C linux/src/libthimsy-shade tools O="$out/libthimsy-shade"
+        if [ -z "$failed" ] && [ ! -x "$out/libthimsy-shade/rel/thimsy-shade-settings" ]; then
+          echo "=== thimsy-shade-settings: not built" >&2
+          failed="$failed thimsy-shade-settings(not-built)"
+        fi
       fi
       if [ -n "$failed" ]; then
         echo "tests/run.sh scenarios: FAILED:$failed" >&2
