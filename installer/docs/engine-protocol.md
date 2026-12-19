@@ -627,5 +627,8 @@ Real-card writing is Linux-host only for now; other hosts answer
 An old library's complete exFAT where the games drive goes is re-adopted
 (basic data, its own extent), never formatted, as D60firstboot does.
 Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false}`
-(`--dry-run` validates image and drive and reports `games_bytes` only).
+(`--dry-run` runs every pre-write check and reports `games_bytes` with
+`"dry_run":true`). Stages: `write_card`, then `verify_card`. A device
+whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
+the swap is not part of this command yet.
 `catalog` devices gain `"linux": true|false`.

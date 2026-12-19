@@ -182,8 +182,19 @@ fn parse_gpt(hdr: &[u8; 512], disk: &mut (impl Read + Seek), primary: bool) -> R
     })
 }
 
-/// The Linux boot image's entries 1-5, in order (linux/docs/init.md).
+/// The Linux boot image's entries 1-5, in order (linux/docs/init.md),
+/// with the type GUIDs genimage writes and gpt_check.py holds: exactly
+/// one vold-public entry (info, basic data) until games takes over.
 pub const IMAGE_ENTRIES: [&str; 5] = ["uboot", "boot", "root", "data", "info"];
+const IMAGE_TYPES: [[u8; 16]; 5] = [
+    TYPE_LINUX_RESERVED,
+    TYPE_LINUX_RESERVED,
+    // B921B045-1DF0-41C3-AF44-4C6F280D3FAE, root ARM64.
+    guid(0xb921b045, 0x1df0, 0x41c3, [0xaf, 0x44, 0x4c, 0x6f, 0x28, 0x0d, 0x3f, 0xae]),
+    // 933AC7E1-2EB4-4F13-B844-0E14E2AEF915, Linux home.
+    guid(0x933ac7e1, 0x2eb4, 0x4f13, [0xb8, 0x44, 0x0e, 0x14, 0xe2, 0xae, 0xf9, 0x15]),
+    TYPE_BASIC_DATA,
+];
 
 /// Where entry 6 (games) goes on a card of `card_bytes`, given the image's
 /// GPT: 2 MiB after the first 1 MiB boundary past the last image entry
@@ -237,6 +248,9 @@ pub fn games_span(gpt: &Gpt, card_bytes: u64) -> Result<(u64, u64)> {
 /// Checks the image is a Thimsy Linux boot image: entries 1-5 as named, no
 /// finished games drive already (entry 6 absent or Linux-reserved `games`).
 pub fn check_linux_image(gpt: &Gpt) -> Result<()> {
+    if gpt.entries.len() < 6 {
+        bail!("not a Thimsy Linux image: the GPT has no room for the games entry");
+    }
     for (i, want) in IMAGE_ENTRIES.iter().enumerate() {
         let e = gpt.entries.get(i).context("the image's GPT is too short")?;
         if e.is_empty()
@@ -244,6 +258,7 @@ pub fn check_linux_image(gpt: &Gpt) -> Result<()> {
             || e.first_lba > e.last_lba
             || e.first_lba < gpt.first_usable
             || e.unique_guid == [0; 16]
+            || e.type_guid != IMAGE_TYPES[i]
         {
             bail!(
                 "not a Thimsy Linux image: entry {} is {:?}, expected {want:?}",
@@ -436,7 +451,7 @@ fn probe_library(
     }
     // VolumeLength is in exFAT sectors; the extent in disk sectors,
     // clamped to the card (D60firstboot does the same).
-    let sectors = vol_len.checked_shl(bpss - 9).unwrap_or(u64::MAX);
+    let sectors = vol_len.checked_mul(1u64 << (bpss - 9)).unwrap_or(u64::MAX);
     Ok(Some(sectors.min(last_usable + 1 - first)))
 }
 
@@ -479,6 +494,22 @@ pub fn finalize_linux_card(
         name: "games".into(),
     };
     write_gpt(disk, &gpt, card_bytes)?;
+    // The protective MBR describes the card, not the image it came
+    // from: one 0xee entry covering the disk, the rest zero.
+    let total = card_bytes / SECTOR;
+    let mut mbr = [0u8; 512];
+    disk.seek(SeekFrom::Start(0))?;
+    disk.read_exact(&mut mbr)?;
+    mbr[446..510].fill(0);
+    mbr[446 + 4] = 0xee;
+    mbr[446 + 8..446 + 12].copy_from_slice(&1u32.to_le_bytes());
+    let cover = (total - 1).min(u32::MAX as u64) as u32;
+    mbr[446 + 12..446 + 16].copy_from_slice(&cover.to_le_bytes());
+    mbr[510] = 0x55;
+    mbr[511] = 0xaa;
+    disk.seek(SeekFrom::Start(0))?;
+    disk.write_all(&mbr)?;
+    disk.flush()?;
     Ok((first, last, adopted.is_some()))
 }
 
@@ -494,6 +525,38 @@ pub struct CardWritten {
     pub games_adopted: bool,
 }
 
+/// Every check that can fail before a byte is written, shared by the
+/// write and the CLI's dry run so the two cannot disagree. Returns the
+/// games span.
+pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u64)> {
+    check_linux_image(gpt)?;
+    let span = games_span(gpt, card_bytes)?;
+    if image_bytes == 0 || image_bytes % SECTOR != 0 {
+        return Err(EngineError::new(
+            Code::BadInput,
+            "the Linux image is empty or not a whole number of sectors",
+        )
+        .into());
+    }
+    // Every image entry must lie inside the image, and the image must
+    // end before the games drive starts: writing past it would erase
+    // the start of an old library the finalize step would re-adopt.
+    if gpt.entries[..5].iter().any(|e| e.last_lba >= image_bytes / SECTOR) {
+        bail!("not a Thimsy Linux image: an entry runs past the end of the image");
+    }
+    if image_bytes > span.0 * SECTOR {
+        bail!("not a Thimsy Linux image: the image runs into where the games drive goes");
+    }
+    if image_bytes > card_bytes {
+        return Err(EngineError::new(
+            Code::DriveTooSmall,
+            "the card is smaller than the Linux image",
+        )
+        .into());
+    }
+    Ok(span)
+}
+
 /// Streams `image` onto `disk`, finalizes the GPT for a card of
 /// `card_bytes`, and reads the image region back to verify it. The caller
 /// has already passed [`check_target`]; `disk` is opened read/write.
@@ -504,33 +567,9 @@ pub fn write_linux_card(
     rep: &Reporter,
 ) -> Result<CardWritten> {
     let image_bytes = image.metadata()?.len();
-    if image_bytes == 0 || image_bytes % SECTOR != 0 {
-        return Err(EngineError::new(
-            Code::BadInput,
-            "the Linux image is empty or not a whole number of sectors",
-        )
-        .into());
-    }
     // Validate the image before touching the card.
     let gpt = read_gpt(image)?;
-    check_linux_image(&gpt)?;
-    let (games_first, _) = games_span(&gpt, card_bytes)?;
-    // Every image entry must lie inside the image, and the image must
-    // end before the games drive starts: writing past it would erase
-    // the start of an old library the finalize step would re-adopt.
-    if gpt.entries[..5].iter().any(|e| e.last_lba >= image_bytes / SECTOR) {
-        bail!("not a Thimsy Linux image: an entry runs past the end of the image");
-    }
-    if image_bytes > games_first * SECTOR {
-        bail!("not a Thimsy Linux image: the image runs into where the games drive goes");
-    }
-    if image_bytes > card_bytes {
-        return Err(EngineError::new(
-            Code::DriveTooSmall,
-            "the card is smaller than the Linux image",
-        )
-        .into());
-    }
+    preflight(&gpt, image_bytes, card_bytes)?;
 
     rep.stage("write_card", "Writing the card");
     image.seek(SeekFrom::Start(0))?;
@@ -545,7 +584,7 @@ pub fn write_linux_card(
         disk.write_all(&buf[..want])
             .map_err(|e| EngineError::new(Code::WriteFailed, format!("writing the card: {e}")))?;
         done += want as u64;
-        rep.progress_for("Writing {partition}", "card", done, image_bytes);
+        rep.progress("Writing the card", done, image_bytes);
     }
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
@@ -631,6 +670,9 @@ pub struct Target {
     pub size: u64,
     /// A regular file (test-hooks only; never a real card).
     pub is_file: bool,
+    /// The drive's serial/CID when the host reports one: a same-size
+    /// card swapped between check and write is `drive_changed`.
+    pub serial: Option<String>,
 }
 
 /// Disk-safety rules (universal_installer.md 7.3, linux_handheld_plan.md
@@ -647,7 +689,7 @@ pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
             if size != confirm_size {
                 return Err(changed(size, confirm_size));
             }
-            return Ok(Target { size, is_file: true });
+            return Ok(Target { size, is_file: true, serial: None });
         }
         return Err(EngineError::new(
             Code::DriveProtected,
@@ -730,6 +772,41 @@ mod linux {
         // Nothing on the disk may be in use: no mounted partition (the
         // disk holding / included), no swap, and no holder (dm/md/LUKS
         // over a partition is how a system disk hides).
+        // Mounted partitions by device number, not mount-source name:
+        // by-uuid paths and /dev/root name the same partition.
+        let mut devs = vec![name.clone()];
+        if let Ok(entries) = std::fs::read_dir(format!("/sys/block/{name}")) {
+            for e in entries.flatten() {
+                let part = e.file_name().to_string_lossy().into_owned();
+                if part.starts_with(&name) && part != name {
+                    devs.push(part);
+                }
+            }
+        }
+        let dev_numbers: Vec<String> = devs
+            .iter()
+            .filter_map(|d| {
+                let base = if d == &name {
+                    format!("/sys/block/{name}/dev")
+                } else {
+                    format!("/sys/block/{name}/{d}/dev")
+                };
+                std::fs::read_to_string(base).ok().map(|t| t.trim().to_string())
+            })
+            .collect();
+        if let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") {
+            for line in mountinfo.lines() {
+                let mut f = line.split_whitespace();
+                let dev = f.nth(2).unwrap_or_default();
+                if dev_numbers.iter().any(|d| d == dev) {
+                    return Err(EngineError::new(
+                        Code::DriveProtected,
+                        "that drive is in use; unmount it first",
+                    )
+                    .into());
+                }
+            }
+        }
         if let Ok(mounts) = std::fs::read_to_string("/proc/mounts") {
             for line in mounts.lines() {
                 let mut f = line.split_whitespace();
@@ -785,13 +862,40 @@ mod linux {
             )
             .into());
         }
+        // 512-byte logical sectors only: the GPT geometry assumes them.
+        let logical = std::fs::read_to_string(format!("/sys/block/{name}/queue/logical_block_size"))
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok());
+        if logical != Some(SECTOR) {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that drive does not use 512-byte sectors",
+            )
+            .into());
+        }
+        if std::fs::read_to_string(format!("/sys/block/{name}/ro"))
+            .map(|t| t.trim() == "1")
+            .unwrap_or(false)
+        {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that drive is read-only; check the card's lock switch",
+            )
+            .into());
+        }
         let size = block_size(path, meta)?;
         if size != confirm_size {
             return Err(changed(size, confirm_size));
         }
+        let serial = ["device/serial", "device/cid"]
+            .iter()
+            .find_map(|f| std::fs::read_to_string(format!("/sys/block/{name}/{f}")).ok())
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
         Ok(Target {
             size,
             is_file: false,
+            serial,
         })
     }
 
@@ -866,7 +970,7 @@ mod tests {
         for (i, name) in names.iter().enumerate() {
             let size = [16, 64, 512, 256, 64][i] * MIB / SECTOR;
             entries.push(GptEntry {
-                type_guid: guid(0x0fc63daf, 0x8483, 0x4772, [0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4]),
+                type_guid: IMAGE_TYPES[i],
                 unique_guid: [i as u8 + 1; 16],
                 first_lba: at,
                 last_lba: at + size - 1,

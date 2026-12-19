@@ -371,14 +371,22 @@ fn dispatch(
             }
             if dry_run {
                 let gpt = sdcard::read_gpt(&mut img)?;
-                sdcard::check_linux_image(&gpt)?;
-                let (first, last) = sdcard::games_span(&gpt, target.size)?;
+                let (first, last) =
+                    sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
                 out(json!({"type": "result", "ok": true, "dry_run": true,
                     "games_bytes": (last - first + 1) * sdcard::SECTOR}));
             } else {
-                let mut disk = std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
+                let mut open = std::fs::OpenOptions::new();
+                open.read(true).write(true);
+                // Claim the drive exclusively (Linux): fails if a
+                // partition is mounted, and keeps an automounter from
+                // mounting one mid-write. Not for test-hook files.
+                #[cfg(target_os = "linux")]
+                if !target.is_file {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    open.custom_flags(0o200); // O_EXCL
+                }
+                let mut disk = open
                     .open(&drive)
                     .with_context(|| format!("opening the drive {}", drive.display()))?;
                 // Re-check after opening, and that the handle is the
@@ -396,17 +404,25 @@ fn dispatch(
                     }
                 }
                 let again = sdcard::check_target(&drive, confirm_size)?;
-                if again.size != target.size {
+                if again.size != target.size
+                    || (target.serial.is_some() && again.serial != target.serial)
+                {
                     return Err(crate::EngineError::new(
                         crate::Code::DriveChanged,
                         "the drive changed before writing started",
                     )
                     .into());
                 }
+                if linux.bl31_swap {
+                    rep.warn(
+                        "this device needs its own BL31 swapped in (decision 18);                          that step is not part of sdcard-write yet",
+                    );
+                }
                 let r = sdcard::write_linux_card(&mut img, &mut disk, target.size, rep)?;
                 out(json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
                     "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
-                    "games_adopted": r.games_adopted}));
+                    "games_adopted": r.games_adopted,
+                    "bl31_swap_required": linux.bl31_swap}));
             }
         }
         Command::Drivers { device, install } => {
