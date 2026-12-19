@@ -6,8 +6,8 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, preseed, runlog, sdcard, storage, Reporter};
-use anyhow::{Context, Result};
+use crate::{bl31, detect, drivers, flash, job, resolve, preseed, runlog, sdcard, storage, Reporter};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -75,6 +75,12 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// Put a unit's own BL31 into a FIT (decision 18), or list a FIT.
+    Bl31 {
+        fit: PathBuf,
+        bl31: Option<PathBuf>,
+        out: Option<PathBuf>,
+    },
     /// Write the first-start preseed (thimsy/install.json) on a mounted
     /// data partition.
     Preseed {
@@ -117,6 +123,7 @@ impl Command {
                 | Command::SdcardWrite { .. }
                 | Command::Storage { .. }
                 | Command::Preseed { .. }
+                | Command::Bl31 { .. }
         )
     }
 }
@@ -346,6 +353,24 @@ fn dispatch(
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
+        }
+        Command::Bl31 { fit, bl31: src, out: out_path } => {
+            let blob = std::fs::read(&fit)?;
+            match (src, out_path) {
+                (Some(src), Some(out_path)) => {
+                    let segs = bl31::read_source(&src)?;
+                    let new = bl31::swap(&blob, &segs, Some(bl31::UBOOT_PARTITION_BYTES))?;
+                    crate::util::write_atomic(&out_path, &new)?;
+                    out(json!({"type": "result", "ok": true, "out": out_path,
+                        "segments": segs.len(), "bytes": new.len()}));
+                }
+                (None, None) => {
+                    let bad = bl31::check_hashes(&blob)?;
+                    out(json!({"type": "result", "ok": bad.is_empty(),
+                        "images": bl31::describe(&blob)?, "hash_problems": bad}));
+                }
+                _ => bail!("--bl31 and --out go together"),
+            }
         }
         Command::Preseed {
             device,

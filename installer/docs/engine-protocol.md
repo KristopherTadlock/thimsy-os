@@ -668,3 +668,14 @@ links nor a `thimsy/device.json` naming another device (`bad_input`).
 Result: `{"ok":true,"path":…,"profile":…}`; an unoffered profile is
 `profile_unavailable`. Wi-Fi and time zone are not preseeded (no
 decision collects them in the installer).
+An existing different file is kept unless `--force`. Wi-Fi and time zone
+are not preseeded (no decision collects them in the installer).
+
+### `bl31 FIT [--bl31 SRC --out OUT] --json`
+Without `--bl31`: lists the FIT's images and configurations and checks
+every hash node (`images`, `hash_problems`). With it: writes the FIT
+with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
+ELF, a FIT read from the unit, or an extract directory; a BL3X trust
+image and a signed FIT are refused. The result must fit the 8 MiB
+uboot partition. Reports carry names, addresses and sizes only, never
+segment bytes.
