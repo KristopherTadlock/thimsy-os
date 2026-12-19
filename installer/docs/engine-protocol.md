@@ -673,7 +673,8 @@ are not preseeded (no decision collects them in the installer).
 
 ### `bl31 FIT [--bl31 SRC --out OUT] --json`
 Without `--bl31`: lists the FIT's images and configurations and checks
-every hash node (`images`, `hash_problems`). With it: writes the FIT
+every hash node (`images`, `hash_problems`; `ok` is false when a hash
+does not match or its algorithm is unsupported). With it: writes the FIT
 with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
 ELF, a FIT read from the unit, or an extract directory; a BL3X trust
 image and a signed FIT are refused. The result must fit the 8 MiB

@@ -132,11 +132,13 @@ fn parse_fdt(blob: &[u8]) -> Result<FitParts> {
     if magic != FDT_MAGIC {
         bail!("no FDT magic");
     }
+    let fits = |off: usize, size: usize| off.checked_add(size).is_some_and(|e| e <= total);
     if version < 17
+        || total < 40
         || total > blob.len()
-        || off_struct + size_struct > total
-        || off_strings + size_strings > total
-        || off_rsv + 16 > total
+        || !fits(off_struct, size_struct)
+        || !fits(off_strings, size_strings)
+        || !fits(off_rsv, 16)
     {
         bail!("FDT header out of range (version {version})");
     }
@@ -174,7 +176,10 @@ fn parse_fdt(blob: &[u8]) -> Result<FitParts> {
         pos += 4;
         match tok {
             1 => {
-                let z = blob[pos..]
+                if stack.len() >= 64 {
+                    bail!("FDT: nodes nested too deeply");
+                }
+                let z = blob[pos..end]
                     .iter()
                     .position(|b| *b == 0)
                     .map(|i| pos + i)
@@ -198,10 +203,10 @@ fn parse_fdt(blob: &[u8]) -> Result<FitParts> {
                 let length = be32(blob, pos)? as usize;
                 let nameoff = be32(blob, pos + 4)? as usize;
                 pos += 8;
-                let value = blob
-                    .get(pos..pos + length)
-                    .context("FDT: property runs past the structure block")?
-                    .to_vec();
+                if pos.checked_add(length).is_none_or(|e| e > end) {
+                    bail!("FDT: property runs past the structure block");
+                }
+                let value = blob[pos..pos + length].to_vec();
                 stack
                     .last_mut()
                     .context("FDT: property outside a node")?
@@ -210,14 +215,16 @@ fn parse_fdt(blob: &[u8]) -> Result<FitParts> {
                 pos = align(pos + length, 4);
             }
             4 => continue,
-            9 => break,
+            9 => {
+                if !stack.is_empty() || root.is_none() {
+                    bail!("FDT: END token inside a node");
+                }
+                return Ok((root.unwrap(), total, rsv));
+            }
             _ => bail!("FDT: bad token 0x{tok:x} at {}", pos - 4),
         }
     }
-    if !stack.is_empty() {
-        bail!("FDT: structure block incomplete");
-    }
-    Ok((root.context("FDT: structure block incomplete")?, total, rsv))
+    bail!("FDT: structure block has no END token")
 }
 
 fn build_fdt(root: &Node, rsv: &[(u64, u64)], pad_to: usize) -> Vec<u8> {
@@ -302,20 +309,29 @@ fn image_data(blob: &[u8], fdt_size: usize, node: &Node) -> Result<Vec<u8>> {
     if let Some(data) = node.get("data") {
         return Ok(data.to_vec());
     }
-    let size = node
-        .num("data-size")?
-        .with_context(|| format!("image {:?} has no data", node.name))? as usize;
+    let size = usize::try_from(
+        node.num("data-size")?
+            .with_context(|| format!("image {:?} has no data", node.name))?,
+    )
+    .map_err(|_| anyhow::anyhow!("image {:?} is too large", node.name))?;
+    let num_usize = |prop: &str| -> Result<usize> {
+        usize::try_from(node.num(prop)?.unwrap_or(0))
+            .map_err(|_| anyhow::anyhow!("image {:?}: {prop} is too large", node.name))
+    };
     let off = if node.has("data-position") {
-        node.num("data-position")?.unwrap_or(0) as usize
+        num_usize("data-position")?
     } else if node.has("data-offset") {
-        align(fdt_size, 4) + node.num("data-offset")?.unwrap_or(0) as usize
+        align(fdt_size, 4)
+            .checked_add(num_usize("data-offset")?)
+            .context("image data offset overflows")?
     } else {
         bail!(
             "image {:?} has data-size but no data-offset or data-position",
             node.name
         );
     };
-    blob.get(off..off + size)
+    off.checked_add(size)
+        .and_then(|end| blob.get(off..end))
         .map(|b| b.to_vec())
         .with_context(|| format!("image {:?}'s data runs past the end of the file", node.name))
 }
@@ -344,8 +360,20 @@ fn hash_value(algo: &str, data: &[u8]) -> Result<Vec<u8>> {
 
 fn fit_parts(blob: &[u8]) -> Result<FitParts> {
     let (root, size, rsv) = parse_fdt(blob)?;
-    if root.child("images").is_none() || root.child("configurations").is_none() {
-        bail!("not a FIT: no /images or /configurations");
+    for name in ["images", "configurations"] {
+        match root.children.iter().filter(|c| c.name == name).count() {
+            0 => bail!("not a FIT: no /{name}"),
+            1 => {}
+            _ => bail!("not a FIT: more than one /{name}"),
+        }
+    }
+    // Image names are how configurations and the payload map refer to
+    // images; duplicates would silently shadow each other.
+    let mut names = std::collections::HashSet::new();
+    for img in &root.child("images").unwrap().children {
+        if !names.insert(&img.name) {
+            bail!("not a FIT: two images named {:?}", img.name);
+        }
     }
     Ok((root, size, rsv))
 }
@@ -364,10 +392,16 @@ pub fn check_hashes(blob: &[u8]) -> Result<Vec<String>> {
             let algo = h.text("algo").unwrap_or_default();
             match h.get("value") {
                 None => bad.push(format!("{}/{} has no value", img.name, h.name)),
-                Some(want) if hash_value(&algo, &data)? != want => {
-                    bad.push(format!("{}/{} ({algo}) does not match", img.name, h.name))
-                }
-                _ => {}
+                Some(want) => match hash_value(&algo, &data) {
+                    Ok(got) if got != want => {
+                        bad.push(format!("{}/{} ({algo}) does not match", img.name, h.name))
+                    }
+                    Ok(_) => {}
+                    Err(_) => bad.push(format!(
+                        "{}/{}: hash algorithm {algo:?} is not supported",
+                        img.name, h.name
+                    )),
+                },
             }
         }
     }
@@ -426,7 +460,12 @@ pub fn elf_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     let phoff = u64::from_le_bytes(blob[32..40].try_into().unwrap()) as usize;
     let phentsize = u16::from_le_bytes(blob[54..56].try_into().unwrap()) as usize;
     let phnum = u16::from_le_bytes(blob[56..58].try_into().unwrap()) as usize;
-    if phentsize < 56 || phoff + phnum * phentsize > blob.len() {
+    if phentsize < 56
+        || phnum
+            .checked_mul(phentsize)
+            .and_then(|n| phoff.checked_add(n))
+            .is_none_or(|e| e > blob.len())
+    {
         bail!("ELF program headers out of range");
     }
     let le64 = |off: usize| u64::from_le_bytes(blob[off..off + 8].try_into().unwrap());
@@ -434,16 +473,21 @@ pub fn elf_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     for i in 0..phnum {
         let base = phoff + i * phentsize;
         let ptype = u32::from_le_bytes(blob[base..base + 4].try_into().unwrap());
-        let (offset, paddr, filesz) = (
-            le64(base + 8) as usize,
+        let (offset, paddr, filesz, memsz) = (
+            usize::try_from(le64(base + 8)).unwrap_or(usize::MAX),
             le64(base + 24),
-            le64(base + 32) as usize,
+            usize::try_from(le64(base + 32)).unwrap_or(usize::MAX),
+            le64(base + 40),
         );
         if ptype != 1 || filesz == 0 {
             continue;
         }
-        let data = blob
-            .get(offset..offset + filesz)
+        if memsz < filesz as u64 {
+            bail!("ELF segment {i} has memsz smaller than filesz");
+        }
+        let data = offset
+            .checked_add(filesz)
+            .and_then(|end| blob.get(offset..end))
             .with_context(|| format!("ELF segment {i} runs past the end of the file"))?
             .to_vec();
         segs.push(Segment {
@@ -454,6 +498,12 @@ pub fn elf_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     }
     if segs.is_empty() {
         bail!("the ELF has no loadable segment");
+    }
+    if !segs
+        .iter()
+        .any(|s| s.load <= entry && entry < s.load + s.data.len() as u64)
+    {
+        bail!("the ELF entry point is not in any loadable segment");
     }
     segs.sort_by_key(|s| {
         if s.load <= entry && entry < s.load + s.data.len() as u64 {
@@ -479,16 +529,26 @@ fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
         );
     }
     let mut segs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for s in segments.unwrap() {
         let name = s["file"].as_str().unwrap_or_default();
         let ok_name = name.strip_prefix("atf-").is_some_and(|rest| {
             rest.strip_suffix(".bin")
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         });
-        if !ok_name {
-            bail!("{}: bad segment file name {name:?}", meta_path.display());
+        if !ok_name || !seen.insert(name.to_string()) {
+            bail!(
+                "{}: bad or duplicate segment file name {name:?}",
+                meta_path.display()
+            );
+        }
+        if std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| !m.is_file()) {
+            bail!("{name} is not a regular file");
         }
         let data = std::fs::read(dir.join(name))?;
+        if data.is_empty() {
+            bail!("{name} is empty");
+        }
         if hex::encode(sha2::Sha256::digest(&data)) != s["sha256"].as_str().unwrap_or_default() {
             bail!("{name} does not match the sha256 in bl31.json");
         }
@@ -547,7 +607,10 @@ fn new_bl31_nodes(template: &Node, segs: &[Segment], external: bool) -> Result<V
         if external {
             n.props.push((
                 "data-size".into(),
-                (s.data.len() as u32).to_be_bytes().to_vec(),
+                u32::try_from(s.data.len())
+                    .map_err(|_| anyhow::anyhow!("a BL31 segment is too large for a FIT"))?
+                    .to_be_bytes()
+                    .to_vec(),
             ));
         } else {
             n.props.push(("data".into(), s.data.clone()));
@@ -586,12 +649,18 @@ fn fix_config(cfg: &mut Node, old: &[String], new: &[String]) {
         rest.remove(0);
     }
     let Some(loadables) = cfg.strlist("loadables") else {
-        if fw_was_bl31 && !rest.is_empty() {
+        // The new BL31 must be reachable from the configuration: as
+        // loadables beside a non-BL31 firmware, or the rest beside the
+        // BL31 firmware. Orphaned atf nodes would never load.
+        if !rest.is_empty() {
             cfg.set("loadables", enc_strlist(&rest));
         }
         return;
     };
     if !fw_was_bl31 && !loadables.iter().any(|x| old.contains(x)) {
+        let mut out = loadables.clone();
+        out.extend(rest);
+        cfg.set("loadables", enc_strlist(&out));
         return;
     }
     let first = loadables
@@ -618,6 +687,25 @@ fn fix_config(cfg: &mut Node, old: &[String], new: &[String]) {
 pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Vec<u8>> {
     if segs.is_empty() {
         bail!("no BL31 segments to put in");
+    }
+    for s in segs {
+        if s.data.is_empty() {
+            bail!("a BL31 segment at {:#x} is empty", s.load);
+        }
+        if s.load.checked_add(s.data.len() as u64).is_none() {
+            bail!(
+                "a BL31 segment at {:#x} runs past the address space",
+                s.load
+            );
+        }
+    }
+    let mut spans: Vec<(u64, u64)> = segs
+        .iter()
+        .map(|s| (s.load, s.load + s.data.len() as u64))
+        .collect();
+    spans.sort();
+    if spans.windows(2).any(|w| w[1].0 < w[0].1) {
+        bail!("the BL31 segments overlap in memory");
     }
     let (mut root, size, rsv) = fit_parts(blob)?;
     let images = root
@@ -704,7 +792,10 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
         n.delete("data-position");
         n.set(
             "data-size",
-            (data[&n.name].len() as u32).to_be_bytes().to_vec(),
+            u32::try_from(data[&n.name].len())
+                .map_err(|_| anyhow::anyhow!("image {:?} is too large for a FIT", n.name))?
+                .to_be_bytes()
+                .to_vec(),
         );
         n.set(
             if position_mode {
@@ -730,13 +821,15 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
         .unwrap();
     for n in &mut images.children {
         if let Some(off) = offsets.get(&n.name) {
+            let at = if position_mode { fdt_len + off } else { *off };
             n.set(
                 if position_mode {
                     "data-position"
                 } else {
                     "data-offset"
                 },
-                (if position_mode { fdt_len + off } else { *off } as u32)
+                u32::try_from(at)
+                    .map_err(|_| anyhow::anyhow!("the FIT payload is too large"))?
                     .to_be_bytes()
                     .to_vec(),
             );
@@ -839,6 +932,10 @@ mod tests {
     /// A synthetic FIT like binman's: uboot + atf-1 + atf-2 + fdt, external
     /// data-position, one configuration.
     fn fit() -> Vec<u8> {
+        fit_with_config("atf-1", Some(&["uboot", "atf-2"]))
+    }
+
+    fn fit_with_config(firmware: &str, loadables: Option<&[&str]>) -> Vec<u8> {
         let datas: Vec<(&str, &[u8])> = vec![
             ("uboot", b"UBOOT-CODE"),
             ("atf-1", b"OLD-BL31-ONE"),
@@ -868,16 +965,17 @@ mod tests {
         let mut cfg = Node {
             name: "conf-1".into(),
             props: vec![
-                ("firmware".into(), enc_str("atf-1")),
-                (
-                    "loadables".into(),
-                    enc_strlist(&["uboot".into(), "atf-2".into()]),
-                ),
+                ("firmware".into(), enc_str(firmware)),
                 ("fdt".into(), enc_str("fdt-1")),
             ],
             children: vec![],
         };
-        let _ = &mut cfg;
+        if let Some(loadables) = loadables {
+            cfg.props.push((
+                "loadables".into(),
+                enc_strlist(&loadables.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+            ));
+        }
         let root = Node {
             name: String::new(),
             props: vec![("description".into(), enc_str("synthetic"))],
@@ -972,6 +1070,68 @@ mod tests {
     }
 
     #[test]
+    fn malformed_fits_are_refused_not_panicked_on() {
+        let blob = fit();
+        // Truncations at every length: error or a parse, never a panic.
+        for n in 0..blob.len() {
+            let _ = fit_parts(&blob[..n]);
+            let _ = check_hashes(&blob[..n]);
+        }
+        // A header claiming a huge structure block.
+        let mut bad = blob.clone();
+        bad[36..40].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(fit_parts(&bad).is_err());
+        // Deeply nested nodes.
+        let mut deep = Node::default();
+        let mut cur = &mut deep;
+        for _ in 0..100 {
+            cur.children.push(Node {
+                name: "x".into(),
+                ..Default::default()
+            });
+            cur = &mut cur.children[0];
+        }
+        assert!(parse_fdt(&build_fdt(&deep, &[], 4)).is_err());
+    }
+
+    #[test]
+    fn swap_reaches_bl31_from_a_non_bl31_firmware_config() {
+        // Firmware is U-Boot and there are no loadables: the new BL31
+        // must still be named by the configuration, not orphaned.
+        let segs = vec![Segment {
+            load: 0x40000,
+            entry: 0x40000,
+            data: b"UNIT".to_vec(),
+        }];
+        let out = swap(&fit_with_config("uboot", None), &segs, None).unwrap();
+        let lines = describe(&out).unwrap();
+        assert!(
+            lines.iter().any(|l| l.contains("loadables atf-1")),
+            "{lines:?}"
+        );
+        // Overlapping or empty segments are refused.
+        let overlap = vec![
+            Segment {
+                load: 0x40000,
+                entry: 0x40000,
+                data: b"12345678".to_vec(),
+            },
+            Segment {
+                load: 0x40004,
+                entry: 0x40000,
+                data: b"1234".to_vec(),
+            },
+        ];
+        assert!(swap(&fit(), &overlap, None).is_err());
+        let empty = vec![Segment {
+            load: 0x40000,
+            entry: 0x40000,
+            data: vec![],
+        }];
+        assert!(swap(&fit(), &empty, None).is_err());
+    }
+
+    #[test]
     fn elf_segments_entry_first() {
         let mut blob = vec![0u8; 64 + 56 * 2 + 16];
         blob[..4].copy_from_slice(b"\x7fELF");
@@ -994,6 +1154,7 @@ mod tests {
             blob[base + 8..base + 16].copy_from_slice(&(*off as u64).to_le_bytes());
             blob[base + 24..base + 32].copy_from_slice(&paddr.to_le_bytes());
             blob[base + 32..base + 40].copy_from_slice(&8u64.to_le_bytes());
+            blob[base + 40..base + 48].copy_from_slice(&8u64.to_le_bytes()); // memsz
             blob[*off..*off + 8].copy_from_slice(*data);
         }
         let segs = elf_segments(&blob).unwrap();
