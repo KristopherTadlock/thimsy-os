@@ -58,6 +58,37 @@ int pidFrom(const std::string& value) {
     return pid > 0 ? pid : 0;
 }
 
+namespace {
+
+int64_t monoMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+}  // namespace
+
+int64_t functionHeldMsFrom(const std::string& value, int64_t nowMs) {
+    long long since = 0;
+    if (!thimsy::padd::parseFnHold(value, &since)) return -1;
+    const int64_t held = nowMs - (int64_t)since;
+    if (held < 0 || held > thimsy::padd::kFnHoldFreshMs) return -1;
+    return held;
+}
+
+bool systemStuckFrom(const nshm::Snapshot& hb, bool hbOk, bool overlayAlive, int64_t nowMs) {
+    if (!hbOk) return false;
+    if (!overlayAlive) return true;
+    if (hb.state == nshm::OverlayState::GpuUnavailable) return true;
+    if (hb.gpuOpStartNs == 0) return false;
+    const int64_t startMs = (int64_t)(hb.gpuOpStartNs / 1000000ull);
+    // A display change is a pause, not a stall (NanoGpuStall.h): the section gets its cap.
+    const int64_t markMs = hb.displayChangeNs != 0 ? (int64_t)(hb.displayChangeNs / 1000000ull) : 0;
+    const bool changing = markMs != 0 && markMs + android::nanostall::kDisplayChangeWindowMs >= startMs;
+    const int64_t cap = changing ? android::nanostall::kDisplayChangeCapMs : android::nanostall::kGpuOpMs;
+    return nowMs - startMs > cap;
+}
+
 Options withDefaults(Options o) {
     if (!o.prop) {
         o.prop = [](const std::string& key) {
@@ -88,6 +119,7 @@ Options withDefaults(Options o) {
         };
     }
     if (!o.dropInput) o.dropInput = [](bool) {};
+    if (!o.nowMs) o.nowMs = [] { return monoMs(); };
     if (o.heartbeatPath.empty()) o.heartbeatPath = nshm::kHeartbeatPath;
     if (!o.log) o.log = [](const std::string& line) { ALOGI("%s", line.c_str()); };
     return o;
@@ -123,6 +155,15 @@ nrc::Inputs LinuxEnv::read() {
     const bool hbOk = hb.version == nshm::kVersion && hb.pid != 0;
     in.overlayAlive = !hbOk || overlayRunning(hb);
     if (!hbOk && !in.forced) in.showOverlay = false;
+    // The function button's clean hold (PLAN D5, CU-W40-D13-4): padd publishes its start, this
+    // times it for NanoGpuStall's kHoldMs, and the heartbeat says whether a summon could be
+    // answered at all. showOverlay as read above (a summon with no heartbeat is not one).
+    const int64_t now = mOpt.nowMs();
+    const int64_t held = functionHeldMsFrom(mOpt.prop(kFnHoldKey), now);
+    mHoldWatch.update(held >= 0, in.showOverlay);
+    in.functionHeldMs = held > 0 ? held : 0;
+    in.summonDuringHold = mHoldWatch.summonDuringHold();
+    in.systemStuck = systemStuckFrom(hb, hbOk, in.overlayAlive, now);
     return in;
 }
 
@@ -176,11 +217,7 @@ void LinuxActions::clearSummon(bool overlayToo) {
 }
 void LinuxActions::log(const std::string& line) { mOpt.log(line); }
 
-int64_t MonoClock::nowMs() {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
+int64_t MonoClock::nowMs() { return monoMs(); }
 
 }  // namespace rescue
 }  // namespace nanolinux

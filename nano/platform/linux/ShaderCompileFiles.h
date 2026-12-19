@@ -86,7 +86,14 @@ class FileShadeIo : public thimsy::shade::ShadeIo {
         return true;
     }
 
+    bool exists(const std::string& path) override {
+        struct stat st;
+        return lstat(path.c_str(), &st) == 0;
+    }
+
     void removeFile(const std::string& path) override { unlink(path.c_str()); }
+
+    void makeDir(const std::string& path) override { mkdir(path.c_str(), 0775); }
 
     std::string canonical(const std::string& path) override {
         if (path.empty()) return std::string();
