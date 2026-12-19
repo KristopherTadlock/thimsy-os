@@ -379,6 +379,9 @@ hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMod
 	UsbTransfer)
 hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock \
 	UsbTransfer)
+# The storage names (CU-W40-C1-6): NanoLaunch.cpp, linked into the firmware tests below, respells
+# through the seam, so every program here links the host's names.
+HL_PLATFORM_SRCS += platform/host/StorageNames.cpp
 # Apps and Keyboards (CU-W40-C1): fake_appskb_test links the host's (they record through
 # FakePerfMode.cpp's sysRecord), firmware_appskb_test the firmware's (NanoLaunch.cpp's shellQuote;
 # the test defines NanoSdMove.cpp's runArgv).
