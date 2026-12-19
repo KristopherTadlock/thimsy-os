@@ -2,7 +2,7 @@
 thimsy_app_control, com.android.server.am.ThimsyAppControlService).
 
 Runs AppControlCheck (tests/fixtures/nano_app_control) against NanoAppSuspendPolicy as
-patches/thimsy/0001-thimsy.patch creates it: what may be suspended (D7: never the framework, SystemUI, the
+the Thimsy patch creates it: what may be suspended (D7: never the framework, SystemUI, the
 Android launcher, the Nano Keyboard's ShaderControl, system uids, persistent apps or the keyboard), only
 root may ask, a synchronous call while frozen resumes the app instead of killing it (D6), and a caller's
 death resumes what it suspended. Text checks on the patch cover the service's wiring: the freeze is the
@@ -18,7 +18,6 @@ import tempfile
 from tests import util
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 FIX = os.path.join(util.TESTS, "fixtures", "nano_app_control")
 GAMMAOS = "frameworks/base/services/core/java/com/android/server/gammaos"
 AM = "frameworks/base/services/core/java/com/android/server/am"
@@ -79,7 +78,7 @@ class Policy(util.TestCase):
             cls.error = "no javac for Java 11 or later (JAVA_HOME, PATH or the AOSP tree's JDK 17)"
             return
         cls.javac, cls.javabin = tools
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         cls.work = tempfile.mkdtemp(prefix="thimsy-appcontrol-")
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
@@ -116,7 +115,7 @@ class Policy(util.TestCase):
 class Wiring(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def test_the_policy_has_no_android_types(self):
         """The host tests compile it with a plain JDK: no android.* or com.android.* imports."""

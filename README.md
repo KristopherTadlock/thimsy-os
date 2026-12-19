@@ -479,8 +479,10 @@ in `/sdcard/ROMs/scummvm/Beneath a Steel Sky/`, beside its `.scummvm` file
 first-boot setup adds it to ScummVM's game list by that path, and
 RetroArch's ScummVM core, which isn't shipped, reads the same copy once its Online Updater downloads it.
 
-Apply `patches/thimsy/0001-thimsy.patch` to the
-source tree (`git apply`, from its root) before building the system image. It
+Apply the Thimsy patch series to the source tree before building the
+system image: concatenating the parts `patches/thimsy/series` lists, in
+order, gives the logical patch (`. tools/nano-tree/patch_series.sh;
+thimsy_patch_cat . | git -C <tree> apply -`). It
 fixes GammaOS Nano bugs:
 
 - settings that are switches or choices, Performance Mode among them, opened
@@ -1864,7 +1866,7 @@ docker compose run --rm build bash                         # a shell in the buil
 
 The Nano home, Thimsy's boot picture and boot animation, and a system
 without Google's apps come only with a GammaOS Next 1.4.4 system compiled
-from GammaOS's source with `patches/thimsy/0001-thimsy.patch` (1.4.4 base
+from GammaOS's source with the Thimsy patch series (`patches/thimsy/`, 1.4.4 base
 and the Nano home, above). A Docker build on its own keeps the 1.2
 release's system instead: GammaOS's home, logos and animation, and Google's
 apps. `scripts/build_144.sh` makes a 1.4.4 build in one command:

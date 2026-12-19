@@ -9,7 +9,7 @@ from the log, not seen). The provider now compares the folders as files when the
 text, and logs those checks and the ids it can't resolve ("Thimsy tree check").
 
 Runs tests/fixtures/tree_check/TreeCheckCheck.java against ThimsyTreeCheck.java as
-patches/thimsy/0001-thimsy.patch creates it, and reads the provider's use of it from the patch.
+the Thimsy patch creates it, and reads the provider's use of it from the patch.
 """
 import os
 import re
@@ -19,7 +19,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 ESP = "frameworks/base/packages/ExternalStorageProvider"
 REL_CHECK = f"{ESP}/src/com/android/externalstorage/ThimsyTreeCheck.java"
 REL_PROVIDER = f"{ESP}/src/com/android/externalstorage/ExternalStorageProvider.java"
@@ -35,7 +34,7 @@ def method(text, signature):
 class TreeCheck(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def test_check_passes(self):
         tools = monaudio.java_tools()
