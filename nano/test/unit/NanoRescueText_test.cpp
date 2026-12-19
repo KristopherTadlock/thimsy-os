@@ -48,6 +48,15 @@ TEST(RescueText, LocaleCodeIsNanoRescuesRule) {
     EXPECT_EQ(localeCode("zh-HK"), "zh-tw");
     EXPECT_EQ(localeCode("zh-Hant-TW"), "zh-tw");
     EXPECT_EQ(localeCode("JA-JP"), "ja");
+    EXPECT_EQ(localeCode("es_ES"), "es");        // the POSIX spelling too
+    EXPECT_EQ(localeCode("zh-Hans-CN"), "zh-cn");
+    EXPECT_EQ(localeCode("zh-MO"), "zh-tw");
+    EXPECT_EQ(localeCode("zh-Hant"), "zh-tw");
+    // The code names a translation file: no path, no empty language.
+    EXPECT_EQ(localeCode("../../etc/passwd"), "en");
+    EXPECT_EQ(localeCode("-ES"), "en");
+    EXPECT_EQ(localeCode("e-ES"), "en");
+    EXPECT_EQ(localeCode("english-US"), "en");
 }
 
 TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
@@ -66,6 +75,11 @@ TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
     EXPECT_EQ(fontsFor("he").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
     EXPECT_EQ(fontsFor("th").back().path, "/system/fonts/NotoSansThai-Regular.ttf");
     EXPECT_EQ(fontsFor("es").size(), 2u);   // Latin scripts need no third face
+    // The same answers however the caller spells the code.
+    EXPECT_EQ(fontsFor("iw").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
+    EXPECT_EQ(fontsFor("ZH-TW").back().index, 3);
+    EXPECT_EQ(fontsFor("zh-Hant").back().index, 3);
+    EXPECT_EQ(fontsFor("").size(), 2u);
 }
 
 TEST(RescueText, NoFontIsTheBitmapFontInEnglish) {
@@ -102,6 +116,20 @@ TEST(RescueText, FreeTypeDrawsTheTranslation) {
     // A code point the face lacks still measures and draws (the .notdef box), never crashes.
     EXPECT_GT(text.measure("\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0", 32), 0);
     android::i18nLoad("en");
+}
+
+TEST(RescueText, EdgesDoNotCrashOrRunAway) {
+    Text text;
+    EXPECT_EQ(text.translate(nullptr), "");
+    EXPECT_FALSE(text.loadFonts({}));
+    EXPECT_EQ(text.faceCount(), 0u);
+    EXPECT_FALSE(text.loadFonts({{"/nonexistent/font.ttf", -1}}));
+    EXPECT_EQ(text.measure("", 32), 0);
+    EXPECT_EQ(text.render("", 32).w, 0);   // the bitmap font's empty image
+    // A height no screen asks for is clamped, not allocated.
+    const auto img = text.render("Close Game", 1 << 24);
+    EXPECT_LE(img.h, 16 * (512 / 16));
+    EXPECT_LE(text.measure("Close Game", 1 << 24), text.measure("Close Game", 512));
 }
 
 TEST(RescueText, LoadLocaleOnAHostWithoutTheDevicePathsFallsBack) {

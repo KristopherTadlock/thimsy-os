@@ -80,8 +80,7 @@ int main() {
     // The user's language, as nano-rescue draws it; loaded before mlockall, so the fonts and
     // translations are in locked memory while a game has the system stalled.
     android::nanorescuetext::Text text;
-    std::string locale = opt.prop("persist.sys.locale");
-    if (locale.empty()) locale = "en-US";   // Nano's default (nanoInitLocaleFromSystem)
+    std::string locale = opt.prop("persist.sys.locale");   // "" is Nano's default, en-US
     const std::string lang = android::nanorescuetext::loadLocale(text, locale);
     ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
     nrc::Core core(clock, surface, env, actions, text,
@@ -114,7 +113,7 @@ int main() {
             // A language change: its translations and fonts, while nothing is on screen (as
             // nano-rescue; Linux has no property watcher, so the idle tick reads the key).
             const std::string loc = opt.prop("persist.sys.locale");
-            if (!loc.empty() && loc != locale) {
+            if (loc != locale) {   // cleared is en-US again, as nano-rescue reads it
                 locale = loc;
                 const std::string lang = android::nanorescuetext::loadLocale(text, locale);
                 ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
