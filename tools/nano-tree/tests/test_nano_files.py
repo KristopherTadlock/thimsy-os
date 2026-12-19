@@ -28,8 +28,7 @@ class NanoFiles(unittest.TestCase):
         cls.layout = Layout(ROOT)
         cls.cfg = Upstream.load(ROOT)
         cls.fork = Fork(ROOT)
-        with open(cls.layout.patch, "rb") as f:
-            cls.block = Patch.parse(f.read()).block_sections(cls.cfg.prefix)
+        cls.block = Patch.parse(cls.layout.read_patch()).block_sections(cls.cfg.prefix)
         cls.tracked = tracked_entries(cls.fork)
         cache = Cache(cls.layout.cache)
         cls.base_tree = None

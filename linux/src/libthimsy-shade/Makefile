@@ -6,7 +6,7 @@
 #   make            libthimsy-shade.a (core, io and the GL runner; needs the GLES and EGL headers)
 #   make check      check-grid, check-core and check-crop, in that order (no GL needed):
 #   make check-grid   the shared pixel-grid detector (nano/shade/PixelGrid.c) compiled as C++ too, and
-#                   held to Android's ThimsyPixelGrid, taken from patches/thimsy/0001-thimsy.patch, on
+#                   held to Android's ThimsyPixelGrid, taken from the Thimsy patch series, on
 #                   the same frames (pixel_grid_parity, OA-79 Q16)
 #   make check-core   the core's tests with AddressSanitizer and UBSan (since SHADE-CHAIN also the
 #                   manifest through the shared nano/shade/ShadeBundle.h, the published bundle value,
@@ -81,7 +81,14 @@ GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS
 .PHONY: all check check-grid check-core check-crop check-gl bench-grid bench-grid-gl clean guard tools
 
 CXX ?= c++
-PATCH := $(SRC)/../../../patches/thimsy/0001-thimsy.patch
+# The Thimsy patch is a series (CU-SYNC54-18): the parts patches/thimsy/series
+# lists concatenate to the logical patch, materialised here for the awk extractions.
+PATCH_DIR := $(SRC)/../../../patches/thimsy
+PATCH := $(O)/thimsy.patch
+$(PATCH): $(PATCH_DIR)/series $(wildcard $(PATCH_DIR)/*.patch) | guard
+	@mkdir -p $(@D)
+	. $(SRC)/../../../tools/nano-tree/patch_series.sh; thimsy_patch_cat $(SRC)/../../.. > $@.new
+	test -s $@.new && mv -f $@.new $@
 CXX_WARN := -Wall -Wextra -Werror -Wshadow
 .SUFFIXES:
 .SECONDARY:
