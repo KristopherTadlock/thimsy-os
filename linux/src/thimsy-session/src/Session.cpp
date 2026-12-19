@@ -702,13 +702,14 @@ void Session::ownRunDirs() {
 
 // The log files Nano's programs open themselves, as nano since OA-27's switch (W40-D14c):
 // thimsy-stage appends the game's output to game.log and starts the overlay and thimsy-rescue with
-// overlay.log and rescue.log, and Nano's log ring opens nano.log again to cut it back at 128 KiB.
+// overlay.log and rescue.log, and Nano's log ring renames nano.log at 128 KiB to keep its older half.
 // /run/thimsy/log stays root's, 0755: the session opens its own logs there by path with O_CREAT, so
 // nano must not be able to put a link in it, and so nano cannot make a file in it either. The
 // session makes these four in Nano's own folder, log/nano (0700, nano's), and gives them to nano
 // (io/RunPaths.h giveFileIn: no link, no second name). Nano can rename there, so its ring keeps
 // the older half (nano.log.1) instead of cutting the file to nothing. Root opens these logs only
-// with O_NOFOLLOW (io/Proc.cpp), so a link nano plants in its folder is never followed. Not in a
+// without following a link and without waiting on a FIFO (io/Proc.cpp), so a name a game plants
+// in nano's folder is never followed and never hangs a start. Not in a
 // test root, whose user is not root.
 void Session::ownNanoLogs() {
     if (!kNanoRunsAsNano || !opts_.root.empty()) return;

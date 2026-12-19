@@ -208,10 +208,11 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    through the descriptor, a job file is read only when it is a regular file of that folder (a FIFO
    or a link is refused without waiting on it), and the folders that hold root's own files
    (`/run/thimsy/syncthing`, `/run/thimsy/usb`) are used only while they are root's alone.
-   `/run/thimsy/log` stays root's, 0755; the session makes `nano.log`, `overlay.log`, `rescue.log`
-   and `game.log` there and gives them to nano, the four that Nano's programs open themselves.
-   Nano cannot rename in that folder, so its log ring keeps no `nano.log.1`: at 128 KiB the file is
-   cut to nothing.
+   `/run/thimsy/log` stays root's, 0755; the session makes `log/nano` (0700, nano's) and
+   `nano.log`, `overlay.log`, `rescue.log` and `game.log` in it and gives them to nano, the four
+   that Nano's programs open themselves. Nano can rename in its own folder, so its log ring keeps
+   the older half, `nano.log.1`; root opens these logs only without following a link and without
+   waiting on a FIFO a game planted there.
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
@@ -1485,7 +1486,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
 | `/storage/.config/thimsy/swapfile`, `swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
-| `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
+| `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file); Nano's own output is `log/nano/nano.log` |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
 | `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches) |
 | `/run/thimsy/usb/umtprd.conf`, `umtprd.pid`, `ffs/` | USB file transfer: the responder's config and pid, and FunctionFS (USB file transfer, above); `/run/thimsy/log/umtprd.log` its output |
