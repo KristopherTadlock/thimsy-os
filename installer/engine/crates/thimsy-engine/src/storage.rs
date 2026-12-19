@@ -44,7 +44,10 @@ enum RecordEntry {
     /// user's -- never refreshed -- since v1 also recorded files it had
     /// merely found identical.
     Bare(String),
-    Full { sha256: String, origin: Origin },
+    Full {
+        sha256: String,
+        origin: Origin,
+    },
 }
 
 impl RecordEntry {
@@ -85,7 +88,10 @@ impl Default for Record {
 impl Record {
     fn validate(&self) -> Result<()> {
         if self.version == 0 || self.version > 2 {
-            bail!("{RECORD} is version {}, which this installer does not understand", self.version);
+            bail!(
+                "{RECORD} is version {}, which this installer does not understand",
+                self.version
+            );
         }
         for (path, entry) in &self.files {
             if !plain_rel(path)
@@ -159,12 +165,36 @@ fn plain_name(name: &str) -> bool {
     {
         return false;
     }
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches([' ', '.']).to_ascii_uppercase();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
     !matches!(
         stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL"
-            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
     )
 }
 
@@ -258,7 +288,10 @@ fn dest_blocked(root: &Path, rel: &str) -> bool {
 fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<()> {
     let parent = dest.parent().context("destination has no folder")?;
     std::fs::create_dir_all(parent)?;
-    let base = dest.file_name().context("destination has no name")?.to_string_lossy();
+    let base = dest
+        .file_name()
+        .context("destination has no name")?
+        .to_string_lossy();
     let mut tmp = None;
     for n in 0..100 {
         let cand = parent.join(if n == 0 {
@@ -266,7 +299,11 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
         } else {
             format!("{base}.tmp.{}-{n}", std::process::id())
         });
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&cand) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&cand)
+        {
             Ok(f) => {
                 tmp = Some((cand, f));
                 break;
@@ -450,8 +487,8 @@ fn load_record(root: &Path) -> Result<Record> {
     // An unreadable record is never overwritten (LIBRARY-FORMAT.md 1.2).
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("{RECORD} on the card cannot be read"))?;
-    let mut record: Record =
-        serde_json::from_str(&text).with_context(|| format!("{RECORD} on the card does not parse"))?;
+    let mut record: Record = serde_json::from_str(&text)
+        .with_context(|| format!("{RECORD} on the card does not parse"))?;
     record.validate()?;
     // A v1 record's entries are the user's, whatever a hand edit says:
     // only v2 records pack-in origin. Migrate on the next write.
@@ -479,7 +516,11 @@ fn write_record(root: &Path, record: &Record) -> Result<()> {
     let mut tmp = root.join(format!("{RECORD}.tmp.{}", std::process::id()));
     let mut f = None;
     for n in 0..16 {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
             Ok(file) => {
                 f = Some(file);
                 break;
@@ -543,7 +584,10 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
                 .into());
             }
             let canon = std::fs::canonicalize(dir)?;
-            if canon == root_canon || canon.starts_with(&root_canon) || root_canon.starts_with(&canon) {
+            if canon == root_canon
+                || canon.starts_with(&root_canon)
+                || root_canon.starts_with(&canon)
+            {
                 return Err(EngineError::new(
                     Code::BadInput,
                     format!("the {label} folder is the card itself or inside it"),
@@ -589,9 +633,7 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         let mut blocked: Vec<String> = Vec::new();
         for folder in layout_folders(cat) {
             let p = opts.root.join(&folder);
-            let parent_blocked = blocked
-                .iter()
-                .any(|b| folder.starts_with(&format!("{b}/")));
+            let parent_blocked = blocked.iter().any(|b| folder.starts_with(&format!("{b}/")));
             if parent_blocked {
                 report.kept_changed.push(folder);
                 continue;

@@ -37,11 +37,9 @@ pub fn install_json(device: &Device, profile: &str) -> Result<String> {
         )
     })?;
     if !LINUX_PROFILES.contains(&profile) {
-        return Err(EngineError::new(
-            Code::BadInput,
-            format!("unknown Linux profile {profile:?}"),
-        )
-        .into());
+        return Err(
+            EngineError::new(Code::BadInput, format!("unknown Linux profile {profile:?}")).into(),
+        );
     }
     if !linux.profiles.iter().any(|p| p == profile) {
         return Err(EngineError::new(
@@ -72,7 +70,8 @@ pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
             bail!("install.json has an unexpected key {k:?}");
         }
         if k.is_empty()
-            || !k.bytes()
+            || !k
+                .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         {
             bail!("install.json keys are bare names, not {k:?}");
