@@ -196,6 +196,50 @@ TEST_F(AppFiles, MakesTheFolderAnAppNeverMade) {
   EXPECT_EQ("[scummvm]\n", get(ini));
 }
 
+// review53 (romseed53-7): a file Nano makes (SeedlessDS's library, YabaSanshiro 2's settings) is made only where
+// none is, up to the last step.
+TEST_F(AppFiles, CreateMakesAFileOnlyWhereNoneIs) {
+  runCount = 0;
+  ASSERT_TRUE(appFileCreate(prefs, "<map>nano</map>\n", fakeRun, root));
+  EXPECT_EQ("<map>nano</map>\n", get(prefs));
+  EXPECT_EQ(1, runCount);   // restorecon
+  // There now (the app saved its own): refused, the app's file kept.
+  put(prefs, "<map>app</map>\n");
+  EXPECT_FALSE(appFileCreate(prefs, "<map>nano</map>\n", fakeRun, root));
+  EXPECT_EQ("<map>app</map>\n", get(prefs));
+}
+
+TEST_F(AppFiles, CreateRefusesWhereOnlyTheBackupIs) {
+  // SharedPreferences would load its backup in the file's place: that is the app's file, and it is kept.
+  put(prefs + ".bak", "<map>app</map>\n");
+  EXPECT_FALSE(appFileCreate(prefs, "<map>nano</map>\n", fakeRun, root));
+  EXPECT_EQ("<none>", get(prefs));
+  EXPECT_EQ("<map>app</map>\n", get(prefs + ".bak"));
+}
+
+TEST_F(AppFiles, CreateMakesTheFolderAnAppNeverMade) {
+  const std::string lib = root + "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml";
+  mkdirs(root + "/data/data/com.seedlessds.app");
+  ASSERT_TRUE(appFileCreate(lib, "<map />\n", fakeRun, root));
+  EXPECT_EQ("<map />\n", get(lib));
+}
+
+TEST_F(AppFiles, MoveIntoPlaceIfFreeNeverReplaces) {
+  // The last step itself: a file that appears after every check (the app saving its own) is never replaced.
+  put(prefsDir + "/new.tmp", "nano\n");
+  put(prefs, "app\n");
+  const int dfd = open(prefsDir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  ASSERT_GE(dfd, 0);
+  EXPECT_FALSE(moveIntoPlaceIfFree(dfd, "new.tmp", "ARMSX2.xml"));
+  EXPECT_EQ("app\n", get(prefs));
+  EXPECT_EQ("nano\n", get(prefsDir + "/new.tmp"));   // nothing moved
+  ASSERT_EQ(0, unlink(prefs.c_str()));
+  EXPECT_TRUE(moveIntoPlaceIfFree(dfd, "new.tmp", "ARMSX2.xml"));
+  EXPECT_EQ("nano\n", get(prefs));
+  EXPECT_EQ("<none>", get(prefsDir + "/new.tmp"));
+  close(dfd);
+}
+
 TEST_F(AppFiles, NeverReadsOrWritesThroughALinkAtTheEnd) {
   ASSERT_EQ(0, symlink((root + "/data/system/secret.conf").c_str(), prefs.c_str()));
   std::string text;
