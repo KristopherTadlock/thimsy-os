@@ -927,6 +927,9 @@ class AudioOutput(SessionCase):
 
     def set_persist(self, key: str, value: str) -> None:
         # As libthimsy's store writes it: sorted key=value lines, replaced atomically.
+        # Sync first: the session's own store rewrites persist.props from its cache
+        # (volume keys), and a write landing before that rewrite is clobbered by it.
+        self.sync()
         d = self.r.p("/storage/.config/thimsy")
         tmp = os.path.join(d, ".persist.props.test")
         with open(tmp, "w") as f:
