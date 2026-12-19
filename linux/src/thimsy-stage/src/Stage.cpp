@@ -267,7 +267,7 @@ bool Stage::setUp() {
     }
 
     makeDirs(opts_.logDir);
-    gameLogFd_ = open((opts_.logDir + "/game.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    gameLogFd_ = open((opts_.logDir + "/game.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
 
     // The unplug watch, only for a launch on an external output.
     const bool external = isExternalConnector(launch_.output);

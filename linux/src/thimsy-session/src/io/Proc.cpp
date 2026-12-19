@@ -83,7 +83,7 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
     if (spec.newSession) setsid();
     // O_CLOEXEC, so the originals never reach the program (dup2's copies on 0-2 are inheritable).
     int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    int out = open(logFile.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int out = open(logFile.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);  // a planted link is never followed
     if (out < 0) out = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (in >= 0) dup2(in, 0);
     if (out >= 0) {

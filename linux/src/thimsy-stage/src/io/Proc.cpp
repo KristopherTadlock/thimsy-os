@@ -73,7 +73,7 @@ pid_t spawnChild(const ChildSpec& spec, std::string* err) {
     for (int s : {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGPIPE}) signal(s, SIG_DFL);
     setsid();
     int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    int out = open(logFile.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int out = open(logFile.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (out < 0) out = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (in >= 0) dup2(in, 0);
     if (out >= 0) {

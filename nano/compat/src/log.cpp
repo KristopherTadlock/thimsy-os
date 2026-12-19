@@ -50,7 +50,7 @@ struct LogState {
     int fd = -1;
     off_t fileSize = 0;
     // Set when the ring file is opened: stdout or stderr is that same file (thimsy-session starts
-    // Nano with both on /run/thimsy/log/nano.log). The ring then owns them: no second copy of each
+    // Nano with both on /run/thimsy/log/nano/nano.log). The ring then owns them: no second copy of each
     // line goes to stderr, they follow every rotation (dup2), and the size is the file's own, so
     // what children and stdio write counts too.
     bool ownsOut = false;
@@ -105,7 +105,11 @@ void writeAll(int fd, const char* data, size_t len) {
 void appendToFileLocked(LogState& s, const std::string& text) {
     if (s.filePath.empty()) return;
     if (s.fd < 0) {
-        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (s.fd < 0 && errno == ELOOP) {  // a planted link in Nano's own log folder: drop it, retry once
+            ::unlink(s.filePath.c_str());
+            s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+        }
         if (s.fd < 0) return;
         struct stat st;
         if (fstat(s.fd, &st) == 0) {
@@ -125,7 +129,7 @@ void appendToFileLocked(LogState& s, const std::string& text) {
         ::close(s.fd);
         const std::string older = s.filePath + ".1";
         ::rename(s.filePath.c_str(), older.c_str());
-        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
+        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
         s.fileSize = 0;
         if (s.fd < 0) return;
         // Stdio moves to the new half too, so nothing keeps the older half (soon unlinked) open.

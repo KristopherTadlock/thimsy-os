@@ -216,7 +216,7 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
    (`thimsy-session: nano started` in the kernel log). Nano's output goes to
-   `/run/thimsy/log/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
+   `/run/thimsy/log/nano/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
    step 2, and Nano starts when the charge screen ends (Charge screen, below).
 4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
@@ -606,7 +606,7 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    hold (OA-17) is the way out (`overlay.md` 8, "Game is unkillable").
 
 **With no stage installed** (the direct path, for images built without it) step 4 is skipped: the
-session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/game.log`
+session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/nano/game.log`
 for its output, answers `ok`, and ends the launch (step 7) when the game exits. A `wayland`
 definition needs the stage and is refused. A Nano whose launcher still forks the game itself
 (LAUNCH-NANO's test switch, `THIMSY_LAUNCH_FORK=1` in Nano's environment) writes `sys.thimsy.game.pid` and exits; the session waits for that
@@ -1491,7 +1491,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/usb/umtprd.conf`, `umtprd.pid`, `ffs/` | USB file transfer: the responder's config and pid, and FunctionFS (USB file transfer, above); `/run/thimsy/log/umtprd.log` its output |
 | `/run/thimsy/mtp/<slot>` | the 16 drive slots the responder serves, a read-only shared tmpfs with each mounted drive bound into its slot while a computer is connected |
 | `/run/thimsy/log/pad-shell.log` | a button action's shell command's output (Button actions' shell commands) |
-| `/run/thimsy/log/stage.log`, `/run/thimsy/log/game.log` | the stage's output; the game's when no stage passed it a pipe |
+| `/run/thimsy/log/stage.log`, `/run/thimsy/log/nano/game.log` | the stage's output; the game's when no stage passed it a pipe |
 | `/sys/fs/cgroup/thimsy/launch-<n>/{stage,game}` | the running launch's cgroups (cgroup v2, mounted by the session when init has not) |
 | `/usr/share/thimsy/features/stage`, `/usr/bin/thimsy-stage` | read: whether launches go through the stage |
 | `/usr/share/thimsy/emulators/`, `/storage/.config/thimsy/emulators/` | read: a launch's definition, `<id>.json` |
