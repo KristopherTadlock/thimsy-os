@@ -3922,6 +3922,71 @@ class TestPostBuild(unittest.TestCase):
         self.assertIn("describe --tags --match 'v[0-9]*' --abbrev=0", build)
 
     @needs_links
+    def test_os_release_names_thimsy(self) -> None:
+        """W40-D10 (research 3.3): Buildroot writes NAME=Buildroot into os-release and no
+        fragment can name the system instead, so 20-build-props.sh rewrites it. PortMaster's
+        device_info.txt takes CFW_NAME from the first of OS_NAME, NAME, ID and CFW_VERSION
+        from OS_VERSION, then VERSION_ID: the result must give Thimsy and Thimsy's version,
+        with Buildroot's other lines kept."""
+        buildroot = ('NAME=Buildroot\nVERSION=2026.08.2\nID=buildroot\nVERSION_ID=2026.08\n'
+                     'PRETTY_NAME="Buildroot 2026.08"\nOS_NAME=Buildroot\nOS_VERSION=2026.08\n'
+                     'BUILD_ID=kept\n')
+
+        def run(target: Path, version: str = "v0.2.0") -> Dict[str, str]:
+            r = self.sh(posix(LINUX / "board/common/post-build.d/20-build-props.sh"),
+                        posix(target),
+                        env={"BR2_CONFIG": "", "BR2_EXTERNAL_THIMSY_PATH": "",
+                             "THIMSY_VERSION": version, "SOURCE_DATE_EPOCH": "0"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(os.readlink(str(target / "etc/os-release")),
+                             "../usr/lib/os-release")
+            out = {}
+            for line in (target / "etc/os-release").read_text(encoding="utf-8").splitlines():
+                k, _, v = line.partition("=")
+                out[k] = v.strip('"')
+            return out
+
+        def cfw(fields: Dict[str, str]) -> Any:
+            # device_info.txt's generic fallbacks, in its order.
+            name = next(fields[k] for k in ("OS_NAME", "NAME", "ID") if fields.get(k))
+            ver = next(fields[k] for k in ("OS_VERSION", "VERSION_ID", "VERSION")
+                       if fields.get(k))
+            return name, ver
+
+        # Buildroot's file as a plain /etc/os-release.
+        target = self.tmp / "os-etc"
+        (target / "etc").mkdir(parents=True)
+        write_lf(target / "etc/os-release", buildroot)
+        fields = run(target)
+        self.assertEqual(cfw(fields), ("Thimsy", "0.2.0"))
+        self.assertEqual(fields["NAME"], "Thimsy")
+        self.assertEqual(fields["ID"], "thimsy")
+        self.assertEqual(fields["VERSION"], "0.2.0")
+        self.assertEqual(fields["VERSION_ID"], "0.2.0")
+        self.assertEqual(fields["PRETTY_NAME"], "Thimsy 0.2.0")
+        self.assertNotIn("OS_NAME", fields)       # would shadow NAME for CFW_NAME
+        self.assertNotIn("OS_VERSION", fields)    # would shadow VERSION_ID for CFW_VERSION
+        self.assertEqual(fields["BUILD_ID"], "kept")
+        self.assertNotIn("Buildroot", (target / "usr/lib/os-release").read_text())
+        # Re-runnable (Buildroot runs post-build on every make): the same file again,
+        # the kept line kept once.
+        self.assertEqual(run(target), fields)
+
+        # Buildroot's file at /usr/lib/os-release, /etc a link to it: the link is
+        # remade, never written through (an absolute one would land on the build host).
+        target = self.tmp / "os-lib"
+        (target / "etc").mkdir(parents=True)
+        (target / "usr/lib").mkdir(parents=True)
+        write_lf(target / "usr/lib/os-release", buildroot)
+        os.symlink("/usr/lib/os-release", str(target / "etc/os-release"))
+        self.assertEqual(cfw(run(target, "v0.3.0-alpha1")), ("Thimsy", "0.3.0-alpha1"))
+
+        # Neither file: one is made, with the dev version when no tag names one.
+        target = self.tmp / "os-none"
+        target.mkdir()
+        self.assertEqual(cfw(run(target, "")), ("Thimsy", "0.0.0-dev"))
+
+    @needs_links
     def test_permissions_and_getty(self) -> None:
         target = self.tmp / "target"
         shutil.copytree(str(OVERLAYS[0]), str(target))

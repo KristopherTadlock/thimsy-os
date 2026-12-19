@@ -43,7 +43,7 @@ linux/board/rk3566/common/
   README.md                        governors, sleep, ALSA notes
 linux/board/common/post-build.sh   runner: post-build.d/* by name (common and --family=)
 linux/board/common/post-image.sh   runner: post-image.d/* likewise (parts are G8's)
-linux/board/common/post-build.d/20-build-props.sh  /usr/share/thimsy/build.props
+linux/board/common/post-build.d/20-build-props.sh  /usr/share/thimsy/build.props, /etc/os-release
 linux/board/common/post-build.d/30-permissions.sh  modes, mount points, links, dev getty
 linux/tools/check_rcs.py           static checks
 linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py: the fakes)
@@ -421,6 +421,11 @@ only when given, Android's rule) and `ro.thimsy.commit` (7 hex digits,
 `-dirty` with uncommitted changes, as `mods/05-version.sh`). `linux/build.sh`'s
 `version` step prints what System Information will show from them, and a
 `--publish` build takes HEAD's own `v` tag as the version (CU-W40-D15-7).
+
+The same script rewrites Buildroot's `/etc/os-release` to name Thimsy
+(`NAME="Thimsy"`, `ID=thimsy`, `VERSION_ID` from `ro.thimsy.version`, at
+`/usr/lib/os-release` with `/etc/os-release` a link to it), so PortMaster's
+`CFW_NAME` is `Thimsy` and ports source `mod_Thimsy.txt` (CU-W40-D10-6).
 
 `thimsy-prop boot` also writes two facts of the running system, after
 `build.props` and before `device.json`, so `device.json`'s `props` cannot

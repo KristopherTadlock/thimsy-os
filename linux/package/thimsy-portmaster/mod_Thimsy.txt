@@ -1,0 +1,50 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# Thimsy's PortMaster platform file (W40-D10; docs/linux/research/portmaster.md
+# 3.3, docs/linux/OWNER-AUDIT.md A64). A port's launch script sources it after
+# control.txt when CFW_NAME is Thimsy, which /etc/os-release's NAME="Thimsy"
+# gives it (post-build.d/20-build-props.sh):
+#   [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
+# portmaster-prepare copies this file from the image into the control folder
+# (/roms/ports/PortMaster) at every start, so a PortMaster self-update, which
+# knows no Thimsy file, cannot leave an old one or none behind.
+#
+# Thimsy's own control.txt is not written yet: ports source PortMaster's
+# upstream one, which sets directory=roms, sources device_info.txt and
+# funcs.txt, and leaves ESUDO empty without sudo (the root broker is still
+# to do, TODO.md D10). Only what differs on Thimsy belongs here.
+
+# No armhf userland: Thimsy is aarch64 only (research 3.1), so a port that
+# does not say otherwise is not a 32-bit one.
+PORT_32BIT="${PORT_32BIT:-N}"
+
+# bind_directories/bind_files symlink instead of bind-mounting (A64): ports
+# run as nano without root, so $ESUDO mount cannot work, and the control
+# folder is on ext4 (the PortMaster image), where symlinks work. funcs.txt
+# has already defaulted this to Y by the time this file is sourced.
+export PM_CAN_MOUNT=N
+
+# Godot at the panel's size, fullscreen, as mod_ROCKNIX.txt sets it.
+# DISPLAY_WIDTH/HEIGHT come from device_info.txt, sourced by control.txt
+# before this file; without them the options are left unset rather than
+# naming a size Thimsy does not know.
+if [ -n "${DISPLAY_WIDTH:-}" ] && [ -n "${DISPLAY_HEIGHT:-}" ]; then
+	GODOT2_OPTS="-r ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
+	GODOT_OPTS="--resolution ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
+fi
+
+# Called by a port just before it runs its program. Thimsy has no compositor
+# and no fullscreen helper to run (ROCKNIX's sway one has no counterpart
+# here), so this only closes PortMaster's message/dialog, as funcs.txt's
+# default does; it is Thimsy's hook for the day a helper exists. The guards
+# keep it working if a self-updated PortMaster renames either function.
+pm_platform_helper() {
+	if declare -F pm_message_close > /dev/null; then
+		pm_message_close
+	fi
+	if [ -n "${PM_PIPE:-}" ] && [ -e "$PM_PIPE" ] &&
+		declare -F PortMasterDialogExit > /dev/null; then
+		PortMasterDialogExit
+	fi
+}
