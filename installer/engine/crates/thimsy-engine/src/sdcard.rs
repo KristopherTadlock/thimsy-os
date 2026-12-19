@@ -29,16 +29,28 @@ pub const MIN_GAMES_BYTES: u64 = 64 * MIB;
 /// 0fc63daf-8483-4772-8e79-3d69d8477de4 ("Linux filesystem data"): a
 /// games entry typed that way is the user's as far as D60firstboot is
 /// concerned, and it would never be formatted.
-const TYPE_LINUX_RESERVED: [u8; 16] =
-    guid(0x8da63339, 0x0007, 0x60c0, [0xc4, 0x36, 0x08, 0x3a, 0xc8, 0x23, 0x09, 0x08]);
+const TYPE_LINUX_RESERVED: [u8; 16] = guid(
+    0x8da63339,
+    0x0007,
+    0x60c0,
+    [0xc4, 0x36, 0x08, 0x3a, 0xc8, 0x23, 0x09, 0x08],
+);
 /// GPT partition type: Microsoft basic data (a finished games drive).
-pub const TYPE_BASIC_DATA: [u8; 16] = guid(0xebd0a0a2, 0xb9e5, 0x4433, [0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7]);
+pub const TYPE_BASIC_DATA: [u8; 16] = guid(
+    0xebd0a0a2,
+    0xb9e5,
+    0x4433,
+    [0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7],
+);
 
 const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
     let a = a.to_le_bytes();
     let b = b.to_le_bytes();
     let c = c.to_le_bytes();
-    [a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]
+    [
+        a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6],
+        d[7],
+    ]
 }
 
 /// CRC-32 (IEEE), as GPT headers and entries use.
@@ -81,12 +93,18 @@ pub struct Gpt {
 
 fn u32le(b: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(
-        b.get(at..at + 4).context("GPT truncated")?.try_into().unwrap(),
+        b.get(at..at + 4)
+            .context("GPT truncated")?
+            .try_into()
+            .unwrap(),
     ))
 }
 fn u64le(b: &[u8], at: usize) -> Result<u64> {
     Ok(u64::from_le_bytes(
-        b.get(at..at + 8).context("GPT truncated")?.try_into().unwrap(),
+        b.get(at..at + 8)
+            .context("GPT truncated")?
+            .try_into()
+            .unwrap(),
     ))
 }
 
@@ -95,12 +113,14 @@ fn u64le(b: &[u8], at: usize) -> Result<u64> {
 pub fn read_gpt(disk: &mut (impl Read + Seek)) -> Result<Gpt> {
     let mut mbr = [0u8; 512];
     disk.seek(SeekFrom::Start(0))?;
-    disk.read_exact(&mut mbr).context("reading the protective MBR")?;
+    disk.read_exact(&mut mbr)
+        .context("reading the protective MBR")?;
     if mbr[510] != 0x55 || mbr[511] != 0xaa || mbr[446 + 4] != 0xee {
         bail!("not a GPT disk image (no protective MBR)");
     }
     let mut hdr = [0u8; 512];
-    disk.read_exact(&mut hdr).context("reading the GPT header")?;
+    disk.read_exact(&mut hdr)
+        .context("reading the GPT header")?;
     parse_gpt(&hdr, disk, true)
 }
 
@@ -150,9 +170,12 @@ fn parse_gpt(hdr: &[u8; 512], disk: &mut (impl Read + Seek), primary: bool) -> R
     }
     let mut raw = vec![0u8; bytes];
     disk.seek(SeekFrom::Start(
-        entries_lba.checked_mul(SECTOR).context("entries LBA overflows")?,
+        entries_lba
+            .checked_mul(SECTOR)
+            .context("entries LBA overflows")?,
     ))?;
-    disk.read_exact(&mut raw).context("reading the GPT entries")?;
+    disk.read_exact(&mut raw)
+        .context("reading the GPT entries")?;
     if crc32(&raw) != entries_crc {
         bail!("GPT entries CRC does not verify");
     }
@@ -190,9 +213,19 @@ const IMAGE_TYPES: [[u8; 16]; 5] = [
     TYPE_LINUX_RESERVED,
     TYPE_LINUX_RESERVED,
     // B921B045-1DF0-41C3-AF44-4C6F280D3FAE, root ARM64.
-    guid(0xb921b045, 0x1df0, 0x41c3, [0xaf, 0x44, 0x4c, 0x6f, 0x28, 0x0d, 0x3f, 0xae]),
+    guid(
+        0xb921b045,
+        0x1df0,
+        0x41c3,
+        [0xaf, 0x44, 0x4c, 0x6f, 0x28, 0x0d, 0x3f, 0xae],
+    ),
     // 933AC7E1-2EB4-4F13-B844-0E14E2AEF915, Linux home.
-    guid(0x933ac7e1, 0x2eb4, 0x4f13, [0xb8, 0x44, 0x0e, 0x14, 0xe2, 0xae, 0xf9, 0x15]),
+    guid(
+        0x933ac7e1,
+        0x2eb4,
+        0x4f13,
+        [0xb8, 0x44, 0x0e, 0x14, 0xe2, 0xae, 0xf9, 0x15],
+    ),
     TYPE_BASIC_DATA,
 ];
 
@@ -269,7 +302,11 @@ pub fn check_linux_image(gpt: &Gpt) -> Result<()> {
     }
     for (i, e) in gpt.entries.iter().enumerate().skip(6) {
         if !e.is_empty() {
-            bail!("not a Thimsy Linux image: unexpected entry {} ({:?})", i + 1, e.name);
+            bail!(
+                "not a Thimsy Linux image: unexpected entry {} ({:?})",
+                i + 1,
+                e.name
+            );
         }
     }
     // No two image entries may overlap, and none may reach into where the
@@ -338,11 +375,7 @@ fn finish_guid(mut g: [u8; 16]) -> [u8; 16] {
     g
 }
 
-fn write_gpt(
-    disk: &mut (impl Read + Write + Seek),
-    gpt: &Gpt,
-    card_bytes: u64,
-) -> Result<()> {
+fn write_gpt(disk: &mut (impl Read + Write + Seek), gpt: &Gpt, card_bytes: u64) -> Result<()> {
     let total = card_bytes / SECTOR;
     let entry_bytes = gpt.entries.len() * gpt.entry_size as usize;
     let entry_sectors = (entry_bytes as u64).div_ceil(SECTOR);
@@ -541,7 +574,10 @@ pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u
     // Every image entry must lie inside the image, and the image must
     // end before the games drive starts: writing past it would erase
     // the start of an old library the finalize step would re-adopt.
-    if gpt.entries[..5].iter().any(|e| e.last_lba >= image_bytes / SECTOR) {
+    if gpt.entries[..5]
+        .iter()
+        .any(|e| e.last_lba >= image_bytes / SECTOR)
+    {
         bail!("not a Thimsy Linux image: an entry runs past the end of the image");
     }
     if image_bytes > span.0 * SECTOR {
@@ -588,7 +624,11 @@ pub fn write_linux_card(
     }
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
-    let image_sha256 = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let image_sha256 = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
 
     let (first, last, adopted) = finalize_linux_card(disk, card_bytes)?;
     disk.sync_all()
@@ -601,8 +641,16 @@ pub fn write_linux_card(
     // Not check_linux_image: an adopted games drive is basic data, which
     // that check rightly refuses in an image.
     let e6 = &gpt.entries[5];
-    let want_type = if adopted { TYPE_BASIC_DATA } else { TYPE_LINUX_RESERVED };
-    if e6.first_lba != first || e6.last_lba != last || e6.type_guid != want_type || e6.name != "games" {
+    let want_type = if adopted {
+        TYPE_BASIC_DATA
+    } else {
+        TYPE_LINUX_RESERVED
+    };
+    if e6.first_lba != first
+        || e6.last_lba != last
+        || e6.type_guid != want_type
+        || e6.name != "games"
+    {
         return Err(EngineError::new(
             Code::VerifyFailed,
             "the games entry did not read back as written",
@@ -645,7 +693,10 @@ pub fn write_linux_card(
             if a[at..at + SECTOR as usize] != b[at..at + SECTOR as usize] {
                 return Err(EngineError::new(
                     Code::VerifyFailed,
-                    format!("the card does not match the image at sector {}", start_sector + s),
+                    format!(
+                        "the card does not match the image at sector {}",
+                        start_sector + s
+                    ),
                 )
                 .into());
             }
@@ -689,7 +740,11 @@ pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
             if size != confirm_size {
                 return Err(changed(size, confirm_size));
             }
-            return Ok(Target { size, is_file: true, serial: None });
+            return Ok(Target {
+                size,
+                is_file: true,
+                serial: None,
+            });
         }
         return Err(EngineError::new(
             Code::DriveProtected,
@@ -727,11 +782,9 @@ mod linux {
 
     pub fn check(path: &Path, confirm_size: u64, meta: &std::fs::Metadata) -> Result<Target> {
         if !meta.file_type().is_block_device() {
-            return Err(EngineError::new(
-                Code::DriveProtected,
-                "that is not a card or USB drive",
-            )
-            .into());
+            return Err(
+                EngineError::new(Code::DriveProtected, "that is not a card or USB drive").into(),
+            );
         }
         let name = path
             .file_name()
@@ -791,7 +844,9 @@ mod linux {
                 } else {
                     format!("/sys/block/{name}/{d}/dev")
                 };
-                std::fs::read_to_string(base).ok().map(|t| t.trim().to_string())
+                std::fs::read_to_string(base)
+                    .ok()
+                    .map(|t| t.trim().to_string())
             })
             .collect();
         if let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") {
@@ -828,13 +883,13 @@ mod linux {
         }
         if let Ok(swaps) = std::fs::read_to_string("/proc/swaps") {
             if swaps.lines().skip(1).any(|l| {
-                l.split_whitespace().next().is_some_and(|dev| same_disk(dev, &name))
+                l.split_whitespace()
+                    .next()
+                    .is_some_and(|dev| same_disk(dev, &name))
             }) {
-                return Err(EngineError::new(
-                    Code::DriveProtected,
-                    "that drive is in use as swap",
-                )
-                .into());
+                return Err(
+                    EngineError::new(Code::DriveProtected, "that drive is in use as swap").into(),
+                );
             }
         }
         if has_holders(&name) {
@@ -863,9 +918,10 @@ mod linux {
             .into());
         }
         // 512-byte logical sectors only: the GPT geometry assumes them.
-        let logical = std::fs::read_to_string(format!("/sys/block/{name}/queue/logical_block_size"))
-            .ok()
-            .and_then(|t| t.trim().parse::<u64>().ok());
+        let logical =
+            std::fs::read_to_string(format!("/sys/block/{name}/queue/logical_block_size"))
+                .ok()
+                .and_then(|t| t.trim().parse::<u64>().ok());
         if logical != Some(SECTOR) {
             return Err(EngineError::new(
                 Code::DriveProtected,
@@ -928,9 +984,8 @@ mod linux {
                 }
             }
         }
-        dirs.iter().any(|d| {
-            std::fs::read_dir(d).is_ok_and(|mut it| it.next().is_some())
-        })
+        dirs.iter()
+            .any(|d| std::fs::read_dir(d).is_ok_and(|mut it| it.next().is_some()))
     }
 
     fn same_disk(mount_dev: &str, name: &str) -> bool {
@@ -1026,14 +1081,13 @@ mod tests {
 
     #[test]
     fn finalize_creates_the_reserved_games_entry() {
-        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
         let card = d.path().join("card.img");
         let img = linux_image(1024);
         std::fs::write(&card, &img).unwrap();
-        let f = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&card)
-            .unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(&card).unwrap();
         f.set_len(8 * 1024 * MIB).unwrap();
         drop(f);
         let mut f = std::fs::OpenOptions::new()
@@ -1077,13 +1131,18 @@ mod tests {
         // 8da63339-0007-60c0-c436-083ac8230908 in GPT byte order.
         assert_eq!(
             TYPE_LINUX_RESERVED,
-            [0x39, 0x33, 0xa6, 0x8d, 0x07, 0x00, 0xc0, 0x60, 0xc4, 0x36, 0x08, 0x3a, 0xc8, 0x23, 0x09, 0x08]
+            [
+                0x39, 0x33, 0xa6, 0x8d, 0x07, 0x00, 0xc0, 0x60, 0xc4, 0x36, 0x08, 0x3a, 0xc8, 0x23,
+                0x09, 0x08
+            ]
         );
     }
 
     #[test]
     fn finalize_adopts_an_old_library_and_randomizes_pinned_guids() {
-        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
         let card = d.path().join("card.img");
         let mut img = linux_image(1024);
         // Pin the disk GUID and entry 1's unique GUID (version 5).
@@ -1095,7 +1154,11 @@ mod tests {
         let hcrc = crc32(&img[512..512 + 92]);
         img[512 + 16..512 + 20].copy_from_slice(&hcrc.to_le_bytes());
         std::fs::write(&card, &img).unwrap();
-        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&card).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&card)
+            .unwrap();
         f.set_len(8 * 1024 * MIB).unwrap();
         // A complete exFAT where games will go (915 MiB): boot sector
         // plus a root directory with bitmap + up-case entries.
@@ -1123,7 +1186,11 @@ mod tests {
         let gpt = read_gpt(&mut f).unwrap();
         assert_eq!(gpt.entries[5].type_guid, TYPE_BASIC_DATA);
         assert_eq!(gpt.disk_guid[7] >> 4, 4, "pinned disk GUID randomized");
-        assert_eq!(gpt.entries[0].unique_guid[7] >> 4, 4, "pinned entry GUID randomized");
+        assert_eq!(
+            gpt.entries[0].unique_guid[7] >> 4,
+            4,
+            "pinned entry GUID randomized"
+        );
     }
 
     #[test]
