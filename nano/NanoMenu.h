@@ -4074,6 +4074,7 @@ private:
     void shaderLoadParams();                          // populate mShaderParams for the active shader
     void loadShaderParamMeta();                       // read .shader_param_meta (+ overlay .shader_params) into mShaderParams
     void writeShaderParams();                         // rewrite .shader_params from mShaderParams (custom)
+    void shaderSaveOverrides();                       // save the preset's differing values in its .params/*.ovr (9.6)
     std::string shaderCurType();                      // active shader type ("" when disabled)
     bool isCustomShaderType(const std::string& t);    // true for custom/custom-vk/custom-gl
     std::string shaderTypeLabel();                    // friendly label of the active shader for the menu row
