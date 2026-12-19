@@ -4,7 +4,9 @@
 # PortMaster's browser (mods/emulators/portmaster-gui.json, W40-D10): prepares
 # the control folder (portmaster-prepare), then runs PortMaster.sh there, with
 # harbourmaster's folders set to /roms/ports for its program, its ports and
-# their scripts, as ROCKNIX's layout has them. `start --prepare` only prepares.
+# their scripts, as ROCKNIX's layout has them, then merges each port's
+# gameinfo.xml into the ports' gamelist.xml (gamelist-merge.py).
+# `start --prepare` only prepares.
 here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
 prepare || exit 1
@@ -13,4 +15,10 @@ export HM_TOOLS_DIR="$PM_PORTS"
 export HM_PORTS_DIR="$PM_PORTS"
 export HM_SCRIPTS_DIR="$PM_PORTS"
 cd "$PM_CONTROL" || exit 1
-exec /bin/bash ./PortMaster.sh
+/bin/bash ./PortMaster.sh
+rc=$?
+# The GUI may have installed or removed ports: refresh the playlist's game
+# list from each port's gameinfo.xml (W40-D10). A merge failure never hides
+# the GUI's own result.
+python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+exit $rc
