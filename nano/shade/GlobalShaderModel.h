@@ -791,10 +791,40 @@ typedef struct {
     int decimals;
 } gs_override_entry;
 
+/* A parameter id a param line can hold: the identifier #pragma parameter declares (a letter or
+ * '_', then letters, digits and '_'), so no id can break the line it is written on, start a
+ * comment in .shader_params, or carry a '=' into it. */
+static inline int gs_override_id_ok_(const char* id, size_t n) {
+    size_t i;
+    if (n == 0 || n >= GS_PARAM_ID_MAX) return 0;
+    if (!((id[0] >= 'A' && id[0] <= 'Z') || (id[0] >= 'a' && id[0] <= 'z') || id[0] == '_')) return 0;
+    for (i = 1; i < n; i++)
+        if (!((id[i] >= 'A' && id[i] <= 'Z') || (id[i] >= 'a' && id[i] <= 'z') ||
+              (id[i] >= '0' && id[i] <= '9') || id[i] == '_'))
+            return 0;
+    return 1;
+}
+
+/* An entry the writer can write: an id a param line can hold (read within its field, never
+ * past it) and a finite value. */
+static inline int gs_override_entry_ok_(const gs_override_entry* e) {
+    size_t n = 0;
+    while (n < sizeof(e->id) && e->id[n] != '\0') n++;
+    return gs_override_id_ok_(e->id, n) && gs_finite(e->value);
+}
+
+/* Whether two entries name the same id, read within their fields. */
+static inline int gs_override_same_id_(const gs_override_entry* a, const gs_override_entry* b) {
+    size_t i = 0;
+    while (i < sizeof(a->id) && a->id[i] != '\0' && a->id[i] == b->id[i]) i++;
+    return i < sizeof(a->id) && a->id[i] == '\0' && b->id[i] == '\0';
+}
+
 /* Whether value is saved for a parameter whose own value is initial: their texts at the meta's
  * decimals differ. */
 static inline int gs_override_differs(float value, float initial, int decimals) {
     char a[48], b[48];
+    if (value == initial) return 0; /* -0.0 is the preset's own 0.0, not a saved "-0.00" */
     gs_format_value(value, decimals, a, sizeof(a));
     gs_format_value(initial, decimals, b, sizeof(b));
     return strcmp(a, b) != 0;
@@ -813,8 +843,13 @@ static inline int gs_override_format(const gs_override_entry* entries, int n, co
         return 0;
     for (i = 0; i < n; i++) {
         const gs_override_entry* e = &entries[i];
-        if (e->id[0] == '\0' || strpbrk(e->id, " \t=") != NULL || !gs_finite(e->value)) continue;
-        if (gs_override_differs(e->value, e->initial, e->decimals)) any = 1;
+        int j, later = 0;
+        if (!gs_override_entry_ok_(e)) continue;
+        /* A repeated id (a meta with the parameter twice): the last entry is the value, as a
+         * reader applying the lines in order would leave it, so only it is written. */
+        for (j = i + 1; j < n; j++)
+            if (gs_override_same_id_(&entries[j], e)) later = 1;
+        if (!later && gs_override_differs(e->value, e->initial, e->decimals)) any = 1;
     }
     if (!any) return 0;
 #define GS_OVR_ADD(...)                                                                                                \
@@ -827,8 +862,11 @@ static inline int gs_override_format(const gs_override_entry* entries, int n, co
     for (i = 0; i < n; i++) {
         const gs_override_entry* e = &entries[i];
         char num[48];
-        if (e->id[0] == '\0' || strpbrk(e->id, " \t=") != NULL || !gs_finite(e->value)) continue;
-        if (!gs_override_differs(e->value, e->initial, e->decimals)) continue;
+        int j, later = 0;
+        if (!gs_override_entry_ok_(e)) continue;
+        for (j = i + 1; j < n; j++)
+            if (gs_override_same_id_(&entries[j], e)) later = 1;
+        if (later || !gs_override_differs(e->value, e->initial, e->decimals)) continue;
         gs_format_value(e->value, e->decimals, num, sizeof(num));
         GS_OVR_ADD("param %s %s\n", e->id, num);
     }
@@ -900,7 +938,7 @@ static inline int gs_override_param_line_(const char* line, size_t len, const ch
     while (i < len && line[i] != ' ' && line[i] != '\t') i++;
     *id = line + s;
     *id_len = i - s;
-    if (*id_len == 0 || *id_len >= GS_PARAM_ID_MAX || memchr(*id, '=', *id_len) != NULL) return -1;
+    if (!gs_override_id_ok_(*id, *id_len)) return -1;
     while (i < len && (line[i] == ' ' || line[i] == '\t')) i++;
     s = i;
     while (i < len && line[i] != ' ' && line[i] != '\t') i++;

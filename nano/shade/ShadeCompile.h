@@ -118,6 +118,12 @@ class ShadeIo {
     // false when the file cannot be read.
     virtual bool readFile(const std::string& path, std::string* out) = 0;
     virtual bool statFile(const std::string& path, FileStat* out) = 0;
+    // Whether anything is at path, a folder included (statFile says no to one): an override
+    // file's place held by a folder is a bad file, not a missing one to migrate into.
+    virtual bool exists(const std::string& path) {
+        FileStat st;
+        return statFile(path, &st);
+    }
     // Atomic (a temporary name, then rename). false on an I/O error.
     virtual bool writeFile(const std::string& path, const std::string& data) = 0;
     virtual void removeFile(const std::string& path) = 0;
@@ -735,7 +741,9 @@ class ShadeLauncher {
     // it is then, and emptied when nothing in it differs. The menu writes .shader_params itself
     // on a pick and on a slider step, and the override file on a slider's confirm; this is the
     // same file read back where the bundle is published, so a preset changed by anything else
-    // (a restored backup) still gets its own values and no other preset's.
+    // (a restored backup) still gets its own saved values. The migration cannot tell that case
+    // from the first start it is for: with no override file, .shader_params is taken to be this
+    // preset's, as 9.6's migration says, whoever changed the preset since it was written.
     void applyOverrides(const std::string& preset) {
         char name[SB_KEY_HEX + 1];
         sb_path_name(preset.c_str(), name);
@@ -749,8 +757,7 @@ class ShadeLauncher {
             io_.writeFile(userFile(GS_PARAM_VALUES_FILE), values);
             return;
         }
-        FileStat st;
-        if (io_.statFile(path, &st)) {  // there, but unreadable or too long: a bad file, no overrides
+        if (io_.exists(path)) {  // there, but unreadable, too long or not a file: bad, no overrides
             io_.writeFile(userFile(GS_PARAM_VALUES_FILE), "");
             return;
         }

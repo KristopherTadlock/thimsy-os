@@ -34,6 +34,7 @@ class FakeIo : public ShadeIo {
     std::map<std::string, std::string> links;  // canonical() of a path that is not itself canonical
     std::vector<CompileJob> spawned;
     std::vector<std::string> dirs;  // makeDir's folders; a write into .params needs its folder made
+    std::vector<std::string> nonRegular;  // exists(), but readFile/statFile say no (a folder)
     bool spawnWorks = true;
 
     void put(const std::string& path, const std::string& data, long long mtimeNs = 100 * kSec) {
@@ -69,6 +70,9 @@ class FakeIo : public ShadeIo {
             return false;  // the folder was never made, as on a real file system
         put(path, data, 200 * kSec);
         return true;
+    }
+    bool exists(const std::string& path) override {
+        return has(path) || std::find(nonRegular.begin(), nonRegular.end(), path) != nonRegular.end();
     }
     void removeFile(const std::string& path) override { files.erase(path); }
     void makeDir(const std::string& path) override { dirs.push_back(path); }
@@ -405,6 +409,21 @@ TEST(ShadeCompile, ABadOverrideFileMeansThePresetsOwnValues) {
     l.moment(Moment::Boot, true);
     EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
     EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+}
+
+TEST(ShadeCompile, AnOverridePathsFolderIsABadFileNotAMigration) {
+    // A folder where the override file would be: there but not a file, so no overrides and
+    // .shader_params is emptied, never migrated into a place that cannot hold the file.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.nonRegular.push_back(overridePath(kPreset));
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+    EXPECT_TRUE(io.dirs.empty());
 }
 
 TEST(ShadeCompile, TheFirstStartMigratesShaderParamsIntoTheOverrideFile) {
