@@ -143,6 +143,27 @@ class CommittedRecipes(unittest.TestCase):
         m = lp.Recipe(LINUX / "package/libretro-mupen64plus-next/libretro-mupen64plus-next.mk").vars
         self.assertIn("GLES3=1", m["LIBRETRO_MUPEN64PLUS_NEXT_MAKE_OPTS"])
 
+    def test_yabasanshiro2_standalone_recipe(self):
+        # CU-YABA2-LINUX-1: the Android fork's version and build, its patch series
+        # and Linux frontend from build.sh's archive, libchdr pinned offline.
+        d = LINUX / "package/yabasanshiro2"
+        v = lp.Recipe(d / "yabasanshiro2.mk").vars
+        self.assertEqual(v["YABASANSHIRO2_VERSION"], "1.20.55")
+        self.assertEqual(v["YABASANSHIRO2_SOURCE"], "yabasanshiro-src-$(YABASANSHIRO2_VERSION).tar.gz")
+        self.assertEqual(v["YABASANSHIRO2_SUBDIR"], "yabause")
+        for opt in ("-DYAB_PORTS=thimsy", "-DUSE_EGL=ON", "-DYAB_WANT_DYNAREC_DEVMIYAX=TRUE",
+                    "-DSH2_DYNAREC=OFF", "-DYAB_WANT_VULKAN=OFF"):
+            self.assertIn(opt, v["YABASANSHIRO2_CONF_OPTS"])
+        mk = (d / "yabasanshiro2.mk").read_text(encoding="utf-8")
+        self.assertIn("patches/series", mk)
+        self.assertIn("yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz", mk)
+        hashes = (d / "yabasanshiro2.hash").read_text(encoding="utf-8")
+        self.assertIn("94915a227d9f770b1a3bd1cf3dc739df1e28a7f19343c796b2726f4a3ae4523f", hashes)
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertIn("archive - yabasanshiro2 tools/yabasanshiro2", build)
+        frag = (LINUX / "configs/fragments/features/yabasanshiro2.fragment").read_text(encoding="utf-8")
+        self.assertIn("BR2_PACKAGE_YABASANSHIRO2=y", frag)
+
     def test_cores_extra_build_options(self):
         # CU-CORES: gpSP's arm64 dynarec, Beetle PSX HW's name and GLES renderer without Vulkan,
         # DoubleCherryGB's library name with the buildbot's capitals, bsnes' nall platform.

@@ -2877,3 +2877,32 @@ By Claude (autonomous; for owner audit). The pull requests of the linux-next sta
 - **CU-INST-LINUX-4, review round:** malformed FITs are refused without panicking (checked header/structure bounds, nesting depth cap, END token required, duplicate /images, /configurations and image names refused, checked data offsets and u32 conversions); an unsupported hash algorithm is a reported hash problem, not a fatal error. A configuration whose firmware is not BL31 and which named no old BL31 now gains the new segments as loadables instead of orphaning them. Segments must be non-empty and non-overlapping; ELF program headers are checked with overflow-safe arithmetic, memsz must cover filesz, and the entry point must lie in a loadable segment; extract directories refuse duplicate, empty or linked segment files. Whether corrupt/BL3X refuses or falls back stays undecided, as before.
 - **CU-INST-LINUX-4, review round 2:** compressed BL31 (template or source) is refused instead of raw bytes being labelled compressed; FIT/source inputs must be regular files within the uboot partition size; `--out` may not overwrite the FIT or source, the result carries the output sha256 and the write is read back; `util::write_atomic` (all callers) uses an exclusive temp and fsyncs the parent; `Segment`'s Debug redacts the bytes. Error classes still mostly surface as `internal` (signed/BL3X/too-large need stable codes before the app flow and the refuse-vs-fallback decision); hash-check `ok:false` with exit 0 is documented protocol behaviour, kept.
 - **CU-INST-LINUX-4, review round 3:** two malformed-input panics fixed (ELF entry check overflow, FDT token at the structure block's end); extract sources get the same size caps as file sources; `--out` may not land inside an extract source; config reachability is forced only on the default config and configs that named the old BL31 (variant configs excluding BL31 keep excluding it, matching the Python reference again); entry point must lie in a segment for every source kind; empty `loadables` parses as none; protocol documents the bl31 result and the hash-check `ok:false`/exit-0 behaviour; TODO's port item updated (committed golden test still owed).
+
+## YABA2-LINUX: YabaSanshiro 2 on Linux, Saturn's default (2026-12-19)
+
+- **CU-YABA2-LINUX-1:** the owner decided Q-21's YabaSanshiro 2 question: port the
+  fork (upstream 1.20.55, Thimsy build 7, patch series 0001-0011 in
+  `tools/yabasanshiro2/`) to Linux and make it Saturn's default emulator there on
+  every family. The whole patch series applies, so the core is build 7's; the
+  Android-only edits touch files Linux does not compile. Upstream's glfw/sdl ports
+  are dev stubs, so `tools/yabasanshiro2/linux/` is a new SDL2 frontend (GLES3,
+  devMiyax dynarec, SDL sound, F2/F4/F6/F8, custom shader filter 7, square-screen
+  centring, no game-list cap; Nano is the library, so no ROM seeding writer on
+  Linux -- `romSeedWriterOnPlatform` makes that cleanly inert). Beetle Saturn and
+  the yabasanshiro core stay picks where they show; Android's default is unchanged.
+  Settings in `/storage/.config/yabasanshiro2/yabasanshiro2.ini` (the app's
+  defaults), keymap beside it (the app's keys, SDL names, read by the button map),
+  BIOS in its `bios/` folder (the BIOS worker names the recommended file in the
+  ini unless `bios=builtin` was chosen), states under `states/<game code>/`.
+  Packaged as `linux/package/yabasanshiro2` (pinned source and libchdr hashes,
+  fork delivered by `linux/build.sh`'s archive), selected by
+  `configs/fragments/features/yabasanshiro2.fragment` in every tier, defined in
+  `mods/emulators/yabasanshiro2.json` with the shared hotkey profile shipped by
+  `mods/hotkeys/linux/yabasanshiro2.json`. Auto-added Saturn systems start with
+  the image default when it can run (`emuAutoAddPick`), and standalone picker
+  readiness asks the platform as well as Android's package list, so the default
+  is the player, not fallback-only. Existing installs keep their chosen player;
+  only new systems take the new default. Written and host-checked (settings
+  parser, package lint, definition/hotkey tests); the first Buildroot build and
+  device checks (dynarec, KMSDRM second context, swap interval, audio, padd
+  mapping, shader, fast-forward) are owed -- see TEST-PLAN.

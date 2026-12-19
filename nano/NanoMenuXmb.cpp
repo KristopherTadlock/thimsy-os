@@ -1869,7 +1869,7 @@ void NanoMenu::splitFoldersHealTick() {
         const std::string platformId = mEmuCatalog[ci].platformId;
         bool noneReady = true;
         const std::vector<int> ready = emuPlatformChoices(platformId, noneReady);
-        const int pick = !noneReady && !ready.empty() ? ready[0] : ci;
+        const int pick = !noneReady ? emuAutoAddPick(platformId, ready, ci) : ci;
         const int idx = nano_makeUniqueSystem(mXmbSystems, mEmuCatalog[ci].platform, platformId);
         XmbSystem& s = mXmbSystems[idx];
         systemMadeHere(s);
@@ -2139,7 +2139,7 @@ void NanoMenu::gsAutoAddTick() {
             // SwanEmu app): the first that can, when there is one.
             bool noneReady = true;
             const std::vector<int> ready = emuPlatformChoices(platformId, noneReady);
-            const int ci = !noneReady && !ready.empty() ? ready[0] : c.catIdx;
+            const int ci = !noneReady ? emuAutoAddPick(platformId, ready, c.catIdx) : c.catIdx;
             int idx = nano_makeUniqueSystem(mXmbSystems, mEmuCatalog[c.catIdx].platform, platformId);
             systemMadeHere(mXmbSystems[idx]);
             applyEmuEntryToSystem(mXmbSystems[idx], mEmuCatalog[ci]);

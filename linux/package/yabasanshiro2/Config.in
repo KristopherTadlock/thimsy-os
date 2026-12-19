@@ -1,0 +1,25 @@
+config BR2_PACKAGE_YABASANSHIRO2
+	bool "yabasanshiro2"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43)
+	select BR2_PACKAGE_ZLIB
+	help
+	  YabaSanshiro 2, the Sega Saturn emulator, as Thimsy's
+	  build 7 of 1.20.55 (the Android app's fork) with a Linux
+	  SDL2 frontend: the Saturn default on Linux
+	  (CU-YABA2-LINUX-1). OpenGL ES through EGL; no Vulkan on
+	  Mali (decision D11). GPL-2.0+.
+
+	  https://www.yabasanshiro.com/
+
+comment "yabasanshiro2 needs a toolchain w/ C++, threads"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS
+
+comment "yabasanshiro2 needs EGL and OpenGL ES"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES
+
+comment "yabasanshiro2 needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2
