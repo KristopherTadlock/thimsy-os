@@ -76,8 +76,11 @@
 // The Screen Orientation row (ORIENT W40-D4b, D-6a; DECISIONS.md CU-W40-D4-2): Nano's home on the
 // panel is turned by persist.gammaos.nano.orientation on top of the panel's rotation
 // (canvasturn::homeTurnFor: Landscape 0, Landscape (reverse) 180, Portrait 270, Portrait (reverse)
-// 90), read with the rotation; a monitor is never turned. Nano lays its home out at readyToRun, so a
-// change of the row takes effect when Nano starts again (Settings.cpp asks the session for it).
+// 90), read with the rotation; a monitor is never turned. Auto (IIO-ACCEL, CU-IIO-ACCEL-1) takes
+// the session Accel module's turn (kAccelTurnKey, from the IIO accelerometer; Landscape until it
+// publishes one), and the module asks for a new Nano when that turn changes under a shown home.
+// Nano lays its home out at readyToRun, so a change of the row takes effect when Nano starts again
+// (Settings.cpp asks the session for it). The turn applied is published as kHomeTurnKey.
 //
 // The calls into NanoMenuDrm.cpp go through Kms, bound in DisplayKms.cpp, so this header and
 // Display.cpp build and are tested without the EGL headers and libdrm (Display.cpp needs only the
@@ -227,6 +230,14 @@ constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // 
 constexpr const char kRotationKey[] = "sys.thimsy.display.rotation";
 // The home's Screen Orientation row, Nano's own preference (Settings.cpp; W40-D4b).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
+// The session's Accel module (IIO-ACCEL): the home's Auto turn in degrees. (Its
+// sys.thimsy.accel.present, with the device flag, is Cap::Accelerometer's runtime key in
+// Capabilities.cpp.)
+constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
+// Nano: the Screen Orientation turn its home shows with, in degrees (0 on an output), written
+// after each splash and cleared as its scanout begins, as kShownKey is. The Accel module
+// compares Auto's turn with it.
+constexpr const char kHomeTurnKey[] = "sys.thimsy.display.home_turn";
 constexpr const char kPanelNoticeKey[] = "sys.thimsy.display.panel_notice";  // Nano: "1" while it asks
 constexpr const char kPanelOutput[] = "panel";                               // the built-in panel(s)
 

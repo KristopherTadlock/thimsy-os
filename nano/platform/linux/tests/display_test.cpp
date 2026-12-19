@@ -25,6 +25,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -492,6 +493,7 @@ TEST_F(DisplayTest, AnOutputPublishesNoRotation) {
 }
 
 // ORIENT (W40-D4b): the Screen Orientation row turns the home on the panel, after its rotation.
+// Auto with no Accel turn published reads as Landscape (IIO-ACCEL's turn is the next test).
 TEST_F(DisplayTest, TheScreenOrientationTurnsTheHome) {
     const struct { const char* row; int turn; } rows[] = {
         {"landscape", 0}, {"rev_landscape", 180}, {"portrait", 270}, {"rev_portrait", 90}, {"auto", 0}, {"", 0},
@@ -503,11 +505,53 @@ TEST_F(DisplayTest, TheScreenOrientationTurnsTheHome) {
         rec.orientation = "Right Side Up";
         make()->startScanout(-1, false, nullptr);
         EXPECT_EQ(rec.homeTurn, r.turn);
+        EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), std::to_string(r.turn));
         EXPECT_EQ(rec.joined(), r.turn == 0 ? std::string("splash(-1) orientation rot=90")
                                             : "splash(-1) orientation rot=90 turn=" + std::to_string(r.turn));
         // The overlay over a game keeps the panel's own rotation: the game is not turned by the row.
         EXPECT_EQ(propOr("sys.thimsy.display.rotation"), "90");
     }
+}
+
+// IIO-ACCEL: Auto takes the session Accel module's turn, and the turn shown is published
+// for it (sys.thimsy.display.home_turn); a monitor is never turned, Auto included.
+TEST_F(DisplayTest, AutoTurnsTheHomeByTheAccelerometer) {
+    property_set("persist.gammaos.nano.orientation", "auto");
+    for (const char* accel : {"0", "90", "180", "270", "45", ""}) {
+        SCOPED_TRACE(accel);
+        property_set("sys.thimsy.accel.turn", accel);
+        rec.calls.clear();
+        rec.orientation = "Right Side Up";
+        make()->startScanout(-1, false, nullptr);
+        const int turn = accel[0] ? atoi(accel) : 0;
+        const int want = turn == 45 ? 0 : turn;   // not a quarter turn: Landscape
+        EXPECT_EQ(rec.homeTurn, want);
+        EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), std::to_string(want));
+        EXPECT_EQ(propOr("sys.thimsy.display.rotation"), "90");   // the panel's own, for the overlay
+    }
+    // Docked, Auto does not turn the monitor, and home_turn says so.
+    property_set("sys.thimsy.accel.turn", "270");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.docked", "1");
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.homeTurn, 0);
+    EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "0");
+}
+
+// IIO-ACCEL: a take-back (the monitor re-splash, a route move) reads Auto's turn again and
+// publishes it, so the Accel module does not restart Nano for a turn the home already shows;
+// NanoMenu takes the size again on that path (monitorOutputTick).
+TEST_F(DisplayTest, AutoReadsTheTurnAgainAtATakeBack) {
+    property_set("persist.gammaos.nano.orientation", "auto");
+    property_set("sys.thimsy.accel.turn", "0");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "0");
+    property_set("sys.thimsy.accel.turn", "270");   // turned while the child held the panel
+    ASSERT_TRUE(d->releaseForChild());
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.homeTurn, 270);
+    EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "270");
 }
 
 TEST_F(DisplayTest, TheScreenOrientationKeepsItsTurnAfterAGame) {

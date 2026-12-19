@@ -73,9 +73,11 @@ namespace nanolinux {
 namespace settings {
 
 // The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) is
-// Nano's own preference: Display.cpp turns the home on the panel by it when Nano starts. A write
-// that changes the turn (canvasturn::homeTurnFor) while Nano shows on the panel calls `restartHome`
-// (LinuxPlatform.cpp: the session's restart-nano), since the home's size is fixed at readyToRun.
+// Nano's own preference: Display.cpp turns the home on the panel by it when Nano starts (Auto by
+// the session Accel module's turn, sys.thimsy.accel.turn; IIO-ACCEL). A write that changes the
+// turn (canvasturn::homeTurnFor, or Auto's current turn) while Nano shows on the panel calls
+// `restartHome` (LinuxPlatform.cpp: the session's restart-nano), since the home's size is fixed
+// at readyToRun.
 using RestartHome = void (*)();
 
 // `radios`: the platform's system actions, which turn the Wi-Fi and Bluetooth switches (they must
