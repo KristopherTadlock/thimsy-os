@@ -131,6 +131,24 @@ enum Cmd {
         #[arg(long)]
         install: bool,
     },
+    /// Write a Thimsy Linux boot card: the image, then the games drive
+    /// created at full card size. Erases the whole card.
+    SdcardWrite {
+        #[arg(long)]
+        device: String,
+        /// The Linux disk image file.
+        #[arg(long)]
+        image: PathBuf,
+        /// The card or USB drive (whole disk, e.g. /dev/sdb).
+        #[arg(long)]
+        drive: PathBuf,
+        /// The drive size you confirmed, in bytes. The write refuses a
+        /// drive of any other size.
+        #[arg(long)]
+        confirm_size: u64,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Maintainer tools.
     #[command(subcommand)]
     Dev(Dev),
@@ -326,6 +344,19 @@ fn main() {
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::SdcardWrite {
+            device,
+            image,
+            drive,
+            confirm_size,
+            dry_run,
+        } => cli::Command::SdcardWrite {
+            device,
+            image,
+            drive,
+            confirm_size,
+            dry_run,
+        },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);
     std::process::exit(code);

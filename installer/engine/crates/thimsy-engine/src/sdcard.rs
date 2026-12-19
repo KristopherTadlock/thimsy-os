@@ -1,0 +1,1136 @@
+//! Writing a Thimsy Linux boot card (universal_installer.md 4.2 `sdcard:`,
+//! linux_handheld_plan.md 8.5): stream the disk image onto the card, then
+//! finish the GPT the image could not finish for itself -- the backup GPT
+//! moves to the card's end and entry 6, the games drive, is created at full
+//! card size, typed Linux reserved and named `games`, exactly the state
+//! `D60firstboot` expects to format on first boot (A65: as much as possible
+//! happens in the installer; the exFAT format and pack-in copy stay with
+//! D60firstboot until the engine writes exFAT itself).
+//!
+//! The image is untrusted input and the target is a disk the user could
+//! lose: every offset is checked, the GPT's CRCs must verify before a byte
+//! is written, and the target must pass [`check_target`] (never a system
+//! disk, never a partition, size confirmed by the caller).
+
+use crate::error::EngineError;
+use crate::{Code, Reporter};
+use anyhow::{bail, Context, Result};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+pub const SECTOR: u64 = 512;
+const MIB: u64 = 1 << 20;
+/// Smallest games drive D60firstboot will make (its 64 MiB floor).
+pub const MIN_GAMES_BYTES: u64 = 64 * MIB;
+/// GPT partition type: Linux reserved (what D60firstboot formats):
+/// 8da63339-0007-60c0-c436-083ac8230908, D60firstboot's RESERVED. Not
+/// 0fc63daf-8483-4772-8e79-3d69d8477de4 ("Linux filesystem data"): a
+/// games entry typed that way is the user's as far as D60firstboot is
+/// concerned, and it would never be formatted.
+const TYPE_LINUX_RESERVED: [u8; 16] =
+    guid(0x8da63339, 0x0007, 0x60c0, [0xc4, 0x36, 0x08, 0x3a, 0xc8, 0x23, 0x09, 0x08]);
+/// GPT partition type: Microsoft basic data (a finished games drive).
+pub const TYPE_BASIC_DATA: [u8; 16] = guid(0xebd0a0a2, 0xb9e5, 0x4433, [0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7]);
+
+const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
+    let a = a.to_le_bytes();
+    let b = b.to_le_bytes();
+    let c = c.to_le_bytes();
+    [a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]
+}
+
+/// CRC-32 (IEEE), as GPT headers and entries use.
+pub(crate) fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (0u32).wrapping_sub(crc & 1));
+        }
+    }
+    !crc
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GptEntry {
+    pub type_guid: [u8; 16],
+    pub unique_guid: [u8; 16],
+    pub first_lba: u64,
+    pub last_lba: u64,
+    pub attrs: u64,
+    pub name: String,
+}
+
+impl GptEntry {
+    pub fn is_empty(&self) -> bool {
+        self.type_guid == [0; 16]
+    }
+}
+
+/// A parsed, CRC-verified GPT (primary header + entries).
+#[derive(Debug, Clone)]
+pub struct Gpt {
+    pub disk_guid: [u8; 16],
+    pub first_usable: u64,
+    pub last_usable: u64,
+    pub entry_size: u32,
+    pub entries: Vec<GptEntry>,
+}
+
+fn u32le(b: &[u8], at: usize) -> Result<u32> {
+    Ok(u32::from_le_bytes(
+        b.get(at..at + 4).context("GPT truncated")?.try_into().unwrap(),
+    ))
+}
+fn u64le(b: &[u8], at: usize) -> Result<u64> {
+    Ok(u64::from_le_bytes(
+        b.get(at..at + 8).context("GPT truncated")?.try_into().unwrap(),
+    ))
+}
+
+/// Parses the GPT at the start of `disk` (512-byte sectors). Both CRCs must
+/// verify; a table that doesn't is refused, never repaired.
+pub fn read_gpt(disk: &mut (impl Read + Seek)) -> Result<Gpt> {
+    let mut mbr = [0u8; 512];
+    disk.seek(SeekFrom::Start(0))?;
+    disk.read_exact(&mut mbr).context("reading the protective MBR")?;
+    if mbr[510] != 0x55 || mbr[511] != 0xaa || mbr[446 + 4] != 0xee {
+        bail!("not a GPT disk image (no protective MBR)");
+    }
+    let mut hdr = [0u8; 512];
+    disk.read_exact(&mut hdr).context("reading the GPT header")?;
+    parse_gpt(&hdr, disk, true)
+}
+
+fn parse_gpt(hdr: &[u8; 512], disk: &mut (impl Read + Seek), primary: bool) -> Result<Gpt> {
+    if &hdr[0..8] != b"EFI PART" {
+        bail!("not a GPT disk image (bad header signature)");
+    }
+    let header_size = u32le(hdr, 12)? as usize;
+    if !(92..=512).contains(&header_size) {
+        bail!("GPT header size {header_size} is out of range");
+    }
+    let stored = u32le(hdr, 16)?;
+    let mut check = hdr[..header_size].to_vec();
+    check[16..20].copy_from_slice(&[0; 4]);
+    if crc32(&check) != stored {
+        bail!("GPT header CRC does not verify");
+    }
+    let first_usable = u64le(hdr, 40)?;
+    let last_usable = u64le(hdr, 48)?;
+    let disk_guid: [u8; 16] = hdr[56..72].try_into().unwrap();
+    let entries_lba = u64le(hdr, 72)?;
+    let count = u32le(hdr, 80)? as usize;
+    let entry_size = u32le(hdr, 84)?;
+    let entries_crc = u32le(hdr, 88)?;
+    if count == 0 || count > 1024 || entry_size < 128 || entry_size % 8 != 0 {
+        bail!("GPT entry table shape ({count} x {entry_size}) is out of range");
+    }
+    let bytes = count
+        .checked_mul(entry_size as usize)
+        .context("GPT entry table overflows")?;
+    // The finished card's layout (write_gpt, D60firstboot, sfdisk's
+    // gpt-bak-std) reserves 32 sectors for the entry table at each end.
+    // A table that does not fit would have the backup entries written
+    // over the games drive and the primary over entry 1.
+    if bytes > 32 * SECTOR as usize {
+        bail!("GPT entry table ({bytes} bytes) does not fit the 32 sectors reserved for it");
+    }
+    if primary && entries_lba != 2 {
+        bail!("GPT entries start at LBA {entries_lba}, not 2");
+    }
+    if !primary && entries_lba <= last_usable {
+        bail!("backup GPT entries at LBA {entries_lba} overlap the usable range");
+    }
+    let entry_sectors = (bytes as u64).div_ceil(SECTOR);
+    if first_usable < 2 + entry_sectors || last_usable < first_usable {
+        bail!("GPT usable range {first_usable}..={last_usable} overlaps the entry table");
+    }
+    let mut raw = vec![0u8; bytes];
+    disk.seek(SeekFrom::Start(
+        entries_lba.checked_mul(SECTOR).context("entries LBA overflows")?,
+    ))?;
+    disk.read_exact(&mut raw).context("reading the GPT entries")?;
+    if crc32(&raw) != entries_crc {
+        bail!("GPT entries CRC does not verify");
+    }
+    let mut entries = Vec::with_capacity(count);
+    for i in 0..count {
+        let e = &raw[i * entry_size as usize..(i + 1) * entry_size as usize];
+        let name_units: Vec<u16> = e[56..128]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|&u| u != 0)
+            .collect();
+        entries.push(GptEntry {
+            type_guid: e[0..16].try_into().unwrap(),
+            unique_guid: e[16..32].try_into().unwrap(),
+            first_lba: u64le(e, 32)?,
+            last_lba: u64le(e, 40)?,
+            attrs: u64le(e, 48)?,
+            name: String::from_utf16_lossy(&name_units),
+        });
+    }
+    Ok(Gpt {
+        disk_guid,
+        first_usable,
+        last_usable,
+        entry_size,
+        entries,
+    })
+}
+
+/// The Linux boot image's entries 1-5, in order (linux/docs/init.md),
+/// with the type GUIDs genimage writes and gpt_check.py holds: exactly
+/// one vold-public entry (info, basic data) until games takes over.
+pub const IMAGE_ENTRIES: [&str; 5] = ["uboot", "boot", "root", "data", "info"];
+const IMAGE_TYPES: [[u8; 16]; 5] = [
+    TYPE_LINUX_RESERVED,
+    TYPE_LINUX_RESERVED,
+    // B921B045-1DF0-41C3-AF44-4C6F280D3FAE, root ARM64.
+    guid(0xb921b045, 0x1df0, 0x41c3, [0xaf, 0x44, 0x4c, 0x6f, 0x28, 0x0d, 0x3f, 0xae]),
+    // 933AC7E1-2EB4-4F13-B844-0E14E2AEF915, Linux home.
+    guid(0x933ac7e1, 0x2eb4, 0x4f13, [0xb8, 0x44, 0x0e, 0x14, 0xe2, 0xae, 0xf9, 0x15]),
+    TYPE_BASIC_DATA,
+];
+
+/// Where entry 6 (games) goes on a card of `card_bytes`, given the image's
+/// GPT: 2 MiB after the first 1 MiB boundary past the last image entry
+/// (D60firstboot's rule), to the last usable sector. Refuses a card too
+/// small for a 64 MiB games drive.
+pub fn games_span(gpt: &Gpt, card_bytes: u64) -> Result<(u64, u64)> {
+    let total_sectors = card_bytes / SECTOR;
+    if total_sectors < 34 + 34 {
+        return Err(EngineError::new(
+            Code::DriveTooSmall,
+            "the card is too small for a Thimsy Linux image",
+        )
+        .into());
+    }
+    let last_usable = total_sectors - 34;
+    // Entries 1-5 only: an image that already carries a reserved games
+    // entry (a card this installer finished, re-imaged) must not push
+    // the new games drive past the old one's end.
+    let image_end = gpt.entries[..5.min(gpt.entries.len())]
+        .iter()
+        .filter(|e| !e.is_empty())
+        .map(|e| e.last_lba)
+        .max()
+        .context("the image's GPT has no entries")?;
+    // First 1 MiB boundary after the image, plus D60firstboot's 2 MiB gap.
+    let mib_sectors = MIB / SECTOR;
+    let boundary = image_end
+        .checked_add(1)
+        .and_then(|e| e.div_ceil(mib_sectors).checked_mul(mib_sectors))
+        .context("the image's entries run past any card")?;
+    let first = boundary
+        .checked_add(2 * mib_sectors)
+        .context("the image's entries run past any card")?;
+    if first > last_usable
+        || (last_usable - first + 1)
+            .checked_mul(SECTOR)
+            .is_none_or(|b| b < MIN_GAMES_BYTES)
+    {
+        return Err(EngineError::new(
+            Code::DriveTooSmall,
+            format!(
+                "the card leaves less than {} MiB for the games drive",
+                MIN_GAMES_BYTES / MIB
+            ),
+        )
+        .into());
+    }
+    Ok((first, last_usable))
+}
+
+/// Checks the image is a Thimsy Linux boot image: entries 1-5 as named, no
+/// finished games drive already (entry 6 absent or Linux-reserved `games`).
+pub fn check_linux_image(gpt: &Gpt) -> Result<()> {
+    if gpt.entries.len() < 6 {
+        bail!("not a Thimsy Linux image: the GPT has no room for the games entry");
+    }
+    for (i, want) in IMAGE_ENTRIES.iter().enumerate() {
+        let e = gpt.entries.get(i).context("the image's GPT is too short")?;
+        if e.is_empty()
+            || e.name != *want
+            || e.first_lba > e.last_lba
+            || e.first_lba < gpt.first_usable
+            || e.unique_guid == [0; 16]
+            || e.type_guid != IMAGE_TYPES[i]
+        {
+            bail!(
+                "not a Thimsy Linux image: entry {} is {:?}, expected {want:?}",
+                i + 1,
+                e.name
+            );
+        }
+    }
+    for (i, e) in gpt.entries.iter().enumerate().skip(6) {
+        if !e.is_empty() {
+            bail!("not a Thimsy Linux image: unexpected entry {} ({:?})", i + 1, e.name);
+        }
+    }
+    // No two image entries may overlap, and none may reach into where the
+    // games drive will go (checked again by games_span's floor).
+    let mut spans: Vec<(u64, u64)> = gpt.entries[..5]
+        .iter()
+        .map(|e| (e.first_lba, e.last_lba))
+        .collect();
+    spans.sort();
+    for w in spans.windows(2) {
+        if w[1].0 <= w[0].1 {
+            bail!("not a Thimsy Linux image: entries overlap");
+        }
+    }
+    // No two image entries share a unique GUID: root=PARTUUID= must name
+    // exactly one of them.
+    for i in 0..5 {
+        for j in i + 1..5 {
+            if gpt.entries[i].unique_guid == gpt.entries[j].unique_guid {
+                bail!(
+                    "not a Thimsy Linux image: entries {} and {} share a GUID",
+                    i + 1,
+                    j + 1
+                );
+            }
+        }
+    }
+    if let Some(e6) = gpt.entries.get(5) {
+        if !e6.is_empty()
+            && !(e6.name == "games"
+                && e6.type_guid == TYPE_LINUX_RESERVED
+                && e6.first_lba <= e6.last_lba)
+        {
+            bail!(
+                "not a Thimsy Linux image: entry 6 is {:?} and not the reserved games drive",
+                e6.name
+            );
+        }
+    }
+    Ok(())
+}
+
+fn random_guid() -> [u8; 16] {
+    let mut g = [0u8; 16];
+    #[cfg(unix)]
+    {
+        if let Ok(mut f) = File::open("/dev/urandom") {
+            if f.read_exact(&mut g).is_ok() {
+                return finish_guid(g);
+            }
+        }
+    }
+    // Fallback (Windows until its broker lands): time and pid. Uniqueness
+    // across cards is what matters, not unpredictability.
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    g[..16].copy_from_slice(&(t ^ ((std::process::id() as u128) << 64)).to_le_bytes());
+    finish_guid(g)
+}
+
+fn finish_guid(mut g: [u8; 16]) -> [u8; 16] {
+    g[7] = (g[7] & 0x0f) | 0x40; // version 4 (time_hi_and_version, LE)
+    g[8] = (g[8] & 0x3f) | 0x80;
+    g
+}
+
+fn write_gpt(
+    disk: &mut (impl Read + Write + Seek),
+    gpt: &Gpt,
+    card_bytes: u64,
+) -> Result<()> {
+    let total = card_bytes / SECTOR;
+    let entry_bytes = gpt.entries.len() * gpt.entry_size as usize;
+    let entry_sectors = (entry_bytes as u64).div_ceil(SECTOR);
+    let mut raw = vec![0u8; entry_bytes];
+    for (i, e) in gpt.entries.iter().enumerate() {
+        let at = i * gpt.entry_size as usize;
+        raw[at..at + 16].copy_from_slice(&e.type_guid);
+        raw[at + 16..at + 32].copy_from_slice(&e.unique_guid);
+        raw[at + 32..at + 40].copy_from_slice(&e.first_lba.to_le_bytes());
+        raw[at + 40..at + 48].copy_from_slice(&e.last_lba.to_le_bytes());
+        raw[at + 48..at + 56].copy_from_slice(&e.attrs.to_le_bytes());
+        for (j, u) in e.name.encode_utf16().take(36).enumerate() {
+            raw[at + 56 + j * 2..at + 58 + j * 2].copy_from_slice(&u.to_le_bytes());
+        }
+    }
+    let entries_crc = crc32(&raw);
+    let header = |my_lba: u64, alt_lba: u64, entries_lba: u64| -> [u8; 512] {
+        let mut h = [0u8; 512];
+        h[0..8].copy_from_slice(b"EFI PART");
+        h[8..12].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        h[12..16].copy_from_slice(&92u32.to_le_bytes());
+        h[24..32].copy_from_slice(&my_lba.to_le_bytes());
+        h[32..40].copy_from_slice(&alt_lba.to_le_bytes());
+        h[40..48].copy_from_slice(&gpt.first_usable.to_le_bytes());
+        h[48..56].copy_from_slice(&gpt.last_usable.to_le_bytes());
+        h[56..72].copy_from_slice(&gpt.disk_guid);
+        h[72..80].copy_from_slice(&entries_lba.to_le_bytes());
+        h[80..84].copy_from_slice(&(gpt.entries.len() as u32).to_le_bytes());
+        h[84..88].copy_from_slice(&gpt.entry_size.to_le_bytes());
+        h[88..92].copy_from_slice(&entries_crc.to_le_bytes());
+        let crc = crc32(&h[..92]);
+        h[16..20].copy_from_slice(&crc.to_le_bytes());
+        h
+    };
+    // Backup entries + header at the card's end first, then primary: a cut
+    // between them leaves the image's own GPT, which D60firstboot finishes.
+    let backup_entries_lba = total - 1 - entry_sectors;
+    disk.seek(SeekFrom::Start(backup_entries_lba * SECTOR))?;
+    disk.write_all(&raw)?;
+    disk.seek(SeekFrom::Start((total - 1) * SECTOR))?;
+    disk.write_all(&header(total - 1, 1, backup_entries_lba))?;
+    disk.seek(SeekFrom::Start(2 * SECTOR))?;
+    disk.write_all(&raw)?;
+    disk.seek(SeekFrom::Start(SECTOR))?;
+    disk.write_all(&header(1, total - 1, 2))?;
+    disk.flush()?;
+    Ok(())
+}
+
+/// A pinned (name-based, version 5) GUID, as the image's are (OA-9):
+/// the same on every card written from it.
+fn is_pinned(g: &[u8; 16]) -> bool {
+    g[7] >> 4 == 5
+}
+
+/// What already sits where the games drive will go, mirroring
+/// D60firstboot's probe_library: `Some(sectors)` for a complete exFAT
+/// (an old library a re-written image must keep), `None` for anything
+/// else. A read error is an error, never "no library": guessing wrong
+/// here formats the user's games.
+fn probe_library(
+    disk: &mut (impl Read + Seek),
+    first: u64,
+    last_usable: u64,
+) -> Result<Option<u64>> {
+    let mut boot = [0u8; 512];
+    disk.seek(SeekFrom::Start(first * SECTOR))?;
+    disk.read_exact(&mut boot)
+        .context("reading where the games drive will go")?;
+    if &boot[3..11] != b"EXFAT   " || boot[510] != 0x55 || boot[511] != 0xaa {
+        return Ok(None);
+    }
+    let vol_len = u64le(&boot, 72)?;
+    let heap = u32le(&boot, 88)? as u64;
+    let root_cluster = u32le(&boot, 96)? as u64;
+    let (bpss, spcs) = (boot[108] as u32, boot[109] as u32);
+    if !(9..=12).contains(&bpss) || bpss + spcs > 25 || root_cluster < 2 || vol_len == 0 {
+        return Ok(None);
+    }
+    let Some(root) = (root_cluster - 2)
+        .checked_shl(spcs)
+        .and_then(|r| heap.checked_add(r))
+    else {
+        return Ok(None);
+    };
+    if root >= vol_len || root << (bpss - 9) > last_usable - first {
+        return Ok(None);
+    }
+    // The first cluster of the root directory, at most 4 KiB of it.
+    let cluster = (1u64 << (bpss + spcs)).min(4096);
+    let mut dir = vec![0u8; cluster as usize];
+    disk.seek(SeekFrom::Start(first * SECTOR + (root << bpss)))?;
+    disk.read_exact(&mut dir)
+        .context("reading the old library's root directory")?;
+    let (mut bitmap, mut upcase) = (false, false);
+    for e in dir.chunks_exact(32) {
+        match e[0] {
+            0 => break,
+            0x81 => bitmap = true,
+            0x82 => upcase = true,
+            _ => {}
+        }
+    }
+    if !bitmap || !upcase {
+        return Ok(None);
+    }
+    // VolumeLength is in exFAT sectors; the extent in disk sectors,
+    // clamped to the card (D60firstboot does the same).
+    let sectors = vol_len.checked_mul(1u64 << (bpss - 9)).unwrap_or(u64::MAX);
+    Ok(Some(sectors.min(last_usable + 1 - first)))
+}
+
+/// Finishes a freshly written card: the image's pinned GUIDs made
+/// random (OA-9; D60firstboot expects an installer-written card to
+/// arrive that way), entry 6 (games at full card size, Linux reserved
+/// for D60firstboot to format -- or Microsoft basic data over an old
+/// library's exFAT, re-adopted and never formatted), and the backup
+/// GPT at the card's end. Returns (first, last, adopted).
+pub fn finalize_linux_card(
+    disk: &mut (impl Read + Write + Seek),
+    card_bytes: u64,
+) -> Result<(u64, u64, bool)> {
+    let mut gpt = read_gpt(disk)?;
+    check_linux_image(&gpt)?;
+    let (first, last) = games_span(&gpt, card_bytes)?;
+    if gpt.entries.len() < 6 {
+        bail!("the image's GPT has no room for the games entry");
+    }
+    if is_pinned(&gpt.disk_guid) {
+        gpt.disk_guid = random_guid();
+    }
+    for e in &mut gpt.entries[..5] {
+        if is_pinned(&e.unique_guid) {
+            e.unique_guid = random_guid();
+        }
+    }
+    let adopted = probe_library(disk, first, last)?;
+    let (type_guid, last) = match adopted {
+        Some(sectors) if sectors > 0 => (TYPE_BASIC_DATA, first + sectors - 1),
+        _ => (TYPE_LINUX_RESERVED, last),
+    };
+    gpt.last_usable = card_bytes / SECTOR - 34;
+    gpt.entries[5] = GptEntry {
+        type_guid,
+        unique_guid: random_guid(),
+        first_lba: first,
+        last_lba: last,
+        attrs: 0,
+        name: "games".into(),
+    };
+    write_gpt(disk, &gpt, card_bytes)?;
+    // The protective MBR describes the card, not the image it came
+    // from: one 0xee entry covering the disk, the rest zero.
+    let total = card_bytes / SECTOR;
+    let mut mbr = [0u8; 512];
+    disk.seek(SeekFrom::Start(0))?;
+    disk.read_exact(&mut mbr)?;
+    mbr[446..510].fill(0);
+    mbr[446 + 4] = 0xee;
+    mbr[446 + 8..446 + 12].copy_from_slice(&1u32.to_le_bytes());
+    let cover = (total - 1).min(u32::MAX as u64) as u32;
+    mbr[446 + 12..446 + 16].copy_from_slice(&cover.to_le_bytes());
+    mbr[510] = 0x55;
+    mbr[511] = 0xaa;
+    disk.seek(SeekFrom::Start(0))?;
+    disk.write_all(&mbr)?;
+    disk.flush()?;
+    Ok((first, last, adopted.is_some()))
+}
+
+/// What writing a card did.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CardWritten {
+    pub image_bytes: u64,
+    pub image_sha256: String,
+    pub games_first_lba: u64,
+    pub games_last_lba: u64,
+    pub games_bytes: u64,
+    /// An old library's exFAT was re-adopted as the games drive.
+    pub games_adopted: bool,
+}
+
+/// Every check that can fail before a byte is written, shared by the
+/// write and the CLI's dry run so the two cannot disagree. Returns the
+/// games span.
+pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u64)> {
+    check_linux_image(gpt)?;
+    let span = games_span(gpt, card_bytes)?;
+    if image_bytes == 0 || image_bytes % SECTOR != 0 {
+        return Err(EngineError::new(
+            Code::BadInput,
+            "the Linux image is empty or not a whole number of sectors",
+        )
+        .into());
+    }
+    // Every image entry must lie inside the image, and the image must
+    // end before the games drive starts: writing past it would erase
+    // the start of an old library the finalize step would re-adopt.
+    if gpt.entries[..5].iter().any(|e| e.last_lba >= image_bytes / SECTOR) {
+        bail!("not a Thimsy Linux image: an entry runs past the end of the image");
+    }
+    if image_bytes > span.0 * SECTOR {
+        bail!("not a Thimsy Linux image: the image runs into where the games drive goes");
+    }
+    if image_bytes > card_bytes {
+        return Err(EngineError::new(
+            Code::DriveTooSmall,
+            "the card is smaller than the Linux image",
+        )
+        .into());
+    }
+    Ok(span)
+}
+
+/// Streams `image` onto `disk`, finalizes the GPT for a card of
+/// `card_bytes`, and reads the image region back to verify it. The caller
+/// has already passed [`check_target`]; `disk` is opened read/write.
+pub fn write_linux_card(
+    image: &mut File,
+    disk: &mut File,
+    card_bytes: u64,
+    rep: &Reporter,
+) -> Result<CardWritten> {
+    let image_bytes = image.metadata()?.len();
+    // Validate the image before touching the card.
+    let gpt = read_gpt(image)?;
+    preflight(&gpt, image_bytes, card_bytes)?;
+
+    rep.stage("write_card", "Writing the card");
+    image.seek(SeekFrom::Start(0))?;
+    disk.seek(SeekFrom::Start(0))?;
+    let mut hasher = Sha256::new();
+    let mut done = 0u64;
+    let mut buf = vec![0u8; MIB as usize];
+    while done < image_bytes {
+        let want = ((image_bytes - done).min(MIB)) as usize;
+        image.read_exact(&mut buf[..want])?;
+        hasher.update(&buf[..want]);
+        disk.write_all(&buf[..want])
+            .map_err(|e| EngineError::new(Code::WriteFailed, format!("writing the card: {e}")))?;
+        done += want as u64;
+        rep.progress("Writing the card", done, image_bytes);
+    }
+    disk.sync_all()
+        .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
+    let image_sha256 = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+
+    let (first, last, adopted) = finalize_linux_card(disk, card_bytes)?;
+    disk.sync_all()
+        .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
+
+    rep.stage("verify_card", "Checking the card");
+    // The GPT sectors changed by design; verify everything else of the
+    // image region, and the finished GPT by parsing it.
+    let gpt = read_gpt(disk)?;
+    // Not check_linux_image: an adopted games drive is basic data, which
+    // that check rightly refuses in an image.
+    let e6 = &gpt.entries[5];
+    let want_type = if adopted { TYPE_BASIC_DATA } else { TYPE_LINUX_RESERVED };
+    if e6.first_lba != first || e6.last_lba != last || e6.type_guid != want_type || e6.name != "games" {
+        return Err(EngineError::new(
+            Code::VerifyFailed,
+            "the games entry did not read back as written",
+        )
+        .into());
+    }
+    // The backup GPT at the card's end must parse and agree.
+    let total = card_bytes / SECTOR;
+    let mut tail = [0u8; 512];
+    disk.seek(SeekFrom::Start((total - 1) * SECTOR))?;
+    disk.read_exact(&mut tail)?;
+    let backup = parse_gpt(&tail, disk, false)?;
+    if backup.entries[5].first_lba != first
+        || backup.entries[5].last_lba != last
+        || backup.disk_guid != gpt.disk_guid
+    {
+        return Err(EngineError::new(
+            Code::VerifyFailed,
+            "the backup GPT does not match the primary",
+        )
+        .into());
+    }
+    image.seek(SeekFrom::Start(0))?;
+    disk.seek(SeekFrom::Start(0))?;
+    let mut checked = 0u64;
+    while checked < image_bytes {
+        let want = ((image_bytes - checked).min(MIB)) as usize;
+        let mut a = vec![0u8; want];
+        let mut b = vec![0u8; want];
+        image.read_exact(&mut a)?;
+        disk.read_exact(&mut b)?;
+        // Sectors 1..34 hold the primary GPT we rewrote; the backup GPT
+        // sits past the image. Everything else must match byte for byte.
+        let start_sector = checked / SECTOR;
+        for s in 0..(want as u64 / SECTOR) {
+            if (1..34).contains(&(start_sector + s)) {
+                continue;
+            }
+            let at = (s * SECTOR) as usize;
+            if a[at..at + SECTOR as usize] != b[at..at + SECTOR as usize] {
+                return Err(EngineError::new(
+                    Code::VerifyFailed,
+                    format!("the card does not match the image at sector {}", start_sector + s),
+                )
+                .into());
+            }
+        }
+        checked += want as u64;
+        rep.progress("Checking the card", checked, image_bytes);
+    }
+    Ok(CardWritten {
+        image_bytes,
+        image_sha256,
+        games_first_lba: first,
+        games_last_lba: last,
+        games_bytes: (last - first + 1) * SECTOR,
+        games_adopted: adopted,
+    })
+}
+
+/// A target the caller may write: its size, confirmed against the size the
+/// user approved (`confirm_size`), so a swapped card is `drive_changed`.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub size: u64,
+    /// A regular file (test-hooks only; never a real card).
+    pub is_file: bool,
+    /// The drive's serial/CID when the host reports one: a same-size
+    /// card swapped between check and write is `drive_changed`.
+    pub serial: Option<String>,
+}
+
+/// Disk-safety rules (universal_installer.md 7.3, linux_handheld_plan.md
+/// 8.5): system disks are never offered, partitions are refused, and the
+/// size must match what the user confirmed. Real-card enumeration and the
+/// elevation broker are per-host; Linux is implemented, other hosts refuse
+/// until theirs lands. A regular file is accepted only under `test-hooks`.
+pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
+    let meta = std::fs::metadata(path)
+        .with_context(|| format!("the drive {} cannot be read", path.display()))?;
+    if meta.is_file() {
+        if cfg!(feature = "test-hooks") {
+            let size = meta.len();
+            if size != confirm_size {
+                return Err(changed(size, confirm_size));
+            }
+            return Ok(Target { size, is_file: true, serial: None });
+        }
+        return Err(EngineError::new(
+            Code::DriveProtected,
+            "that is a file, not a card or USB drive",
+        )
+        .into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::check(path, confirm_size, &meta)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = confirm_size;
+        Err(EngineError::new(
+            Code::UnsupportedHost,
+            "writing a card from this computer is not supported yet",
+        )
+        .into())
+    }
+}
+
+fn changed(size: u64, confirm_size: u64) -> anyhow::Error {
+    EngineError::new(
+        Code::DriveChanged,
+        format!("the drive is {size} bytes, not the {confirm_size} bytes that were confirmed"),
+    )
+    .into()
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    pub fn check(path: &Path, confirm_size: u64, meta: &std::fs::Metadata) -> Result<Target> {
+        if !meta.file_type().is_block_device() {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that is not a card or USB drive",
+            )
+            .into());
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        // Whole disks only: sdX, mmcblkN, nvmeXnY -- never a partition.
+        let whole = is_whole_disk(&name);
+        if !whole {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                format!("{name} is a partition; choose the whole card or drive"),
+            )
+            .into());
+        }
+        // The name must be the device itself, not a link or node that
+        // borrows a card's name for another disk: the node's rdev must
+        // be the one sysfs gives /sys/block/<name>.
+        let sys_dev = std::fs::read_to_string(format!("/sys/block/{name}/dev"))
+            .ok()
+            .and_then(|t| {
+                let (maj, min) = t.trim().split_once(':')?;
+                let (maj, min) = (maj.parse::<u64>().ok()?, min.parse::<u64>().ok()?);
+                // makedev(): the kernel's dev_t encoding.
+                Some(
+                    ((maj & 0xfff) << 8)
+                        | (min & 0xff)
+                        | ((min & !0xff) << 12)
+                        | ((maj & !0xfff) << 32),
+                )
+            });
+        if sys_dev != Some(meta.rdev()) {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that path does not name the drive it points at; choose the drive itself",
+            )
+            .into());
+        }
+        // Nothing on the disk may be in use: no mounted partition (the
+        // disk holding / included), no swap, and no holder (dm/md/LUKS
+        // over a partition is how a system disk hides).
+        // Mounted partitions by device number, not mount-source name:
+        // by-uuid paths and /dev/root name the same partition.
+        let mut devs = vec![name.clone()];
+        if let Ok(entries) = std::fs::read_dir(format!("/sys/block/{name}")) {
+            for e in entries.flatten() {
+                let part = e.file_name().to_string_lossy().into_owned();
+                if part.starts_with(&name) && part != name {
+                    devs.push(part);
+                }
+            }
+        }
+        let dev_numbers: Vec<String> = devs
+            .iter()
+            .filter_map(|d| {
+                let base = if d == &name {
+                    format!("/sys/block/{name}/dev")
+                } else {
+                    format!("/sys/block/{name}/{d}/dev")
+                };
+                std::fs::read_to_string(base).ok().map(|t| t.trim().to_string())
+            })
+            .collect();
+        if let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") {
+            for line in mountinfo.lines() {
+                let mut f = line.split_whitespace();
+                let dev = f.nth(2).unwrap_or_default();
+                if dev_numbers.iter().any(|d| d == dev) {
+                    return Err(EngineError::new(
+                        Code::DriveProtected,
+                        "that drive is in use; unmount it first",
+                    )
+                    .into());
+                }
+            }
+        }
+        if let Ok(mounts) = std::fs::read_to_string("/proc/mounts") {
+            for line in mounts.lines() {
+                let mut f = line.split_whitespace();
+                let (Some(dev), Some(mnt)) = (f.next(), f.next()) else {
+                    continue;
+                };
+                if same_disk(dev, &name) {
+                    return Err(EngineError::new(
+                        Code::DriveProtected,
+                        if mnt == "/" {
+                            "that is the disk this computer starts from"
+                        } else {
+                            "that drive is in use; unmount it first"
+                        },
+                    )
+                    .into());
+                }
+            }
+        }
+        if let Ok(swaps) = std::fs::read_to_string("/proc/swaps") {
+            if swaps.lines().skip(1).any(|l| {
+                l.split_whitespace().next().is_some_and(|dev| same_disk(dev, &name))
+            }) {
+                return Err(EngineError::new(
+                    Code::DriveProtected,
+                    "that drive is in use as swap",
+                )
+                .into());
+            }
+        }
+        if has_holders(&name) {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that drive is in use by another device (encryption, RAID or LVM)",
+            )
+            .into());
+        }
+        // Removable media, or an SD card in an MMC slot, only. eMMC is
+        // mmcblk too and is the computer's own storage: its device type
+        // is "MMC", a card's is "SD". A fixed internal disk needs the
+        // typed confirmation flow, which is not built yet, so it is
+        // refused.
+        let removable = std::fs::read_to_string(format!("/sys/block/{name}/removable"))
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false);
+        let mmc_type = std::fs::read_to_string(format!("/sys/block/{name}/device/type"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if mmc_type == "MMC" || (!removable && mmc_type != "SD") {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that looks like a fixed internal disk, not a card or USB drive",
+            )
+            .into());
+        }
+        // 512-byte logical sectors only: the GPT geometry assumes them.
+        let logical = std::fs::read_to_string(format!("/sys/block/{name}/queue/logical_block_size"))
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok());
+        if logical != Some(SECTOR) {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that drive does not use 512-byte sectors",
+            )
+            .into());
+        }
+        if std::fs::read_to_string(format!("/sys/block/{name}/ro"))
+            .map(|t| t.trim() == "1")
+            .unwrap_or(false)
+        {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                "that drive is read-only; check the card's lock switch",
+            )
+            .into());
+        }
+        let size = block_size(path, meta)?;
+        if size != confirm_size {
+            return Err(changed(size, confirm_size));
+        }
+        let serial = ["device/serial", "device/cid"]
+            .iter()
+            .find_map(|f| std::fs::read_to_string(format!("/sys/block/{name}/{f}")).ok())
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        Ok(Target {
+            size,
+            is_file: false,
+            serial,
+        })
+    }
+
+    fn is_whole_disk(name: &str) -> bool {
+        if let Some(rest) = name.strip_prefix("mmcblk") {
+            return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+        }
+        if let Some(rest) = name.strip_prefix("nvme") {
+            // nvme0n1 whole, nvme0n1p1 partition.
+            let mut parts = rest.split('n');
+            return matches!((parts.next(), parts.next(), parts.next()),
+                (Some(a), Some(b), None)
+                if !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit())
+                && !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()));
+        }
+        // sdX / vdX / xvdX: letters only, no partition number.
+        (name.starts_with("sd") || name.starts_with("vd") || name.starts_with("xvd"))
+            && name.bytes().all(|b| b.is_ascii_alphabetic())
+            && name.len() >= 3
+    }
+
+    /// Any holder (dm/md/...) on the disk or one of its partitions.
+    fn has_holders(name: &str) -> bool {
+        let mut dirs = vec![format!("/sys/block/{name}/holders")];
+        if let Ok(entries) = std::fs::read_dir(format!("/sys/block/{name}")) {
+            for e in entries.flatten() {
+                let part = e.file_name().to_string_lossy().into_owned();
+                if part.starts_with(name) && part != name {
+                    dirs.push(format!("/sys/block/{name}/{part}/holders"));
+                }
+            }
+        }
+        dirs.iter().any(|d| {
+            std::fs::read_dir(d).is_ok_and(|mut it| it.next().is_some())
+        })
+    }
+
+    fn same_disk(mount_dev: &str, name: &str) -> bool {
+        let base = mount_dev.rsplit('/').next().unwrap_or(mount_dev);
+        base == name
+            || base
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit() || b == b'p'))
+    }
+
+    fn block_size(path: &Path, _meta: &std::fs::Metadata) -> Result<u64> {
+        // BLKGETSIZE64; seeking a block device also works on Linux and
+        // needs no ioctl numbers per architecture.
+        let mut f = File::open(path)?;
+        let size = f.seek(SeekFrom::End(0))?;
+        if size == 0 {
+            bail!("the drive reports no size");
+        }
+        Ok(size)
+    }
+}
+
+// Kept last: `dev i18n-strings` stops reading a file at its first test-only
+// item.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    /// A synthetic Thimsy Linux image: GPT entries 1-5, `mib` MiB long.
+    pub(crate) fn linux_image(mib: u64) -> Vec<u8> {
+        let total = mib * MIB / SECTOR;
+        let names = ["uboot", "boot", "root", "data", "info"];
+        let mut entries = Vec::new();
+        let mut at = 2048u64; // 1 MiB
+        for (i, name) in names.iter().enumerate() {
+            let size = [16, 64, 512, 256, 64][i] * MIB / SECTOR;
+            entries.push(GptEntry {
+                type_guid: IMAGE_TYPES[i],
+                unique_guid: [i as u8 + 1; 16],
+                first_lba: at,
+                last_lba: at + size - 1,
+                attrs: 0,
+                name: name.to_string(),
+            });
+            at += size;
+        }
+        while entries.len() < 128 {
+            entries.push(GptEntry {
+                type_guid: [0; 16],
+                unique_guid: [0; 16],
+                first_lba: 0,
+                last_lba: 0,
+                attrs: 0,
+                name: String::new(),
+            });
+        }
+        let gpt = Gpt {
+            disk_guid: [9; 16],
+            first_usable: 34,
+            last_usable: total - 34,
+            entry_size: 128,
+            entries,
+        };
+        let mut img = vec![0u8; (mib * MIB) as usize];
+        img[446 + 4] = 0xee;
+        img[510] = 0x55;
+        img[511] = 0xaa;
+        let mut cur = Cursor::new(&mut img);
+        write_gpt(&mut cur, &gpt, mib * MIB).unwrap();
+        img
+    }
+
+    #[test]
+    fn crc32_matches_the_standard_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn games_span_follows_d60firstboot() {
+        let img = linux_image(1024);
+        let mut cur = Cursor::new(img);
+        let gpt = read_gpt(&mut cur).unwrap();
+        check_linux_image(&gpt).unwrap();
+        // Entries end at 1+16+64+512+256+64 = 913 MiB; +2 MiB gap.
+        let (first, last) = games_span(&gpt, 8 * 1024 * MIB).unwrap();
+        assert_eq!(first, 915 * MIB / SECTOR);
+        assert_eq!(last, 8 * 1024 * MIB / SECTOR - 34);
+        // A card that leaves under 64 MiB for games is refused.
+        assert!(games_span(&gpt, 960 * MIB).is_err());
+    }
+
+    #[test]
+    fn finalize_creates_the_reserved_games_entry() {
+        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let card = d.path().join("card.img");
+        let img = linux_image(1024);
+        std::fs::write(&card, &img).unwrap();
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&card)
+            .unwrap();
+        f.set_len(8 * 1024 * MIB).unwrap();
+        drop(f);
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&card)
+            .unwrap();
+        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
+        assert!(!adopted);
+        let gpt = read_gpt(&mut f).unwrap();
+        let e6 = &gpt.entries[5];
+        assert_eq!(e6.name, "games");
+        assert_eq!(e6.type_guid, TYPE_LINUX_RESERVED);
+        assert_eq!((e6.first_lba, e6.last_lba), (first, last));
+        assert_eq!(gpt.last_usable, 8 * 1024 * MIB / SECTOR - 34);
+        // Backup header at the card's end parses too.
+        let mut tail = vec![0u8; 512];
+        f.seek(SeekFrom::Start(8 * 1024 * MIB - 512)).unwrap();
+        f.read_exact(&mut tail).unwrap();
+        assert_eq!(&tail[0..8], b"EFI PART");
+    }
+
+    #[test]
+    fn a_foreign_image_is_refused() {
+        let mut img = linux_image(1024);
+        // Rename entry 1 in place and fix the entries CRC: still refused.
+        let at = 2 * 512 + 56;
+        img[at] = b'x';
+        let crc = crc32(&img[2 * 512..2 * 512 + 128 * 128]);
+        img[512 + 88..512 + 92].copy_from_slice(&crc.to_le_bytes());
+        img[512 + 16..512 + 20].copy_from_slice(&[0; 4]);
+        let hcrc = crc32(&img[512..512 + 92]);
+        img[512 + 16..512 + 20].copy_from_slice(&hcrc.to_le_bytes());
+        let mut cur = Cursor::new(img);
+        let gpt = read_gpt(&mut cur).unwrap();
+        assert!(check_linux_image(&gpt).is_err());
+    }
+
+    #[test]
+    fn the_reserved_type_is_the_one_d60firstboot_looks_for() {
+        // 8da63339-0007-60c0-c436-083ac8230908 in GPT byte order.
+        assert_eq!(
+            TYPE_LINUX_RESERVED,
+            [0x39, 0x33, 0xa6, 0x8d, 0x07, 0x00, 0xc0, 0x60, 0xc4, 0x36, 0x08, 0x3a, 0xc8, 0x23, 0x09, 0x08]
+        );
+    }
+
+    #[test]
+    fn finalize_adopts_an_old_library_and_randomizes_pinned_guids() {
+        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let card = d.path().join("card.img");
+        let mut img = linux_image(1024);
+        // Pin the disk GUID and entry 1's unique GUID (version 5).
+        img[512 + 56 + 7] = 0x50;
+        img[2 * 512 + 16 + 7] = 0x50;
+        let crc = crc32(&img[2 * 512..2 * 512 + 128 * 128]);
+        img[512 + 88..512 + 92].copy_from_slice(&crc.to_le_bytes());
+        img[512 + 16..512 + 20].copy_from_slice(&[0; 4]);
+        let hcrc = crc32(&img[512..512 + 92]);
+        img[512 + 16..512 + 20].copy_from_slice(&hcrc.to_le_bytes());
+        std::fs::write(&card, &img).unwrap();
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&card).unwrap();
+        f.set_len(8 * 1024 * MIB).unwrap();
+        // A complete exFAT where games will go (915 MiB): boot sector
+        // plus a root directory with bitmap + up-case entries.
+        let games = 915 * MIB;
+        let mut boot = [0u8; 512];
+        boot[3..11].copy_from_slice(b"EXFAT   ");
+        boot[72..80].copy_from_slice(&(1024u64 * MIB / SECTOR).to_le_bytes());
+        boot[88..92].copy_from_slice(&2048u32.to_le_bytes()); // heap, sectors
+        boot[96..100].copy_from_slice(&2u32.to_le_bytes()); // root cluster
+        boot[108] = 9; // 512-byte sectors
+        boot[109] = 3; // 8 sectors per cluster
+        boot[510] = 0x55;
+        boot[511] = 0xaa;
+        f.seek(SeekFrom::Start(games)).unwrap();
+        f.write_all(&boot).unwrap();
+        f.seek(SeekFrom::Start(games + 2048 * SECTOR)).unwrap();
+        let mut dir = [0u8; 64];
+        dir[0] = 0x81;
+        dir[32] = 0x82;
+        f.write_all(&dir).unwrap();
+        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
+        assert!(adopted);
+        assert_eq!(first, games / SECTOR);
+        assert_eq!(last, first + 1024 * MIB / SECTOR - 1);
+        let gpt = read_gpt(&mut f).unwrap();
+        assert_eq!(gpt.entries[5].type_guid, TYPE_BASIC_DATA);
+        assert_eq!(gpt.disk_guid[7] >> 4, 4, "pinned disk GUID randomized");
+        assert_eq!(gpt.entries[0].unique_guid[7] >> 4, 4, "pinned entry GUID randomized");
+    }
+
+    #[test]
+    fn a_bad_crc_is_refused() {
+        let mut img = linux_image(1024);
+        img[2 * 512 + 100] ^= 0xff;
+        let mut cur = Cursor::new(img);
+        assert!(read_gpt(&mut cur).is_err());
+    }
+}
