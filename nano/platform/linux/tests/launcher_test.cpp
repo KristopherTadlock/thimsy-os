@@ -1495,10 +1495,14 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
         return std::find(l.begin(), l.end(), line) != l.end();
     };
     auto widgets = [&](const char* value) {
+        // Each key once, with this value: a second line with the other value would
+        // leave which one RetroArch takes to its parser's order.
+        const std::string other = std::string(" = \"") + (std::string(value) == "true" ? "false" : "true") + "\"";
         const std::string v = std::string(" = \"") + value + "\"";
-        EXPECT_TRUE(has("menu_enable_widgets" + v));
-        EXPECT_TRUE(has("video_font_enable" + v));
-        EXPECT_TRUE(has("input_overlay_enable" + v));
+        for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
+            EXPECT_TRUE(has(key + v)) << key;
+            EXPECT_FALSE(has(key + other)) << key;
+        }
     };
     EXPECT_TRUE(has("stdin_cmd_enable = \"true\""));
     EXPECT_TRUE(has("video_driver = \"gl\""));
@@ -1524,8 +1528,15 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.output.clear();   // docked with no connector named: the panel
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 90);
+    EXPECT_TRUE(has("video_rotation = \"1\""));
+    widgets("false");   // the panel's turn, so off again
+    facts.docked = false;
+    facts.panelRotation = -90;   // not a quarter turn the launcher knows: none
+    EXPECT_TRUE(has("video_rotation = \"0\""));
+    widgets("true");
     // Dual Screen with the monitor as the main screen (review round 2, M5): the monitor's, not the
     // panel's 90 degrees. With the built-in screen as the main one (no fact set): the panel's.
+    facts.panelRotation = 90;
     facts.docked = false;
     facts.dualMonitor = true;
     facts.output = "HDMI-A-1";
