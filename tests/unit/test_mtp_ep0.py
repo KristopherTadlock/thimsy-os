@@ -24,7 +24,6 @@ from tests.unit import test_monitor_audio as audio
 from tests.unit import test_nano_units as nano
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 MTP = "frameworks/av/media/mtp/"
 EP0 = MTP + "MtpFfsEp0.h"
 READ_AHEAD = MTP + "MtpUsbReadAhead.h"
@@ -54,7 +53,7 @@ AOSP_TESTS = 54
 class MtpEp0(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = audio.sections(cls.patch)
         cls.ep0 = arrangement.new_file(cls.patch, EP0)
         cls.read_ahead = arrangement.new_file(cls.patch, READ_AHEAD)
@@ -211,7 +210,8 @@ class MtpEp0(util.TestCase):
         self.assertEqual(archive.returncode, 0, archive.stderr.decode(errors="replace"))
         tar = subprocess.run(["tar", "-x", "-C", work], input=archive.stdout, capture_output=True, timeout=120)
         self.assertEqual(tar.returncode, 0, tar.stderr.decode(errors="replace"))
-        self.assertOk(util.run([git, "apply", "--include=" + MTP + "*", PATCH], cwd=work, timeout=300))
+        self.assertOk(util.run([git, "apply", "--include=" + MTP + "*",
+                               util.thimsy_patch_file(self.tmp)], cwd=work, timeout=300))
         mtp = os.path.join(work, MTP)
         objs = []
         cxx = [gxx, "-std=c++17", "-O1", "-pthread", "-DMTP_DEVICE", "-DMTP_HOST", "-include", "unistd.h",

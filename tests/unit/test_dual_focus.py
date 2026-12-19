@@ -89,10 +89,20 @@ class DualFocus(dual.Sections):
         self.assertIn("mTouchInputOff == 1", rec)   # Touch Input turned Off: the pad comes back
         tick = dual.function(text, "void NanoMenu::imeAwayTick() {")
         self.assertIn("(mDualPanel || mMonitorSecond) && !mPanelApp.empty()", tick)
-        # bmapChordKey's open (CU-W40-D3-2: split out so the menu feed's summon opens the map too).
-        bm = dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"),
-                           "void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic) {")
-        self.assertIn("if (mDualTouchOnly) overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);", bm)
+        # single53 (one overlay at a time): the map chord over a touch-only menu opens nothing (the gate, in the
+        # chord's body bmapOpenHere since wiibmap53), so the map never takes the pad from a touch-only menu.
+        src = self.left(NANO + "NanoMenuButtonMap.cpp")
+        chord = dual.function(src, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
+        self.assertIn("bmapOpenForChord(code, dev, notAnbernic);", chord)
+        self.assertNotIn("overlayMenuRaised(", chord)
+        here = dual.function(src, "bool NanoMenu::bmapOpenHere(")
+        self.assertIn("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;", here)
+        self.assertNotIn("overlayMenuRaised(", here)
+        self.assertNotIn("mBmapOverTouchOnly", src)
+        # The Quick Menu's Button Map row (wiibmap53, merged with single53): the Quick Menu closes and the map
+        # opens over the game alone; only then does the map's raise take the pad (as the chord over the game).
+        row = dual.function(src, "void NanoMenu::bmapOpenFromQuickMenu() {")
+        self.assertLess(row.index("bmapOpenOverApp(&dev);"), row.index("overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);"))
 
     def test_the_pad_comes_back_when_the_second_screen_cannot_show_the_menu(self):
         """R1: a touch-only menu ends, and Nano drops the input and freezes as on a single screen, when the
@@ -240,12 +250,15 @@ class DualFocusReview49(dual.Sections):
         poll = self.left(INPUT)
         self.assertIn("if (!mKeyReplaying && !mDualTouchOnly) {\n                if (pairIdx >= 0", poll)
 
-    def test_the_controller_view_gives_the_pad_back_on_close(self):
+    def test_the_controller_view_is_never_opened_over_a_touch_only_menu(self):
+        """single53 (one overlay at a time, owner 2026-12-16): the map is no longer opened over the touch-only
+        Quick Menu or Applications, so there is no pad to give back when it closes."""
         bmap = self.left(NANO + "NanoMenuButtonMap.cpp")
-        self.assertIn("mBmapOverTouchOnly = mDualTouchOnly;", bmap)
-        close = dual.function(bmap, "void NanoMenu::bmapClose(bool resumeApp) {")
-        self.assertIn("overlayMenuRaised(overlaypause::RaiseKind::QuickMenu);", close)
-        self.assertIn("if (applicationsViewOpen()) overlayMenuRaised(overlaypause::RaiseKind::Applications);", close)
+        self.assertNotIn("mBmapOverTouchOnly", bmap)
+        close = dual.function(bmap, "void NanoMenu::bmapClose(bool resumeApp, const char* why) {")
+        self.assertNotIn("overlayMenuRaised(", close)
+        self.assertNotIn("mBmapOverTouchOnly", self.left(NANO + "NanoMenu.h"))
+        self.assertNotIn("mBmapOverTouchOnly", self.left(OVERLAY))
 
     def test_pop_ups_go_to_the_second_screen_unless_the_game_asked(self):
         ov = self.left(OVERLAY)
@@ -327,10 +340,9 @@ class ControllerNeverOnTheSecondScreen(dual.Sections):
         plan = self.left(PLAN)
         kind = dual.function(plan, "inline bool dualTouchOnlyKind(RaiseKind kind)")
         self.assertNotIn("ButtonMap", kind)
-        self.assertIn("if (mDualTouchOnly) overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);",
+        self.assertIn("overlayGate(nanogate::Chord::ButtonMap)",
                       dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"),
-                                    "void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, "
-                                    "bool notAnbernic) {"))
+                                    "bool NanoMenu::bmapOpenHere("))   # the chord's body (wiibmap53)
         # And the pad is ignored for it (the Anbernic / Back chords stay Nano's, as before).
         self.assertIn("mDualTouchOnly && !mKeyReplayTouch && !touchEv && overlaypause::isPadEvent(ev.type, ev.code)",
                       self.left(INPUT))
