@@ -23,7 +23,9 @@
 #include "platform/seams/LaunchWatch.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include <string>
 
@@ -42,6 +44,7 @@ const char* const kAppKey = ::thimsy::padd::kGameDefinitionKey;
 // MIT and reads no Nano header, so each side names them; launchwatch_test and stage_core_test pin both.
 const char kDrawnKey[] = "sys.thimsy.game.drawn";      // the stage: the definition at the first frame
 const char kStartKey[] = "sys.thimsy.game.start_ms";   // the stage: its start, CLOCK_BOOTTIME ms
+const char kPidKey[] = "sys.thimsy.game.pid";          // the session: the running game's pid
 
 // A whole positive number of milliseconds, else 0 (unknown: the guard then judges nothing).
 int64_t millisOf(const std::string& v) {
@@ -64,6 +67,24 @@ Signals current() {
 }
 
 std::string drawn() { return android::base::GetProperty(kDrawnKey, ""); }
+
+// The Close row's facts (seams/LaunchWatch.h): one game runs at a time, so while the
+// session's game pid runs, the app with focus is that game; once the pid is cleared or
+// dead, it is gone. Before any game ran the pid key is empty and nothing has focus, so
+// published is the key having been written at all is not distinguishable here: a focus
+// exists only over a launch, whose pid the session wrote, so empty means gone.
+LiveFacts liveFacts(const std::string& pkg, int pid) {
+    LiveFacts f;
+    f.published = true;
+    const std::string v = android::base::GetProperty(kPidKey, "");
+    char* end = nullptr;
+    const long gamePid = v.empty() ? 0 : strtol(v.c_str(), &end, 10);
+    const bool running = gamePid > 1 && end != nullptr && *end == '\0' && (kill((pid_t)gamePid, 0) == 0 || errno == EPERM);
+    f.front = running ? pkg : std::string();
+    f.frontGone = !running;
+    f.pidRunning = pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
+    return f;
+}
 
 }  // namespace launchwatch
 }  // namespace nanoseam

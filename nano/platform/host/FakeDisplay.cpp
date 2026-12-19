@@ -45,8 +45,10 @@ class FakeDisplay : public nanoplat::Display {
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
         // `nano-headless --overlay` (W40-D3c), as Linux's `nano --overlay`: the game has the panel, so
-        // no splash and no scanout; the menu goes through the overlay layer (FakeOverlayLayer.h).
+        // no splash and no scanout; the menu goes through the overlay layer (FakeOverlayLayer.h). The
+        // panel's flip keys are read as Linux's overlay reads them (the host's canvas is the panel's).
         if (overlayMode) {
+            drm_->readPanelFlips(true);
             overlay_ = true;
             {
                 std::lock_guard<std::mutex> lock(gRecordMu);
