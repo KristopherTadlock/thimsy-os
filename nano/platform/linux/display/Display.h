@@ -111,8 +111,9 @@ class Kms {
     virtual bool takeBack(int timeoutMs) = 0;    // drmReacquireForHome(the current EGL display, ...)
     // The connector the menu is on when two or more panels are lit and no output, else ""
     // (panelMainConnector). LinuxDisplay publishes it for the session after each earlySplash and each
-    // takeBack: both light the displays anew, so a dock or an undock during a game changes it. A Kms
-    // that lights no panels answers "".
+    // takeBack: both light the displays anew, so a dock or an undock during a game changes it. A
+    // panel that lights late in the boot window (drmRescanDisplays) republishes through
+    // publishPanelMainNow below. A Kms that lights no panels answers "".
     virtual std::string panelMain() const { return std::string(); }
     // The output for the next earlySplash and every takeBack after it: a connector name
     // ("HDMI-A-1"), or "" for the panels (sDrmPlatformOutput, sDrmOutputConnector; DISP-OUT).
@@ -138,6 +139,11 @@ class Kms {
 
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
 std::unique_ptr<Kms> createKms();
+
+// Republishes kPanelMainConnectorKey from what the home display has lit now: the
+// sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a late panel.
+// Nothing when no home display holds the card (the overlay process, a child in front).
+void publishPanelMainNow();
 
 // The ioctl the DRM reads and writes below go through (::ioctl in production; a fake in the tests).
 using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
@@ -213,6 +219,13 @@ constexpr const char kDockedKey[] = "sys.thimsy.display.docked";             // 
 constexpr const char kMainNowKey[] = "sys.gammaos.display.main_now";
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
+// The kept Main Screen choice (the session's DualScreen module): kMainPanel only once a trial was
+// kept, so kMainNowKey reading kMainPanel while this does not is a trial still open -- and a
+// launch then is not kept, so the session leases the game the monitor (modules/DualScreen.cpp).
+constexpr const char kMainKeptKey[] = "persist.gammaos.display.main";
+// Dual Screen's second screen's connector while the screens are arranged, "" otherwise: during a
+// trial it names the monitor the game will be leased.
+constexpr const char kSecondKey[] = "sys.thimsy.display.second";
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // Nano: what it shows on
 // Nano: the turn in degrees its picture takes on what it shows on, the panel's rotation (0 on an
 // output). The overlay process draws the Quick Menu turned by it into the hook's buffers, which are

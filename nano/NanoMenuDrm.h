@@ -281,6 +281,11 @@ extern void (*sDrmPlatformStopHook)();
 // port's, where the firmware's are always port 1's).
 extern int (*sDrmPanelMainPortHook)();
 extern int (*sDrmPanelMountTurnHook)(int port);
+// The platform's displays-changed hook (never set by the firmware): called on the main loop after
+// drmRescanDisplays lights a panel that came up late in the boot window, so the platform can
+// publish what is lit now (Linux: sys.thimsy.display.panel_main, which the splash wrote when only
+// one panel was up and nothing rewrote until the next take-back).
+extern void (*sDrmDisplaysChangedHook)();
 
 // ---------------------------------------------------------------------------
 // DRM function declarations

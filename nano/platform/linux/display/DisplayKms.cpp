@@ -135,6 +135,9 @@ class DrmKms : public Kms {
         // Two built-in panels (DUAL-PANEL): device.json names the main one and a turned mount.
         android::sDrmPanelMainPortHook = panelMainPortHook;
         android::sDrmPanelMountTurnHook = panelMountTurnHook;
+        // A panel lit late in the boot window: panel_main follows it at once, not at the next
+        // take-back (Display.h's publishPanelMainNow).
+        android::sDrmDisplaysChangedHook = publishPanelMainNow;
     }
 
     void earlySplash(int fd) override {
