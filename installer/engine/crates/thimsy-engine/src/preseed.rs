@@ -109,7 +109,29 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
     // user-writable, and a planted link must not redirect the write.
     if let Ok(m) = std::fs::symlink_metadata(&dir) {
         if !m.is_dir() {
-            bail!("thimsy on the data partition is not a folder");
+            return Err(EngineError::new(
+                Code::BadInput,
+                "thimsy on the data partition is not a folder",
+            )
+            .into());
+        }
+    }
+    // Beside device.json (D12): when the card says which device it
+    // is, a mismatch means the wrong partition or the wrong card.
+    let marker = dir.join("device.json");
+    if std::fs::symlink_metadata(&marker).is_ok() {
+        let text = std::fs::read_to_string(&marker)
+            .context("thimsy/device.json exists but cannot be read; keeping the card as it is")?;
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
+                if id != device.id {
+                    return Err(EngineError::new(
+                        Code::BadInput,
+                        format!("that card is for {id}, not {}", device.id),
+                    )
+                    .into());
+                }
+            }
         }
     }
     match std::fs::symlink_metadata(&path) {
@@ -137,25 +159,15 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
                 .into());
             }
         }
-        Ok(_) => bail!("thimsy/install.json is not a regular file; keeping it"),
+        Ok(_) => {
+            return Err(EngineError::new(
+                Code::BadInput,
+                "thimsy/install.json is not a regular file; keeping it",
+            )
+            .into())
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e).context("checking thimsy/install.json"),
-    }
-    // Beside device.json (D12): when the card says which device it
-    // is, a mismatch means the wrong partition or the wrong card.
-    let marker = dir.join("device.json");
-    if let Ok(text) = std::fs::read_to_string(&marker) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                if id != device.id {
-                    return Err(EngineError::new(
-                        Code::BadInput,
-                        format!("that card is for {id}, not {}", device.id),
-                    )
-                    .into());
-                }
-            }
-        }
     }
     std::fs::create_dir_all(&dir)?;
     // Exclusive temporary, renamed over: a pre-planted link at the
@@ -171,6 +183,10 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
         f.sync_all()?;
         drop(f);
         std::fs::rename(&tmp, &path)?;
+        #[cfg(unix)]
+        if let Ok(d) = std::fs::File::open(&dir) {
+            let _ = d.sync_all();
+        }
         Ok(())
     })();
     if result.is_err() {
@@ -196,12 +212,36 @@ mod tests {
         let map = check_install_json(&text).unwrap();
         assert_eq!(map["profile"], "small");
         assert_eq!(map["device"], "anbernic-rg-arc-d");
-        // Large is not offered on the ARC (RK3566).
+        // Large is not offered on the ARC (RK3566); medium is, on the 2 GB ARC-D only.
         assert!(install_json(d, "large").is_err());
         assert!(install_json(d, "heavy").is_err());
         // An Android-only device has no Linux preseed.
         let cube = cat.device("anbernic-rg-cube").unwrap();
         assert!(install_json(cube, "small").is_err());
+    }
+
+    #[test]
+    fn medium_is_arc_d_only_and_the_marker_refuses_the_wrong_card() {
+        let cat = Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-arc-d").unwrap();
+        let s_dev = cat.device("anbernic-rg-arc-s").unwrap();
+        assert!(install_json(d, "medium").is_ok());
+        assert!(install_json(s_dev, "medium").is_err());
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("thimsy")).unwrap();
+        std::fs::write(
+            root.path().join("thimsy/device.json"),
+            r#"{"id":"anbernic-rg-arc-s"}"#,
+        )
+        .unwrap();
+        // Even an identical install.json does not pass the wrong card.
+        std::fs::write(
+            root.path().join("thimsy/install.json"),
+            install_json(d, "small").unwrap(),
+        )
+        .unwrap();
+        assert!(write_preseed(root.path(), d, "small", false).is_err());
+        assert!(write_preseed(root.path(), s_dev, "small", true).is_ok());
     }
 
     #[test]
