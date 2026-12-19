@@ -113,13 +113,21 @@ fn be32(blob: &[u8], off: usize) -> Result<u32> {
 }
 
 /// (root, header total size, memory reservations)
-fn parse_fdt(blob: &[u8]) -> Result<(Node, usize, Vec<(u64, u64)>)> {
+type FitParts = (Node, usize, Vec<(u64, u64)>);
+
+fn parse_fdt(blob: &[u8]) -> Result<FitParts> {
     if blob.len() < 40 {
         bail!("too short for an FDT header");
     }
     let h: Vec<u32> = (0..10).map(|i| be32(blob, i * 4).unwrap()).collect();
-    let (magic, total, off_struct, off_strings, off_rsv, version) =
-        (h[0], h[1] as usize, h[2] as usize, h[3] as usize, h[4] as usize, h[5]);
+    let (magic, total, off_struct, off_strings, off_rsv, version) = (
+        h[0],
+        h[1] as usize,
+        h[2] as usize,
+        h[3] as usize,
+        h[4] as usize,
+        h[5],
+    );
     let (size_strings, size_struct) = (h[8] as usize, h[9] as usize);
     if magic != FDT_MAGIC {
         bail!("no FDT magic");
@@ -225,7 +233,7 @@ fn build_fdt(root: &Node, rsv: &[(u64, u64)], pad_to: usize) -> Vec<u8> {
         body.extend(1u32.to_be_bytes());
         body.extend(node.name.as_bytes());
         body.push(0);
-        while body.len() % 4 != 0 {
+        while !body.len().is_multiple_of(4) {
             body.push(0);
         }
         for (k, v) in &node.props {
@@ -238,7 +246,7 @@ fn build_fdt(root: &Node, rsv: &[(u64, u64)], pad_to: usize) -> Vec<u8> {
             body.extend((v.len() as u32).to_be_bytes());
             body.extend(off.to_be_bytes());
             body.extend(v);
-            while body.len() % 4 != 0 {
+            while !body.len().is_multiple_of(4) {
                 body.push(0);
             }
         }
@@ -334,7 +342,7 @@ fn hash_value(algo: &str, data: &[u8]) -> Result<Vec<u8>> {
     })
 }
 
-fn fit_parts(blob: &[u8]) -> Result<(Node, usize, Vec<(u64, u64)>)> {
+fn fit_parts(blob: &[u8]) -> Result<FitParts> {
     let (root, size, rsv) = parse_fdt(blob)?;
     if root.child("images").is_none() || root.child("configurations").is_none() {
         bail!("not a FIT: no /images or /configurations");
@@ -380,7 +388,13 @@ pub fn fit_segments(blob: &[u8]) -> Result<Vec<Segment>> {
         .and_then(|name| configs.child(&name))
         .or_else(|| configs.children.first());
     let first = cfg.and_then(|c| c.text("firmware"));
-    nodes.sort_by_key(|n| if Some(&n.name) == first.as_ref() { 0 } else { 1 });
+    nodes.sort_by_key(|n| {
+        if Some(&n.name) == first.as_ref() {
+            0
+        } else {
+            1
+        }
+    });
     let mut out = Vec::new();
     for n in nodes {
         let load = n
@@ -459,7 +473,10 @@ fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
         .with_context(|| format!("{}: does not parse", meta_path.display()))?;
     let segments = meta["segments"].as_array();
     if meta["format"] != 1 || segments.is_none_or(|s| s.is_empty()) {
-        bail!("{}: not a bl31_fit.py extract (format 1)", meta_path.display());
+        bail!(
+            "{}: not a bl31_fit.py extract (format 1)",
+            meta_path.display()
+        );
     }
     let mut segs = Vec::new();
     for s in segments.unwrap() {
@@ -528,8 +545,10 @@ fn new_bl31_nodes(template: &Node, segs: &[Segment], external: bool) -> Result<V
             n.props.push((k.clone(), v.clone()));
         }
         if external {
-            n.props
-                .push(("data-size".into(), (s.data.len() as u32).to_be_bytes().to_vec()));
+            n.props.push((
+                "data-size".into(),
+                (s.data.len() as u32).to_be_bytes().to_vec(),
+            ));
         } else {
             n.props.push(("data".into(), s.data.clone()));
         }
@@ -641,11 +660,7 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
             bail!("the FIT already has a non-BL31 image named {name}");
         }
     }
-    let at = images
-        .children
-        .iter()
-        .position(|n| is_bl31(n))
-        .unwrap();
+    let at = images.children.iter().position(is_bl31).unwrap();
     let mut children: Vec<Node> = images.children[..at].to_vec();
     children.extend(new_nodes);
     children.extend(
@@ -761,7 +776,9 @@ pub fn describe(blob: &[u8]) -> Result<Vec<String>> {
         lines.push(format!(
             "{:<12} {:<22} load {:<12} entry {:<12} {:8} bytes",
             n.name,
-            n.text("os").or_else(|| n.text("type")).unwrap_or("-".into()),
+            n.text("os")
+                .or_else(|| n.text("type"))
+                .unwrap_or("-".into()),
             fmt(n.num("load")?),
             fmt(n.num("entry")?),
             d.len()
@@ -797,7 +814,10 @@ mod tests {
                 ("os".into(), enc_str(os)),
                 ("arch".into(), enc_str("arm64")),
                 ("compression".into(), enc_str("none")),
-                ("data-size".into(), (data.len() as u32).to_be_bytes().to_vec()),
+                (
+                    "data-size".into(),
+                    (data.len() as u32).to_be_bytes().to_vec(),
+                ),
                 ("load".into(), enc_addr(load)),
                 ("entry".into(), enc_addr(load)),
             ],
@@ -829,7 +849,9 @@ mod tests {
             name: "images".into(),
             ..Default::default()
         };
-        images.children.push(image("uboot", "u-boot", datas[0].1, 0x200000));
+        images
+            .children
+            .push(image("uboot", "u-boot", datas[0].1, 0x200000));
         images
             .children
             .push(image("atf-1", ATF_OS, datas[1].1, 0x40000));
@@ -847,7 +869,10 @@ mod tests {
             name: "conf-1".into(),
             props: vec![
                 ("firmware".into(), enc_str("atf-1")),
-                ("loadables".into(), enc_strlist(&["uboot".into(), "atf-2".into()])),
+                (
+                    "loadables".into(),
+                    enc_strlist(&["uboot".into(), "atf-2".into()]),
+                ),
                 ("fdt".into(), enc_str("fdt-1")),
             ],
             children: vec![],
@@ -957,9 +982,12 @@ mod tests {
         blob[32..40].copy_from_slice(&64u64.to_le_bytes());
         blob[54..56].copy_from_slice(&56u16.to_le_bytes());
         blob[56..58].copy_from_slice(&2u16.to_le_bytes());
-        for (i, (paddr, off, data)) in [(0x80000u64, 64 + 112usize, b"SECOND!!"), (0x40000, 64 + 120, b"FIRST!!!")]
-            .iter()
-            .enumerate()
+        for (i, (paddr, off, data)) in [
+            (0x80000u64, 64 + 112usize, b"SECOND!!"),
+            (0x40000, 64 + 120, b"FIRST!!!"),
+        ]
+        .iter()
+        .enumerate()
         {
             let base = 64 + i * 56;
             blob[base..base + 4].copy_from_slice(&1u32.to_le_bytes());

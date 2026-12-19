@@ -554,7 +554,10 @@ impl Catalog {
                 }
                 if let Some(img) = &l.image {
                     if !plain(&img.file) || img.parts.iter().any(|x| !plain(&x.file)) {
-                        bail!("device {}: linux image file names must be plain names", d.id);
+                        bail!(
+                            "device {}: linux image file names must be plain names",
+                            d.id
+                        );
                     }
                     if !img.parts.is_empty() && !img.urls.is_empty() {
                         bail!(
