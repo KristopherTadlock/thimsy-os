@@ -9,6 +9,10 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     is already there: .thimsy-copying marks it, and goes only after the sync;
   * gptokeyb, gptokeyb2, libinterpose and 7-Zip are links to the image's own builds, made at every
     start, and left out when the image lacks one;
+  * mod_Thimsy.txt, Thimsy's platform file (CFW_NAME is Thimsy from /etc/os-release, research
+    3.3), is copied into the control folder at every start, over whatever a PortMaster
+    self-update or an older copy left there, and only logged when the image lacks it; sourced,
+    it sets PM_CAN_MOUNT=N, the Godot options from the panel size, and pm_platform_helper;
   * a /roms/ports that is a link to a folder not made yet gets the folder;
   * start sets harbourmaster's folders and runs PortMaster.sh in the control folder; --prepare
     stops after preparing;
@@ -45,6 +49,9 @@ class PortMasterScripts(unittest.TestCase):
         for s in SCRIPTS:
             shutil.copy(PKG / s, self.share / s)
             os.chmod(self.share / s, 0o755)
+        # As thimsy-portmaster.mk installs it: beside the scripts, not in the
+        # release's own tree.
+        shutil.copy(PKG / "mod_Thimsy.txt", self.share / "mod_Thimsy.txt")
         self.tools.mkdir()
         for t in ("gptokeyb", "gptokeyb2", "libinterpose.so"):
             (self.tools / t).write_text(t)
@@ -102,6 +109,10 @@ class PortMasterScripts(unittest.TestCase):
         for name, target in links.items():
             self.assertTrue((self.control / name).is_symlink(), name)
             self.assertEqual(os.readlink(str(self.control / name)), str(target), name)
+        # Where a port looks for it: mod_${CFW_NAME}.txt in the control folder.
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+        self.assertFalse((self.control / "mod_Thimsy.txt").is_symlink())
 
     def test_the_copy_waits_for_a_new_release(self) -> None:
         self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
@@ -182,6 +193,90 @@ class PortMasterScripts(unittest.TestCase):
         self.assertFalse(os.path.lexists(str(self.control / "gptokeyb2")))
         self.assertIn("gptokeyb2 is left out", r.stderr)
         self.assertTrue((self.control / "gptokeyb").is_symlink())
+
+    def test_mod_thimsy_is_copied_at_every_start(self) -> None:
+        """Research 3.3/A64: the zip has no mod_Thimsy.txt, so the pin-gated copy alone would
+        leave a control folder made before Thimsy shipped one (or one a self-update rewrote)
+        without it for good. Every start puts the image's copy back, same release or not."""
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "mod_Thimsy.txt").write_text("stale, from a self-update\n")
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+        self.assertEqual(list(self.control.glob(".mod_Thimsy.txt.tmp*")), [])
+        # A link planted under the name is replaced, not written through.
+        elsewhere = self.root / "elsewhere.txt"
+        elsewhere.write_text("not the platform file\n")
+        (self.control / "mod_Thimsy.txt").unlink()
+        os.symlink(str(elsewhere), str(self.control / "mod_Thimsy.txt"))
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertFalse((self.control / "mod_Thimsy.txt").is_symlink())
+        self.assertEqual(elsewhere.read_text(), "not the platform file\n")
+        # A folder under the name: the rename must not put the file inside it.
+        (self.control / "mod_Thimsy.txt").unlink()
+        (self.control / "mod_Thimsy.txt").mkdir()
+        (self.control / "mod_Thimsy.txt" / "junk").write_text("junk\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+
+    def test_an_image_without_mod_thimsy_only_logs(self) -> None:
+        # Ports then run with funcs.txt's defaults, as before the file existed:
+        # prepare must not refuse to start them over a missing override.
+        (self.share / "mod_Thimsy.txt").unlink()
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no Thimsy platform file", r.stderr)
+        self.assertFalse((self.control / "mod_Thimsy.txt").exists())
+
+    def test_mod_thimsy_sourced(self) -> None:
+        """As a port sources it: after control.txt, which has sourced device_info.txt
+        (DISPLAY_*) and funcs.txt (PM_CAN_MOUNT defaulted to Y, pm_message_close)."""
+        script = (
+            'PM_CAN_MOUNT=Y; DISPLAY_WIDTH=640; DISPLAY_HEIGHT=480\n'
+            'pm_message_close() { echo closed; }\n'
+            'PortMasterDialogExit() { echo dialog-exit; }\n'
+            'PM_PIPE="$1"\n'
+            '. "$2"\n'
+            'echo "mount=$PM_CAN_MOUNT 32bit=$PORT_32BIT"\n'
+            'echo "godot=$GODOT_OPTS"\n'
+            'echo "godot2=$GODOT2_OPTS"\n'
+            'pm_platform_helper /roms/ports/game/game\n')
+        pipe = self.root / "pipe"
+        pipe.write_text("")
+        r = subprocess.run([BASH, "-c", script, "bash", str(pipe), str(PKG / "mod_Thimsy.txt")],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["mount=N 32bit=N",
+                          "godot=--resolution 640x480 -f",
+                          "godot2=-r 640x480 -f",
+                          "closed", "dialog-exit"])
+        # No panel size known, no message functions, no pipe: still sources, and
+        # the helper is a no-op rather than an error under a port's set -e.
+        script = ('set -eu\n. "$1"\n'
+                  'echo "godot=${GODOT_OPTS-unset} mount=$PM_CAN_MOUNT"\n'
+                  'pm_platform_helper game; echo helper-ok\n')
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("DISPLAY_WIDTH", "DISPLAY_HEIGHT", "PM_PIPE", "PORT_32BIT")}
+        r = subprocess.run([BASH, "-c", script, "bash", str(PKG / "mod_Thimsy.txt")], env=env,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["godot=unset mount=N", "helper-ok"])
+        # A size that is not a size names no Godot options either: the options
+        # are expanded unquoted by a port, so nothing but digits may reach them.
+        script = ('DISPLAY_WIDTH="640 -f --evil"; DISPLAY_HEIGHT=480\n'
+                  '. "$1"\necho "godot=${GODOT_OPTS-unset}"\n')
+        r = subprocess.run([BASH, "-c", script, "bash", str(PKG / "mod_Thimsy.txt")],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["godot=unset"])
+
+    def test_the_package_ships_mod_thimsy_beside_the_scripts(self) -> None:
+        mk = (PKG / "thimsy-portmaster.mk").read_text()
+        self.assertIn("$(INSTALL) -D -m 0644 $(THIMSY_PORTMASTER_PKGDIR)/mod_Thimsy.txt", mk)
+        self.assertIn("$(TARGET_DIR)/usr/share/thimsy/portmaster/mod_Thimsy.txt", mk)
 
     def test_no_portmaster_in_the_image(self) -> None:
         (self.share / "PortMaster" / ".thimsy-pin").unlink()
