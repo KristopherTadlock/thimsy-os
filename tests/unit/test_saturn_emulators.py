@@ -47,7 +47,7 @@ class Saturn(util.TestCase):
         """The patch carries Nano's button map (retropad.json): no YabaSanshiro core entry, and Beetle
         Saturn's entry covers the Saturn. (ES-DE's own table still lists the core; the shipped-core
         check keeps it from showing.)"""
-        patch = text(f"{util.ROOT}/patches/thimsy/0001-thimsy.patch")
+        patch = util.thimsy_patch(text=True)
         self.assertNotIn('+      "library": "YabaSanshiro",', patch)
         self.assertNotIn("yabasanshiro_libretro_android.so", patch)
         saturn = patch.split('+    "mednafen_saturn": {', 1)[1].split('+    "', 1)[0]

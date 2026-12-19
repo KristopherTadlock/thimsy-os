@@ -85,7 +85,7 @@ case "$mode" in
         rm -rf "$copy" && mkdir -p "$copy"
         # libthimsy-shade's check also reads Android's files out of the patch and the GoogleTest
         # stand-in under tests/fixtures.
-        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy/0001-thimsy.patch tests/fixtures/nano_gtest |
+        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy tools/nano-tree tests/fixtures/nano_gtest |
           tar -C "$copy" -xf -
         cd "$copy"
         ROOT="$copy" ;;

@@ -265,8 +265,7 @@ def cmd_status(args) -> int:
         print("synced    no local nano-144 branch")
     tracked = tracked_entries(fork)
     print("nano/     %d tracked files" % len(tracked))
-    with open(layout.patch, "rb") as f:
-        block = Patch.parse(f.read()).split_block(cfg.prefix)[1]
+    block = Patch.parse(layout.read_patch()).split_block(cfg.prefix)[1]
     rec = layout.read_block_sha()
     print("block     %s (%s)" % (sha256(block)[:16], "matches block.sha256" if rec == sha256(block)
                                  else "DIFFERS from block.sha256 %s" % (rec or "(none)")))
