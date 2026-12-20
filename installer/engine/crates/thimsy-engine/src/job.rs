@@ -884,6 +884,25 @@ fn known_files(cat: &Catalog) -> std::collections::HashSet<String> {
     names
 }
 
+/// `name` without write_atomic's temporary suffix (`.tmp`, `.tmp.<pid>`
+/// or `.tmp.<pid>-<n>`), or `name` itself.
+fn strip_atomic_tmp(name: &str) -> &str {
+    if let Some(base) = name.strip_suffix(".tmp") {
+        return base;
+    }
+    if let Some((base, tail)) = name.rsplit_once(".tmp.") {
+        let (pid, retry) = match tail.split_once('-') {
+            Some((pid, retry)) => (pid, Some(retry)),
+            None => (tail, None),
+        };
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if digits(pid) && retry.is_none_or(digits) {
+            return base;
+        }
+    }
+    name
+}
+
 /// What a cache entry called `name` is, if the engine put it there: a
 /// download (`downloads`), a marker (`ok`, removed with its download) or
 /// leftovers of an unfinished one (`scratch`). `None`: not ours, never
@@ -892,7 +911,9 @@ fn cache_kind(name: &str, known: &std::collections::HashSet<String>) -> Option<&
     if known.contains(name) {
         return Some("downloads");
     }
-    let base = name.strip_suffix(".tmp").unwrap_or(name);
+    // write_atomic's temporary: `<name>.tmp.<pid>`, or `...-<n>` when
+    // that name was taken; earlier engines wrote `<name>.tmp`.
+    let base = strip_atomic_tmp(name);
     for (suffix, kind) in [
         (".partial.json", "scratch"),
         (".partial", "scratch"),
@@ -1259,6 +1280,30 @@ fn run_op(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_kind_knows_write_atomics_temporary() {
+        let known: std::collections::HashSet<String> =
+            ["fw.7z.002".to_string()].into_iter().collect();
+        for name in [
+            "fw.7z.002.ok.tmp",
+            "fw.7z.002.ok.tmp.1234",
+            "fw.7z.002.ok.tmp.1234-2",
+            "fw.7z.002.partial.json.tmp.999",
+            "fw.7z.002.tmp.1234",
+        ] {
+            assert_eq!(cache_kind(name, &known), Some("scratch"), "{name}");
+        }
+        assert_eq!(cache_kind("fw.7z.002.ok", &known), Some("ok"));
+        for name in [
+            "holiday.tmp.1234",
+            "fw.7z.002.ok.tmp.abc",
+            "fw.7z.002.ok.tmp.1234-x",
+            "fw.7z.002.ok.tmp.",
+        ] {
+            assert_eq!(cache_kind(name, &known), None, "{name}");
+        }
+    }
 
     #[test]
     fn finds_the_bundled_build_next_to_the_engine_the_app_or_the_mac_app() {
