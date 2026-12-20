@@ -207,6 +207,9 @@ class PortMasterScripts(unittest.TestCase):
         self.assertTrue((self.control / "gptokeyb").is_symlink())
         self.assertEqual(os.readlink(str(self.control / "gptokeyb")), str(self.tools / "gptokeyb"))
         self.assertFalse(os.path.lexists(str(self.control / "gptokeyb2")))
+        # Removing a real folder is said, not silent: it may be the user's.
+        self.assertIn("removing the folder at", r.stderr)
+        self.assertIn("gptokeyb", r.stderr)
 
     def test_mod_thimsy_is_copied_at_every_start(self) -> None:
         """Research 3.3/A64: the zip has no mod_Thimsy.txt, so the pin-gated copy alone would
@@ -231,7 +234,9 @@ class PortMasterScripts(unittest.TestCase):
         (self.control / "mod_Thimsy.txt").unlink()
         (self.control / "mod_Thimsy.txt").mkdir()
         (self.control / "mod_Thimsy.txt" / "junk").write_text("junk\n")
-        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("removing the folder at", r.stderr)
         self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
                          (PKG / "mod_Thimsy.txt").read_text())
         # A link to a folder under the name: mv would put the file inside that
