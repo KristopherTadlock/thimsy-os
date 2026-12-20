@@ -624,14 +624,42 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../../mods/nano-systems.txt");
         let text = std::fs::read_to_string(&path).unwrap();
-        let want: Vec<&str> = text
+        // Folder and extensions both: the extensions decide where ROMs
+        // go, so a stale or hand-edited list must fail here, not only
+        // in CI's `gen_systems.py --check`. The parsing mirrors the
+        // generator: `exts=` once, comma-split, `.d64`/`.ciso` dropped
+        // (another system's format; see the generator), duplicates out.
+        let want: Vec<(String, Vec<String>)> = text
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(|l| l.split_whitespace().next().unwrap())
+            .map(|l| {
+                let folder = l.split_whitespace().next().unwrap().to_string();
+                let mut found = l
+                    .split_whitespace()
+                    .filter_map(|w| w.strip_prefix("exts="));
+                let mut exts: Vec<String> = Vec::new();
+                if let Some(list) = found.next() {
+                    assert!(found.next().is_none(), "{folder} lists exts= twice");
+                    for e in list.split(',') {
+                        if e.eq_ignore_ascii_case(".d64")
+                            || e.eq_ignore_ascii_case(".ciso")
+                            || exts.iter().any(|x| x == e)
+                        {
+                            continue;
+                        }
+                        exts.push(e.to_string());
+                    }
+                }
+                (folder, exts)
+            })
             .collect();
         let c = Catalog::bundled().unwrap();
-        let got: Vec<&str> = c.systems.iter().map(|s| s.folder.as_str()).collect();
+        let got: Vec<(String, Vec<String>)> = c
+            .systems
+            .iter()
+            .map(|s| (s.folder.clone(), s.extensions.clone()))
+            .collect();
         assert_eq!(got, want);
     }
 
