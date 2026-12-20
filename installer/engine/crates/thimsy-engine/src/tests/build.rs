@@ -1372,6 +1372,10 @@ fn clean_removes_only_what_the_engine_made() {
         (format!("{PACKAGE}.partial.json"), b"{}"),
         ("fw.7z.002.import".to_string(), b"x"),
         ("fw.7z.002.ok.tmp".to_string(), b"x"),
+        // write_atomic's temporary, as an interrupted write leaves it.
+        ("fw.7z.002.ok.tmp.1234".to_string(), b"x"),
+        ("fw.7z.002.ok.tmp.1234-2".to_string(), b"x"),
+        (format!("{PACKAGE}.partial.json.tmp.999"), b"x"),
     ] {
         std::fs::write(cache.join(name), data).unwrap();
     }
@@ -1379,6 +1383,8 @@ fn clean_removes_only_what_the_engine_made() {
     // folder for no catalog device.
     std::fs::write(cache.join("my-notes.txt"), b"keep").unwrap();
     std::fs::write(cache.join("holiday.partial"), b"keep").unwrap();
+    std::fs::write(cache.join("holiday.tmp.1234"), b"keep").unwrap();
+    std::fs::write(cache.join("fw.7z.002.ok.tmp.abc"), b"keep").unwrap();
     std::fs::write(ws.join("readme.txt"), b"keep").unwrap();
     let other_job = ws.join("jobs/someone-else");
     std::fs::create_dir_all(other_job.join("out")).unwrap();
@@ -1389,6 +1395,9 @@ fn clean_removes_only_what_the_engine_made() {
     assert!(listed(&pkg));
     assert!(listed(&cache.join("fw.7z.002.import")));
     assert!(listed(&cache.join(format!("{PACKAGE}.partial.json"))));
+    assert!(listed(&cache.join("fw.7z.002.ok.tmp.1234")));
+    assert!(listed(&cache.join("fw.7z.002.ok.tmp.1234-2")));
+    assert!(listed(&cache.join(format!("{PACKAGE}.partial.json.tmp.999"))));
     assert!(
         !listed(&cache.join("fw.7z.001.ok")),
         "markers go with their download"
@@ -1396,6 +1405,8 @@ fn clean_removes_only_what_the_engine_made() {
     for p in [
         cache.join("my-notes.txt"),
         cache.join("holiday.partial"),
+        cache.join("holiday.tmp.1234"),
+        cache.join("fw.7z.002.ok.tmp.abc"),
         other_job.join("out"),
     ] {
         assert!(!listed(&p), "{} listed", p.display());

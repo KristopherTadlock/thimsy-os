@@ -218,7 +218,9 @@ pub fn add(a: u64, b: u64) -> Result<u64> {
     }
 }
 
-/// Atomically writes a small file (write to `<name>.tmp`, then rename).
+/// Atomically writes a small file (write to `<name>.tmp.<pid>`, then
+/// rename). `job::cache_kind` knows the temporary's shape, so `clean`
+/// removes one an interrupted write leaves in the cache.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     // Exclusive temporary: a pre-planted link at a predictable name
     // is never followed or truncated.
