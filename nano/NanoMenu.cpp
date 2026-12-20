@@ -110,6 +110,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
 #include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
 #include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
+#include "platform/seams/SetupInstall.h"   // the wizard's early provisioning mark (parity-01)
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
 
@@ -4713,8 +4714,7 @@ if (sRingPrimedCount >= 2) {
                         // sees the marker and re-runs the wizard instead of trusting the
                         // half-written provisioning state.
                         property_set("persist.gammaos.nano.dp_wizard", "1");
-                        system("settings put global device_provisioned 1 "
-                               "2>/dev/null &");
+                        nanoseam::setupinstall::markProvisionedEarly();
                         ALOGI("NanoMenu: setup wizard - set "
                               "device_provisioned=1 at boot_completed");
                     }

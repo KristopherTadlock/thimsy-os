@@ -38,6 +38,7 @@
 #include <nanocompat/nanocompat.h>
 #include <thimsy/json.h>
 
+#include "BootMarks.h"
 #include "ControlKeys.h"
 
 namespace nanolinux {
@@ -88,23 +89,6 @@ double bootSeconds() {
     struct timespec t;
     if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) return 0;
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
-}
-
-// rcD's breadcrumbs in `dir` as they are now (Volumes.h's DeferredMarks).
-DeferredMarks readDeferredMarks(const std::string& dir, double now) {
-    DeferredMarks m;
-    m.now = now;
-    struct stat st;
-    m.folder = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-    if (!m.folder) return m;
-    m.done = access((dir + "/deferred-done").c_str(), F_OK) == 0;
-    std::string text, err;
-    if (!m.done && readText(dir + "/deferred-start", &text, &err)) {
-        char* end = nullptr;
-        const double at = strtod(text.c_str(), &end);
-        if (end != text.c_str() && at >= 0) m.startedAt = at;
-    }
-    return m;
 }
 
 std::string lastComponent(const std::string& path) {

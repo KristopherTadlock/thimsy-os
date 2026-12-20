@@ -47,6 +47,7 @@
 #include "NanoPlatform.h"
 #include "NanoSetupTzLookup.h"   // the time zone lookup on the Http seam (W40-D9a)
 #include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
+#include "platform/seams/SetupInstall.h"   // the installing step and provisioning marks (parity-01)
 
 namespace android {
 
@@ -129,13 +130,6 @@ static const TzDef kTimezones[] = {
 static const int kNumTimezones = sizeof(kTimezones) / sizeof(kTimezones[0]);
 
 // ---------------------------------------------------------------------------
-// Setup script log file path
-// ---------------------------------------------------------------------------
-
-static const char* kSetupLogPath =
-        "/data/data/org.lineageos.setupwizard/files/gammaos_setup.log";
-
-// ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -202,17 +196,13 @@ void NanoMenu::finishSetupWizard() {
     // settings after). The device is already fully installed by this point, so nothing
     // on the UI path depends on these completing this frame.
     std::thread([]() {
-        system("settings put global device_provisioned 1 2>/dev/null");
-        system("settings put secure user_setup_complete 1 2>/dev/null");
-        system("settings put secure tv_user_setup_complete 1 2>/dev/null");
+        // The platform's provisioning marks (Android's settings/locksettings commands, in
+        // order; nothing on Linux, where setup_done below is the mark: parity-01).
+        nanoseam::setupinstall::markProvisioned();
         // Re-apply the framework's default-enabled IME (stock SetupWizard would; nano
         // bypasses it, so normal Android would otherwise boot with no IME enabled).
-        // Also show the OSK even when a controller is misdetected as a hardware keyboard.
-        system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
         nanoseam::keyboards::reset();
         selectDefaultIme();   // after the reset, which would undo it
-        // Disable lockscreen (no swipe to unlock).
-        system("locksettings clear --old \"\" 2>/dev/null");
     }).detach();
 
     // Fast-path property for next boot
@@ -492,11 +482,9 @@ void NanoMenu::startSetupScript() {
     mSetupScriptRunning = true;
     mSetupLogExitRequested = false;
 
-    // Clear previous run state. The actual trigger fires from the log-tail thread once boot
-    // completion AND external-storage readiness are confirmed (see setupLogTailThreadFunc).
-    property_set("persist.gammaos.setupwizard_done", "0");
-    property_set("persist.gammaos.setupwizard_exit_code", "0");
-    property_set("persist.gammaos.setupwizard_run", "0");
+    // Clear previous run state. The actual trigger fires from the log-tail thread once the
+    // platform is ready for it (see setupLogTailThreadFunc; parity-01).
+    nanoseam::setupinstall::reset();
 
     // Start log tail thread (waits for storage, triggers setup.sh, then tails the log)
     mSetupLogThread = std::thread(&NanoMenu::setupLogTailThreadFunc, this);
@@ -524,9 +512,7 @@ void NanoMenu::setupLogTailThreadFunc() {
         int waited = 0;
         for (;;) {
             if (mSetupLogExitRequested) { mSetupScriptRunning = false; return; }
-            char bd[PROPERTY_VALUE_MAX] = {};
-            property_get("sys.boot_completed", bd, "0");
-            if (strcmp(bd, "1") == 0 && isPrimaryStorageReady()) break;
+            if (nanoseam::setupinstall::ready()) break;
             if (waited >= kStorageWaitMaxMs) {
                 ALOGW("NanoMenu: external storage not ready after %d ms, "
                       "running setup.sh anyway", waited);
@@ -540,19 +526,18 @@ void NanoMenu::setupLogTailThreadFunc() {
             mSetupLogLines.clear();
             mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_STARTING));
         }
-        // Storage is served: fire the init service now (0->1 edge matches the init trigger).
-        property_set("persist.gammaos.setupwizard_run", "0");
-        property_set("persist.gammaos.setupwizard_run", "1");
+        // Ready: start the platform's install step now (Android fires setup.sh; Linux's
+        // deferred boot work is what ready() waited for, so there is nothing to start).
+        nanoseam::setupinstall::start();
         ALOGI("NanoMenu: setup script triggered after storage-ready (waited %d ms)", waited);
     }
 
     while (!mSetupLogExitRequested) {
         // Check if script is done
-        char done[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.setupwizard_done", done, "0");
-        if (strcmp(done, "1") == 0) {
+        if (nanoseam::setupinstall::done()) {
             // Read any remaining log lines
-            FILE* f = fopen(kSetupLogPath, "r");
+            const std::string logPath = nanoseam::setupinstall::logPath();
+            FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "r");
             if (f) {
                 fseek(f, pos, SEEK_SET);
                 char line[1024];
@@ -573,7 +558,8 @@ void NanoMenu::setupLogTailThreadFunc() {
         }
 
         // Read new lines from log file
-        FILE* f = fopen(kSetupLogPath, "r");
+        const std::string logPath = nanoseam::setupinstall::logPath();
+        FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "r");
         if (f) {
             fseek(f, 0, SEEK_END);
             long len = ftell(f);

@@ -650,9 +650,6 @@ const char* const kSharedShellCommands[] = {
     // Android settings and system UI.
     "settings get global x",                                                               // SettingsTree:845
     "settings put global x 1",                                                             // SettingsTree:877
-    "ime reset",                                                                           // SetupWizard:209
-    "locksettings clear --old 1234",                                                       // SetupWizard:212
-    "settings put global device_provisioned 1 &",                                          // NanoMenu:4729
     "ime enable com.x/.Ime; ime set com.x/.Ime",                                           // Overlay:1513
     "settings get system font_scale",                                                      // Render:6259
     "cmd uimode night yes",                                                                // PS3Menu:12772
@@ -734,7 +731,6 @@ TEST_F(ShellGateTest, TheAuditedSharedCommandsAreDecidedAsReviewed) {
         "dumpsys activity",  "dumpsys notification",
         "gammaos-net bt",    "gammaos-net usb",
         "gammaos-net wifi",  "ime enable",
-        "ime reset",         "locksettings clear",
         "mkdir",             "pm enable",
         "pm list",           "pm path",
         "restorecon",        "screencap",

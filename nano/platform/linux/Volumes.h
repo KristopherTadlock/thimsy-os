@@ -52,6 +52,7 @@
 #include <string_view>
 #include <vector>
 
+#include "BootMarks.h"
 #include "NanoPlatform.h"
 
 namespace nanolinux {
@@ -144,12 +145,7 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 // (lib.sh's thimsy_mark, the seconds since boot as /proc/uptime gives them): deferred-start before the
 // first deferred script and deferred-done after the last. They stay for the boot, so a later Nano, and
 // a session started again (which scans by itself), find them there.
-struct DeferredMarks {
-    bool folder = false;     // the breadcrumbs' folder is there (S00base makes it at every boot)
-    bool done = false;       // deferred-done is there
-    double startedAt = -1;   // deferred-start's stamp; below 0 when it is not there or holds no number
-    double now = 0;          // the seconds since boot now
-};
+// DeferredMarks and readDeferredMarks are BootMarks.h's (shared with SetupInstall, parity-01).
 
 // How long after deferred-start a missing deferred-done is waited for: an rcD that was killed, or
 // hangs in a script, must not hold the seeding up for the whole boot.

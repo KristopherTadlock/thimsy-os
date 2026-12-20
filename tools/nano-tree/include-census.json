@@ -626,6 +626,7 @@
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/SecondScreen.h",
+    "nano:platform/seams/SetupInstall.h",
     "nano:platform/seams/Updater.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -1474,6 +1475,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoSetupTzLookup.h",
     "nano:platform/seams/Keyboards.h",
+    "nano:platform/seams/SetupInstall.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -2576,6 +2578,13 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/SetupInstall.cpp": {
+   "includes": [
+    "nano:NanoMenuUtils.h",
+    "nano:platform/seams/SetupInstall.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/firmware/ShaderCompile.cpp": {
    "includes": [
     "nano:platform/seams/ShaderCompile.h"
@@ -3014,6 +3023,12 @@
   "platform/host/SecondScreen.cpp": {
    "includes": [
     "nano:platform/seams/SecondScreen.h"
+   ]
+  },
+  "platform/host/SetupInstall.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/SetupInstall.h"
    ]
   },
   "platform/host/ShaderCompile.cpp": {
@@ -3540,6 +3555,13 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/SetupInstall.cpp": {
+   "includes": [
+    "nano:platform/linux/BootMarks.h",
+    "nano:platform/linux/SetupInstall.h",
+    "nano:platform/seams/SetupInstall.h"
+   ]
+  },
   "platform/linux/ShaderCompile.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -3638,6 +3660,7 @@
   "platform/linux/Volumes.cpp": {
    "includes": [
     "libthimsy:thimsy/json.h",
+    "nano:platform/linux/BootMarks.h",
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Volumes.h",
     "shim:compat/include/log/log.h",
@@ -3646,7 +3669,8 @@
   },
   "platform/linux/Volumes.h": {
    "includes": [
-    "nano:NanoPlatform.h"
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/BootMarks.h"
    ]
   },
   "platform/linux/WifiConfig.cpp": {
@@ -4481,6 +4505,16 @@
     "missing:Capabilities.h",
     "missing:Settings.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/setup_install_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:SetupInstall.h",
+    "missing:ShellGate.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/SetupInstall.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -8955,6 +8989,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/SetupInstall.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/ShaderCompile.cpp": {
    "modules": [
     "gammaos-nano"
@@ -10087,6 +10127,7 @@
    "platform/firmware/RgbFollow.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SecondScreen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SetupInstall.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
