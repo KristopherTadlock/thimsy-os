@@ -12258,12 +12258,23 @@ void NanoMenu::shaderLoadParams() {
 // (.shader_params.preset) names whose they are, and a preset changed by another route
 // (the Settings tree's row) while a compile runs leaves the previous preset's values
 // there, which a slider confirm would otherwise save into the new preset's override
-// file. The meta's rows are still offered at the preset's own values: on Android
-// SurfaceFlinger publishes the meta and nothing rewrites the owner, so refusing the
-// rows too could hide them for good. No owner file is the legacy case (before it
-// existed): the values are this preset's, as the migration reads them. An owner
-// there but unreadable: whose is unknown, and
-// nothing is overlaid.
+// file. No owner file is the legacy case (before it existed): the values are this
+// preset's, as the migration reads them. An owner there but unreadable: whose is
+// unknown, and nothing is overlaid.
+//
+// When the overlay is skipped the rows must still hold this preset's whole set of
+// values, or a slider confirm saves (or, at the default, unlinks) its override file
+// from the meta's defaults alone and the saved values are lost. So the preset's own
+// override file is loaded instead: its values over the defaults are the whole set,
+// and a confirm writes them all back. With no override file the defaults are the
+// whole set. With one there but unreadable or not this preset's valid file, the
+// saved values are unknown and no confirm may write over them (as the migration
+// leaves a bad file alone): the rows are not offered at all, which the submenu
+// shows as still loading, until Reset (which deletes the file) or a pick of the
+// preset (which rewrites .shader_params from it, bad file as none) clears it. The
+// rows are otherwise still offered: on Android SurfaceFlinger publishes the meta
+// and nothing rewrites the owner, so refusing them whenever the owner names
+// another preset could hide them for good.
 void NanoMenu::loadShaderParamMeta() {
     mShaderParams.clear();
     const std::string canonical = shaderCanonicalPreset(
@@ -12292,18 +12303,47 @@ void NanoMenu::loadShaderParamMeta() {
         mShaderParams.push_back(sp);
     }
     fclose(f);
-    // Overlay current overrides: the value the chains use, unclamped, as they read it.
-    FILE* v = overlay ? fopen(kShaderValsPath, "r") : nullptr;
-    if (v) {
-        std::string text;
-        size_t got;
-        while ((got = fread(line, 1, sizeof(line), v)) > 0) text.append(line, got);
-        fclose(v);
+    // Overlay a set of id=value lines on the rows: the value the chains use,
+    // unclamped, as they read it.
+    auto applyValues = [this](const std::string& text) {
         size_t pos = 0;
         char id[GS_PARAM_ID_MAX];
         float val = 0.0f;
         while (gs_param_values_next(text.data(), text.size(), &pos, id, sizeof(id), &val))
             for (auto& sp : mShaderParams) if (sp.id == id) { sp.cur = val; break; }
+    };
+    bool valuesApplied = false;
+    if (overlay) {
+        std::string text;
+        if (shaderReadSmallFile(kShaderValsPath, &text)) {
+            applyValues(text);
+            valuesApplied = true;
+        }
+        // No values file to read whole (deleted, unreadable, or a write of
+        // it failed after the owner was named): the defaults alone are not
+        // the whole set either, so fall through to the override file as
+        // when the overlay is skipped.
+    }
+    if (!valuesApplied && !canonical.empty()) {
+        // This preset's own saved values instead (see above).
+        const std::string path = shaderOverridePath(canonical);
+        struct stat ost;
+        if (stat(path.c_str(), &ost) == 0) {
+            std::string text;
+            if (!shaderReadSmallFile(path, &text) ||
+                !gs_override_valid(text.data(), text.size(), canonical.c_str())) {
+                mShaderParams.clear();
+                mShaderParamsPreset.clear();
+                return;
+            }
+            std::string values(text.size() + 1, '\0');
+            const int n = gs_override_values_text(text.data(), text.size(),
+                                                  canonical.c_str(), &values[0], values.size());
+            if (n > 0) {
+                values.resize((size_t)n);
+                applyValues(values);
+            }
+        }
     }
 }
 
