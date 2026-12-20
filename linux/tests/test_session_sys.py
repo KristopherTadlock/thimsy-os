@@ -378,16 +378,26 @@ class TestD15Swap(WorldCase):
         self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/root/swapfile"]])
         self.assertTrue((self.w.root / "storage/.config/thimsy/root/swapfile").exists())
 
-    def test_a_kept_file_from_an_earlier_image_is_moved_into_root(self) -> None:
-        # swapfile and swapfile.mb in the config folder itself, as an earlier image left
-        # them: moved into root/ and turned on again at the same size, not made again.
+    def test_a_kept_file_in_the_config_folder_is_not_adopted(self) -> None:
+        # swapfile and swapfile.mb in the config folder itself are not moved
+        # into root/, however root's they look: hard links nano planted to a
+        # root:nano file there (persist.lock) pass thimsy_own_file, and
+        # adopting that inode would swapon a file nano still holds. A new
+        # file is made in root/; the planted names are dropped with the old
+        # ones and the file they named keeps its contents and mode.
         cfg = self.w.root / "storage/.config/thimsy"
-        write_lf(cfg / "swapfile", str(128 * 1048576) + "\n")
-        write_lf(cfg / "swapfile.mb", "128\n")
+        write_lf(cfg / "persist.lock", "128\n")
+        os.chmod(str(cfg / "persist.lock"), 0o660)
+        os.link(str(cfg / "persist.lock"), str(cfg / "swapfile"))
+        os.link(str(cfg / "persist.lock"), str(cfg / "swapfile.mb"))
         self.want("512")        # room for 128, as in test_room_decides_the_size
         self.run_start()
-        self.assertEqual(calls_of(self.w, "fallocate"), [])
+        self.assertEqual(calls_of(self.w, "fallocate"),
+                         [["-l", str(128 * 1048576), "/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/root/swapfile"]])
+        self.assertEqual((cfg / "persist.lock").read_text(encoding="utf-8"), "128\n")
+        self.assertEqual((cfg / "persist.lock").stat().st_mode & 0o777, 0o660)
+        self.assertEqual((cfg / "persist.lock").stat().st_nlink, 1)
         self.assertFalse((cfg / "swapfile").exists())
         self.assertFalse((cfg / "swapfile.mb").exists())
         self.assertTrue((cfg / "root/swapfile").is_file())
