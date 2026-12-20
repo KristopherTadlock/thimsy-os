@@ -36,10 +36,13 @@
 # after this one. In root/ nano can make no name. The kept file is
 # still used again only while both names are root's own regular files
 # (thimsy_own_file), and a new one is made by removing the old name and
-# creating the file with noclobber, 0600. A kept file an earlier image
-# left in the config folder itself is moved in, only while both names
-# are root's own files (the sticky bit keeps nano from replacing
-# either between the check and the move).
+# creating the file with noclobber, 0600.
+# A file an earlier image left in the config folder itself is not moved
+# in: thimsy_own_file cannot tell root's own file from a hard link nano
+# planted to a root file it may read and write (persist.lock, root:nano
+# 0660 in the same folder), and adopting that inode would hand root a
+# file nano still holds. The old name is left where it is, unused: a swap
+# file is made again in root/ instead.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D15swap
@@ -103,14 +106,6 @@ root_dir() {
 	mkdir -p "$THIMSY_CONFIG_ROOT" 2>/dev/null
 	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
 		chmod g-s "$THIMSY_CONFIG_ROOT"
-}
-
-# migrate_old: a kept file an earlier image left in the config folder
-# itself, moved into root/ (see the header).
-migrate_old() {
-	[ -e "$SWAPFILE" ] || [ -L "$SWAPFILE" ] && return 0
-	thimsy_own_file "$OLD_SWAPFILE" && thimsy_own_file "$OLD_SIZEFILE" || return 0
-	mv "$OLD_SWAPFILE" "$SWAPFILE" && mv "$OLD_SIZEFILE" "$SIZEFILE"
 }
 
 remove() {
@@ -201,7 +196,6 @@ start() {
 	storage_type
 	[ "$STORAGE_TYPE" = ext4 ] || fail "the data partition is not mounted"
 	root_dir || fail "the swap folder is not root's own"
-	migrate_old || :
 	for _t in "$MKSWAP" "$SWAPON" "$SWAPOFF" "$FALLOCATE" "$DF"; do
 		command -v "$_t" > /dev/null 2>&1 || fail "${_t##*/} is missing"
 	done

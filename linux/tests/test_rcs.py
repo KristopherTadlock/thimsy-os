@@ -2058,15 +2058,21 @@ class TestD62(WorldCase):
         self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
         self.assertEqual((cfg / "root/firmware-check.key").read_text(encoding="utf-8"),
                          "0.1.0-alpha1 4\n")
-        # A key an earlier image left in the config folder itself is moved into root/ and
-        # still skips its pack.
+        # A key in the config folder itself is not adopted, however root's
+        # it looks: a hard link nano planted to a root:nano file there
+        # (persist.lock) passes thimsy_own_file, and a key naming this pack
+        # would skip the check. The pack is checked again and the old name
+        # is left where it is.
         (cfg / "firmware-check.key").unlink()
-        write_lf(cfg / "firmware-check.key", "0.1.0-alpha1 5\n")
+        write_lf(cfg / "persist.lock", "0.1.0-alpha1 5\n")
+        os.link(str(cfg / "persist.lock"), str(cfg / "firmware-check.key"))
         (cfg / "root/firmware-check.key").unlink()
         self.manifest(5)
         self.w.run(self.D62, "start")
-        self.assertEqual(self.hashes(), 6)            # pack 5 was not checked again
-        self.assertFalse((cfg / "firmware-check.key").exists())
+        self.assertEqual(self.hashes(), 9)            # pack 5 was checked again
+        self.assertEqual((cfg / "firmware-check.key").read_text(encoding="utf-8"),
+                         "0.1.0-alpha1 5\n")
+        self.assertEqual((cfg / "persist.lock").stat().st_nlink, 2)
         self.assertEqual((cfg / "root/firmware-check.key").read_text(encoding="utf-8"),
                          "0.1.0-alpha1 5\n")
 
@@ -2748,7 +2754,7 @@ class TestD20Sound(WorldCase):
     def test_the_arcs_card_one_behind_hdmi(self) -> None:
         self.device("1", "rk817_ext")
         self.cards("hdmisound", "rk817ext")
-        self.w.write("storage/.config/thimsy/asound.state", "state\n")
+        self.w.write("storage/.config/thimsy/root/asound.state", "state\n")
         self.w.run(self.D20, "start")
         self.assertEqual(self.alsactl(), [["-f", "/storage/.config/thimsy/root/asound.state", "restore"]])
         self.assertEqual(self.kmsg(), "")
@@ -2759,7 +2765,7 @@ class TestD20Sound(WorldCase):
     def test_no_card_index_is_card_zero(self) -> None:
         self.device(None, None)
         self.cards("rk817ext")
-        self.w.write("storage/.config/thimsy/asound.state", "state\n")
+        self.w.write("storage/.config/thimsy/root/asound.state", "state\n")
         self.w.run(self.D20, "start")
         self.assertEqual(len(self.alsactl()), 1)
         self.assertEqual(self.kmsg(), "")
@@ -2786,7 +2792,7 @@ class TestD20Sound(WorldCase):
     def test_a_bad_index_falls_back_to_card_zero(self) -> None:
         self.device("one", None)
         self.cards("rk817ext")
-        self.w.write("storage/.config/thimsy/asound.state", "state\n")
+        self.w.write("storage/.config/thimsy/root/asound.state", "state\n")
         self.w.run(self.D20, "start")
         self.assertEqual(len(self.alsactl()), 1)
         self.assertIn("audio.card_index 'one' is not a card number", self.w.boot_log())
@@ -2822,15 +2828,19 @@ class TestD20Sound(WorldCase):
         self.assertTrue(state.is_file() and not state.is_symlink())
         self.assertEqual(state.stat().st_mode & 0o777, 0o600)
         self.assertEqual(victim.read_text(encoding="utf-8"), "state\n")
-        # A state an earlier image left in the config folder itself is moved into root/.
+        # A state in the config folder itself is not adopted, however
+        # root's it looks: a hard link nano planted to a root:nano file
+        # there passes thimsy_own_file. The defaults are used, the old
+        # name is left where it is, and no state appears in root/.
         state.unlink()
-        write_lf(cfg / "asound.state", "state\n")
+        write_lf(cfg / "persist.lock", "state\n")
+        os.link(str(cfg / "persist.lock"), str(cfg / "asound.state"))
         self.w.clear_calls()
         self.w.run(self.D20, "start")
-        self.assertEqual(self.alsactl(),
-                         [["-f", "/storage/.config/thimsy/root/asound.state", "restore"]])
-        self.assertFalse((cfg / "asound.state").exists())
-        self.assertEqual(state.read_text(encoding="utf-8"), "state\n")
+        self.assertEqual(self.alsactl(), [])          # not restored from the old place
+        self.assertEqual((cfg / "asound.state").read_text(encoding="utf-8"), "state\n")
+        self.assertEqual((cfg / "persist.lock").stat().st_nlink, 2)
+        self.assertFalse(state.exists())
 
 
 class TestD35Bluetooth(WorldCase):
