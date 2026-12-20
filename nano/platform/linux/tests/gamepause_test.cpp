@@ -144,6 +144,22 @@ TEST_F(GamePauseTest, PauseClosesTheGateAndResumeOpensItFirst) {
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage resume"}));
 }
 
+TEST_F(GamePauseTest, ResumeTargetResumesOnlyThatGame) {
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    p->pause("retroarch", 42, kMenu);
+    p->resumeTarget("ppsspp", 42);      // another game: left held
+    p->resumeTarget("retroarch", 43);   // another process of it: left held
+    EXPECT_TRUE(p->paused());
+    EXPECT_TRUE(p->held("retroarch", 42));
+    p->resumeTarget("retroarch", 42);
+    EXPECT_FALSE(p->paused());
+    p->resumeTarget("retroarch", 42);   // nothing outstanding: nothing sent
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage resume"}));
+}
+
 TEST_F(GamePauseTest, CloseGameOpensTheGateAndSendsNoResume) {
     // abandon, with the exit key (a launch over the game and the overlay-home quit, where the
     // overlay stays up; the microSD move's RetroArch stop) or without (a force-stop): the gate opens so

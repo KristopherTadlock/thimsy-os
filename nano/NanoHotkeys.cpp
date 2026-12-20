@@ -113,7 +113,6 @@ std::set<std::string> runningPackages() {
     closedir(d);
     return out;
 }
-}
 
 // RetroArch's packages: its profile's, else the builds Thimsy knows.
 std::vector<std::string> retroarchPackages(const std::vector<Profile>& profiles) {
@@ -407,6 +406,8 @@ long msSince(const struct timespec& t0) {
     clock_gettime(CLOCK_MONOTONIC, &t1);
     return (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
 }
+
+}  // namespace
 
 std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
     std::map<std::string, Profile> byId;
