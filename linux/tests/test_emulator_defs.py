@@ -240,9 +240,18 @@ def core_hidden(defs, core, family, ram):
     return named
 
 
+# Cores no tier ships (parity-03): their retroarch.json defaults are skipped as not
+# installed, and the standalone defaults (mupen64plus, flycast) are the effective ones.
+# yabasanshiro likewise: Saturn on the weak families waits for #119's standalone.
+NOT_SHIPPED_CORES = {"mupen64plus_next", "flycast", "yabasanshiro"}
+
+
 def image_defaults(defs, family, ram):
     """Emulators.cpp's imageDefaultsFor over the shipped definitions, in their load order (file
-    name order): system -> "core:<name>" or the standalone's package."""
+    name order): system -> "core:<name>" or the standalone's package. Only installed
+    candidates count (parity-03; a core in NOT_SHIPPED_CORES is not in the image, every
+    standalone named here is); a device-specific default wins over a plain one, then
+    RetroArch's definition over another, then file order."""
     picks = {}
     for name in sorted(defs):
         d = defs[name]
@@ -253,14 +262,15 @@ def image_defaults(defs, family, ram):
             if specific and not applies(e["devices"], family, ram):
                 continue
             if "core" in e:
-                if core_hidden(defs, e["core"], family, ram):
+                if e["core"] in NOT_SHIPPED_CORES or core_hidden(defs, e["core"], family, ram):
                     continue
                 value = "core:" + e["core"]
             else:
                 value = d["packages"][0] if d.get("packages") else "emu:" + d["id"]
             system = e["system"].lower()
-            if system not in picks or (specific and not picks[system][1]):
-                picks[system] = (value, specific)
+            rank = (specific, d["id"] == "retroarch")
+            if system not in picks or rank > picks[system][1]:
+                picks[system] = (value, rank)
     return {s: v for s, (v, _) in picks.items()}
 
 
@@ -282,11 +292,12 @@ class DefaultsTest(unittest.TestCase):
     # OA-67's light defaults, plus the image's other systems' cores (CU-CORES-2).
     LIGHT = {
         "nes": "core:fceumm", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
-        "gba": "core:mgba", "n64": "core:mupen64plus_next", "nds": "com.dsemu.drastic",
+        "gba": "core:mgba", "n64": "org.mupen64plusae.v3.fzurita", "nds": "core:melondsds",
         "genesis": "core:genesis_plus_gx", "megadrive": "core:genesis_plus_gx",
         "mastersystem": "core:genesis_plus_gx", "gamegear": "core:genesis_plus_gx",
         "segacd": "core:genesis_plus_gx", "sega32x": "core:picodrive", "psx": "core:pcsx_rearmed",
-        "dreamcast": "core:flycast", "naomi": "core:flycast", "atomiswave": "core:flycast",
+        "dreamcast": "com.flycast.emulator", "naomi": "com.flycast.emulator",
+        "atomiswave": "com.flycast.emulator",
         "psp": "org.ppsspp.ppsspp", "arcade": "core:mame2003_plus", "mame": "core:mame2003_plus",
         "fbneo": "core:fbneo", "scummvm": "org.scummvm.scummvm", "ports": "emu:portmaster",
         "ngp": "core:mednafen_ngp", "ngpc": "core:mednafen_ngp", "pcengine": "core:mednafen_pce_fast",
@@ -294,7 +305,8 @@ class DefaultsTest(unittest.TestCase):
         "atarilynx": "core:mednafen_lynx", "colecovision": "core:gearcoleco", "msx": "core:bluemsx",
         "virtualboy": "core:mednafen_vb", "wonderswan": "core:mednafen_wswan",
         "wonderswancolor": "core:mednafen_wswan", "pico8": "core:fake08", "3do": "core:opera",
-        "saturn": "core:yabasanshiro",
+        # No saturn: yabasanshiro is not shipped, so only the Beetle families below get one
+        # until #119 (parity-03).
     }
 
     @classmethod
@@ -329,13 +341,23 @@ class DefaultsTest(unittest.TestCase):
             self.assertIn(s, self.LIGHT, s)
 
     def test_one_plain_default_per_system(self):
-        """Two plain defaults for one system would make the files' name order decide."""
+        """Two plain defaults for one system would make the files' name order decide, except
+        parity-03's ordered fallbacks: RetroArch's core default (not shipped) and the
+        standalone that is the effective default."""
         seen = {}
+        fallbacks = {"n64", "dreamcast", "naomi", "atomiswave", "nds"}
         for name, d in self.defs.items():
             for e in d.get("defaults", []):
-                if "devices" not in e:
+                if "devices" not in e and e["system"] not in fallbacks:
                     self.assertNotIn(e["system"], seen, "%s and %s" % (seen.get(e["system"]), name))
                     seen[e["system"]] = name
+        for system in fallbacks:
+            names = [name for name, d in self.defs.items()
+                     for e in d.get("defaults", [])
+                     if e["system"] == system and "devices" not in e]
+            want = {"n64": ["mupen64plus", "retroarch"],
+                    "nds": ["drastic", "retroarch"]}.get(system, ["flycast", "retroarch"])
+            self.assertEqual(sorted(names), want, system)
 
     def test_a_default_names_its_core_only_in_retroarchs_definitions(self):
         for name, d in self.defs.items():

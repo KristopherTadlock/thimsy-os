@@ -146,13 +146,17 @@ constexpr size_t kMaxImageDefaults = 64;
 bool parseImageDefaults(const std::string& text, android::nanoemudefs::Kind kind, std::vector<ImageDefault>* out,
                         std::string* error);
 
-// The image's default emulator for each system on this device (CU-CORES-1): the image's
-// definitions only (a user definition's defaults are never read), each shown on the device
-// (visibleOn), their files read again under `root` for the list. Per system the first default for
-// the device, in the definitions' order, except that one with a devices block wins over one
-// without. A default's devices block applies only where the facts it names are known and match
-// (unlike visibleOn, where an unknown fact hides nothing), so an unknown device gets the plain
-// defaults. A core default whose core the device hides (coreHiddenOn) is left out. In Nano's terms:
+// The image's default emulator for each system on this device (CU-CORES-1, parity-03): the
+// image's definitions only (a user definition's defaults are never read), each shown on the
+// device (visibleOn), their files read again under `root` for the list. A default counts only
+// when its emulator is installed on this image: a core default when the core file is in its
+// definition's core folder and the core is not hidden on this device (coreHiddenOn), a
+// standalone default when its program is installed. Per system, among the installed
+// candidates: one with a devices block wins over one without, then RetroArch's definition
+// over another, then the definitions' order. A default's devices block applies only where
+// the facts it names are known and match (unlike visibleOn, where an unknown fact hides
+// nothing), so an unknown device gets the plain defaults. A system with no installed
+// candidate gets no default. In Nano's terms:
 // a core as "<core>_libretro_android.so", the definition's own emulator as its first package, else
 // "emu:<id>". Reads files: called on Nano's first run, never per frame.
 std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<android::nanoemudefs::Definition>& defs,
