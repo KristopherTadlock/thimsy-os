@@ -847,6 +847,17 @@ class Emulators {
     virtual bool coreInstalled(const std::string& coreSo) = 0;
     // The standalone emulator `package` can run here. True for "": no app to check.
     virtual bool appInstalled(const std::string& package) = 0;
+    // Whether the emulator catalog counts the standalone `package` as ready to pick, given
+    // whether Android's package list names it (`inPackageList`). The firmware: the list alone,
+    // as the catalog always counted it -- appInstalled() fails open when the list cannot be
+    // read, which must not make every standalone look ready on Android. Linux has no package
+    // list, so its runnable definitions answer instead (CU-YABA2-LINUX-1).
+    virtual bool catalogAppReady(const std::string& package, bool inPackageList) = 0;
+    // Whether a system Nano adds by itself (a split-off folder, the auto-add heal) starts with
+    // the image's default emulator when that can run, rather than the first ready catalog entry.
+    // Linux: yes, its defaults are the definitions' (Saturn's is the YabaSanshiro 2 standalone,
+    // CU-YABA2-LINUX-1). The firmware: no, Android's auto-add pick is unchanged.
+    virtual bool autoAddTakesImageDefault() = 0;
     // The image's default emulator for each system it has one for, which Nano writes into the
     // device's store of defaults on its first run (OA-38). Empty when the image's defaults are the
     // systems shared code already reads: the firmware's are the build's nano_systems.json, else

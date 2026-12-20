@@ -40,6 +40,10 @@ struct FakeEmulatorsConfig {
     // applications(), as listed; unset: nullopt, the firmware's answer (Nano lists the apps; W40-D10).
     std::optional<std::vector<nanoplat::ListedApp>> applications;
     std::vector<nanoplat::PlatformSystem> platformSystems;   // platformSystems(), as listed
+    // catalogAppReady() beyond the package list (Linux's answer); false: the firmware's.
+    bool catalogAppReadyBeyondList = false;
+    // autoAddTakesImageDefault() (Linux's answer); false: the firmware's.
+    bool autoAddImageDefault = false;
 };
 
 std::unique_ptr<nanoplat::Emulators> makeFakeEmulators(FakeEmulatorsConfig config);

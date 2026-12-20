@@ -238,9 +238,13 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
                                                  for x in vols):
             raise ScenarioError("%s: boot.volumes lists drives, each with an \"id\" (FakeVolumes.h)" % where)
         emus = v.get("emulators", {})
-        if not isinstance(emus, dict) or set(emus) - {"cores", "apps", "defaults"} or \
-                not all(isinstance(emus.get(k, []), list) for k in ("cores", "apps", "defaults")):
-            raise ScenarioError("%s: boot.emulators takes the lists cores, apps and defaults (FakeEmulators.h)"
+        if not isinstance(emus, dict) or \
+                set(emus) - {"cores", "apps", "defaults", "catalog_app_ready", "auto_add_image_default"} or \
+                not all(isinstance(emus.get(k, []), list) for k in ("cores", "apps", "defaults")) or \
+                not all(isinstance(emus.get(k, False), bool)
+                        for k in ("catalog_app_ready", "auto_add_image_default")):
+            raise ScenarioError("%s: boot.emulators takes the lists cores, apps and defaults and the "
+                                "booleans catalog_app_ready and auto_add_image_default (FakeEmulators.h)"
                                 % where)
         caps = v.get("caps", {})
         if caps == "linux":

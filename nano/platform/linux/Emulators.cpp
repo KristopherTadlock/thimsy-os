@@ -174,6 +174,13 @@ class LinuxEmulators : public nanoplat::Emulators {
         return runnableDefinition(defs(), package, facts_, root_) != nullptr;
     }
 
+    // No package list here: a runnable definition is what makes a standalone ready to pick.
+    bool catalogAppReady(const std::string& package, bool inPackageList) override {
+        return inPackageList || appInstalled(package);
+    }
+
+    bool autoAddTakesImageDefault() override { return true; }   // the definitions' defaults
+
     std::vector<nanoplat::SystemEmulator> imageDefaults() override {
         std::lock_guard<std::mutex> lock(defaultsMu_);
         if (!defaultsRead_) {

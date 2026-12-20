@@ -76,6 +76,11 @@ TEST(FakeEmulators, AnswersFromTheLists) {
     EXPECT_TRUE(e->appInstalled("org.ppsspp.ppsspp"));
     EXPECT_FALSE(e->appInstalled("com.dsemu.drastic"));
     EXPECT_TRUE(e->appInstalled(""));
+    // Unscripted, the catalog answers are the firmware's: the package list
+    // alone, and no image-default auto-add pick (Android unchanged).
+    EXPECT_FALSE(e->catalogAppReady("org.ppsspp.ppsspp", false));
+    EXPECT_TRUE(e->catalogAppReady("org.ppsspp.ppsspp", true));
+    EXPECT_FALSE(e->autoAddTakesImageDefault());
     ASSERT_EQ(e->imageDefaults().size(), 1u);
     EXPECT_EQ(e->imageDefaults()[0].system, "snes");
 }
@@ -89,6 +94,26 @@ TEST(FakeEmulators, NothingListedNothingRuns) {
     EXPECT_FALSE(e->padActionApps().has_value());   // the firmware's answer: Nano lists the apps
     EXPECT_FALSE(e->applications().has_value());    // the same for Applications (W40-D10)
     EXPECT_TRUE(e->platformSystems().empty());
+}
+
+TEST(FakeEmulators, CatalogAnswersScriptedAsLinux) {
+    FakeEmulatorsConfig cfg;
+    cfg.apps = {"org.ppsspp.ppsspp"};
+    cfg.catalogAppReadyBeyondList = true;
+    cfg.autoAddImageDefault = true;
+    std::unique_ptr<nanoplat::Emulators> e = makeFakeEmulators(cfg);
+    EXPECT_TRUE(e->catalogAppReady("org.ppsspp.ppsspp", false));
+    EXPECT_FALSE(e->catalogAppReady("com.dsemu.drastic", false));
+    EXPECT_TRUE(e->autoAddTakesImageDefault());
+    // And the host config scripts them.
+    HostConfig c;
+    std::string err;
+    ASSERT_TRUE(parseHostConfig(
+            R"({"emulators": {"catalog_app_ready": true, "auto_add_image_default": true}})", &c, &err))
+        << err;
+    EXPECT_TRUE(c.emulators.catalogAppReadyBeyondList);
+    EXPECT_TRUE(c.emulators.autoAddImageDefault);
+    EXPECT_FALSE(parseHostConfig(R"({"emulators": {"catalog_app_ready": "yes"}})", &c, &err));
 }
 
 TEST(FakeEmulators, PerAppActionsAppsAsListed) {

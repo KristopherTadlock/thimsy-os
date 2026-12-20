@@ -43,6 +43,12 @@ class FirmwareEmulators : public Emulators {
  public:
     bool coreInstalled(const std::string& coreSo) override;
     bool appInstalled(const std::string& pkg) override;
+    // Android's catalog readiness is the package list alone, as before Linux's definitions
+    // existed; appInstalled()'s fail-open must not leak into it.
+    bool catalogAppReady(const std::string& /*package*/, bool inPackageList) override {
+        return inPackageList;
+    }
+    bool autoAddTakesImageDefault() override { return false; }   // Android's pick is unchanged
     std::vector<SystemEmulator> imageDefaults() override { return {}; }
     bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
     std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults
