@@ -466,8 +466,9 @@ persist_files() {
 # no name at all: in the config folder itself a link to a FIFO planted
 # between a removal and a noclobber create would block that create
 # (ash stats through the link), and alsactl would write through a
-# planted asound.state.new. Their scripts check root/ again and move
-# a root file an earlier image left in the config folder into it.
+# planted asound.state.new. Their scripts check root/ again; a file an
+# earlier image left in the config folder is not moved in (a hard link
+# nano planted to a root:nano file there would pass thimsy_own_file).
 config_names() {
 	[ -d "$THIMSY_CONFIG" ] || return 0
 	_rc=0
