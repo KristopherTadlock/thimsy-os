@@ -64,12 +64,31 @@ inline bool swapsAxes(int deg) {
 // The other half of that fragment-space turn (NanoMenuEffects.cpp): coordSwap alone samples a
 // quarter turn the other way, so a 90-degree turn needs the half turn (both axis flips) on top of
 // the swap, and a 180-degree turn is the half turn alone; 0 and 270 need neither. This is the
-// force-SurfaceFlinger branch's table (its q == 1 and q == 2), device-verified there. On the
-// DRM-direct home it is applied only with the Screen Orientation row's home turn (CU-W40-D4-5):
-// with no home turn the install angle's fragment turn stays nano-144's, swap alone.
+// force-SurfaceFlinger branch's table (its q == 1 and q == 2), device-verified there.
 inline bool effectHalfTurn(int deg) {
     const int d = normalized(deg);
     return d == 90 || d == 180;
+}
+
+// The half turn a turned DRM-direct home adds (CU-W40-D4-5), on top of the swap, which already
+// follows the content turn (install + home turn). With no home turn there is none: the install
+// angle's fragment turn stays nano-144's, swap alone, PRIME and user flips XORed in as before.
+// A home turn must leave the sampling at each logical point what the unturned home gave it, and
+// the panel matrix the home turn is composed with (turnedFirst) reverses the turn's sense
+// whenever it is a reflection or the swap already transposes the axes: a quarter-turned install
+// (the swap), an odd number of user panel flips, and the PRIME Y-flip, which the matrix carries
+// only at a 0-degree install (drmBuildInstallMatrix; at a turned install it is in the shader's
+// uYFlip alone, the same at every home turn, so it cancels). Each of those reverses which
+// quarter turn of the home needs the half turn; a half-turned home always does. So on a
+// landscape panel on the zero-copy path (install 0, PRIME flip) the half turn is at home turns
+// 180 and 270, not the force-SurfaceFlinger table's 90 and 180.
+inline bool effectHalfTurnForHomeTurn(int installDeg, int homeTurnDeg, bool primeYFlip,
+                                      bool flipH, bool flipV) {
+    const int install = normalized(installDeg);
+    const int home = normalized(homeTurnDeg);
+    if (home == 0) return false;
+    const bool reversed = swapsAxes(install) ^ flipH ^ flipV ^ (primeYFlip && install == 0);
+    return effectHalfTurn(reversed ? -home : home);
 }
 
 // The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the
