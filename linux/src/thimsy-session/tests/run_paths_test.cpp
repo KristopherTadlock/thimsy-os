@@ -204,6 +204,24 @@ TEST(RunPaths, ALogFileIsMadeForItsUserInAnOwnerOnlyFolderOnly) {
     ASSERT_TRUE(giveFileIn(t.p("log"), "fifo.log", geteuid(), getegid(), 0644, &err)) << err;
     ASSERT_EQ(mkdir(t.p("log/dir.log").c_str(), 0755), 0);
     ASSERT_TRUE(giveFileIn(t.p("log"), "dir.log", geteuid(), getegid(), 0644, &err)) << err;
+    // Another owner's regular file renamed in (one name, no link): never
+    // handed over. It is dropped and the log remade as uid's, empty; the
+    // renamed inode is not the log. (Root only: the test must chown.)
+    if (geteuid() == 0) {
+        t.write("props-secret", "root's\n");
+        struct stat before;
+        ASSERT_EQ(stat(t.p("props-secret").c_str(), &before), 0);
+        ASSERT_EQ(rename(t.p("props-secret").c_str(), t.p("log/renamed.log").c_str()), 0);
+        ASSERT_TRUE(giveFileIn(t.p("log"), "renamed.log", 1000, 1000, 0644, &err)) << err;
+        ASSERT_EQ(stat(t.p("log/renamed.log").c_str(), &st), 0);
+        EXPECT_EQ(st.st_uid, 1000u);
+        EXPECT_NE(st.st_ino, before.st_ino);
+        text.clear();
+        ASSERT_TRUE(readRegularIn(t.p("log"), "renamed.log", 64, &text, &err)) << err;
+        EXPECT_EQ(text, "");
+        // And a file already uid's keeps its contents (nano.log above, as
+        // the test's own user): only its mode is set.
+    }
     // A folder others can write is nobody's own: a file there could be swapped under root. (The
     // folder Nano's logs live in is nano's own 0700, which onlyOwnerWrites takes; a test running
     // as one user cannot make a folder another user's to show it.)
