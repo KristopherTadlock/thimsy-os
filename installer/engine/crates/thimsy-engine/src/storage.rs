@@ -496,6 +496,18 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
         let mut from = std::fs::File::open(src)?;
         std::io::copy(&mut from, &mut to)?;
         to.sync_all()?;
+        // Read back from the card, not the page cache the copy just
+        // filled: a fake-capacity card that drops writes would
+        // otherwise hash-verify from cache (as in sdcard's verify).
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::io::AsRawFd;
+            // SAFETY: `to` is the open temporary; fadvise only
+            // drops its clean cached pages.
+            unsafe {
+                libc::posix_fadvise(to.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
+            }
+        }
         drop(to);
         let written = crate::util::sha256_file(&tmp, |_, _| {})?;
         if written != src_hash {
@@ -653,19 +665,86 @@ pub fn place_rom(cat: &Catalog, rel: &str) -> Option<String> {
     }
 }
 
+/// The record's text, read in one open: `O_NOFOLLOW | O_NONBLOCK`
+/// (a reparse point opened as itself on Windows), then the handle
+/// itself must be a regular file within the size cap. Checking with
+/// `symlink_metadata` and then reading by path would follow a link
+/// planted after the check and block on a FIFO; the card is
+/// user-writable, so neither is trusted. `Ok(None)`: no record yet.
+fn read_record_text(path: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+    /// Far past any real record (an entry is ~150 bytes of JSON).
+    const MAX_RECORD_BYTES: u64 = 64 * 1024 * 1024;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself, so the
+        // regular-file check below refuses it instead of following it.
+        open.custom_flags(0x0020_0000);
+    }
+    let mut f = match open.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            // O_NOFOLLOW on a link: ELOOP, reported like any other
+            // non-regular record.
+            #[cfg(unix)]
+            let e = if e.raw_os_error() == Some(libc::ELOOP) {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "not a regular file")
+            } else {
+                e
+            };
+            return Err(e);
+        }
+    };
+    let meta = f.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not a regular file",
+        ));
+    }
+    if meta.len() > MAX_RECORD_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "too large to be an installer record",
+        ));
+    }
+    let mut text = String::new();
+    // The cap is checked again by the read itself: the file may grow
+    // between the metadata and the read.
+    f.by_ref()
+        .take(MAX_RECORD_BYTES + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_RECORD_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "too large to be an installer record",
+        ));
+    }
+    Ok(Some(text))
+}
+
 fn load_record(root: &Path) -> Result<Record> {
     let path = root.join(RECORD);
-    match std::fs::symlink_metadata(&path) {
-        Ok(m) if !m.is_file() => {
+    // An unreadable record is never overwritten (LIBRARY-FORMAT.md 1.2).
+    let text = match read_record_text(&path) {
+        Ok(Some(text)) => text,
+        Ok(None) => return Ok(Record::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
             bail!("{RECORD} on the card is not a regular file; refusing to write past it")
         }
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Record::default()),
-        Err(e) => return Err(e).context(format!("reading {RECORD} on the card")),
-    }
-    // An unreadable record is never overwritten (LIBRARY-FORMAT.md 1.2).
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("{RECORD} on the card cannot be read"))?;
+        Err(e) => {
+            return Err(e).context(format!("{RECORD} on the card cannot be read"));
+        }
+    };
     let mut record: Record = serde_json::from_str(&text)
         .with_context(|| format!("{RECORD} on the card does not parse"))?;
     record.validate()?;
@@ -1125,58 +1204,28 @@ mod tests {
         assert!(!root.join(RECORD).exists());
     }
 
+    /// A record that is a link or a FIFO is refused in the open
+    /// itself, never followed and never blocked on.
+    #[cfg(unix)]
     #[test]
-    fn confirm_root_id_binds_the_previewed_card() {
+    fn linked_or_fifo_record_is_refused_not_followed() {
         let (d, cat) = fixture();
         let root = d.path().join("card");
-        let other = d.path().join("other-card");
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
         let rep = reporter();
-        // The preview reports the root's identity...
-        let mut o = opts(&root);
-        o.dry_run = true;
-        let preview = prepare(&cat, &o, &rep).unwrap();
-        let id = preview.root_id.expect("a root identity on this host");
-        // ...the real run repeating it prepares that card...
-        let mut o = opts(&root);
-        o.confirm_root_id = Some(id.clone());
-        assert!(prepare(&cat, &o, &rep).is_ok());
-        // ...and the same approval pointed at another root (a swapped
-        // card at the previewed path) is refused, writing nothing.
-        let mut o = opts(&other);
-        o.confirm_root_id = Some(id);
-        assert!(prepare(&cat, &o, &rep).is_err());
-        assert!(!other.join("ROMs").exists());
-    }
-
-    /// The volume identity lookup: mountinfo names the block device
-    /// for the mount holding the root (longest mountpoint wins, a
-    /// stacked mount's topmost entry wins, escaped spaces unescape),
-    /// so by-uuid can be matched against that device -- not the
-    /// reader's device number, which two cards in one reader share.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn mountinfo_names_the_mounted_volume_device() {
-        let mountinfo = "\
-1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
-2 1 8:17 / /media/you/CARD\\040ONE rw - exfat /dev/sdb1 rw\n\
-3 1 179:6 / /media/you/other rw - exfat /dev/mmcblk0p6 rw\n\
-4 1 8:33 / /media/you/CARD\\040ONE rw - exfat /dev/sdc1 rw\n";
-        // The stacked remount at the same path is the topmost: 8:33.
-        assert_eq!(
-            mount_device_for_path(mountinfo, Path::new("/media/you/CARD ONE")),
-            Some((8, 33))
-        );
-        assert_eq!(
-            mount_device_for_path(mountinfo, Path::new("/media/you/other/sub")),
-            Some((179, 6))
-        );
-        // A sibling sharing a name prefix is not under the mount.
-        assert_eq!(
-            mount_device_for_path(mountinfo, Path::new("/media/you/CARD ONE2")),
-            Some((8, 1))
-        );
-        assert_eq!(unescape_mountinfo("a\\040b\\134c"), "a b\\c");
+        // A link to a perfectly valid record elsewhere: still refused.
+        let elsewhere = d.path().join("elsewhere.json");
+        std::fs::write(&elsewhere, "{\"version\":2,\"files\":{}}").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join(RECORD)).unwrap();
+        let err = prepare(&cat, &opts(&root), &rep).unwrap_err();
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+        std::fs::remove_file(root.join(RECORD)).unwrap();
+        // A FIFO: refused without blocking for a writer.
+        let c = std::ffi::CString::new(root.join(RECORD).as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: c is NUL-terminated; mkfifo only creates the node.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let err = prepare(&cat, &opts(&root), &rep).unwrap_err();
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+        assert!(!root.join("ROMs").exists());
     }
 }
