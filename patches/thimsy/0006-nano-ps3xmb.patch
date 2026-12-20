@@ -18522,7 +18522,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..da0bb189b77 100644
+index 41460c4134e..d6e2042fa83 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -18587,20 +18587,21 @@ index 41460c4134e..da0bb189b77 100644
   "An error occurred while switching to display in 3D.": "حدث خطأ أثناء التبديل إلى العرض ثلاثي الأبعاد.",
   "Analog Calibration": "المعايرة التناظرية",
   "Analog Deadzone": "المنطقة الميتة للعصا التناظرية",
-@@ -156,10 +165,12 @@
+@@ -156,10 +165,13 @@
   "Android Version": "إصدار Android",
   "Animation speed for the numbered lighting effects.": "سرعة الحركة لتأثيرات الإضاءة المرقّمة.",
   "Animator Duration Scale": "مقياس مدة الرسوم المتحركة",
 + "Answer on the other screen": "أجب على الشاشة الأخرى",
   "Application": "التطبيق",
   "Applications": "التطبيقات",
++ "Applies when a game runs": "يُطبَّق عند تشغيل لعبة",
   "Applies when the game restarts": "يسري عند إعادة تشغيل اللعبة",
   "Apply": "تطبيق",
 + "Apply To": "تطبيق على",
   "Apply a CRT-style display shader.": "تطبيق مرشح عرض بنمط CRT.",
   "Apply the equalizer only to the built-in speakers, not headphones.": "تطبيق المعادل على السماعات المدمجة فقط، وليس سماعات الرأس.",
   "Apply upscaling to PlayStation® format software.": "تطبيق رفع الدقة على البرامج بتنسيق PlayStation®.",
-@@ -167,6 +178,8 @@
+@@ -167,6 +179,8 @@
   "Apps": "التطبيقات",
   "April": "أبريل",
   "Artist": "الفنان",
@@ -18609,7 +18610,7 @@ index 41460c4134e..da0bb189b77 100644
   "Assorted": "متنوعة",
   "Audio": "الصوت",
   "Audio Codec": "برنامج ترميز الصوت",
-@@ -228,6 +241,8 @@
+@@ -228,6 +242,8 @@
   "Battery": "البطارية",
   "Battery Percentage": "نسبة البطارية",
   "Battery Saver": "موفر البطارية",
@@ -18618,7 +18619,7 @@ index 41460c4134e..da0bb189b77 100644
   "Birthday Day": "عيد الميلاد: اليوم",
   "Birthday Month": "عيد الميلاد: الشهر",
   "Bitrate": "معدل البت",
-@@ -267,14 +282,13 @@
+@@ -267,14 +283,13 @@
   "Brightness of the bottom screen's picture. 50 leaves it unchanged. The backlight is set separately.": "سطوع الصورة (الشاشة السفلية). القيمة 50 تبقيه دون تغيير. الإضاءة الخلفية تُضبط بشكل منفصل.",
   "Brightness of the top screen's picture. 50 leaves it unchanged. The backlight is set separately.": "سطوع الصورة (الشاشة العلوية). القيمة 50 تبقيه دون تغيير. الإضاءة الخلفية تُضبط بشكل منفصل.",
   "Brown": "بني",
@@ -18635,7 +18636,7 @@ index 41460c4134e..da0bb189b77 100644
   "CRT Shader": "مرشح CRT",
   "CRT Simple Shader": "مرشح CRT بسيط",
   "Calibrate Motion Controller": "معايرة جهاز التحكم بالحركة",
-@@ -345,6 +359,7 @@
+@@ -345,6 +360,7 @@
   "Connection": "الاتصال",
   "Connection Method": "طريقة الاتصال",
   "Connection Status": "حالة الاتصال",
@@ -18643,7 +18644,7 @@ index 41460c4134e..da0bb189b77 100644
   "Contents": "المحتويات",
   "Continue": "متابعة",
   "Contrast": "التباين",
-@@ -370,7 +385,7 @@
+@@ -370,7 +386,7 @@
   "Create New Internal Memory Card": "إنشاء بطاقة ذاكرة داخلية جديدة",
   "Create New Playlist": "إنشاء قائمة تشغيل جديدة",
   "Create a new internal memory card.": "إنشاء بطاقة ذاكرة داخلية جديدة.",
@@ -18652,7 +18653,7 @@ index 41460c4134e..da0bb189b77 100644
   "Crimson": "أحمر قرمزي",
   "Cross  Enter      Circle  Back": "Cross  تأكيد      Circle  رجوع",
   "Cross Color Reduction Filter": "مرشح تقليل الألوان المتقاطعة",
-@@ -456,6 +471,7 @@
+@@ -456,6 +472,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "حذف الكلمات التي تمت إضافتها تلقائيا إلى القاموس عند استخدام لوحة المفاتيح على الشاشة.\n\nسيتم حذف قاموس النصوص التنبؤية.\nهل أنت متأكد من أنك تريد المتابعة؟",
   "Deleting...": "جاري الحذف...",
   "Denied": "مرفوض",
@@ -18660,7 +18661,7 @@ index 41460c4134e..da0bb189b77 100644
   "Description": "الوصف",
   "Desktop & Taskbar": "سطح المكتب وشريط المهام",
   "Desktop Fullscreen": "سطح المكتب بملء الشاشة",
-@@ -492,7 +508,7 @@
+@@ -492,7 +509,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "يعرض قائمة بالأجهزة المسجلة مع هذا النظام.\n\nلا توجد أجهزة مسجلة حاليا للتشغيل عن بعد.",
   "Displays current network settings and connection status.": "يعرض إعدادات الشبكة الحالية وحالة الاتصال.",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "يعرض إعدادات الشبكة الحالية وحالة الاتصال بالإنترنت.\n\nاسم الاتصال       الافتراضي\nنوع الاتصال      سلكي\nعنوان IP         192.168.1.10\nقناع الشبكة      255.255.255.0\nالبوابة الافتراضية 192.168.1.1\nخادم DNS الأساسي  8.8.8.8\nخادم DNS الثانوي  8.8.4.4",
@@ -18669,7 +18670,7 @@ index 41460c4134e..da0bb189b77 100644
   "Displays the registration code that is required to play DivX® VOD content.": "يعرض رمز التسجيل المطلوب لتشغيل محتوى DivX® VOD.",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "يعرض رمز التسجيل المطلوب لتشغيل محتوى DivX® VOD.\n\nرمز التسجيل:\n\n8C9D7E1F\n\nتفضل بزيارة http://www.divx.com/vod/ للحصول على تعليمات حول كيفية تسجيل الرمز.",
   "DivX® VOD Registration Code": "رمز تسجيل DivX® VOD",
-@@ -537,7 +553,7 @@
+@@ -537,7 +554,7 @@
   "Enable additional display tuning options.": "تفعيل خيارات ضبط العرض الإضافية.",
   "Enable debug mode when a USB device is connected.": "تفعيل وضع التصحيح عند توصيل جهاز USB.",
   "Enable the GammaEQ equalizer and speaker enhancements.": "تفعيل معادل GammaEQ وتحسينات السماعات.",
@@ -18678,7 +18679,7 @@ index 41460c4134e..da0bb189b77 100644
   "Enable the dual-stack display compositor.": "تفعيل مركب العرض المزدوج المكدس.",
   "Enable the first parametric EQ band.": "تفعيل نطاق EQ البارامتري الأول.",
   "Enable the second parametric EQ band.": "تفعيل نطاق EQ البارامتري الثاني.",
-@@ -572,7 +588,7 @@
+@@ -572,7 +589,7 @@
   "Extracting": "جاري الاستخراج",
   "FF Vibrate Device": "اهتزاز الجهاز عند FF",
   "FPS": "FPS",
@@ -18687,7 +18688,7 @@ index 41460c4134e..da0bb189b77 100644
   "Factory Reset": "إعادة ضبط المصنع",
   "Fade Enable": "تفعيل التلاشي",
   "Fade FPS": "معدل FPS للتلاشي",
-@@ -594,6 +610,7 @@
+@@ -594,6 +611,7 @@
   "Film Date": "تاريخ الفيلم",
   "Filter Emulators": "تصفية المحاكيات",
   "Filter Icons": "تصفية الأيقونات",
@@ -18695,7 +18696,7 @@ index 41460c4134e..da0bb189b77 100644
   "First parametric EQ b0 coefficient.": "معامل b0 لـ EQ البارامتري الأول.",
   "First parametric EQ b1 coefficient.": "معامل b1 لـ EQ البارامتري الأول.",
   "First parametric EQ b2 coefficient.": "معامل b2 لـ EQ البارامتري الأول.",
-@@ -621,7 +638,6 @@
+@@ -621,7 +639,6 @@
   "Frameskip": "تخطي الإطار",
   "Full": "كامل",
   "GAME MASTERED": "تم إتقان اللعبة",
@@ -18703,7 +18704,7 @@ index 41460c4134e..da0bb189b77 100644
   "GBA Cart": "خرطوشة GBA",
   "GBA Cart: put the .gba file, named like the game, in": "خرطوشة GBA: ضع ملف ‎.gba‎ بنفس اسم اللعبة في",
   "GMT+00:00 Casablanca": "GMT+00:00 الدار البيضاء",
-@@ -695,9 +711,28 @@
+@@ -695,9 +712,28 @@
   "Gamepad Settings": "إعدادات لوحة التحكم",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
@@ -18735,7 +18736,7 @@ index 41460c4134e..da0bb189b77 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "يمنح الشاشة السفلية نفس معايرة الشاشة العلوية.",
   "Global Shaders": "المرشحات العامة",
-@@ -774,9 +809,7 @@
+@@ -774,9 +810,7 @@
   "How quickly the midrange protector recovers (ms).": "مدى سرعة تعافي حامي النطاق المتوسط (ms).",
   "How quickly the midrange protector responds (ms).": "مدى سرعة استجابة حامي النطاق المتوسط (ms).",
   "Human Interface Device": "جهاز الواجهة البشرية",
@@ -18745,7 +18746,7 @@ index 41460c4134e..da0bb189b77 100644
   "IP Address": "عنوان IP",
   "IP Address Setting": "إعداد عنوان IP",
   "IPTV": "IPTV",
-@@ -890,7 +923,7 @@
+@@ -890,7 +924,7 @@
   "Manage Bluetooth® Devices": "إدارة أجهزة Bluetooth®",
   "Manage Bluetooth® devices.": "إدارة أجهزة Bluetooth®.",
   "Manage apps from full Android Settings": "إدارة التطبيقات من إعدادات Android الكاملة",
@@ -18754,7 +18755,7 @@ index 41460c4134e..da0bb189b77 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "إدارة بطاقات الذاكرة الداخلية للاستخدام مع برامج تنسيق PlayStation® و PlayStation®2.",
   "Manual": "يدوي",
   "Map the D-Pad to the analog stick.": "تعيين D-Pad على عصا التحكم التناظرية.",
-@@ -1142,7 +1175,7 @@
+@@ -1142,7 +1176,7 @@
   "Register New Device": "تسجيل جهاز جديد",
   "Register PlayStation® Vita": "تسجيل PlayStation® Vita",
   "Register PlayStation®Vita": "تسجيل PlayStation®Vita",
@@ -18763,7 +18764,7 @@ index 41460c4134e..da0bb189b77 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "سجل جهاز تحكم عن بعد BD للاستخدام مع نظام PS3.\n\nاضغط على زري START و ENTER الخاصين بجهاز التحكم عن بعد BD الذي تريد تسجيله في نفس الوقت، واستمر بالضغط حتى تتغير الشاشة.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "سجل جهازا (مثل PS Vita أو نظام PSP) ليتم استخدامه للتشغيل عن بعد مع هذا النظام. اختر هذا الخيار لتسجيل جهاز للتشغيل عن بعد إذا كنت تستخدمه للمرة الأولى.\n\nأدخل الرقم التالي على الجهاز البعيد:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "سجل جهازاً (مثل PS Vita أو نظام PSP™) ليتم استخدامه للتشغيل عن بعد مع هذا النظام. اختر هذا الخيار لتسجيل جهاز للتشغيل عن بعد إذا كنت تستخدمه للمرة الأولى.\n\nأدخل الرقم التالي على الجهاز البعيد:\n\n12345678",
-@@ -1185,7 +1218,7 @@
+@@ -1185,7 +1219,7 @@
   "Restore": "استعادة",
   "Restore Default Settings": "استعادة الإعدادات الافتراضية",
   "Restore Defaults": "استعادة الإعدادات الافتراضية",
@@ -18772,7 +18773,7 @@ index 41460c4134e..da0bb189b77 100644
   "Restore PS3\" System": "استعادة نظام PS3",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "استعادة برنامج النظام إلى إعداداته الافتراضية.\n\nسيتم استعادة جميع إعدادات النظام إلى قيمها الافتراضية.\nهل تريد المتابعة؟",
   "Resume": "استئناف",
-@@ -1222,7 +1255,7 @@
+@@ -1222,7 +1256,7 @@
   "Save failed": "فشل الحفظ",
   "Save to Slot %d": "الحفظ في الفتحة %d",
   "Saved": "محفوظ",
@@ -18781,7 +18782,7 @@ index 41460c4134e..da0bb189b77 100644
   "Saved Data Utility (PS2)": "أداة البيانات المحفوظة (PS2)",
   "Saved Data Utility (minis/PSP™)": "أداة البيانات المحفوظة (minis/PSP™)",
   "Saved slot %d": "تم الحفظ في الفتحة %d",
-@@ -1240,7 +1273,7 @@
+@@ -1240,7 +1274,7 @@
   "Scanning for devices...": "جاري البحث عن أجهزة...",
   "Scanning...": "جاري المسح...",
   "Scanning...\nPlease wait.": "جاري المسح...\nيرجى الانتظار.",
@@ -18790,7 +18791,7 @@ index 41460c4134e..da0bb189b77 100644
   "Scene Search": "البحث عن المشاهد",
   "Scrape All Systems": "استخراج كل الأنظمة",
   "Scrape Region": "منطقة الاستخراج",
-@@ -1286,6 +1319,7 @@
+@@ -1286,6 +1320,7 @@
   "Secondary Home Package": "حزمة الشاشة الرئيسية الثانوية",
   "Security": "الأمان",
   "Security Settings": "إعدادات الأمان",
@@ -18798,7 +18799,7 @@ index 41460c4134e..da0bb189b77 100644
   "Select": "اختيار",
   "Select All": "اختيار الكل",
   "Select This Folder": "اختيار هذا المجلد",
-@@ -1451,10 +1485,9 @@
+@@ -1451,10 +1486,9 @@
   "System Language": "لغة النظام",
   "System Name": "اسم النظام",
   "System Settings": "إعدادات النظام",
@@ -18810,7 +18811,7 @@ index 41460c4134e..da0bb189b77 100644
   "Target SDK": "SDK المستهدف",
   "Target package (e.g. com.dsemu.drastic)": "الحزمة الهدف (مثل com.dsemu.drastic)",
   "Targets": "الأهداف",
-@@ -1463,7 +1496,7 @@
+@@ -1463,7 +1497,7 @@
   "Testing the Internet connection.": "جاري اختبار الاتصال بالإنترنت.",
   "Testing...": "جاري الاختبار...",
   "Tests the Internet connection and displays the results.": "يختبر الاتصال بالإنترنت ويعرض النتائج.",
@@ -18819,7 +18820,7 @@ index 41460c4134e..da0bb189b77 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "يختبر الاتصال بالإنترنت ويعرض النتائج.\n\nالحصول على عنوان IP    نجح\nالاتصال بالإنترنت    نجح\nشبكة PlayStation     نجح\nنوع NAT             النوع 2\nUPnP                 متاح\nسرعة الاتصال (التنزيل)  85.4 ميجابت/ثانية\nسرعة الاتصال (التحميل)    24.7 ميجابت/ثانية",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "يختبر الصورة من كاميرا متصلة بالنظام باستخدام كابل USB. يمكنك ضبط الإعدادات لتقليل الوميض لبعض الكاميرات.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "يختبر الصورة من كاميرا موصولة بالنظام باستخدام كابل USB. يمكنك ضبط الإعدادات لتقليل الوميض لبعض الكاميرات.\n\nلا توجد كاميرا موصولة حاليا.",
-@@ -1501,7 +1534,7 @@
+@@ -1501,7 +1535,7 @@
   "Track": "المسار",
   "Track No.": "رقم المسار",
   "Tracks": "المسارات",
@@ -18828,7 +18829,7 @@ index 41460c4134e..da0bb189b77 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "نقل البيانات المحفوظة على نظام PS3 إلى نظام PS3 آخر. يمكنك استخدام هذه الميزة عند استبدال نظام PS3 الذي تستخدمه عادة بنظام PS3 آخر.",
   "Transition Animation Scale": "مقياس رسوم الانتقال المتحركة",
   "Triangle: Control Panel": "Triangle: لوحة التحكم",
-@@ -1510,6 +1543,9 @@
+@@ -1510,6 +1544,9 @@
   "Turn Bluetooth On": "تشغيل Bluetooth",
   "Turn Off System Automatically After Background Download": "إيقاف النظام تلقائياً بعد التنزيل في الخلفية",
   "Turn off Always use System Time for RTC to use a custom clock": "أوقف \"استخدام وقت النظام دائمًا للساعة\" لاستخدام ساعة مخصصة",
@@ -18838,7 +18839,7 @@ index 41460c4134e..da0bb189b77 100644
   "Turn on the power of the connected device.": "شغل الجهاز المتصل.",
   "Type": "النوع",
   "UPnP": "UPnP",
-@@ -1517,6 +1553,8 @@
+@@ -1517,6 +1554,8 @@
   "USB Controller Switch": "مفتاح جهاز تحكم USB",
   "USB Debugging": "تصحيح USB",
   "USB Headset": "سماعة رأس USB",
@@ -18847,7 +18848,7 @@ index 41460c4134e..da0bb189b77 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "توفير الطاقة فائق الانخفاض",
   "Unavailable": "غير متاح",
-@@ -1530,7 +1568,7 @@
+@@ -1530,7 +1569,7 @@
   "Unpair failed": "فشل إلغاء الاقتران",
   "Unregister All": "إلغاء تسجيل الكل",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "أعلى/أسفل  ضبط     يسار/يمين  الحقل     Cross  إدخال     Circle  رجوع",
@@ -18856,7 +18857,7 @@ index 41460c4134e..da0bb189b77 100644
   "Update via Internet": "التحديث عبر الإنترنت",
   "Update via Storage Media": "التحديث عبر وسائط التخزين",
   "Updated": "تاريخ التحديث",
-@@ -1585,7 +1623,9 @@
+@@ -1585,7 +1624,9 @@
   "Watch": "مشاهدة",
   "Wearable": "جهاز قابل للارتداء",
   "White": "أبيض",
@@ -18866,7 +18867,7 @@ index 41460c4134e..da0bb189b77 100644
   "Widen the stereo image.": "توسيع صورة الاستريو.",
   "Widener Amount": "مقدار الموسّع",
   "Widener Centre": "مركز الموسّع",
-@@ -1597,7 +1637,9 @@
+@@ -1597,7 +1638,9 @@
   "Wired Connection": "الاتصال السلكي",
   "Wireless": "لاسلكي",
   "Wireless (Wi-Fi)": "لاسلكي (Wi-Fi)",
@@ -18876,7 +18877,7 @@ index 41460c4134e..da0bb189b77 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "أصفر",
   "Yes": "نعم",
-@@ -1619,9 +1661,9 @@
+@@ -1619,9 +1662,9 @@
   "results": "نتائج",
   "unlocked": "مفتوح",
   "Home Theme": "مظهر الشاشة الرئيسية",
@@ -18888,7 +18889,7 @@ index 41460c4134e..da0bb189b77 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1639,6 +1681,7 @@
+@@ -1639,6 +1682,7 @@
   "Apply Limits on LAN": "تطبيق الحدود على الشبكة المحلية",
   "Auto Accept Folders": "قبول المجلدات تلقائياً",
   "Choose a path for the folder first.": "اختر مساراً للمجلد أولاً.",
@@ -18896,7 +18897,7 @@ index 41460c4134e..da0bb189b77 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1942,2078 @@
+@@ -1899,5 +1943,2078 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -20978,10 +20979,10 @@ index 41460c4134e..da0bb189b77 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..7fcf3d2bd03
+index 00000000000..eaf2ab03fba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4019 @@
+@@ -0,0 +1,4020 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -21296,6 +21297,7 @@ index 00000000000..7fcf3d2bd03
 + "App": "App",
 + "Application": "Applikation",
 + "Applications": "Applikationer",
++ "Applies when a game runs": "Gælder, når et spil kører",
 + "Applies when the game restarts": "Gælder, når spillet genstarter",
 + "Apply": "Anvend",
 + "Apply To": "Anvend på",
@@ -25002,7 +25004,7 @@ index 00000000000..7fcf3d2bd03
 + "This card is for %s and can't start on this device.\nPowering off in %d s.": "Dette kort er til %s og kan ikke starte på denne enhed.\nSlukker om %d s."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..01eeace6e3a 100644
+index 807f860d69d..2fb697ca19a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -25067,20 +25069,21 @@ index 807f860d69d..01eeace6e3a 100644
   "An error occurred while switching to display in 3D.": "Beim Umschalten der Anzeige auf 3D ist ein Fehler aufgetreten.",
   "Analog Calibration": "Analog-Kalibrierung",
   "Analog Deadzone": "Analog-Totzone",
-@@ -156,10 +165,12 @@
+@@ -156,10 +165,13 @@
   "Android Version": "Android-Version",
   "Animation speed for the numbered lighting effects.": "Animationsgeschwindigkeit für die nummerierten Lichteffekte.",
   "Animator Duration Scale": "Animationsdauer-Skalierung",
 + "Answer on the other screen": "Auf dem anderen Bildschirm antworten",
   "Application": "Anwendung",
   "Applications": "Anwendungen",
++ "Applies when a game runs": "Gilt, wenn ein Spiel läuft",
   "Applies when the game restarts": "Gilt nach dem Neustart des Spiels",
   "Apply": "Anwenden",
 + "Apply To": "Anwenden auf",
   "Apply a CRT-style display shader.": "Wenden Sie einen CRT-Stil-Display-Shader an.",
   "Apply the equalizer only to the built-in speakers, not headphones.": "Wenden Sie den Equalizer nur auf die eingebauten Lautsprecher an, nicht auf Kopfhörer.",
   "Apply upscaling to PlayStation® format software.": "Hochskalierung auf PlayStation®-Formatsoftware anwenden.",
-@@ -167,6 +178,8 @@
+@@ -167,6 +179,8 @@
   "Apps": "Apps",
   "April": "April",
   "Artist": "Künstler",
@@ -25089,7 +25092,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Assorted": "Verschiedenes",
   "Audio": "Audio",
   "Audio Codec": "Audio-Codec",
-@@ -228,6 +241,8 @@
+@@ -228,6 +242,8 @@
   "Battery": "Akku",
   "Battery Percentage": "Akku-Prozentsatz",
   "Battery Saver": "Akkusparmodus",
@@ -25098,7 +25101,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Birthday Day": "Geburtstag: Tag",
   "Birthday Month": "Geburtstag: Monat",
   "Bitrate": "Bitrate",
-@@ -267,14 +282,13 @@
+@@ -267,14 +283,13 @@
   "Brightness of the bottom screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Bildhelligkeit (unterer Bildschirm). 50 lässt sie unverändert. Die Hintergrundbeleuchtung wird separat eingestellt.",
   "Brightness of the top screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Bildhelligkeit (oberer Bildschirm). 50 lässt sie unverändert. Die Hintergrundbeleuchtung wird separat eingestellt.",
   "Brown": "Braun",
@@ -25115,7 +25118,7 @@ index 807f860d69d..01eeace6e3a 100644
   "CRT Shader": "CRT-Shader",
   "CRT Simple Shader": "Einfacher CRT-Shader",
   "Calibrate Motion Controller": "Motion-Controller kalibrieren",
-@@ -345,6 +359,7 @@
+@@ -345,6 +360,7 @@
   "Connection": "Verbindung",
   "Connection Method": "Verbindungsmethode",
   "Connection Status": "Verbindungsstatus",
@@ -25123,7 +25126,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Contents": "Inhalt",
   "Continue": "Fortfahren",
   "Contrast": "Kontrast",
-@@ -370,7 +385,7 @@
+@@ -370,7 +386,7 @@
   "Create New Internal Memory Card": "Neue interne Speicherkarte erstellen",
   "Create New Playlist": "Neue Wiedergabeliste erstellen",
   "Create a new internal memory card.": "Erstellen Sie eine neue interne Speicherkarte.",
@@ -25132,7 +25135,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Crimson": "Karmesinrot",
   "Cross  Enter      Circle  Back": "Cross  Bestätigen      Circle  Zurück",
   "Cross Color Reduction Filter": "Cross-Color-Reduktionsfilter",
-@@ -456,6 +471,7 @@
+@@ -456,6 +472,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "Löscht Wörter, die automatisch zum Wörterbuch hinzugefügt wurden, wenn die Bildschirmtastatur verwendet wird.\n\nDas Vorhersage-Wörterbuch wird gelöscht.\nSind Sie sicher, dass Sie fortfahren möchten?",
   "Deleting...": "Wird gelöscht...",
   "Denied": "Verweigert",
@@ -25140,7 +25143,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Description": "Beschreibung",
   "Desktop & Taskbar": "Desktop & Taskleiste",
   "Desktop Fullscreen": "Desktop-Vollbildmodus",
-@@ -492,7 +508,7 @@
+@@ -492,7 +509,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "Zeigt eine Liste der mit diesem System registrierten Geräte an.\n\nEs sind derzeit keine Geräte für Remote-Play registriert.",
   "Displays current network settings and connection status.": "Zeigt aktuelle Netzwerkeinstellungen und Verbindungsstatus an.",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "Zeigt aktuelle Netzwerkeinstellungen und den Status der Internetverbindung an.\n\nVerbindungsname    Standard\nVerbindungstyp    Kabelgebunden\nIP-Adresse         192.168.1.10\nSubnetzmaske       255.255.255.0\nStandard-Gateway   192.168.1.1\nPrimärer DNS       8.8.8.8\nSekundärer DNS     8.8.4.4",
@@ -25149,7 +25152,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Displays the registration code that is required to play DivX® VOD content.": "Zeigt den Registrierungscode an, der erforderlich ist, um DivX® VOD-Inhalte abzuspielen.",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "Zeigt den Registrierungscode an, der erforderlich ist, um DivX® VOD-Inhalte abzuspielen.\n\nRegistrierungscode:\n\n8C9D7E1F\n\nBesuchen Sie http://www.divx.com/vod/ für Anweisungen zur Registrierung des Codes.",
   "DivX® VOD Registration Code": "DivX® VOD-Registrierungscode",
-@@ -537,7 +553,7 @@
+@@ -537,7 +554,7 @@
   "Enable additional display tuning options.": "Aktivieren Sie zusätzliche Anzeigeoptionen.",
   "Enable debug mode when a USB device is connected.": "Aktivieren Sie Debug-Modus, wenn ein USB-Gerät angeschlossen ist.",
   "Enable the GammaEQ equalizer and speaker enhancements.": "Aktivieren Sie den GammaEQ-Equalizer und die Lautsprecherverbesserungen.",
@@ -25158,7 +25161,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Enable the dual-stack display compositor.": "Aktivieren Sie den Dual-Stack-Display-Compositor.",
   "Enable the first parametric EQ band.": "Aktivieren Sie das erste parametrische EQ-Band.",
   "Enable the second parametric EQ band.": "Aktivieren Sie das zweite parametrische EQ-Band.",
-@@ -572,7 +588,7 @@
+@@ -572,7 +589,7 @@
   "Extracting": "Extrahieren",
   "FF Vibrate Device": "FF-Vibrationsgerät",
   "FPS": "FPS",
@@ -25167,7 +25170,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Factory Reset": "Auf Werkseinstellungen zurücksetzen",
   "Fade Enable": "Überblendung aktivieren",
   "Fade FPS": "Überblendungs-FPS",
-@@ -594,6 +610,7 @@
+@@ -594,6 +611,7 @@
   "Film Date": "Filmdatum",
   "Filter Emulators": "Emulatoren filtern",
   "Filter Icons": "Symbole filtern",
@@ -25175,7 +25178,7 @@ index 807f860d69d..01eeace6e3a 100644
   "First parametric EQ b0 coefficient.": "b0-Koeffizient des ersten parametrischen EQ.",
   "First parametric EQ b1 coefficient.": "b1-Koeffizient des ersten parametrischen EQ.",
   "First parametric EQ b2 coefficient.": "b2-Koeffizient des ersten parametrischen EQ.",
-@@ -620,7 +637,6 @@
+@@ -620,7 +638,6 @@
   "Frameskip": "Bild-Skip",
   "Full": "Voll",
   "GAME MASTERED": "SPIEL GEMEISTERT",
@@ -25183,7 +25186,7 @@ index 807f860d69d..01eeace6e3a 100644
   "GBA Cart": "GBA-Modul",
   "GBA Cart: put the .gba file, named like the game, in": "GBA-Modul: Lege die .gba-Datei mit dem Namen des Spiels hier ab:",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,9 +710,28 @@
+@@ -694,9 +711,28 @@
   "Gamepad Settings": "Gamepad-Einstellungen",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
@@ -25215,7 +25218,7 @@ index 807f860d69d..01eeace6e3a 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Übernimmt die Kalibrierung des oberen Bildschirms für den unteren.",
   "Global Shaders": "Globale Shader",
-@@ -773,9 +808,7 @@
+@@ -773,9 +809,7 @@
   "How quickly the midrange protector recovers (ms).": "Wie schnell sich der Mittenschutz erholt (ms).",
   "How quickly the midrange protector responds (ms).": "Wie schnell der Mittenschutz reagiert (ms).",
   "Human Interface Device": "Human Interface Device",
@@ -25225,7 +25228,7 @@ index 807f860d69d..01eeace6e3a 100644
   "IP Address": "IP-Adresse",
   "IP Address Setting": "IP-Adresseinstellung",
   "IPTV": "IPTV",
-@@ -889,7 +922,7 @@
+@@ -889,7 +923,7 @@
   "Manage Bluetooth® Devices": "Bluetooth®-Geräte verwalten",
   "Manage Bluetooth® devices.": "Verwalten Sie Bluetooth®-Geräte.",
   "Manage apps from full Android Settings": "Verwalten Sie Apps über die vollständigen Android-Einstellungen.",
@@ -25234,7 +25237,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Verwaltet interne Speicherkarten zur Verwendung mit PlayStation® und PlayStation®2 Format-Software.",
   "Manual": "Manuell",
   "Map the D-Pad to the analog stick.": "Ordnen Sie das D-Pad dem Analog-Stick zu.",
-@@ -1140,7 +1173,7 @@
+@@ -1140,7 +1174,7 @@
   "Register Device": "Gerät registrieren",
   "Register New Device": "Neues Gerät registrieren",
   "Register PlayStation®Vita": "PlayStation®Vita registrieren",
@@ -25243,7 +25246,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registrieren Sie eine BD-Fernbedienung zur Verwendung mit dem PS3\"-System.\n\nDrücken Sie die START-Taste und ENTER-Taste der BD-Fernbedienung, die Sie registrieren möchten, gleichzeitig und halten Sie die Tasten gedrückt, bis sich der Bildschirm ändert.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registrieren Sie ein Gerät (z. B. ein PS Vita oder ein PSP\"-System) zur Verwendung für Remote-Play mit diesem System. Wählen Sie diese Option, um ein Gerät für Remote-Play zu registrieren, wenn Sie es zum ersten Mal verwenden.\n\nGeben Sie die folgende Nummer auf dem Remote-Gerät ein:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registrieren Sie ein Gerät (z. B. ein PS Vita oder ein PSP™-System) zur Verwendung für die Fernwiedergabe mit diesem System. Wählen Sie diese Option, um ein Gerät zur Fernwiedergabe zu registrieren, wenn Sie es zum ersten Mal verwenden.\n\nGeben Sie die folgende Nummer auf dem Ferngerät ein:\n\n12345678",
-@@ -1183,7 +1216,7 @@
+@@ -1183,7 +1217,7 @@
   "Restore": "Wiederherstellen",
   "Restore Default Settings": "Standardeinstellungen wiederherstellen",
   "Restore Defaults": "Standardwerte wiederherstellen",
@@ -25252,7 +25255,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Restore PS3\" System": "PS3\"-System wiederherstellen",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Stellt die Systemsoftware auf ihre Standardeinstellungen zurück.\n\nAlle Systemeinstellungen werden auf ihre Standardwerte zurückgesetzt.\nMöchten Sie fortfahren?",
   "Resume": "Fortsetzen",
-@@ -1220,7 +1253,7 @@
+@@ -1220,7 +1254,7 @@
   "Save failed": "Speichern fehlgeschlagen",
   "Save to Slot %d": "In Speicherplatz %d speichern",
   "Saved": "Gespeichert",
@@ -25261,7 +25264,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Saved Data Utility (PS2)": "Speicherdaten-Dienstprogramm (PS2)",
   "Saved Data Utility (minis/PSP™)": "Speicherdaten-Dienstprogramm (minis/PSP™)",
   "Saved slot %d": "Speicherplatz %d gespeichert",
-@@ -1238,7 +1271,7 @@
+@@ -1238,7 +1272,7 @@
   "Scanning for devices...": "Suche nach Geräten...",
   "Scanning...": "Suche...",
   "Scanning...\nPlease wait.": "Scanvorgang wird durchgeführt...\nBitte warten Sie.",
@@ -25270,7 +25273,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Scene Search": "Szenensuche",
   "Scrape All Systems": "Alle Systeme scrapen",
   "Scrape Region": "Scrape-Region",
-@@ -1284,6 +1317,7 @@
+@@ -1284,6 +1318,7 @@
   "Secondary Home Package": "Sekundäres Home-Paket",
   "Security": "Sicherheit",
   "Security Settings": "Sicherheitseinstellungen",
@@ -25278,7 +25281,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Select": "Auswählen",
   "Select All": "Alle auswählen",
   "Select This Folder": "Diesen Ordner auswählen",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1484,9 @@
   "System Language": "Systemsprache",
   "System Name": "Systemname",
   "System Settings": "Systemeinstellungen",
@@ -25290,7 +25293,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Target SDK": "Ziel-SDK",
   "Target package (e.g. com.dsemu.drastic)": "Zielpaket (z. B. com.dsemu.drastic)",
   "Targets": "Ziele",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1495,7 @@
   "Testing the Internet connection.": "Internetverbindung wird getestet.",
   "Testing...": "Wird getestet...",
   "Tests the Internet connection and displays the results.": "Testet die Internetverbindung und zeigt die Ergebnisse an.",
@@ -25299,7 +25302,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Testet die Internetverbindung und zeigt die Ergebnisse an.\n\nIP-Adresse abrufen       Erfolgreich\nInternetverbindung       Erfolgreich\nPlayStation\"Network      Erfolgreich\nNAT-Typ                  Typ 2\nUPnP                     Verfügbar\nVerbindungsgeschwindigkeit (Download)  85,4 Mbps\nVerbindungsgeschwindigkeit (Upload)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Testet das Bild von einer Kamera, die über ein USB-Kabel mit dem System verbunden ist. Sie können Einstellungen anpassen, um das Flimmern bei einigen Kameras zu reduzieren.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Testet das Bild einer Kamera, die über ein USB-Kabel mit dem System verbunden ist. Sie können Einstellungen anpassen, um das Flackern einiger Kameras zu reduzieren.\n\nEs ist derzeit keine Kamera angeschlossen.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1533,7 @@
   "Track": "Spur",
   "Track No.": "Titelnr.",
   "Tracks": "Titelanzahl",
@@ -25308,7 +25311,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Überträgt Daten, die auf einem PS3\"-System gespeichert sind, auf ein anderes PS3\"-System. Sie können diese Funktion verwenden, wenn Sie das PS3\"-System, das Sie normalerweise verwenden, durch ein anderes PS3\"-System ersetzen.",
   "Transition Animation Scale": "Übergangs-Animationsskalierung",
   "Triangle: Control Panel": "Triangle: Systemsteuerung",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1542,9 @@
   "Turn Bluetooth On": "Bluetooth einschalten",
   "Turn Off System Automatically After Background Download": "System nach dem Herunterladen im Hintergrund automatisch ausschalten",
   "Turn off Always use System Time for RTC to use a custom clock": "Schalte „Immer Geräte-Zeit für RTC verwenden“ aus, um eine eigene Uhrzeit zu nutzen",
@@ -25318,7 +25321,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Turn on the power of the connected device.": "Schalten Sie das angeschlossene Gerät ein.",
   "Type": "Typ",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1552,8 @@
   "USB Controller Switch": "USB-Controller-Schalter",
   "USB Debugging": "USB-Debugging",
   "USB Headset": "USB-Headset",
@@ -25327,7 +25330,7 @@ index 807f860d69d..01eeace6e3a 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultra-Stromsparung",
   "Unavailable": "Nicht verfügbar",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1567,7 @@
   "Unpair failed": "Entkoppeln fehlgeschlagen",
   "Unregister All": "Alle Registrierungen aufheben",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Nach oben/Unten  Anpassen     Links/Rechts  Feld     Cross  Eingabe     Circle  Zurück",
@@ -25336,7 +25339,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Update via Internet": "Über das Internet aktualisieren",
   "Update via Storage Media": "Über Speichermedium aktualisieren",
   "Updated": "Aktualisiert",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1622,9 @@
   "Watch": "Ansehen",
   "Wearable": "Tragbar",
   "White": "Weiß",
@@ -25346,7 +25349,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Widen the stereo image.": "Verbreitern Sie das Stereobild.",
   "Widener Amount": "Verbreiterer-Stärke",
   "Widener Centre": "Verbreiterer-Mitte",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1636,9 @@
   "Wired Connection": "Kabelgebundene Verbindung",
   "Wireless": "Drahtlos",
   "Wireless (Wi-Fi)": "Drahtlos (WLAN)",
@@ -25356,7 +25359,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Gelb",
   "Yes": "Ja",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1660,9 @@
   "results": "Ergebnisse",
   "unlocked": "freigeschaltet",
   "Home Theme": "Startbildschirm-Design",
@@ -25368,7 +25371,7 @@ index 807f860d69d..01eeace6e3a 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1637,6 +1679,7 @@
+@@ -1637,6 +1680,7 @@
   "Apply Limits on LAN": "Limits auch im LAN anwenden",
   "Auto Accept Folders": "Ordner automatisch annehmen",
   "Choose a path for the folder first.": "Wähle zuerst einen Pfad für den Ordner.",
@@ -25376,7 +25379,7 @@ index 807f860d69d..01eeace6e3a 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1940,2080 @@
+@@ -1897,5 +1941,2080 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -27460,10 +27463,10 @@ index 807f860d69d..01eeace6e3a 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..edcdbe66c30
+index 00000000000..280a932cbd9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4019 @@
+@@ -0,0 +1,4020 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -27778,6 +27781,7 @@ index 00000000000..edcdbe66c30
 + "App": "Εφαρμογή",
 + "Application": "Εφαρμογή",
 + "Applications": "Εφαρμογές",
++ "Applies when a game runs": "Ισχύει όταν τρέχει ένα παιχνίδι",
 + "Applies when the game restarts": "Ισχύει όταν γίνει επανεκκίνηση του παιχνιδιού",
 + "Apply": "Εφαρμογή",
 + "Apply To": "Εφαρμογή σε",
@@ -31484,7 +31488,7 @@ index 00000000000..edcdbe66c30
 + "This card is for %s and can't start on this device.\nPowering off in %d s.": "Αυτή η κάρτα είναι για %s και δεν μπορεί να ξεκινήσει σε αυτή τη συσκευή.\nΑπενεργοποίηση σε %d δ."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..cbb08de49d7 100644
+index 8735fdbe40f..e4b13c0908d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -31549,20 +31553,21 @@ index 8735fdbe40f..cbb08de49d7 100644
   "An error occurred while switching to display in 3D.": "Se produjo un error al cambiar la pantalla a 3D.",
   "Analog Calibration": "Calibración analógica",
   "Analog Deadzone": "Zona muerta analógica",
-@@ -156,10 +165,12 @@
+@@ -156,10 +165,13 @@
   "Android Version": "Versión de Android",
   "Animation speed for the numbered lighting effects.": "Velocidad de animación de los efectos de iluminación numerados.",
   "Animator Duration Scale": "Escala de duración del animador",
 + "Answer on the other screen": "Responde en la otra pantalla",
   "Application": "Aplicación",
   "Applications": "Aplicaciones",
++ "Applies when a game runs": "Se aplica cuando se ejecuta un juego",
   "Applies when the game restarts": "Se aplica al reiniciar el juego",
   "Apply": "Aplicar",
 + "Apply To": "Aplicar a",
   "Apply a CRT-style display shader.": "Aplica un sombreador de pantalla estilo CRT.",
   "Apply the equalizer only to the built-in speakers, not headphones.": "Aplica el ecualizador solo a los altavoces integrados, no a los auriculares.",
   "Apply upscaling to PlayStation® format software.": "Aplicar mejora de resolución al software en formato PlayStation®.",
-@@ -167,6 +178,8 @@
+@@ -167,6 +179,8 @@
   "Apps": "Aplicaciones",
   "April": "Abril",
   "Artist": "Artista",
@@ -31571,7 +31576,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Assorted": "Variado",
   "Audio": "Audio",
   "Audio Codec": "Códec de audio",
-@@ -228,6 +241,8 @@
+@@ -228,6 +242,8 @@
   "Battery": "Batería",
   "Battery Percentage": "Porcentaje de batería",
   "Battery Saver": "Ahorro de batería",
@@ -31580,7 +31585,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Birthday Day": "Cumpleaños: día",
   "Birthday Month": "Cumpleaños: mes",
   "Bitrate": "Tasa de bits",
-@@ -267,14 +282,13 @@
+@@ -267,14 +283,13 @@
   "Brightness of the bottom screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Brillo de la imagen (pantalla inferior). 50 lo deja sin cambios. La retroiluminación se ajusta por separado.",
   "Brightness of the top screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Brillo de la imagen (pantalla superior). 50 lo deja sin cambios. La retroiluminación se ajusta por separado.",
   "Brown": "Marrón",
@@ -31597,7 +31602,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "CRT Shader": "Sombreador CRT",
   "CRT Simple Shader": "Shader CRT simple",
   "Calibrate Motion Controller": "Calibrar el control de movimiento",
-@@ -345,6 +359,7 @@
+@@ -345,6 +360,7 @@
   "Connection": "Conexión",
   "Connection Method": "Método de conexión",
   "Connection Status": "Estado de la conexión",
@@ -31605,7 +31610,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Contents": "Contenido",
   "Continue": "Continuar",
   "Contrast": "Contraste",
-@@ -370,7 +385,7 @@
+@@ -370,7 +386,7 @@
   "Create New Internal Memory Card": "Crear nueva tarjeta de memoria interna",
   "Create New Playlist": "Crear nueva lista de reproducción",
   "Create a new internal memory card.": "Crear una nueva tarjeta de memoria interna.",
@@ -31614,7 +31619,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Crimson": "Carmesí",
   "Cross  Enter      Circle  Back": "Cross  Aceptar      Circle  Atrás",
   "Cross Color Reduction Filter": "Filtro de reducción de color cruzado",
-@@ -460,6 +475,7 @@
+@@ -460,6 +476,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "Elimina las palabras que fueron añadidas automáticamente al diccionario al usar el teclado en pantalla.\n\nEl diccionario de texto predictivo será eliminado.\n¿Está seguro de que desea continuar?",
   "Deleting...": "Eliminando...",
   "Denied": "Denegado",
@@ -31622,7 +31627,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Description": "Descripción",
   "Desktop & Taskbar": "Escritorio y barra de tareas",
   "Desktop Fullscreen": "Pantalla completa de escritorio",
-@@ -496,7 +512,7 @@
+@@ -496,7 +513,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "Muestra una lista de dispositivos registrados en este sistema.\n\nNo hay dispositivos registrados actualmente para juego remoto.",
   "Displays current network settings and connection status.": "Muestra la configuración actual de la red y el estado de la conexión.",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "Muestra la configuración de red actual y el estado de la conexión a Internet.\n\nNombre de conexión    Predeterminado\nTipo de conexión      Por cable\nDirección IP          192.168.1.10\nMáscara de subred     255.255.255.0\nPuerta de enlace      192.168.1.1\nDNS principal         8.8.8.8\nDNS secundario        8.8.4.4",
@@ -31631,7 +31636,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Displays the registration code that is required to play DivX® VOD content.": "Muestra el código de registro necesario para reproducir contenido DivX® VOD.",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "Muestra el código de registro necesario para reproducir contenido DivX® VOD.\n\nCódigo de registro:\n\n8C9D7E1F\n\nVisita http://www.divx.com/vod/ para obtener instrucciones sobre cómo registrar el código.",
   "DivX® VOD Registration Code": "Código de registro de DivX® VOD",
-@@ -541,7 +557,7 @@
+@@ -541,7 +558,7 @@
   "Enable additional display tuning options.": "Activa opciones adicionales de ajuste de pantalla.",
   "Enable debug mode when a USB device is connected.": "Activa el modo de depuración cuando se conecta un dispositivo USB.",
   "Enable the GammaEQ equalizer and speaker enhancements.": "Activa el ecualizador GammaEQ y las mejoras de los altavoces.",
@@ -31640,7 +31645,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Enable the dual-stack display compositor.": "Activa el compostador de pantalla de pila dual.",
   "Enable the first parametric EQ band.": "Activa la primera banda de EQ paramétrico.",
   "Enable the second parametric EQ band.": "Activa la segunda banda de EQ paramétrico.",
-@@ -576,7 +592,7 @@
+@@ -576,7 +593,7 @@
   "Extracting": "Extrayendo",
   "FF Vibrate Device": "Dispositivo de vibración FF",
   "FPS": "FPS",
@@ -31649,7 +31654,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Factory Reset": "Restablecimiento de fábrica",
   "Fade Enable": "Activar desvanecimiento",
   "Fade FPS": "FPS de desvanecimiento",
-@@ -598,6 +614,7 @@
+@@ -598,6 +615,7 @@
   "Film Date": "Fecha de la película",
   "Filter Emulators": "Filtrar emuladores",
   "Filter Icons": "Filtrar iconos",
@@ -31657,7 +31662,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "First parametric EQ b0 coefficient.": "Coeficiente b0 del primer EQ paramétrico.",
   "First parametric EQ b1 coefficient.": "Coeficiente b1 del primer EQ paramétrico.",
   "First parametric EQ b2 coefficient.": "Coeficiente b2 del primer EQ paramétrico.",
-@@ -624,7 +641,6 @@
+@@ -624,7 +642,6 @@
   "Frameskip": "Salto de fotogramas",
   "Full": "Completa",
   "GAME MASTERED": "JUEGO DOMINADO",
@@ -31665,7 +31670,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "GBA Cart": "Cartucho GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartucho GBA: coloca el archivo .gba, con el mismo nombre que el juego, en",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -698,9 +714,28 @@
+@@ -698,9 +715,28 @@
   "Gamepad Settings": "Configuración de mando",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
@@ -31697,7 +31702,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Da a la pantalla inferior la misma calibración que la superior.",
   "Global Shaders": "Shaders globales",
-@@ -784,9 +819,7 @@
+@@ -784,9 +820,7 @@
   "How quickly the midrange protector recovers (ms).": "Con qué rapidez se recupera el protector de medios (ms).",
   "How quickly the midrange protector responds (ms).": "Con qué rapidez responde el protector de medios (ms).",
   "Human Interface Device": "Dispositivo de interfaz humana",
@@ -31707,7 +31712,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "IP Address": "Dirección IP",
   "IP Address Setting": "Configuración de dirección IP",
   "IPTV": "IPTV",
-@@ -900,7 +933,7 @@
+@@ -900,7 +934,7 @@
   "Manage Bluetooth® Devices": "Administrar dispositivos Bluetooth®",
   "Manage Bluetooth® devices.": "Administra dispositivos Bluetooth®.",
   "Manage apps from full Android Settings": "Administra las aplicaciones desde la Configuración completa de Android",
@@ -31716,7 +31721,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Administra tarjetas de memoria interna para usar con software en formato PlayStation® y PlayStation®2.",
   "Manual": "Manual",
   "Map the D-Pad to the analog stick.": "Asigna la cruceta al stick analógico.",
-@@ -1151,7 +1184,7 @@
+@@ -1151,7 +1185,7 @@
   "Register Device": "Registrar dispositivo",
   "Register New Device": "Registrar nuevo dispositivo",
   "Register PlayStation®Vita": "Registrar PlayStation®Vita",
@@ -31725,7 +31730,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registra un mando a distancia BD para usarlo con el sistema PS3\".\n\nPresiona simultáneamente el botón START y el botón ENTER del mando a distancia BD que quieras registrar, y mantén presionado hasta que la pantalla cambie.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (como PS Vita o un sistema PSP\") para usarlo en juego remoto con este sistema. Selecciona esta opción para registrar un dispositivo para juego remoto si lo usas por primera vez.\n\nIntroduce el siguiente número en el dispositivo remoto:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (como un PS Vita o un sistema PSP™) para usar en juego remoto con este sistema. Selecciona esta opción para registrar un dispositivo para juego remoto si lo utilizas por primera vez.\n\nIntroduce el siguiente número en el dispositivo remoto:\n\n12345678",
-@@ -1194,7 +1227,7 @@
+@@ -1194,7 +1228,7 @@
   "Restore": "Restaurar",
   "Restore Default Settings": "Restaurar configuración predeterminada",
   "Restore Defaults": "Restaurar valores por defecto",
@@ -31734,7 +31739,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Restore PS3\" System": "Restaurar sistema PS3\"",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaura el software del sistema a su configuración predeterminada.\n\nTodos los ajustes del sistema se restaurarán a sus valores predeterminados.\n¿Desea continuar?",
   "Resume": "Reanudar",
-@@ -1231,7 +1264,7 @@
+@@ -1231,7 +1265,7 @@
   "Save failed": "Error al guardar",
   "Save to Slot %d": "Guardar en ranura %d",
   "Saved": "Guardado",
@@ -31743,7 +31748,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Saved Data Utility (PS2)": "Utilidad de datos guardados (PS2)",
   "Saved Data Utility (minis/PSP™)": "Utilidad de datos guardados (minis/PSP™)",
   "Saved slot %d": "Ranura %d guardada",
-@@ -1249,7 +1282,7 @@
+@@ -1249,7 +1283,7 @@
   "Scanning for devices...": "Buscando dispositivos...",
   "Scanning...": "Escaneando...",
   "Scanning...\nPlease wait.": "Escaneando...\nPor favor, espere.",
@@ -31752,7 +31757,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Scene Search": "Búsqueda de escenas",
   "Scrape All Systems": "Rastrear todos los sistemas",
   "Scrape Region": "Región de rastreo",
-@@ -1295,6 +1328,7 @@
+@@ -1295,6 +1329,7 @@
   "Secondary Home Package": "Paquete de inicio secundario",
   "Security": "Seguridad",
   "Security Settings": "Configuración de seguridad",
@@ -31760,7 +31765,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Select": "Seleccionar",
   "Select All": "Seleccionar todo",
   "Select This Folder": "Seleccionar esta carpeta",
-@@ -1460,10 +1494,9 @@
+@@ -1460,10 +1495,9 @@
   "System Language": "Idioma del sistema",
   "System Name": "Nombre del sistema",
   "System Settings": "Configuración del sistema",
@@ -31772,7 +31777,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Target SDK": "SDK de destino",
   "Target package (e.g. com.dsemu.drastic)": "Paquete destino (por ejemplo, com.dsemu.drastic)",
   "Targets": "Objetivos",
-@@ -1472,7 +1505,7 @@
+@@ -1472,7 +1506,7 @@
   "Testing the Internet connection.": "Probando la conexión a Internet.",
   "Testing...": "Probando...",
   "Tests the Internet connection and displays the results.": "Prueba la conexión a Internet y muestra los resultados.",
@@ -31781,7 +31786,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Prueba la conexión a Internet y muestra los resultados.\n\nObtener dirección IP      Correcto\nConexión a Internet       Correcto\nRed PlayStation\"          Correcto\nTipo de NAT               Tipo 2\nUPnP                      Disponible\nVelocidad de conexión (Descarga)  85,4 Mbps\nVelocidad de conexión (Subida)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Prueba la imagen de una cámara conectada al sistema mediante un cable USB. Puedes ajustar la configuración para reducir el parpadeo de algunas cámaras.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Prueba la imagen de una cámara conectada al sistema mediante un cable USB. Puede ajustar la configuración para reducir el parpadeo en algunas cámaras.\n\nNo hay cámara conectada actualmente.",
-@@ -1511,7 +1544,7 @@
+@@ -1511,7 +1545,7 @@
   "Track": "Pista",
   "Track No.": "Nº de pista",
   "Tracks": "Pistas",
@@ -31790,7 +31795,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Transfiere datos guardados en un sistema PS3\" a otro sistema PS3\". Puede usar esta función cuando reemplace el sistema PS3\" que generalmente usa con otro sistema PS3\".",
   "Transition Animation Scale": "Escala de animación de transición",
   "Triangle: Control Panel": "Triangle: Panel de control",
-@@ -1521,6 +1554,9 @@
+@@ -1521,6 +1555,9 @@
   "Turn Bluetooth On": "Activar Bluetooth",
   "Turn Off System Automatically After Background Download": "Apagar el sistema automáticamente después de la descarga en segundo plano",
   "Turn off Always use System Time for RTC to use a custom clock": "Desactiva «Siempre usar la hora del sistema» para usar un reloj personalizado",
@@ -31800,7 +31805,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Turn on the power of the connected device.": "Encienda el dispositivo conectado.",
   "Type": "Tipo",
   "UPnP": "UPnP",
-@@ -1528,6 +1564,8 @@
+@@ -1528,6 +1565,8 @@
   "USB Controller Switch": "Cambio de control USB",
   "USB Debugging": "Depuración USB",
   "USB Headset": "Auriculares USB",
@@ -31809,7 +31814,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ahorro de energía ultra bajo",
   "Unavailable": "No disponible",
-@@ -1541,7 +1579,7 @@
+@@ -1541,7 +1580,7 @@
   "Unpair failed": "Error al desemparejar",
   "Unregister All": "Dar de baja todos",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Arriba/Abajo  Ajustar     Izq/Der  Campo     Cross  Aceptar     Circle  Atrás",
@@ -31818,7 +31823,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Update via Internet": "Actualizar a través de Internet",
   "Update via Storage Media": "Actualizar a través de medio de almacenamiento",
   "Updated": "Actualizado",
-@@ -1597,7 +1635,9 @@
+@@ -1597,7 +1636,9 @@
   "Watch": "Ver",
   "Wearable": "Dispositivo ponible",
   "White": "Blanco",
@@ -31828,7 +31833,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Widen the stereo image.": "Ensancha la imagen estéreo.",
   "Widener Amount": "Cantidad del ensanchador",
   "Widener Centre": "Centro del ensanchador",
-@@ -1609,7 +1649,9 @@
+@@ -1609,7 +1650,9 @@
   "Wired Connection": "Conexión por cable",
   "Wireless": "Inalámbrico",
   "Wireless (Wi-Fi)": "Inalámbrico (Wi-Fi)",
@@ -31838,7 +31843,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr superblanco (HDMI)",
   "Yellow": "Amarillo",
   "Yes": "Sí",
-@@ -1631,9 +1673,9 @@
+@@ -1631,9 +1674,9 @@
   "results": "resultados",
   "unlocked": "desbloqueado",
   "Home Theme": "Tema de inicio",
@@ -31850,7 +31855,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1651,6 +1693,7 @@
+@@ -1651,6 +1694,7 @@
   "Apply Limits on LAN": "Aplicar límites en la LAN",
   "Auto Accept Folders": "Aceptar carpetas automáticamente",
   "Choose a path for the folder first.": "Elige primero una ruta para la carpeta.",
@@ -31858,7 +31863,7 @@ index 8735fdbe40f..cbb08de49d7 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1954,2066 @@
+@@ -1911,5 +1955,2066 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -33928,10 +33933,10 @@ index 8735fdbe40f..cbb08de49d7 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..89d656a2cae
+index 00000000000..6bac4d5c7a6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4019 @@
+@@ -0,0 +1,4020 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -34246,6 +34251,7 @@ index 00000000000..89d656a2cae
 + "App": "Sovellus",
 + "Application": "Sovellus",
 + "Applications": "Sovellukset",
++ "Applies when a game runs": "Tulee voimaan, kun peli on käynnissä",
 + "Applies when the game restarts": "Tulee voimaan, kun peli käynnistetään uudelleen",
 + "Apply": "Käytä",
 + "Apply To": "Käytä kohteeseen",
@@ -37952,7 +37958,7 @@ index 00000000000..89d656a2cae
 + "This card is for %s and can't start on this device.\nPowering off in %d s.": "Tämä kortti on laitteelle %s eikä voi käynnistyä tällä laitteella.\nSammutus %d s kuluttua."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..87d44360168 100644
+index 0ced4d0cba7..48b10ecadee 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -38017,20 +38023,21 @@ index 0ced4d0cba7..87d44360168 100644
   "An error occurred while switching to display in 3D.": "Une erreur s'est produite lors du passage à l'affichage en 3D.",
   "Analog Calibration": "Étalonnage analogique",
   "Analog Deadzone": "Zone morte analogique",
-@@ -156,10 +165,12 @@
+@@ -156,10 +165,13 @@
   "Android Version": "Version d'Android",
   "Animation speed for the numbered lighting effects.": "Vitesse d'animation des effets d'éclairage numérotés.",
   "Animator Duration Scale": "Échelle de durée de l'animateur",
 + "Answer on the other screen": "Répondez sur l'autre écran",
   "Application": "Application",
   "Applications": "Applications",
++ "Applies when a game runs": "S'applique quand un jeu est en cours",
   "Applies when the game restarts": "S'applique au redémarrage du jeu",
   "Apply": "Appliquer",
 + "Apply To": "Appliquer à",
   "Apply a CRT-style display shader.": "Applique un shader d'affichage de style CRT.",
   "Apply the equalizer only to the built-in speakers, not headphones.": "Appliquer l'égaliseur uniquement aux haut-parleurs intégrés, pas au casque.",
   "Apply upscaling to PlayStation® format software.": "Appliquer la mise à l'échelle aux logiciels au format PlayStation®.",
-@@ -167,6 +178,8 @@
+@@ -167,6 +179,8 @@
   "Apps": "Applications",
   "April": "Avril",
   "Artist": "Artiste",
@@ -38039,7 +38046,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Assorted": "Divers",
   "Audio": "Audio",
   "Audio Codec": "Codec audio",
-@@ -228,6 +241,8 @@
+@@ -228,6 +242,8 @@
   "Battery": "Batterie",
   "Battery Percentage": "Pourcentage de batterie",
   "Battery Saver": "Économiseur de batterie",
@@ -38048,7 +38055,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Birthday Day": "Anniversaire : jour",
   "Birthday Month": "Anniversaire : mois",
   "Bitrate": "Débit binaire",
-@@ -267,14 +282,13 @@
+@@ -267,14 +283,13 @@
   "Brightness of the bottom screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Luminosité de l'image (écran inférieur). 50 la laisse inchangée. Le rétroéclairage se règle séparément.",
   "Brightness of the top screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Luminosité de l'image (écran supérieur). 50 la laisse inchangée. Le rétroéclairage se règle séparément.",
   "Brown": "Marron",
@@ -38065,7 +38072,7 @@ index 0ced4d0cba7..87d44360168 100644
   "CRT Shader": "Shader CRT",
   "CRT Simple Shader": "Shader CRT simple",
   "Calibrate Motion Controller": "Calibrer la manette de mouvement",
-@@ -345,6 +359,7 @@
+@@ -345,6 +360,7 @@
   "Connection": "Connexion",
   "Connection Method": "Méthode de connexion",
   "Connection Status": "État de la connexion",
@@ -38073,7 +38080,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Contents": "Contenu",
   "Continue": "Continuer",
   "Contrast": "Contraste",
-@@ -370,7 +385,7 @@
+@@ -370,7 +386,7 @@
   "Create New Internal Memory Card": "Créer une nouvelle carte mémoire interne",
   "Create New Playlist": "Créer une nouvelle liste de lecture",
   "Create a new internal memory card.": "Créer une nouvelle carte mémoire interne.",
@@ -38082,7 +38089,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Crimson": "Cramoisi",
   "Cross  Enter      Circle  Back": "Cross  Valider      Circle  Retour",
   "Cross Color Reduction Filter": "Filtre de réduction des interférences chromatiques",
-@@ -456,6 +471,7 @@
+@@ -456,6 +472,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "Supprime les mots qui ont été ajoutés automatiquement au dictionnaire lors de l'utilisation du clavier virtuel.\n\nLe dictionnaire de texte prédictif sera supprimé.\nÊtes-vous sûr de vouloir continuer ?",
   "Deleting...": "Suppression...",
   "Denied": "Refusé",
@@ -38090,7 +38097,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Description": "Description",
   "Desktop & Taskbar": "Bureau et barre des tâches",
   "Desktop Fullscreen": "Bureau plein écran",
-@@ -492,7 +508,7 @@
+@@ -492,7 +509,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "Affiche une liste des appareils enregistrés avec ce système.\n\nAucun appareil n'est actuellement enregistré pour le jeu à distance.",
   "Displays current network settings and connection status.": "Affiche les paramètres réseau actuels et l'état de la connexion.",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "Affiche les paramètres réseau actuels et l'état de la connexion Internet.\n\nNom de connexion    Par défaut\nType de connexion    Filaire\nAdresse IP         192.168.1.10\nMasque de sous-réseau    255.255.255.0\nPasserelle par défaut    192.168.1.1\nDNS primaire        8.8.8.8\nDNS secondaire      8.8.4.4",
@@ -38099,7 +38106,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Displays the registration code that is required to play DivX® VOD content.": "Affiche le code d'enregistrement requis pour lire le contenu DivX® VOD.",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "Affiche le code d'enregistrement requis pour lire le contenu DivX® VOD.\n\nCode d'enregistrement:\n\n8C9D7E1F\n\nRendez-vous sur http://www.divx.com/vod/ pour obtenir les instructions d'enregistrement du code.",
   "DivX® VOD Registration Code": "Code d'enregistrement DivX® VOD",
-@@ -537,7 +553,7 @@
+@@ -537,7 +554,7 @@
   "Enable additional display tuning options.": "Active les options de réglage supplémentaires de l'affichage.",
   "Enable debug mode when a USB device is connected.": "Active le mode débogage lors de la connexion d'un appareil USB.",
   "Enable the GammaEQ equalizer and speaker enhancements.": "Activer l'égaliseur GammaEQ et les améliorations des haut-parleurs.",
@@ -38108,7 +38115,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Enable the dual-stack display compositor.": "Active le compositeur d'affichage à pile double.",
   "Enable the first parametric EQ band.": "Activer la première bande d'EQ paramétrique.",
   "Enable the second parametric EQ band.": "Activer la deuxième bande d'EQ paramétrique.",
-@@ -572,7 +588,7 @@
+@@ -572,7 +589,7 @@
   "Extracting": "Extraction en cours",
   "FF Vibrate Device": "Appareil de vibration FF",
   "FPS": "FPS",
@@ -38117,7 +38124,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Factory Reset": "Réinitialisation d'usine",
   "Fade Enable": "Activer le fondu",
   "Fade FPS": "FPS du fondu",
-@@ -594,6 +610,7 @@
+@@ -594,6 +611,7 @@
   "Film Date": "Date du film",
   "Filter Emulators": "Filtrer les émulateurs",
   "Filter Icons": "Filtrer les icônes",
@@ -38125,7 +38132,7 @@ index 0ced4d0cba7..87d44360168 100644
   "First parametric EQ b0 coefficient.": "Coefficient b0 du premier EQ paramétrique.",
   "First parametric EQ b1 coefficient.": "Coefficient b1 du premier EQ paramétrique.",
   "First parametric EQ b2 coefficient.": "Coefficient b2 du premier EQ paramétrique.",
-@@ -620,7 +637,6 @@
+@@ -620,7 +638,6 @@
   "Frameskip": "Saut d'images",
   "Full": "Complète",
   "GAME MASTERED": "JEU MAÎTRISÉ",
@@ -38133,7 +38140,7 @@ index 0ced4d0cba7..87d44360168 100644
   "GBA Cart": "Cartouche GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartouche GBA : placez le fichier .gba, nommé comme le jeu, dans",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,9 +710,28 @@
+@@ -694,9 +711,28 @@
   "Gamepad Settings": "Paramètres du gamepad",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
@@ -38165,7 +38172,7 @@ index 0ced4d0cba7..87d44360168 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Donne à l'écran inférieur la même calibration que l'écran supérieur.",
   "Global Shaders": "Shaders globaux",
-@@ -773,9 +808,7 @@
+@@ -773,9 +809,7 @@
   "How quickly the midrange protector recovers (ms).": "Vitesse de récupération du protecteur de médiums (ms).",
   "How quickly the midrange protector responds (ms).": "Vitesse de réponse du protecteur de médiums (ms).",
   "Human Interface Device": "Appareil d'interface humaine",
@@ -38175,7 +38182,7 @@ index 0ced4d0cba7..87d44360168 100644
   "IP Address": "Adresse IP",
   "IP Address Setting": "Paramètre d'adresse IP",
   "IPTV": "IPTV",
-@@ -889,7 +922,7 @@
+@@ -889,7 +923,7 @@
   "Manage Bluetooth® Devices": "Gérer les appareils Bluetooth®",
   "Manage Bluetooth® devices.": "Gérer les appareils Bluetooth®.",
   "Manage apps from full Android Settings": "Gérer les applications depuis les paramètres Android complets",
@@ -38184,7 +38191,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Gère les cartes mémoire internes pour une utilisation avec les logiciels au format PlayStation® et PlayStation®2.",
   "Manual": "Manuel",
   "Map the D-Pad to the analog stick.": "Mappe le D-Pad vers le stick analogique.",
-@@ -1140,7 +1173,7 @@
+@@ -1140,7 +1174,7 @@
   "Register Device": "Enregistrer l'appareil",
   "Register New Device": "Enregistrer un nouvel appareil",
   "Register PlayStation®Vita": "Enregistrer PlayStation®Vita",
@@ -38193,7 +38200,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Enregistrez une télécommande Blu-ray pour l'utiliser avec le système PS3\" .\n\nAppuyez simultanément sur le bouton START et le bouton ENTER de la télécommande Blu-ray que vous souhaitez enregistrer et maintenez enfoncé jusqu'à ce que l'écran change.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Enregistrez un appareil (tel qu'un PS Vita ou un système PSP\" ) à utiliser pour le jeu à distance avec ce système. Sélectionnez cette option pour enregistrer un appareil pour le jeu à distance si vous l'utilisez pour la première fois.\n\nEntrez le numéro suivant sur l'appareil distant :\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Enregistrez un appareil (comme un PS Vita ou un système PSP™) à utiliser pour le remote play avec ce système. Sélectionnez cette option pour enregistrer un appareil pour le remote play si vous l'utilisez pour la première fois.\n\nEntrez le numéro suivant sur l'appareil distant:\n\n12345678",
-@@ -1183,8 +1216,8 @@
+@@ -1183,8 +1217,8 @@
   "Restore": "Restaurer",
   "Restore Default Settings": "Restaurer les paramètres par défaut",
   "Restore Defaults": "Rétablir les paramètres par défaut",
@@ -38204,7 +38211,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaure le logiciel système à ses paramètres par défaut.\n\nTous les paramètres système seront restaurés à leurs valeurs par défaut.\nVoulez-vous continuer ?",
   "Resume": "Reprendre",
   "Resume Audio Player": "Reprendre le lecteur audio",
-@@ -1220,7 +1253,7 @@
+@@ -1220,7 +1254,7 @@
   "Save failed": "Sauvegarde échouée",
   "Save to Slot %d": "Enregistrer dans l'emplacement %d",
   "Saved": "Sauvegardé",
@@ -38213,7 +38220,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Saved Data Utility (PS2)": "Utilitaire de données sauvegardées (PS2)",
   "Saved Data Utility (minis/PSP™)": "Utilitaire de données sauvegardées (minis/PSP™)",
   "Saved slot %d": "Emplacement %d enregistré",
-@@ -1238,7 +1271,7 @@
+@@ -1238,7 +1272,7 @@
   "Scanning for devices...": "Recherche d'appareils...",
   "Scanning...": "Analyse...",
   "Scanning...\nPlease wait.": "Analyse en cours...\nVeuillez patienter.",
@@ -38222,7 +38229,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Scene Search": "Recherche de scène",
   "Scrape All Systems": "Récupérer tous les systèmes",
   "Scrape Region": "Région de récupération",
-@@ -1284,6 +1317,7 @@
+@@ -1284,6 +1318,7 @@
   "Secondary Home Package": "Paquet d'accueil secondaire",
   "Security": "Sécurité",
   "Security Settings": "Paramètres de sécurité",
@@ -38230,7 +38237,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Select": "Sélectionner",
   "Select All": "Tout sélectionner",
   "Select This Folder": "Sélectionner ce dossier",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1484,9 @@
   "System Language": "Langue du système",
   "System Name": "Nom du système",
   "System Settings": "Paramètres système",
@@ -38242,7 +38249,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Target SDK": "SDK cible",
   "Target package (e.g. com.dsemu.drastic)": "Paquet cible (par exemple com.dsemu.drastic)",
   "Targets": "Cibles",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1495,7 @@
   "Testing the Internet connection.": "Test de la connexion Internet en cours.",
   "Testing...": "Test...",
   "Tests the Internet connection and displays the results.": "Teste la connexion Internet et affiche les résultats.",
@@ -38251,7 +38258,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Teste la connexion Internet et affiche les résultats.\n\nObtention de l'adresse IP    Réussie\nConnexion Internet  Réussie\nRéseau PlayStation\"  Réussie\nType de NAT             Type 2\nUPnP                 Disponible\nVitesse de connexion (téléchargement)  85,4 Mbps\nVitesse de connexion (téléversement)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Teste l'image d'une caméra connectée au système à l'aide d'un câble USB. Vous pouvez ajuster les paramètres pour réduire le scintillement de certaines caméras.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Teste l'image d'une caméra connectée au système via un câble USB. Vous pouvez ajuster les paramètres pour réduire le scintillement de certaines caméras.\n\nAucune caméra n'est actuellement connectée.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1533,7 @@
   "Track": "Piste",
   "Track No.": "N° de piste",
   "Tracks": "Pistes",
@@ -38260,7 +38267,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Transfère les données enregistrées sur un système PS3\" à un autre système PS3\" . Vous pouvez utiliser cette fonctionnalité lorsque vous remplacez le système PS3\" que vous utilisez habituellement par un autre système PS3\" .",
   "Transition Animation Scale": "Échelle d'animation de transition",
   "Triangle: Control Panel": "Triangle : Panneau de contrôle",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1542,9 @@
   "Turn Bluetooth On": "Activer Bluetooth",
   "Turn Off System Automatically After Background Download": "Désactiver automatiquement le système après un téléchargement en arrière-plan",
   "Turn off Always use System Time for RTC to use a custom clock": "Désactivez « Toujours utiliser l'heure système » pour utiliser une horloge personnalisée",
@@ -38270,7 +38277,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Turn on the power of the connected device.": "Activez l'alimentation de l'appareil connecté.",
   "Type": "Type",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1552,8 @@
   "USB Controller Switch": "Commutateur de contrôleur USB",
   "USB Debugging": "Débogage USB",
   "USB Headset": "Casque USB",
@@ -38279,7 +38286,7 @@ index 0ced4d0cba7..87d44360168 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Économie d'énergie ultra basse",
   "Unavailable": "Indisponible",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1567,7 @@
   "Unpair failed": "Échec de la dissociation",
   "Unregister All": "Tout désenregistrer",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Haut/Bas  Ajuster     Gauche/Droite  Champ     Cross  Entrée     Circle  Retour",
@@ -38288,7 +38295,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Update via Internet": "Mettre à jour via Internet",
   "Update via Storage Media": "Mettre à jour via support de stockage",
   "Updated": "Mis à jour",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1622,9 @@
   "Watch": "Regarder",
   "Wearable": "Appareil portable",
   "White": "Blanc",
@@ -38298,7 +38305,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Widen the stereo image.": "Élargir l'image stéréo.",
   "Widener Amount": "Quantité de l'élargisseur",
   "Widener Centre": "Centre de l'élargisseur",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1636,9 @@
   "Wired Connection": "Connexion filaire",
   "Wireless": "Sans fil",
   "Wireless (Wi-Fi)": "Sans fil (Wi-Fi)",
@@ -38308,7 +38315,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Jaune",
   "Yes": "Oui",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1660,9 @@
   "results": "résultats",
   "unlocked": "débloqué",
   "Home Theme": "Thème de l'accueil",
@@ -38320,7 +38327,7 @@ index 0ced4d0cba7..87d44360168 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1637,6 +1679,7 @@
+@@ -1637,6 +1680,7 @@
   "Apply Limits on LAN": "Appliquer les limites sur le LAN",
   "Auto Accept Folders": "Accepter les dossiers automatiquement",
   "Choose a path for the folder first.": "Choisissez d'abord un chemin pour le dossier.",
@@ -38328,7 +38335,7 @@ index 0ced4d0cba7..87d44360168 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1940,2080 @@
+@@ -1897,5 +1941,2080 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -40412,10 +40419,10 @@ index 0ced4d0cba7..87d44360168 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..1845c0f8168
+index 00000000000..ffe2b05de24
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4019 @@
+@@ -0,0 +1,4020 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -40730,6 +40737,7 @@ index 00000000000..1845c0f8168
 + "App": "אפליקציה",
 + "Application": "אפליקציה",
 + "Applications": "אפליקציות",
++ "Applies when a game runs": "חל כשמשחק רץ",
 + "Applies when the game restarts": "חל כשהמשחק יופעל מחדש",
 + "Apply": "החל",
 + "Apply To": "החל על",
@@ -44436,7 +44444,7 @@ index 00000000000..1845c0f8168
 + "This card is for %s and can't start on this device.\nPowering off in %d s.": "הכרטיס הזה מיועד ל-%s ואינו יכול לפעול במכשיר הזה.\nכיבוי בעוד %d ש׳."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..b759218d100 100644
+index fabc43cd0d8..bcb1f26bf68 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -44501,20 +44509,21 @@ index fabc43cd0d8..b759218d100 100644
   "An error occurred while switching to display in 3D.": "Si è verificato un errore durante il passaggio alla visualizzazione in 3D.",
   "Analog Calibration": "Calibrazione analogica",
   "Analog Deadzone": "Zona morta analogica",
-@@ -156,10 +165,12 @@
+@@ -156,10 +165,13 @@
   "Android Version": "Versione di Android",
   "Animation speed for the numbered lighting effects.": "Velocità di animazione per gli effetti di illuminazione numerati.",
   "Animator Duration Scale": "Scala durata animatore",
 + "Answer on the other screen": "Rispondi sull'altro schermo",
   "Application": "Applicazione",
   "Applications": "Applicazioni",
++ "Applies when a game runs": "Si applica quando un gioco è in esecuzione",
   "Applies when the game restarts": "Si applica al riavvio del gioco",
   "Apply": "Applica",
 + "Apply To": "Applica a",
   "Apply a CRT-style display shader.": "Applica uno shader di visualizzazione in stile CRT.",
   "Apply the equalizer only to the built-in speakers, not headphones.": "Applica l'equalizzatore solo agli altoparlanti integrati, non alle cuffie.",
   "Apply upscaling to PlayStation® format software.": "Applica l'upscaling al software in formato PlayStation®.",
-@@ -167,6 +178,8 @@
+@@ -167,6 +179,8 @@
   "Apps": "App",
   "April": "Aprile",
   "Artist": "Artista",
@@ -44523,7 +44532,7 @@ index fabc43cd0d8..b759218d100 100644
   "Assorted": "Vari",
   "Audio": "Audio",
   "Audio Codec": "Codec audio",
-@@ -228,6 +241,8 @@
+@@ -228,6 +242,8 @@
   "Battery": "Batteria",
   "Battery Percentage": "Percentuale batteria",
   "Battery Saver": "Risparmio batteria",
@@ -44532,7 +44541,7 @@ index fabc43cd0d8..b759218d100 100644
   "Birthday Day": "Compleanno: giorno",
   "Birthday Month": "Compleanno: mese",
   "Bitrate": "Bitrate",
-@@ -267,14 +282,13 @@
+@@ -267,14 +283,13 @@
   "Brightness of the bottom screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Luminosità dell'immagine (schermo inferiore). 50 la lascia invariata. La retroilluminazione si regola a parte.",
   "Brightness of the top screen's picture. 50 leaves it unchanged. The backlight is set separately.": "Luminosità dell'immagine (schermo superiore). 50 la lascia invariata. La retroilluminazione si regola a parte.",
   "Brown": "Marrone",
@@ -44549,7 +44558,7 @@ index fabc43cd0d8..b759218d100 100644
   "CRT Shader": "Shader CRT",
   "CRT Simple Shader": "Shader CRT semplice",
   "Calibrate Motion Controller": "Calibra controller di movimento",
-@@ -345,6 +359,7 @@
+@@ -345,6 +360,7 @@
   "Connection": "Connessione",
   "Connection Method": "Metodo di connessione",
   "Connection Status": "Stato della connessione",
@@ -44557,7 +44566,7 @@ index fabc43cd0d8..b759218d100 100644
   "Contents": "Contenuto",
   "Continue": "Continua",
   "Contrast": "Contrasto",
-@@ -370,7 +385,7 @@
+@@ -370,7 +386,7 @@
   "Create New Internal Memory Card": "Crea Nuova Scheda di Memoria Interna",
   "Create New Playlist": "Crea nuova playlist",
   "Create a new internal memory card.": "Crea una nuova scheda di memoria interna.",
@@ -44566,7 +44575,7 @@ index fabc43cd0d8..b759218d100 100644
   "Crimson": "Cremisi",
   "Cross  Enter      Circle  Back": "Cross  Conferma      Circle  Indietro",
   "Cross Color Reduction Filter": "Filtro di Riduzione del Colore Incrociato",
-@@ -459,6 +474,7 @@
+@@ -459,6 +475,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "Elimina le parole che sono state aggiunte automaticamente al dizionario quando utilizzi la tastiera su schermo.\n\nIl dizionario testo predittivo verrà eliminato.\nSei sicuro di voler continuare?",
   "Deleting...": "Eliminazione in corso...",
   "Denied": "Negato",
@@ -44574,7 +44583,7 @@ index fabc43cd0d8..b759218d100 100644
   "Description": "Descrizione",
   "Desktop & Taskbar": "Desktop e taskbar",
   "Desktop Fullscreen": "Desktop a schermo intero",
-@@ -495,7 +511,7 @@
+@@ -495,7 +512,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "Visualizza un elenco dei dispositivi registrati con questo sistema.\n\nNessun dispositivo è attualmente registrato per il remote play.",
   "Displays current network settings and connection status.": "Visualizza le impostazioni di rete attuali e lo stato della connessione.",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "Visualizza le impostazioni di rete correnti e lo stato della connessione a Internet.\n\nNome connessione    Predefinito\nTipo connessione    Cablato\nIndirizzo IP         192.168.1.10\nMaschera subnet     255.255.255.0\nGateway predefinito 192.168.1.1\nDNS primario        8.8.8.8\nDNS secondario      8.8.4.4",
@@ -44583,7 +44592,7 @@ index fabc43cd0d8..b759218d100 100644
   "Displays the registration code that is required to play DivX® VOD content.": "Visualizza il codice di registrazione necessario per riprodurre contenuti DivX® VOD.",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "Visualizza il codice di registrazione necessario per riprodurre contenuti DivX® VOD.\n\nCodice di Registrazione:\n\n8C9D7E1F\n\nVisita http://www.divx.com/vod/ per le istruzioni su come registrare il codice.",
   "DivX® VOD Registration Code": "Codice di Registrazione DivX® VOD",
-@@ -540,7 +556,7 @@
+@@ -540,7 +557,7 @@
   "Enable additional display tuning options.": "Abilita opzioni di sintonizzazione aggiuntive del display.",
   "Enable debug mode when a USB device is connected.": "Abilita la modalita' debug quando e' connesso un dispositivo USB.",
   "Enable the GammaEQ equalizer and speaker enhancements.": "Abilita l'equalizzatore GammaEQ e i miglioramenti degli altoparlanti.",
@@ -44592,7 +44601,7 @@ index fabc43cd0d8..b759218d100 100644
   "Enable the dual-stack display compositor.": "Abilita il compositor display a doppio stack.",
   "Enable the first parametric EQ band.": "Abilita la prima banda EQ parametrica.",
   "Enable the second parametric EQ band.": "Abilita la seconda banda EQ parametrica.",
-@@ -575,7 +591,7 @@
+@@ -575,7 +592,7 @@
   "Extracting": "Estrazione in corso",
   "FF Vibrate Device": "Dispositivo di vibrazione FF",
   "FPS": "FPS",
@@ -44601,7 +44610,7 @@ index fabc43cd0d8..b759218d100 100644
   "Factory Reset": "Ripristino dati di fabbrica",
   "Fade Enable": "Abilita dissolvenza",
   "Fade FPS": "FPS dissolvenza",
-@@ -597,6 +613,7 @@
+@@ -597,6 +614,7 @@
   "Film Date": "Data del film",
   "Filter Emulators": "Filtra emulatori",
   "Filter Icons": "Filtra icone",
@@ -44609,7 +44618,7 @@ index fabc43cd0d8..b759218d100 100644
   "First parametric EQ b0 coefficient.": "Coefficiente b0 della prima EQ parametrica.",
   "First parametric EQ b1 coefficient.": "Coefficiente b1 della prima EQ parametrica.",
   "First parametric EQ b2 coefficient.": "Coefficiente b2 della prima EQ parametrica.",
-@@ -623,7 +640,6 @@
+@@ -623,7 +641,6 @@
   "Frameskip": "Salto frame",
   "Full": "Piena",
   "GAME MASTERED": "GIOCO PADRONEGGIATO",
@@ -44617,7 +44626,7 @@ index fabc43cd0d8..b759218d100 100644
   "GBA Cart": "Cartuccia GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartuccia GBA: metti il file .gba, con lo stesso nome del gioco, in",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -697,9 +713,28 @@
+@@ -697,9 +714,28 @@
   "Gamepad Settings": "Impostazioni Gamepad",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
@@ -44649,7 +44658,7 @@ index fabc43cd0d8..b759218d100 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Dà allo schermo inferiore la stessa calibrazione di quello superiore.",
   "Global Shaders": "Shader globali",
-@@ -779,9 +814,7 @@
+@@ -779,9 +815,7 @@
   "How quickly the midrange protector recovers (ms).": "Con quale rapidità la protezione dei medi si ripristina (ms).",
   "How quickly the midrange protector responds (ms).": "Con quale rapidità la protezione dei medi risponde (ms).",
   "Human Interface Device": "Dispositivo interfaccia umana",
@@ -44659,7 +44668,7 @@ index fabc43cd0d8..b759218d100 100644
   "IP Address": "Indirizzo IP",
   "IP Address Setting": "Impostazione indirizzo IP",
   "IPTV": "IPTV",
-@@ -895,7 +928,7 @@
+@@ -895,7 +929,7 @@
   "Manage Bluetooth® Devices": "Gestisci Dispositivi Bluetooth®",
   "Manage Bluetooth® devices.": "Gestisci i dispositivi Bluetooth®.",
   "Manage apps from full Android Settings": "Gestisci le app dalle impostazioni complete di Android",
@@ -44668,7 +44677,7 @@ index fabc43cd0d8..b759218d100 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Gestisce le schede di memoria interne per l'uso con software in formato PlayStation® e PlayStation®2.",
   "Manual": "Manuale",
   "Map the D-Pad to the analog stick.": "Mappa il D-Pad al joystick analogico.",
-@@ -1146,7 +1179,7 @@
+@@ -1146,7 +1180,7 @@
   "Register Device": "Registra dispositivo",
   "Register New Device": "Registra nuovo dispositivo",
   "Register PlayStation®Vita": "Registra PlayStation®Vita",
@@ -44677,7 +44686,7 @@ index fabc43cd0d8..b759218d100 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registra un telecomando BD per l'uso con il sistema PS3\".\n\nPremi il pulsante START e il pulsante ENTER del telecomando BD che desideri registrare contemporaneamente e tieni premuto finche lo schermo non cambia.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (come un PS Vita o un sistema PSP\") da utilizzare per il remote play con questo sistema. Seleziona questa opzione per registrare un dispositivo per il remote play se lo utilizzi per la prima volta.\n\nInserisci il numero seguente sul dispositivo remoto:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (come un PS Vita o un sistema PSP™) da utilizzare per il gioco remoto con questo sistema. Seleziona questa opzione per registrare un dispositivo per il gioco remoto se lo utilizzi per la prima volta.\n\nInserisci il seguente numero nel dispositivo remoto:\n\n12345678",
-@@ -1189,7 +1222,7 @@
+@@ -1189,7 +1223,7 @@
   "Restore": "Ripristina",
   "Restore Default Settings": "Ripristina impostazioni predefinite",
   "Restore Defaults": "Ripristina impostazioni predefinite",
@@ -44686,7 +44695,7 @@ index fabc43cd0d8..b759218d100 100644
   "Restore PS3\" System": "Ripristina sistema PS3\"",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Ripristina il software di sistema alle impostazioni predefinite.\n\nTutte le impostazioni di sistema verranno ripristinate ai loro valori predefiniti.\nDesideri continuare?",
   "Resume": "Riprendi",
-@@ -1226,7 +1259,7 @@
+@@ -1226,7 +1260,7 @@
   "Save failed": "Salvataggio fallito",
   "Save to Slot %d": "Salva nello slot %d",
   "Saved": "Salvato",
@@ -44695,7 +44704,7 @@ index fabc43cd0d8..b759218d100 100644
   "Saved Data Utility (PS2)": "Utilità Dati Salvati (PS2)",
   "Saved Data Utility (minis/PSP™)": "Utilità Dati Salvati (minis/PSP™)",
   "Saved slot %d": "Slot %d salvato",
-@@ -1244,7 +1277,7 @@
+@@ -1244,7 +1278,7 @@
   "Scanning for devices...": "Scansione dei dispositivi in corso...",
   "Scanning...": "Scansione in corso...",
   "Scanning...\nPlease wait.": "Scansione in corso...\nAttendi.",
@@ -44704,7 +44713,7 @@ index fabc43cd0d8..b759218d100 100644
   "Scene Search": "Ricerca scena",
   "Scrape All Systems": "Elabora tutti i sistemi",
   "Scrape Region": "Regione scraper",
-@@ -1290,6 +1323,7 @@
+@@ -1290,6 +1324,7 @@
   "Secondary Home Package": "Pacchetto home secondario",
   "Security": "Sicurezza",
   "Security Settings": "Impostazioni di Sicurezza",
@@ -44712,7 +44721,7 @@ index fabc43cd0d8..b759218d100 100644
   "Select": "Select",
   "Select All": "Seleziona tutto",
   "Select This Folder": "Seleziona questa cartella",
-@@ -1455,10 +1489,9 @@
+@@ -1455,10 +1490,9 @@
   "System Language": "Lingua Sistema",
   "System Name": "Nome Sistema",
   "System Settings": "Impostazioni Sistema",
@@ -44724,7 +44733,7 @@ index fabc43cd0d8..b759218d100 100644
   "Target SDK": "SDK di destinazione",
   "Target package (e.g. com.dsemu.drastic)": "Pacchetto di destinazione (ad es. com.dsemu.drastic)",
   "Targets": "Destinazioni",
-@@ -1467,7 +1500,7 @@
+@@ -1467,7 +1501,7 @@
   "Testing the Internet connection.": "Verifica della connessione Internet in corso.",
   "Testing...": "Verifica in corso...",
   "Tests the Internet connection and displays the results.": "Verifica la connessione Internet e visualizza i risultati.",
@@ -44733,7 +44742,7 @@ index fabc43cd0d8..b759218d100 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Verifica la connessione Internet e visualizza i risultati.\n\nOttieni indirizzo IP  Riuscito\nConnessione Internet  Riuscito\nPlayStation\"Network   Riuscito\nTipo NAT             Tipo 2\nUPnP                 Disponibile\nVelocita' connessione (Download)  85,4 Mbps\nVelocita' connessione (Upload)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Verifica l'immagine da una fotocamera collegata al sistema tramite un cavo USB. Puoi regolare le impostazioni per ridurre lo sfarfallio per alcune fotocamere.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Verifica l'immagine da una fotocamera collegata al sistema tramite un cavo USB. Puoi regolare le impostazioni per ridurre lo sfarfallio per alcune fotocamere.\n\nNessuna fotocamera e' attualmente collegata.",
-@@ -1505,7 +1538,7 @@
+@@ -1505,7 +1539,7 @@
   "Track": "Traccia",
   "Track No.": "N. traccia",
   "Tracks": "Tracce",
@@ -44742,7 +44751,7 @@ index fabc43cd0d8..b759218d100 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Trasferisce i dati salvati su un sistema PS3\" a un altro sistema PS3\". Puoi utilizzare questa funzione quando sostituisci il sistema PS3\" che di solito utilizzi con un altro sistema PS3\".",
   "Transition Animation Scale": "Scala animazione transizione",
   "Triangle: Control Panel": "Triangle: Pannello di controllo",
-@@ -1514,6 +1547,9 @@
+@@ -1514,6 +1548,9 @@
   "Turn Bluetooth On": "Accendi Bluetooth",
   "Turn Off System Automatically After Background Download": "Spegni Sistema Automaticamente Dopo Download in Background",
   "Turn off Always use System Time for RTC to use a custom clock": "Disattiva «Usa sempre la Data di Sistema per l'RTC» per usare una data personalizzata",
@@ -44752,7 +44761,7 @@ index fabc43cd0d8..b759218d100 100644
   "Turn on the power of the connected device.": "Accendi l'alimentazione del dispositivo collegato.",
   "Type": "Tipo",
   "UPnP": "UPnP",
-@@ -1521,6 +1557,8 @@
+@@ -1521,6 +1558,8 @@
   "USB Controller Switch": "Cambio controller USB",
   "USB Debugging": "Debug USB",
   "USB Headset": "Cuffia USB",
@@ -44761,7 +44770,7 @@ index fabc43cd0d8..b759218d100 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Risparmio energia ultra basso",
   "Unavailable": "Non disponibile",
-@@ -1534,7 +1572,7 @@
+@@ -1534,7 +1573,7 @@
   "Unpair failed": "Disaccoppiamento non riuscito",
   "Unregister All": "Annulla registrazione di tutto",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Su/Giù  Regola     Sinistra/Destra  Campo     Cross  Invio     Circle  Indietro",
@@ -44770,7 +44779,7 @@ index fabc43cd0d8..b759218d100 100644
   "Update via Internet": "Aggiorna tramite Internet",
   "Update via Storage Media": "Aggiorna tramite supporto di archiviazione",
   "Updated": "Aggiornato",
-@@ -1590,7 +1628,9 @@
+@@ -1590,7 +1629,9 @@
   "Watch": "Guarda",
   "Wearable": "Indossabile",
   "White": "Bianco",
@@ -44780,7 +44789,7 @@ index fabc43cd0d8..b759218d100 100644
   "Widen the stereo image.": "Allarga l'immagine stereo.",
   "Widener Amount": "Quantità allargatore",
   "Widener Centre": "Centro allargatore",
-@@ -1602,7 +1642,9 @@
+@@ -1602,7 +1643,9 @@
   "Wired Connection": "Connessione cablata",
   "Wireless": "Wireless",
   "Wireless (Wi-Fi)": "Wireless (Wi-Fi)",
@@ -44790,7 +44799,7 @@ index fabc43cd0d8..b759218d100 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Giallo",
   "Yes": "Sì",
-@@ -1624,9 +1666,9 @@
+@@ -1624,9 +1667,9 @@
   "results": "risultati",
   "unlocked": "sbloccato",
   "Home Theme": "Tema della Home",
@@ -44802,7 +44811,7 @@ index fabc43cd0d8..b759218d100 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1644,6 +1686,7 @@
+@@ -1644,6 +1687,7 @@
   "Apply Limits on LAN": "Applica i limiti sulla LAN",
   "Auto Accept Folders": "Accetta cartelle automaticamente",
   "Choose a path for the folder first.": "Scegli prima un percorso per la cartella.",
@@ -44810,7 +44819,7 @@ index fabc43cd0d8..b759218d100 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1947,2073 @@
+@@ -1904,5 +1948,2073 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -46886,7 +46895,7 @@ index fabc43cd0d8..b759218d100 100644
 + "This card is for %s and can't start on this device.\nPowering off in %d s.": "Questa scheda è per %s e non può avviarsi su questo dispositivo.\nSpegnimento tra %d s."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..4ada07c8ed3 100644
+index 727476b8ab2..c0722cddcbb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -46951,20 +46960,21 @@ index 727476b8ab2..4ada07c8ed3 100644
   "An error occurred while switching to display in 3D.": "3D表示への切り替え中にエラーが発生しました。",
   "Analog Calibration": "アナログキャリブレーション",
   "Analog Deadzone": "アナログデッドゾーン",
-@@ -156,10 +165,12 @@
+@@ -156,10 +165,13 @@
   "Android Version": "Android バージョン",
   "Animation speed for the numbered lighting effects.": "番号付きライティング効果のアニメーション速度。",
   "Animator Duration Scale": "アニメーター再生時間スケール",
 + "Answer on the other screen": "もう一方の画面で答えてください",
   "Application": "アプリケーション",
   "Applications": "アプリケーション",
++ "Applies when a game runs": "ゲームの実行中に反映されます",
   "Applies when the game restarts": "ゲームの再起動後に反映されます",
   "Apply": "適用",
 + "Apply To": "適用先",
   "Apply a CRT-style display shader.": "CRT スタイルの表示シェーダーを適用します。",
   "Apply the equalizer only to the built-in speakers, not headphones.": "イコライザーをヘッドフォンではなく内蔵スピーカーにのみ適用します。",
   "Apply upscaling to PlayStation® format software.": "PlayStation® 形式のソフトウェアにアップスケーリングを適用します。",
-@@ -167,6 +178,8 @@
+@@ -167,6 +179,8 @@
   "Apps": "アプリ",
   "April": "4月",
   "Artist": "アーティスト",
@@ -46973,7 +46983,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Assorted": "その他",
   "Audio": "オーディオ",
   "Audio Codec": "オーディオコーデック",
-@@ -228,6 +241,8 @@
+@@ -228,6 +242,8 @@
   "Battery": "バッテリー",
   "Battery Percentage": "バッテリー残量表示",
   "Battery Saver": "バッテリーセーバー",
@@ -46982,7 +46992,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Birthday Day": "誕生日（日）",
   "Birthday Month": "誕生日（月）",
   "Bitrate": "ビットレート",
-@@ -267,14 +282,13 @@
+@@ -267,14 +283,13 @@
   "Brightness of the bottom screen's picture. 50 leaves it unchanged. The backlight is set separately.": "映像の明るさ（下画面）。50で変更なし。バックライトは別に設定します。",
   "Brightness of the top screen's picture. 50 leaves it unchanged. The backlight is set separately.": "映像の明るさ（上画面）。50で変更なし。バックライトは別に設定します。",
   "Brown": "茶色",
@@ -46999,7 +47009,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "CRT Shader": "CRT シェーダー",
   "CRT Simple Shader": "CRT シンプルシェーダー",
   "Calibrate Motion Controller": "モーションコントローラの調整",
-@@ -345,6 +359,7 @@
+@@ -345,6 +360,7 @@
   "Connection": "接続",
   "Connection Method": "接続方法",
   "Connection Status": "接続ステータス",
@@ -47007,7 +47017,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Contents": "内容",
   "Continue": "続ける",
   "Contrast": "コントラスト",
-@@ -370,7 +385,7 @@
+@@ -370,7 +386,7 @@
   "Create New Internal Memory Card": "新しい内部メモリーカードを作成",
   "Create New Playlist": "新しいプレイリストを作成",
   "Create a new internal memory card.": "新しい内部メモリーカードを作成します。",
@@ -47016,7 +47026,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Crimson": "濃い赤",
   "Cross  Enter      Circle  Back": "Cross  決定      Circle  戻る",
   "Cross Color Reduction Filter": "クロスカラー低減フィルタ",
-@@ -456,6 +471,7 @@
+@@ -456,6 +472,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "オンスクリーンキーボード使用時に辞書に自動的に追加された単語を削除します。\n\n予測入力辞書が削除されます。\n続行してもよろしいですか?",
   "Deleting...": "削除中...",
   "Denied": "拒否",
@@ -47024,7 +47034,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Description": "説明",
   "Desktop & Taskbar": "デスクトップとタスクバー",
   "Desktop Fullscreen": "デスクトップフルスクリーン",
-@@ -492,7 +508,7 @@
+@@ -492,7 +509,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "このシステムに登録されたデバイスのリストを表示します。\n\n現在、リモートプレイ用に登録されたデバイスはありません。",
   "Displays current network settings and connection status.": "現在のネットワーク設定と接続ステータスを表示します。",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "現在のネットワーク設定とインターネット接続ステータスを表示します。\n\n接続名           デフォルト\n接続タイプ      有線\nIP アドレス     192.168.1.10\nサブネットマスク  255.255.255.0\nデフォルトゲートウェイ  192.168.1.1\nプライマリ DNS  8.8.8.8\nセカンダリ DNS  8.8.4.4",
@@ -47033,7 +47043,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Displays the registration code that is required to play DivX® VOD content.": "DivX® VOD コンテンツを再生するために必要な登録コードを表示します。",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "DivX® VOD コンテンツを再生するために必要な登録コードを表示します。\n\n登録コード:\n\n8C9D7E1F\n\nコードの登録方法についての説明は http://www.divx.com/vod/ をご覧ください。",
   "DivX® VOD Registration Code": "DivX® VOD 登録コード",
-@@ -537,7 +553,7 @@
+@@ -537,7 +554,7 @@
   "Enable additional display tuning options.": "追加の表示チューニングオプションを有効にします。",
   "Enable debug mode when a USB device is connected.": "USB デバイスが接続されたときにデバッグモードを有効にします。",
   "Enable the GammaEQ equalizer and speaker enhancements.": "GammaEQ イコライザーとスピーカー拡張を有効化します。",
@@ -47042,7 +47052,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Enable the dual-stack display compositor.": "デュアルスタック表示コンポジターを有効にします。",
   "Enable the first parametric EQ band.": "1 番目のパラメトリック EQ バンドを有効化します。",
   "Enable the second parametric EQ band.": "2 番目のパラメトリック EQ バンドを有効化します。",
-@@ -572,7 +588,7 @@
+@@ -572,7 +589,7 @@
   "Extracting": "展開中",
   "FF Vibrate Device": "FF 振動デバイス",
   "FPS": "FPS",
@@ -47051,7 +47061,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Factory Reset": "出荷時リセット",
   "Fade Enable": "フェード有効化",
   "Fade FPS": "フェード FPS",
-@@ -594,6 +610,7 @@
+@@ -594,6 +611,7 @@
   "Film Date": "公開日",
   "Filter Emulators": "エミュレーターをフィルター",
   "Filter Icons": "アイコンをフィルター",
@@ -47059,7 +47069,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "First parametric EQ b0 coefficient.": "1 番目のパラメトリック EQ の b0 係数。",
   "First parametric EQ b1 coefficient.": "1 番目のパラメトリック EQ の b1 係数。",
   "First parametric EQ b2 coefficient.": "1 番目のパラメトリック EQ の b2 係数。",
-@@ -620,7 +637,6 @@
+@@ -620,7 +638,6 @@
   "Frameskip": "フレームスキップ",
   "Full": "フル",
   "GAME MASTERED": "マスター達成",
@@ -47067,7 +47077,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "GBA Cart": "GBAカートリッジ",
   "GBA Cart: put the .gba file, named like the game, in": "GBAカートリッジ：ゲームと同じ名前の .gba ファイルを次の場所に置いてください",
   "GMT+00:00 Casablanca": "GMT+00:00 カサブランカ",
-@@ -694,9 +710,28 @@
+@@ -694,9 +711,28 @@
   "Gamepad Settings": "ゲームパッド設定",
   "Gamma": "ガンマ",
   "GammaEQ": "GammaEQ",
@@ -47099,7 +47109,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "下画面に上画面と同じ調整を適用します。",
   "Global Shaders": "グローバルシェーダー",
-@@ -773,9 +808,7 @@
+@@ -773,9 +809,7 @@
   "How quickly the midrange protector recovers (ms).": "中音プロテクターが回復する速さ (ms)。",
   "How quickly the midrange protector responds (ms).": "中音プロテクターが反応する速さ (ms)。",
   "Human Interface Device": "ヒューマンインターフェイスデバイス",
@@ -47109,7 +47119,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "IP Address": "IP アドレス",
   "IP Address Setting": "IP アドレス設定",
   "IPTV": "IPTV",
-@@ -889,7 +922,7 @@
+@@ -889,7 +923,7 @@
   "Manage Bluetooth® Devices": "Bluetooth® デバイスを管理",
   "Manage Bluetooth® devices.": "Bluetooth® デバイスを管理します。",
   "Manage apps from full Android Settings": "完全な Android 設定でアプリを管理します。",
@@ -47118,7 +47128,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "PlayStation® および PlayStation®2 形式のソフトウェアで使用する内部メモリーカードを管理します。",
   "Manual": "手動",
   "Map the D-Pad to the analog stick.": "十字キーをアナログスティックにマップします。",
-@@ -1140,7 +1173,7 @@
+@@ -1140,7 +1174,7 @@
   "Register Device": "デバイスを登録",
   "Register New Device": "新しいデバイスを登録",
   "Register PlayStation®Vita": "PlayStation®Vita を登録",
@@ -47127,7 +47137,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "PS3 システムで使用する BD リモコンを登録します。\n\n登録する BD リモコンの START ボタンと ENTER ボタンを同時に押して、画面が変わるまで押し続けてください。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "このシステムでリモートプレイに使用するデバイス(PS Vita や PSP システムなど)を登録します。初めてリモートプレイに使用する場合は、このオプションを選択してデバイスを登録してください。\n\nリモートデバイスに次の番号を入力してください:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "このシステムでリモートプレイに使用するデバイス (PS Vita や PSP™ システムなど) を登録します。初めてデバイスを使用する場合は、このオプションを選択してリモートプレイ用のデバイスを登録します。\n\nリモートデバイスで以下の番号を入力してください:\n\n12345678",
-@@ -1183,7 +1216,7 @@
+@@ -1183,7 +1217,7 @@
   "Restore": "復元",
   "Restore Default Settings": "デフォルト設定を復元",
   "Restore Defaults": "デフォルトに復元",
@@ -47136,7 +47146,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Restore PS3\" System": "PS3 システムを復元",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "システムソフトウェアをデフォルト設定に復元します。\n\nすべてのシステム設定がデフォルト値に復元されます。\n続行しますか?",
   "Resume": "再開",
-@@ -1220,7 +1253,7 @@
+@@ -1220,7 +1254,7 @@
   "Save failed": "保存失敗",
   "Save to Slot %d": "スロット%dに保存",
   "Saved": "保存完了",
@@ -47145,7 +47155,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Saved Data Utility (PS2)": "セーブデータ ユーティリティ (PS2)",
   "Saved Data Utility (minis/PSP™)": "セーブデータ ユーティリティ (minis/PSP™)",
   "Saved slot %d": "スロット%dに保存しました",
-@@ -1238,7 +1271,7 @@
+@@ -1238,7 +1272,7 @@
   "Scanning for devices...": "デバイスをスキャン中...",
   "Scanning...": "スキャン中...",
   "Scanning...\nPlease wait.": "スキャン中...\nお待ちください。",
@@ -47154,7 +47164,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Scene Search": "シーンサーチ",
   "Scrape All Systems": "すべてのシステムをスクレイプ",
   "Scrape Region": "スクレイプ地域",
-@@ -1284,6 +1317,7 @@
+@@ -1284,6 +1318,7 @@
   "Secondary Home Package": "セカンダリホームパッケージ",
   "Security": "セキュリティ",
   "Security Settings": "セキュリティ設定",
@@ -47162,7 +47172,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Select": "選択",
   "Select All": "すべて選択",
   "Select This Folder": "このフォルダを選択",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1484,9 @@
   "System Language": "システム言語",
   "System Name": "システム名",
   "System Settings": "システム設定",
@@ -47174,7 +47184,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Target SDK": "ターゲット SDK",
   "Target package (e.g. com.dsemu.drastic)": "ターゲットパッケージ(例:com.dsemu.drastic)",
   "Targets": "対象",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1495,7 @@
   "Testing the Internet connection.": "インターネット接続をテストしています。",
   "Testing...": "テスト中...",
   "Tests the Internet connection and displays the results.": "インターネット接続をテストして結果を表示します。",
@@ -47183,7 +47193,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "インターネット接続をテストして結果を表示します。\n\nIP アドレスを取得    成功\nインターネット接続  成功\nPlayStation Network  成功\nNAT タイプ         タイプ 2\nUPnP                利用可能\n接続速度(ダウンロード)  85.4 Mbps\n接続速度(アップロード)    24.7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "USB ケーブルを使用してシステムに接続されているカメラからの画像をテストします。一部のカメラのちらつきを減らすために設定を調整できます。",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "USB ケーブルでシステムに接続されたカメラからの画像をテストします。一部のカメラのちらつきを軽減するために設定を調整できます。\n\n現在、カメラは接続されていません。",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1533,7 @@
   "Track": "トラック",
   "Track No.": "トラック番号",
   "Tracks": "トラック",
@@ -47192,7 +47202,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "ある PS3 システムに保存されたデータを別の PS3 システムに転送します。通常使用している PS3 システムを別の PS3 システムに置き換えるときにこの機能を使用できます。",
   "Transition Animation Scale": "遷移アニメーションスケール",
   "Triangle: Control Panel": "Triangle: コントロールパネル",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1542,9 @@
   "Turn Bluetooth On": "Bluetooth をオン",
   "Turn Off System Automatically After Background Download": "バックグラウンドダウンロード後にシステムを自動的にオフにする",
   "Turn off Always use System Time for RTC to use a custom clock": "カスタム時計を使うには「常にシステム時刻をRTCとして使用」をオフにしてください",
@@ -47202,7 +47212,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Turn on the power of the connected device.": "接続されたデバイスの電源をオンにしてください。",
   "Type": "タイプ",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1552,8 @@
   "USB Controller Switch": "USB コントローラスイッチ",
   "USB Debugging": "USB デバッグ",
   "USB Headset": "USB ヘッドセット",
@@ -47211,7 +47221,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "ウルトラ省電力",
   "Unavailable": "利用不可",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1567,7 @@
   "Unpair failed": "ペアリング解除に失敗しました",
   "Unregister All": "すべて登録解除",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "上/下  調整     左/右  項目     Cross  決定     Circle  戻る",
@@ -47220,7 +47230,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Update via Internet": "インターネット経由で更新",
   "Update via Storage Media": "ストレージメディア経由で更新",
   "Updated": "更新日",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1622,9 @@
   "Watch": "視聴",
   "Wearable": "ウェアラブル",
   "White": "白",
@@ -47230,7 +47240,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Widen the stereo image.": "ステレオイメージを拡張します。",
   "Widener Amount": "ワイドナー量",
   "Widener Centre": "ワイドナー中心",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1636,9 @@
   "Wired Connection": "有線接続",
   "Wireless": "ワイヤレス",
   "Wireless (Wi-Fi)": "無線 (Wi-Fi)",
@@ -47240,7 +47250,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "黄色",
   "Yes": "はい",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1660,9 @@
   "results": "件",
   "unlocked": "解除済み",
   "Home Theme": "ホームテーマ",
@@ -47252,7 +47262,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1637,6 +1679,7 @@
+@@ -1637,6 +1680,7 @@
   "Apply Limits on LAN": "LAN でも制限を適用",
   "Auto Accept Folders": "フォルダーを自動的に受け入れる",
   "Choose a path for the folder first.": "先にフォルダーのパスを選んでください。",
@@ -47260,7 +47270,7 @@ index 727476b8ab2..4ada07c8ed3 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1940,2080 @@
+@@ -1897,5 +1941,2080 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",

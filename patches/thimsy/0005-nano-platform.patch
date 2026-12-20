@@ -1777,7 +1777,7 @@ index 00000000000..2d135afa0a3
 +#endif /* NANOCOMPAT_BIONIC_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h
 new file mode 100644
-index 00000000000..cd6fc8845d4
+index 00000000000..47ad4f6dd28
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/nanocompat.h
 @@ -0,0 +1,92 @@
@@ -1860,7 +1860,7 @@ index 00000000000..cd6fc8845d4
 +// lines with the same prefix.
 +// The lowest priority written (ANDROID_LOG_* values; the default writes everything).
 +void setLogMinPriority(int priority);
-+// Also append every line to `path` (the Linux image uses /run/thimsy/log/nano.log): when the file
++// Also append every line to `path` (the Linux image uses /run/thimsy/log/nano/nano.log): when the file
 +// passes maxBytes / 2 it is renamed to `path`.1, replacing the older half, so the two together stay
 +// under maxBytes. An empty path turns it off. When stdout or stderr already is that file (the
 +// session starts Nano with both on it), the ring takes them over: lines are not also written to
@@ -6391,10 +6391,10 @@ index 00000000000..b1bd5062b38
 +#endif  // NANO_MEDIA_FFMPEG
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp
 new file mode 100644
-index 00000000000..23a1df11d6b
+index 00000000000..d8354180c31
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/log.cpp
-@@ -0,0 +1,292 @@
+@@ -0,0 +1,318 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6447,7 +6447,7 @@ index 00000000000..23a1df11d6b
 +    int fd = -1;
 +    off_t fileSize = 0;
 +    // Set when the ring file is opened: stdout or stderr is that same file (thimsy-session starts
-+    // Nano with both on /run/thimsy/log/nano.log). The ring then owns them: no second copy of each
++    // Nano with both on /run/thimsy/log/nano/nano.log). The ring then owns them: no second copy of each
 +    // line goes to stderr, they follow every rotation (dup2), and the size is the file's own, so
 +    // what children and stdio write counts too.
 +    bool ownsOut = false;
@@ -6498,11 +6498,37 @@ index 00000000000..23a1df11d6b
 +    }
 +}
 +
++// Opens the ring file (append, or truncate for a fresh half after rotation) without following a
++// link and without waiting on a FIFO nano's user planted in its log folder: a link or a
++// non-regular file there is dropped and the open retried once, so the ring repairs its own name
++// instead of hanging Nano's logging on it. -1 when it cannot be opened.
++int openRingFile(const std::string& path, bool truncate) {
++    for (int attempt = 0; attempt < 2; attempt++) {
++        const int fd = ::open(path.c_str(),
++                              O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC |
++                                  (truncate ? O_TRUNC : 0),
++                              0644);
++        if (fd >= 0) {
++            struct stat st;
++            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
++                const int flags = fcntl(fd, F_GETFL);
++                if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
++                return fd;
++            }
++            ::close(fd);
++        } else if (errno != ELOOP && errno != ENXIO) {
++            return -1;  // ENXIO: a FIFO with no reader, dropped below like a link
++        }
++        if (attempt == 0) ::unlink(path.c_str());
++    }
++    return -1;
++}
++
 +// Caller holds mu. Opens the ring file's current half on first use.
 +void appendToFileLocked(LogState& s, const std::string& text) {
 +    if (s.filePath.empty()) return;
 +    if (s.fd < 0) {
-+        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
++        s.fd = openRingFile(s.filePath, false);
 +        if (s.fd < 0) return;
 +        struct stat st;
 +        if (fstat(s.fd, &st) == 0) {
@@ -6522,7 +6548,7 @@ index 00000000000..23a1df11d6b
 +        ::close(s.fd);
 +        const std::string older = s.filePath + ".1";
 +        ::rename(s.filePath.c_str(), older.c_str());
-+        s.fd = ::open(s.filePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
++        s.fd = openRingFile(s.filePath, true);
 +        s.fileSize = 0;
 +        if (s.fd < 0) return;
 +        // Stdio moves to the new half too, so nothing keeps the older half (soon unlinked) open.
@@ -9879,10 +9905,10 @@ index 00000000000..517afa3ed3e
 +done
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
 new file mode 100644
-index 00000000000..a32acb431d9
+index 00000000000..911cc522843
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,91 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9903,7 +9929,9 @@ index 00000000000..a32acb431d9
 +// seam, moved here as one form each. forceStop is the overlay's and the menus' `am force-stop`
 +// through the shell (NanoMenuOverlay.cpp, NanoMenuPS3Folder.cpp, NanoControlCenter.cpp,
 +// NanoSdMove.cpp's ES-DE stop); forceStopWithin is NanoSdMove's stop without a shell (runArgv,
-+// NanoSdMove.cpp); allowAllFilesAccess is the `appops` grant of Move to microSD and the PS3 folder.
++// NanoSdMove.cpp); allowAllFilesAccess is the `appops` grant of Move to microSD and the PS3 folder;
++// launchReplacing and launchOnDisplay are the Control Center's compound stop-then-start commands
++// (ccLaunchBottomApp), moved unchanged (CU-W40-C1-4).
 +// Two things are not as nano-144 wrote them at every site: the overlay's and the Control Center's
 +// stops sent only standard error to /dev/null and now send standard output there too (as the
 +// PS3 folder's and NanoSdMove's stops always did; `am force-stop` prints nothing on success), and
@@ -9911,6 +9939,7 @@ index 00000000000..a32acb431d9
 +
 +#include "platform/seams/Apps.h"
 +
++#include <stdio.h>
 +#include <stdlib.h>
 +
 +#include <string>
@@ -9932,6 +9961,41 @@ index 00000000000..a32acb431d9
 +void allowAllFilesAccess(const std::string& package) {
 +    (void)system(("appops set --uid " + nanolaunch::shellQuote(package) +
 +                  " MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1").c_str());
++}
++
++void launchReplacing(const std::string& stopPackage, const std::string& package) {
++    std::string c;
++    if (!stopPackage.empty() && stopPackage != package)
++        c += "am force-stop " + nanolaunch::shellQuote(stopPackage) + " 2>/dev/null; ";
++    c += "monkey -p " + nanolaunch::shellQuote(package) +
++         " -c android.intent.category.LAUNCHER 1 2>/dev/null";
++    (void)system(c.c_str());
++}
++
++void launchOnDisplay(const std::string& stopPackage, const std::string& package, int display) {
++    std::string c;
++    if (!stopPackage.empty() && stopPackage != package)
++        c += "am force-stop " + nanolaunch::shellQuote(stopPackage) + " 2>/dev/null; ";
++    c += "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
++         "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(package) +
++         " 2>/dev/null | tail -1); ";
++    char amc[160];
++    snprintf(amc, sizeof(amc),
++             "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", display);
++    c += amc;
++    (void)system(c.c_str());
++}
++
++bool appPresent(const std::string& package) {
++    // One dumpsys, two greps; exit 0 == still present, non-zero == gone this poll.
++    const std::string cmd =
++        "D=$(dumpsys activity activities 2>/dev/null); "
++        "echo \"$D\" | grep -F " + nanolaunch::shellQuote(":" + package + " ") +
++        " | grep -q 'visible=true' && exit 0; "
++        "echo \"$D\" | grep -E 'ResumedActivity|topResumedActivity|Resumed:' | grep -qF " +
++        nanolaunch::shellQuote(" " + package + "/") + " && exit 0; "
++        "exit 1";
++    return system(cmd.c_str()) == 0;
 +}
 +
 +}  // namespace apps
@@ -13051,10 +13115,10 @@ index 00000000000..048fd8fe11a
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp
 new file mode 100644
-index 00000000000..18d8d64d019
+index 00000000000..40eddc609e4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,82 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13073,7 +13137,9 @@ index 00000000000..18d8d64d019
 +
 +// The firmware's Keyboards (platform/seams/Keyboards.h; CU-W40-C1): the `ime` and `dumpsys
 +// input_method` commands NanoMenuOverlay.cpp (selectImeNow, imeFallbackTick) and the setup wizard ran
-+// before the seam, moved here unchanged.
++// before the seam, moved here unchanged, and its RetroArch launch's `settings get secure
++// default_input_method` (CU-W40-C1-5), whose trailing-blank trim and "null" reading are
++// overlayShellCapture's and its caller's, as they were.
 +
 +#define LOG_TAG "NanoKeyboards"
 +
@@ -13124,6 +13190,13 @@ index 00000000000..18d8d64d019
 +
 +void reset() {
 +    (void)system("ime reset 2>/dev/null");
++}
++
++std::string defaultId() {
++    std::string out = capture("settings get secure default_input_method 2>/dev/null", 512);
++    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
++        out.pop_back();
++    return out == "null" ? std::string() : out;
 +}
 +
 +}  // namespace keyboards
@@ -15739,6 +15812,53 @@ index 00000000000..973a5fc1277
 +
 +}  // namespace sharesecrets
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/StorageNames.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorageNames.cpp
+new file mode 100644
+index 00000000000..e71b89a23a3
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorageNames.cpp
+@@ -0,0 +1,41 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's StorageNames (platform/seams/StorageNames.h; CU-W40-C1-6): Android's names for
++// user storage, as NanoStorageNames.h held them (CU-W40-C1-2). The unit tests link this file, so
++// NanoLaunch_test, NanoLaunchDisk_test and NanoRomSeed_test keep respelling Android's spellings.
++
++#include "platform/seams/StorageNames.h"
++
++namespace nanoseam {
++namespace storage {
++
++const Names& names() {
++    static const Names kNames = {
++        "/data/media/0/",
++        "/sdcard/",
++        "/storage/emulated/0/",
++        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"},
++        {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"},
++        "/storage/",
++        "/mnt/media_rw/",
++        {"emulated", "self"},
++    };
++    return kNames;
++}
++
++}  // namespace storage
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp
 new file mode 100644
 index 00000000000..eb84c90c1d1
@@ -16585,10 +16705,10 @@ index 00000000000..43b4d40c609
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
 new file mode 100644
-index 00000000000..1157aedd0cd
+index 00000000000..998c9d4c483
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,91 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16605,14 +16725,18 @@ index 00000000000..1157aedd0cd
 + * limitations under the License.
 + */
 +
-+// Apps: stopping an emulator or app and letting it read shared storage, for the shared code that
-+// used Android's `am` and `appops` (C1, OA-4 follow-up; CU-W40-C1).
++// Apps: stopping an emulator or app, letting it read shared storage, and starting one in place of
++// another, for the shared code that used Android's `am`, `appops` and `monkey` (C1, OA-4 follow-up;
++// CU-W40-C1; the Control Center's launches, CU-W40-C1-4).
 +//
 +// Each platform:
 +//   Android (platform/firmware/Apps.cpp): the commands the shared code ran before, moved unchanged:
 +//     `am force-stop <package>` through the shell (the overlay's and the menus' stops), the same
-+//     without a shell and with a time limit (NanoSdMove's stops), and `appops set --uid <package>
-+//     MANAGE_EXTERNAL_STORAGE allow` (Move to microSD and the PS3 folder's grants).
++//     without a shell and with a time limit (NanoSdMove's stops), `appops set --uid <package>
++//     MANAGE_EXTERNAL_STORAGE allow` (Move to microSD and the PS3 folder's grants), and the
++//     Control Center's compound stop-then-start commands (NanoControlCenter.cpp's
++//     ccLaunchBottomApp: a dual-stack app full-screen through `monkey`, an app on one panel's
++//     display through `cmd package resolve-activity` and `am start --display`).
 +//   Linux (platform/linux/Apps.cpp): no Android packages, so nothing to stop or grant. A launched game
 +//     runs only after Nano exits (Launcher::nanoExitsOnLaunch, REV4-1), and the session, not Nano,
 +//     owns it then (Close App is GamePause's); every program can read the drives. Each call returns at
@@ -16621,8 +16745,9 @@ index 00000000000..1157aedd0cd
 +//     which stops and grants the shared code asked for.
 +//
 +// Threads: any. forceStop and forceStopWithin block until the stop has run (Android: until `am`
-+// returns, within timeoutMs for the second); allowAllFilesAccess blocks until `appops` returns. Never
-+// call them from the render loop: the callers run them on their own threads or on a user's action.
++// returns, within timeoutMs for the second); allowAllFilesAccess blocks until `appops` returns; the
++// launches block until their command has run. Never call them from the render loop: the callers
++// run them on their own threads or on a user's action.
 +#pragma once
 +
 +#include <string>
@@ -16645,6 +16770,33 @@ index 00000000000..1157aedd0cd
 +// Android: `appops set --uid <package> MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1`. Linux:
 +// nothing (no permission is needed). The host: records "allowAllFilesAccess <package>".
 +void allowAllFilesAccess(const std::string& package);
++
++// Starts `package`'s launcher activity on the default display, stopping `stopPackage` first when
++// it is another package ("" stops nothing): the Control Center's dual-stack launch, which replaces
++// whatever app was on top. Android: one shell command, `am force-stop '<stopPackage>' 2>/dev/null;
++// monkey -p '<package>' -c android.intent.category.LAUNCHER 1 2>/dev/null` (the stop left out when
++// there is nothing to stop), as ccLaunchBottomApp ran it. Linux: nothing (no Android packages; the
++// shell gate refused the compound command before, so nothing launched there either). The host:
++// records "launchReplacing <stopPackage> <package>".
++void launchReplacing(const std::string& stopPackage, const std::string& package);
++
++// Starts `package`'s launcher activity on display `display`, stopping `stopPackage` first when it
++// is another package ("" stops nothing): the Control Center's launch of an app on one panel (the
++// bottom panel's, or the top one's when a dual-stack app is replaced). Android: one shell command,
++// `am force-stop '<stopPackage>' 2>/dev/null; ACT=$(cmd package resolve-activity --brief -a
++// android.intent.action.MAIN -c android.intent.category.LAUNCHER '<package>' 2>/dev/null | tail
++// -1); case "$ACT" in */*) am start --display <display> -n "$ACT" 2>/dev/null;; esac`, as
++// ccLaunchBottomApp ran it. Linux: nothing, as launchReplacing. The host: records
++// "launchOnDisplay <stopPackage> <package> <display>".
++void launchOnDisplay(const std::string& stopPackage, const std::string& package, int display);
++
++// Whether `package` is still present as an app the user can see: a visible standard task carrying
++// it as its affinity, or a resumed activity of it (the Control Center's bottom-app exit poll,
++// ccPollBottomAppExit, which debounces three absent answers). Android: one shell command over
++// `dumpsys activity activities`, as the poll ran it. Linux: false (no Android app was launched;
++// the shell gate refused the poll's command before, which read as gone the same way). The host:
++// records "appPresent <package>" and answers true, as if the launched app were still there.
++bool appPresent(const std::string& package);
 +
 +}  // namespace apps
 +}  // namespace nanoseam
@@ -17102,10 +17254,10 @@ index 00000000000..9207cd80a2e
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..9178dc51286
+index 00000000000..a122bd6e2a1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,120 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17217,9 +17369,11 @@ index 00000000000..9178dc51286
 +// ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
 +// The folder RetroArch uses when retroarch.cfg's savefile_directory, or savestate_directory, is
 +// "default" (NanoDiscs.h SaveDir::defaultDir). Firmware: the Cube's RetroArch,
-+// /storage/emulated/0/RetroArch/saves and /states. Linux and the host: "", RetroArch's own rule
-+// without a frontend default: beside the content (NanoDiscs saveFolder). Not verified against a Linux
-+// build of RetroArch (TODO.md, C1).
++// /storage/emulated/0/RetroArch/saves and /states. Linux: saves/ and states/ beside its config
++// (its definition's config home, /storage/.config/retroarch; RetroArch's unix defaults, as
++// ButtonMapPaths.cpp's raSavesDir already read them; CU-W40-C1-7), "" when no definition names
++// one. The host: "", RetroArch's own rule without a frontend default: beside the content
++// (NanoDiscs saveFolder). Not verified against a Linux build of RetroArch on a device.
 +std::string retroarchDefaultSaveDir();
 +std::string retroarchDefaultStateDir();
 +
@@ -17667,10 +17821,10 @@ index 00000000000..c197397ebce
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h
 new file mode 100644
-index 00000000000..24d8aee5a1f
+index 00000000000..7fdba6f96c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,63 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17688,17 +17842,18 @@ index 00000000000..24d8aee5a1f
 + */
 +
 +// Keyboards: which on-screen keyboard the system uses, for the shared code that switched Android's
-+// input methods with `ime` and read the current one from `dumpsys input_method` (Nano's own keyboard,
-+// the build's default, and the system's keyboard for a field on Dual Screen's second screen; C1, OA-4
-+// follow-up; CU-W40-C1).
++// input methods with `ime`, read the current one from `dumpsys input_method`, and read the default
++// one for a RetroArch launch's IME extra (Nano's own keyboard, the build's default, and the
++// system's keyboard for a field on Dual Screen's second screen; C1, OA-4 follow-up; CU-W40-C1;
++// the default, CU-W40-C1-5).
 +//
 +// Each platform:
 +//   Android (platform/firmware/Keyboards.cpp): the commands the shared code ran before, moved
 +//     unchanged: `ime enable <id>; ime set <id>`, `dumpsys input_method | grep -m1 mCurMethodId`,
-+//     `ime list -s` and `ime reset`.
++//     `ime list -s`, `ime reset` and `settings get secure default_input_method`.
 +//   Linux (platform/linux/Keyboards.cpp): no input-method service. Nano draws its own keyboard over a
 +//     field of its own (NanoOsk), so there is nothing to switch: select answers true at once (no retry),
-+//     the current keyboard and the list are empty, and reset does nothing.
++//     the current keyboard, the default and the list are empty, and reset does nothing.
 +//   The host (platform/host/Keyboards.cpp): records "keyboard select <id>" and "keyboard reset"
 +//     (FakeSys.h) and answers as Linux.
 +//
@@ -17725,6 +17880,11 @@ index 00000000000..24d8aee5a1f
 +
 +// Back to the system's default input methods (Android: `ime reset`), as its own setup would.
 +void reset();
++
++// The system's default input method's id (Android: `settings get secure default_input_method`,
++// trailing blanks trimmed, its "null" for unset read as none); "" when there is none or it cannot
++// be read. The overlay's RetroArch launch passes it as the IME extra while it is non-empty.
++std::string defaultId();
 +
 +}  // namespace keyboards
 +}  // namespace nanoseam
@@ -18891,6 +19051,82 @@ index 00000000000..9dccbf0801c
 +std::string mountRoot();
 +
 +}  // namespace sharesecrets
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorageNames.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorageNames.h
+new file mode 100644
+index 00000000000..2f5142eda1a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/StorageNames.h
+@@ -0,0 +1,70 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// StorageNames: the names user storage goes by, for the shared code that respells a path from one
++// name to another (NanoLaunch.cpp's app-visible path, storage-provider tree URI and volume prefix;
++// NanoRomSeed.cpp's folder as a volume and a path below it). The respelling itself stays shared and
++// pure; the names are the platform's (CU-W40-C1-6, finishing CU-W40-C1-2, which kept them in
++// NanoStorageNames.h because the unit tests linked no platform file: they link the firmware's
++// StorageNames.cpp now).
++//
++// Each platform:
++//   Android (platform/firmware/StorageNames.cpp): internal shared storage as vold, the apps and
++//     the storage provider name it (/data/media/0/, /sdcard/, /storage/emulated/0/,
++//     /storage/self/primary/), and a card or USB drive as apps see it (/storage/<id>/) and as
++//     vold mounts it (/mnt/media_rw/<id>/).
++//   Linux (platform/linux/StorageNames.cpp): the same names. The image carries them as links
++//     (linux/board/common/post-build.d/10-android-links.sh: /sdcard to /storage/emulated/0,
++//     /mnt/media_rw/<id> to /storage/<id> through thimsy-session; S00base makes
++//     /storage/self/primary and /data/media/0), so a path Nano lists on Linux is spelled with
++//     them and respells exactly as on Android. The seam is where a name would change if Linux's
++//     layout ever stopped carrying one.
++//   The host (platform/host/StorageNames.cpp): the firmware's, so the host tests and scenarios
++//     see Android's spellings, as the unit tests do through the firmware's file.
++//
++// Threads: any. names() returns a process-lifetime constant and reads nothing.
++#pragma once
++
++#include <vector>
++
++namespace nanoseam {
++namespace storage {
++
++struct Names {
++    // Internal shared storage: vold's raw folder, the apps' link, and the storage provider's
++    // folder for user 0, each with its trailing '/'.
++    const char* internalRaw;
++    const char* internalApp;
++    const char* internalStorage;
++    // Every name of internal shared storage that a path read back from a file can start with,
++    // in the order the respelling tries them.
++    std::vector<const char*> internal;
++    // The same, with the name through /storage/self (a link to the current user's folder) last:
++    // only some readers take it (NanoRomSeed's folders).
++    std::vector<const char*> internalWithSelf;
++    // A card or USB drive <id>: as apps see it and as it is mounted raw, each prefix with its
++    // trailing '/' (the id and a '/' follow).
++    const char* volumes;
++    const char* volumesRaw;
++    // Names under volumes that are no removable volume of their own: internal storage without
++    // its user, and /storage/self's link to it.
++    std::vector<const char*> notVolumes;
++};
++
++const Names& names();
++
++}  // namespace storage
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
 new file mode 100644

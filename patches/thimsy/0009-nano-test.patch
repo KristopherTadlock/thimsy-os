@@ -5237,10 +5237,10 @@ index 00000000000..03506d76f22
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..8f99c7a66be
+index 00000000000..42978d69298
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1480 @@
+@@ -0,0 +1,1539 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -5262,6 +5262,7 @@ index 00000000000..8f99c7a66be
 +#include <atomic>
 +#include <functional>
 +#include <map>
++#include <mutex>
 +#include <set>
 +#include <string>
 +#include <vector>
@@ -6001,6 +6002,63 @@ index 00000000000..8f99c7a66be
 +  put(dir + "/shaders/set0/huge.png", bigText(600 << 10, 'c'));
 +}
 +
++// A cancel asked for part way, held so the workers cannot finish the job before run() sees it:
++// with several threads they can otherwise copy every file while the counting thread waits to run
++// (under load they did, twice), and a cancel asked for at `cancelAt` done is only seen after the
++// last file is counted. io.write holds every write past the first `holdAfter` until run() has
++// polled the cancel, so at most those files and the ones in flight finish; the held writes then
++// go through, so those files still land whole. A write past `holdAfter` + the thread count is a
++// file started after the cancel was seen, in the window before run() sets its halt: it waits out
++// a further two seconds, by when the halt is long set (the blocked workers free the CPU for the
++// counting thread), so a descheduled counting thread cannot let the job run to the end either.
++// The wait is the join's, and only in that window: usually no worker starts another file.
++struct CancelGate {
++  int cancelAt, holdAfter, threads;
++  std::atomic<int> writes{0}, held{0};
++  std::atomic<bool> wanted{false}, seen{false};
++  int heldPolls = 0;   // cancelled() polls while writes are held and the count is short of cancelAt
++  std::mutex mu;
++  std::set<std::string> heldFiles;   // the .nanocopy paths held at the cancel, under mu
++
++  void install(Hooks& h) {
++    h.copyThreads = threads;
++    h.progress = [this](const Counters& c) { if (c.done >= cancelAt) wanted = true; };
++    h.cancelled = [this]() {
++      // A held write can be an early file whose thread was descheduled before it: the count then
++      // stalls short of cancelAt and the cancel is never asked for. run() polls about every
++      // 100 ms while it waits on that file, so 20 such polls ask for the cancel instead of
++      // waiting for good; holdAfter writes are already through by then, so the job is still
++      // part way, never whole.
++      if (!wanted && held > 0 && ++heldPolls >= 20) wanted = true;
++      if (wanted) seen = true;   // the held writes may go on
++      return wanted.load();
++    };
++    h.io.write = [this](int fd, const void* b, size_t n) -> ssize_t {
++      const int ticket = ++writes;
++      if (ticket > holdAfter) {
++        held++;
++        while (!seen) usleep(1000);
++        // A file held at the cancel goes on whole, however many writes it has left; a file
++        // started after it (its path was never held) waits the two seconds above. At most
++        // `threads` files are held at once, so the first threads tickets past holdAfter are
++        // theirs whatever their paths read as.
++        bool startedAfter = ticket > holdAfter + threads;
++        if (startedAfter) {
++          std::lock_guard<std::mutex> lk(mu);
++          startedAfter = heldFiles.insert(fdPath(fd)).second;
++        } else {
++          std::lock_guard<std::mutex> lk(mu);
++          heldFiles.insert(fdPath(fd));
++        }
++        if (startedAfter)
++          for (int i = 0; i < 2000; i++) usleep(1000);
++        held--;
++      }
++      return ::write(fd, b, n);
++    };
++  }
++};
++
 +}  // namespace
 +
 +TEST_F(FileJob, ManySmallAndAFewBigFilesMoveWhole) {
@@ -6138,10 +6196,8 @@ index 00000000000..8f99c7a66be
 +  put(card + "/keep.txt", "the card had this");
 +  const auto before = listFiles(src);
 +  Hooks h = testHooks();
-+  h.copyThreads = 4;
-+  int done = 0;
-+  h.progress = [&](const Counters& c) { done = c.done; };
-+  h.cancelled = [&]() { return done >= 50; };
++  CancelGate gate{50, 100, 4};   // the cancel at 50 done, held past 100 writes (CancelGate)
++  gate.install(h);
 +  const Result r = run({movePair()}, h);
 +  EXPECT_FALSE(r.committed);
 +  EXPECT_GE(r.counters.done, 50);
@@ -6152,16 +6208,19 @@ index 00000000000..8f99c7a66be
 +  EXPECT_EQ("the card had this", left.begin()->second);
 +}
 +
++// Cancelled part way, a copy keeps the files that finished whole and leaves no .nanocopy behind.
++// The cancel is asked for at 100 done and held past 200 writes (CancelGate), so the 8 workers
++// cannot finish all 606 files before run() polls it, however the threads are scheduled.
 +TEST_F(FileJob, CancelledPartWayCopyLeavesOnlyWholeFiles) {
 +  putMany(src, 600);
 +  const auto before = listFiles(src);
 +  Hooks h = testHooks();
-+  h.copyThreads = 8;
-+  int done = 0;
-+  h.progress = [&](const Counters& c) { done = c.done; };
-+  h.cancelled = [&]() { return done >= 100; };
++  CancelGate gate{100, 200, 8};
++  gate.install(h);
 +  const Result r = run({Pair{src, card}}, h);
++  EXPECT_GE(r.counters.done, 100);
 +  EXPECT_LT(r.counters.done, r.counters.total);
++  EXPECT_EQ(0, r.counters.fail);
 +  const auto copied = listFiles(card);
 +  EXPECT_GE((int)copied.size(), r.counters.hits);   // every counted copy is there
 +  EXPECT_LT(copied.size(), before.size());
@@ -25565,10 +25624,10 @@ index 00000000000..7d880a79b3f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
-index 00000000000..3084f6da2d7
+index 00000000000..8796103f006
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,289 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25586,7 +25645,7 @@ index 00000000000..3084f6da2d7
 + */
 +
 +// nano/NanoCanvasTurn.h: a canvas Nano draws turned, the Linux overlay over a portrait panel
-+// (ORIENT, W40-D4a).
++// (ORIENT, W40-D4a), and the panel's flip correction on it (drm_flip_h/_v).
 +
 +#include "NanoCanvasTurn.h"
 +
@@ -25596,15 +25655,16 @@ index 00000000000..3084f6da2d7
 +
 +namespace {
 +
-+// drmBuildInstallMatrix's cases with no user flips (NanoMenuDrm.cpp): the rotated cases, and the
-+// 0-degree install's PRIME y-flip.
-+void install(int deg, float out[4]) {
++// drmBuildInstallMatrix's cases (NanoMenuDrm.cpp): the rotated cases, the 0-degree install's PRIME
++// y-flip, and the panel's flips on top (applyPanelFlips, as drmBuildInstallMatrix composes them).
++void install(int deg, float out[4], bool flipH = false, bool flipV = false) {
 +    switch (deg) {
 +        case 90:  out[0] = 0.0f;  out[1] = -1.0f; out[2] = 1.0f;  out[3] = 0.0f;  break;
 +        case 180: out[0] = -1.0f; out[1] = 0.0f;  out[2] = 0.0f;  out[3] = -1.0f; break;
 +        case 270: out[0] = 0.0f;  out[1] = 1.0f;  out[2] = -1.0f; out[3] = 0.0f;  break;
 +        default:  out[0] = 1.0f;  out[1] = -0.0f; out[2] = 0.0f;  out[3] = -1.0f; break;
 +    }
++    ct::applyPanelFlips(out, flipH, flipV);
 +}
 +
 +struct Ndc {
@@ -25667,6 +25727,76 @@ index 00000000000..3084f6da2d7
 +    }
 +}
 +
++// The flip keys as drmEarlySplash reads them (drmReadFlipProps): 1, t, T, y, Y on; the rest off.
++TEST(CanvasTurn, PanelFlipOnReadsTheKeysAsTheSplashDoes) {
++    EXPECT_TRUE(ct::panelFlipOn("1"));
++    EXPECT_TRUE(ct::panelFlipOn("true"));
++    EXPECT_TRUE(ct::panelFlipOn("T"));
++    EXPECT_TRUE(ct::panelFlipOn("yes"));
++    EXPECT_TRUE(ct::panelFlipOn("Y"));
++    EXPECT_FALSE(ct::panelFlipOn("0"));
++    EXPECT_FALSE(ct::panelFlipOn(""));
++    EXPECT_FALSE(ct::panelFlipOn("false"));
++    EXPECT_FALSE(ct::panelFlipOn("on"));
++}
++
++// A flip mirrors its row of the matrix (initShaders' and drmBuildInstallMatrix's composition).
++TEST(CanvasTurn, ApplyPanelFlipsMirrorsEachRow) {
++    float m[4] = {1.0f, 2.0f, 3.0f, 4.0f};
++    ct::applyPanelFlips(m, false, false);
++    EXPECT_FLOAT_EQ(m[0], 1.0f);
++    EXPECT_FLOAT_EQ(m[3], 4.0f);
++    ct::applyPanelFlips(m, true, false);
++    EXPECT_FLOAT_EQ(m[0], -1.0f);
++    EXPECT_FLOAT_EQ(m[1], 2.0f);
++    EXPECT_FLOAT_EQ(m[2], -3.0f);
++    EXPECT_FLOAT_EQ(m[3], 4.0f);
++    ct::applyPanelFlips(m, false, true);
++    EXPECT_FLOAT_EQ(m[0], -1.0f);
++    EXPECT_FLOAT_EQ(m[1], -2.0f);
++    EXPECT_FLOAT_EQ(m[2], -3.0f);
++    EXPECT_FLOAT_EQ(m[3], -4.0f);
++}
++
++// With a flip set, the copied canvas is still the home's picture point for point, at every turn:
++// the overlay over a game faces and mirrors the way the home does.
++TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPictureWithFlips) {
++    const Ndc points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {-0.5f, 0.75f}, {0.25f, -1.0f}};
++    for (int deg : {0, 90, 180, 270}) {
++        for (bool flipH : {false, true}) {
++            for (bool flipV : {false, true}) {
++                float home[4], canvas[4];
++                install(deg, home, flipH, flipV);
++                ct::canvasMatrix(home, canvas);
++                for (const Ndc& p : points) {
++                    const Ndc a = times(home, p);
++                    const Ndc b = copied(times(canvas, p));
++                    EXPECT_FLOAT_EQ(a.x, b.x) << deg << " h=" << flipH << " v=" << flipV;
++                    EXPECT_FLOAT_EQ(a.y, b.y) << deg << " h=" << flipH << " v=" << flipV;
++                }
++            }
++        }
++    }
++}
++
++// A flip with no turn (a landscape panel that scans out mirrored): the canvas matrix is the mirror
++// itself, so nanoSetCanvasTurn takes it instead of leaving the identity.
++TEST(CanvasTurn, AFlipWithNoTurnIsTheMirror) {
++    float home[4], canvas[4];
++    install(0, home, true, false);
++    ct::canvasMatrix(home, canvas);
++    EXPECT_FLOAT_EQ(canvas[0], -1.0f);
++    EXPECT_FLOAT_EQ(canvas[1], 0.0f);
++    EXPECT_FLOAT_EQ(canvas[2], 0.0f);
++    EXPECT_FLOAT_EQ(canvas[3], 1.0f);
++    install(0, home, false, true);
++    ct::canvasMatrix(home, canvas);
++    EXPECT_FLOAT_EQ(canvas[0], 1.0f);
++    EXPECT_FLOAT_EQ(canvas[1], 0.0f);
++    EXPECT_FLOAT_EQ(canvas[2], 0.0f);
++    EXPECT_FLOAT_EQ(canvas[3], -1.0f);
++}
++
 +// At no turn the canvas matrix is the identity the overlay has always drawn with.
 +TEST(CanvasTurn, NoTurnIsTheIdentity) {
 +    float home[4], canvas[4];
@@ -25683,6 +25813,44 @@ index 00000000000..3084f6da2d7
 +    EXPECT_TRUE(ct::swapsAxes(90));
 +    EXPECT_FALSE(ct::swapsAxes(180));
 +    EXPECT_TRUE(ct::swapsAxes(270));
++}
++
++// The full-screen effects' half turn (CU-W40-D4-5): with the swap above it is the whole
++// fragment-space turn, the force-SurfaceFlinger branch's table in NanoMenuEffects.cpp (its
++// q == 1 and q == 2). A turned home takes it from the content turn, so every pairing of an
++// install rotation with a Screen Orientation turn samples the effect the way the menu faces:
++// the swap and the half turn together are the inverse of the content turn's rotation matrix,
++// in the shader's own arithmetic (swap, then flip each axis the half turn names).
++TEST(CanvasTurn, EffectHalfTurnIsTheOtherHalfOfTheFragmentTurn) {
++    EXPECT_FALSE(ct::effectHalfTurn(0));
++    EXPECT_TRUE(ct::effectHalfTurn(90));
++    EXPECT_TRUE(ct::effectHalfTurn(180));
++    EXPECT_FALSE(ct::effectHalfTurn(270));
++    EXPECT_FALSE(ct::effectHalfTurn(360));
++    EXPECT_FALSE(ct::effectHalfTurn(-90));   // 270
++    EXPECT_TRUE(ct::effectHalfTurn(-180));   // 180
++    EXPECT_FALSE(ct::effectHalfTurn(45));    // not a turn
++    // The shader's sampling (NanoMenuShaders.cpp), on a point of the target: swap, then the flips.
++    auto sample = [](int deg, float u, float v) {
++        float x = ct::swapsAxes(deg) ? v : u;
++        float y = ct::swapsAxes(deg) ? 1.0f - u : v;
++        if (ct::effectHalfTurn(deg)) { x = 1.0f - x; y = 1.0f - y; }
++        return Ndc{x, y};
++    };
++    // A logical point, turned into the target by the content turn's matrix, samples back to itself.
++    for (int install : {0, 90, 180, 270}) {
++        for (int home : {0, 90, 180, 270}) {
++            const int content = ct::contentTurn(install, home);
++            float r[4];
++            ct::rotationMatrix(content, r);
++            for (const Ndc& p : {Ndc{-0.8f, -0.6f}, Ndc{0.25f, 0.75f}, Ndc{1.0f, 0.0f}}) {
++                const Ndc t = times(r, p);                    // the target's NDC
++                const Ndc got = sample(content, (t.x + 1.0f) / 2.0f, (t.y + 1.0f) / 2.0f);
++                EXPECT_FLOAT_EQ(got.x, (p.x + 1.0f) / 2.0f) << install << "+" << home;
++                EXPECT_FLOAT_EQ(got.y, (p.y + 1.0f) / 2.0f) << install << "+" << home;
++            }
++        }
++    }
 +}
 +
 +// ORIENT (W40-D4b): the Screen Orientation row's turn, as WindowManager turns a landscape display.
@@ -40095,6 +40263,155 @@ index 00000000000..d3c9907bf2e
 +    writerGone(&hb);
 +    EXPECT_FALSE(uiOnPanel(read(hb)));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
+new file mode 100644
+index 00000000000..06d3081acb8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueText_test.cpp
+@@ -0,0 +1,143 @@
++// The CPU Quick Menu's shared text (NanoRescueText.h): the locale rule and font choice both
++// rescues load by, the bitmap fallback in English, and FreeType drawing a translation when a
++// font is there to draw it with.
++
++#include "NanoRescueText.h"
++
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "NanoI18n.h"
++
++using namespace android::nanorescuetext;
++
++namespace {
++
++// A font the host running the test is likely to have, for the FreeType path; the device paths
++// (fontsFor) do not exist on a host.
++std::string hostFont() {
++    for (const char* path : {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
++                             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
++                             "/usr/share/fonts/TTF/DejaVuSans.ttf",
++                             "/System/Library/Fonts/Helvetica.ttc"}) {
++        Text text;
++        if (text.loadFonts({{path, 0}})) return path;
++    }
++    return "";
++}
++
++int ink(const android::nanoraster::AlphaImage& img) {
++    int n = 0;
++    for (uint8_t a : img.a) n += a != 0;
++    return n;
++}
++
++}  // namespace
++
++TEST(RescueText, LocaleCodeIsNanoRescuesRule) {
++    EXPECT_EQ(localeCode("en-US"), "en");
++    EXPECT_EQ(localeCode(""), "en");
++    EXPECT_EQ(localeCode("es-ES"), "es");
++    EXPECT_EQ(localeCode("pt-BR"), "pt");
++    EXPECT_EQ(localeCode("iw-IL"), "he");   // Android's older spellings
++    EXPECT_EQ(localeCode("no-NO"), "nb");
++    EXPECT_EQ(localeCode("zh-CN"), "zh-cn");
++    EXPECT_EQ(localeCode("zh-TW"), "zh-tw");
++    EXPECT_EQ(localeCode("zh-HK"), "zh-tw");
++    EXPECT_EQ(localeCode("zh-Hant-TW"), "zh-tw");
++    EXPECT_EQ(localeCode("JA-JP"), "ja");
++    EXPECT_EQ(localeCode("es_ES"), "es");        // the POSIX spelling too
++    EXPECT_EQ(localeCode("zh-Hans-CN"), "zh-cn");
++    EXPECT_EQ(localeCode("zh-MO"), "zh-tw");
++    EXPECT_EQ(localeCode("zh-Hant"), "zh-tw");
++    // The code names a translation file: no path, no empty language.
++    EXPECT_EQ(localeCode("../../etc/passwd"), "en");
++    EXPECT_EQ(localeCode("-ES"), "en");
++    EXPECT_EQ(localeCode("e-ES"), "en");
++    EXPECT_EQ(localeCode("english-US"), "en");
++}
++
++TEST(RescueText, FontsForAddsTheLanguagesScriptFont) {
++    const std::vector<Font> en = fontsFor("en");
++    ASSERT_EQ(en.size(), 2u);
++    EXPECT_EQ(en[0].path, "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf");
++    EXPECT_EQ(en[1].path, "/system/fonts/Roboto-Regular.ttf");
++
++    // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
++    EXPECT_EQ(fontsFor("ja").back().index, 0);
++    EXPECT_EQ(fontsFor("ko").back().index, 1);
++    EXPECT_EQ(fontsFor("zh-cn").back().index, 2);
++    EXPECT_EQ(fontsFor("zh-tw").back().index, 3);
++    EXPECT_EQ(fontsFor("ja").back().path, "/system/fonts/NotoSansCJK-Regular.ttc");
++    EXPECT_EQ(fontsFor("ar").back().path, "/system/fonts/NotoNaskhArabic-Regular.ttf");
++    EXPECT_EQ(fontsFor("he").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
++    EXPECT_EQ(fontsFor("th").back().path, "/system/fonts/NotoSansThai-Regular.ttf");
++    EXPECT_EQ(fontsFor("es").size(), 2u);   // Latin scripts need no third face
++    // The same answers however the caller spells the code.
++    EXPECT_EQ(fontsFor("iw").back().path, "/system/fonts/NotoSansHebrew-Regular.ttf");
++    EXPECT_EQ(fontsFor("ZH-TW").back().index, 3);
++    EXPECT_EQ(fontsFor("zh-Hant").back().index, 3);
++    EXPECT_EQ(fontsFor("").size(), 2u);
++}
++
++TEST(RescueText, NoFontIsTheBitmapFontInEnglish) {
++    android::i18nLoadFromText("es", "{\"Close Game\":\"Cerrar juego\"}");
++    Text text;
++    EXPECT_FALSE(text.loadFonts({{"/nonexistent/font.ttf", 0}}));
++    EXPECT_EQ(text.faceCount(), 0u);
++    EXPECT_FALSE(text.translatable());
++    // Latin-1 only, so the English key even with Spanish loaded.
++    EXPECT_EQ(text.translate("Close Game"), "Close Game");
++    const auto img = text.render("Close Game", 32);
++    EXPECT_GT(img.w, 0);
++    EXPECT_GT(ink(img), 0);
++    EXPECT_EQ(text.measure("Close Game", 32), img.w);
++    android::i18nLoad("en");
++}
++
++TEST(RescueText, FreeTypeDrawsTheTranslation) {
++    const std::string font = hostFont();
++    if (font.empty()) GTEST_SKIP() << "no host font for the FreeType path";
++    android::i18nLoadFromText("es", "{\"Close Game\":\"Cerrar juego\"}");
++    Text text;
++    ASSERT_TRUE(text.loadFonts({{font, 0}}));
++    EXPECT_EQ(text.faceCount(), 1u);
++    EXPECT_TRUE(text.translatable());
++    EXPECT_EQ(text.translate("Close Game"), "Cerrar juego");
++    EXPECT_EQ(text.translate("Resume"), "Resume");   // no entry: the key itself
++    const std::string label = text.translate("Close Game");
++    const auto img = text.render(label, 32);
++    EXPECT_EQ(img.h, 32);
++    EXPECT_GT(img.w, 0);
++    EXPECT_GT(ink(img), 0);
++    EXPECT_EQ(text.measure(label, 32), img.w);
++    // A code point the face lacks still measures and draws (the .notdef box), never crashes.
++    EXPECT_GT(text.measure("\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0", 32), 0);
++    android::i18nLoad("en");
++}
++
++TEST(RescueText, EdgesDoNotCrashOrRunAway) {
++    Text text;
++    EXPECT_EQ(text.translate(nullptr), "");
++    EXPECT_FALSE(text.loadFonts({}));
++    EXPECT_EQ(text.faceCount(), 0u);
++    EXPECT_FALSE(text.loadFonts({{"/nonexistent/font.ttf", -1}}));
++    EXPECT_EQ(text.measure("", 32), 0);
++    EXPECT_EQ(text.render("", 32).w, 0);   // the bitmap font's empty image
++    // A height no screen asks for is clamped, not allocated.
++    const auto img = text.render("Close Game", 1 << 24);
++    EXPECT_LE(img.h, 16 * (512 / 16));
++    EXPECT_LE(text.measure("Close Game", 1 << 24), text.measure("Close Game", 512));
++}
++
++TEST(RescueText, LoadLocaleOnAHostWithoutTheDevicePathsFallsBack) {
++    Text text;
++    // Without the shipped fonts and translations at their device paths this is English bitmap
++    // text, not a crash; with them (a device) it is Spanish FreeType. Either draws.
++    EXPECT_EQ(loadLocale(text, "es-ES"), "es");
++    EXPECT_FALSE(text.translate("Close Game").empty());
++    EXPECT_GT(ink(text.render(text.translate("Close Game"), 32)), 0);
++    android::i18nLoad("en");
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRetroArchCmd_test.cpp
 new file mode 100644
 index 00000000000..285928d4dc4
@@ -43865,10 +44182,10 @@ index 00000000000..17bf5cd51c2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp
 new file mode 100644
-index 00000000000..26a5c4c9528
+index 00000000000..72f9ec364ab
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTouchMount_test.cpp
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,217 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44015,6 +44332,45 @@ index 00000000000..26a5c4c9528
 +    expectPt(applied(m, 90, {0.1f, 0.2f}, 0), 0.9f, 0.2f);
 +    // A mounting that is not known still changes nothing (the firmware).
 +    expectPt(applied(DigitizerMount(), 180, {0.1f, 0.2f}, 180), 0.1f, 0.2f);
++}
++
++// The user's own osk_touch calibration under a turned home (CU-W40-D4-5): with any of its keys
++// on it replaces the platform's mounting (touchMapRaw), and like a mounting given by flags it
++// states the digitizer against the picture with no home turn, so the home's turn is turned back
++// after it. Flags that describe a panel turned by i quarters then land where the turning
++// mounting does on such a panel, for every home turn, as in ACalibratedMountStillFollowsTheHomesTurn.
++TEST(TouchMount, TheUsersOskCalibrationStillFollowsTheHomesTurn) {
++    auto osk = [](bool swap, bool flipX, bool flipY, int homeDeg, Pt p) {
++        nanotouch::applyUserCalibration(swap, flipX, flipY, homeDeg, p.x, p.y);
++        return p;
++    };
++    // The calibrations that are turnBack(i), as in the flags test above.
++    const bool keys[4][3] = {{false, false, false},   // no key: not a calibration (below)
++                             {true, false, true},     // turnBack(1)
++                             {false, true, true},     // turnBack(2)
++                             {true, true, false}};   // turnBack(3)
++    DigitizerMount turning;
++    turning.known = true;
++    turning.turnWithPanel = true;
++    for (int i = 1; i < 4; i++) {
++        for (int h = 0; h < 4; h++) {
++            const int content = ((i + h) % 4) * 90;
++            const Pt want = applied(turning, content, {0.1f, 0.2f}, h * 90);
++            const Pt got = osk(keys[i][0], keys[i][1], keys[i][2], h * 90, {0.1f, 0.2f});
++            EXPECT_FLOAT_EQ(got.x, want.x) << "install " << i * 90 << " home " << h * 90;
++            EXPECT_FLOAT_EQ(got.y, want.y) << "install " << i * 90 << " home " << h * 90;
++        }
++    }
++    // One case by hand: flipX alone, the home turned 180: mirrored, then the half turn, as the
++    // flags mounting of the same shape gives.
++    expectPt(osk(false, true, false, 180, {0.1f, 0.2f}), 0.1f, 0.8f);
++    // No home turn (the firmware, the overlay's canvas, an unturned home): the keys alone,
++    // nano-144's calibration unchanged.
++    expectPt(osk(true, true, false, 0, {0.1f, 0.2f}), 0.8f, 0.1f);
++    // No key on: nothing, whatever the home's turn, so a point the platform's mounting already
++    // turned back is not turned again.
++    expectPt(osk(false, false, false, 90, {0.1f, 0.2f}), 0.1f, 0.2f);
++    expectPt(osk(false, false, false, 180, {0.1f, 0.2f}), 0.1f, 0.2f);
 +}
 +
 +TEST(TouchMount, FlagText) {
@@ -47449,10 +47805,10 @@ index 00000000000..0cdb64c7460
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
 new file mode 100644
-index 00000000000..ac6793dc58d
+index 00000000000..bea2e21d09f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
-@@ -0,0 +1,892 @@
+@@ -0,0 +1,996 @@
 +// The shared launch policy of thimsy-shaderc (nano/shade/ShadeCompile.h; slang-global-shaders.md
 +// 4.9 to 4.11): the lookup that reuses a bundle without hashing, the mapping from how shaderc ended
 +// to what Nano and the runners are told, and the moments, one compile at a time. A fake ShadeIo
@@ -47461,6 +47817,7 @@ index 00000000000..ac6793dc58d
 +
 +#include "shade/ShadeCompile.h"
 +
++#include <algorithm>
 +#include <map>
 +#include <string>
 +#include <vector>
@@ -47487,6 +47844,8 @@ index 00000000000..ac6793dc58d
 +    std::map<std::string, std::string> props;
 +    std::map<std::string, std::string> links;  // canonical() of a path that is not itself canonical
 +    std::vector<CompileJob> spawned;
++    std::vector<std::string> dirs;  // makeDir's folders; a write into .params needs its folder made
++    std::vector<std::string> nonRegular;  // exists(), but readFile/statFile say no (a folder)
 +    bool spawnWorks = true;
 +
 +    void put(const std::string& path, const std::string& data, long long mtimeNs = 100 * kSec) {
@@ -47516,10 +47875,18 @@ index 00000000000..ac6793dc58d
 +        return true;
 +    }
 +    bool writeFile(const std::string& path, const std::string& data) override {
++        const size_t slash = path.rfind('/');
++        if (slash != std::string::npos && path.compare(0, slash, std::string(kUser) + "/" + GS_OVERRIDE_DIR) == 0 &&
++            std::find(dirs.begin(), dirs.end(), path.substr(0, slash)) == dirs.end())
++            return false;  // the folder was never made, as on a real file system
 +        put(path, data, 200 * kSec);
 +        return true;
 +    }
++    bool exists(const std::string& path) override {
++        return has(path) || std::find(nonRegular.begin(), nonRegular.end(), path) != nonRegular.end();
++    }
 +    void removeFile(const std::string& path) override { files.erase(path); }
++    void makeDir(const std::string& path) override { dirs.push_back(path); }
 +    std::string canonical(const std::string& path) override {
 +        auto l = links.find(path);
 +        if (l != links.end()) return l->second;
@@ -47550,6 +47917,17 @@ index 00000000000..ac6793dc58d
 +    char name[SB_KEY_HEX + 1];
 +    sb_path_name(preset.c_str(), name);
 +    return std::string(kCache) + "/index/" + name;
++}
++
++// The preset's override file (9.6): GammaShader/.params/<the index's name>.ovr.
++std::string overridePath(const std::string& preset) {
++    char name[SB_KEY_HEX + 1];
++    sb_path_name(preset.c_str(), name);
++    return std::string(kUser) + "/" + GS_OVERRIDE_DIR + "/" + name + GS_OVERRIDE_EXT;
++}
++
++std::string overrideText(const std::string& preset, const std::string& params) {
++    return "thimsy-overrides 1\npreset " + preset + "\n" + params;
 +}
 +
 +std::string manifest(const char* target = "surface", const char* from = "default") {
@@ -47817,6 +48195,73 @@ index 00000000000..ac6793dc58d
 +    EXPECT_FALSE(io.has(std::string(kUser) + "/" + kErrorFile));
 +}
 +
++TEST(ShadeCompile, TheSavedValuesAreInPlaceBeforeTheBundleIsPublished) {
++    // Boot with a custom preset on (9.6): its override file's values replace whatever
++    // .shader_params held (another preset's, an unconfirmed slider's), before the key is published.
++    FakeIo io;
++    customOn(io);
++    cached(io, kKeyA);
++    io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.75\n"));
++    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.10\n");
++    ShadeLauncher l(io, config());
++    l.moment(Moment::Boot, true);
++    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
++    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\n");
++}
++
++TEST(ShadeCompile, ABadOverrideFileMeansThePresetsOwnValues) {
++    FakeIo io;
++    customOn(io);
++    cached(io, kKeyA);
++    // Another preset's file copied over this one's name: no overrides, never a part of them.
++    io.put(overridePath(kPreset), overrideText("/user/GammaShader/crt/other.slangp", "param CURV 0.75\n"));
++    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.10\n");
++    ShadeLauncher l(io, config());
++    l.moment(Moment::Boot, true);
++    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
++    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
++}
++
++TEST(ShadeCompile, AnOverridePathsFolderIsABadFileNotAMigration) {
++    // A folder where the override file would be: there but not a file, so no overrides and
++    // .shader_params is emptied, never migrated into a place that cannot hold the file.
++    FakeIo io;
++    customOn(io);
++    cached(io, kKeyA);
++    io.nonRegular.push_back(overridePath(kPreset));
++    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\n");
++    ShadeLauncher l(io, config());
++    l.moment(Moment::Boot, true);
++    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
++    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
++    EXPECT_TRUE(io.dirs.empty());
++}
++
++TEST(ShadeCompile, TheFirstStartMigratesShaderParamsIntoTheOverrideFile) {
++    // No override file yet: .shader_params holds this preset's values from before it existed.
++    // The one that differs from the preset's own (the meta the reuse just wrote: CURV 0.5) is
++    // saved; .shader_params is left as it is, and the next start reads the override file back.
++    FakeIo io;
++    customOn(io);
++    cached(io, kKeyA);
++    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\nGONE=3.0\n");
++    ShadeLauncher l(io, config());
++    l.moment(Moment::Boot, true);
++    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
++    EXPECT_EQ(io.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
++    EXPECT_EQ(io.dirs, std::vector<std::string>{std::string(kUser) + "/" + GS_OVERRIDE_DIR});
++    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\nGONE=3.0\n");
++    // Nothing differs: no file is written and .shader_params is emptied, so it is not retried.
++    FakeIo io2;
++    customOn(io2);
++    cached(io2, kKeyA);
++    io2.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.50\n");
++    ShadeLauncher l2(io2, config());
++    l2.moment(Moment::Boot, true);
++    EXPECT_FALSE(io2.has(overridePath(kPreset)));
++    EXPECT_EQ(io2.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
++}
++
 +TEST(ShadeCompile, AnUncachedPresetCompilesThenPublishes) {
 +    FakeIo io;
 +    customOn(io);
@@ -47843,6 +48288,21 @@ index 00000000000..ac6793dc58d
 +    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
 +    EXPECT_EQ(io.props[kCompileKey], "ok");
 +    EXPECT_EQ(io.props[kTargetNowKey], "surface");
++}
++
++TEST(ShadeCompile, ACompileThatEndsPutsTheSavedValuesInPlaceToo) {
++    FakeIo io;
++    customOn(io);
++    io.put(kPreset, "shaders = 1\n");
++    io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.75\n"));
++    ShadeLauncher l(io, config());
++    l.moment(Moment::PresetPicked, true);
++    ASSERT_EQ(io.spawned.size(), 1u);
++    cached(io, kKeyB);  // shaderc's bundle and index, as in AnUncachedPresetCompilesThenPublishes
++    io.put(kStatus, "ok\n");
++    l.ended(exited(0));
++    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
++    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\n");
 +}
 +
 +TEST(ShadeCompile, ANewCompilerCompilesTheCachedPresetAtBootOnce) {
@@ -51433,6 +51893,255 @@ index 00000000000..0afdc69124d
 +}
 +
 +TEST(ShadeBundle, CompilesAsC11) { EXPECT_EQ(1, shade_bundle_c11_check()); }
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
+new file mode 100644
+index 00000000000..fbc50e1c6fc
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
+@@ -0,0 +1,243 @@
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// Test 12.7 (docs/linux/slang-global-shaders.md): the per-preset override file (9.6), against
++// GlobalShaderModel.h directly. Format, then parse, gives the same values; an older file's target
++// line is skipped; a missing file, a wrong first line, a preset path that does not match, unknown
++// lines, a value equal to the preset's own (not written), an empty set (no file: the caller
++// deletes it), an id the preset no longer declares, and the one-time migration from
++// .shader_params. The file is the only place the user's choices live, and it sits in storage
++// other apps can write, so bad input must mean "no overrides", never a part of them or a crash.
++#include <cstring>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "shade/GlobalShaderModel.h"
++#include "shade/ShadeBundle.h"
++
++namespace {
++
++const char kPreset[] = "/data/media/0/GammaShader/crt/crt-geom.slangp";
++
++// CURVATURE at the preset's own 0.50, SCANLINE_WEIGHT moved from 1.0 to 2.0, GAMMA at its own.
++std::vector<gs_override_entry> entries() {
++    std::vector<gs_override_entry> e(3);
++    strcpy(e[0].id, "CURVATURE");
++    e[0].initial = e[0].value = 0.5f;
++    e[0].decimals = 2;
++    strcpy(e[1].id, "SCANLINE_WEIGHT");
++    e[1].initial = 1.0f;
++    e[1].value = 2.0f;
++    e[1].decimals = 1;
++    strcpy(e[2].id, "GAMMA");
++    e[2].initial = e[2].value = 1.0f;
++    e[2].decimals = 2;
++    return e;
++}
++
++std::string format(const std::vector<gs_override_entry>& e, const char* preset = kPreset) {
++    const int need = gs_override_format(e.data(), (int)e.size(), preset, nullptr, 0);
++    if (need <= 0) return std::string();
++    std::string out((size_t)need + 1, '\0');
++    EXPECT_EQ(gs_override_format(e.data(), (int)e.size(), preset, &out[0], out.size()), need);
++    out.resize((size_t)need);
++    return out;
++}
++
++int applyTo(const std::string& text, std::vector<gs_override_entry>* e, const char* preset = kPreset) {
++    return gs_override_apply(text.data(), text.size(), preset, e->data(), (int)e->size());
++}
++
++std::string valuesText(const std::string& text, const char* preset = kPreset) {
++    std::string buf(text.size() + 1, '\0');
++    const int n = gs_override_values_text(text.data(), text.size(), preset, &buf[0], buf.size());
++    return n > 0 ? std::string(buf.data(), (size_t)n) : std::string();
++}
++
++}  // namespace
++
++TEST(ShaderOverride, TheNameIsTheCacheIndexName) {
++    // The first 32 hex digits of sha256(canonical preset path), the cache index's name too (9.6):
++    // sha256sum of the path, truncated, is the oracle.
++    char name[SB_KEY_HEX + 1];
++    sb_path_name(kPreset, name);
++    EXPECT_STREQ(name, "ff1a8e941e6c40063c48997b8c48e063");
++    EXPECT_EQ(std::string(GS_OVERRIDE_DIR) + "/" + name + GS_OVERRIDE_EXT,
++              ".params/ff1a8e941e6c40063c48997b8c48e063.ovr");
++}
++
++TEST(ShaderOverride, FormatThenParseGivesTheSameValues) {
++    const std::string text = format(entries());
++    // Only the value that differs from the preset's own is written.
++    EXPECT_EQ(text, "thimsy-overrides 1\n"
++                    "preset /data/media/0/GammaShader/crt/crt-geom.slangp\n"
++                    "param SCANLINE_WEIGHT 2.0\n");
++    std::vector<gs_override_entry> back = entries();
++    back[1].value = back[1].initial;
++    EXPECT_EQ(applyTo(text, &back), 1);
++    EXPECT_FLOAT_EQ(back[0].value, 0.5f);
++    EXPECT_FLOAT_EQ(back[1].value, 2.0f);
++    EXPECT_FLOAT_EQ(back[2].value, 1.0f);
++    // And the .shader_params it stands for, without a meta.
++    EXPECT_EQ(valuesText(text), "SCANLINE_WEIGHT=2.0\n");
++    // Formatting what was parsed gives the same file again.
++    EXPECT_EQ(format(back), text);
++}
++
++TEST(ShaderOverride, AValueEqualToThePresetsOwnIsNotWrittenAndAnEmptySetIsNoFile) {
++    std::vector<gs_override_entry> e = entries();
++    e[1].value = e[1].initial;
++    EXPECT_EQ(gs_override_format(e.data(), (int)e.size(), kPreset, nullptr, 0), 0);
++    EXPECT_TRUE(format(e).empty());  // the caller deletes the file
++    // Compared as text at the meta's decimals: float noise under the last decimal writes no line,
++    // a step at the last decimal does.
++    e[0].value = 0.504f;
++    EXPECT_TRUE(format(e).empty());
++    e[0].value = 0.51f;
++    EXPECT_NE(format(e).find("param CURVATURE 0.51\n"), std::string::npos);
++    EXPECT_FALSE(gs_override_differs(0.5f, 0.504f, 2));
++    EXPECT_TRUE(gs_override_differs(0.51f, 0.5f, 2));
++    // -0.0 is the preset's own 0.0: no "-0.00" line that would keep the file alive for good.
++    e[0].initial = 0.0f;
++    e[0].value = -0.0f;
++    EXPECT_FALSE(gs_override_differs(-0.0f, 0.0f, 2));
++    EXPECT_TRUE(format(e).empty());
++}
++
++TEST(ShaderOverride, AnOlderTargetLineAndUnknownLinesAreSkipped) {
++    const std::string text = "thimsy-overrides 1\n"
++                             "preset /data/media/0/GammaShader/crt/crt-geom.slangp\n"
++                             "target composition\n"
++                             "note written by a later version\n"
++                             "\n"
++                             "param CURVATURE 0.75\n";
++    std::vector<gs_override_entry> e = entries();
++    EXPECT_EQ(applyTo(text, &e), 1);
++    EXPECT_FLOAT_EQ(e[0].value, 0.75f);
++    EXPECT_EQ(valuesText(text), "CURVATURE=0.75\n");
++}
++
++TEST(ShaderOverride, ABadFileCountsAsNoOverrides) {
++    const std::string head = "thimsy-overrides 1\npreset " + std::string(kPreset) + "\n";
++    const std::string bad[] = {
++        "",                                                              // a missing file's text
++        "thimsy-overrides 2\npreset " + std::string(kPreset) + "\nparam CURVATURE 0.75\n",  // a wrong first line
++        "thimsy-overrides 1\n",                                          // no preset line
++        "thimsy-overrides 1\npreset /elsewhere/crt-geom.slangp\nparam CURVATURE 0.75\n",  // another preset's file
++        "thimsy-overrides 1\npreset " + std::string(kPreset) + " \nparam CURVATURE 0.75\n",
++        head + "preset " + kPreset + "\nparam CURVATURE 0.75\n",         // a second preset line
++        head + "param CURVATURE\n",                                      // no value
++        head + "param CURVATURE 0.75 extra\n",                           // a third token
++        head + "param CURVATURE 0.75x\n",                                // a value that is not a number
++        head + "param CURVATURE nan\n",
++        head + "param CURVATURE inf\n",
++        head + "param =0.75\n",                                          // no id
++        head + "param CURV=ATURE 0.75\n",
++        head + "param #CURVATURE 0.75\n",                                // not an identifier
++        head + "param 9CURVATURE 0.75\n",
++        head + "param CURV-ATURE 0.75\n",
++        // A good line before a bad one: still no overrides, never a part of them.
++        head + "param CURVATURE 0.75\nparam GAMMA bogus\n",
++    };
++    for (const std::string& text : bad) {
++        SCOPED_TRACE(text);
++        std::vector<gs_override_entry> e = entries();
++        EXPECT_EQ(applyTo(text, &e), 0);
++        EXPECT_FLOAT_EQ(e[0].value, 0.5f);  // untouched
++        EXPECT_TRUE(valuesText(text).empty());
++        EXPECT_FALSE(gs_override_valid(text.data(), text.size(), kPreset));
++    }
++    // A NUL byte anywhere, even in an unknown line.
++    std::string nul = head + "note a";
++    nul.push_back('\0');
++    nul += "b\nparam CURVATURE 0.75\n";
++    std::vector<gs_override_entry> e = entries();
++    EXPECT_EQ(applyTo(nul, &e), 0);
++    // The same file read for another preset is no overrides for it.
++    EXPECT_EQ(applyTo(format(entries()), &e, "/data/media/0/GammaShader/other.slangp"), 0);
++}
++
++TEST(ShaderOverride, AnIdThePresetNoLongerDeclaresIsIgnoredAndDroppedAtTheNextWrite) {
++    const std::string text = "thimsy-overrides 1\n"
++                             "preset /data/media/0/GammaShader/crt/crt-geom.slangp\n"
++                             "param GONE 3.0\n"
++                             "param CURVATURE 0.75\n";
++    std::vector<gs_override_entry> e = entries();
++    EXPECT_EQ(applyTo(text, &e), 1);
++    EXPECT_FLOAT_EQ(e[0].value, 0.75f);
++    // It rides into .shader_params (the runner ignores it), and the next write drops it.
++    EXPECT_EQ(valuesText(text), "GONE=3.0\nCURVATURE=0.75\n");
++    EXPECT_EQ(format(e).find("GONE"), std::string::npos);
++}
++
++TEST(ShaderOverride, TheMigrationFromShaderParams) {
++    // .shader_params as the old version left it: every value, one moved, one the preset no longer
++    // declares, comments and spacing as its reader allows.
++    const std::string values = "# the current preset's values\n"
++                               "CURVATURE=0.50\n"
++                               "SCANLINE_WEIGHT = 2.0\n"
++                               "GONE=3.0\n";
++    std::vector<gs_override_entry> e = entries();
++    e[1].value = 9.0f;  // migration starts from the preset's own, not from what is in memory
++    EXPECT_EQ(gs_override_migrate(values.data(), values.size(), e.data(), (int)e.size()), 1);
++    EXPECT_FLOAT_EQ(e[0].value, 0.5f);
++    EXPECT_FLOAT_EQ(e[1].value, 2.0f);
++    EXPECT_EQ(format(e), format(entries()));
++    // Nothing moved, or no file: nothing to save, so no override file is written.
++    const std::string same = "CURVATURE=0.5\nSCANLINE_WEIGHT=1.0\nGAMMA=1\n";
++    EXPECT_EQ(gs_override_migrate(same.data(), same.size(), e.data(), (int)e.size()), 0);
++    EXPECT_TRUE(format(e).empty());
++    EXPECT_EQ(gs_override_migrate("", 0, e.data(), (int)e.size()), 0);
++    EXPECT_EQ(gs_override_migrate(nullptr, 0, e.data(), (int)e.size()), 0);
++}
++
++TEST(ShaderOverride, CrlfAndNoLastNewlineAndAPresetPathWithSpaces) {
++    const char* preset = "/data/media/0/GammaShader/my presets/crt geom.slangp";
++    std::vector<gs_override_entry> e = entries();
++    const std::string text = format(e, preset);
++    EXPECT_NE(text.find("preset /data/media/0/GammaShader/my presets/crt geom.slangp\n"), std::string::npos);
++    std::string crlf;
++    for (char c : text) {
++        if (c == '\n') crlf += "\r\n";
++        else crlf += c;
++    }
++    crlf.resize(crlf.size() - 2);  // and no last newline
++    std::vector<gs_override_entry> back = entries();
++    back[1].value = back[1].initial;
++    EXPECT_EQ(applyTo(crlf, &back, preset), 1);
++    EXPECT_FLOAT_EQ(back[1].value, 2.0f);
++    // A header and preset line alone are a valid file with no overrides in it.
++    const std::string empty = "thimsy-overrides 1\npreset " + std::string(kPreset) + "\n";
++    EXPECT_TRUE(gs_override_valid(empty.data(), empty.size(), kPreset));
++    EXPECT_EQ(applyTo(empty, &back), 0);
++    EXPECT_TRUE(valuesText(empty).empty());
++}
++
++TEST(ShaderOverride, ARepeatedIdIsWrittenOnceWithItsLastValue) {
++    // A meta with the parameter twice: the file holds one line, the last entry's value, as a
++    // reader applying the lines in order would leave it.
++    std::vector<gs_override_entry> e = entries();
++    e.push_back(e[1]);
++    e[1].value = 3.0f;
++    e[3].value = 2.0f;
++    const std::string text = format(e);
++    EXPECT_EQ(text.find("SCANLINE_WEIGHT"), text.rfind("SCANLINE_WEIGHT"));
++    EXPECT_NE(text.find("param SCANLINE_WEIGHT 2.0\n"), std::string::npos);
++    // And when the last entry is back at the preset's own, nothing is written for the id.
++    e[3].value = e[3].initial;
++    EXPECT_TRUE(format(e).empty());
++}
++
++TEST(ShaderOverride, AnIdThatIsNotAnIdentifierIsNotWritten) {
++    // The writer's side of the strict reader: an id from a damaged meta cannot break the line
++    // it is written on or start a comment in .shader_params.
++    std::vector<gs_override_entry> e = entries();
++    strcpy(e[1].id, "SCANLINE\nparam GAMMA 9");
++    EXPECT_TRUE(format(e).empty());
++    strcpy(e[1].id, "#SCANLINE_WEIGHT");
++    EXPECT_TRUE(format(e).empty());
++    strcpy(e[1].id, "_SCANLINE_WEIGHT2");
++    EXPECT_NE(format(e).find("param _SCANLINE_WEIGHT2 2.0\n"), std::string::npos);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercCorpus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercCorpus_test.cpp
 new file mode 100644
 index 00000000000..38fa0b5fd4d
