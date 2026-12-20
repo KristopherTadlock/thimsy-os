@@ -126,7 +126,7 @@ while read -r file _; do
     *) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;;
   esac
   slug="${file#????-}"; slug="${slug%.patch}"
-  case "$slug" in ''|*[!a-z0-9-]*) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;; esac
+  case "$slug" in ''|*[!a-z0-9_-]*) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;; esac
   [[ ! -L "$HERE/patches/$file" && -f "$HERE/patches/$file" ]] || { echo "series: $file is missing or not a regular file" >&2; exit 1; }
   git -C "$SRC" apply "$HERE/patches/$file"
   echo "applied $file"
