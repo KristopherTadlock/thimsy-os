@@ -3,26 +3,82 @@
   "id": "ppsspp",
   "name": "PPSSPP",
   "kind": "standalone",
-  "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"],
-  "systems": ["psp"],
-  "defaults": [{"system": "psp"}],
-  "extensions": [".iso", ".cso", ".chd", ".pbp", ".elf", ".prx"],
-  "config": {"home": "/storage/.config/ppsspp", "main": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"},
+  "packages": [
+    "org.ppsspp.ppsspp",
+    "org.ppsspp.ppssppgold"
+  ],
+  "systems": [
+    "psp"
+  ],
+  "defaults": [
+    {
+      "system": "psp"
+    }
+  ],
+  "extensions": [
+    ".iso",
+    ".cso",
+    ".chd",
+    ".pbp",
+    ".elf",
+    ".prx"
+  ],
+  "config": {
+    "home": "/storage/.config/ppsspp",
+    "main": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"
+  },
   "bios": [
-    {"slot": "ppsspp_font", "dir": "{card}/emulator_config/ppsspp/PSP/flash0/font", "no_card_dir": "{home}/PSP/flash0/font"}
+    {
+      "slot": "ppsspp_font",
+      "dir": "{card}/emulator_config/ppsspp/PSP/flash0/font",
+      "no_card_dir": "{home}/PSP/flash0/font"
+    }
   ],
   "launch": {
     "linux": [
       {
         "id": "ppsspp",
-        "argv": ["/usr/bin/ppsspp", "--fullscreen", "{file.path}"],
-        "env": {"HOME": "/storage"},
+        "argv": [
+          "/usr/bin/ppsspp",
+          "--fullscreen",
+          "{file.path}"
+        ],
+        "env": {
+          "HOME": "/storage"
+        },
         "hook": "preload",
         "display": "kms",
         "sdl": true,
-        "rotation": {"mode": "sdl"},
+        "rotation": {
+          "mode": "sdl"
+        },
         "first_frame_timeout_s": 30,
-        "close": {"step": "sigterm", "grace_ms": 4000},
+        "close": {
+          "step": "sigterm",
+          "grace_ms": 4000
+        },
+        "exit_key": "hotkey+start"
+      },
+      {
+        "id": "app",
+        "argv": [
+          "/usr/bin/ppsspp",
+          "--fullscreen"
+        ],
+        "env": {
+          "HOME": "/storage"
+        },
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {
+          "mode": "sdl"
+        },
+        "first_frame_timeout_s": 30,
+        "close": {
+          "step": "sigterm",
+          "grace_ms": 4000
+        },
         "exit_key": "hotkey+start"
       }
     ]

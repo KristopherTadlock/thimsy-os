@@ -573,6 +573,14 @@ void Router::goHome(bool quitSent) {
     s.gameRunning = chords_.gameRunning();
     s.overlay = chords_.config().overlay;
     s.quitSent = quitSent;
+    // KEEPRUN: package in background list + marker/memory via sys key published by session/Nano.
+    {
+        std::string pkg = host_->get("sys.thimsy.game.package");
+        std::string list = host_->get("persist.gammaos.nano.background_pkgs");
+        s.keepRunning = !pkg.empty() && host_->get("sys.thimsy.launch.parked") != "lowmem" &&
+            (list == pkg || list.rfind(pkg+",",0)==0 || list.find(","+pkg+",")!=std::string::npos ||
+             (list.size()>pkg.size() && list.compare(list.size()-pkg.size()-1,pkg.size()+1,","+pkg)==0));
+    }
     const backhold::Plan p = backhold::plan(s);
     if (p.raise) {
         // RAISE_NANO: the overlay up and holding the pad, then the request; the overlay closes every

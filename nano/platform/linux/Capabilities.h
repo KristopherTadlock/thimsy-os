@@ -65,6 +65,7 @@ enum class Source {
     RuntimeKey,    // the key <name> is "1" (or "true")
     HookAction,    // the family hook's "# thimsy-hook-actions:" line lists <name>
     Shaders,       // globalShadersShipped()
+    Memory,        // MemTotal above kLowMemKb (NanoLowMem.h)
 };
 struct Condition {
     Source source;

@@ -134,6 +134,8 @@ Verb parseAny(std::string_view packet, bool channel) {
         v.why = std::string(why);
         return v;
     }
+    if (word == "park" && rest.empty()) { v.kind = VerbKind::Park; return v; }
+    if (channel && word == "unpark" && rest.empty()) { v.kind = VerbKind::Unpark; return v; }
     if (word == "status" && rest.empty()) {
         v.kind = VerbKind::Status;
         return v;
@@ -158,6 +160,7 @@ std::string reasonsText(unsigned reasons) {
     add(kReasonClock, "clock");
     add(kReasonSleep, "sleep");
     add(kReasonRescue, "rescue");
+    add(kReasonPark, "park");
     return out.empty() ? std::string("none") : out;
 }
 
@@ -174,6 +177,8 @@ const char* toString(VerbKind k) {
         case VerbKind::RescueActive: return "rescue-active";
         case VerbKind::Path: return "path";
         case VerbKind::Status: return "status";
+        case VerbKind::Park: return "park";
+        case VerbKind::Unpark: return "unpark";
         case VerbKind::FreezeSleep: return "freeze sleep";
         case VerbKind::ThawSleep: return "thaw sleep";
         case VerbKind::Invalid: return "invalid";
@@ -242,6 +247,7 @@ ChanMsg parseChannel(std::string_view packet) {
     switch (v.kind) {
         case VerbKind::Close:
         case VerbKind::CloseNow:
+        case VerbKind::Unpark:
         case VerbKind::FreezeSleep:
         case VerbKind::ThawSleep:
             m.kind = ChanKind::Verb;

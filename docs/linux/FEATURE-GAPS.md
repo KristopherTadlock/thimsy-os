@@ -350,3 +350,5 @@ These are recorded here only; `DECISIONS.md` is not edited by this list.
 ## How the counts were made
 
 Each row has exactly one status. A row covering several Android menus (for example Q-1, S-1, E-17) is one feature merged across the Quick Menu, settings, ES-DE and in-game inventories; the merged rows are Q-1 (three inventories), Q-4, Q-8, Q-10, Q-15, Q-9, E-1, E-4 to E-7, E-12, E-14, E-17, E-21, C-1, C-2, C-7, D-2, D-7, N-1 to N-4, N-7, S-30 and Y-3. Area 10 is not counted. When a row changes, update its status and recount the table at the top.
+
+<!-- KEEPRUN: implemented behind marker+memory, marker off pending device checks 1-2 -->

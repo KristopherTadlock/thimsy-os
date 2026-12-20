@@ -50,7 +50,8 @@ enum Reason : unsigned {
     kReasonMenu = 1u << 0,   // a raise the user summoned over the game (Quick Menu, map, ...)
     kReasonClock = 1u << 1,  // the PSP clock's Freeze App Under Clock
     kReasonSleep = 1u << 2,  // the session's sleep: the cgroup freezer
-    kReasonRescue = 1u << 3, // thimsy-rescue's CPU Quick Menu over the game (overlay.md 8.1)
+    kReasonRescue = 1u << 3,
+    kReasonPark = 1u << 4,   // Keep Running: frozen behind home, overlay/rescue stopped
 };
 // The overlay's reasons: they go with it (its exit, its reset).
 constexpr unsigned kOverlayReasons = kReasonMenu | kReasonClock;
@@ -72,6 +73,8 @@ enum class VerbKind {
     RescueActive,  // arg: "0" or "1"
     Path,
     Status,
+    Park,
+    Unpark,       // the launch channel only, with lease fd
     FreezeSleep,  // the launch channel only
     ThawSleep,    // the launch channel only
     Invalid,

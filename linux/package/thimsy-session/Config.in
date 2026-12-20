@@ -17,6 +17,14 @@ config BR2_PACKAGE_THIMSY_SESSION
 	  (decisions I37, OA-3). Root's password is thimsy or the
 	  user's, local network only by default.
 
+config BR2_PACKAGE_THIMSY_SESSION_KEEPRUN
+	bool "Keep Running in Background marker (device checks 1-2 must pass first)"
+	depends on BR2_PACKAGE_THIMSY_SESSION
+	default n
+	help
+	  Installs /usr/share/thimsy/features/keep-running. Off by default:
+	  turn on only in the change recording device checks 1-2 passing.
+
 comment "thimsy-session needs a toolchain w/ C++, threads, gcc >= 7"
 	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
 		!BR2_TOOLCHAIN_GCC_AT_LEAST_7

@@ -499,3 +499,6 @@ Round 2 (2026-12-14):
 ## Android and Linux parity (OA-72)
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+## Keep Running (parity 19)
+- [ ] Device checks 1-10 (park/resume/replace/evict/power/sleep/standalone) — not run.

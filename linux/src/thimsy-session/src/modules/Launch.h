@@ -89,6 +89,9 @@ constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
 constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
+constexpr const char* kKeyParked = "sys.thimsy.launch.parked";
+constexpr const char* kKeyGamePackage = "sys.thimsy.game.package";
+constexpr const char* kParkedJson = "/run/thimsy/parked.json";
 
 // ---- Users, limits and times -------------------------------------------------------------------
 

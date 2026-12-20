@@ -20,6 +20,7 @@
 // until Linux's rule is written down.
 
 #include "Capabilities.h"
+#include "NanoLowMem.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -92,6 +93,7 @@ constexpr Condition deviceCount(const char* name) { return Condition{Source::Dev
 constexpr Condition runtimeKey(const char* key) { return Condition{Source::RuntimeKey, key, false}; }
 constexpr Condition hookAction(const char* action) { return Condition{Source::HookAction, action, false}; }
 constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
+constexpr Condition memory() { return Condition{Source::Memory, "", false}; }
 
 // The rules, in Cap order. `owner` names the catch-up package that installs the marker, writes the
 // key or sets the define (or says why Linux never offers it); docs/linux/IMPLEMENTATION.md "Catch-up
@@ -165,7 +167,7 @@ constexpr Rule kRules[] = {
     {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
     {Cap::QuickResume, marker("quick-resume"), kNone, "STAGE-2: thimsy-stage's record and relaunch"},
     {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
-    {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},
+    {Cap::KeepRunning, marker("keep-running"), memory(), "KEEPRUN: marker (off until device checks 1-2) and MemTotal > 1300000 kB"},
     {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
     // The owner's Linux settings split (W40-C9): Linux's power is the Performance Mode profiles.
     {Cap::BatterySaver, never(), kNone, "no battery saver of its own (Performance Mode's profiles instead)"},
@@ -241,6 +243,13 @@ bool evalFixed(const Condition& c) {
         return familyHookOffers(c.name);
     case Source::Shaders:
         return globalShadersShipped();
+    case Source::Memory: {
+        const char* path = getenv("THIMSY_MEMINFO");
+        FILE* f = fopen(path && *path ? path : "/proc/meminfo", "re");
+        if (!f) return false;
+        char buf[4096] = {}; size_t n = fread(buf, 1, sizeof(buf)-1, f); fclose(f);
+        return android::lowmem::memAbove(android::lowmem::parseMemTotalKb(std::string(buf, n)));
+    }
     case Source::RuntimeKey:
         return false;   // never fixed: kept by an observer
     }
@@ -319,6 +328,7 @@ const char* sourceName(Source source) {
     case Source::RuntimeKey: return "runtime key";
     case Source::HookAction: return "hook action";
     case Source::Shaders: return "shaders shipped";
+    case Source::Memory: return "memory above low-memory cutoff";
     }
     return "?";
 }

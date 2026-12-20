@@ -1769,6 +1769,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
     // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
     bool keepAlive = !pkg.empty() && (keepApp || backgroundHas(pkg));
+    if (keepAlive && nanoplat::get().pause->park()) { overlayHide(); return; }  // KEEPRUN: frozen behind home (Linux); firmware park() is false
     // A quit, like Close Game, does not resume the game first (OA-69 Q4): its pause is dropped here
     // and let go around the exit below, each exit's call from overlaypause::releaseCall. An app left
     // running gets a plain resume, not resumeKept: nothing is started over it (NanoOverlayPause.h).
@@ -2169,7 +2170,8 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
             // Resumed as a menu close resumes it, RetroArch's PAUSE_TOGGLE included, so Nano never leaves
             // it paused in the background, and waited for before the next app starts over it, so the
             // pause activity never lands on top of that app.
-            overlayPauseRelease(overlaypause::releaseCall(held, true, false, true));
+            if (!nanoplat::get().pause->park())
+                overlayPauseRelease(overlaypause::releaseCall(held, true, false, true));
             return;
         case guard::Step::ForceStopNow: {
             const overlaypause::Release release = overlaypause::releaseCall(held, false, false, true);

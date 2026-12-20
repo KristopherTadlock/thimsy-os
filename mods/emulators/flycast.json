@@ -53,6 +53,27 @@
           "grace_ms": 5000
         },
         "exit_key": "hotkey+start"
+      },
+      {
+        "id": "app",
+        "argv": [
+          "/usr/bin/flycast"
+        ],
+        "env": {
+          "HOME": "/storage"
+        },
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {
+          "mode": "sdl"
+        },
+        "first_frame_timeout_s": 30,
+        "close": {
+          "step": "sigterm",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
       }
     ]
   },

@@ -411,6 +411,29 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
         case VerbKind::Status:
             a.reply = status();
             break;
+        case VerbKind::Park: {
+            if (state_ != GameState::Running) { a.reply = "error no game"; break; }
+            parked_ = true;
+            watchdog_.disarm();
+            a.acts = runState_.add(now, kReasonPark);
+            // Parked launch holds no Nano: stop overlay/rescue (SIGTERM; tick SIGKILLs after overlayStopMs via stopping path reuse is avoided: use killPending + hold)
+            overlay_.hold(true); rescue_.hold(true);
+            if (overlay_.running()) a.acts.push_back(Act::signalOverlay(SIGTERM));
+            if (rescue_.running()) a.acts.push_back(Act::signalRescue(SIGTERM));
+            a.acts.push_back(Act::channel("parked"));
+            break;
+        }
+        case VerbKind::Unpark: {
+            if (!fromChannel) { a.reply = "error unpark comes from the session only"; break; }
+            parked_ = false;
+            overlay_.hold(false); rescue_.hold(false);
+            a.acts = runState_.remove(now, kReasonPark);
+            if (setup_.overlay && !overlay_.running() && !overlay_.isStarting()) append(&a.acts, startOverlay(now));
+            if (rescueOn() && !rescue_.running() && !rescue_.isStarting()) append(&a.acts, startRescue(now));
+            a.acts.push_back(Act::channel("unparked"));
+            a.reply = "unparked";
+            break;
+        }
         case VerbKind::FreezeSleep:
             if (!fromChannel) {
                 a.reply = "error freeze comes from the session only";
@@ -490,7 +513,7 @@ Acts StageCore::onTick(Ms now) {
         return out;
     }
     append(&out, runState_.onTick(now));
-    if (watchdog_.due(now)) append(&out, resetOverlay(now, "no heartbeat for 2 s while the menu is shown"));
+    if (!parked_ && watchdog_.due(now)) append(&out, resetOverlay(now, "no heartbeat for 2 s while the menu is shown"));
     if (overlay_.due(now)) append(&out, startOverlay(now));
     if (rescue_.due(now)) append(&out, startRescue(now));
     if (unplug_.fire(now)) {

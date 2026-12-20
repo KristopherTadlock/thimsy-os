@@ -646,6 +646,24 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     // O1's hand-off: launch.json, then the session's request; Nano exits after this.
     bool handOff(const Queued& q, const GameFacts& facts, std::string* error) {
+        // KEEPRUN: same package parked -> resume (same/no ROM) or replace (another game).
+        {
+            std::string parked; FILE* pf=fopen((options_.runDir+"/parked.json").c_str(),"re");
+            if(pf){char b[8192]={};size_t n=fread(b,1,sizeof(b)-1,pf);fclose(pf);parked.assign(b,n);}
+            // Minimal scan: entries {"n":N,...,"package":"PKG","rom":"ROM"}
+            size_t pos=0; while((pos=parked.find("\"package\"",pos))!=std::string::npos){
+                size_t c=parked.find(':',pos); size_t q1=parked.find('"',c); size_t q2=parked.find('"',q1+1);
+                std::string pkg=parked.substr(q1+1,q2-q1-1);
+                if(pkg==q.plan.package){
+                    size_t np=parked.rfind("\"n\"",pos); int n=atoi(parked.c_str()+parked.find(':',np)+1);
+                    size_t rp=parked.find("\"rom\"",pos); std::string rom;
+                    if(rp!=std::string::npos){size_t rc=parked.find(':',rp);size_t r1=parked.find('"',rc);size_t r2=parked.find('"',r1+1);rom=parked.substr(r1+1,r2-r1-1);}
+                    std::string verb=((rom==q.plan.rom||q.plan.rom.empty())?"resume:":"replace:")+std::to_string(n);
+                    if(options_.sessionRequest) options_.sessionRequest(verb); else controlkeys::sessionRequest(verb);
+                    ALOGI("parked launch %s for %s",verb.c_str(),pkg.c_str()); return true;
+                } pos=q2+1;
+            }
+        }
         const std::string path = options_.runDir + "/" + kLaunchJsonFile;
         if (!writeFileAtomic(path, launchJson(q.plan, facts, gameVariables(facts, sdlMappingPath())), error))
             return false;

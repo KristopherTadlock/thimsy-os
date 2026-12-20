@@ -125,6 +125,7 @@ void LinuxGamePause::closeGame(const std::string& package, int /*pid*/) {
     ALOGI("game pause: the stage kills %s at once (close now)", package.c_str());
 }
 
+bool LinuxGamePause::park() { return send("park"); }
 bool LinuxGamePause::paused() const {
     std::lock_guard<std::mutex> lock(mu_);
     return paused_;

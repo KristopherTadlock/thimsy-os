@@ -293,6 +293,8 @@ ChanIn parseChannel(std::string_view packet) {
         m.kind = ChanKind::Spawn;
         return m;
     }
+    if (text == "parked") { m.kind = ChanKind::Parked; return m; }
+    if (text == "unparked") { m.kind = ChanKind::Unparked; return m; }
     if (w.size() >= 2 && w[1] == "sleep") {
         if (w[0] == "frozen" && w.size() == 2) m.kind = ChanKind::Frozen;
         if (w[0] == "thawed" && w.size() == 2) m.kind = ChanKind::Thawed;
@@ -552,6 +554,8 @@ class LaunchModule : public Module {
         // What the modules gave this launch's children (Module::launchFds); theirs to close.
         int gameFd = -1;
         int overlayFd = -1;
+        bool resume = false;
+        int64_t parkedAt = 0;
     };
 
     bool stageInstalled(Context& ctx) const;
@@ -583,8 +587,25 @@ class LaunchModule : public Module {
     int nextN_ = 1;
     Phase phase_ = Phase::Idle;
     Active a_;
+    std::vector<Active> parked_;
+    void publishParked(Context& ctx);
+    bool lowMemory(Context& ctx);
 };
 
+bool LaunchModule::lowMemory(Context& ctx) {
+    std::string text; if (!readFile(ctx.path("/proc/meminfo"), &text)) return true;
+    // Same cutoff as nano/NanoLowMem.h (1300000 kB); session does not link nano headers for this.
+    const std::string key="MemTotal:"; size_t p=text.find(key); if(p==std::string::npos) return true;
+    long long v=atoll(text.c_str()+p+key.size()); return v<=1300000;
+}
+void LaunchModule::publishParked(Context& ctx) {
+    std::string list, js="[";
+    for (size_t i=0;i<parked_.size();i++){ auto &a=parked_[i]; std::string pkg=a.spec.extra.count("package")?a.spec.extra["package"]:a.spec.definition;
+        if(i){list+=",";js+=",";} list+=std::to_string(a.n)+":"+pkg;
+        js+="{"n":"+std::to_string(a.n)+","definition":""+a.spec.definition+"","package":""+pkg+"","rom":""+a.spec.rom+"","parked_at":"+std::to_string((long long)a.parkedAt)+"}"; }
+    js+="]"; ctx.store().set(kKeyParked,list);
+    FILE* f=fopen(ctx.path(kParkedJson).c_str(),"w"); if(f){fwrite(js.data(),1,js.size(),f);fclose(f);}
+}
 bool LaunchModule::start(Context& ctx) {
     tree_ = CgroupTree(ctx.path(kCgroupMount), ctx.fakeHw());
     std::string err;
@@ -689,7 +710,25 @@ void LaunchModule::answer(Context& ctx, const std::string& result) {
 }
 
 std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
-    if (!r.arg.empty()) return "error:launch takes no argument";
+    if (r.arg.rfind("resume:",0)==0 || r.arg.rfind("replace:",0)==0) {
+        if (phase_ != Phase::Idle) return "error:a launch is already starting or running";
+        int n=atoi(r.arg.c_str()+r.arg.find(':')+1);
+        for (size_t i=0;i<parked_.size();i++) if (parked_[i].n==n) {
+            Active p=parked_[i]; parked_.erase(parked_.begin()+i); publishParked(ctx);
+            if (r.arg.rfind("replace:",0)==0) {
+                // Normal save-and-quit ladder, not OA-80: thaw (unpark) then close.
+                if (p.channel>=0) { sendPacket(p.channel,"unpark"); sendPacket(p.channel,"close"); }
+                ctx.log("parked launch "+std::to_string(n)+" replaced: close ladder, then new launch");
+                break;  // fall through to normal launch below
+            }
+            a_=p; a_.resume=true; a_.request=r; a_.answered=false; phase_=Phase::WaitingForNano;
+            const std::string why=ctx.holdNanoForLaunch();
+            if(!why.empty()){phase_=Phase::Idle;a_=Active();return "error:"+why;}
+            if(phase_==Phase::WaitingForNano) ctx.setTimerIn(kTimerNanoExit,kNanoExitWaitMs);
+            return "";
+        }
+        if (r.arg.rfind("resume:",0)==0) return "error:no parked launch";
+    } else if (!r.arg.empty() && r.arg!="keep=1") return "error:launch takes no argument";
     if (phase_ != Phase::Idle) return "error:a launch is already starting or running";
     std::string text;
     if (!readFile(ctx.path(kLaunchJson), &text)) return std::string("error:no ") + kLaunchJson;
@@ -739,6 +778,18 @@ void LaunchModule::onLaunchReady(Context& ctx) {
         return;
     }
     ctx.cancelTimer(kTimerNanoExit);
+    if (a_.resume) {
+        phase_=Phase::Running; a_.resume=false;
+        ctx.store().set(kKeyGameDefinition,a_.spec.definition);
+        if (a_.spec.extra.count("package")) ctx.store().set(kKeyGamePackage,a_.spec.extra["package"]);
+        // New lease fd hand-off: launchFds gives game lease; pass via channel if present.
+        int lease=-1; for (auto &f: ctx.launchFds(gameInfoOf(a_.spec))) if(f.to==LaunchFd::To::Game) lease=f.fd;
+        bool ok = a_.channel>=0 && (lease>=0 ? sendPacket(a_.channel,"unpark",lease) : sendPacket(a_.channel,"unpark"));
+        if (lease>=0) close(lease);
+        answer(ctx, ok?"ok":"error:unpark failed");
+        if(!ok) endLaunch(ctx,"unpark failed");
+        return;
+    }
     phase_ = Phase::Starting;
     a_.n = nextN_++;
     std::string err;
@@ -750,6 +801,7 @@ void LaunchModule::onLaunchReady(Context& ctx) {
         a_.hasCgroup = true;
     }
     ctx.store().set(kKeyGameDefinition, a_.spec.definition);
+    if (a_.spec.extra.count("package")) ctx.store().set(kKeyGamePackage, a_.spec.extra["package"]);
     a_.withStage = stageInstalled(ctx);
     // Nano has let go of the card: a module may take it for this launch's children now (DUAL-1's
     // display leases, the main screen's for the game, the second's for the overlay).
@@ -905,6 +957,16 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
         case ChanKind::ThawFailed:
             ctx.log("a late answer from the stage: " + text);
             return;
+        case ChanKind::Parked: {
+            if (lowMemory(ctx)) { ctx.log("park refused: low-memory device"); sendPacket(a_.channel,"close"); return; }
+            a_.parkedAt = ctx.now();
+            // oom_score_adj 900 for game procs (best effort)
+            if (a_.hasCgroup) for (pid_t pid : tree_.procs(tree_.gameDir(a_.n))) { FILE* f=fopen(("/proc/"+std::to_string(pid)+"/oom_score_adj").c_str(),"w"); if(f){fputs("900",f);fclose(f);} }
+            parked_.push_back(a_); publishParked(ctx);
+            ctx.log("launch "+std::to_string(a_.n)+" parked (frozen); Nano returns");
+            phase_=Phase::Idle; a_=Active(); ctx.launchEnded(); return;
+        }
+        case ChanKind::Unparked: ctx.log("launch unparked"); return;
         case ChanKind::Invalid:
             ctx.log("the stage sent a bad message: " + m.why);
             return;
@@ -1062,7 +1124,9 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
 // The session closes the game (a power-off or reboot): the stage's close ladder (STAGE-2, W40-D1).
 // Only a launch the stage runs and whose channel is open; otherwise the session signals the game.
 Ms LaunchModule::closeGame(Context& ctx, bool now) {
-    if (phase_ != Phase::Starting && phase_ != Phase::Running) return 0;
+    for (auto &p: parked_) if (p.channel>=0) { sendPacket(p.channel,"unpark"); sendPacket(p.channel, now?"close now":"close"); }
+    if (!parked_.empty()) ctx.log("power: closing "+std::to_string(parked_.size())+" parked launch(es) in parallel");
+    if (phase_ != Phase::Starting && phase_ != Phase::Running) return parked_.empty()?0:(now?kStageCloseNowWaitMs:kStageCloseWaitMs);
     if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return 0;
     const char* verb = now ? kCloseNowVerb : kCloseVerb;
     if (!sendPacket(a_.channel, verb)) {

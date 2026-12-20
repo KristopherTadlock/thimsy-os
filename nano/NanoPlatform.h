@@ -954,6 +954,7 @@ class GamePause {
 
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
     // crashed or was stopped while it held a game).
+    virtual bool park() { return false; }  // Keep Running: Linux freezes via stage; firmware false
     virtual void recover() = 0;
 };
 // --- end GamePause -------------------------------------------------------------------------------

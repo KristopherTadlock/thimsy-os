@@ -101,6 +101,7 @@ class LinuxGamePause : public nanoplat::GamePause {
     bool letRun(int) override { return true; }
     bool closeAsksFirst() const override { return true; }   // nano-144's No / Yes (OA-80)
     void closeGame(const std::string& package, int pid) override;
+    bool park() override;
     void recover() override {}
 
     // The overlay layer's connection to the hook (O5); an empty Gate takes it away.

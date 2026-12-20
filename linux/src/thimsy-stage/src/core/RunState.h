@@ -56,7 +56,8 @@ class RunState {
     unsigned reasons() const { return reasons_; }
     bool has(unsigned reason) const { return (reasons_ & reason) != 0; }
     bool held() const { return (reasons_ & kHoldReasons) != 0; }
-    bool frozen() const { return (reasons_ & kReasonSleep) != 0; }
+    bool frozen() const { return (reasons_ & (kReasonSleep|kReasonPark)) != 0; }
+    bool parked() const { return (reasons_ & kReasonPark) != 0; }
     bool raToggled() const { return toggled_; }
     bool querying() const { return querying_; }
 

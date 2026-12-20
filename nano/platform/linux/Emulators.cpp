@@ -437,7 +437,8 @@ std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<emudefs::Defi
                                                  const emudefs::DeviceFacts& facts, const std::string& root) {
     std::vector<nanoplat::ListedApp> out;
     for (const emudefs::Definition& def : defs) {
-        if (def.kind != emudefs::Kind::App || !runnableHere(def, facts, root)) continue;
+        bool appEntry=false; for(auto &e:def.launch) if(e.id=="app") appEntry=true;
+        if (!((def.kind == emudefs::Kind::App) || (def.kind == emudefs::Kind::Standalone && appEntry)) || !runnableHere(def, facts, root)) continue;
         out.push_back({def.packages.empty() ? "emu:" + def.id : def.packages[0], def.name.empty() ? def.id : def.name});
     }
     std::stable_sort(out.begin(), out.end(), [](const nanoplat::ListedApp& a, const nanoplat::ListedApp& b) {
