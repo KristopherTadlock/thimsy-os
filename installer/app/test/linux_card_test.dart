@@ -102,6 +102,11 @@ void main() {
     expect(key('card-written'), findsOneWidget);
     expect(key('card-bl31'), findsOneWidget);
     expect(engine.calls.last, isNot(contains('dry-run')));
+    // The write repeats the serial the check reported, binding the
+    // approval to that drive, not only its path and size.
+    expect(engine.calls.last, contains('confirm-serial=FAKE-CARD-0001'));
+    // And the image hash the check reported.
+    expect(engine.calls.last, contains('expect-sha256=0123456789abcdef'));
     expect(state.linuxJobDone, isTrue);
     await tap(tester, key('next'));
     expect(state.step, WizardStep.done);
@@ -182,6 +187,44 @@ void main() {
     expect(state.linuxJobDone, isTrue);
     expect(engine.calls.last, isNot(contains('dry-run')));
     expect(engine.calls.last, contains('roms=/home/you/ROMs'));
+    // The real run repeats the previewed root's identity.
+    expect(engine.calls.last, contains('confirm-root-id=fake-root-1'));
+  });
+
+  testWidgets('a same-size card swapped since the check is refused, '
+      'and a swapped storage card too', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    await tap(tester, key('card-erase-confirm'));
+    expect(state.canWriteCard, isTrue);
+    // Same path, same size, another card: the serial the write
+    // repeats no longer matches the drive that is there.
+    engine.cardSerial = 'FAKE-CARD-9999';
+    await tap(tester, key('write-card'));
+    expect(state.cardChecked, isFalse);
+    expect(state.linuxJobDone, isFalse);
+    expect(key('card-written'), findsNothing);
+    expect(state.cardRun.error?.code, 'drive_changed');
+
+    // An image file swapped since the check is refused the same way.
+    engine.cardSerial = 'FAKE-CARD-0001';
+    await tap(tester, key('check-card'));
+    await tap(tester, key('card-erase-confirm'));
+    engine.cardImageSha = 'f' * 64;
+    await tap(tester, key('write-card'));
+    expect(state.linuxJobDone, isFalse);
+    expect(state.cardRun.error?.code, 'hash_mismatch');
+
+    await tester.enterText(key('storage-root'), '/media/card');
+    await tester.pumpAndSettle();
+    await tap(tester, key('preview-storage'));
+    expect(state.storagePreviewed, isTrue);
+    engine.storageRootId = 'fake-root-2';
+    await tap(tester, key('prepare-storage'));
+    expect(state.linuxJobDone, isFalse);
+    expect(state.storageRun.error?.code, 'drive_changed');
   });
 
   testWidgets('preseed saves the chosen profile; a refusal is shown',

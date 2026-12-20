@@ -769,8 +769,38 @@ pub struct Target {
     /// A regular file (test-hooks only; never a real card).
     pub is_file: bool,
     /// The drive's serial/CID when the host reports one: a same-size
-    /// card swapped between check and write is `drive_changed`.
+    /// card swapped between check and write is `drive_changed`. The
+    /// dry run reports it (`drive_serial`) and the write confirms it
+    /// (`--confirm-serial`, [`check_confirm_serial`]).
     pub serial: Option<String>,
+}
+
+/// The identity binding between a dry-run check and the write that
+/// repeats it: `confirm` is the serial the check reported (`None`:
+/// the caller is not binding, e.g. a first check; `Some("")`: the
+/// check reported no serial, so the drive must still report none;
+/// `Some(s)`: the drive must still report exactly `s`). A mismatch is
+/// `drive_changed`: the card at this path is not the card that was
+/// checked, however equal its size. Where the host reports no serial
+/// at all (some USB readers), a same-size swap stays undetectable;
+/// that is the best identity obtainable there, and the size and path
+/// binding still applies.
+pub fn check_confirm_serial(target: &Target, confirm: Option<&str>) -> Result<()> {
+    let ok = match confirm {
+        None => true,
+        Some("") => target.serial.is_none(),
+        Some(s) => target.serial.as_deref() == Some(s),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(EngineError::new(
+            Code::DriveChanged,
+            "that is not the drive that was checked; its serial changed, \
+             so check it again before writing",
+        )
+        .into())
+    }
 }
 
 /// Disk-safety rules (universal_installer.md 7.3, linux_handheld_plan.md
@@ -990,7 +1020,12 @@ mod linux {
         if size != confirm_size {
             return Err(changed(size, confirm_size));
         }
-        let serial = ["device/serial", "device/cid"]
+        // The best identity sysfs offers for this drive: an SD card's
+        // CID in an MMC slot, a USB drive's serial, or its WWID. (A
+        // card in a USB reader may only ever show the reader's serial;
+        // then a same-size swap in the same reader is undetectable --
+        // see check_confirm_serial.)
+        let serial = ["device/cid", "device/serial", "device/wwid"]
             .iter()
             .find_map(|f| std::fs::read_to_string(format!("/sys/block/{name}/{f}")).ok())
             .map(|t| t.trim().to_string())
@@ -1353,5 +1388,26 @@ mod tests {
         img[2 * 512 + 100] ^= 0xff;
         let mut cur = Cursor::new(img);
         assert!(read_gpt(&mut cur).is_err());
+    }
+
+    #[test]
+    fn confirm_serial_binds_the_checked_drive() {
+        let target = |serial: Option<&str>| Target {
+            size: 4096,
+            is_file: false,
+            serial: serial.map(str::to_string),
+        };
+        // Not binding (a first check): anything passes.
+        assert!(check_confirm_serial(&target(Some("ABC")), None).is_ok());
+        assert!(check_confirm_serial(&target(None), None).is_ok());
+        // The checked serial, still there: passes. A same-size swap
+        // (another serial, or none where one was reported): refused.
+        assert!(check_confirm_serial(&target(Some("ABC")), Some("ABC")).is_ok());
+        assert!(check_confirm_serial(&target(Some("XYZ")), Some("ABC")).is_err());
+        assert!(check_confirm_serial(&target(None), Some("ABC")).is_err());
+        // The check reported no serial: still none passes, one
+        // appearing (a different drive) is refused.
+        assert!(check_confirm_serial(&target(None), Some("")).is_ok());
+        assert!(check_confirm_serial(&target(Some("ABC")), Some("")).is_err());
     }
 }

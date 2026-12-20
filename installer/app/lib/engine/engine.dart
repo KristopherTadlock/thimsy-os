@@ -122,28 +122,45 @@ abstract class Engine {
   /// (`drive_changed`), system/fixed/mounted drives (`drive_protected`)
   /// and cards too small for the image plus a games drive. With
   /// [dryRun] every pre-write check runs and nothing is written. The
-  /// result carries `games_bytes`, `games_adopted` and
-  /// `bl31_swap_required` (dry run too, so both can be warned about
-  /// before anything is erased).
+  /// result carries `drive_serial` (the checked drive's identity, or
+  /// null where the host reports none), `games_bytes`,
+  /// `games_adopted` and `bl31_swap_required` (dry run too, so both
+  /// can be warned about before anything is erased). The write
+  /// repeats the check's serial as [confirmSerial] (empty when the
+  /// check reported none; null only when not binding, i.e. the check
+  /// itself), so a same-size card swapped in at the same path since
+  /// the check is refused (`drive_changed`) before anything is erased.
+  /// Likewise the write repeats the check's `image_sha256` as
+  /// [expectSha256] when the check reported one (the catalog pins a
+  /// hash, or a caller supplied one), so an image file swapped since
+  /// the check is `hash_mismatch` before anything is erased; where no
+  /// hash is pinned the check reports null and there is nothing to
+  /// repeat.
   EngineRun sdcardWrite({
     required String device,
     required String image,
     required String drive,
     required int confirmSize,
     bool dryRun = false,
+    String? confirmSerial,
+    String? expectSha256,
   });
 
   /// `storage`: Prepare storage on the mounted card root [root]. Never
-  /// formats and never deletes; the result lists `folders_made`,
+  /// formats and never deletes; the result lists `root_id` (the
+  /// mounted root's identity token, or null), `folders_made`,
   /// `copied`, `kept_identical`, `kept_changed` (the user's files, kept)
   /// and `unplaced` (not guessed). [dryRun] previews the same report
-  /// and writes nothing.
+  /// and writes nothing. The real run repeats the preview's token as
+  /// [confirmRootId] (empty when the preview reported none), so a
+  /// different card mounted at the same path is refused.
   EngineRun storage({
     required String root,
     String? packins,
     String? roms,
     String? bios,
     bool dryRun = false,
+    String? confirmRootId,
   });
 
   /// `preseed`: writes `thimsy/install.json` on the mounted data root

@@ -107,6 +107,10 @@ impl Record {
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct StorageReport {
+    /// The root's identity token ([`root_id`]), reported on a preview
+    /// so the real run can confirm it (`--confirm-root-id`) and refuse
+    /// a different card mounted at the same path in between.
+    pub root_id: Option<String>,
     pub folders_made: Vec<String>,
     pub copied: Vec<String>,
     /// Already there, byte-identical: left alone.
@@ -129,6 +133,76 @@ pub struct StorageOptions {
     /// The user's BIOS folder to copy from (into `bios/`, never shipped).
     pub bios: Option<PathBuf>,
     pub dry_run: bool,
+    /// The root identity the preview reported ([`root_id`]); the real
+    /// run repeats it and refuses a different root. `None` is not
+    /// binding (a preview, or a direct caller); `Some("")` binds to a
+    /// preview that could report no identity.
+    pub confirm_root_id: Option<String>,
+}
+
+/// The best identity obtainable for a mounted root, as an opaque
+/// token: on Unix the device and inode of the root folder plus, on
+/// Linux, the filesystem id (for FAT/exFAT, derived from the volume
+/// serial); on Windows the volume serial. A different card mounted at
+/// the same path between preview and Prepare changes it; remounting
+/// the same card may too, which only costs a fresh preview.
+pub fn root_id(root: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(root).ok()?;
+        let mut id = format!("{}:{}", m.dev(), m.ino());
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            if let Ok(c) = std::ffi::CString::new(root.as_os_str().as_bytes()) {
+                // SAFETY: statfs fills the zeroed struct; `c` is
+                // NUL-terminated.
+                unsafe {
+                    let mut st: libc::statfs = std::mem::zeroed();
+                    if libc::statfs(c.as_ptr(), &mut st) == 0 {
+                        // fsid_t is two i32s with private fields.
+                        let fsid: [i32; 2] = std::mem::transmute(st.f_fsid);
+                        id.push_str(&format!(":{:x}:{:x}", fsid[0], fsid[1]));
+                    }
+                }
+            }
+        }
+        Some(id)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+        let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+        let mut volume = [0u16; 1024];
+        let mut serial: u32 = 0;
+        // SAFETY: buffers are sized as passed; strings are NUL-terminated.
+        unsafe {
+            if GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) == 0 {
+                return None;
+            }
+            if GetVolumeInformationW(
+                volume.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                &mut serial,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            ) == 0
+            {
+                return None;
+            }
+        }
+        Some(format!("{serial:08x}"))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = root;
+        None
+    }
 }
 
 /// The contract folders: every system in Nano's list (a card moves between
@@ -566,6 +640,25 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         )
         .into());
     }
+    // The preview binding: a real run repeats the identity the
+    // preview reported, so a different card mounted at the same path
+    // in between is refused before anything is written to it.
+    let root_id = root_id(&opts.root);
+    if let Some(confirm) = &opts.confirm_root_id {
+        let ok = if confirm.is_empty() {
+            root_id.is_none()
+        } else {
+            root_id.as_deref() == Some(confirm.as_str())
+        };
+        if !ok {
+            return Err(EngineError::new(
+                Code::DriveChanged,
+                "that is not the card that was previewed; preview it again \
+                 before preparing storage",
+            )
+            .into());
+        }
+    }
     // Validate and walk every input before anything on the card changes:
     // a wrong folder must fail with the card untouched.
     let root_canon = std::fs::canonicalize(&opts.root)?;
@@ -613,7 +706,10 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         }
     }
     let mut record = load_record(&opts.root)?;
-    let mut report = StorageReport::default();
+    let mut report = StorageReport {
+        root_id,
+        ..StorageReport::default()
+    };
     let mut claims: BTreeMap<String, String> = BTreeMap::new();
     let mut written = serde_json::to_string(&record).unwrap_or_default();
     let flush = |record: &Record, written: &mut String| -> Result<()> {
@@ -761,6 +857,7 @@ mod tests {
             roms: None,
             bios: None,
             dry_run: false,
+            confirm_root_id: None,
         }
     }
 
@@ -921,5 +1018,30 @@ mod tests {
         assert!(!r.folders_made.is_empty());
         assert!(!root.join("ROMs").exists());
         assert!(!root.join(RECORD).exists());
+    }
+
+    #[test]
+    fn confirm_root_id_binds_the_previewed_card() {
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        let other = d.path().join("other-card");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let rep = reporter();
+        // The preview reports the root's identity...
+        let mut o = opts(&root);
+        o.dry_run = true;
+        let preview = prepare(&cat, &o, &rep).unwrap();
+        let id = preview.root_id.expect("a root identity on this host");
+        // ...the real run repeating it prepares that card...
+        let mut o = opts(&root);
+        o.confirm_root_id = Some(id.clone());
+        assert!(prepare(&cat, &o, &rep).is_ok());
+        // ...and the same approval pointed at another root (a swapped
+        // card at the previewed path) is refused, writing nothing.
+        let mut o = opts(&other);
+        o.confirm_root_id = Some(id);
+        assert!(prepare(&cat, &o, &rep).is_err());
+        assert!(!other.join("ROMs").exists());
     }
 }

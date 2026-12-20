@@ -381,6 +381,35 @@ void main() {
       'args: storage --root /media/card --roms /home/you/ROMs '
       '--dry-run --lang en --json',
     );
+    // The identity bindings ride along on the real runs; empty is a
+    // binding too (the check/preview reported none), so it is passed,
+    // not dropped.
+    await engine
+        .sdcardWrite(
+          device: 'anbernic-rg-arc-d',
+          image: '/dl/i.img',
+          drive: '/dev/sdb',
+          confirmSize: 31914983424,
+          confirmSerial: 'ABC123',
+          expectSha256: 'abc123',
+        )
+        .events
+        .toList();
+    expect(
+      engine.stderrLog.last,
+      'args: sdcard-write --device anbernic-rg-arc-d --image /dl/i.img '
+      '--drive /dev/sdb --confirm-size 31914983424 '
+      '--confirm-serial ABC123 --expect-sha256 abc123 --lang en --json',
+    );
+    await engine
+        .storage(root: '/media/card', confirmRootId: '')
+        .events
+        .toList();
+    expect(
+      engine.stderrLog.last,
+      'args: storage --root /media/card --confirm-root-id  '
+      '--lang en --json',
+    );
     final preseed = await engine.preseed(
       device: 'anbernic-rg-arc-s',
       profile: 'small',

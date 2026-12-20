@@ -371,6 +371,8 @@ void main() {
     final result = storage.of<ResultEvent>().single;
     expect(result.ok, isTrue);
     expect(result.data['dry_run'], isTrue);
+    // The preview's root identity, repeated by the real run.
+    expect(result.str('root_id'), '<root-id>');
     expect(result.data['copied'], contains('ROMs/gb/game.gb'));
     expect(result.data['unplaced'], contains('mystery.zip'));
     expect(result.data['kept_changed'], isA<List>());

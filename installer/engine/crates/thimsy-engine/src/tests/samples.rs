@@ -105,7 +105,17 @@ fn normalise_value(v: &mut Value, paths: &[(String, &str)]) {
             *s = mask_times(&t);
         }
         Value::Array(a) => a.iter_mut().for_each(|x| normalise_value(x, paths)),
-        Value::Object(o) => o.values_mut().for_each(|x| normalise_value(x, paths)),
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                // Identity tokens (a card root's, a drive's serial) name
+                // this machine's fixture, not the protocol's shape.
+                if (k == "root_id" || k == "drive_serial") && x.is_string() {
+                    *x = Value::from(format!("<{}>", k.replace('_', "-")));
+                } else {
+                    normalise_value(x, paths);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -391,8 +401,12 @@ fn samples_build_flash_and_errors() {
 #[test]
 fn samples_linux_card() {
     // The Linux boot-card job the app drives: Prepare storage preview,
-    // the preseed, and a card write refused before anything is written
-    // (a regular file is not a drive outside test-hooks).
+    // the preseed, and a card write refused before anything is written.
+    // The refused target is a directory, not a regular file: under
+    // test-hooks a regular file of the confirmed size is accepted (it
+    // then fails later, as too small), while a directory is
+    // drive_protected with or without the feature, so this sample
+    // holds in both CI runs.
     let g = global(None, "linux");
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("card");
@@ -410,6 +424,7 @@ fn samples_linux_card() {
             roms: Some(roms),
             bios: None,
             dry_run: true,
+            confirm_root_id: None,
         },
     );
     assert_eq!(code, 0, "{l:#?}");
@@ -434,8 +449,8 @@ fn samples_linux_card() {
         &normalise(l, &[(tmp.path(), "<fixture>"), (&user_logs, "<user-logs>")]),
     );
 
-    let drive = tmp.path().join("not-a-drive.img");
-    std::fs::write(&drive, vec![0u8; 4096]).unwrap();
+    let drive = tmp.path().join("not-a-drive");
+    std::fs::create_dir_all(&drive).unwrap();
     let (code, l) = run(
         &g,
         Command::SdcardWrite {
@@ -444,6 +459,8 @@ fn samples_linux_card() {
             drive,
             confirm_size: 4096,
             dry_run: true,
+            expect_sha256: None,
+            confirm_serial: None,
         },
     );
     assert_eq!(code, 1, "{l:#?}");

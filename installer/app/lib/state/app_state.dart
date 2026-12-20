@@ -448,6 +448,19 @@ class AppState extends ChangeNotifier {
   /// write may only repeat these; changing any input clears them.
   String? _checkedCardKey;
 
+  /// The drive identity (`drive_serial`) that check reported, or null
+  /// when it reported none. The write repeats it (`--confirm-serial`,
+  /// empty for none), so the engine refuses a same-size card swapped
+  /// in at the same path since the check: the approval binds to the
+  /// drive, not only its path and size.
+  String? _checkedCardSerial;
+
+  /// The image hash (`image_sha256`) that check reported, or null
+  /// when no hash is pinned. The write repeats it (`--expect-sha256`)
+  /// when there is one, so an image file swapped since the check is
+  /// refused before anything is erased.
+  String? _checkedImageSha;
+
   int? get cardConfirmBytes {
     final text = cardConfirmSize.trim();
     if (!RegExp(r'^\d+$').hasMatch(text)) return null;
@@ -485,6 +498,12 @@ class AppState extends ChangeNotifier {
   /// Prepare may only repeat those, so it never writes into a folder
   /// the user hasn't seen the report for.
   String? _previewedStorageKey;
+
+  /// The mounted root's identity (`root_id`) that preview reported, or
+  /// null when it reported none. The real run repeats it
+  /// (`--confirm-root-id`, empty for none), so a different card
+  /// mounted at the same path since the preview is refused.
+  String? _previewedStorageRootId;
 
   String get _storageKey =>
       '$storageRoot\n$storagePackins\n$storageRoms\n$storageBios';
@@ -1131,6 +1150,8 @@ class AppState extends ChangeNotifier {
 
   void _cardInputsChanged() {
     _checkedCardKey = null;
+    _checkedCardSerial = null;
+    _checkedImageSha = null;
     cardEraseConfirmed = false;
     if (!cardRun.running) cardRun.reset();
     _linuxJobInvalidated();
@@ -1182,10 +1203,16 @@ class AppState extends ChangeNotifier {
       return;
     }
     final key = _cardKey;
+    // The write repeats the checked drive's serial (empty when the
+    // check reported none); the check itself binds to nothing.
+    final confirmSerial = dryRun ? null : (_checkedCardSerial ?? '');
+    final expectSha256 = dryRun ? null : _checkedImageSha;
     // Every run spends the approval: a failed/cancelled re-check or a
     // finished write leaves nothing writable until a fresh check passes
     // and the erase is ticked again.
     _checkedCardKey = null;
+    _checkedCardSerial = null;
+    _checkedImageSha = null;
     cardEraseConfirmed = false;
     cardRun.reset();
     _linuxJobInvalidated();
@@ -1198,6 +1225,8 @@ class AppState extends ChangeNotifier {
       drive: cardDrive.trim(),
       confirmSize: size,
       dryRun: dryRun,
+      confirmSerial: confirmSerial,
+      expectSha256: expectSha256,
     );
     _cardHandle = run;
     _follow(
@@ -1207,8 +1236,12 @@ class AppState extends ChangeNotifier {
         if (identical(_cardHandle, run)) _cardHandle = null;
         // Only a check that passed for the inputs still shown approves
         // the erase tick; a failed or stale check approves nothing.
+        // The approval carries the checked drive's serial, so the
+        // write is bound to that drive, not just its path and size.
         if (dryRun && cardRun.ok && _cardKey == key) {
           _checkedCardKey = key;
+          _checkedCardSerial = cardRun.result?.str('drive_serial');
+          _checkedImageSha = cardRun.result?.str('image_sha256');
         }
         notifyListeners();
       },
@@ -1221,6 +1254,7 @@ class AppState extends ChangeNotifier {
 
   void _storageInputsChanged() {
     _previewedStorageKey = null;
+    _previewedStorageRootId = null;
     if (!storageRun.running) storageRun.reset();
     _linuxJobInvalidated();
   }
@@ -1259,9 +1293,15 @@ class AppState extends ChangeNotifier {
     if (busy || _shutDown || storageRoot.trim().isEmpty) return;
     if (!dryRun && !storagePreviewed) return;
     final key = _storageKey;
+    // The real run repeats the previewed root's identity (empty when
+    // the preview reported none); the preview itself binds to nothing.
+    final confirmRootId = dryRun ? null : (_previewedStorageRootId ?? '');
     // A real run spends the preview, like the card approval: preparing
     // again needs a fresh preview of what is there now.
-    if (!dryRun) _previewedStorageKey = null;
+    if (!dryRun) {
+      _previewedStorageKey = null;
+      _previewedStorageRootId = null;
+    }
     String? orNull(String v) => v.trim().isEmpty ? null : v.trim();
     storageRun.reset();
     _linuxJobInvalidated();
@@ -1274,6 +1314,7 @@ class AppState extends ChangeNotifier {
       roms: orNull(storageRoms),
       bios: orNull(storageBios),
       dryRun: dryRun,
+      confirmRootId: confirmRootId,
     );
     _storageHandle = run;
     _follow(
@@ -1283,6 +1324,7 @@ class AppState extends ChangeNotifier {
         if (identical(_storageHandle, run)) _storageHandle = null;
         if (dryRun && storageRun.ok && _storageKey == key) {
           _previewedStorageKey = key;
+          _previewedStorageRootId = storageRun.result?.str('root_id');
         }
         notifyListeners();
       },
@@ -1669,7 +1711,10 @@ class AppState extends ChangeNotifier {
       cardRun.reset();
       storageRun.reset();
       _previewedStorageKey = null;
+      _previewedStorageRootId = null;
       _checkedCardKey = null;
+      _checkedCardSerial = null;
+      _checkedImageSha = null;
       cardEraseConfirmed = false;
       preseedResult = null;
       preseedError = null;

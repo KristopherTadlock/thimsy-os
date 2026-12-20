@@ -46,6 +46,21 @@ class FakeEngine extends Engine {
   ErrorEvent? storageFailure;
   ErrorEvent? preseedFailure;
 
+  /// The identity the fake drive reports (`drive_serial`); tests
+  /// change it between check and write to stand in for a swapped
+  /// same-size card. Null: the host reports none.
+  String? cardSerial = 'FAKE-CARD-0001';
+
+  /// The image hash the fake check reports (`image_sha256`); tests
+  /// change it between check and write for a swapped image file.
+  /// Null: no hash is pinned, so the check reports none.
+  String? cardImageSha =
+      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+  /// The identity token the fake storage root reports (`root_id`);
+  /// tests change it between preview and Prepare for a swapped card.
+  String? storageRootId = 'fake-root-1';
+
   /// Windows: whether Unisoc's USB driver is installed (after `drivers --install`).
   bool _driverInstalled = false;
 
@@ -884,17 +899,36 @@ class FakeEngine extends Engine {
     required String drive,
     required int confirmSize,
     bool dryRun = false,
+    String? confirmSerial,
+    String? expectSha256,
   }) {
     calls.add(
       'sdcard-write $device $image $drive $confirmSize'
+      '${confirmSerial == null ? '' : ' confirm-serial=$confirmSerial'}'
+      '${expectSha256 == null ? '' : ' expect-sha256=$expectSha256'}'
       '${dryRun ? ' dry-run' : ''}',
     );
     final failure = cardFailure;
     cardFailure = null;
+    // The identity binding, as the real engine: the write repeats the
+    // check's serial (empty for none), and a different drive at the
+    // same path is refused before anything is erased.
+    final swapped = confirmSerial != null && confirmSerial != (cardSerial ?? '');
+    final imageSwapped = expectSha256 != null && expectSha256 != cardImageSha;
     // Real-card writing is a Linux-host job for now.
     final error =
         failure ??
-        (host != 'linux'
+        (imageSwapped
+            ? const ErrorEvent(
+                code: 'hash_mismatch',
+                message: 'the Linux image has a different sha256',
+              )
+            : swapped
+            ? const ErrorEvent(
+                code: 'drive_changed',
+                message: 'that is not the drive that was checked',
+              )
+            : host != 'linux'
             ? const ErrorEvent(
                 code: 'unsupported_host',
                 message: 'Writing a boot card needs a Linux computer for now.',
@@ -910,6 +944,8 @@ class FakeEngine extends Engine {
             'type': 'result',
             'ok': true,
             'dry_run': true,
+            'drive_serial': cardSerial,
+            'image_sha256': cardImageSha,
             'games_bytes': confirmSize ~/ 2,
             'games_adopted': false,
             'bl31_swap_required': true,
@@ -927,7 +963,8 @@ class FakeEngine extends Engine {
             'type': 'result',
             'ok': true,
             'image_bytes': 2147483648,
-            'image_sha256': 'fake',
+            'image_sha256': cardImageSha ?? 'fake',
+            'drive_serial': cardSerial,
             'games_bytes': confirmSize ~/ 2,
             'games_adopted': false,
             'bl31_swap_required': true,
@@ -946,15 +983,27 @@ class FakeEngine extends Engine {
     String? roms,
     String? bios,
     bool dryRun = false,
+    String? confirmRootId,
   }) {
     calls.add(
       'storage $root'
       '${packins == null ? '' : ' packins=$packins'}'
       '${roms == null ? '' : ' roms=$roms'}'
       '${bios == null ? '' : ' bios=$bios'}'
+      '${confirmRootId == null ? '' : ' confirm-root-id=$confirmRootId'}'
       '${dryRun ? ' dry-run' : ''}',
     );
-    final failure = storageFailure;
+    // The preview binding, as the real engine.
+    final swapped =
+        confirmRootId != null && confirmRootId != (storageRootId ?? '');
+    final failure =
+        storageFailure ??
+        (swapped
+            ? const ErrorEvent(
+                code: 'drive_changed',
+                message: 'that is not the card that was previewed',
+              )
+            : null);
     storageFailure = null;
     return _script(
       () => [
@@ -968,6 +1017,7 @@ class FakeEngine extends Engine {
             'type': 'result',
             'ok': true,
             'dry_run': dryRun,
+            'root_id': storageRootId,
             'folders_made': ['ES-DE', 'ROMs/gb', 'bios'],
             'copied': ['ROMs/gb/game.gb', 'bios/scph1001.bin'],
             'kept_identical': ['ES-DE/gamelists/gb/gamelist.xml'],

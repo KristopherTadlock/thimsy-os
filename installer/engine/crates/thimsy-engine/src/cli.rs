@@ -100,6 +100,9 @@ pub enum Command {
         roms: Option<PathBuf>,
         bios: Option<PathBuf>,
         dry_run: bool,
+        /// The root identity the preview reported (`root_id`); the
+        /// real run repeats it. See `storage::StorageOptions`.
+        confirm_root_id: Option<String>,
     },
     /// Write a Thimsy Linux boot card (universal_installer.md 7.3).
     SdcardWrite {
@@ -114,6 +117,9 @@ pub enum Command {
         /// the two must agree.
         expect_sha256: Option<String>,
         dry_run: bool,
+        /// The serial the dry-run check reported (`drive_serial`);
+        /// the write repeats it. See `sdcard::check_confirm_serial`.
+        confirm_serial: Option<String>,
     },
 }
 
@@ -439,6 +445,7 @@ fn dispatch(
             roms,
             bios,
             dry_run,
+            confirm_root_id,
         } => {
             let opts = storage::StorageOptions {
                 root,
@@ -446,9 +453,11 @@ fn dispatch(
                 roms,
                 bios,
                 dry_run,
+                confirm_root_id,
             };
             let r = storage::prepare(&cat, &opts, rep)?;
             out(json!({"type": "result", "ok": true, "dry_run": dry_run,
+                "root_id": r.root_id,
                 "folders_made": r.folders_made, "copied": r.copied,
                 "kept_identical": r.kept_identical, "kept_changed": r.kept_changed,
                 "unplaced": r.unplaced}));
@@ -460,6 +469,7 @@ fn dispatch(
             confirm_size,
             expect_sha256,
             dry_run,
+            confirm_serial,
         } => {
             let d = cat.device(&device)?;
             let linux = d.linux.as_ref().ok_or_else(|| {
@@ -485,6 +495,10 @@ fn dispatch(
                 (None, catalog) => catalog.clone(),
             };
             let target = sdcard::check_target(&drive, confirm_size)?;
+            // The check's approval binds to this drive, not just its
+            // path and size: a same-size card swapped in since the
+            // dry run is refused here, before anything is erased.
+            sdcard::check_confirm_serial(&target, confirm_serial.as_deref())?;
             if target.size < linux.min_card_bytes {
                 return Err(crate::EngineError::new(
                     crate::Code::DriveTooSmall,
@@ -554,6 +568,7 @@ fn dispatch(
                 };
                 out(json!({"type": "result", "ok": true, "dry_run": true,
                     "image_sha256": image_sha256,
+                    "drive_serial": target.serial,
                     "games_bytes": (games_last - first + 1) * sdcard::SECTOR,
                     "games_adopted": games_adopted,
                     "bl31_swap_required": linux.bl31_swap}));
@@ -586,9 +601,7 @@ fn dispatch(
                     }
                 }
                 let again = sdcard::check_target(&drive, confirm_size)?;
-                if again.size != target.size
-                    || (target.serial.is_some() && again.serial != target.serial)
-                {
+                if again.size != target.size || again.serial != target.serial {
                     return Err(crate::EngineError::new(
                         crate::Code::DriveChanged,
                         "the drive changed before writing started",
@@ -609,7 +622,7 @@ fn dispatch(
                 )?;
                 out(json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
                     "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
-                    "games_adopted": r.games_adopted,
+                    "games_adopted": r.games_adopted, "drive_serial": target.serial,
                     "bl31_swap_required": linux.bl31_swap}),
                 );
             }

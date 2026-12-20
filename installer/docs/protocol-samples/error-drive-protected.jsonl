@@ -1,2 +1,2 @@
-{"code":"drive_protected","hint":null,"message":"that is a file, not a card or USB drive","type":"error"}
+{"code":"drive_protected","hint":null,"message":"that is not a card or USB drive","type":"error"}
 {"ok":false,"type":"result"}

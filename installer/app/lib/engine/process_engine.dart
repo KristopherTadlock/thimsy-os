@@ -200,6 +200,8 @@ class ProcessEngine extends Engine {
     required String drive,
     required int confirmSize,
     bool dryRun = false,
+    String? confirmSerial,
+    String? expectSha256,
   }) => _start([
     'sdcard-write',
     '--device',
@@ -210,6 +212,10 @@ class ProcessEngine extends Engine {
     drive,
     '--confirm-size',
     '$confirmSize',
+    // Empty is a binding too (the check reported no serial), so only
+    // null -- the check itself -- leaves the flag out.
+    if (confirmSerial != null) ...['--confirm-serial', confirmSerial],
+    if (expectSha256 != null) ...['--expect-sha256', expectSha256],
     if (dryRun) '--dry-run',
   ]);
 
@@ -220,6 +226,7 @@ class ProcessEngine extends Engine {
     String? roms,
     String? bios,
     bool dryRun = false,
+    String? confirmRootId,
   }) => _start([
     'storage',
     '--root',
@@ -227,6 +234,7 @@ class ProcessEngine extends Engine {
     if (packins != null && packins.isNotEmpty) ...['--packins', packins],
     if (roms != null && roms.isNotEmpty) ...['--roms', roms],
     if (bios != null && bios.isNotEmpty) ...['--bios', bios],
+    if (confirmRootId != null) ...['--confirm-root-id', confirmRootId],
     if (dryRun) '--dry-run',
   ]);
 
