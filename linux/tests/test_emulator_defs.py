@@ -70,7 +70,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
-            "bsnes", "doublecherrygb", "drastic", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
+            "bsnes", "cog", "doublecherrygb", "drastic", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
             "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "swanstation"])
 
     def test_each_matches_the_schema(self):
@@ -158,7 +158,12 @@ class RulesTest(unittest.TestCase):
                     texts = list(e["argv"]) + list(e.get("env", {}).values()) + [e.get("cwd", "")]
                     for t in texts:
                         for m in PLACEHOLDER.finditer(t):
-                            self.assertIn(m.group(1), PLACEHOLDERS, t)
+                            # {url}: a browser definition's argv, as a whole item (CU-BROWSER).
+                            if m.group(1) == "url":
+                                self.assertTrue(d.get("browser") and d["kind"] == "app" and t == "{url}"
+                                                and t in e["argv"], t)
+                            else:
+                                self.assertIn(m.group(1), PLACEHOLDERS, t)
                         self.assertEqual(t.count("{"), t.count("}"), t)
                     if e.get("cwd"):
                         self.assertTrue(good_path(e["cwd"]), e["cwd"])

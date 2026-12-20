@@ -10,6 +10,7 @@
     "id": {"$ref": "#/definitions/id"},
     "name": {"type": "string", "minLength": 1, "description": "Shown where a choice is offered (at most 64 bytes)."},
     "kind": {"enum": ["retroarch", "standalone", "port", "app"], "description": "retroarch: the libretro frontend, its cores named per launch; standalone: one emulator program; port: a PortMaster port (set aside in safe mode, S-26b); app: a program that opens no game."},
+    "browser": {"type": "boolean", "description": "A web browser (kind app only, CU-BROWSER): Nano lists it for Default Browser and Internet Browser/Search, and its launch argv may hold {url} as a whole item, the page to open as one argument, dropped when the launch has no page. NanoEmuDefs refuses it on any other kind and {url} anywhere else."},
     "packages": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}, "description": "The Android packages this definition stands for: what systems.json's launchPkg and the BIOS installer's slots name (org.ppsspp.ppsspp). Its id and emu:<id> also find it."},
     "systems": {"type": "array", "items": {"$ref": "#/definitions/system"}, "description": "The ES-DE folder names of the systems it opens."},
     "extensions": {
