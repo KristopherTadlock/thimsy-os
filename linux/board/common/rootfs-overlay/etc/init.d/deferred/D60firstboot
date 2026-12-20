@@ -64,6 +64,10 @@ TAG=D60firstboot
 RESERVED=8da63339-0007-60c0-c436-083ac8230908
 BASICDATA=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 LOG=$R/run/thimsy/log/firstboot.log
+# The setup wizard's "Configuring Thimsy..." page tails this (parity-01): one user-facing
+# line per step, as Android's page tails setup.sh's step lines. Root's, 0644, in the
+# breadcrumbs' folder; /run is tmpfs, so each boot starts empty. Nano only reads it.
+SETUP_LOG=$R/run/thimsy/boot/setup.log
 LOCK=$R/run/thimsy/firstboot.lock
 PROBE=$R/run/thimsy/firstboot.probe
 # The pack-in games (thimsy-packins), and where the new drive is mounted to
@@ -98,6 +102,13 @@ is_pinned() {
 	????????-????-5???-[89abAB]???-????????????) return 0 ;;
 	esac
 	return 1
+}
+
+# setup_step TEXT: one line of the wizard's setup log. Never fails the script: a full /run
+# leaves the page with only its starting and complete lines, as Android's with no log.
+setup_step() {
+	mkdir -p "$R/run/thimsy/boot" 2>/dev/null || :
+	(umask 022 && printf '%s\n' "$1" >> "$SETUP_LOG") 2>/dev/null || :
 }
 
 # parse_entry LINE: one partition line of "sfdisk --dump".
@@ -442,6 +453,7 @@ exfat_id() {
 seed_packins() {
 	SEEDED=
 	[ -d "$PACKINS/ROMs" ] || return 0
+	setup_step "Copying the pack-in games."
 	thimsy_log $TAG "copying the pack-in games onto $1"
 	mkdir -p "$SEED" || return 1
 	"$MOUNT" -t exfat "$R/dev/$1" "$SEED" >> "$LOG" 2>&1 || {
@@ -533,6 +545,7 @@ enter_index_dir() {
 # that big has games, and is kept.
 seed_index() {
 	[ -f "$PACKINS/nano-index.json" ] && [ -n "$EXFAT_ID" ] || return 0
+	setup_step "Listing the pack-in games."
 	(
 		enter_index_dir || exit 1
 		rm -f "$NANO_INDEX_TMP"
@@ -573,6 +586,7 @@ format_and_retype() {
 		sleep 1
 		i=$((i + 1))
 	done
+	setup_step "Preparing the games drive."
 	thimsy_log $TAG "making exFAT $THIMSY_GAMES_LABEL on $part"
 	"$MKFS_EXFAT" -L "$THIMSY_GAMES_LABEL" "$R/dev/$part" >> "$LOG" 2>&1 || {
 		thimsy_warn $TAG "mkfs.exfat failed on $part"
@@ -599,6 +613,7 @@ format_and_retype() {
 			thimsy_warn $TAG "Nano's box art index for the pack-in games was not written"
 	fi
 	announce "$part"
+	setup_step "The games drive is ready."
 	thimsy_warn $TAG "games partition $part ready"
 }
 
@@ -644,12 +659,14 @@ firstboot() {
 		if [ -n "$ADOPTED" ]; then
 			thimsy_partname "$BOOT_DISK" "$GAMES_N"
 			announce "$PARTNAME_OUT"
+			setup_step "The games drive is ready."
 			thimsy_warn $TAG "games partition $PARTNAME_OUT re-adopted: the library is kept"
 			retire_info
 			return
 		fi
 	fi
 	if [ "$GE_TYPE" = "$BASICDATA" ]; then
+		setup_step "The games drive is ready."
 		thimsy_log $TAG "entry $GAMES_N is basic data: games is done"
 		retire_info
 		return
