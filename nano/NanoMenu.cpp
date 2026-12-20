@@ -237,8 +237,11 @@ NanoMenu::NanoMenu()
         mCurrentEffect = kActiveEffects[sActiveEffectIdx];
     }
     // Load Quick Resume toggle from persistent property
+    // Game Settings > Quick Resume, only where the platform can do it (parity-07: Linux needs
+    // RetroArch's marker; the firmware always can, so Android is unchanged).
     mQuickResumeEnabled = android::base::GetBoolProperty(
-            "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
+            "persist.gammaos.nano.quick_resume", true) &&
+            nanoplat::get().has(nanoplat::Cap::QuickResume);
     // A boot card on a device it was not made for (Linux's enforced board check, CU-W40-D16-2):
     // nothing starts, Nano says so and powers off (boardStopTick). "" on Android and the host.
     mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
@@ -1545,8 +1548,11 @@ bool NanoMenu::threadLoop() {
     }
 
     // The constructor runs before persist props are loaded, so its read may be stale.
+    // Game Settings > Quick Resume, only where the platform can do it (parity-07: Linux needs
+    // RetroArch's marker; the firmware always can, so Android is unchanged).
     mQuickResumeEnabled = android::base::GetBoolProperty(
-            "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
+            "persist.gammaos.nano.quick_resume", true) &&
+            nanoplat::get().has(nanoplat::Cap::QuickResume);
     mXmbMode = android::base::GetBoolProperty(
             "persist.gammaos.nano.xmb_mode", false);
     // PS3 XMB layout (NanoMenuPS3Menu.cpp). Dev-gated during build-up; takes
@@ -3225,6 +3231,15 @@ if (sRingPrimedCount >= 2) {
             std::string qrCore = android::base::GetProperty(
                     "persist.gammaos.nano.qr_core", "");
 
+            // parity-07: a prime the platform does not allow (Linux: no graceful-close record,
+            // so its state may be older than the player left) is cleared and the home shows.
+            if (!nanoplat::get().boot->quickResumeAllowed()) {
+                ALOGW("Quick Resume: not allowed (no saved close), clearing qr_prepared");
+                property_set("persist.gammaos.nano.qr_prepared", "0");
+                qrRom.clear();
+                qrCore.clear();
+            }
+
             // If a prior NanoMenu instance already fired the handoff
             // (exited after setting do_launch=1), skip QR entirely.
             // Re-running QR after handoff confuses the relaunch
@@ -3324,8 +3339,10 @@ if (sRingPrimedCount >= 2) {
                     std::string cachedRom = cacheDir + "/rom/";
                     std::string romFile, coreFile;
 
-                    // Find cached ROM and core (match core from QR property)
-                    {
+                    // Find cached ROM and core (match core from QR property). No preview where
+                    // the platform has none (parity-07, Linux): romFile/coreFile stay empty and
+                    // the fallback splash below launches RetroArch.
+                    if (nanoplat::get().boot->quickResumePreview()) {
                         // Extract expected ROM basename from qrRom so we
                         // don't accidentally load a stale ROM left by a
                         // previous session (e.g. drastic nano caching an
@@ -3952,7 +3969,7 @@ if (sRingPrimedCount >= 2) {
                                     // conditions already true at entry) does not present
                                     // an undefined (black) SF window buffer.
                                     if (frame > 0 && bc[0] == '1'
-                                            && isQrRomStorageReady() && isRaConfigVolumeReady())
+                                            && nanoplat::get().boot->quickResumeReady(qrRom))
                                         break;
                                 }
                                 // Drain input; the splash is inert.
@@ -4010,6 +4027,11 @@ if (sRingPrimedCount >= 2) {
                         // nano_retroarch prop keeps its init side effects
                         // (bootanim exit).
                         retroarchConfigFile();
+                        // parity-07 one-shot: the Linux Launcher reads and clears this, adding
+                        // savestate_auto_load to this launch only. Not handoff_fired, which
+                        // stays set for the whole boot.
+                        if (!nanoplat::get().boot->quickResumePreview())
+                            property_set("sys.thimsy.launch.resume", "1");
                         // Thimsy's arcade remap before RetroArch starts, as in the native handoff.
                         if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);
                         commitLaunch(LaunchTuple()

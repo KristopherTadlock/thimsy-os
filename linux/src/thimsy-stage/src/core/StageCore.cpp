@@ -308,12 +308,29 @@ Acts StageCore::finish(Ms now, int status) {
     exitStatus_ = status;
     state_ = GameState::Gone;
     stopping_ = true;
+    closedStep_ = ladder_.step();
     if (status != kExitUnkillable) ladder_.finished();
     runState_.dropHolds(false);
     watchdog_.disarm();
     overlay_.stop();
     rescue_.stop();
     Acts out;
+    if (sessionClose_) {
+        // parity-07: how the session's close ended, before the stage exits. The ladder step is
+        // read before finished() above reset it only for a done ladder; capture via step names:
+        // Graceful/Term/Killed/GaveUp map to graceful/term/killed/killed, Done (already finished
+        // by an earlier path) and Idle report nothing.
+        const char* how = nullptr;
+        switch (closedStep_) {
+            case Ladder::Step::Graceful: how = "graceful"; break;
+            case Ladder::Step::Term: how = "term"; break;
+            case Ladder::Step::Killed:
+            case Ladder::Step::GaveUp: how = "killed"; break;
+            default: break;
+        }
+        if (how) out.push_back(Act::channel(closedMessage(how)));
+        sessionClose_ = false;
+    }
     if (stopChildren(now, &out)) return out;
     if (!childrenGone()) {   // a fork's result is still to come (overlayStarted, rescueStarted)
         exitAt_ = now + config_.overlayStopMs;
@@ -361,9 +378,11 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = runState_.remove(now, v.reason);
             break;
         case VerbKind::Close:
+            if (fromChannel) sessionClose_ = true;   // parity-07: report how it ended
             a.acts = close(now);
             break;
         case VerbKind::CloseNow:
+            sessionClose_ = false;   // `close now` sends no `closed` (it does not save)
             a.acts = closeNow(now);
             break;
         case VerbKind::Ra:

@@ -36,6 +36,9 @@ struct BootRecord {
     int menuSetupWaits = 0;    // awaitSavedSettings(MenuSetup)
     int loadedChecks = 0;      // savedSettingsLoaded()
     int soundChecks = 0;       // soundSystemReady()
+    int qrPreviewChecks = 0;   // quickResumePreview()
+    int qrAllowedChecks = 0;   // quickResumeAllowed()
+    int qrReadyChecks = 0;     // quickResumeReady()
 };
 
 std::unique_ptr<nanoplat::Boot> createFakeBoot(bool nanoOwnsBootScreen);

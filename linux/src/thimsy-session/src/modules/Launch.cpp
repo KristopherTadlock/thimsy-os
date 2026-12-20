@@ -293,6 +293,12 @@ ChanIn parseChannel(std::string_view packet) {
         m.kind = ChanKind::Spawn;
         return m;
     }
+    if (w.size() == 2 && w[0] == "closed" &&
+        (w[1] == "graceful" || w[1] == "term" || w[1] == "killed")) {
+        m.kind = ChanKind::Closed;
+        m.why = w[1];
+        return m;
+    }
     if (w.size() >= 2 && w[1] == "sleep") {
         if (w[0] == "frozen" && w.size() == 2) m.kind = ChanKind::Frozen;
         if (w[0] == "thawed" && w.size() == 2) m.kind = ChanKind::Thawed;
@@ -547,6 +553,7 @@ class LaunchModule : public Module {
         int channel = -1;
         Ms endingSince = 0;
         bool warnedSlow = false;
+        std::string closedHow;   // the stage's `closed <how>` for this launch (parity-07), "" if none
         bool frozenBySession = false;
         bool stageSilentAtFreeze = false;
         // What the modules gave this launch's children (Module::launchFds); theirs to close.
@@ -899,6 +906,10 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
             }
             return;
         case ChanKind::Spawn: handleSpawn(ctx, m, fds); return;
+        case ChanKind::Closed:
+            a_.closedHow = m.why;
+            ctx.log("the stage closed the game: " + m.why);
+            return;
         case ChanKind::Frozen:
         case ChanKind::FreezeFailed:
         case ChanKind::Thawed:
@@ -1138,6 +1149,18 @@ void LaunchModule::finishLaunch(Context& ctx) {
         if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
     }
     clearKeys(ctx);
+    // Quick Resume (parity-07): Android's RootWindowContainer rule. A normal exit disarms the
+    // prime; a shutdown close that did not save (not `closed graceful`) disarms it too, so no
+    // older state is resumed; a graceful shutdown close leaves it armed and records that this
+    // arm's state was saved. Before launchEnded(), so the home that starts next never sees a
+    // stale prime.
+    if (ctx.store().get(kKeyShutdownStarted) != "1") {
+        ctx.store().set(kKeyQrPrepared, "0");
+    } else if (a_.closedHow != "graceful") {
+        ctx.store().set(kKeyQrPrepared, "0");
+    } else {
+        ctx.store().set(kKeyQrClosed, "graceful");
+    }
     ctx.kmsg("launch " + std::to_string(a_.n) + " ended");
     phase_ = Phase::Idle;
     a_ = Active();

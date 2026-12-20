@@ -2254,6 +2254,7 @@
   "platform/firmware/Boot.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
+    "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Boot.h",
     "shim:compat/include/cutils/properties.h",
@@ -3106,7 +3107,9 @@
   },
   "platform/linux/Boot.cpp": {
    "includes": [
+    "nano:NanoPlatform.h",
     "nano:platform/linux/Boot.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -4084,6 +4087,7 @@
    "includes": [
     "missing:Boot.h",
     "missing:compat_test_util.h",
+    "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },

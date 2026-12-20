@@ -616,6 +616,14 @@ class LinuxLauncherImpl : public LinuxLauncher {
             if (platform.volumes) c.cardRoot = platform.volumes->cardRoot();
         }
         c.facts = options_.facts ? *options_.facts : deviceFacts();
+        // Quick Resume (parity-07): the toggle and the Cap, as NanoMenu's mQuickResumeEnabled;
+        // the one-shot resume flag, read and cleared so only this launch auto-loads; and the
+        // graceful-close record cleared at every launch, so it always belongs to the last game.
+        c.quickResume = property_get_bool("persist.gammaos.nano.quick_resume", true) &&
+                        nanoplat::get().has(nanoplat::Cap::QuickResume);
+        c.resumeLoad = getProp("sys.thimsy.launch.resume") == "1";
+        if (c.resumeLoad) property_set("sys.thimsy.launch.resume", "");
+        property_set("persist.thimsy.qr.closed", "");
         return c;
     }
 
@@ -1022,6 +1030,8 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->rotationMode = rotationMode;
     plan->sdl = entry->sdl;
     plan->retroarch = isRetroarch;
+    plan->quickResume = context.quickResume;
+    plan->resumeLoad = context.resumeLoad;
     plan->rom = rom;
     plan->system = request.system;
     plan->core = core;
@@ -1103,6 +1113,8 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
         cfgLine(&out, p + "_reserved_device", dev);
     }
     // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
+    if (plan.quickResume) cfgLine(&out, "savestate_auto_save", "true");
+    if (plan.resumeLoad) cfgLine(&out, "savestate_auto_load", "true");
     cfgLine(&out, "stdin_cmd_enable", "true");
     cfgLine(&out, "video_driver", "gl");
     const int rotation = launchRotation(facts);

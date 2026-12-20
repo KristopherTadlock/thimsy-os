@@ -21,8 +21,12 @@
 #include "Boot.h"
 
 #include <memory>
+#include <string>
 
+#include <cutils/properties.h>
 #include <log/log.h>
+
+#include "NanoPlatform.h"
 
 namespace nanolinux {
 namespace boot {
@@ -46,6 +50,29 @@ class LinuxBoot : public nanoplat::Boot {
     void awaitSavedSettings(SettingsReader) override {}
     bool savedSettingsLoaded() override { return true; }
     bool soundSystemReady() override { return true; }
+
+    // Quick Resume (parity-07): no in-process preview on Linux; a prime resumes only when the
+    // session recorded a graceful close (persist.thimsy.qr.closed), and the handoff waits for
+    // boot and the ROM's drive, through the platform's Volumes (the session's drive list).
+    bool quickResumePreview() override { return false; }
+    bool quickResumeAllowed() override {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get("persist.thimsy.qr.closed", v, "");
+        return std::string(v) == "graceful";
+    }
+    bool quickResumeReady(const std::string& rom) override {
+        if (!property_get_bool("sys.boot_completed", false)) return false;
+        // Internal storage (and any path not on a removable volume) is there from the start.
+        const std::string prefix = "/storage/";
+        if (rom.compare(0, prefix.size(), prefix) != 0) return true;
+        const std::string rest = rom.substr(prefix.size());
+        const size_t slash = rest.find('/');
+        if (slash == std::string::npos) return true;
+        const std::string id = rest.substr(0, slash);
+        if (id.empty() || id == "emulated" || id == "self") return true;
+        nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
+        return volumes != nullptr && volumes->present(id);
+    }
 };
 
 }  // namespace

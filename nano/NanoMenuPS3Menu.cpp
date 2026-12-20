@@ -12915,7 +12915,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             break;
         }
         case 33: {  // Quick Resume On/Off (sel 0 = On). Mirrors the old in-place QA_QUICK_RESUME_TOGGLE.
-            mQuickResumeEnabled = (sel == 0);
+            mQuickResumeEnabled = (sel == 0) && nanoplat::get().has(nanoplat::Cap::QuickResume);
             property_set("persist.gammaos.nano.quick_resume", mQuickResumeEnabled ? "1" : "0");
             mDisplayDirty = true;
             break;
@@ -13292,7 +13292,9 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // from the prop in scraperArtTick); just repaint.
                     if (!strcmp(b->label, "DS Icons On Tiles")) mDisplayDirty = true;
                     // Quick Resume: the launch paths read mQuickResumeEnabled, so mirror the row now.
-                    if (!strcmp(b->label, "Quick Resume")) mQuickResumeEnabled = (v == "1" || v == "true");
+                    if (!strcmp(b->label, "Quick Resume"))
+                        mQuickResumeEnabled = (v == "1" || v == "true") &&
+                                nanoplat::get().has(nanoplat::Cap::QuickResume);
                     // XMB Wave on/off: apply live (the home is the resident overlay on the RG DS, so a
                     // property_set alone would not repaint). renderEffect reads mXmbWave every frame;
                     // mDisplayDirty above forces the repaint. Toggling it is the EXPLICIT user choice

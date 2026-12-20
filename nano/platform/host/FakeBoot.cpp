@@ -85,6 +85,23 @@ class FakeBoot : public nanoplat::Boot {
         return true;
     }
 
+    // The firmware's answers (parity-07), so a scenario runs Android's boot resume.
+    bool quickResumePreview() override {
+        std::lock_guard<std::mutex> lock(gRecordMu);
+        gRecord.qrPreviewChecks++;
+        return true;
+    }
+    bool quickResumeAllowed() override {
+        std::lock_guard<std::mutex> lock(gRecordMu);
+        gRecord.qrAllowedChecks++;
+        return true;
+    }
+    bool quickResumeReady(const std::string&) override {
+        std::lock_guard<std::mutex> lock(gRecordMu);
+        gRecord.qrReadyChecks++;
+        return true;
+    }
+
  private:
     const bool nanoOwns_;
 };

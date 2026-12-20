@@ -1528,6 +1528,24 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
 }
 
 // P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.
+
+// parity-07: auto save with Quick Resume, auto load only for the resume launch.
+TEST(LauncherPads, TheAppendConfigQuickResume) {
+    nanolinux::launcher::LaunchPlan plan;
+    plan.retroarch = true;
+    GameFacts facts;
+    auto has = [&](const std::string& line) {
+        return nanolinux::launcher::retroarchAppend(plan, facts, "/x").find(line) != std::string::npos;
+    };
+    EXPECT_FALSE(has("savestate_auto_save"));
+    EXPECT_FALSE(has("savestate_auto_load"));
+    plan.quickResume = true;
+    EXPECT_TRUE(has("savestate_auto_save = \"true\""));
+    EXPECT_FALSE(has("savestate_auto_load"));
+    plan.resumeLoad = true;
+    EXPECT_TRUE(has("savestate_auto_load = \"true\""));
+}
+
 TEST(LauncherPads, TheAutoconfigFolder) {
     compat_test::ScratchDir d;
     ASSERT_FALSE(d.path().empty());

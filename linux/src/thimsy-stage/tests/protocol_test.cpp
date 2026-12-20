@@ -103,6 +103,14 @@ TEST(Protocol, ChannelMessagesFromTheSession) {
     EXPECT_EQ(parseChannel("pause").kind, ChanKind::Invalid);   // the session does not pause
 }
 
+TEST(Protocol, ClosedMessage) {
+    EXPECT_EQ(closedMessage("graceful"), "closed graceful");
+    EXPECT_EQ(closedMessage("term"), "closed term");
+    EXPECT_EQ(closedMessage("killed"), "closed killed");
+    EXPECT_EQ(closedMessage("now"), "");
+    EXPECT_EQ(closedMessage(""), "");
+}
+
 TEST(Protocol, SpawnMessageNamesItsFds) {
     EXPECT_EQ(spawnMessage(true, true, true), "spawn stdin stdout stderr");
     EXPECT_EQ(spawnMessage(false, false, true), "spawn stderr");

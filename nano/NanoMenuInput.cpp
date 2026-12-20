@@ -4420,7 +4420,8 @@ void NanoMenu::pollInput() {
                         // Pure PS3 XMB: R1 fast page-skips down through the focused item list.
                         if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                             && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(+1); break; }
-                        mQuickResumeEnabled = !mQuickResumeEnabled;
+                        mQuickResumeEnabled = !mQuickResumeEnabled &&
+                                nanoplat::get().has(nanoplat::Cap::QuickResume);
                         property_set("persist.gammaos.nano.quick_resume",
                                      mQuickResumeEnabled ? "1" : "0");
                         mDisplayDirty = true;

@@ -621,6 +621,21 @@ class Boot {
     // Android's AudioService, which unmutes the streams). A platform whose output needs no such
     // service (Linux: ALSA, opened directly) answers true.
     virtual bool soundSystemReady() = 0;
+
+    // Quick Resume at boot (parity-07; NanoMenu.cpp's boot resume). Render thread, non-blocking.
+    // quickResumePreview: run the cached core in Nano as a playable preview before the handoff
+    // (the firmware: yes; Linux: no, LibretroRunner is firmware-only, so the splash alone shows).
+    virtual bool quickResumePreview() = 0;
+    // quickResumeAllowed: the armed prime may resume. The firmware: always. Linux: only when
+    // persist.thimsy.qr.closed is "graceful" (the session recorded that this arm's state was
+    // saved at the close), so a forced power-off, a close that did not save, and a prime left
+    // by an older image never resume an older state; Nano clears qr_prepared and stays home.
+    virtual bool quickResumeAllowed() = 0;
+    // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:
+    // isQrRomStorageReady() && isRaConfigVolumeReady() (today's gates, moved). Linux:
+    // sys.boot_completed is set and the drive holding the ROM is mounted (internal storage is
+    // always there). Nano waits at most 1800 splash frames, then launches anyway, as Android.
+    virtual bool quickResumeReady(const std::string& rom) = 0;
 };
 // --- end Boot ------------------------------------------------------------------------------------
 

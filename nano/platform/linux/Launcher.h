@@ -267,6 +267,8 @@ struct LaunchPlan {
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
     bool retroarch = false;           // RetroArch: the append config is written
+    bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
+    bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
     std::string rom;                  // the content ("" for none)
     std::string system;               // the ROM folder's system id
     std::string core;                 // RetroArch's core name ("snes9x"), else ""
@@ -279,6 +281,8 @@ struct PlanContext {
     std::string appendPath;           // {append}: <runDir>/ra-append.cfg
     std::string cardRoot;             // {card}: the card in use, "" for none
     android::nanoemudefs::DeviceFacts facts;
+    bool quickResume = false;         // parity-07: mQuickResumeEnabled, as the Launcher read it
+    bool resumeLoad = false;          // parity-07: sys.thimsy.launch.resume was 1 (one-shot)
 };
 
 // The launch for `request`:

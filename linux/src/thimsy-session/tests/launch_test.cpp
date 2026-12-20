@@ -712,6 +712,13 @@ TEST(LaunchChannel, Messages) {
     EXPECT_EQ(m.why, "no cgroup here");
     EXPECT_EQ(launch::parseChannel("thaw-failed sleep x").kind, launch::ChanKind::ThawFailed);
     EXPECT_EQ(launch::parseChannel("frozen").kind, launch::ChanKind::Invalid);
+    m = launch::parseChannel("closed graceful");
+    EXPECT_EQ(m.kind, launch::ChanKind::Closed);
+    EXPECT_EQ(m.why, "graceful");
+    EXPECT_EQ(launch::parseChannel("closed term").why, "term");
+    EXPECT_EQ(launch::parseChannel("closed killed").why, "killed");
+    EXPECT_EQ(launch::parseChannel("closed now").kind, launch::ChanKind::Invalid);
+    EXPECT_EQ(launch::parseChannel("closed").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::parseChannel("").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::parseChannel("hello x").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(launch::exitedMessage(77, 3 << 8), "exited 77 code 3");

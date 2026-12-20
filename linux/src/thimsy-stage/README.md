@@ -111,6 +111,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |
 | session to stage | `freeze sleep`, `thaw sleep` | reason `sleep`; answered `frozen sleep` / `thawed sleep`, or `freeze-failed sleep <why>` / `thaw-failed sleep <why>` |
 | session to stage | `close`, `close now` | the session closes the game (power, STAGE-2) |
+| stage to session | `closed graceful`, `closed term`, `closed killed` | how the session's `close` ended (the ladder step the game ended in; parity-07 Quick Resume: only graceful saved), sent before the stage exits; `close now` sends none |
 
 If the channel closes (the session was restarted), the stage goes on supervising the game through
 its pidfd and cgroup.
