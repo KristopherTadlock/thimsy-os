@@ -204,8 +204,11 @@ rm -f "$tmp"   # never write through a link left under the temporary name
 	echo "VERSION_ID=\"$os_version_q\""
 	echo "PRETTY_NAME=\"Thimsy $os_version_q\""
 	if [ -n "$keep_from" ]; then
-		# grep's 1 is "no line kept", not a failure to read.
-		grep -a -v -E '^[[:space:]]*(export[[:space:]]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[[:space:]]*=' \
+		# grep's 1 is "no line kept", not a failure to read. The tabs in
+		# the brackets are literal: in a POSIX ERE bracket [ \t] is space,
+		# backslash or t, so a tab-indented NAME= would survive and, sourced
+		# by control.txt after ours, shadow it.
+		grep -a -v -E '^[ 	]*(export[ 	]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[ 	]*=' \
 			"$keep_from" || [ $? -eq 1 ]
 	fi
 } > "$tmp"

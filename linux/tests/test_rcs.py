@@ -3930,7 +3930,9 @@ class TestPostBuild(unittest.TestCase):
         with Buildroot's other lines kept."""
         buildroot = ('NAME=Buildroot\nVERSION=2026.08.2\nID=buildroot\nVERSION_ID=2026.08\n'
                      'PRETTY_NAME="Buildroot 2026.08"\nOS_NAME=Buildroot\nOS_VERSION=2026.08\n'
-                     'BUILD_ID=kept\n')
+                     # A tab-indented NAME must go too (sourced after ours it
+                     # would shadow Thimsy); a key merely starting with t stays.
+                     '\tNAME=Tabbed\ntID=kept-too\nBUILD_ID=kept\n')
 
         def run(target: Path, version: str = "v0.2.0") -> Dict[str, str]:
             r = self.sh(posix(LINUX / "board/common/post-build.d/20-build-props.sh"),
@@ -3967,6 +3969,7 @@ class TestPostBuild(unittest.TestCase):
         self.assertNotIn("OS_NAME", fields)       # would shadow NAME for CFW_NAME
         self.assertNotIn("OS_VERSION", fields)    # would shadow VERSION_ID for CFW_VERSION
         self.assertEqual(fields["BUILD_ID"], "kept")
+        self.assertEqual(fields["tID"], "kept-too")
         self.assertNotIn("Buildroot", (target / "usr/lib/os-release").read_text())
         # Re-runnable (Buildroot runs post-build on every make): the same file again,
         # the kept line kept once.

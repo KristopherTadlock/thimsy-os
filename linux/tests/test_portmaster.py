@@ -193,6 +193,17 @@ class PortMasterScripts(unittest.TestCase):
         self.assertFalse(os.path.lexists(str(self.control / "gptokeyb2")))
         self.assertIn("gptokeyb2 is left out", r.stderr)
         self.assertTrue((self.control / "gptokeyb").is_symlink())
+        # A folder under a tool link's name: ln -sfn would put the link inside
+        # it and leave ports a folder where gptokeyb should be; it goes first,
+        # whether the tool is in the image or left out.
+        (self.control / "gptokeyb").unlink()
+        (self.control / "gptokeyb").mkdir()
+        (self.control / "gptokeyb2").mkdir()
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.control / "gptokeyb").is_symlink())
+        self.assertEqual(os.readlink(str(self.control / "gptokeyb")), str(self.tools / "gptokeyb"))
+        self.assertFalse(os.path.lexists(str(self.control / "gptokeyb2")))
 
     def test_mod_thimsy_is_copied_at_every_start(self) -> None:
         """Research 3.3/A64: the zip has no mod_Thimsy.txt, so the pin-gated copy alone would
@@ -220,6 +231,17 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
         self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
                          (PKG / "mod_Thimsy.txt").read_text())
+        # A link to a folder under the name: mv would put the file inside that
+        # folder and leave the link, so no port would source it (review).
+        elsewhere_dir = self.root / "elsewhere-dir"
+        elsewhere_dir.mkdir()
+        (self.control / "mod_Thimsy.txt").unlink()
+        os.symlink(str(elsewhere_dir), str(self.control / "mod_Thimsy.txt"))
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertFalse((self.control / "mod_Thimsy.txt").is_symlink())
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+        self.assertEqual(list(elsewhere_dir.iterdir()), [])
 
     def test_an_image_without_mod_thimsy_only_logs(self) -> None:
         # Ports then run with funcs.txt's defaults, as before the file existed:
