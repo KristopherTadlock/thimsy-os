@@ -82,7 +82,13 @@ def main():
     argv = sys.argv[1:]
     linux_defs = None
     if argv[:1] == ["--linux"]:
+        if len(argv) < 8:
+            sys.exit("usage: nano_systems.py --linux DEFS_DIR NANO_SYSTEMS_TXT CATALOG_DIR "
+                     "ICONS_DIR - - OUT_JSON")
         linux_defs, argv = argv[1], argv[2:]
+    elif len(argv) < 6:
+        sys.exit("usage: nano_systems.py NANO_SYSTEMS_TXT CATALOG_DIR ICONS_DIR APPS_LIST "
+                 "RETROARCH_CORES_TXT OUT_JSON [PACKAGE...]")
     txt, catalog_dir, icons_dir, apps_list, cores_txt, out, *builtin = argv
     catalog = read_catalog(catalog_dir)
     cores = set() if linux_defs else read_cores(cores_txt)
