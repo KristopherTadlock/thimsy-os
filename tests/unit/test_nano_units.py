@@ -169,7 +169,8 @@ PLAIN = {
                     "test/unit/NanoSystemsHeal_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
-    "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
+    "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoAppFiles.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h",
+                     "NanoRaConfig.h",
                      "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
                      "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
                      "test/fixtures/buttonmap/arcade/fbneo.tsv"),
@@ -402,6 +403,14 @@ class HostTests(util.TestCase):
                      "ButtonMapAzahar.Config2127IniIsRead", "ButtonMapAzahar.Config2127KeyAndAxisDirections",
                      "ButtonMapAzahar.Config2127NothingBoundAndBeforeTheFirstRun",
                      "ButtonMapAzahar.Config2127AsAzaharResavesIt",
+                     # bmapsize56: Azahar's SharedPreferences past 1 MB (its game list) still lead to
+                     # config.ini; a settings file that is there but unread is said so, never "not mapped"
+                     "ButtonMapAzahar.PreferencesWithALargeGameListStillLeadToConfigIni",
+                     "ButtonMapAzahar.UnreadPreferencesAreNotNotMapped", "ButtonMapRead.SettingsFilesPastOneMegabyte",
+                     # bmapsize56 review: the owner's case (user folder on the card), and a link or a
+                     # folder at a settings file's path is no file (never "could not be read")
+                     "ButtonMapAzahar.CardTreeUserFolderWithALargeGameList",
+                     "ButtonMapRead.LinkOrFolderAtASettingsFileIsNoFile",
                      "ButtonMapXboxPad.PpssppDefaultsUseTheTriggerAxes",
                      "ButtonMapXboxPad.EmulatorsThatPressTheKeyFromTheAxis",
                      "ButtonMapXboxPad.DrasticAppLosesItsTriggerKeys",
@@ -827,6 +836,23 @@ class HostTests(util.TestCase):
                      "Discs.PickerWindowFollowsTheSelection"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
+    def test_app_settings_files_have_one_limit(self):
+        """bmapsize56 review: the menu reads retroarch.cfg (the disc save and state folders) to Nano's one
+        settings limit, appdef::kMaxSettingsFile, as the button map does (4 MB before); hotkey provisioning
+        reads Azahar's SharedPreferences (its game list past 1 MB) bounded and through no link
+        (readSettingsFile, Provision.AppSettingsReadIsBoundedAndFollowsNoLink), never with Nano's
+        unbounded own-file read."""
+        patch = util.slurp(PATCH, text=True)
+        xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
+        for fn in ("readSaveSettings", "readStateSettings"):
+            self.assertIn(f"nanodiscs::{fn}(discReadText(nanora::raRawPath(retroarchConfigFile()), "
+                          "appdef::kMaxSettingsFile), &dir);", xmb)
+        self.assertNotIn("retroarchConfigFile()), 4u << 20)", xmb)
+        hotkeys, = sources_or_skip(self, ["NanoHotkeys.cpp"], patch)
+        self.assertEqual(hotkeys.count("readSettingsFile(appdef::kAzaharPrefs, &prefs)"), 1)
+        self.assertEqual(hotkeys.count("readSettingsFile(p.azaharPrefs, &prefs)"), 1)
+        self.assertNotRegex(hotkeys, r"\breadFile\((appdef::kAzaharPrefs|p\.azaharPrefs)")
+
     def test_bmap_arcade(self):
         """The arcade tables (all of test/unit/NanoButtonMapArcade_test.cpp, arcade_controls_plan.md phases
         1-3): a binary search with bounded reads that follows one "=parent" step, refuses malformed and
@@ -869,6 +895,7 @@ class HostTests(util.TestCase):
                      "ArcadeRemap.WritesOnceAndKeeps", "ArcadeRemap.NeverOverThePlayersFiles",
                      "ArcadeRemap.OwnedGameFileGoesWhenThePlayersAppears", "ArcadeRemap.HashMismatchLeavesTheFile",
                      "ArcadeRemap.NeoGeoLayoutSetting", "ArcadeRemap.NothingWhileRetroArchRunsOrRemapsAreOff",
+                     "ArcadeRemap.LargeRetroArchConfigIsRead",   # bmapsize56
                      "ArcadeRemap.ArcadeLayoutChoice", "ArcadeRemap.ResetRemovesOnlyOwnedFiles",
                      # review44 round 3: the record follows the remap folder to the card, the player's
                      # device type wins over an Auto one, written once RetroArch has closed

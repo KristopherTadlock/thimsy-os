@@ -6608,10 +6608,10 @@ index 00000000000..20eab5552d4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
 new file mode 100644
-index 00000000000..45b534505a4
+index 00000000000..e7bfb8167c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,162 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6633,6 +6633,7 @@ index 00000000000..45b534505a4
 +// UI code, so host tests can use it.
 +#pragma once
 +
++#include <cstddef>
 +#include <string>
 +#include <utility>
 +#include <vector>
@@ -6641,6 +6642,12 @@ index 00000000000..45b534505a4
 +
 +// Emulator settings files and default folders.
 +namespace appdef {
++// The most Nano reads of an app's own settings file (SharedPreferences XML, ini, cfg, yml, json) read
++// whole. Emulators keep their libraries and lists there: Azahar's SharedPreferences hold its game list
++// (1,066,080 bytes for about 110 games on the owner's Cube, test 56), ScummVM's ini a section per game,
++// PPSSPP's ini its recent games. A file past this is no settings file. Each is read once where it is
++// read (a map opening, a launch, a card change), never per frame (bmapsize56).
++inline constexpr size_t kMaxSettingsFile = 16u << 20;
 +inline constexpr const char* kBackupRoot = "/storage/emulated/0/Nano Backup";
 +inline constexpr const char* kEsdeInternal = "/storage/emulated/0/ES-DE";
 +inline constexpr const char* kPpssppMemstickFile = "/data/data/org.ppsspp.ppsspp/files/memstick_dir.txt";
@@ -7487,10 +7494,10 @@ index 00000000000..467de306f52
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.cpp b/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.cpp
 new file mode 100644
-index 00000000000..fd5df196f26
+index 00000000000..a9f024bab9e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.cpp
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,603 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7523,6 +7530,7 @@ index 00000000000..fd5df196f26
 +#include <iterator>
 +#include <set>
 +
++#include "NanoAppFiles.h"
 +#include "NanoButtonMapArcade.h"
 +#include "NanoJson.h"
 +#include "NanoOwnedFiles.h"
@@ -7583,7 +7591,11 @@ index 00000000000..fd5df196f26
 +
 +namespace {
 +
-+constexpr size_t kMaxSmall = 1u << 20;
++constexpr size_t kMaxSmall = 1u << 20;   // Nano's own choices file
++// RetroArch's own settings (retroarch.cfg, retroarch-core-options.cfg with every core's options, .opt and
++// override files): read as the Button Map's readers read them (bmapsize56), so a large file is not taken
++// for none (RetroArch's defaults: remaps on).
++constexpr size_t kMaxRaSettings = appdef::kMaxSettingsFile;
 +
 +// A whole small file, no link followed; false when missing, not a file or larger than max.
 +bool readSmall(const std::string& path, std::string* out, size_t max = kMaxSmall) {
@@ -7944,10 +7956,11 @@ index 00000000000..fd5df196f26
 +    std::string text;
 +    const std::string base = cfgDir + "/MAME/";
 +    const bool perGame = value(cfg, "game_specific_options", "true") == "true";
-+    bool got = (perGame && safeName(stem) && readSmall(raw(base + stem + ".opt"), &text)) ||
-+               (perGame && safeName(contentDir) && readSmall(raw(base + contentDir + ".opt"), &text));
-+    if (!got && value(cfg, "global_core_options", "false") != "true") got = readSmall(raw(base + "MAME.opt"), &text);
-+    if (!got) got = readSmall(raw(cfgDir + "/retroarch-core-options.cfg"), &text);
++    bool got = (perGame && safeName(stem) && readSmall(raw(base + stem + ".opt"), &text, kMaxRaSettings)) ||
++               (perGame && safeName(contentDir) && readSmall(raw(base + contentDir + ".opt"), &text, kMaxRaSettings));
++    if (!got && value(cfg, "global_core_options", "false") != "true")
++        got = readSmall(raw(base + "MAME.opt"), &text, kMaxRaSettings);
++    if (!got) got = readSmall(raw(cfgDir + "/retroarch-core-options.cfg"), &text, kMaxRaSettings);
 +    return got && value(parseCfg(text), "mame_buttons_profiles") == "enabled";
 +}
 +
@@ -7963,7 +7976,7 @@ index 00000000000..fd5df196f26
 +    }
 +    auto raw = [&](const std::string& p) { return l.raw ? l.raw(p) : p; };
 +    std::string cfgText;
-+    readSmall(raw(l.raConfig.empty() ? l.defaultCfg : l.raConfig), &cfgText);
++    readSmall(raw(l.raConfig.empty() ? l.defaultCfg : l.raConfig), &cfgText, kMaxRaSettings);
 +    const Cfg cfg = parseCfg(cfgText);
 +    if (value(cfg, "auto_remaps_enable", "true") == "false") {
 +        say("RetroArch's remap files are off");
@@ -7985,7 +7998,7 @@ index 00000000000..fd5df196f26
 +    if (value(cfg, "auto_overrides_enable", "true") == "true") {
 +        for (const std::string& n : {lib, contentDir, stem}) {
 +            std::string text;
-+            if (safeName(n) && readSmall(raw(cfgDir + "/" + lib + "/" + n + ".cfg"), &text))
++            if (safeName(n) && readSmall(raw(cfgDir + "/" + lib + "/" + n + ".cfg"), &text, kMaxRaSettings))
 +                for (const auto& kv : parseCfg(text)) inForce[kv.first] = kv.second;
 +        }
 +    }
@@ -20208,7 +20221,7 @@ index 00000000000..7239ad9d222
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..51e92a5273a
+index 00000000000..3921d2a4258
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 @@ -0,0 +1,1835 @@
@@ -21956,7 +21969,7 @@ index 00000000000..51e92a5273a
 +        // the badge's notes, from the readers
 +        "Bound to %s", "Classic Controller binds not shown", "Core override: %s", "Folder override: %s",
 +        "Game override: %s", "Game profile: %s", "Game settings: %s", "Key map profile %s", "Macros not shown",
-+        "Joey64's controls file could not be read",
++        "Joey64's controls file could not be read", "%s's settings file could not be read",
 +        "Mapping read from DraStic profile 1 (assumed)", "Mapping: %s", "No reader for %s",
 +        "Older mapping file (%s), defaults shown", "Pad profile: %s", "Profile: %s",
 +        "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
@@ -25790,10 +25803,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..a2edd18f3a5
+index 00000000000..d034c1b0c7f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,3600 @@
+@@ -0,0 +1,3661 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -25813,6 +25826,8 @@ index 00000000000..a2edd18f3a5
 +// Each reader follows its emulator's source at the version Thimsy ships; the file:line references
 +// are in button_map_overlay_plan.md §3.
 +
++#define LOG_TAG "GammaOSNano"
++
 +#include "NanoButtonMapReaders.h"
 +
 +#include <dirent.h>
@@ -25822,6 +25837,7 @@ index 00000000000..a2edd18f3a5
 +#include <openssl/md5.h>
 +#include <sys/stat.h>
 +#include <unistd.h>
++#include <log/log.h>
 +#include <zlib.h>
 +
 +#include <algorithm>
@@ -26153,6 +26169,28 @@ index 00000000000..a2edd18f3a5
 +
 +namespace {
 +
++// devicePath is a plain file (not a link, not a folder) that readAppFile could not read: larger than
++// the limit, not readable, or in an app folder that is a link. Logged, so a map that shows none of the
++// player's binds can be told from logcat (bmapsize56: Azahar's 1 MB SharedPreferences, read as no file,
++// made its map "Not mapped in Azahar").
++bool settingsUnread(const ReaderEnv& env, const std::string& devicePath) {
++    const std::string full = devicePath.empty() ? std::string() : fullPath(env, devicePath);
++    struct stat st;
++    if (full.empty() || lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
++    ALOGW("buttonmap: %s could not be read (%lld bytes)", devicePath.c_str(), (long long)st.st_size);
++    return true;
++}
++
++// The map when the emulator's settings file is there but unread: not known, and saying so. Never its
++// defaults, a first-run table or "not mapped", which would be shown as the player's own.
++ReadResult settingsUnreadResult(ReadResult res, const std::string& emulator) {
++    res.source = Source::kUnknown;
++    res.binds.clear();
++    res.notMappedWhere.clear();
++    res.notes.insert(res.notes.begin(), emulator + "'s settings file could not be read");
++    return res;
++}
++
 +// Where Move Emulator Files to microSD puts an emulator's folders: /storage/<card>/emulator_config/...,
 +// or the same on the card's own mount, /mnt/media_rw/<card>/emulator_config/... (GAMMAOS (Thimsy):
 +// Nano's links name that when the emulators can write there, sdcard_speed_findings.md).
@@ -26354,7 +26392,7 @@ index 00000000000..a2edd18f3a5
 +
 +bool overlay(const ReaderEnv& env, const std::string& path, Cfg* into) {
 +    std::string t;
-+    if (!readAppFile(env, path, &t, 1u << 20)) return false;
++    if (!readAppFile(env, path, &t, appdef::kMaxSettingsFile)) return false;
 +    for (const auto& kv : parseCfg(t)) (*into)[kv.first] = kv.second;
 +    return true;
 +}
@@ -26688,7 +26726,9 @@ index 00000000000..a2edd18f3a5
 +    res.emulatorName = "RetroArch" + (lib.empty() ? std::string() : " " + lib);
 +
 +    Cfg cfg;
-+    const bool haveCfg = overlay(env, env.raConfig.empty() ? std::string(kRaCfg) : env.raConfig, &cfg);
++    const std::string raCfg = env.raConfig.empty() ? std::string(kRaCfg) : env.raConfig;
++    const bool haveCfg = overlay(env, raCfg, &cfg);
++    if (!haveCfg && settingsUnread(env, raCfg)) return settingsUnreadResult(res, "RetroArch");
 +    res.source = haveCfg ? Source::kConfig : Source::kDefaults;
 +    std::string cfgDir = get(cfg, "rgui_config_directory");
 +    if (cfgDir.empty() || cfgDir == "default") cfgDir = kRaCfgDir;
@@ -27021,7 +27061,10 @@ index 00000000000..a2edd18f3a5
 +            res.notes.push_back("Game settings: " + id);
 +        }
 +    }
-+    if (!have) have = readAppFile(env, sys + "controls.ini", &text, 1u << 20);
++    if (!have) {
++        have = readAppFile(env, sys + "controls.ini", &text, appdef::kMaxSettingsFile);
++        if (!have && settingsUnread(env, sys + "controls.ini")) return settingsUnreadResult(res, "PPSSPP");
++    }
 +    const Ini ini = have ? parseIni(text) : Ini();
 +    auto sec = ini.find("ControlMapping");
 +    if (sec == ini.end()) {
@@ -27758,15 +27801,19 @@ index 00000000000..a2edd18f3a5
 +    res.console = wii ? "wii" : "gc";
 +    std::string dir;
 +    std::string text;
++    std::string unread;   // a controller file that is there but could not be read
 +    for (const char* d : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
 +                          "/storage/emulated/0/dolphin-emu/Config"}) {
 +        std::string t;
-+        if (readMovedAppFile(env, std::string(d) + (wii ? "/WiimoteNew.ini" : "/GCPadNew.ini"), &t, 512u << 10)) {
++        const std::string f = std::string(d) + (wii ? "/WiimoteNew.ini" : "/GCPadNew.ini");
++        if (readMovedAppFile(env, f, &t, appdef::kMaxSettingsFile)) {
 +            dir = d;
 +            text = t;
 +            break;
 +        }
++        if (unread.empty() && settingsUnread(env, throughMoveLinks(env, f))) unread = f;
 +    }
++    if (dir.empty() && !unread.empty()) return settingsUnreadResult(res, "Dolphin");
 +    std::map<std::string, std::string> section, gcSection, controls, core;
 +    if (!dir.empty()) {
 +        const Ini ini = parseIni(text);
@@ -27800,7 +27847,7 @@ index 00000000000..a2edd18f3a5
 +        // the game is not known (a GameCube game then reads it).
 +        if (wii && (unknown || (core.count("SIDevice0") && trim(core["SIDevice0"]) == "6"))) {
 +            std::string gt;
-+            if (readMovedAppFile(env, dir + "/GCPadNew.ini", &gt, 512u << 10)) {
++            if (readMovedAppFile(env, dir + "/GCPadNew.ini", &gt, appdef::kMaxSettingsFile)) {
 +                const Ini gi = parseIni(gt);
 +                if (auto g = gi.find("GCPad1"); g != gi.end()) gcSection = g->second;
 +            }
@@ -28026,13 +28073,22 @@ index 00000000000..a2edd18f3a5
 +    res.emulatorName = "Azahar";
 +    res.console = "n3ds";
 +    std::string xml;
-+    const Prefs p = readAppFile(env, appdef::kAzaharPrefs, &xml, 1u << 20) ? parsePrefs(xml) : Prefs();
++    // Its SharedPreferences hold its game list too (a <set name="Games">, about 1 MB for 110 games):
++    // read to the settings limit. One that is there but unread says so: without it neither the user
++    // folder (config.ini) nor whether 2127 moved the binds is known, so "not mapped" would be a guess.
++    if (!readAppFile(env, appdef::kAzaharPrefs, &xml, appdef::kMaxSettingsFile)) {
++        xml.clear();
++        if (settingsUnread(env, appdef::kAzaharPrefs)) return settingsUnreadResult(res, "Azahar");
++    }
++    const Prefs p = xml.empty() ? Prefs() : parsePrefs(xml);
 +    // 2127.0 on: config.ini in the user folder. Its own binds once 2127 has run (it moved the
 +    // SharedPreferences' ones there: InputMapping_Migrated); before that the SharedPreferences below.
 +    {
 +        std::string uri, ini;
 +        const std::string dir = azaharDir(xml, &uri);
-+        const bool haveIni = !dir.empty() && readAppFile(env, dir + "/config/config.ini", &ini, 1u << 20);
++        const std::string iniPath = dir.empty() ? std::string() : dir + "/config/config.ini";
++        const bool haveIni = !dir.empty() && readAppFile(env, iniPath, &ini, appdef::kMaxSettingsFile);
++        if (!haveIni && settingsUnread(env, iniPath)) return settingsUnreadResult(res, "Azahar");
 +        if (haveIni || p.get("InputMapping_Migrated") == "true") {
 +            ReadResult r2127 = res;
 +            static const char* const kIds[] = {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "btn-select",
@@ -28174,7 +28230,7 @@ index 00000000000..a2edd18f3a5
 +    const std::string home = flycastHomeAt(env.root, &prefs);
 +    std::string mapDir = home + "/mappings";
 +    std::string emu;
-+    if (!home.empty() && readAppFile(env, home + "/emu.cfg", &emu, 256u << 10)) {
++    if (!home.empty() && readAppFile(env, home + "/emu.cfg", &emu, appdef::kMaxSettingsFile)) {
 +        const std::string mp = iniValue(emu, "config", "Dreamcast.MappingsPath");
 +        if (!mp.empty() && mp[0] == '/') mapDir = mp;
 +    }
@@ -28248,7 +28304,8 @@ index 00000000000..a2edd18f3a5
 +    res.emulatorName = "ARMSX2";
 +    res.console = "ps2";
 +    std::string xml;
-+    const bool have = readAppFile(env, appdef::kArmsx2Prefs, &xml, 2u << 20);
++    const bool have = readAppFile(env, appdef::kArmsx2Prefs, &xml, appdef::kMaxSettingsFile);
++    if (!have && settingsUnread(env, appdef::kArmsx2Prefs)) return settingsUnreadResult(res, "ARMSX2");
 +    const Prefs p = have ? parsePrefs(xml) : Prefs();
 +    res.source = have ? Source::kConfig : Source::kDefaults;
 +    const std::string game = ctx.romPath.empty() ? std::string() : "game." + stemOf(ctx.romPath) + ".";
@@ -28342,7 +28399,8 @@ index 00000000000..a2edd18f3a5
 +    res.emulatorName = "Vita3K";
 +    res.console = "vita";
 +    std::string text;
-+    const bool have = readAppFile(env, appdef::kVita3kConfig, &text, 1u << 20);
++    const bool have = readAppFile(env, appdef::kVita3kConfig, &text, appdef::kMaxSettingsFile);
++    if (!have && settingsUnread(env, appdef::kVita3kConfig)) return settingsUnreadResult(res, "Vita3K");
 +    res.source = have ? Source::kConfig : Source::kDefaults;
 +    std::vector<int> binds = have ? yamlIntList(text, "controller-binds") : std::vector<int>();
 +    std::vector<int> axes = have ? yamlIntList(text, "controller-axis-binds") : std::vector<int>();
@@ -28446,8 +28504,10 @@ index 00000000000..a2edd18f3a5
 +    res.console = "nds";
 +    std::string text;
 +    njson::Value v;
-+    const bool parsed = readAppFile(env, "/data/data/me.magnum.melondualds/files/controller_config.json", &text, 1u << 20) &&
-+                        njson::parse(text, &v) && v.isObject();
++    static const char* const kMelonControls = "/data/data/me.magnum.melondualds/files/controller_config.json";
++    const bool gotFile = readAppFile(env, kMelonControls, &text, appdef::kMaxSettingsFile);
++    if (!gotFile && settingsUnread(env, kMelonControls)) return settingsUnreadResult(res, "WatermelonDS");
++    const bool parsed = gotFile && njson::parse(text, &v) && v.isObject();
 +    const njson::Value* list = parsed ? v.find("inputMapper") : nullptr;
 +    bool ok = list && list->isArray();
 +    // The app parses the whole file or uses its defaults: an unknown input name fails it all.
@@ -28634,7 +28694,9 @@ index 00000000000..a2edd18f3a5
 +    res.emulatorName = "DraStic";
 +    res.console = "nds";
 +    std::string xml;
-+    const bool have = readAppFile(env, "/data/user/0/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml", &xml, 1u << 20);
++    static const char* const kDrasticPrefs = "/data/user/0/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml";
++    const bool have = readAppFile(env, kDrasticPrefs, &xml, appdef::kMaxSettingsFile);
++    if (!have && settingsUnread(env, kDrasticPrefs)) return settingsUnreadResult(res, "DraStic");
 +    const Prefs p = have ? parsePrefs(xml) : Prefs();
 +    res.source = have ? Source::kConfig : Source::kDefaults;
 +    // Which of DraStic's profiles is active is not stored where Nano can read it.
@@ -28716,9 +28778,11 @@ index 00000000000..a2edd18f3a5
 +    const std::string prefsDir = "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/";
 +    std::string profile = "Android Gamepad";
 +    std::string xml;
-+    if (readAppFile(env, appdef::kMupenPrefs, &xml, 1u << 20)) {
++    if (readAppFile(env, appdef::kMupenPrefs, &xml, appdef::kMaxSettingsFile)) {
 +        const Prefs g = parsePrefs(xml);
 +        if (g.values.count("controllerProfile1")) profile = g.get("controllerProfile1");
++    } else if (settingsUnread(env, appdef::kMupenPrefs)) {
++        return settingsUnreadResult(res, "M64Plus FZ");   // which profile is player 1's is not known
 +    }
 +    if (!ctx.romPath.empty()) {
 +        const std::string md5 = fileMd5(env, ctx.romPath);
@@ -28739,10 +28803,13 @@ index 00000000000..a2edd18f3a5
 +    std::string map;
 +    bool found = false;
 +    std::string user;
-+    if (readAppFile(env, "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg", &user, 512u << 10)) {
++    static const char* const kM64Profiles = "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg";
++    if (readAppFile(env, kM64Profiles, &user, appdef::kMaxSettingsFile)) {
 +        const Ini ini = parseIni(user);
 +        auto s = ini.find(profile);
 +        if (s != ini.end() && s->second.count("map")) { map = s->second.at("map"); found = true; }
++    } else if (settingsUnread(env, kM64Profiles)) {
++        return settingsUnreadResult(res, "M64Plus FZ");   // the user's profiles, the player's among them
 +    }
 +    for (const auto& b : kM64BuiltIn)
 +        if (!found && profile == b.first) { map = b.second; found = true; }
@@ -28782,7 +28849,8 @@ index 00000000000..a2edd18f3a5
 +    res.console = "scummvm";
 +    res.drawing = "-";   // a pointer-and-click table, not a drawing
 +    std::string text;
-+    const bool have = readAppFile(env, appdef::kScummvmIni, &text, 1u << 20);
++    const bool have = readAppFile(env, appdef::kScummvmIni, &text, appdef::kMaxSettingsFile);
++    if (!have && settingsUnread(env, appdef::kScummvmIni)) return settingsUnreadResult(res, "ScummVM");
 +    const Ini ini = have ? parseIni(text) : Ini();
 +    auto km = ini.find("keymapper");
 +    res.source = km != ini.end() ? Source::kConfig : Source::kDefaults;
@@ -28834,7 +28902,9 @@ index 00000000000..a2edd18f3a5
 +    res.emulatorName = "SeedlessDS";
 +    res.console = "nds";
 +    std::string xml;
-+    const bool have = readAppFile(env, "/data/data/com.seedlessds.app/shared_prefs/keymap.xml", &xml, 1u << 20);
++    static const char* const kSeedlessKeymap = "/data/data/com.seedlessds.app/shared_prefs/keymap.xml";
++    const bool have = readAppFile(env, kSeedlessKeymap, &xml, appdef::kMaxSettingsFile);
++    if (!have && settingsUnread(env, kSeedlessKeymap)) return settingsUnreadResult(res, "SeedlessDS");
 +    const Prefs p = have ? parsePrefs(xml) : Prefs();
 +    res.source = have ? Source::kConfig : Source::kDefaults;
 +    static const char* const kDs[12] = {"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b",
@@ -28855,7 +28925,7 @@ index 00000000000..a2edd18f3a5
 +        {0, aaxis::kHatY, -1}, {1, aaxis::kHatY, 1}, {2, aaxis::kHatX, -1}, {3, aaxis::kHatX, 1}};
 +    for (const auto& f : kFixed) addIn(&bindFor(&res.binds, kDs[f.i])->in, Input::axis(f.axis, f.dir));
 +    std::string cfg;
-+    const bool analogTriggers = !readAppFile(env, appdef::kSeedlessPrefs, &cfg, 1u << 20) ||
++    const bool analogTriggers = !readAppFile(env, appdef::kSeedlessPrefs, &cfg, appdef::kMaxSettingsFile) ||
 +                                parsePrefs(cfg).get("_AnalogTriggers", "true") != "false";
 +    if (analogTriggers) {
 +        addIn(&bindFor(&res.binds, "btn-l")->in, Input::axis(aaxis::kLTrigger, 1));
@@ -28882,8 +28952,10 @@ index 00000000000..a2edd18f3a5
 +    njson::Value v;
 +    const njson::Value* bind = nullptr;
 +    std::string used;
-+    if (readAppFile(env, "/data/data/com.rfandango.haku_x/files/controllers.json", &text, 1u << 20) &&
-+        njson::parse(text, &v) && v.isObject()) {
++    static const char* const kHakuxControls = "/data/data/com.rfandango.haku_x/files/controllers.json";
++    const bool gotFile = readAppFile(env, kHakuxControls, &text, appdef::kMaxSettingsFile);
++    if (!gotFile && settingsUnread(env, kHakuxControls)) return settingsUnreadResult(res, "hakuX");
++    if (gotFile && njson::parse(text, &v) && v.isObject()) {
 +        const njson::Value* profiles = v.find("profiles");
 +        char model[320];
 +        snprintf(model, sizeof(model), "m:%04x:%04x:%s", env.dev.vendor, env.dev.product, env.dev.name.c_str());
@@ -29037,7 +29109,7 @@ index 00000000000..a2edd18f3a5
 +void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
 +    std::string text;
 +    njson::Value v;
-+    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, 256u << 10) ||
++    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, appdef::kMaxSettingsFile) ||
 +        !njson::parse(text, &v) || !v.isObject()) {
 +        joey64DefaultHotkeys(res);
 +        return;
@@ -29078,7 +29150,7 @@ index 00000000000..a2edd18f3a5
 +    const std::string dir = "/data/data/com.joeysretro.joey64/files/controls/";
 +    std::string text;
 +    njson::Value all;
-+    const bool haveAll = readAppFile(env, dir + "all.json", &text, 512u << 10) && njson::parse(text, &all) &&
++    const bool haveAll = readAppFile(env, dir + "all.json", &text, appdef::kMaxSettingsFile) && njson::parse(text, &all) &&
 +                         all.isObject();
 +    const njson::Value* players = haveAll ? all.find("players") : nullptr;
 +    const njson::Value* p1 = players && players->isArray() && !players->arr.empty() ? &players->arr[0] : nullptr;
@@ -29088,6 +29160,7 @@ index 00000000000..a2edd18f3a5
 +    // unread, not a Joey64 that was never set up: no first-run table is shown as theirs (review 52).
 +    struct stat allSt;
 +    if (!haveAll && lstat(fullPath(env, dir + "all.json").c_str(), &allSt) == 0) {
++        ALOGW("buttonmap: %sall.json could not be read (%lld bytes)", dir.c_str(), (long long)allSt.st_size);
 +        res.source = Source::kUnknown;
 +        res.notes.push_back("Joey64's controls file could not be read");
 +        joey64Hotkeys(env, &res);
@@ -29318,7 +29391,8 @@ index 00000000000..a2edd18f3a5
 +    res.console = "saturn";
 +    std::map<int, int> map;
 +    std::string text;
-+    if (!readAppFile(env, kYabaKeymap, &text, 1u << 20)) {
++    if (!readAppFile(env, kYabaKeymap, &text, appdef::kMaxSettingsFile)) {
++        if (settingsUnread(env, kYabaKeymap)) return settingsUnreadResult(res, "YabaSanshiro 2");
 +        res.source = Source::kDefaults;   // the app writes its pad's defaults on first use
 +        if (!yabaKeymap(yabaDeviceDefault(env.dev), &map)) map = yabaLoadDefault();
 +    } else if (yabaKeymap(text, &map)) {
@@ -29396,10 +29470,10 @@ index 00000000000..a2edd18f3a5
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 new file mode 100644
-index 00000000000..c770cdf1dc1
+index 00000000000..198165f7796
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,145 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29426,6 +29500,7 @@ index 00000000000..c770cdf1dc1
 +#include <string>
 +#include <vector>
 +
++#include "NanoAppFiles.h"
 +#include "NanoButtonMap.h"
 +
 +namespace android {
@@ -29504,17 +29579,18 @@ index 00000000000..c770cdf1dc1
 +
 +// ---- shared pieces, exposed for the tests ----
 +
-+// A device path read under root: bounded (maxBytes), regular file, no link followed in the app's
++// A device path read under root: bounded (maxBytes; by default an app's settings file, which may
++// hold the app's library: appdef::kMaxSettingsFile), regular file, no link followed in the app's
 +// folder. /sdcard and /storage/emulated/0 are read at /data/media/0, /data/user/0 at /data/data.
 +bool readAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
-+                 size_t maxBytes = 1u << 20);
++                 size_t maxBytes = appdef::kMaxSettingsFile);
 +// devicePath with the links Move Emulator Files to microSD leaves on its way (Dolphin's folders)
 +// replaced by the card folders they point to; "" when a link points anywhere but
 +// <card>/emulator_config.
 +std::string throughMoveLinks(const ReaderEnv& env, const std::string& devicePath);
 +// readAppFile at throughMoveLinks(devicePath).
 +bool readMovedAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
-+                      size_t maxBytes = 1u << 20);
++                      size_t maxBytes = appdef::kMaxSettingsFile);
 +// RetroArch-style "key = \"value\"" text: the value of the last line naming key ("" absent).
 +std::string cfgValue(const std::string& text, const std::string& key, bool* found = nullptr);
 +// An INI section's key ("" absent); section "" is before the first header.
@@ -44114,10 +44190,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..657ae2795a3
+index 00000000000..f6c82e95e44
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1561 @@
+@@ -0,0 +1,1575 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -44162,7 +44238,7 @@ index 00000000000..657ae2795a3
 +const char* const kDirs[] = {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
 +const char* const kBom = "\xEF\xBB\xBF";
 +
-+// Nano's own files (profiles, /proc).
++// Nano's own files (profiles, /proc, the shaders it ships). An app's file: readSettingsFile.
 +bool readFile(const std::string& path, std::string* out) {
 +    FILE* f = fopen(path.c_str(), "re");
 +    if (!f) return false;
@@ -44188,7 +44264,10 @@ index 00000000000..657ae2795a3
 +    ~Target() { if (dfd >= 0) close(dfd); }
 +};
 +
-+constexpr off_t kMaxSettingsFile = 1 << 20;
++// A sane size: an app's settings file as Nano reads one anywhere (appdef::kMaxSettingsFile, 16 MB). A
++// SharedPreferences file or ini can hold the app's library or recent list, past the 1 MB this was before
++// bmapsize56 (its rules then left the file alone).
++constexpr off_t kMaxSettingsFile = (off_t)appdef::kMaxSettingsFile;
 +
 +// Opens the folder of `path` without following any link on the way. false when it does not exist
 +// (the emulator has not been set up) or is reached through a link.
@@ -44239,6 +44318,17 @@ index 00000000000..657ae2795a3
 +    return true;
 +}
 +
++}  // namespace
++
++bool readSettingsFile(const std::string& path, std::string* out) {
++    Target t;
++    out->clear();
++    if (!openTarget(path, &t) || !readTarget(t, out)) { out->clear(); return false; }
++    return true;
++}
++
++namespace {
++
 +// A profile value as text: a string, or a number or true/false written without quotes.
 +std::string valueText(const njson::Value& v) {
 +    if (v.isNumber()) {
@@ -44283,7 +44373,7 @@ index 00000000000..657ae2795a3
 +    at = p.find(az);
 +    if (at != std::string::npos) {
 +        std::string prefs, uri;
-+        const std::string dir = readFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
++        const std::string dir = readSettingsFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
 +        if (dir.empty()) return std::string();
 +        p.replace(at, az.size(), dir);
 +    }
@@ -45092,7 +45182,7 @@ index 00000000000..657ae2795a3
 +    p.azaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
 +    {   // 2127.0 on: config/config.ini (and config/custom/*.ini) in its user folder, when one is set
 +        std::string prefs, uri;
-+        const std::string dir = readFile(p.azaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
++        const std::string dir = readSettingsFile(p.azaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
 +        if (!dir.empty()) p.azaharConfigDir = nanora::raRawPath(dir + "/config");
 +    }
 +    char pad[PROPERTY_VALUE_MAX] = {};
@@ -45681,10 +45771,10 @@ index 00000000000..657ae2795a3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..865f805c544
+index 00000000000..4ea9b28dac6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,153 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -45788,6 +45878,12 @@ index 00000000000..865f805c544
 +// The folders Nano never makes, whatever a rule's "mkdir" says: an app's own folder is Android's to
 +// make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above them).
 +bool isAppDataRoot(const std::string& dir);
++
++// An app's settings file as provisioning reads one (Azahar's SharedPreferences for its user folder
++// too): no link followed on the way or at the file, a plain file of one link, at most
++// appdef::kMaxSettingsFile (16 MB). false, and `out` empty, otherwise (bmapsize56 review: root once
++// read Azahar's preferences with no bound, through any link).
++bool readSettingsFile(const std::string& path, std::string* out);
 +
 +// Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
 +// launches RetroArch with corePath (".../fbneo_libretro_android.so") and romPath: under the RetroArch
@@ -94350,7 +94446,7 @@ index 0fa4e98c671..d3fa5769b5a 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..8d2d5a10de2 100644
+index a0824b29e6e..0d8e867d96f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -94361,7 +94457,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  #include <math.h>
  #include <strings.h>
  #include <inttypes.h>
-@@ -42,12 +43,32 @@
+@@ -42,12 +43,33 @@
  
  #include "NanoMenuDrm.h"
  #include "NanoMenuUtils.h"
@@ -94372,6 +94468,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  #include "NanoJson.h"
 +#include "NanoLaunch.h"
 +#include "NanoSdMove.h"       // sdReadFile: M64Plus FZ's library
++#include "NanoAppFiles.h"     // appdef::kMaxSettingsFile: retroarch.cfg read for the disc save and state folders
 +#include "NanoM64Library.h"   // the header name as the app's Java reads it, and the library's for the same save folder
 +#include "NanoDiscs.h"       // multi-disc games: the disc chooser before an .m3u launch
 +#include "NanoSystemsHeal.h"
@@ -94394,7 +94491,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
  // ---------------------------------------------------------------------------
  // Mupen64Plus AE direct launch. The stock VIEW intent goes SplashActivity ->
-@@ -61,12 +82,6 @@
+@@ -61,12 +83,6 @@
  // instead of 35 to 45 s. Zips and 7z archives keep the stock path (the gallery extracts
  // them); any read failure also falls back to the stock intent.
  // ---------------------------------------------------------------------------
@@ -94407,7 +94504,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::string& crc,
                           std::string& headerName) {
      int fd = open(romPath.c_str(), O_RDONLY | O_CLOEXEC);
-@@ -81,8 +96,9 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
+@@ -81,8 +97,9 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
      else if (hdr[0] == 0x37 && hdr[1] == 0x80) fmt = V64;
      else if (hdr[0] == 0x40 && hdr[1] == 0x12) fmt = N64;
      else { close(fd); return false; }
@@ -94419,7 +94516,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      char key[640];
      snprintf(key, sizeof key, "%s|%lld|%lld|", romPath.c_str(), (long long)st.st_size, (long long)st.st_mtime);
      {
-@@ -104,7 +120,7 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
+@@ -104,7 +121,7 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
      MD5_CTX ctx;
      MD5_Init(&ctx);
      std::vector<uint8_t> buf(1 << 20);
@@ -94428,7 +94525,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      bool haveFirst = false;
      for (;;) {
          ssize_t n = read(fd, buf.data(), buf.size());
-@@ -130,9 +146,10 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
+@@ -130,9 +147,10 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
      uint32_t c2 = ((uint32_t)first[0x14] << 24) | ((uint32_t)first[0x15] << 16) | ((uint32_t)first[0x16] << 8) | first[0x17];
      snprintf(crcbuf, sizeof crcbuf, "%08X %08X", c1, c2);
      crc = crcbuf;
@@ -94442,7 +94539,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      {
          std::ofstream cf(cachePath, std::ios::app);
          cf << key << md5Hex << '|' << crc << '|' << headerName << '\n';
-@@ -166,6 +183,16 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
+@@ -166,6 +184,16 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
          return false;
      std::string md5, crc, hname;
      if (!mupenRomMeta(romPath, md5, crc, hname)) return false;
@@ -94459,7 +94556,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      std::string good = mupenGoodName(pkg, md5);
      std::string display = romPath;
      { size_t ls = display.rfind('/'); if (ls != std::string::npos) display = display.substr(ls + 1);
-@@ -177,36 +204,23 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
+@@ -177,36 +205,23 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
      std::string appPath = romPath;
      if (appPath.rfind("/data/media/0/", 0) == 0) appPath = "/storage/emulated/0/" + appPath.substr(14);
      else if (appPath.rfind("/mnt/media_rw/", 0) == 0) appPath = "/storage/" + appPath.substr(14);
@@ -94510,7 +94607,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      ALOGI("NanoMenu: mupen direct launch md5=%s crc=%s name='%s' good='%s'", md5.c_str(), crc.c_str(),
            hname.c_str(), good.c_str());
      return true;
-@@ -244,9 +258,9 @@ static const SystemDef kXmbSystemDefs[] = {
+@@ -244,9 +259,9 @@ static const SystemDef kXmbSystemDefs[] = {
      {"Game Boy Advance","GBA",  "gba",          "gpsp_libretro_android.so",                  "", "",
       0.36f, 0.25f, 0.63f, ".gba"},
      {"Nintendo 64",     "N64",  "n64",          "",
@@ -94523,7 +94620,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      {"Nintendo DS",     "NDS",  "nds",          "",
       "com.dsemu.drastic",
       "-n com.dsemu.drastic/.DraSticActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top",
-@@ -262,7 +276,7 @@ static const SystemDef kXmbSystemDefs[] = {
+@@ -262,7 +277,7 @@ static const SystemDef kXmbSystemDefs[] = {
      {"PSP",             "PSP",  "psp",          "",
       "org.ppsspp.ppsspp",
       "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top",
@@ -94532,7 +94629,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      {"Dreamcast",       "DC",   "dreamcast",    "",
       "com.flycast.emulator",
       "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}",
-@@ -291,8 +305,16 @@ static void sortRomEntriesByDisplayName(std::vector<std::string>& roms,
+@@ -291,8 +306,16 @@ static void sortRomEntriesByDisplayName(std::vector<std::string>& roms,
  // ---------------------------------------------------------------------------
  
  void NanoMenu::initXmbSystems() {
@@ -94549,7 +94646,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
      // Migrate any legacy cache dir ownership: older nano builds ran as
      // uid graphics and left /data/system/nano_xmb_cache/ as 0700
-@@ -352,7 +374,8 @@ void NanoMenu::initXmbSystems() {
+@@ -352,7 +375,8 @@ void NanoMenu::initXmbSystems() {
              property_get(propKey, propBuf, "");
              if (propBuf[0]) sys.coreSo = propBuf;
          }
@@ -94559,7 +94656,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          // Disabled systems are never scanned and never appear in Game; they
          // hold no ROM cache in memory.
          if (!sys.enabled) continue;
-@@ -360,6 +383,13 @@ void NanoMenu::initXmbSystems() {
+@@ -360,6 +384,13 @@ void NanoMenu::initXmbSystems() {
          // Load this system's cached ROM list (DE storage, keyed on stable id).
          loadRomCacheForSystem(sys);
      }
@@ -94573,7 +94670,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
      int enabledCount = 0;
      for (const auto& s : mXmbSystems) if (s.enabled) enabledCount++;
-@@ -469,6 +499,7 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+@@ -469,6 +500,7 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
      if (!mShowDisplayNames) {
          buildRomDisplayNames(roms, displayNames);
          sortRomEntriesByDisplayName(roms, displayNames);
@@ -94581,7 +94678,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          return;
      }
      if (displayNames.empty()) buildRomDisplayNames(roms, displayNames);
-@@ -479,6 +510,10 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+@@ -479,6 +511,10 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
          // no Display Name therefore keep the file name and sort alongside the named ones below.
          const std::string* ov = romNameOverrideFor(roms[i]);
          if (ov && !ov->empty()) { displayNames[i] = *ov; continue; }
@@ -94592,7 +94689,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          const ScrapeEntry* se = scrapeEntryFor(roms[i]);
          if (se && !se->title.empty()) { displayNames[i] = se->title; continue; }
          // DSi theme: the title from the DS cartridge's own banner, when the user has not
-@@ -489,6 +524,105 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
+@@ -489,6 +525,105 @@ void NanoMenu::applyRomNameOverrides(std::vector<std::string>& roms,
          }
      }
      sortRomEntriesByDisplayName(roms, displayNames);
@@ -94698,7 +94795,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  void NanoMenu::applyRomNameOverrides(XmbSystem& sys) {
-@@ -511,6 +645,10 @@ void NanoMenu::applyRomNameOverridesToRecents() {
+@@ -511,6 +646,10 @@ void NanoMenu::applyRomNameOverridesToRecents() {
          if (!mShowDisplayNames) { e.displayName = romDisplayName(e.romPath); continue; }
          const std::string* ov = romNameOverrideFor(e.romPath);
          if (ov && !ov->empty()) { e.displayName = *ov; continue; }
@@ -94709,7 +94806,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          const ScrapeEntry* se = scrapeEntryFor(e.romPath);
          if (se && !se->title.empty()) { e.displayName = se->title; continue; }
          if (mNdsTheme && ndsRomTitleEnabled() && e.systemName == "NDS") {
-@@ -589,6 +727,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
+@@ -589,6 +728,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
          sv.set("type") = njson::Value::makeString(s.type == 1 ? "safuri" : "rawpath");
          sv.set("value") = njson::Value::makeString(s.value);
          if (!s.rawHint.empty()) sv.set("rawHint") = njson::Value::makeString(s.rawHint);
@@ -94717,7 +94814,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          srcs.arr.push_back(std::move(sv));
      }
      o.set("scanSources") = std::move(srcs);
-@@ -635,6 +774,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -635,6 +775,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      sys.packageName = o.getString("package");
      sys.launchArgs = o.getString("launchArgs");
      sys.launchIntent = o.getString("intentTemplate");
@@ -94725,7 +94822,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      if (const njson::Value* srcs = o.find("scanSources")) {
          if (srcs->isArray()) {
              for (const auto& sv : srcs->arr) {
-@@ -643,6 +783,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -643,6 +784,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
                  s.type = (sv.getString("type") == "safuri") ? 1 : 0;
                  s.value = sv.getString("value");
                  s.rawHint = sv.getString("rawHint");
@@ -94733,7 +94830,7 @@ index a0824b29e6e..8d2d5a10de2 100644
                  if (!s.value.empty()) sys.scanSources.push_back(std::move(s));
              }
          }
-@@ -681,6 +822,45 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
+@@ -681,6 +823,45 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
      return sys;
  }
  
@@ -94779,7 +94876,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  // Nanosecond mtime stamp of nano_systems.json, or -1 when absent. The resident
  // overlay and the DRM home are separate processes sharing the file; each tracks
  // the stamp of its own last load/save (mSystemsCfgStamp) and reloads when an
-@@ -710,34 +890,27 @@ bool NanoMenu::loadSystemsConfig() {
+@@ -710,34 +891,27 @@ bool NanoMenu::loadSystemsConfig() {
          ALOGW("NanoMenu: nano_systems.json parse failed; reseeding from defaults");
          return false;
      }
@@ -94829,7 +94926,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      mXmbSystems.clear();
      mXmbSystems.reserve(kNumXmbSystemDefs);
      for (int i = 0; i < kNumXmbSystemDefs; i++) {
-@@ -769,23 +942,42 @@ void NanoMenu::seedSystemsConfig() {
+@@ -769,23 +943,42 @@ void NanoMenu::seedSystemsConfig() {
      saveSystemsConfig();
  }
  
@@ -94878,7 +94975,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      }
      size_t off = 0;
      bool ok = true;
-@@ -796,29 +988,553 @@ void NanoMenu::saveSystemsConfig() {
+@@ -796,29 +989,553 @@ void NanoMenu::saveSystemsConfig() {
      }
      fsync(fd);
      close(fd);
@@ -95443,7 +95540,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      int idx = -1;
      for (int i = 0; i < kNumXmbSystemDefs; i++) {
          if (sys.id == kXmbSystemDefs[i].romDir) { idx = i; break; }
-@@ -839,89 +1555,15 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
+@@ -839,89 +1556,15 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
      sys.scanSources.clear();
      sys.disabledDefaultFolders.clear();
      char ref[24]; snprintf(ref, sizeof(ref), "builtin:%d", idx); sys.iconRef = ref;
@@ -95537,7 +95634,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  // ---- ES-DE-style bulk auto-add (scan a ROMs root, add every recognised system folder) ----
-@@ -935,57 +1577,6 @@ static std::string autoAddLower(const std::string& in) {
+@@ -935,57 +1578,6 @@ static std::string autoAddLower(const std::string& in) {
      return o;
  }
  
@@ -95595,7 +95692,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  // Broad ROM-extension set used only for the bulk-add "does this folder hold ROMs" gate on the worker
  // thread (where the specific system's exts are not yet known). Deliberately lenient: the alias match
  // already excludes non-system folders, so this only needs to reject a matched-but-empty folder.
-@@ -993,22 +1584,33 @@ static const char* kBulkAddGenericExts =
+@@ -993,22 +1585,33 @@ static const char* kBulkAddGenericExts =
      ".nes,.fds,.unf,.unif,.sfc,.smc,.fig,.swc,.bs,.gb,.gbc,.gba,.agb,.n64,.z64,.v64,.ndd,.nds,.dsi,"
      ".md,.gen,.smd,.bin,.sms,.sg,.gg,.pce,.sgx,.cue,.ccd,.chd,.iso,.cdi,.gdi,.mdf,.mds,.img,.pbp,"
      ".cso,.m3u,.a26,.a78,.lnx,.ws,.wsc,.ngp,.ngc,.npc,.col,.int,.vec,.d64,.t64,.prg,.crt,.adf,.dsk,"
@@ -95633,7 +95730,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
      // Snapshot the catalog's (platformId -> first index) so the worker never races a catalog reload.
      std::vector<std::pair<std::string,int>> catIds;
-@@ -1019,6 +1621,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1019,6 +1622,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
  
      std::thread([this, root, catIds]() {
          std::vector<BulkAddCand> cands;
@@ -95642,7 +95739,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          DIR* d = opendir(root.c_str());
          if (d) {
              struct dirent* de;
-@@ -1031,19 +1635,11 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1031,19 +1636,11 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
                  struct stat st;
                  if (stat(full.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
  
@@ -95666,7 +95763,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
                  BulkAddCand c; c.folder = full; c.catIdx = ci; cands.push_back(std::move(c));
              }
-@@ -1054,19 +1650,28 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1054,19 +1651,28 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
              mBulkAddResults = std::move(cands);
          }
          mBulkAddDone.store(true, std::memory_order_release);
@@ -95695,7 +95792,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
      // Find an existing system that already represents a platform/folder (attach rather than duplicate).
      auto findExisting = [&](const std::string& folderLower, const std::string& platformIdLower) -> int {
-@@ -1090,22 +1695,54 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1090,22 +1696,54 @@ void NanoMenu::gsAutoAddTick() {
          std::string platformId = mEmuCatalog[c.catIdx].platformId;
          std::string platformIdLower = autoAddLower(platformId);
          int ex = findExisting(nameLower, platformIdLower);
@@ -95755,7 +95852,7 @@ index a0824b29e6e..8d2d5a10de2 100644
              added++;
              if (mXmbSystems[idx].isStandalone() ? !packageInstalled(mXmbSystems[idx].launchPkg)
                                                  : !coreSoExists(mXmbSystems[idx].coreSo)) needEmu++;
-@@ -1113,32 +1750,42 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1113,32 +1751,42 @@ void NanoMenu::gsAutoAddTick() {
      }
  
      if (added > 0 || linked > 0) {
@@ -95810,7 +95907,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  // Build the ordered, de-duplicated list of directories to scan for a system's
-@@ -1148,6 +1795,8 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1148,6 +1796,8 @@ void NanoMenu::gsAutoAddTick() {
  // libretro folder-name aliases minus any the user removed (disabledDefaultFolders).
  // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
  std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
@@ -95819,7 +95916,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      std::vector<std::string> scanPaths;
  
      // 0. User-chosen scan sources (highest priority). safuri sources scan via
-@@ -1268,6 +1917,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
+@@ -1268,6 +1918,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
      return "";
  }
  
@@ -95841,7 +95938,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  // Lowercase a string in place (ASCII only) -- the scanners already do this inline
  // per site; the recursive helpers below reuse this single copy.
  static std::string romLower(const std::string& in) {
-@@ -1409,31 +2073,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
+@@ -1409,31 +2074,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
          scanSystemDir(s, depth + 1, maxDepth, exts, seenNames, outRoms, outM3u, cnt);
  }
  
@@ -95879,7 +95976,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  // Fold multi-disc entries under their .m3u playlist. For every scanned .m3u, parse
-@@ -1493,102 +2140,55 @@ static int romScanMaxDepth() {
+@@ -1493,102 +2141,55 @@ static int romScanMaxDepth() {
      bool on = (buf[0] == '1' || strcasecmp(buf, "true") == 0);
      return on ? kRomScanMaxDepth : 0;
  }
@@ -96018,7 +96115,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
          // Build extension set from comma-separated list
          std::set<std::string> exts;
-@@ -1626,7 +2226,9 @@ void NanoMenu::scanRomPaths() {
+@@ -1626,7 +2227,9 @@ void NanoMenu::scanRomPaths() {
          // Scan ALL candidate paths and merge results
          for (const auto& candidatePath : scanPaths) {
              int pathRomCount = 0;
@@ -96029,7 +96126,7 @@ index a0824b29e6e..8d2d5a10de2 100644
                            sys.roms, m3uPaths, pathRomCount);
  
              if (pathRomCount > 0) {
-@@ -1691,7 +2293,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1691,7 +2294,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
      auto& sys = mXmbSystems[sysIdx];
      if (!sys.enabled) return false;   // disabled systems are never scanned
  
@@ -96039,7 +96136,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
      // Build extension set
      std::set<std::string> exts;
-@@ -1723,7 +2327,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1723,7 +2328,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
  
      for (const auto& candidatePath : scanPaths) {
          int pathRomCount = 0;
@@ -96050,7 +96147,7 @@ index a0824b29e6e..8d2d5a10de2 100644
                        newRoms, m3uPaths, pathRomCount);
  
          if (pathRomCount > 0) {
-@@ -1808,10 +2414,20 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1808,10 +2415,20 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
      return changed;
  }
  
@@ -96072,7 +96169,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      mBgScanThreadRunning = true;
      ALOGI("NanoMenu: launching background scan thread");
      std::thread(&NanoMenu::bgScanThreadFunc, this).detach();
-@@ -1824,10 +2440,7 @@ void NanoMenu::forceRescanAllSystems() {
+@@ -1824,10 +2441,7 @@ void NanoMenu::forceRescanAllSystems() {
  // the scanned flags so the fresh bg scan re-derives the library with the new
  // settings and republishes it to the render thread.
  void NanoMenu::romRescanFromSettings() {
@@ -96084,7 +96181,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      mXmbRomScanDone = false;
      forceRescanAllSystems();
  }
-@@ -1843,9 +2456,13 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1843,9 +2457,13 @@ void NanoMenu::bgScanThreadFunc() {
          const auto& sys = mXmbSystems[si];
          auto& res = results[si];
          res.valid = false;
@@ -96098,7 +96195,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
          // Build extension set
          std::set<std::string> exts;
-@@ -1874,7 +2491,9 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1874,7 +2492,9 @@ void NanoMenu::bgScanThreadFunc() {
  
          for (const auto& cp : scanPaths) {
              int cnt = 0;
@@ -96109,7 +96206,7 @@ index a0824b29e6e..8d2d5a10de2 100644
              if (cnt > 0) {
                  res.activePaths.push_back(cp);
                  res.valid = true;
-@@ -1921,30 +2540,17 @@ void NanoMenu::loadXmbRecent() {
+@@ -1921,30 +2541,17 @@ void NanoMenu::loadXmbRecent() {
      if (rd <= 0) return;
      content.resize(rd);
  
@@ -96149,7 +96246,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          mXmbRecent.push_back(std::move(e));
      }
      if (dropHiddenRecents()) saveXmbRecent();   // a game hidden by the other nano process
-@@ -1952,23 +2558,33 @@ void NanoMenu::loadXmbRecent() {
+@@ -1952,23 +2559,33 @@ void NanoMenu::loadXmbRecent() {
      ALOGD("NanoMenu: loaded %zu recent XMB entries", mXmbRecent.size());
  }
  
@@ -96191,7 +96288,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      mXmbCollections.clear();
      FILE* f = fopen(kCollectionsFile, "r");
      if (!f) return;
-@@ -1990,6 +2606,7 @@ void NanoMenu::loadCollections() {
+@@ -1990,6 +2607,7 @@ void NanoMenu::loadCollections() {
  }
  
  void NanoMenu::saveCollections() {
@@ -96199,7 +96296,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      int fd = open(kCollectionsFile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
      if (fd < 0) return;
      chmod(kCollectionsFile, 0644);
-@@ -2005,6 +2622,8 @@ void NanoMenu::saveCollections() {
+@@ -2005,6 +2623,8 @@ void NanoMenu::saveCollections() {
  // Resolve a stored ROM path to a live (system, rom) index so a collection game reuses the normal
  // PS3_ROM launch/boxart/option-menu path. Returns false if the game's system is gone or disabled.
  bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int* romIdx) {
@@ -96208,7 +96305,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          const XmbSystem& sys = mXmbSystems[s];
          for (size_t r = 0; r < sys.roms.size(); r++) {
-@@ -2013,9 +2632,13 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
+@@ -2013,9 +2633,13 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
                  if (romIdx) *romIdx = (int)r;
                  return true;
              }
@@ -96223,7 +96320,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  void NanoMenu::buildCollectionsSubmenu(Ps3Level& out) {
-@@ -2065,7 +2688,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2065,7 +2689,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
  int NanoMenu::collectionCreate(const std::string& name) {
      if (name.empty()) return -1;
      for (size_t i = 0; i < mXmbCollections.size(); i++)
@@ -96234,7 +96331,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      XmbCollection c; c.name = name;
      mXmbCollections.push_back(c);
      saveCollections();
-@@ -2075,7 +2700,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
+@@ -2075,7 +2701,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
  void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size() || romPath.empty()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -96244,7 +96341,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      roms.push_back(romPath);
      saveCollections();
  }
-@@ -2083,50 +2709,101 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
+@@ -2083,50 +2710,101 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
  void NanoMenu::collectionRemoveRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -96362,7 +96459,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      saveFavorites();
  }
  
-@@ -2160,27 +2837,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
+@@ -2160,27 +2838,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
  // One key per game whichever mount path it was reached through: the primary storage is seen as
  // /data/media/0, /storage/emulated/0 and /sdcard, and a card as /mnt/media_rw/X or /storage/X
  // (Recently Played stores the app-visible form, the scan the raw one).
@@ -96426,7 +96523,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          char line[4096];
          while (fgets(line, sizeof(line), f)) {
              size_t n = strlen(line);
-@@ -2196,6 +2901,10 @@ bool NanoMenu::loadHiddenGames() {
+@@ -2196,6 +2902,10 @@ bool NanoMenu::loadHiddenGames() {
  }
  
  void NanoMenu::saveHiddenGames() {
@@ -96437,7 +96534,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2260,6 +2969,245 @@ void NanoMenu::hideGame(const std::string& romPath) {
+@@ -2260,6 +2970,245 @@ void NanoMenu::hideGame(const std::string& romPath) {
      refreshListsAfterHide();
  }
  
@@ -96683,7 +96780,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  void NanoMenu::unhideGame(const std::string& key) {
      if (!mHiddenGames.erase(key)) return;
      saveHiddenGames();
-@@ -2297,7 +3245,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
+@@ -2297,7 +3246,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
              it.value = sys.shortname;
@@ -96693,7 +96790,7 @@ index a0824b29e6e..8d2d5a10de2 100644
              GLuint tex = 0, nmap = 0; resolveSystemIcon(sys.iconRef, &tex, &nmap);
              if (tex) { it.iconTex = tex; it.nmapTex = nmap; it.iconR = sys.iconR; it.iconG = sys.iconG; it.iconB = sys.iconB; }
              break;
-@@ -2382,11 +3331,33 @@ void NanoMenu::recentRemoveAt(int idx) {
+@@ -2382,11 +3332,33 @@ void NanoMenu::recentRemoveAt(int idx) {
  }
  
  // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
@@ -96730,7 +96827,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  // True when the RetroArch libretro core .so for a system is present on disk. RetroArch keeps its
-@@ -2437,10 +3408,10 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
+@@ -2437,10 +3409,10 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
  void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone) {
      ALOGW("NanoMenu: refusing to launch, emulator missing (%s, standalone=%d)",
            displayName.c_str(), standalone ? 1 : 0);
@@ -96745,7 +96842,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  // Drop Recently Played entries whose ROM file is gone, so a rescan (or a deleted game) does not
-@@ -2472,13 +3443,13 @@ void NanoMenu::gamesRefresh() {
+@@ -2472,13 +3444,13 @@ void NanoMenu::gamesRefresh() {
      // "had to refresh twice" report). The running scan's results then prune without the guard.
      mRecentPrunePending = true;
      if (mBgScanThreadRunning) {
@@ -96761,7 +96858,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      mDisplayDirty = true;
  }
  
-@@ -2486,7 +3457,28 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2486,7 +3458,28 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      const auto& sys = mXmbSystems[sysIdx];
      if (gameIdx < 0 || gameIdx >= (int)sys.roms.size()) return;
@@ -96790,7 +96887,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      XmbRecentEntry e;
      // roms[] contains full paths -- use directly, convert for app access
      e.romPath = sys.roms[gameIdx];
-@@ -2500,25 +3492,17 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2500,25 +3493,17 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      e.coreSo = sys.coreSo;
      e.launchPkg = sys.launchPkg;
      e.launchIntent = sys.launchIntent;
@@ -96824,7 +96921,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2526,11 +3510,21 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2526,11 +3511,21 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
  // ---------------------------------------------------------------------------
  
  void NanoMenu::handleLeft() {
@@ -96848,7 +96945,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2542,6 +3536,7 @@ void NanoMenu::handleLeft() {
+@@ -2542,6 +3537,7 @@ void NanoMenu::handleLeft() {
          // the root, else the category/submenu cards). A modal (chooser/dialog) keeps XMB nav.
          // A settings LIST level: LEFT walks up to the parent (a vertical list has no horizontal move).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavBack(); else ndsNavHoriz(-1); }
@@ -96856,7 +96953,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,11 +3559,21 @@ void NanoMenu::handleLeft() {
+@@ -2564,11 +3560,21 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
@@ -96880,7 +96977,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2581,6 +3586,7 @@ void NanoMenu::handleRight() {
+@@ -2581,6 +3587,7 @@ void NanoMenu::handleRight() {
          // (the ">" chevron rows); on a leaf (toggle / action) RIGHT does NOTHING, so a
          // drifting stick / temperamental d-pad diagonal cannot confirm it (confirm is X/A).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) { if (ps3FocusOpensSubmenu()) ndsNavSelect(false); } else ndsNavHoriz(+1); }
@@ -96888,7 +96985,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3608,531 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3609,531 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -97164,7 +97261,7 @@ index a0824b29e6e..8d2d5a10de2 100644
 +    const std::string content = nanolaunch::appVisiblePath(m3u);
 +    nanodiscs::SaveDir dir;
 +    dir.defaultDir = "/storage/emulated/0/RetroArch/saves";   // savefile_directory "default" on the Cube
-+    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
++    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
 +    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
 +    return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
 +}
@@ -97176,7 +97273,7 @@ index a0824b29e6e..8d2d5a10de2 100644
 +    nanodiscs::SaveDir dir;
 +    dir.defaultDir = "/storage/emulated/0/RetroArch/states";   // savestate_directory "default" on the Cube
 +    dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
-+    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
++    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), appdef::kMaxSettingsFile), &dir);
 +    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
 +    return nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content);
 +}
@@ -97420,7 +97517,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4144,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4145,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -97428,7 +97525,7 @@ index a0824b29e6e..8d2d5a10de2 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4167,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4168,14 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -97443,7 +97540,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2654,6 +4194,46 @@ void NanoMenu::launchXmbGame() {
+@@ -2654,6 +4195,46 @@ void NanoMenu::launchXmbGame() {
              showEmuMissingMsg(re.displayName, false); return;
          }
  
@@ -97490,7 +97587,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          // Move to front of recent list -- only on disk, not in-memory.
          // Modifying the vector causes a visible shuffle during the
          // transition frames before NanoMenu exits.
-@@ -2667,35 +4247,22 @@ void NanoMenu::launchXmbGame() {
+@@ -2667,35 +4248,22 @@ void NanoMenu::launchXmbGame() {
          }
  
          if (re.standalone) {
@@ -97533,7 +97630,7 @@ index a0824b29e6e..8d2d5a10de2 100644
                  if (mQuickResumeEnabled) {
                      setQrRomPath(re.romPath);
                      android::base::SetProperty(
-@@ -2746,20 +4313,24 @@ void NanoMenu::launchXmbGame() {
+@@ -2746,20 +4314,24 @@ void NanoMenu::launchXmbGame() {
              }
          } else {
              std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + re.coreSo;
@@ -97562,7 +97659,7 @@ index a0824b29e6e..8d2d5a10de2 100644
                  size_t dotPos = gameName.rfind('.');
                  if (dotPos != std::string::npos) gameName.erase(dotPos);
                  android::base::SetProperty(
-@@ -2789,9 +4360,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4361,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -97575,7 +97672,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,8 +4372,17 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,8 +4373,17 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -97595,7 +97692,7 @@ index a0824b29e6e..8d2d5a10de2 100644
  
      std::string romPath = sys.roms[gameIdx];
      if (romPath.find("/data/media/0/") == 0) {
-@@ -2826,49 +4407,48 @@ void NanoMenu::launchXmbGame() {
+@@ -2826,49 +4408,48 @@ void NanoMenu::launchXmbGame() {
          showEmuMissingMsg(sys.name, false); return;
      }
  
@@ -97676,7 +97773,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          android::base::SetProperty("sys.gammaos.nano.launch_app", sys.launchPkg);
          {
              const char* intentFile = "/data/system/nano_launch_intent.txt";
-@@ -2884,9 +4464,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2884,9 +4465,10 @@ void NanoMenu::launchXmbGame() {
              }
          }
          setLaunchRomPath("");
@@ -97688,7 +97785,7 @@ index a0824b29e6e..8d2d5a10de2 100644
              if (mQuickResumeEnabled) {
                  setQrRomPath(romPath);
                  android::base::SetProperty(
-@@ -2927,6 +4508,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2927,6 +4509,7 @@ void NanoMenu::launchXmbGame() {
                  // Record in Recently Played, same as the normal launch tail (this
                  // intercept returns before that call), so drastic-nano games show
                  // up in the Recently Played row.
@@ -97696,7 +97793,7 @@ index a0824b29e6e..8d2d5a10de2 100644
                  addXmbRecent(sysIdx, gameIdx);
                  mDrasticNanoPending = true;
                  mSearchActive = false;
-@@ -2943,22 +4525,26 @@ void NanoMenu::launchXmbGame() {
+@@ -2943,22 +4526,26 @@ void NanoMenu::launchXmbGame() {
      } else {
          // RetroArch core
          std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
@@ -97728,7 +97825,7 @@ index a0824b29e6e..8d2d5a10de2 100644
              size_t dotPos = gameName.rfind('.');
              if (dotPos != std::string::npos) gameName.erase(dotPos);
              android::base::SetProperty(
-@@ -2972,20 +4558,18 @@ void NanoMenu::launchXmbGame() {
+@@ -2972,20 +4559,18 @@ void NanoMenu::launchXmbGame() {
      }
  
      // Record in recently played
@@ -97755,7 +97852,7 @@ index a0824b29e6e..8d2d5a10de2 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -3110,8 +4694,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4695,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -97766,7 +97863,7 @@ index a0824b29e6e..8d2d5a10de2 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +4828,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +4829,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -97779,7 +97876,7 @@ index a0824b29e6e..8d2d5a10de2 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +4841,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +4842,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -109306,10 +109403,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..4ffe6c02c66
+index 00000000000..68155ffd4f9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4476 @@
+@@ -0,0 +1,4477 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -112655,7 +112752,8 @@ index 00000000000..4ffe6c02c66
 +            if (S_ISDIR(st.st_mode)) { if (depth < 3) walk(path, depth + 1); continue; }
 +            const size_t dot = name.find_last_of('.');
 +            const std::string ext = dot == std::string::npos ? "" : name.substr(dot);
-+            if (!S_ISREG(st.st_mode) || st.st_size > (1 << 20)
++            // To the settings limit (bmapsize56): PPSSPP's ppsspp.ini names the card in its recent list.
++            if (!S_ISREG(st.st_mode) || (uint64_t)st.st_size > appdef::kMaxSettingsFile
 +                || (ext != ".cfg" && ext != ".ini" && ext != ".txt" && ext != ".xml" && ext != ".yml" && ext != ".json"))
 +                continue;
 +            std::string t;
@@ -143385,7 +143483,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..d1ff73cacb9 100644
+index 41460c4134e..d905c4a70dd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -143751,7 +143849,7 @@ index 41460c4134e..d1ff73cacb9 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1941,2152 @@
+@@ -1899,5 +1941,2153 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -145406,6 +145504,7 @@ index 41460c4134e..d1ff73cacb9 100644
 + "Key map profile %s": "ملف تعريف المفاتيح %s",
 + "Macros not shown": "لا تُعرض وحدات الماكرو",
 + "Joey64's controls file could not be read": "تعذّرت قراءة ملف التحكم في Joey64",
++ "%s's settings file could not be read": "تعذّرت قراءة ملف إعدادات %s",
 + "Mapping read from DraStic profile 1 (assumed)": "التعيين مقروء من ملف تعريف DraStic رقم 1 (مُفترض)",
 + "Mapping: %s": "التعيين: %s",
 + "No reader for %s": "تتعذر قراءة إعدادات %s",
@@ -145907,10 +146006,10 @@ index 41460c4134e..d1ff73cacb9 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..fb9c3e18df1
+index 00000000000..85c1172d338
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4092 @@
+@@ -0,0 +1,4093 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -149504,6 +149603,7 @@ index 00000000000..fb9c3e18df1
 + "Key map profile %s": "Tastetildelingsprofil %s",
 + "Macros not shown": "Makroer vises ikke",
 + "Joey64's controls file could not be read": "Joey64s kontrolfil kunne ikke læses",
++ "%s's settings file could not be read": "Indstillingsfilen for %s kunne ikke læses",
 + "Mapping read from DraStic profile 1 (assumed)": "Tildeling læst fra DraStic-profil 1 (antaget)",
 + "Mapping: %s": "Tildeling: %s",
 + "No reader for %s": "Kan ikke læse indstillinger fra %s",
@@ -150004,7 +150104,7 @@ index 00000000000..fb9c3e18df1
 + "Nunchuk tilt right": "Vip Nunchuk (højre)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..03c4073e93d 100644
+index 807f860d69d..0fc9665d2df 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -150370,7 +150470,7 @@ index 807f860d69d..03c4073e93d 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -152027,6 +152127,7 @@ index 807f860d69d..03c4073e93d 100644
 + "Key map profile %s": "Tastenbelegungsprofil %s",
 + "Macros not shown": "Makros nicht angezeigt",
 + "Joey64's controls file could not be read": "Die Steuerungsdatei von Joey64 konnte nicht gelesen werden",
++ "%s's settings file could not be read": "Die Einstellungsdatei von %s konnte nicht gelesen werden",
 + "Mapping read from DraStic profile 1 (assumed)": "Belegung aus DraStic-Profil 1 gelesen (angenommen)",
 + "Mapping: %s": "Belegung: %s",
 + "No reader for %s": "Einstellungen von %s nicht auslesbar",
@@ -152528,10 +152629,10 @@ index 807f860d69d..03c4073e93d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..deacf6038da
+index 00000000000..89f0b93241e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4092 @@
+@@ -0,0 +1,4093 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -156125,6 +156226,7 @@ index 00000000000..deacf6038da
 + "Key map profile %s": "Προφίλ αντιστοίχισης πλήκτρων %s",
 + "Macros not shown": "Οι μακροεντολές δεν εμφανίζονται",
 + "Joey64's controls file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου χειρισμών του Joey64",
++ "%s's settings file could not be read": "Δεν ήταν δυνατή η ανάγνωση του αρχείου ρυθμίσεων του %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Αντιστοίχιση από το προφίλ 1 του DraStic (κατ' υπόθεση)",
 + "Mapping: %s": "Αντιστοίχιση: %s",
 + "No reader for %s": "Δεν είναι δυνατή η ανάγνωση των ρυθμίσεων του %s",
@@ -156625,7 +156727,7 @@ index 00000000000..deacf6038da
 + "Nunchuk tilt right": "Κλίση Nunchuk (δεξιά)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..68c495f8665 100644
+index 8735fdbe40f..58c1be85d5f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -156991,7 +157093,7 @@ index 8735fdbe40f..68c495f8665 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1953,2140 @@
+@@ -1911,5 +1953,2141 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -158634,6 +158736,7 @@ index 8735fdbe40f..68c495f8665 100644
 + "Key map profile %s": "Perfil de teclas %s",
 + "Macros not shown": "No se muestran las macros",
 + "Joey64's controls file could not be read": "No se pudo leer el archivo de controles de Joey64",
++ "%s's settings file could not be read": "No se pudo leer el archivo de configuración de %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Asignación leída del perfil 1 de DraStic (supuesto)",
 + "Mapping: %s": "Asignación: %s",
 + "No reader for %s": "No se puede leer la configuración de %s",
@@ -159135,10 +159238,10 @@ index 8735fdbe40f..68c495f8665 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..063c39e9107
+index 00000000000..1969fad9353
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4092 @@
+@@ -0,0 +1,4093 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -162732,6 +162835,7 @@ index 00000000000..063c39e9107
 + "Key map profile %s": "Näppäinprofiili %s",
 + "Macros not shown": "Makroja ei näytetä",
 + "Joey64's controls file could not be read": "Joey64:n ohjaintiedostoa ei voitu lukea",
++ "%s's settings file could not be read": "Kohteen %s asetustiedostoa ei voitu lukea",
 + "Mapping read from DraStic profile 1 (assumed)": "Määritys luettu DraStic-profiilista 1 (oletettu)",
 + "Mapping: %s": "Määritys: %s",
 + "No reader for %s": "Asetuksia ei voi lukea: %s",
@@ -163232,7 +163336,7 @@ index 00000000000..063c39e9107
 + "Nunchuk tilt right": "Nunchukin kallistus (oikealle)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..b7dc0f65a2f 100644
+index 0ced4d0cba7..6c07f2bd714 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -163600,7 +163704,7 @@ index 0ced4d0cba7..b7dc0f65a2f 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -165257,6 +165361,7 @@ index 0ced4d0cba7..b7dc0f65a2f 100644
 + "Key map profile %s": "Profil de touches %s",
 + "Macros not shown": "Macros non affichées",
 + "Joey64's controls file could not be read": "Impossible de lire le fichier de commandes de Joey64",
++ "%s's settings file could not be read": "Impossible de lire le fichier de paramètres de %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Assignation lue depuis le profil DraStic 1 (supposé)",
 + "Mapping: %s": "Assignation : %s",
 + "No reader for %s": "Impossible de lire les paramètres de %s",
@@ -165758,10 +165863,10 @@ index 0ced4d0cba7..b7dc0f65a2f 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..1c88b8934a1
+index 00000000000..fd39c9c932f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4092 @@
+@@ -0,0 +1,4093 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -169355,6 +169460,7 @@ index 00000000000..1c88b8934a1
 + "Key map profile %s": "פרופיל מיפוי מקשים %s",
 + "Macros not shown": "פקודות מאקרו אינן מוצגות",
 + "Joey64's controls file could not be read": "לא ניתן לקרוא את קובץ הפקדים של Joey64",
++ "%s's settings file could not be read": "לא ניתן לקרוא את קובץ ההגדרות של %s",
 + "Mapping read from DraStic profile 1 (assumed)": "המיפוי נקרא מפרופיל 1 של DraStic (משוער)",
 + "Mapping: %s": "מיפוי: %s",
 + "No reader for %s": "לא ניתן לקרוא את ההגדרות של %s",
@@ -169855,7 +169961,7 @@ index 00000000000..1c88b8934a1
 + "Nunchuk tilt right": "הטיית Nunchuk (ימינה)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..6a161a6a1ea 100644
+index fabc43cd0d8..b15eece0f12 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -170221,7 +170327,7 @@ index fabc43cd0d8..6a161a6a1ea 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1946,2147 @@
+@@ -1904,5 +1946,2148 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -171871,6 +171977,7 @@ index fabc43cd0d8..6a161a6a1ea 100644
 + "Key map profile %s": "Profilo mappa tasti %s",
 + "Macros not shown": "Macro non mostrate",
 + "Joey64's controls file could not be read": "Impossibile leggere il file dei controlli di Joey64",
++ "%s's settings file could not be read": "Impossibile leggere il file delle impostazioni di %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Mappatura letta dal profilo 1 di DraStic (presunta)",
 + "Mapping: %s": "Mappatura: %s",
 + "No reader for %s": "Impossibile leggere le impostazioni di %s",
@@ -172371,7 +172478,7 @@ index fabc43cd0d8..6a161a6a1ea 100644
 + "Nunchuk tilt right": "Inclina Nunchuk (destra)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..ee9cdc35200 100644
+index 727476b8ab2..418fad793c5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -172737,7 +172844,7 @@ index 727476b8ab2..ee9cdc35200 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -174394,6 +174501,7 @@ index 727476b8ab2..ee9cdc35200 100644
 + "Key map profile %s": "キーマッププロファイル %s",
 + "Macros not shown": "マクロは非表示",
 + "Joey64's controls file could not be read": "Joey64 の操作設定ファイルを読み込めませんでした",
++ "%s's settings file could not be read": "%s の設定ファイルを読み込めませんでした",
 + "Mapping read from DraStic profile 1 (assumed)": "DraStic のプロファイル 1 から読み取った割り当て（推定）",
 + "Mapping: %s": "割り当て: %s",
 + "No reader for %s": "%s の設定は読み取れません",
@@ -174894,7 +175002,7 @@ index 727476b8ab2..ee9cdc35200 100644
 + "Nunchuk tilt right": "ヌンチャクの傾き (右)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..286bd315431 100644
+index 88e9a1716f1..c19bdc4620f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -175260,7 +175368,7 @@ index 88e9a1716f1..286bd315431 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -176917,6 +177025,7 @@ index 88e9a1716f1..286bd315431 100644
 + "Key map profile %s": "키 맵 프로필 %s",
 + "Macros not shown": "매크로는 표시되지 않음",
 + "Joey64's controls file could not be read": "Joey64의 조작 설정 파일을 읽을 수 없습니다",
++ "%s's settings file could not be read": "%s의 설정 파일을 읽을 수 없습니다",
 + "Mapping read from DraStic profile 1 (assumed)": "DraStic 프로필 1에서 읽은 매핑 (추정)",
 + "Mapping: %s": "매핑: %s",
 + "No reader for %s": "%s 설정을 읽을 수 없음",
@@ -177418,10 +177527,10 @@ index 88e9a1716f1..286bd315431 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..f1001f2ed8f
+index 00000000000..cb4ff94f770
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4092 @@
+@@ -0,0 +1,4093 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -181015,6 +181124,7 @@ index 00000000000..f1001f2ed8f
 + "Key map profile %s": "Tastekartprofil %s",
 + "Macros not shown": "Makroer vises ikke",
 + "Joey64's controls file could not be read": "Joey64s kontrollfil kunne ikke leses",
++ "%s's settings file could not be read": "Innstillingsfilen til %s kunne ikke leses",
 + "Mapping read from DraStic profile 1 (assumed)": "Tilordning lest fra DraStic-profil 1 (antatt)",
 + "Mapping: %s": "Tilordning: %s",
 + "No reader for %s": "Kan ikke lese innstillingene til %s",
@@ -181515,7 +181625,7 @@ index 00000000000..f1001f2ed8f
 + "Nunchuk tilt right": "Vipp Nunchuk (høyre)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..254119e725f 100644
+index 4b29a41811b..0477138a0bd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -181881,7 +181991,7 @@ index 4b29a41811b..254119e725f 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -183538,6 +183648,7 @@ index 4b29a41811b..254119e725f 100644
 + "Key map profile %s": "Toetsenprofiel %s",
 + "Macros not shown": "Macro's niet getoond",
 + "Joey64's controls file could not be read": "Het besturingsbestand van Joey64 kon niet worden gelezen",
++ "%s's settings file could not be read": "Het instellingenbestand van %s kon niet worden gelezen",
 + "Mapping read from DraStic profile 1 (assumed)": "Toewijzing gelezen uit DraStic-profiel 1 (aangenomen)",
 + "Mapping: %s": "Toewijzing: %s",
 + "No reader for %s": "Instellingen van %s niet leesbaar",
@@ -184038,7 +184149,7 @@ index 4b29a41811b..254119e725f 100644
 + "Nunchuk tilt right": "Nunchuk kantelen (rechts)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..0831626a321 100644
+index 15afaff1086..299d19a8415 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -184408,7 +184519,7 @@ index 15afaff1086..0831626a321 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -186065,6 +186176,7 @@ index 15afaff1086..0831626a321 100644
 + "Key map profile %s": "Profil mapy klawiszy %s",
 + "Macros not shown": "Makra nie są pokazane",
 + "Joey64's controls file could not be read": "Nie można odczytać pliku sterowania Joey64",
++ "%s's settings file could not be read": "Nie można odczytać pliku ustawień %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Mapowanie odczytane z profilu 1 DraStic (założenie)",
 + "Mapping: %s": "Mapowanie: %s",
 + "No reader for %s": "Nie można odczytać ustawień %s",
@@ -186565,7 +186677,7 @@ index 15afaff1086..0831626a321 100644
 + "Nunchuk tilt right": "Przechylenie Nunchuka (w prawo)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..ab704b484e2 100644
+index 319c4a507b1..289f27e593e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -186931,7 +187043,7 @@ index 319c4a507b1..ab704b484e2 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -188588,6 +188700,7 @@ index 319c4a507b1..ab704b484e2 100644
 + "Key map profile %s": "Perfil de mapeamento %s",
 + "Macros not shown": "Macros não exibidas",
 + "Joey64's controls file could not be read": "Não foi possível ler o arquivo de controles do Joey64",
++ "%s's settings file could not be read": "Não foi possível ler o arquivo de definições do %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Mapeamento lido do perfil 1 do DraStic (presumido)",
 + "Mapping: %s": "Mapeamento: %s",
 + "No reader for %s": "Sem leitor para %s",
@@ -189088,7 +189201,7 @@ index 319c4a507b1..ab704b484e2 100644
 + "Nunchuk tilt right": "Inclinar Nunchuk (direita)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..c3cbdbb7848 100644
+index 82805fed7da..94efd9235f9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -189454,7 +189567,7 @@ index 82805fed7da..c3cbdbb7848 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -191111,6 +191224,7 @@ index 82805fed7da..c3cbdbb7848 100644
 + "Key map profile %s": "Профиль раскладки %s",
 + "Macros not shown": "Макросы не показаны",
 + "Joey64's controls file could not be read": "Не удалось прочитать файл управления Joey64",
++ "%s's settings file could not be read": "Не удалось прочитать файл параметров %s",
 + "Mapping read from DraStic profile 1 (assumed)": "Раскладка прочитана из профиля 1 DraStic (предположительно)",
 + "Mapping: %s": "Раскладка: %s",
 + "No reader for %s": "Нет модуля чтения для %s",
@@ -191612,10 +191726,10 @@ index 82805fed7da..c3cbdbb7848 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..6534d4a258f
+index 00000000000..51fe32f47d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4092 @@
+@@ -0,0 +1,4093 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -195209,6 +195323,7 @@ index 00000000000..6534d4a258f
 + "Key map profile %s": "Tangentprofil %s",
 + "Macros not shown": "Makron visas inte",
 + "Joey64's controls file could not be read": "Joey64:s kontrollfil kunde inte läsas",
++ "%s's settings file could not be read": "Inställningsfilen för %s kunde inte läsas",
 + "Mapping read from DraStic profile 1 (assumed)": "Tilldelning läst från DraStic-profil 1 (antaget)",
 + "Mapping: %s": "Tilldelning: %s",
 + "No reader for %s": "Ingen läsare för %s",
@@ -195710,10 +195825,10 @@ index 00000000000..6534d4a258f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..6b69cb35155
+index 00000000000..484d92d4583
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4092 @@
+@@ -0,0 +1,4093 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -199307,6 +199422,7 @@ index 00000000000..6b69cb35155
 + "Key map profile %s": "โปรไฟล์การกำหนดปุ่ม %s",
 + "Macros not shown": "ไม่แสดงมาโคร",
 + "Joey64's controls file could not be read": "ไม่สามารถอ่านไฟล์การควบคุมของ Joey64 ได้",
++ "%s's settings file could not be read": "ไม่สามารถอ่านไฟล์การตั้งค่าของ %s ได้",
 + "Mapping read from DraStic profile 1 (assumed)": "อ่านการกำหนดปุ่มจากโปรไฟล์ 1 ของ DraStic (สันนิษฐาน)",
 + "Mapping: %s": "การกำหนดปุ่ม: %s",
 + "No reader for %s": "ไม่มีตัวอ่านสำหรับ %s",
@@ -199807,7 +199923,7 @@ index 00000000000..6b69cb35155
 + "Nunchuk tilt right": "เอียง Nunchuk (ขวา)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..0e905f2e351 100644
+index 858e735ad3e..2cfae270fbe 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -200173,7 +200289,7 @@ index 858e735ad3e..0e905f2e351 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1939,2154 @@
+@@ -1897,5 +1939,2155 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -201830,6 +201946,7 @@ index 858e735ad3e..0e905f2e351 100644
 + "Key map profile %s": "Tuş eşleme profili %s",
 + "Macros not shown": "Makrolar gösterilmiyor",
 + "Joey64's controls file could not be read": "Joey64 kontrol dosyası okunamadı",
++ "%s's settings file could not be read": "%s ayar dosyası okunamadı",
 + "Mapping read from DraStic profile 1 (assumed)": "Eşleme DraStic profil 1'den okundu (tahmini)",
 + "Mapping: %s": "Eşleme: %s",
 + "No reader for %s": "%s için okuyucu yok",
@@ -202330,7 +202447,7 @@ index 858e735ad3e..0e905f2e351 100644
 + "Nunchuk tilt right": "Nunchuk eğme (sağa)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..390e2b877e8 100644
+index cfdda019e0b..d02c7c0c215 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -202697,7 +202814,7 @@ index cfdda019e0b..390e2b877e8 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1955,2138 @@
+@@ -1913,5 +1955,2139 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -204338,6 +204455,7 @@ index cfdda019e0b..390e2b877e8 100644
 + "Key map profile %s": "键位配置 %s",
 + "Macros not shown": "未显示宏",
 + "Joey64's controls file could not be read": "无法读取 Joey64 的控制设置文件",
++ "%s's settings file could not be read": "无法读取 %s 的设置文件",
 + "Mapping read from DraStic profile 1 (assumed)": "映射读取自 DraStic 配置 1（推测）",
 + "Mapping: %s": "映射：%s",
 + "No reader for %s": "暂不支持读取 %s",
@@ -204838,7 +204956,7 @@ index cfdda019e0b..390e2b877e8 100644
 + "Nunchuk tilt right": "双节棍倾斜 (右)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..998f593182d 100644
+index dfca5685285..2c2b9126eee 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -205205,7 +205323,7 @@ index dfca5685285..998f593182d 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1955,2138 @@
+@@ -1913,5 +1955,2139 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -206846,6 +206964,7 @@ index dfca5685285..998f593182d 100644
 + "Key map profile %s": "按鍵設定檔 %s",
 + "Macros not shown": "未顯示巨集",
 + "Joey64's controls file could not be read": "無法讀取 Joey64 的控制設定檔",
++ "%s's settings file could not be read": "無法讀取 %s 的設定檔",
 + "Mapping read from DraStic profile 1 (assumed)": "對應讀取自 DraStic 設定檔 1（推測）",
 + "Mapping: %s": "對應：%s",
 + "No reader for %s": "尚不支援讀取 %s",
@@ -228342,10 +228461,10 @@ index 00000000000..712c98fe0fc
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoArcadeRemap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoArcadeRemap_test.cpp
 new file mode 100644
-index 00000000000..906d686987d
+index 00000000000..99dd9c474cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoArcadeRemap_test.cpp
-@@ -0,0 +1,605 @@
+@@ -0,0 +1,616 @@
 +// Thimsy's per-game arcade remaps (NanoArcadeRemap, arcade_controls_plan.md §6.2, phase 5): the
 +// decision from the arcade tables (the fixtures in test/fixtures/buttonmap/arcade), the button
 +// remap that puts a game's buttons where the layout wants them, and the launch-time runner on a
@@ -228790,6 +228909,17 @@ index 00000000000..906d686987d
 +    EXPECT_EQ(Ran::kRetroArchRuns, beforeLaunch(l));
 +    EXPECT_FALSE(exists(f.remaps("FinalBurn Neo")));
 +    put(f.t / "retroarch.cfg", "auto_remaps_enable = \"false\"\nrgui_config_directory = \"" + f.cfgDir() + "\"\n");
++    EXPECT_EQ(Ran::kRemapsOff, beforeLaunch(f.launch("fbneo", kKof)));
++    EXPECT_FALSE(exists(f.remaps("FinalBurn Neo")));
++}
++
++// bmapsize56: a retroarch.cfg past 1 MB is still read (to Nano's settings limit, as the Button Map
++// reads it): remaps off there stay off, not taken for no file (RetroArch's default, remaps on).
++TEST(ArcadeRemap, LargeRetroArchConfigIsRead) {
++    Folder f;
++    std::string cfg = "auto_remaps_enable = \"false\"\nrgui_config_directory = \"" + f.cfgDir() + "\"\n";
++    while (cfg.size() <= (1u << 20) + 4096) cfg += "# " + std::string(8000, 'x') + "\n";
++    put(f.t / "retroarch.cfg", cfg);
 +    EXPECT_EQ(Ran::kRemapsOff, beforeLaunch(f.launch("fbneo", kKof)));
 +    EXPECT_FALSE(exists(f.remaps("FinalBurn Neo")));
 +}
@@ -232152,10 +232282,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..8236de75c6a
+index 00000000000..d083bccfc07
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,3726 @@
+@@ -0,0 +1,4079 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -232177,6 +232307,7 @@ index 00000000000..8236de75c6a
 +#include <initializer_list>
 +#include <chrono>
 +#include <fstream>
++#include <functional>
 +#include <map>
 +#include <set>
 +#include <sstream>
@@ -234340,6 +234471,358 @@ index 00000000000..8236de75c6a
 +        writeFile(r + f, junk);
 +    for (const char* emu : kEmus)
 +        build(e, game(emu, defaultSystemFor(emu).empty() ? "snes" : defaultSystemFor(emu), "snes9x"), cube(), cat());
++}
++
++// ---- settings files past 1 MB, and ones that can't be read (bmapsize56) ----
++
++namespace {
++
++// rel's fixture copied to t (each case changes its copy); t as it is for rel "".
++std::string freshRoot(const nanotest::TempDir& t, const std::string& rel) {
++    const std::string r = realDir(t);
++    if (!rel.empty()) copyTree(nanotest::fixture("buttonmap/" + rel), r);
++    return r;
++}
++
++// path's text grown past `bytes` with what an emulator keeps in such a file and the reader passes
++// over: a SharedPreferences <set> of games (as Azahar's), comment lines in an ini, cfg or yml, a JSON
++// member. Nothing a reader takes changes.
++void growPast(const std::string& path, size_t bytes) {
++    std::string s = slurp(path);
++    ASSERT_FALSE(s.empty()) << path;
++    const std::string chunk(8000, 'x');
++    const size_t n = bytes / chunk.size() + 1;
++    const std::string ext = path.substr(path.find_last_of('.'));
++    if (ext == ".xml") {
++        std::string set = "    <set name=\"ThimsyTestGames\">\n";
++        for (size_t i = 0; i < n; i++) set += "        <string>{&quot;title&quot;:&quot;" + chunk + "&quot;}</string>\n";
++        set += "    </set>\n";
++        const size_t at = s.rfind("</map>");
++        ASSERT_NE(std::string::npos, at) << path;
++        s.insert(at, set);
++    } else if (ext == ".json") {
++        const size_t at = s.find('{');
++        ASSERT_NE(std::string::npos, at) << path;
++        std::string member = "\"thimsyTestFiller\": [";
++        for (size_t i = 0; i < n; i++) member += (i ? ",\"" : "\"") + chunk + "\"";
++        s.insert(at + 1, member + "],");
++    } else {
++        if (s.back() != '\n') s += '\n';
++        for (size_t i = 0; i < n; i++) s += "# " + chunk + "\n";
++    }
++    ASSERT_GT(s.size(), bytes) << path;
++    writeFile(path, s);
++}
++
++// path made a file one byte past Nano's settings limit (sparse: nothing is written).
++void pastTheLimit(const std::string& path) {
++    writeFile(path, std::string());
++    ASSERT_EQ(0, truncate(path.c_str(), (off_t)appdef::kMaxSettingsFile + 1)) << path;
++}
++
++const char kAzaharPrefsAt[] = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
++const char kAzaharDir[] = "    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
++                          "primary%3ARoms%2FNintendo%203DS</string>\n";
++const char kAzaharIniAt[] = "/data/media/0/Roms/Nintendo 3DS/config/config.ini";
++const char kAzaharControls[] =
++    "[Controls]\nbutton_a = engine:gamepad,code:97\nbutton_b = engine:gamepad,code:96\n"
++    "button_x = engine:gamepad,code:100\nbutton_y = engine:gamepad,code:99\n"
++    "button_zl = engine:gamepad,axis:17,threshold:0.5,direction:1\n"
++    "circlepad_up = engine:gamepad,axis:1,threshold:0.5,direction:-1\n"
++    "circlepad_down = engine:gamepad,axis:1,threshold:0.5,direction:1\n"
++    "circlepad_left = engine:gamepad,axis:0,threshold:0.5,direction:-1\n"
++    "circlepad_right = engine:gamepad,axis:0,threshold:0.5,direction:1\n";
++
++// Azahar's SharedPreferences as on the owner's Cube (test 56): its game list, a <set name="Games"> of
++// one JSON string per game, about 1 MB for 110 games, with CITRA_DIRECTORY after it; 2127 has run.
++std::string azaharPrefsWithItsGames(size_t games) {
++    std::string set = "    <set name=\"Games\">\n";
++    for (size_t i = 0; i < games; i++)
++        set += "        <string>{&quot;title&quot;:&quot;Game " + std::to_string(i) + "&quot;,&quot;path&quot;:&quot;"
++               "content://com.android.externalstorage.documents/tree/primary%3ARoms%2FNintendo%203DS/document/"
++               "primary%3ARoms%2FNintendo%203DS%2FGame%20" + std::to_string(i) + ".3ds&quot;,&quot;icon&quot;:&quot;" +
++               std::string(9400, 'A') + "&quot;}</string>\n";
++    set += "    </set>\n";
++    return "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" + set +
++           "    <boolean name=\"InputMapping_Migrated\" value=\"true\" />\n"
++           "    <int name=\"InputMapping_HostAxis_97\" value=\"701\" />\n" + kAzaharDir + "</map>\n";
++}
++
++}  // namespace
++
++// The owner's Cube (test 56): Azahar's SharedPreferences were 1,066,080 bytes with its game list, past
++// the 1 MB the reader took, so its user folder was never found and the 3DS map said "Not mapped in
++// Azahar" over a config.ini with every button bound. Read to the settings limit, the map is config.ini's.
++TEST(ButtonMapAzahar, PreferencesWithALargeGameListStillLeadToConfigIni) {
++    nanotest::TempDir t("bmapazbig");
++    const std::string r = realDir(t);
++    const std::string prefs = azaharPrefsWithItsGames(110);
++    EXPECT_GT(prefs.size(), (size_t)(1u << 20));
++    writeFile(r + kAzaharPrefsAt, prefs);
++    writeFile(r + kAzaharIniAt, kAzaharControls);
++    ReaderEnv e;
++    e.root = r;
++    e.dev = cubeDev();
++    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
++    EXPECT_EQ(Source::kConfig, rr.source);
++    ASSERT_NE(nullptr, bind(rr, "btn-a"));
++    EXPECT_EQ(std::vector<Input>{Input::key(97)}, bind(rr, "btn-a")->in);   // config.ini's, not the prefs' 701
++    ASSERT_NE(nullptr, bind(rr, "btn-zl"));
++    EXPECT_EQ(std::vector<Input>{Input::axis(17, 1)}, bind(rr, "btn-zl")->in);
++    const PadModel pad = cube();
++    const MapResult m = build(e, game("azahar", "n3ds"), pad, cat());
++    EXPECT_EQ(Source::kConfig, m.source);
++    auto rw = rows(m, pad);
++    EXPECT_EQ("A", rw["btn-a"]);
++    EXPECT_EQ("B", rw["btn-b"]);
++    EXPECT_EQ("Left stick", rw["stick-l"]);
++    EXPECT_EQ("L2", rw["btn-zl"]);
++}
++
++// The owner's Cube exactly (test 56): the user folder is on the microSD card (CITRA_DIRECTORY a tree on
++// the card's volume), reached through the card's own mount, /mnt/media_rw/<uuid>, with the large
++// preferences in front of it.
++TEST(ButtonMapAzahar, CardTreeUserFolderWithALargeGameList) {
++    nanotest::TempDir t("bmapazcard");
++    const std::string r = realDir(t);
++    std::string prefs = azaharPrefsWithItsGames(110);
++    const std::string primary = kAzaharDir;
++    const size_t at = prefs.find(primary);
++    ASSERT_NE(std::string::npos, at);
++    prefs.replace(at, primary.size(),
++                  "    <string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/"
++                  "1234-ABCD%3ARoms%2FNintendo%203DS</string>\n");
++    EXPECT_GT(prefs.size(), (size_t)(1u << 20));
++    writeFile(r + kAzaharPrefsAt, prefs);
++    writeFile(r + "/mnt/media_rw/1234-ABCD/Roms/Nintendo 3DS/config/config.ini", kAzaharControls);
++    ReaderEnv e;
++    e.root = r;
++    e.dev = cubeDev();
++    const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
++    EXPECT_EQ(Source::kConfig, rr.source);
++    ASSERT_NE(nullptr, bind(rr, "btn-a"));
++    EXPECT_EQ(std::vector<Input>{Input::key(97)}, bind(rr, "btn-a")->in);
++    const PadModel pad = cube();
++    const MapResult m = build(e, game("azahar", "n3ds"), pad, cat());
++    EXPECT_EQ(Source::kConfig, m.source);
++    auto rw = rows(m, pad);
++    EXPECT_EQ("A", rw["btn-a"]);
++    EXPECT_EQ("Left stick", rw["stick-l"]);
++    EXPECT_EQ("L2", rw["btn-zl"]);
++}
++
++// SharedPreferences that are there but can't be read (past the limit, or in an app folder that is a
++// link): neither the user folder nor whether 2127 moved the binds is known, so the map says the file
++// could not be read, never "Not mapped in Azahar" or the old preferences' binds. A config.ini that is
++// there but can't be read is the same, and not taken for an Azahar before 2127.
++TEST(ButtonMapAzahar, UnreadPreferencesAreNotNotMapped) {
++    const PadModel pad = cube();
++    auto check = [&](const ReaderEnv& e, const char* why) {
++        const ReadResult rr = readAzahar(e, game("azahar", "n3ds"));
++        EXPECT_EQ(Source::kUnknown, rr.source) << why;
++        ASSERT_FALSE(rr.notes.empty()) << why;
++        EXPECT_EQ("Azahar's settings file could not be read", rr.notes[0]) << why;
++        for (const auto& b : rr.binds) EXPECT_TRUE(b.in.empty()) << why << " " << b.id;
++        const MapResult m = build(e, game("azahar", "n3ds"), pad, cat());
++        EXPECT_EQ(Source::kUnknown, m.source) << why;
++        EXPECT_NE(Source::kNotMapped, m.source) << why;
++        EXPECT_EQ("Azahar's settings file could not be read", m.notes.at(0)) << why;
++    };
++    {   // past the limit
++        nanotest::TempDir t("bmapazunread1");
++        ReaderEnv e;
++        e.root = realDir(t);
++        e.dev = cubeDev();
++        writeFile(e.root + kAzaharIniAt, kAzaharControls);
++        pastTheLimit(e.root + kAzaharPrefsAt);
++        check(e, "past the limit");
++    }
++    {   // the app's folder a link: readAppFile reads nothing through it
++        nanotest::TempDir t("bmapazunread2");
++        ReaderEnv e;
++        e.root = realDir(t);
++        e.dev = cubeDev();
++        writeFile(e.root + "/data/data/elsewhere/shared_prefs/org.azahar_emu.azahar_preferences.xml",
++                  "<map>\n    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
++        ASSERT_EQ(0, symlink((e.root + "/data/data/elsewhere").c_str(), (e.root + "/data/data/org.azahar_emu.azahar").c_str()));
++        check(e, "folder a link");
++    }
++    {   // the preferences read, config.ini past the limit: not the old preferences' binds
++        nanotest::TempDir t("bmapazunread3");
++        ReaderEnv e;
++        e.root = realDir(t);
++        e.dev = cubeDev();
++        writeFile(e.root + kAzaharPrefsAt, std::string("<map>\n") + kAzaharDir +
++                                               "    <int name=\"InputMapping_HostAxis_97\" value=\"700\" />\n</map>\n");
++        pastTheLimit(e.root + kAzaharIniAt);
++        check(e, "config.ini past the limit");
++    }
++    {   // nothing there at all is still Azahar not set up: not mapped, as before
++        nanotest::TempDir t("bmapazunread4");
++        ReaderEnv e;
++        e.root = realDir(t);
++        e.dev = cubeDev();
++        EXPECT_EQ(Source::kNotMapped, readAzahar(e, game("azahar", "n3ds")).source);
++    }
++}
++
++namespace {
++
++// A settings file of each reader, on its fixture: the main one (unreadNote, the note when it is there
++// but unread) or another it reads.
++struct SettingsCase {
++    const char* rel;   // fixture ("" = made by prep)
++    Context ctx;
++    std::string file;   // root-relative
++    const char* unreadNote;   // the main file past the limit: this note; nullptr: not the main file
++    std::function<void(const std::string&)> prep;
++};
++
++std::vector<SettingsCase> settingsFileCases() {
++    const std::string kDrasticPrefsAt = "/data/data/com.dsemu.drastic/shared_prefs/_Dra$t1c_Pref$_.xml";
++    const std::string kFlyHome = "/data/media/0/Android/data/com.flycast.emulator/files";
++    return std::vector<SettingsCase>{
++        {"retroarch/shipped", game("retroarch", "snes", "snes9x"),
++         "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg", "RetroArch's settings file could not be read", nullptr},
++        {"ppsspp/mixed", game("ppsspp", "psp"), "/data/media/0/PSP/SYSTEM/controls.ini",
++         "PPSSPP's settings file could not be read", nullptr},
++        {"dolphin/bound", game("dolphin", "gc"),
++         "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/GCPadNew.ini",
++         "Dolphin's settings file could not be read", nullptr},
++        {"azahar/v2127", game("azahar", "n3ds"), kAzaharPrefsAt, "Azahar's settings file could not be read", nullptr},
++        {"azahar/v2127", game("azahar", "n3ds"), "/data/media/0/azahar/config/config.ini",
++         "Azahar's settings file could not be read", nullptr},
++        {"armsx2/partial", game("armsx2", "ps2"), "/data/data/com.armsx2/shared_prefs/ARMSX2.xml",
++         "ARMSX2's settings file could not be read", nullptr},
++        {"vita3k/swapped", game("vita3k", "vita"), "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml",
++         "Vita3K's settings file could not be read", nullptr},
++        {"watermelonds/custom", game("watermelonds", "nds"), "/data/data/me.magnum.melondualds/files/controller_config.json",
++         "WatermelonDS's settings file could not be read", nullptr},
++        {"", game("drastic", "nds"), kDrasticPrefsAt, "DraStic's settings file could not be read",
++         [=](const std::string& r) {
++             writeFile(r + kDrasticPrefsAt, "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
++                                            "    <int name=\"_KeyMapConfigs_0_3\" value=\"97\" />\n"
++                                            "    <int name=\"_KeyMapConfigs_0_2\" value=\"96\" />\n</map>\n");
++         }},
++        {"m64/user", game("mupen64plus-fz", "n64"),
++         "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
++         "M64Plus FZ's settings file could not be read", nullptr},
++        {"m64/user", game("mupen64plus-fz", "n64"), "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg",
++         "M64Plus FZ's settings file could not be read", nullptr},
++        {"scummvm/keymap", game("scummvm", "scummvm"), "/data/data/org.scummvm.scummvm/files/scummvm.ini",
++         "ScummVM's settings file could not be read", nullptr},
++        {"seedless/p2", game("seedlessds", "nds"), "/data/data/com.seedlessds.app/shared_prefs/keymap.xml",
++         "SeedlessDS's settings file could not be read", nullptr},
++        {"seedless/p2", game("seedlessds", "nds"), "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
++         nullptr, nullptr},
++        {"hakux/profiles", game("hakux", "xbox"), "/data/data/com.rfandango.haku_x/files/controllers.json",
++         "hakuX's settings file could not be read", nullptr},
++        {"joey64/custom", game("joey64", "n64"), "/data/data/com.joeysretro.joey64/files/controls/all.json",
++         "Joey64's controls file could not be read", nullptr},
++        {"joey64/custom", game("joey64", "n64"), "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json",
++         nullptr, nullptr},
++        {"yaba2/owner", game("yabasanshiro2", "saturn"),
++         "/data/media/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json",
++         "YabaSanshiro 2's settings file could not be read", nullptr},
++        // Flycast's emu.cfg names where its controller mappings are: read past 1 MB, the mapping is found.
++        {"flycast/cube", game("flycast", "dreamcast"), kFlyHome + "/emu.cfg", nullptr,
++         [=](const std::string& r) {
++             const std::string from = r + kFlyHome + "/mappings/Android_retrogame_joypad.cfg";
++             writeFile(r + "/data/media/0/flymaps/Android_retrogame_joypad.cfg", slurp(from));
++             ASSERT_EQ(0, unlink(from.c_str()));
++             writeFile(r + kFlyHome + "/emu.cfg", "[config]\nDreamcast.MappingsPath = /storage/emulated/0/flymaps\n");
++         }},
++    };
++}
++
++}  // namespace
++
++// Every reader's own settings files grown past 1 MB (2 MB, ARMSX2's limit before) read as before; the
++// main one past Nano's settings limit says it could not be read instead of showing defaults, "not
++// mapped" or a first-run table as the player's.
++TEST(ButtonMapRead, SettingsFilesPastOneMegabyte) {
++    const PadModel pad = cube();
++    const std::vector<SettingsCase> cases = settingsFileCases();
++    const size_t bytes = (2u << 20) + 4096;
++    for (const SettingsCase& c : cases) {
++        const std::string what = std::string(c.rel) + " " + c.file;
++        nanotest::TempDir t0("bmapbig0"), t1("bmapbig1"), t2("bmapbig2");
++        const std::string r0 = freshRoot(t0, c.rel), r1 = freshRoot(t1, c.rel), r2 = freshRoot(t2, c.rel);
++        if (c.prep) { c.prep(r0); c.prep(r1); c.prep(r2); }
++        ReaderEnv e0, e1, e2;
++        e0.root = r0; e1.root = r1; e2.root = r2;
++        e0.dev = e1.dev = e2.dev = cubeDev();
++        const MapResult before = build(e0, c.ctx, pad, cat());
++        EXPECT_NE(Source::kUnknown, before.source) << what;
++        growPast(r1 + c.file, bytes);
++        const MapResult big = build(e1, c.ctx, pad, cat());
++        EXPECT_EQ(before.source, big.source) << what;
++        EXPECT_EQ(rows(before, pad), rows(big, pad)) << what;
++        EXPECT_EQ(hotkeys(before), hotkeys(big)) << what;
++        EXPECT_EQ(before.notes, big.notes) << what;
++        if (std::string(c.rel) == "flycast/cube") EXPECT_EQ(Source::kConfig, big.source) << what;   // the mapping found
++        if (!c.unreadNote) continue;
++        pastTheLimit(r2 + c.file);
++        const ReadResult unread = readEmulator(e2, c.ctx, cat());
++        EXPECT_EQ(Source::kUnknown, unread.source) << what;
++        ASSERT_FALSE(unread.notes.empty()) << what;
++        EXPECT_EQ(c.unreadNote, unread.notes[0]) << what;
++        EXPECT_EQ(Source::kUnknown, build(e2, c.ctx, pad, cat()).source) << what;
++    }
++}
++
++// A link (even to a readable copy of the file) or a folder at a settings file's own path is no file:
++// never followed, and not "could not be read" either (settingsUnread is for a plain file that is there).
++// The map is what it is with nothing at that path, as before bmapsize56. Joey64's all.json keeps its own
++// stricter rule (review 52).
++TEST(ButtonMapRead, LinkOrFolderAtASettingsFileIsNoFile) {
++    const PadModel pad = cube();
++    for (const SettingsCase& c : settingsFileCases()) {
++        const std::string what = std::string(c.rel) + " " + c.file;
++        nanotest::TempDir t0("bmapnone"), t1("bmaplink"), t2("bmapfold");
++        const std::string r0 = freshRoot(t0, c.rel), r1 = freshRoot(t1, c.rel), r2 = freshRoot(t2, c.rel);
++        if (c.prep) { c.prep(r0); c.prep(r1); c.prep(r2); }
++        ReaderEnv e0, e1, e2;
++        e0.root = r0; e1.root = r1; e2.root = r2;
++        e0.dev = e1.dev = e2.dev = cubeDev();
++        const std::string text = slurp(r1 + c.file);
++        ASSERT_FALSE(text.empty()) << what;
++        const MapResult read = build(e1, c.ctx, pad, cat());   // the file itself, for the link's sake
++        // nothing there
++        ASSERT_EQ(0, unlink((r0 + c.file).c_str())) << what;
++        const MapResult none = build(e0, c.ctx, pad, cat());
++        // a link to a readable copy elsewhere
++        const std::string copy = r1 + "/data/elsewhere" + c.file;
++        writeFile(copy, text);
++        ASSERT_EQ(0, unlink((r1 + c.file).c_str())) << what;
++        ASSERT_EQ(0, symlink(copy.c_str(), (r1 + c.file).c_str())) << what;
++        const MapResult link = build(e1, c.ctx, pad, cat());
++        // a folder
++        ASSERT_EQ(0, unlink((r2 + c.file).c_str())) << what;
++        ASSERT_EQ(0, mkdir((r2 + c.file).c_str(), 0755)) << what;
++        const MapResult folder = build(e2, c.ctx, pad, cat());
++        for (const auto& p : {std::make_pair("link", &link), std::make_pair("folder", &folder)}) {
++            const MapResult& m = *p.second;
++            if (c.unreadNote && std::string(c.unreadNote) == "Joey64's controls file could not be read") {
++                // Joey64 since review 52: anything at all.json that is not its readable JSON (a link, a
++                // folder, a garbled or half-written file) is the player's map unread, never its first-run
++                // table as theirs.
++                EXPECT_EQ(Source::kUnknown, m.source) << what << " " << p.first;
++                ASSERT_FALSE(m.notes.empty()) << what << " " << p.first;
++                EXPECT_EQ(c.unreadNote, m.notes[0]) << what << " " << p.first;
++                continue;
++            }
++            EXPECT_EQ(none.source, m.source) << what << " " << p.first;
++            EXPECT_EQ(rows(none, pad), rows(m, pad)) << what << " " << p.first;
++            EXPECT_EQ(hotkeys(none), hotkeys(m)) << what << " " << p.first;
++            EXPECT_EQ(none.notes, m.notes) << what << " " << p.first;
++            for (const auto& n : m.notes) EXPECT_EQ(std::string::npos, n.find("could not be read")) << what << " " << n;
++        }
++        // The case means something: the file read gives another map than no file (but for those whose
++        // missing file is the same as their fixture's, which only the link's equality covers).
++        if (c.unreadNote) EXPECT_TRUE(read.source != none.source || rows(read, pad) != rows(none, pad) ||
++                                      read.notes != none.notes) << what;
++    }
 +}
 +
 +// Every note, hotkey and action row a reader writes on the fixtures is a string the panel translates
