@@ -1,12 +1,18 @@
 #include "NanoI18n.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <gtest/gtest.h>
 
 using android::i18nFormatSafe;
 using android::i18nLoad;
+using android::i18nReadFile;
 using android::i18nLoadFromText;
 using android::trDyn;
 
@@ -77,4 +83,46 @@ TEST(NanoI18n, PointersStayValidAfterALocaleSwitch) {
     EXPECT_STREQ(trDyn("Back"), "Anders");
     EXPECT_STREQ(back, "Zur\xC3\xBC" "ck");
     i18nLoad("en");
+}
+
+// The /data override is in a tree Nano's user can write, and the rescue
+// reads it at startup: a planted link or FIFO is not a translation file
+// (and never waited on), and a huge file is not read into locked memory.
+TEST(NanoI18n, APlantedNameIsNotATranslationFile) {
+    char tmpl[] = "/tmp/nano-i18n-test.XXXXXX";
+    const char* dir = mkdtemp(tmpl);
+    ASSERT_NE(dir, nullptr);
+    const std::string base = std::string(dir) + "/";
+    std::string out;
+    {
+        FILE* f = fopen((base + "es.json").c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        fputs("{\"Hello\":\"Hola\"}", f);
+        fclose(f);
+    }
+    EXPECT_TRUE(i18nReadFile((base + "es.json").c_str(), &out));
+    EXPECT_EQ(out, "{\"Hello\":\"Hola\"}");
+    ASSERT_EQ(symlink((base + "es.json").c_str(), (base + "link.json").c_str()), 0);
+    EXPECT_FALSE(i18nReadFile((base + "link.json").c_str(), &out));
+    ASSERT_EQ(mkfifo((base + "fifo.json").c_str(), 0644), 0);
+    alarm(5);   // a blocking open would hang the rescue the same way
+    EXPECT_FALSE(i18nReadFile((base + "fifo.json").c_str(), &out));
+    alarm(0);
+    {
+        FILE* f = fopen((base + "huge.json").c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        const std::string chunk(8192, 'x');
+        for (int i = 0; i < (1 << 20) / 8192 + 1; i++) fwrite(chunk.data(), 1, chunk.size(), f);
+        fclose(f);
+    }
+    EXPECT_FALSE(i18nReadFile((base + "huge.json").c_str(), &out));
+    EXPECT_FALSE(i18nReadFile((base + "missing.json").c_str(), &out));
+    EXPECT_FALSE(i18nReadFile(dir, &out));   // a folder is not one either
+    for (const char* n : {"es.json", "link.json", "fifo.json", "huge.json"})
+        unlink((base + n).c_str());
+    rmdir(dir);
+    // A code that is a path names no file: English passthrough.
+    const char* key = "Hello";
+    i18nLoad("../../etc/passwd");
+    EXPECT_EQ(trDyn(key), key);
 }
