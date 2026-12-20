@@ -1,5 +1,5 @@
 # Linux: sharp bilinear set once (owner54), after SYNC54
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 16 of 16). No code in this PR yet.
+> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 16 of 20). No code in this PR yet.
 
 ## Problem
 
@@ -20,9 +20,9 @@ The same first-run sharp bilinear defaults on Linux as on Android, set once and 
 
 ## Scope
 
-- Merge `origin/nano-144` 614ef51b into the SYNC54 stack, the same way slice 01 merged e71728c4.
+- Merge `origin/nano-144` 614ef51b into `linux-next` after #110-#113 have merged there, the same way slice 01 merged e71728c4.
 - The shared "once" mode, `onceFile` and `json_keys` in `NanoProvisionFile`, as Android has them.
-- Linux provision rules for RetroArch and PPSSPP, and for YabaSanshiro 2 (open question 2 says where).
+- Linux provision rules for RetroArch and PPSSPP. YabaSanshiro 2's rule is written in section 3 but lands with #119, so the emulator and its default land together.
 - owner54's Button Map change (table first when not mapped, thicker leader lines), which comes with the merge as shared code.
 - Gating the two Android-only steps the merge brings: `shadersInPlace` and owner54-7's `NanoAppRefresh`.
 
@@ -37,7 +37,7 @@ The same first-run sharp bilinear defaults on Linux as on Android, set once and 
 
 ### 1. How the PR is based
 
-This PR is a follow-up sync on top of SYNC54. Its base is the SYNC54 stack top (`origin/sync54-top` cb796ff, which carries #110-#113 and the patch series of CU-SYNC54-18); it is retargeted to `linux-next` once the stack merges. The steps follow CU-SYNC54-1 and CU-SYNC54-18: `git merge origin/nano-144` stops on the modify/delete of `patches/thimsy/0001-thimsy.patch`; `nano_tree.py import-patch --old e71728c4` imports nano-144's Nano changes into `nano/`, takes its framework sections, rewrites the series and removes the single file; conflicts are settled in `nano/` with the same rule (nano-144 behaviour wins, linux-next seam form wins); then `regen --force` and `regen --check`.
+Owner decision (2026-12-20): "Wait for SYNC54". This PR is built only after #110-#113 have merged into `linux-next`, and it is based on `linux-next` at that point, not stacked on `origin/sync54-top`. Until then no branch is cut. The steps follow CU-SYNC54-1 and CU-SYNC54-18: `git merge origin/nano-144` stops on the modify/delete of `patches/thimsy/0001-thimsy.patch`; `nano_tree.py import-patch --old e71728c4` imports nano-144's Nano changes into `nano/`, takes its framework sections, rewrites the series and removes the single file; conflicts are settled in `nano/` with the same rule (nano-144 behaviour wins, linux-next seam form wins); then `regen --force` and `regen --check`. The `--old` point is still the SYNC54 merge point e71728c4, now reached from `linux-next`: once #110-#113 merge, the nano-144 code `nano/` was imported from is e71728c4's, so the diff from e71728c4 to 614ef51b is exactly what this PR imports. Before starting, check that e71728c4 is an ancestor of `linux-next` (`git merge-base --is-ancestor e71728c4 linux-next`); if #110-#113 were squash-merged it is not, and `git merge` would pick an older base. In that case run `import-patch --old e71728c4` directly instead of letting `git merge` settle the patch file, and record the merge base used in the DECISIONS entry.
 
 ### 2. Shared code from the merge
 
@@ -57,24 +57,25 @@ This PR is a follow-up sync on top of SYNC54. Its base is the SYNC54 stack top (
 
 `mods/hotkeys/linux/ppsspp.json` adds `/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini`, `ini`, `section` `PostShaderList`, `"mode": "once"`, `"always": true`, `values {"PostShader1": "UpscaleSharpBilinear"}`. PPSSPP 2.0 (SYNC54 slice 4) ships that shader in its assets on every platform (checked at the first build).
 
-`mods/hotkeys/linux/yabasanshiro2.json` (from #119) adds `/storage/.config/yabasanshiro2/yabasanshiro2.ini`, `ini` with no section, `"assign": "="`, `"mode": "once"`, `"always": true`, `values {"filter": "7", "custom_shader": "/usr/share/retroarch/shaders/shaders_glsl/interpolation/sharp-bilinear-simple.glslp"}`, `requires` that preset. YabaSanshiro 2's frontend writes the ini with every default at first start (`main.cpp:314`), so the rule waits for it, as Android's waits for the app's preferences.
+`mods/hotkeys/linux/yabasanshiro2.json` is #119's file, and the rule goes into #119, so the emulator and its default land together, as nano-144 build 54 shipped YabaSanshiro 2's rule with its hotkey profile. The rule #119 adds: `/storage/.config/yabasanshiro2/yabasanshiro2.ini`, `ini` with no section, `"assign": "="`, `"mode": "once"`, `"always": true`, `values {"filter": "7", "custom_shader": "/usr/share/retroarch/shaders/shaders_glsl/interpolation/sharp-bilinear-simple.glslp"}`, `requires` that preset. YabaSanshiro 2's frontend writes the ini with every default at first start (`main.cpp:314`), so the rule waits for it, as Android's waits for the app's preferences.
 
-`linux/tests/test_hotkey_profiles.py` changes its pins: `always` and `requires` are allowed only in rules whose `mode` is `once` or that set `onceFile`; every `requires` file must be under `/usr/share/`; RetroArch has three rules; PPSSPP has `controls.ini` and `ppsspp.ini`, still with no `ExternalDisplay`.
+`linux/tests/test_hotkey_profiles.py` changes its pins: `always` and `requires` are allowed only in rules whose `mode` is `once` or that set `onceFile`; every `requires` file must be under `/usr/share/`; RetroArch has three rules; PPSSPP has `controls.ini` and `ppsspp.ini`, still with no `ExternalDisplay`. The general pins cover YabaSanshiro 2's rule once #119 adds it; #119 adds its own pin for that rule. If #119 merges first, this PR's pins must pass with its rule present; if this PR merges first, #119 rebases onto the `once` mode it needs.
 
 ### 4. With the plane hook's global shaders
 
-The two do not conflict in code: the emulator filters its own picture, and the hook's global shader (`docs/linux/global-shaders.md` 3.1) shades the frame the emulator flips. With a Global Shader on, the picture is filtered twice. 4:3 and 8:7 Cropped with Sharpen Pixels off resample it once more (slightly softer); with Sharpen Pixels on, the shared grid detector already recognises sharp bilinear grids (`PG_SHARP`, CU-W40-C5-1). Android has the same result and owner54-6 says "use one or the other". Linux keeps Android's behaviour: the rules do not look at Global Shaders, and PARITY records the shared note.
+The two do not conflict in code: the emulator filters its own picture, and the hook's global shader (`docs/linux/global-shaders.md` 3.1) shades the frame the emulator flips. With a Global Shader on, the picture is filtered twice. 4:3 and 8:7 Cropped with Sharpen Pixels off resample it once more (slightly softer); with Sharpen Pixels on, the shared grid detector already recognises sharp bilinear grids (`PG_SHARP`, CU-W40-C5-1). Android has the same result and owner54-6 says "use one or the other". Linux keeps Android's behaviour: the setting is applied once regardless of a Global Shader, the rules do not look at Global Shaders, and PARITY records the shared note.
 
 ## Dependencies
 
-- Open PRs #110-#113 (SYNC54) are the base; #114 (patch series) is in that base.
-- Open PR #119 (YabaSanshiro 2 on Linux) owns `mods/hotkeys/linux/yabasanshiro2.json` (open question 2).
+- Open PRs #110-#113 (SYNC54) must merge into `linux-next` first (owner: "Wait for SYNC54"); #114 (patch series) comes with them. This PR is then based on `linux-next`.
+- Open PR #119 (YabaSanshiro 2 on Linux) owns `mods/hotkeys/linux/yabasanshiro2.json` and carries YabaSanshiro 2's rule. Its rule needs the `once` mode this PR brings, so #119's rule lands after this PR, or #119 rebases onto it.
 - Plan item 3 (Build the v1 emulator set): the rules only matter for emulators the image ships.
 - Plan item 11 (Button Map for the Flycast and Mupen64Plus standalones) may touch Button Map code near owner54's change; whichever lands second rebases.
 
 ## Risks
 
-- A sync this late in the stack adds review load to #110-#113's base. Keeping it a separate PR keeps their reviews closed.
+- Waiting for SYNC54 delays the feature until #110-#113 merge, and `linux-next` may move in the meantime, so the merge may meet conflicts outside `nano/` that SYNC54 did not. They are settled with the same rule as CU-SYNC54-1.
+- If #110-#113 are squash-merged, e71728c4 is not an ancestor of `linux-next` and a plain `git merge` picks an older base (section 1 says how to handle it).
 - PPSSPP's `PostShader1` is replaced once whatever it held, so a user's chain loses its first shader (nano-144's known trade-off, round 2).
 - RetroArch's `global.glslp` applies to every core with no per-core or per-game preset, including cores whose picture the owner may not want filtered (arcade vector cores). The same is true on Android.
 - If the shader path in the pinned archive differs, `requires` fails and nothing is set: safe, but the feature is silently absent. The package test below catches it.
@@ -95,16 +96,17 @@ The two do not conflict in code: the emulator filters its own picture, and the h
 1. Fresh image, first RetroArch game: the picture is sharp bilinear; RetroArch's Shaders menu shows the global preset.
 2. Turn the shader off in RetroArch and save; restart the device and launch again: it stays off.
 3. First PPSSPP game at 1x: Settings > Graphics shows Sharp Bilinear Upscaler as the first post-shader; remove it; it stays removed after a restart.
-4. With #119: first Saturn game in YabaSanshiro 2 uses the custom shader; change the filter in the ini; it stays.
+4. Once #119 with its rule is in: first Saturn game in YabaSanshiro 2 uses the custom shader; change the filter in the ini; it stays.
 5. Global Shader CRT Simple on over a RetroArch game: both apply; no crash.
 6. Button Map on a pad with no binds opens on the table; leader lines are visibly thicker.
 
 ## Acceptance criteria
 
-- [ ] The PR is based on `origin/sync54-top` and merges nano-144 614ef51b with `import-patch --old e71728c4`; `regen --check` passes.
+- [ ] The PR is cut only after #110-#113 have merged, is based on `linux-next`, and merges nano-144 614ef51b with `import-patch --old e71728c4`; `regen --check` passes.
 - [ ] `NanoProvisionFile` has `once`, `onceFile` and `json_keys`, with nano-144's tests.
 - [ ] `shadersInPlace` runs only with `androidSteps`; `NanoAppRefresh` is firmware-only behind the Apps seam.
-- [ ] Linux RetroArch and PPSSPP rules as in section 3; YabaSanshiro 2's rule in this PR or in #119.
+- [ ] Linux RetroArch and PPSSPP rules as in section 3; YabaSanshiro 2's rule is in #119, not in this PR.
+- [ ] No rule checks Global Shaders: the defaults are set once regardless, as on Android.
 - [ ] `test_hotkey_profiles.py` pins updated as in section 3.
 - [ ] DECISIONS has a CU-SYNC5x entry for this sync; PARITY and FEATURE-GAPS rows for owner54 and owner54-7 updated (owner54-7 N/A on Linux).
 - [ ] Host suites pass (`tests/run.sh nano`, `tests/run.sh linux`, `tests/run.sh cxx`); device checks recorded.
@@ -116,6 +118,8 @@ The two do not conflict in code: the emulator filters its own picture, and the h
 
 ## Open questions
 
-1. Base this PR on the SYNC54 stack top, or wait for #110-#113 to merge and base it on `linux-next`? Options: (a) stack on `sync54-top` now (default, recommended: the merge base e71728c4 is only on the stack); (b) wait.
-2. Where does YabaSanshiro 2's Linux rule go? Options: (a) into #119, if it is still open, so the emulator and its default land together (recommended); (b) into this PR, rebased on #119; (c) a third small PR. Default: (a).
-3. Should Linux skip setting the emulators' sharp bilinear while a Global Shader is on, to avoid filtering twice? Options: (a) keep Android's behaviour, set once regardless (default, recommended: parity, and the setting is a one-time default); (b) a Linux-only `requires` on Global Shaders being off, which would differ from Android.
+- Settled (owner, 2026-12-20): "Wait for SYNC54". The PR is built after #110-#113 merge into `linux-next` and is based on `linux-next`; the merge still uses `import-patch --old e71728c4`.
+- Settled (same as Android): YabaSanshiro 2's rule goes with #119, so the emulator and its default land together.
+- Settled (same as Android): the sharp bilinear defaults are applied once regardless of a Global Shader; owner54-6's "use one or the other" note goes in PARITY.
+
+None open.
