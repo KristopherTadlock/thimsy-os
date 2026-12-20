@@ -998,7 +998,7 @@ when the hook's `# thimsy-hook-actions:` line lists `perf-max` (`Cap::CpuProfile
 is on, the RTC is written from the system clock when the session stops (at power-off), so the time
 ntpd kept survives a power cycle.
 
-**Swap.** `D15swap` (deferred, after `D10cards`) makes `/storage/.config/thimsy/swapfile` on the data
+**Swap.** `D15swap` (deferred, after `D10cards`) makes `/storage/.config/thimsy/root/swapfile` on the data
 partition (ext4, `fallocate`, `mkswap`, `swapon`) at the size the key asks, or at what the partition
 can spare: a quarter of it (at least 64 MiB) stays free, in steps of 64 MiB, and under 64 MiB is no
 swap. An unchanged size is only turned on again. `0` turns it off and deletes it; `rcK`'s
@@ -1483,7 +1483,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery module's notice for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/{charging,lock,unlock}.wav` | read: the Sounds module's sounds (AOSP's, `ATTRIBUTION.md` there; not imported yet) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
-| `/storage/.config/thimsy/swapfile`, `swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
+| `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
