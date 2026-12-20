@@ -58,6 +58,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoBacklight.h"
 #include "NanoDeviceKeys.h"
 #include "NanoIdlePolicy.h"
+#include "platform/seams/TouchViz.h"   // who draws Show Touches / Pointer Location (parity-13)
 #include "NanoMenu.h"
 #include "NanoHotkeys.h"   // nanohotkeys::arcadeRemap before a RetroArch launch
 #include "NanoScreenCal.h"
@@ -1021,16 +1022,10 @@ void NanoMenu::idleSleepTick() {
 
     const bool owns = nanoidle::ownsTimeout(mOverlayMode);
     publishOwnTimeout(nanoidle::pinsForOwnTimer(owns, st));
-    if (!owns) {
-        idleUndim();   // the home went over to SurfaceFlinger while dimmed
-        return;
-    }
-    if (mInDrmSleep.load(std::memory_order_relaxed)) return;
-    if (!property_get_bool("sys.boot_completed", false)) return;   // settings + PowerManager not up
-
-    // The setting is read through the settings shell (a popen), never on the
-    // render thread: refresh it from a short-lived worker every 15 s so a change
-    // made in Display Settings takes effect within that.
+    // The settings are read through the settings shell (a popen), never on the
+    // render thread: refresh them from a short-lived worker every 15 s so a change
+    // made in Settings takes effect within that. Developer Options ride along
+    // (parity-13), including for the overlay, whose parked touch layer reads them.
     const int64_t nowMs = android::uptimeMillis();
     if ((mIdleSleepTimeoutMs.load() == -2 || nowMs - mIdleSleepReadMs >= 15000)
         && !mIdleSleepReading.exchange(true)) {
@@ -1039,9 +1034,20 @@ void NanoMenu::idleSleepTick() {
             std::string v = readSettingValue(SettingSource::kSystem, "screen_off_timeout", "60000");
             // -1 (nano's Never) and Integer.MAX_VALUE (Android's Never) both disable it.
             mIdleSleepTimeoutMs.store(nanoidle::timeoutFromSetting(atoll(v.c_str())));
+            mStayAwakeSetting.store(nanoidle::stayAwakeSettingOn(
+                readSettingValue(SettingSource::kGlobal, "stay_on_while_plugged_in", "0")));
+            mShowTouches.store(readSettingValue(SettingSource::kSystem, "show_touches", "0") == "1");
+            mPointerLocation.store(
+                readSettingValue(SettingSource::kSystem, "pointer_location", "0") == "1");
             mIdleSleepReading.store(false);
         }).detach();
     }
+    if (!owns) {
+        idleUndim();   // the home went over to SurfaceFlinger while dimmed
+        return;
+    }
+    if (mInDrmSleep.load(std::memory_order_relaxed)) return;
+    if (!property_get_bool("sys.boot_completed", false)) return;   // settings + PowerManager not up
     const int64_t timeoutMs = mIdleSleepTimeoutMs.load();
     if (timeoutMs <= 0) { idleUndim(); return; }   // unknown yet, or Never
 
@@ -1054,6 +1060,12 @@ void NanoMenu::idleSleepTick() {
     st.powerPress = mPowerPressTime != 0;
     st.setupWizard = mSetupWizardActive;
     st.drasticParked = mDrasticParked.load(std::memory_order_relaxed);
+    // Stay Awake While Charging (parity-13): outside power at most once a second (a sysfs read).
+    if (mStayAwakeSetting.load() && nowMs - mExternalPowerReadMs >= 1000) {
+        mExternalPowerReadMs = nowMs;
+        mExternalPowerCached = nanoplat::get().power->externalPower();
+    }
+    st.stayAwakeOnPower = mStayAwakeSetting.load() && mExternalPowerCached;
     st.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
     st.mediaPlaying = property_get_bool("sys.gammaos.nano.media_playing", false);
     static bool sIdleSleepUnfocused = false;
@@ -1109,6 +1121,40 @@ void NanoMenu::idleDim() {
     if (halLevel < 1) halLevel = 1;
     setBrightnessViaHal(halLevel);
     ALOGI("NanoMenu: screen timeout near -> dimmed to %d (level %d)", level, mBrightness);
+}
+
+// A Developer Options row's write applies at once (parity-13), not at the 15 s refresh.
+void NanoMenu::noteDeveloperOptionWrite(const std::string& key, const std::string& val) {
+    if (key == "stay_on_while_plugged_in")
+        mStayAwakeSetting.store(nanoidle::stayAwakeSettingOn(val));
+    else if (key == "show_touches")
+        mShowTouches.store(val == "1");
+    else if (key == "pointer_location")
+        mPointerLocation.store(val == "1");
+}
+
+// The home/menu contacts into the Show Touches / Pointer Location model, at a SYN_REPORT,
+// in panel pixels after the existing touch mounting (touchMapRaw), so the dots land under
+// the finger in every rotation. Only where Nano draws them (the seam).
+void NanoMenu::touchVizFeed(int fd) {
+    if (!nanoseam::touchviz::nanoDraws()) return;
+    if (!mShowTouches.load() && !mPointerLocation.load()) return;
+    TouchPanel& p = touchPanel(fd);
+    if (!p.direct) return;
+    const int64_t nowMs = android::uptimeMillis();
+    for (int slot = 0; slot < kTouchSlots; slot++) {
+        const bool down = p.mt ? p.id[slot] >= 0 : (slot == 0 && p.btn);
+        const bool was = mTouchViz.contact(slot).down;
+        if (down) {
+            float px, py;
+            if (!touchMapRaw(p.sx[slot], p.sy[slot], px, py)) continue;
+            if (was) mTouchViz.move(slot, px, py, nowMs);
+            else mTouchViz.down(slot, px, py, nowMs);
+        } else if (was) {
+            mTouchViz.up(slot, nowMs);
+        }
+    }
+    mDisplayDirty = true;
 }
 
 void NanoMenu::idleUndim() {
@@ -3717,6 +3763,7 @@ void NanoMenu::pollInput() {
                 // A fresh press drops a deferred DSi press left from an earlier gesture (once the panel
                 // state for this report is in mTouchDown).
                 touchPanelsMirror();
+                touchVizFeed(fd);   // Show Touches / Pointer Location (parity-13)
                 if (mTouchDown && !mTouchWasDown) mNdsDragMode = 0;
                 if (mPromptUp) promptTouchFrame();   // a Nano pop-up takes the touch
                 else if (dockNoticeShowing()) dockNoticeTouchFrame();   // so does a dock notice: a tap closes it

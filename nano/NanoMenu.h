@@ -46,6 +46,7 @@
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
 #include "NanoTouch.h"
+#include "NanoTouchViz.h"   // Show Touches / Pointer Location model (parity-13)
 #include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
 #include "NanoDisplayTarget.h"   // touchRoute, where the touchscreen's touches go
 #include "NanoAudio.h"
@@ -3127,6 +3128,15 @@ private:
     // there, since it sees none of the home's d-pad, stick or touch motion), the boot intro and
     // its disclaimer included. Cached value in ms, -1 = Never, -2 = not read yet.
     std::atomic<int64_t> mIdleSleepTimeoutMs{-2};
+    // Developer Options (parity-13): Stay Awake While Charging, Show Touches and Pointer
+    // Location, refreshed by idleSleepTick's 15 s worker and set at once by a row's write
+    // (noteDeveloperOptionWrite). Outside power is cached for a second (a sysfs read).
+    std::atomic<bool>    mStayAwakeSetting{false};
+    std::atomic<bool>    mShowTouches{false};
+    std::atomic<bool>    mPointerLocation{false};
+    bool                 mExternalPowerCached = false;
+    int64_t              mExternalPowerReadMs = 0;
+    void noteDeveloperOptionWrite(const std::string& key, const std::string& val);
     std::atomic<bool>    mIdleSleepReading{false};
     int64_t              mIdleSleepReadMs = 0;      // uptime of the last cache refresh
     bool                 mIdleDimmed = false;       // Nano's own timer dimmed the backlight
@@ -3859,6 +3869,22 @@ private:
     void renderBanner();                     // over Nano's screens (not over the Quick Menu)
     nanoprompt::Rect drawBanner();           // returns the box drawn
     void bannerParkedTick();                 // the overlay parked behind an app
+    // Show Touches / Pointer Location (parity-13, NanoTouchViz.h): drawn by Nano only where
+    // the seam says so (Linux; Android's framework draws them). touchVizFrame is last in a
+    // home/menu frame; touchVizParkedTick draws over a running game on the parked layer,
+    // sharing its frame with the banner, from a read-only, ungrabbed touchscreen fd.
+    nanotouchviz::Model mTouchViz;
+    int      mTouchVizFd = -1;               // parked: the touchscreen, read-only, no grab
+    int      mTouchVizSlot = 0;
+    int      mTouchVizMinX = 0, mTouchVizMaxX = 0, mTouchVizMinY = 0, mTouchVizMaxY = 0;
+    bool     mTouchVizLayerShown = false;
+    int64_t  mTouchVizDrawMs = 0;            // parked draws capped at 30/s
+    bool     mTouchVizGrabLogged = false;
+    void touchVizFeed(int fd);               // home/menu contacts into the model (SYN_REPORT)
+    void touchVizFrame();                    // draw over the current frame
+    void drawTouchViz();                     // the discs / crosshairs / trails / bar
+    void touchVizParkedTick();               // over a game, next to bannerParkedTick
+    int  touchVizParkedFd();                 // the fd the parked wait also waits on, or -1
     void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer
     void bannerLayerRelease(bool hide);      // the parked layer is no longer the banner's
     bool quickMenuShowing() const;           // the Quick Menu is on screen (not a parked category)

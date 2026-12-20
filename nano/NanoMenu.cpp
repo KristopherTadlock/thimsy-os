@@ -4157,6 +4157,7 @@ if (sRingPrimedCount >= 2) {
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
                 bannerParkedTick();   // an app's toast or a notice over the app, layer only (NanoMenuRender.cpp)
+                touchVizParkedTick(); // Show Touches / Pointer Location over the game (parity-13)
                 // A platform that lights a two-panel device's bottom panel itself (Linux's overlay on its lease,
                 // CU-DUAL-PANEL-7): whether the overlay holds it now, which render()'s dualPanelTick asks
                 // only while the overlay draws. Android's poll never reports a change.
@@ -4466,7 +4467,11 @@ if (sRingPrimedCount >= 2) {
                 static uint32_t sShowSerial = 0;
                 if (!sShowPi)
                     sShowPi = __system_property_find("sys.gammaos.nano.show_overlay");
-                if (sShowPi) {
+                const int touchVizFd = touchVizParkedFd();   // parity-13: a touch wakes the parked wait
+                if (touchVizFd >= 0) {
+                    pollfd pfd{touchVizFd, POLLIN, 0};
+                    poll(&pfd, 1, 250);   // the same 250 ms safety re-poll, woken by touch
+                } else if (sShowPi) {
                     // Block until the property's serial advances past the last one
                     // we observed (or 250ms). sShowSerial starts at 0, so the first
                     // wait returns at once and hands back the live serial via the

@@ -13205,6 +13205,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     const std::string v = opts[mPs3DlgSel].value;
                     hotkeyTakeButton(b, v);
                     writeSettingValue(b->source, b->key, v);
+                    noteDeveloperOptionWrite(b->key, v);   // parity-13: applies at once
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
                     // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3.
                     if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))
