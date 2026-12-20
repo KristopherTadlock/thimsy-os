@@ -337,6 +337,18 @@ class CommittedRecipes(unittest.TestCase):
         self.assertEqual([e for mk in sorted((LINUX / "package").glob("*/*.mk"))
                           for e in hard_coded_build_dir(mk)], [])
 
+    def test_tag_pins_name_their_tag(self):
+        # The packages pinned from a movable git tag to its commit (flycast
+        # and PPSSPP have their own tests): a full commit, and the recipe
+        # names the tag it came from, so the pin stays tied to that tag.
+        for pkg, tag in (("thimsy-gptokeyb2", "2026.02.28-2309"),
+                         ("lzma-sdk", "android-14.0.0_r1"),
+                         ("thimsy-ziparchive", "android-14.0.0_r1")):
+            version = lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[lp.prefix_of(pkg) + "_VERSION"]
+            self.assertRegex(version, r"^[0-9a-f]{40}$", pkg)
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            self.assertIn(tag + " tag's commit", mk, pkg)
+
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
         for pkg in ("thimsy-gptokeyb", "thimsy-gptokeyb2"):
             prefix = lp.prefix_of(pkg)

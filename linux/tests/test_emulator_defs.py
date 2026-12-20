@@ -471,7 +471,11 @@ class StandalonesTest(unittest.TestCase):
 
     def test_the_packages_install_what_the_definitions_start(self):
         fly = (PACKAGES / "flycast" / "flycast.mk").read_text(encoding="utf-8")
-        self.assertRegex(fly, r"FLYCAST_VERSION = [0-9a-f]{40}")   # the v2.7 tag's commit, pinned
+        # Pinned to the Android app's Flycast 2.7 tag's commit, not the movable
+        # tag: a full commit, and the recipe names the tag it came from (as PPSSPP's
+        # test does), so a pin to the wrong commit cannot pass as any 40 hex digits.
+        self.assertRegex(fly, r"FLYCAST_VERSION = [0-9a-f]{40}")
+        self.assertIn("v2.7 tag's commit", fly)
         self.assertIn("-DLIBRETRO=OFF", fly)
         self.assertIn("-DUSE_GLES=ON", fly)
         self.assertIn("-DUSE_VULKAN=OFF", fly)
