@@ -314,6 +314,7 @@
   "@detectStopped": {
     "description": "Connect and Review: the device watch (detect --watch) ended by itself; a Try again button follows."
   },
+  "errCheckNoHash": "The check did not report the image's hash, so a write cannot be bound to the image that was checked. Nothing was approved; check again.",
   "errTitleDeviceNotFound": "The device wasn't found",
   "errTitleWrongDevice": "This firmware doesn't match the connected device",
   "errTitleDownloadFailed": "A download failed",
@@ -425,6 +426,8 @@
   "@linuxCardChecked": {"placeholders": {"games": {"type": "String"}}},
   "linuxEraseConfirm": "Erase everything on {drive} ({size}) and write the boot card",
   "@linuxEraseConfirm": {"placeholders": {"drive": {"type": "String"}, "size": {"type": "String"}}},
+  "linuxCardNoSerial": "This drive reports no serial number, so the write cannot tell this card from another card of the same size. Do not swap cards between the check and the write.",
+  "linuxCardReaderSerial": "The serial number this drive reports may be the card reader's, not the card's, so the write may not tell this card from another card of the same size in the same reader. Do not swap cards between the check and the write.",
   "linuxWriteCard": "Erase and write card",
   "linuxCardWritten": "Boot card written and checked",
   "linuxCardWrittenBody": "The image was read back and verified. The games drive is {games}; on a first boot the device is intended to format it and copy the pack-in games onto it. Eject the card safely before removing it.",
@@ -441,6 +444,7 @@
   "linuxPrepareStorage": "Prepare storage",
   "linuxStoragePreviewDone": "Preview only: nothing was written.",
   "linuxStorageDone": "Storage prepared",
+  "linuxStorageNoRootId": "This card folder reports no identity, so preparing cannot tell this card from another card mounted at the same place. Do not swap cards between the preview and preparing.",
   "linuxStorageReport": "Folders made: {folders} · copied: {copied} · already there: {kept} · your changed files kept: {changed} · not placed: {unplaced}",
   "@linuxStorageReport": {"placeholders": {"folders": {"type": "String"}, "copied": {"type": "String"}, "kept": {"type": "String"}, "changed": {"type": "String"}, "unplaced": {"type": "String"}}},
   "linuxStorageKeptChanged": "Kept as yours (different from what the installer wrote):",

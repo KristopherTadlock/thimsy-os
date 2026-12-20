@@ -535,6 +535,7 @@ String errorMessage(AppLocalizations l, ErrorEvent e) {
     'cancelled' => l.errCancelled,
     'no_answer' => l.errNoAnswer,
     'detect_stopped' => l.detectStopped,
+    'check_no_hash' => l.errCheckNoHash,
     _ => e.message,
   };
 }

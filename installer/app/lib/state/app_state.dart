@@ -484,6 +484,13 @@ class AppState extends ChangeNotifier {
   /// A real write may start: checked inputs, erase confirmed, not busy.
   bool get canWriteCard => cardChecked && cardEraseConfirmed && !busy;
 
+  /// Whether the check reported a drive serial. Even when it did, the
+  /// serial may be the USB reader's rather than the card's (the usual
+  /// Linux path), so the screen warns either way not to swap cards
+  /// between the check and the write.
+  bool get checkedCardSerialReported =>
+      _checkedCardSerial != null && _checkedCardSerial!.isNotEmpty;
+
   /// Prepare storage inputs (mounted folders; the optional three may be
   /// left empty). Changing any of them drops the last report, so a
   /// preview is never read as belonging to other folders.
@@ -513,6 +520,13 @@ class AppState extends ChangeNotifier {
       storageRoot.trim().isNotEmpty && _previewedStorageKey == _storageKey;
 
   bool get canPrepareStorage => storagePreviewed && !busy;
+
+  /// Whether the preview reported a root identity. When it did not,
+  /// preparing binds only to "still no identity", so a different card
+  /// mounted at the same path would not be refused; the screen warns
+  /// not to swap cards between the preview and preparing.
+  bool get previewedStorageRootIdReported =>
+      _previewedStorageRootId != null && _previewedStorageRootId!.isNotEmpty;
 
   /// Preseed inputs: the mounted data root and the replace choice.
   String preseedRoot = '';
@@ -1207,6 +1221,13 @@ class AppState extends ChangeNotifier {
     // The write repeats the checked drive's serial (empty when the
     // check reported none); the check itself binds to nothing.
     final confirmSerial = dryRun ? null : (_checkedCardSerial ?? '');
+    // The write is bound to the image the check hashed. A check that
+    // reported no hash approves nothing (below), so this is only a
+    // guard: never start a write that would omit --expect-sha256 and
+    // run unbound.
+    if (!dryRun && (_checkedImageSha == null || _checkedImageSha!.isEmpty)) {
+      return;
+    }
     final expectSha256 = dryRun ? null : _checkedImageSha;
     // Every run spends the approval: a failed/cancelled re-check or a
     // finished write leaves nothing writable until a fresh check passes
@@ -1240,9 +1261,22 @@ class AppState extends ChangeNotifier {
         // The approval carries the checked drive's serial, so the
         // write is bound to that drive, not just its path and size.
         if (dryRun && cardRun.ok && _cardKey == key) {
-          _checkedCardKey = key;
-          _checkedCardSerial = cardRun.result?.str('drive_serial');
-          _checkedImageSha = cardRun.result?.str('image_sha256');
+          final sha = cardRun.result?.str('image_sha256');
+          if (sha == null || sha.isEmpty) {
+            // The dry run always hashes the image it checked, so a
+            // check with no hash is not one this app can bind a write
+            // to: it approves nothing, and says why, instead of the
+            // write silently omitting --expect-sha256.
+            cardRun.error = const ErrorEvent(
+              code: 'check_no_hash',
+              message: 'the check reported no image_sha256',
+              local: true,
+            );
+          } else {
+            _checkedCardKey = key;
+            _checkedCardSerial = cardRun.result?.str('drive_serial');
+            _checkedImageSha = sha;
+          }
         }
         notifyListeners();
       },

@@ -279,6 +279,22 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
             title: l.linuxAdoptedNote,
           ),
         ],
+        // The write binds to the drive's path and exact size, and to
+        // its serial only as far as that serial is the card's: with no
+        // serial reported, or a USB reader's serial (the usual Linux
+        // path), a same-size card swapped in since the check would be
+        // erased instead. Say so next to the erase confirmation.
+        if (s.cardChecked) ...[
+          const SizedBox(height: 12),
+          Notice(
+            key: const ValueKey('card-swap-warning'),
+            icon: Icons.warning_amber_outlined,
+            title: s.checkedCardSerialReported
+                ? l.linuxCardReaderSerial
+                : l.linuxCardNoSerial,
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ],
         const SizedBox(height: 8),
         CheckboxListTile(
           key: const ValueKey('card-erase-confirm'),
@@ -371,6 +387,18 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           enabled: !busy,
           onChanged: s.setStorageBios,
         ),
+        // The same unbound swap as the card write, one step down: a
+        // preview that reported no root identity binds preparing only
+        // to "still no identity" at this path.
+        if (s.storagePreviewed && !s.previewedStorageRootIdReported) ...[
+          const SizedBox(height: 12),
+          Notice(
+            key: const ValueKey('storage-swap-warning'),
+            icon: Icons.warning_amber_outlined,
+            title: l.linuxStorageNoRootId,
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           children: [
