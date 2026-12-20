@@ -135,16 +135,26 @@ bool giveFileIn(const std::string& dir, const std::string& name, uid_t uid, gid_
     }
     const std::string path = dir + "/" + name;
     // A name planted in the folder (a link, a FIFO, a folder, a hard link
-    // to another file) is dropped and the file remade, once: refusing it
-    // would leave that log unmade until the folder is cleared, and the
-    // name is the session's to repair in a folder only its owner writes.
-    // Dropping a hard link removes only this name; the other file keeps
+    // to another file, or a regular file of somebody else's renamed in:
+    // the folder's owner can rename a root file from a neighbouring
+    // folder it may write, e.g. /run/thimsy/props, into log/nano) is
+    // dropped and the file remade, once: refusing it would leave that
+    // log unmade until the folder is cleared, and the name is the
+    // session's to repair in a folder only its owner writes. Dropping a
+    // hard link or a renamed file removes only this name; the file keeps
     // its owner and mode, which the descriptor checks below never reach.
-    // A second planted name in a row is refused: the owner is swapping
-    // names under the session, and no log is worth chasing it.
+    // Ownership is changed only on a file this call created (O_EXCL) or
+    // one already uid's: an existing file of another owner's is never
+    // handed over, however it got its one name. A second planted name in
+    // a row is refused: the owner is swapping names under the session,
+    // and no log is worth chasing it.
     for (int attempt = 0; attempt < 2; attempt++) {
-        const int fd = openat(dfd, name.c_str(),
-                              O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, mode);
+        int fd = openat(dfd, name.c_str(),
+                        O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
+                        mode);
+        bool created = fd >= 0;
+        if (fd < 0 && errno == EEXIST)
+            fd = openat(dfd, name.c_str(), O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
         if (fd < 0) {
             const int e = errno;
             // ELOOP a link, ENXIO a FIFO with no reader, EISDIR a folder.
@@ -162,6 +172,9 @@ bool giveFileIn(const std::string& dir, const std::string& name, uid_t uid, gid_
         } else if (!S_ISREG(st.st_mode) || st.st_nlink != 1) {
             planted = true;
             ok = refuse(err, path + " is not a regular file with one name");
+        } else if (!created && st.st_uid != uid) {
+            planted = true;
+            ok = refuse(err, path + " is another owner's file, not " + std::to_string(uid) + "'s log");
         } else if ((st.st_uid != uid || st.st_gid != gid) && fchown(fd, uid, gid) != 0) {
             ok = fail(err, "chown " + path, errno);
         } else if ((st.st_mode & 07777) != mode && fchmod(fd, mode) != 0) {
