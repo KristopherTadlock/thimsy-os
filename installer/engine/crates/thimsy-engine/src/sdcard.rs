@@ -628,6 +628,65 @@ pub fn check_image_sha256(image: &mut File, expected: &str, rep: &Reporter) -> R
     Ok(got)
 }
 
+/// Drops the OS page/buffer cache for `disk` so the read-back verify
+/// reads the card, not the bytes just written through the same fd: a
+/// fake-capacity card that silently drops writes would otherwise
+/// verify from cache. The caller has `sync_all`ed first, so the pages
+/// are clean and droppable. On Linux a block device gets BLKFLSBUF
+/// (flush the buffer cache) and every target gets
+/// `posix_fadvise(POSIX_FADV_DONTNEED)`; a block device whose
+/// BLKFLSBUF fails is a verify failure, never a pass from cache. On
+/// macOS `F_NOCACHE` makes the following reads bypass the cache.
+/// Other hosts have no real-card write yet (see [`check_target`]), so
+/// there is nothing to invalidate there.
+fn invalidate_card_cache(disk: &File) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        use std::os::unix::io::AsRawFd;
+        let fd = disk.as_raw_fd();
+        // SAFETY: fd is the open card handle; fadvise/ioctl only
+        // advise/flush the cache for it.
+        unsafe {
+            libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+        }
+        let is_block = disk
+            .metadata()
+            .map(|m| m.file_type().is_block_device())
+            .unwrap_or(false);
+        if is_block {
+            // BLKFLSBUF: _IO(0x12, 97), flush the buffer cache.
+            const BLKFLSBUF: libc::c_ulong = 0x1261;
+            // SAFETY: as above; BLKFLSBUF takes no argument.
+            let rc = unsafe { libc::ioctl(fd, BLKFLSBUF) };
+            if rc != 0 {
+                return Err(EngineError::new(
+                    Code::VerifyFailed,
+                    format!(
+                        "could not flush the card's cache before checking it: {}",
+                        std::io::Error::last_os_error()
+                    ),
+                )
+                .into());
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: fd is the open card handle; F_NOCACHE only sets
+        // the cache policy for reads through it.
+        unsafe {
+            libc::fcntl(disk.as_raw_fd(), libc::F_NOCACHE, 1);
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = disk;
+    }
+    Ok(())
+}
+
 /// Streams `image` onto `disk`, finalizes the GPT for a card of
 /// `card_bytes`, and reads the image region back to verify it. The caller
 /// has already passed [`check_target`]; `disk` is opened read/write.
@@ -665,7 +724,11 @@ pub fn write_linux_card(
     }
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
-    let image_sha256 = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let image_sha256 = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
     if let Some(expected) = expected_sha256 {
         // Already checked before the write; a mismatch now means the
         // image file changed while it was being written.
@@ -681,6 +744,8 @@ pub fn write_linux_card(
     let (first, last, adopted) = finalize_linux_card(disk, card_bytes)?;
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
+    // Read the card back, not the page cache the writes just filled.
+    invalidate_card_cache(disk)?;
 
     rep.stage("verify_card", "Checking the card");
     // The GPT sectors changed by design; verify everything else of the
@@ -1321,7 +1386,9 @@ mod tests {
     /// rewrote, and refuse nothing else.
     #[test]
     fn write_linux_card_end_to_end() {
-        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
         let mut img = linux_image_sized(12, [1, 2, 4, 2, 1]);
         // genimage's protective entry: CHS filled, start 1, size the image.
         img[446 + 1] = 0x00;
@@ -1376,13 +1443,18 @@ mod tests {
     /// A wrong expected hash refuses before the card is touched.
     #[test]
     fn write_linux_card_refuses_a_wrong_expected_hash_before_erasing() {
-        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
         let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
         let image_path = d.path().join("image.img");
         std::fs::write(&image_path, &img).unwrap();
         let card_path = d.path().join("card.img");
         std::fs::write(&card_path, vec![0xa5; MIB as usize]).unwrap();
-        let card = std::fs::OpenOptions::new().write(true).open(&card_path).unwrap();
+        let card = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&card_path)
+            .unwrap();
         card.set_len(128 * MIB).unwrap();
         drop(card);
         let mut image = File::open(&image_path).unwrap();
