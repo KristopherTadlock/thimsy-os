@@ -749,6 +749,12 @@ enum class Cap {
     // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
     // DECISIONS.md CU-DUAL-PANEL-3).
     ControlCenter,
+    // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
+    // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
+    // sys.gammaos.nano.force_orientation). The firmware: WindowManagerService reads the key.
+    // Linux: the app-orientation marker, installed by the package that turns the output (parity
+    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
+    AppOrientation,
     Count                // not a capability: how many there are
 };
 

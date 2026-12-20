@@ -4420,11 +4420,15 @@ void NanoMenu::pollInput() {
                         // Pure PS3 XMB: R1 fast page-skips down through the focused item list.
                         if (mPs3Xmb && ps3TopScreenKind() == 0 && !mPs3OptActive && !mPs3DlgActive
                             && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(+1); break; }
-                        mQuickResumeEnabled = !mQuickResumeEnabled;
-                        property_set("persist.gammaos.nano.quick_resume",
-                                     mQuickResumeEnabled ? "1" : "0");
-                        mDisplayDirty = true;
-                        ALOGD("Quick Resume: %s", mQuickResumeEnabled ? "ON" : "OFF");
+                        // Quick Resume's R1 toggle, only where the platform has it
+                        // (Cap::QuickResume, as its rows); elsewhere R1 does nothing here.
+                        if (nanoplat::get().has(nanoplat::Cap::QuickResume)) {
+                            mQuickResumeEnabled = !mQuickResumeEnabled;
+                            property_set("persist.gammaos.nano.quick_resume",
+                                         mQuickResumeEnabled ? "1" : "0");
+                            mDisplayDirty = true;
+                            ALOGD("Quick Resume: %s", mQuickResumeEnabled ? "ON" : "OFF");
+                        }
                         break;
                     case BTN_TL2:
                         if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
