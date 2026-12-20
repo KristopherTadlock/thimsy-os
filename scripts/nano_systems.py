@@ -2,6 +2,7 @@
 """Writes GammaOS Nano's game systems file from mods/nano-systems.txt.
 
   nano_systems.py NANO_SYSTEMS_TXT CATALOG_DIR ICONS_DIR APPS_LIST RETROARCH_CORES_TXT OUT_JSON [PACKAGE...]
+  nano_systems.py --linux DEFS_DIR NANO_SYSTEMS_TXT CATALOG_DIR ICONS_DIR - - OUT_JSON
 
 Resolves each system's player in Nano's emulator catalog (CATALOG_DIR, the
 Daijisho platform definitions) the way Nano's emulator picker applies one: a
@@ -10,6 +11,14 @@ with the player's am start arguments. Fails when a core isn't in
 RETROARCH_CORES_TXT, an app isn't in APPS_LIST or the PACKAGEs (apps built
 into the image), an icon doesn't exist, or a system has no file extensions, so
 the list can't drift from what the image ships.
+
+With --linux DEFS_DIR (parity-02) the same list is generated for the Linux
+image from the same source: APPS_LIST and RETROARCH_CORES_TXT are not read
+(pass "-") and their checks are skipped; a system is kept only when a shipped
+emulator definition in DEFS_DIR (mods/emulators/*.json) lists its folder in
+"systems", and each dropped system is printed for the build log. Order,
+names, icons, extensions and player launch fields are Android's, as the
+starting point Nano's seeding then replaces with the image defaults.
 """
 
 import json
@@ -60,12 +69,26 @@ def read_cores(path):
     return cores
 
 
+def read_definition_systems(defs_dir):
+    """Every system folder a shipped emulator definition lists."""
+    systems = set()
+    for name in sorted(os.listdir(defs_dir)):
+        if name.endswith(".json"):
+            systems.update(json.load(open(os.path.join(defs_dir, name))).get("systems", []))
+    return systems
+
+
 def main():
-    txt, catalog_dir, icons_dir, apps_list, cores_txt, out, *builtin = sys.argv[1:]
+    argv = sys.argv[1:]
+    linux_defs = None
+    if argv[:1] == ["--linux"]:
+        linux_defs, argv = argv[1], argv[2:]
+    txt, catalog_dir, icons_dir, apps_list, cores_txt, out, *builtin = argv
     catalog = read_catalog(catalog_dir)
-    cores = read_cores(cores_txt)
-    packages = {line.split("|")[1] for line in open(apps_list)
-                if line.strip() and not line.startswith("#")} | set(builtin)
+    cores = set() if linux_defs else read_cores(cores_txt)
+    packages = set() if linux_defs else {line.split("|")[1] for line in open(apps_list)
+                                         if line.strip() and not line.startswith("#")} | set(builtin)
+    definition_systems = read_definition_systems(linux_defs) if linux_defs else None
 
     systems, errors = [], []
     for order, (n, rom_dir, f) in enumerate(parse(txt)):
@@ -84,7 +107,7 @@ def main():
             if "com.retroarch.aarch64/" in args and core:
                 system.update(launchType="libretro-core", package="", intentTemplate="",
                               coreSo=core.group(1) + "_libretro_android.so")
-                if core.group(1) not in cores:
+                if not linux_defs and core.group(1) not in cores:
                     errors.append(f"line {n}: core {core.group(1)} isn't in retroarch-cores.txt")
             else:
                 package = re.search(r"-n (\S+?)/", args).group(1)
@@ -95,7 +118,7 @@ def main():
             system.update(launchType="custom-package", package=f["package"], coreSo="",
                           intentTemplate=f["intent"])
             exts = f["exts"]
-        if system["package"] and system["package"] not in packages:
+        if not linux_defs and system["package"] and system["package"] not in packages:
             errors.append(f"line {n}: {system['package']} isn't installed by apps.list")
         system["extensions"] = exts.split(",")
         if not any(system["extensions"]):
@@ -108,6 +131,10 @@ def main():
         elif kind not in ("builtin", "retroarch"):
             errors.append(f"line {n}: unknown icon {f['icon']}")
         system["icon"] = {"ref": f["icon"], "tintR": 1, "tintG": 1, "tintB": 1}
+        if definition_systems is not None and rom_dir not in definition_systems:
+            print(f"linux: dropping {rom_dir} (no shipped emulator definition lists it)")
+            continue
+        system["order"] = len(systems)
         systems.append(system)
 
     if errors:

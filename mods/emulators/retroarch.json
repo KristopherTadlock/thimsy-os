@@ -5,10 +5,10 @@
   "kind": "retroarch",
   "packages": ["com.retroarch.aarch64", "com.retroarch"],
   "systems": [
-    "nes", "snes", "gb", "gbc", "gba", "n64", "nds", "genesis", "megadrive", "mastersystem", "gamegear",
+    "nes", "fds", "snes", "gb", "gbc", "gba", "n64", "nds", "genesis", "megadrive", "mastersystem", "gamegear",
     "segacd", "sega32x", "psx", "dreamcast", "ngp", "ngpc", "pico8", "pcengine", "atari2600", "atari5200",
     "atari7800", "atarilynx", "colecovision", "msx", "virtualboy", "wonderswan", "wonderswancolor", "3do",
-    "saturn", "fbneo", "arcade", "mame", "naomi", "atomiswave"
+    "saturn", "fbneo", "neogeo", "arcade", "mame", "naomi", "atomiswave", "pcenginecd"
   ],
   "extensions": "core_info",
   "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
@@ -35,6 +35,7 @@
   },
   "defaults": [
     {"system": "nes", "core": "fceumm"},
+    {"system": "fds", "core": "mesen"},
     {"system": "snes", "core": "snes9x"},
     {"system": "gb", "core": "sameboy"},
     {"system": "gbc", "core": "sameboy"},
@@ -56,6 +57,8 @@
     {"system": "ngp", "core": "mednafen_ngp"},
     {"system": "ngpc", "core": "mednafen_ngp"},
     {"system": "pcengine", "core": "mednafen_pce_fast"},
+    {"system": "pcenginecd", "core": "mednafen_pce_fast"},
+    {"system": "neogeo", "core": "fbneo"},
     {"system": "atari2600", "core": "stella"},
     {"system": "atari5200", "core": "a5200"},
     {"system": "atari7800", "core": "prosystem"},
