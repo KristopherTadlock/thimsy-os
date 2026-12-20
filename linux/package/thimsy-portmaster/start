@@ -21,8 +21,22 @@ cd "$PM_CONTROL" || exit 1
 # died over (or that were copied in by hand) are listed even if this run
 # never gets to its own merge; after, because the GUI may have installed
 # or removed ports. A merge failure never hides the GUI's own result.
+gui=
+forward_term() {
+	[ -n "$gui" ] && kill -TERM "$gui" 2>/dev/null
+	return 0
+}
 merge_gamelist() {
+	# The merge itself ignores TERM/INT/HUP: the stage's close sends TERM to
+	# the whole group, and its second group TERM (3 s after the first, on
+	# the hotkey/session close) would otherwise land while python is in the
+	# foreground after the GUI and kill the merge half-done. Python inherits
+	# the ignored dispositions. `close now`'s SIGKILL still cuts it; the
+	# next start's before-GUI merge covers that. The forwarding trap goes
+	# back up after, so a TERM while the GUI runs still reaches it.
+	trap '' TERM INT HUP
 	python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+	trap forward_term TERM INT HUP
 }
 merge_gamelist
 # The GUI runs in the background under a trap, not in the foreground with
@@ -32,14 +46,10 @@ merge_gamelist
 # ports installed in that session would stay unlisted. Trapped, the TERM
 # is forwarded to the GUI (it already has the group's; a TERM sent to this
 # shell alone still reaches it), the wait resumes until the GUI is really
-# gone, and the merge runs. The trap stays up through the merge, so a
-# second TERM cannot cut it either; only the stage's SIGKILL escalation
-# can, and the next start's merge before the GUI covers that.
-gui=
-forward_term() {
-	[ -n "$gui" ] && kill -TERM "$gui" 2>/dev/null
-	return 0
-}
+# gone, and the merge runs. Through the merge itself TERM is ignored
+# (merge_gamelist above), so the stage's second group TERM cannot cut
+# python either; only the stage's SIGKILL escalation can, and the next
+# start's merge before the GUI covers that.
 trap forward_term TERM INT HUP
 /bin/bash ./PortMaster.sh &
 gui=$!
