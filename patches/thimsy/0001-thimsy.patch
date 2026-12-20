@@ -147095,10 +147095,10 @@ index 00000000000..70237da3271
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
 new file mode 100644
-index 00000000000..d36e5e03dc2
+index 00000000000..0e4202fae04
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,92 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -147140,7 +147140,8 @@ index 00000000000..d36e5e03dc2
 +//   come from device.json's panels.touch, by video port (ro.thimsy.device.panels.touch.<port>), the
 +//   main panel's the top one as for the backlights; "" when the device names none.
 +// - A screenshot of the panel the app or game is on: the firmware's `screencap` of the content
-+//   display into /sdcard/Pictures/Screenshots. Linux has none yet, so the tile does not show.
++//   display into /sdcard/Pictures/Screenshots. Linux: the plane hook's copy of the content panel,
++//   into the same folder in internal storage (parity-09).
 +//
 +// readVolume, readPanelVolumes, setVolume, setPanelVolumes and screenshot may fork a shell and wait
 +// on a binder call on the firmware: a worker thread, or debounced (the Control Center sends a
