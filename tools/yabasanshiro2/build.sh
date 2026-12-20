@@ -73,7 +73,7 @@ while read -r file _; do
     *) echo "series: '$file' is not a patch name (NNNN-name.patch or .sh)" >&2; exit 1 ;;
   esac
   slug="${file#????-}"; slug="${slug%.*}"
-  case "$slug" in ''|*[!a-z0-9-]*) echo "series: '$file' is not a patch name (NNNN-name.patch or .sh)" >&2; exit 1 ;; esac
+  case "$slug" in ''|*[!a-z0-9_-]*) echo "series: '$file' is not a patch name (NNNN-name.patch or .sh)" >&2; exit 1 ;; esac
   [[ ! -L "$HERE/patches/$file" && -f "$HERE/patches/$file" ]] || { echo "series: $file is missing or not a regular file" >&2; exit 1; }
   patches+=("$file")
 done < "$HERE/patches/series"
