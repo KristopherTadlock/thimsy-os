@@ -202,12 +202,16 @@ fn plain_rel(rel: &str) -> bool {
     !rel.is_empty() && rel.split('/').all(plain_name)
 }
 
+/// What [`walk_files`] returns: (absolute, relative) pairs, and the
+/// relative names it skipped.
+type WalkedFiles = (Vec<(PathBuf, String)>, Vec<String>);
+
 /// Every regular file under `dir`, sorted, as (absolute, relative) pairs,
 /// plus what was skipped. Symlinks are not followed: a link on a card or
 /// in a user's folder must not pull the job outside it, and a skipped
 /// link is reported, not silently dropped. Non-UTF8 names are reported
 /// rather than mangled into a destination another file could claim.
-fn walk_files(dir: &Path) -> Result<(Vec<(PathBuf, String)>, Vec<String>)> {
+fn walk_files(dir: &Path) -> Result<WalkedFiles> {
     let mut out = Vec::new();
     let mut skipped = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -319,14 +323,26 @@ fn copy_via_temp(src: &Path, dest: &Path, rel: &str, src_hash: &str) -> Result<(
         to.sync_all()?;
         // Read back from the card, not the page cache the copy just
         // filled: a fake-capacity card that drops writes would
-        // otherwise hash-verify from cache (as in sdcard's verify).
+        // otherwise hash-verify from cache (as in sdcard's verify,
+        // whose fadvise is likewise checked: a failure is a verify
+        // failure, never a pass from cache).
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::io::AsRawFd;
             // SAFETY: `to` is the open temporary; fadvise only
-            // drops its clean cached pages.
-            unsafe {
-                libc::posix_fadvise(to.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
+            // drops its clean cached pages. It returns the error
+            // number directly (0 on success), not -1/errno.
+            let rc =
+                unsafe { libc::posix_fadvise(to.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+            if rc != 0 {
+                return Err(EngineError::new(
+                    Code::VerifyFailed,
+                    format!(
+                        "{rel}: could not drop the card's cache before checking it: {}",
+                        std::io::Error::from_raw_os_error(rc)
+                    ),
+                )
+                .into());
             }
         }
         drop(to);
