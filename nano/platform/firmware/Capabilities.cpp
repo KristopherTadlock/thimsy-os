@@ -109,6 +109,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::PerAppPadActions:    // the app in front's rules
         case Cap::SecondScreenApps:    // system_server's task move (NanoMoveApp.h)
         case Cap::ControlCenter:       // the overlay on the second panel's surface
+        case Cap::WirelessDebugging:   // Android's adb over Wi-Fi (parity-14)
             return true;
         case Cap::Count:
             return false;

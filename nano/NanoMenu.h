@@ -765,6 +765,11 @@ private:
     // Wireless Debugging: true (and the notice is shown) when the switch may not turn on because no
     // Wi-Fi network is joined. KEY is the setting's key, VAL the value about to be written.
     bool adbWifiRefused(const char* key, const std::string& val);
+    // USB / Wireless Debugging's credential rule (parity-14): turning either on with no
+    // password or key of the user's own opens the keyboard to set one, and APPLY (the
+    // switch's write) runs only once it is set. True when the gate took the toggle.
+    bool debugCredentialGate(const char* key, const std::string& val,
+                             std::function<void()> apply);
     void forgetWifiNetwork(int savedNetId);
     // Manage dialog for an already-saved network: Connect / Change Password /
     // Forget (Disconnect when connected). Opened from handleWifiScreenSelect

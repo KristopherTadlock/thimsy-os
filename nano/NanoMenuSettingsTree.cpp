@@ -1187,6 +1187,11 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
         mDisplayDirty = true;
         return;
     }
+    if (debugCredentialGate(n.key.c_str(), newVal,
+                            [this, nodeIdx] { settingsToggleValue(nodeIdx); })) {
+        mDisplayDirty = true;
+        return;
+    }
     // Use 24-Hour Format sets the clock's format as Setup's Time Format does: Nano's clocks, the XMB's
     // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
     if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);

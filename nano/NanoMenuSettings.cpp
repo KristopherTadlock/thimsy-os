@@ -50,6 +50,7 @@
 #include "NanoPlatform.h"
 #include "NanoSysInfo.h"   // System Information's System Software lines
 #include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
+#include "platform/seams/Debug.h"   // debugging credential rule (parity-14)
 #include "platform/seams/WifiConfig.h"   // the wizard's static IP, DNS, proxy and MTU (NET-WIFI)
 
 namespace android {
@@ -981,6 +982,24 @@ bool NanoMenu::adbWifiRefused(const char* key, const std::string& val) {
     if (strcmp(key, "adb_wifi_enabled") != 0 || val != "1") return false;
     if (nanowifi::adbWifiToggleAllowed(true, wifiConnectedNow())) return false;
     showXmbMessage(trDyn("Please connect to a Wi-Fi network"), std::string(), 240);
+    return true;
+}
+
+bool NanoMenu::debugCredentialGate(const char* key, const std::string& val,
+                                   std::function<void()> apply) {
+    if (val != "1") return false;
+    if (strcmp(key, "adb_enabled") != 0 && strcmp(key, "adb_wifi_enabled") != 0) return false;
+    if (nanoseam::debug::passwordSet()) return false;
+    // No confirm on toggling (as Android): only the credential is asked for, once.
+    openOskForPassword(trDyn("Set an SSH password for root"), [this, apply](const std::string& pw) {
+        if (nanoseam::debug::setPassword(pw)) {
+            apply();
+        } else {
+            showXmbMessage(trDyn("The password was not set; debugging stays off"),
+                           std::string(), 240);
+        }
+        mDisplayDirty = true;
+    });
     return true;
 }
 

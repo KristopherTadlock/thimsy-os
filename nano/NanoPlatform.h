@@ -749,6 +749,7 @@ enum class Cap {
     // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
     // DECISIONS.md CU-DUAL-PANEL-3).
     ControlCenter,
+    WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
     Count                // not a capability: how many there are
 };
 
