@@ -1483,8 +1483,10 @@ TEST(LauncherPads, TheAppendConfig) {
 }
 
 // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's. The
-// widget keys are written at every rotation (CU-W40-D2-8): false turned, true at rotation 0, so a
-// turned run's false, saved into retroarch.cfg on exit, does not stay off docked.
+// widget keys are false on a turned picture and true on a turned panel's rotation-0 launch
+// (CU-W40-D2-8), so a turned run's false, saved into retroarch.cfg on exit, does not stay off
+// docked; a landscape panel never had a turned run, so its launches write none of the three and a
+// user's own false stands.
 TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     nanolinux::launcher::LaunchPlan plan;
     plan.retroarch = true;
@@ -1507,7 +1509,10 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     EXPECT_TRUE(has("stdin_cmd_enable = \"true\""));
     EXPECT_TRUE(has("video_driver = \"gl\""));
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    widgets("true");   // a landscape panel: on, over any saved false
+    for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
+        EXPECT_FALSE(has(std::string(key) + " = \"true\"")) << key;    // landscape: none written,
+        EXPECT_FALSE(has(std::string(key) + " = \"false\"")) << key;   // a user's own false stands
+    }
     facts.panelRotation = 270;
     EXPECT_TRUE(has("video_rotation = \"3\""));
     widgets("false");
@@ -1517,9 +1522,10 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     facts.panelRotation = 180;
     EXPECT_TRUE(has("video_rotation = \"2\""));
     widgets("false");
-    facts.panelRotation = 45;   // not a quarter turn: none
+    facts.panelRotation = 45;   // not a quarter turn: none, and no widget keys either
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    widgets("true");
+    EXPECT_FALSE(has("menu_enable_widgets = \"true\""));
+    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));
     facts.panelRotation = 90;
     facts.docked = true;
     facts.output = "HDMI-A-1";   // a monitor is never turned
@@ -1531,9 +1537,10 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     EXPECT_TRUE(has("video_rotation = \"1\""));
     widgets("false");   // the panel's turn, so off again
     facts.docked = false;
-    facts.panelRotation = -90;   // not a quarter turn the launcher knows: none
+    facts.panelRotation = -90;   // not a quarter turn the launcher knows: none, no widget keys
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    widgets("true");
+    EXPECT_FALSE(has("menu_enable_widgets = \"true\""));
+    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));
     // Dual Screen with the monitor as the main screen (review round 2, M5): the monitor's, not the
     // panel's 90 degrees. With the built-in screen as the main one (no fact set): the panel's.
     facts.panelRotation = 90;

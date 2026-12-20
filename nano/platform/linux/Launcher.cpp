@@ -1108,13 +1108,19 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     const int rotation = launchRotation(facts);
     cfgLine(&out, "video_rotation", std::to_string(rotation / 90));
     // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3), so a turned
-    // picture turns them off. They are written at rotation 0 too, as true (CU-W40-D2-8): where
-    // RetroArch's config_save_on_exit saved a turned run's false into retroarch.cfg, leaving them
-    // out would keep them off docked and on a landscape panel.
-    const char* widgets = rotation != 0 ? "false" : "true";
-    cfgLine(&out, "menu_enable_widgets", widgets);
-    cfgLine(&out, "video_font_enable", widgets);
-    cfgLine(&out, "input_overlay_enable", widgets);
+    // picture turns them off. On a turned panel's unturned launch (docked, Dual Screen's monitor)
+    // they are written true (CU-W40-D2-8): where RetroArch's config_save_on_exit saved a turned
+    // run's false into retroarch.cfg, leaving them out would keep them off there. A landscape
+    // panel never had a turned run to undo, so its launches write none of the three and a user's
+    // own false stands.
+    const bool panelTurned =
+            facts.panelRotation == 90 || facts.panelRotation == 180 || facts.panelRotation == 270;
+    if (rotation != 0 || panelTurned) {
+        const char* widgets = rotation != 0 ? "false" : "true";
+        cfgLine(&out, "menu_enable_widgets", widgets);
+        cfgLine(&out, "video_font_enable", widgets);
+        cfgLine(&out, "input_overlay_enable", widgets);
+    }
     return out;
 }
 
