@@ -92,6 +92,9 @@ constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
 // rcD's own deferred-done breadcrumb cannot say that: it is written before the session's loop
 // has read the event. "0" from the session's start until then (linux/docs/session.md).
 constexpr const char* kKeyDeferredDone = "sys.thimsy.boot.deferred_done";
+// rcD's own breadcrumb, written after its last script (init/lib.sh's thimsy_mark): a session
+// respawned while an earlier session's rcD still runs watches for it (init, tick).
+constexpr const char* kDeferredDoneMark = "/run/thimsy/boot/deferred-done";
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
@@ -314,6 +317,11 @@ class Session : public Services {
     int gamePollPid_ = 0;
     int gameWatchPid_ = 0;   // the game Nano left running (WatchGame), until it ends
     Ms gamePollAt_ = kNever;
+    // A respawned session waiting for an earlier session's rcD to finish (kDeferredDoneMark):
+    // when to look again, and when to give up (Nano's own give-up is 300 s after deferred-start,
+    // Volumes.h's kDeferredGiveUpSec, so past that the key must not hold its seeding up either).
+    Ms deferredWatchAt_ = kNever;
+    Ms deferredWatchUntil_ = kNever;
     int logFd_ = -1;
 
     std::map<pid_t, Child> children_;
@@ -1044,10 +1052,24 @@ bool Session::init() {
         // A respawned session: D10cards' coldplug has happened already, so look for drives here.
         log("deferred services ran before this session; scanning drives");
         coldplug();
-        // This session scanned the drives itself, so its list is the scan's result. (An rcD an
-        // earlier session started may still be running; its later announcements still arrive as
-        // uevents and update the list, as any drive's do.)
-        store_->set(kKeyDeferredDone, "1");
+        struct stat markSt;
+        if (stat(P(kDeferredDoneMark).c_str(), &markSt) == 0 || store_->get(kKeyDeferredDone) == "1") {
+            // rcD finished before this session (its breadcrumb is there), or an earlier session
+            // already said so: it reaped rcD, or rcD could not be started at all and nothing was
+            // coming. The scan above is this session's own, and any announcement still queued
+            // is read before the key says the list holds it.
+            drainUevents();
+            store_->set(kKeyDeferredDone, "1");
+        } else {
+            // The marker says an earlier session started rcD, not that it finished: on a first
+            // boot D60firstboot may not have made the games drive yet, and this scan cannot see
+            // a drive that does not exist. The key stays "0" and tick watches for rcD's
+            // breadcrumb, then reads the waiting uevents before setting it, as reap does.
+            store_->set(kKeyDeferredDone, "0");
+            deferredWatchAt_ = monoNow() + 250;
+            deferredWatchUntil_ = monoNow() + 300000;
+            log("deferred services may still be running; waiting for rcD to finish");
+        }
     }
     if (opts_.fakeHw) {
         std::string replay;
@@ -2095,6 +2117,22 @@ void Session::onSignal() {
 
 void Session::tick() {
     Ms now = monoNow();
+    if (deferredWatchAt_ != kNever && now >= deferredWatchAt_) {
+        struct stat st;
+        if (stat(P(kDeferredDoneMark).c_str(), &st) == 0) {
+            deferredWatchAt_ = kNever;
+            log("deferred services finished before this session; reading their announcements");
+            drainUevents();   // D60firstboot's games drive among them, as in reap
+            store_->set(kKeyDeferredDone, "1");
+        } else if (now >= deferredWatchUntil_) {
+            deferredWatchAt_ = kNever;
+            log("deferred services did not finish; not holding the first drive scan up");
+            drainUevents();
+            store_->set(kKeyDeferredDone, "1");
+        } else {
+            deferredWatchAt_ = now + 250;
+        }
+    }
     KeyContext ctx;
     ctx.nanoRunning = sup_.nanoRunning();
     ctx.gameRunning = gamePgid() > 0;
@@ -2137,6 +2175,7 @@ int Session::loop() {
         Ms deadline = earliest(earliest(keys_.nextDeadline(), sup_.nextDeadline()),
                                earliest(persistVolumeAt_, gamePollAt_));
         deadline = earliest(deadline, persistBrightnessAt_);
+        deadline = earliest(deadline, deferredWatchAt_);
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
         if (sleepAgain_) deadline = now;

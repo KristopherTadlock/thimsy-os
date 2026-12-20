@@ -12166,6 +12166,7 @@ const int kNumShaderTypes = GS_MENU_COUNT;
 const char* kShaderMetaDir  = "/data/media/0/GammaShader";
 const char* kShaderMetaPath = "/data/media/0/GammaShader/" GS_PARAM_META_FILE;
 const char* kShaderValsPath = "/data/media/0/GammaShader/" GS_PARAM_VALUES_FILE;
+const char* kShaderValsPresetPath = "/data/media/0/GammaShader/" GS_PARAM_VALUES_PRESET_FILE;
 const char* kShaderTargetPath = "/data/media/0/GammaShader/" GS_TARGET_FILE;
 const char* kShaderParamsDir = "/data/media/0/GammaShader/" GS_OVERRIDE_DIR;
 // Roots the custom-preset browser starts from; each one's folder is the platform's
@@ -12290,9 +12291,24 @@ bool shaderWriteAtomic(const std::string& path, const std::string& text) {
     return rename(tmp.c_str(), path.c_str()) == 0;
 }
 
-void shaderWriteValues(const std::string& text) {
+// Whose values .shader_params holds (GS_PARAM_VALUES_PRESET_FILE), named beside them so the
+// one-time migration can tell this preset's values from a previous preset's when the preset was
+// changed by another route (the Settings tree's row, a restored backup). Written only when it
+// changes, so a slider step does not rewrite it.
+void shaderNameValues(const std::string& canonical) {
+    if (canonical.empty()) return;
+    std::string owner;
+    if (shaderReadSmallFile(kShaderValsPresetPath, &owner) &&
+        gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str()))
+        return;
+    mkdir(kShaderMetaDir, 0775);
+    shaderWriteAtomic(kShaderValsPresetPath, canonical + "\n");
+}
+
+void shaderWriteValues(const std::string& text, const std::string& canonical = "") {
     mkdir(kShaderMetaDir, 0775);
     shaderWriteAtomic(kShaderValsPath, text);
+    shaderNameValues(canonical);   // after the values, as the launch policy writes them
 }
 
 // .shader_params from a preset's override file: its saved values, or empty (the preset's own)
@@ -12307,18 +12323,28 @@ void shaderApplyOverrides(const std::string& rawPreset) {
         const int n = gs_override_values_text(text.data(), text.size(), canonical.c_str(), &buf[0], buf.size());
         if (n > 0) values.assign(buf.data(), (size_t)n);
     }
-    shaderWriteValues(values);
+    shaderWriteValues(values, canonical);
 }
 
-// The one-time migration (9.6): with no override file for the preset, .shader_params holds its
-// values from before the override file existed, and the ones that differ from the preset's own
-// (the meta on disk) are saved into it. Where the launch policy runs it does this itself with
-// the meta the compile just wrote (ShadeCompile.h); this is the menu's copy for the builds with
-// no driver (Android, whose SurfaceFlinger publishes the meta) and for a preset being picked
-// away from, whose values would otherwise be overwritten by the next preset's.
+// The one-time migration (9.6): with no override file for the preset, and .shader_params named
+// as this preset's (or not named at all, from before the override file existed), its values are
+// this preset's and the ones that differ from the preset's own (the meta on disk) are saved into
+// it. Named as another preset's, they are that preset's, however this one came to be current, and
+// nothing is migrated. Where the launch policy runs it does this itself with the meta the compile
+// just wrote (ShadeCompile.h); this is the menu's copy for the builds with no driver (Android,
+// whose SurfaceFlinger publishes the meta) and for a preset being picked away from, whose values
+// would otherwise be overwritten by the next preset's.
 void shaderMigrateOverrides(const std::string& rawPreset) {
     const std::string canonical = shaderCanonicalPreset(rawPreset);
     if (canonical.empty()) return;
+    std::string owner;
+    if (shaderReadSmallFile(kShaderValsPresetPath, &owner)) {
+        if (!gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str())) return;
+    } else {
+        struct stat ost;
+        if (stat(kShaderValsPresetPath, &ost) == 0) return;   // there but unreadable: whose is unknown
+    }
+    shaderNameValues(canonical);   // this preset's, from the first start on, meta or no meta yet
     const std::string path = shaderOverridePath(canonical);
     struct stat st;
     if (stat(path.c_str(), &st) == 0) return;   // already saved (a bad file is not migrated over)
@@ -12458,7 +12484,8 @@ void NanoMenu::writeShaderParams() {
         gs_param_values_line(p.id.c_str(), p.cur, p.dec, line, sizeof(line));
         text += line;
     }
-    shaderWriteValues(text);
+    shaderWriteValues(text, shaderCanonicalPreset(
+        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "")));
 }
 
 // Save the custom preset's values in its override file (9.6), on a slider's confirm: only the
@@ -12545,7 +12572,7 @@ void NanoMenu::shaderResetActive() {
         const std::string canonical = shaderCanonicalPreset(
             readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
         if (!canonical.empty()) unlink(shaderOverridePath(canonical).c_str());
-        shaderWriteValues("");
+        shaderWriteValues("", canonical);
         property_set("persist.gammaos.shader.custom.target", "");
     }
     shaderLoadParams();

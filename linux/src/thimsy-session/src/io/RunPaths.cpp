@@ -133,24 +133,53 @@ bool giveFileIn(const std::string& dir, const std::string& name, uid_t uid, gid_
         return refuse(err, dir + " is not a folder only its owner can write (" + ownerText(ds) + "), " + name +
                                " not made");
     }
-    const int fd = openat(dfd, name.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, mode);
-    const int e = errno;
-    close(dfd);
     const std::string path = dir + "/" + name;
-    if (fd < 0) return fail(err, "open " + path, e);
-    struct stat st;
-    bool ok = true;
-    if (fstat(fd, &st) != 0) {
-        ok = fail(err, "stat " + path, errno);
-    } else if (!S_ISREG(st.st_mode) || st.st_nlink != 1) {
-        ok = refuse(err, path + " is not a regular file with one name");
-    } else if ((st.st_uid != uid || st.st_gid != gid) && fchown(fd, uid, gid) != 0) {
-        ok = fail(err, "chown " + path, errno);
-    } else if ((st.st_mode & 07777) != mode && fchmod(fd, mode) != 0) {
-        ok = fail(err, "chmod " + path, errno);
+    // A name planted in the folder (a link, a FIFO, a folder, a hard link
+    // to another file) is dropped and the file remade, once: refusing it
+    // would leave that log unmade until the folder is cleared, and the
+    // name is the session's to repair in a folder only its owner writes.
+    // Dropping a hard link removes only this name; the other file keeps
+    // its owner and mode, which the descriptor checks below never reach.
+    // A second planted name in a row is refused: the owner is swapping
+    // names under the session, and no log is worth chasing it.
+    for (int attempt = 0; attempt < 2; attempt++) {
+        const int fd = openat(dfd, name.c_str(),
+                              O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, mode);
+        if (fd < 0) {
+            const int e = errno;
+            // ELOOP a link, ENXIO a FIFO with no reader, EISDIR a folder.
+            if (attempt == 0 && (e == ELOOP || e == ENXIO || e == EISDIR) &&
+                (unlinkat(dfd, name.c_str(), 0) == 0 || unlinkat(dfd, name.c_str(), AT_REMOVEDIR) == 0))
+                continue;
+            close(dfd);
+            return fail(err, "open " + path, e);
+        }
+        struct stat st;
+        bool ok = true;
+        bool planted = false;
+        if (fstat(fd, &st) != 0) {
+            ok = fail(err, "stat " + path, errno);
+        } else if (!S_ISREG(st.st_mode) || st.st_nlink != 1) {
+            planted = true;
+            ok = refuse(err, path + " is not a regular file with one name");
+        } else if ((st.st_uid != uid || st.st_gid != gid) && fchown(fd, uid, gid) != 0) {
+            ok = fail(err, "chown " + path, errno);
+        } else if ((st.st_mode & 07777) != mode && fchmod(fd, mode) != 0) {
+            ok = fail(err, "chmod " + path, errno);
+        }
+        close(fd);
+        if (ok || !planted || attempt == 1) {
+            close(dfd);
+            return ok;
+        }
+        if (unlinkat(dfd, name.c_str(), 0) != 0) {
+            const int e = errno;
+            close(dfd);
+            return fail(err, "drop the planted name " + path, e);
+        }
     }
-    close(fd);
-    return ok;
+    close(dfd);
+    return refuse(err, path + " is not a regular file with one name");
 }
 
 }  // namespace session
