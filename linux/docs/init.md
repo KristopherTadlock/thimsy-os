@@ -92,10 +92,13 @@ bus), D15swap's and D50ssh's lock files, and the file `/etc/resolv.conf` links
 to (wpa-action and udhcpc.script write the name servers through the link).
 `/run/thimsy/log` stays root's, 0755; the four logs Nano's user opens by name
 (`nano.log`, and the stage's `game.log`, `overlay.log` and `rescue.log`) live
-in `log/nano`, a folder of nano's own (0700), made there as nano's files, so
-Nano's ring can rename and keep the older half as `nano.log.1`. Root and the
-stage open them there only without following a link and without waiting on a
-FIFO, and a rerun drops a planted link or FIFO instead of following it. Not covered yet: D60firstboot's lock, probe and seed
+in `log/nano`, a folder of nano's own (0700), so Nano's ring can rename and
+keep the older half as `nano.log.1`. S00base makes only the folder; the
+files are thimsy-session's to make and give on a descriptor (`giveFileIn`:
+no link, no second name), never a shell chown by name in nano's folder,
+where a planted hard link to a root file would be handed to nano. Root and
+the stage open them there only without following a link and without waiting
+on a FIFO, and the session drops a planted name and remakes the log. Not covered yet: D60firstboot's lock, probe and seed
 names in `/run/thimsy`, D15swap's swap file and its run keys, and D20sound's
 and D62fwcheck's files in the config folder.
 

@@ -686,12 +686,17 @@ class TestS00Base(WorldCase):
         nano_log = log / "nano"  # Nano's own folder, so its ring can rename (nano.log.1)
         self.assertTrue(nano_log.is_dir())
         self.assertEqual(nano_log.stat().st_mode & 0o7777, 0o700)
+        # The files in it are thimsy-session's to make and give (giveFileIn,
+        # on a descriptor), never S00base's by name: in nano's folder a
+        # planted hard link to a root file would pass [ -f ] and a chown -h
+        # would hand that file to nano (review).
         for n in names:
-            self.assertTrue((nano_log / n).is_file(), n)
-            self.assertEqual((nano_log / n).stat().st_mode & 0o777, 0o644, n)
+            self.assertFalse((nano_log / n).exists(), n)
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
         self.assertIn(["1000:1000", "/run/thimsy/log/nano"], chown)
-        self.assertIn(["-h", "1000:1000"] + ["/run/thimsy/log/nano/" + n for n in names], chown)
+        for c in chown:
+            for a in c:
+                self.assertFalse(a.startswith("/run/thimsy/log/nano/"), c)
         for c in chown:   # the folder itself, and root's logs in it, are never given away
             self.assertNotIn("/run/thimsy/log", c)
             self.assertNotIn("/run/thimsy/log/boot.log", c)
@@ -703,22 +708,24 @@ class TestS00Base(WorldCase):
         self.assertIn('kLogFile = "/run/thimsy/log/nano/nano.log";',
                       (LINUX.parent / "nano/platform/linux/main_linux.cpp").read_text(encoding="utf-8"))
 
-    # A rerun after Nano ran: names inside nano's log folder can be planted ones. A link or a
-    # FIFO where a log goes is dropped and remade, never followed (the chown is -h) or waited on.
-    def test_nanos_logs_drop_planted_names_on_a_rerun(self) -> None:
+    # A rerun after Nano ran: names inside nano's log folder can be planted ones, a hard link
+    # to a root file among them. S00base touches none of them (the session's giveFileIn drops
+    # and remakes them on a descriptor): no chown by name in that folder, ever (review).
+    def test_nanos_logs_leave_planted_names_to_the_session_on_a_rerun(self) -> None:
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
         nano_log = self.w.root / "run/thimsy/log/nano"
         victim = self.w.root / "victim"
         victim.write_text("root's\n", encoding="utf-8")
-        (nano_log / "nano.log").unlink()
         (nano_log / "nano.log").symlink_to(victim)
-        (nano_log / "game.log").unlink()
         os.mkfifo(nano_log / "game.log")
+        os.link(victim, nano_log / "rescue.log")
+        calls_before = len(self.w.calls())
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual(victim.read_text(encoding="utf-8"), "root's\n")
-        for n in ("nano.log", "game.log"):
-            self.assertTrue((nano_log / n).is_file() and not (nano_log / n).is_symlink(), n)
+        for c in self.w.calls()[calls_before:]:
+            for a in c["args"]:
+                self.assertFalse(a.startswith("/run/thimsy/log/nano/"), c)
 
     # wbuf-6 (DECISIONS.md CU-W40-D8-5): the write buffer's idle size, nano-144's post-fs-data
     # values, which are NanoWriteBufferCap.h's kIdleCap and half of it.
