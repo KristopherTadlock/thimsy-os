@@ -152,7 +152,7 @@ TODO items). Nothing on the device reads or writes a BL31.
   would be imported, not copied by hand, if a later step needs them (plan
   3.2).
 - The mixer state is saved by `D20sound stop` (from `rcK`) to
-  `/storage/.config/thimsy/asound.state` and restored after the first frame;
+  `/storage/.config/thimsy/root/asound.state` and restored after the first frame;
   `sound-defaults` runs only when no state exists.
 - Headphone detection is the codec driver's (jack GPIO in the device tree);
   `SPK_HP` lets it switch. If a unit plays through both, the fix is the

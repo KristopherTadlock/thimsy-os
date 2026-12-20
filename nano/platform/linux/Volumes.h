@@ -147,8 +147,9 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 // /run/thimsy/boot, with deferred-start before the first deferred script; lib.sh's thimsy_mark,
 // stamped with the seconds since boot) is written before the session's loop has read that event,
 // so it alone does not count; the breadcrumbs remain for the give-up below. They stay for the
-// boot, so a later Nano, and a session started again (which scans by itself and sets the key),
-// find them there.
+// boot, so a later Nano finds them there; a session started again scans by itself and sets the
+// key only once the breadcrumb is there (or an earlier session already set it), watching for it
+// while an earlier session's rcD may still be running.
 struct DeferredMarks {
     bool folder = false;     // the breadcrumbs' folder is there (S00base makes it at every boot)
     bool done = false;       // deferred-done is there (rcD finished; the session may not have read yet)
