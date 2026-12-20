@@ -154,13 +154,33 @@ class CommittedRecipes(unittest.TestCase):
         for opt in ("-DYAB_PORTS=thimsy", "-DUSE_EGL=ON", "-DYAB_WANT_DYNAREC_DEVMIYAX=TRUE",
                     "-DSH2_DYNAREC=OFF", "-DYAB_WANT_VULKAN=OFF"):
             self.assertIn(opt, v["YABASANSHIRO2_CONF_OPTS"])
+        # The patch scripts run python3; libchdr (and its vendored deps) is
+        # linked, so its licence is named with its texts.
+        self.assertIn("host-python3", v["YABASANSHIRO2_DEPENDENCIES"].split())
+        self.assertIn("BSD-3-Clause (libchdr)", v["YABASANSHIRO2_LICENSE"])
+        for f in ("libchdr-src/LICENSE.txt", "libchdr-src/deps/lzma-24.05/LICENSE",
+                  "libchdr-src/deps/zlib-1.3.1/LICENSE",
+                  "libchdr-src/deps/zstd-1.5.6/LICENSE"):
+            self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
         mk = (d / "yabasanshiro2.mk").read_text(encoding="utf-8")
         self.assertIn("patches/series", mk)
         self.assertIn("yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz", mk)
-        hashes = (d / "yabasanshiro2.hash").read_text(encoding="utf-8")
+        # The fork tarball is an extra download, so legal-info saves it as
+        # corresponding source; build.sh writes the hash file, so the pinned
+        # lines live in extra-downloads.hash and there is no .hash here.
+        self.assertIn("file://", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
+        self.assertFalse((d / "yabasanshiro2.hash").exists())
+        hashes = (d / "extra-downloads.hash").read_text(encoding="utf-8")
         self.assertIn("94915a227d9f770b1a3bd1cf3dc739df1e28a7f19343c796b2726f4a3ae4523f", hashes)
+        for f in v["YABASANSHIRO2_LICENSE_FILES"].split():
+            self.assertIn("  " + f + "\n", hashes)
+        # Offline: libchdr redirected to the pinned archive, the
+        # unconditional external_zlib kept out of `all` (it would
+        # git-clone), and a guard if libpng/curl ever join this build.
+        self.assertIn("EXCLUDE_FROM_ALL", mk)
+        self.assertIn("external_(libpng|curl)", mk)
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
-        self.assertIn("archive - yabasanshiro2 tools/yabasanshiro2", build)
+        self.assertIn("archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2", build)
         frag = (LINUX / "configs/fragments/features/yabasanshiro2.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_YABASANSHIRO2=y", frag)
 
@@ -499,6 +519,25 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("thimsy-baz.mk: a build.sh tarball package's _VERSION must be $(THIMSY_GIT_SHA)", errors)
         self.assertIn("needs _SITE_METHOD = file", errors)
         self.assertIn("takes no .hash file", errors)
+
+    def test_buildsh_extra_download_takes_extra_downloads_hash(self):
+        # yabasanshiro2's shape: an upstream site, plus build.sh's tarball as
+        # an extra download. build.sh writes the hash file, so no .hash here
+        # and the pinned lines go in extra-downloads.hash (required).
+        mk = self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "$(eval $(generic-package))",
+            "THIMSY_BAR_EXTRA_DOWNLOADS = file://$(THIMSY_SRC_DIR)/bar-$(THIMSY_GIT_SHA).tar.gz\n\n"
+            "$(eval $(generic-package))")
+        self.add("thimsy-bar", mk=mk, hash_text=None)
+        errors = "\n".join(self.lint().errors)
+        self.assertIn("extra-downloads.hash is missing", errors)
+        self.assertNotIn("thimsy-bar.hash is missing", errors)
+        self.write("linux/package/thimsy-bar/extra-downloads.hash",
+                   "sha256  %s  bar-1.0.tar.gz\n" % ("0" * 64))
+        self.assertEqual(self.lint().errors, [])
+        self.write("linux/package/thimsy-bar/thimsy-bar.hash",
+                   "sha256  %s  bar-1.0.tar.gz\n" % ("0" * 64))
+        self.assertIn("takes no .hash file here", "\n".join(self.lint().errors))
 
     def test_local_site_is_versioned_by_the_commit(self):
         """build-integration-3: a fixed version would keep a local site's first rsync forever."""

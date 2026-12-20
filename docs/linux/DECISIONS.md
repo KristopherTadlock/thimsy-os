@@ -2895,7 +2895,12 @@ By Claude (autonomous; for owner audit). The pull requests of the linux-next sta
   BIOS in its `bios/` folder (the BIOS worker names the recommended file in the
   ini unless `bios=builtin` was chosen), states under `states/<game code>/`.
   Packaged as `linux/package/yabasanshiro2` (pinned source and libchdr hashes,
-  fork delivered by `linux/build.sh`'s archive), selected by
+  fork delivered by `linux/build.sh`'s archive as an extra download, so
+  legal-info saves it as corresponding source; libchdr's BSD-3-Clause and its
+  vendored lzma/zlib/zstd licences named; the build is offline -- libchdr
+  redirected to the pinned archive, the unconditional `external_zlib` kept
+  out of `all` so it cannot git-clone, and libpng verified not included by
+  the thimsy port, with a hook guard if that changes), selected by
   `configs/fragments/features/yabasanshiro2.fragment` in every tier, defined in
   `mods/emulators/yabasanshiro2.json` with the shared hotkey profile shipped by
   `mods/hotkeys/linux/yabasanshiro2.json`. Auto-added Saturn systems start with

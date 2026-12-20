@@ -519,7 +519,10 @@ Round 2 (2026-12-14):
 - [ ] First Buildroot build: `yabasanshiro2` package (CMake `-DYAB_PORTS=thimsy
   -DUSE_EGL=ON`, devMiyax dynarec asm for aarch64, libchdr from the pinned local
   archive, SDL2 pkg-config, EGL/GLES link) in an image with
-  `features/yabasanshiro2.fragment`; `/usr/bin/yabasanshiro2` present.
+  `features/yabasanshiro2.fragment`; `/usr/bin/yabasanshiro2` present. The
+  build downloads nothing itself (libchdr redirected, `external_zlib`
+  excluded from `all`, no libpng in this port), and `legal-info` holds the
+  upstream tarball, the fork tarball and libchdr's licence texts.
 - [ ] Device: a Saturn game launches from Nano as the default player on a light
   and a strong family (Beetle Saturn still a pick on the strong one); first
   frame within the definition's timeout; audio via SDL; padd mapping (face
