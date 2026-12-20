@@ -237,6 +237,13 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 
 **RGB stick LEDs (RGB-LED, 2026-12-08, written, uncompiled).** On a device with RGB LEDs, Linux now does what Android's GammaRGB daemon does in Nano mode, from the same keys: Solid Colour, effects 1-5, LED Brightness, Scale with Brightness, Effect Speed, fades, Split LEDs and Split Colours, and the LEDs dark with the screen off (FEATURE-GAPS S-30a; `DECISIONS.md` CU-RGB-LED). Follow Screen samples Nano's frame at the home since W40-D12 and the game's over a game since W40-D12b (PA-226). Still Linux changes: Toolbox > Start+Select LED, hidden until thimsy-padd publishes Start and Select held together (CU-RGB-LED-7); and every H700 device's controller facts (Phase 0, TODO.md). The look of effects 1-5 is an exception (section 3).
 
+**A web browser (BROWSER, parity item 18, 2026-12-20, written, not built or run on a device).**
+Android's Internet Browser/Search/Default Browser launch Brave (Fulguris on low-memory devices);
+Linux now has the same rows over WPE WebKit with Cog, tabs above the 1300000 kB MemTotal cutoff
+and one page at or below it, padd's BrowserMode for the pad, and Nano's keyboard in text fields
+(CU-BROWSER). The rows show only on images carrying the browser. Left: the first Buildroot build
+and its root size, the device checks, and URL launches over a game through item 4's seam.
+
 ## 3. Exceptions: one build keeps a different behaviour
 
 | Behaviour | Which build differs | Why | Recorded |
