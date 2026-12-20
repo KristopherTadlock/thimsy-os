@@ -651,6 +651,18 @@ int drmIoctl(int fd, unsigned long request, void* arg) {
         }
         return 0;
     }
+    if (request == DRM_IOCTL_MODE_MAP_DUMB) {
+        struct drm_mode_map_dumb* md = (struct drm_mode_map_dumb*)arg;
+        md->offset = 0;
+        fk_logf("map-dumb handle=%u", md->handle);
+        return 0;
+    }
+    return 0;
+}
+
+int drmHandleEvent(int fd, drmEventContextPtr evctx) {
+    (void)fd; (void)evctx;
+    fk_logf("handle-event");
     return 0;
 }
 

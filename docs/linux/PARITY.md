@@ -318,3 +318,5 @@ Each was fixed in its own document once the branches met on `linux-next`:
 - `controls.md` P-22 and P-28's target, and `overlay.md` 5.1 divergence 4 and 5.2's Hotkey + Select row, said the shader chord does nothing on Linux; OA-70 puts it in v1. P-22 and the `overlay.md` rows were fixed by the merge of `step/w26-shaders`; P-28's target was fixed after the merge of `step/w28-android-pause`.
 - `global-shaders.md` 8 said padd's hotkey layer is "not on this branch"; it is on `linux-next` since W24, with the chord still withheld. Fixed after the merge of `step/w28-android-pause`.
 - FEATURE-GAPS Q-15 said "Not planned"; it is In v1 (OA-70), partly written on `linux-next` since the merge of `step/w26-shaders`.
+
+- BFI (parity item 15): Enable/Mode/Black Floor shown always (owner 2026-12-20), hook inserts black frames on active output, layer/CTM/gamma with layer fallback logged, dropped-frame events via drmHandleEvent, fallback hold if game bypasses it. Hidden BFI keys are one gap. Neither build warns. Device checks not run.

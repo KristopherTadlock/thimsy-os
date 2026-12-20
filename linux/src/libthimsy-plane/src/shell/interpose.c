@@ -175,6 +175,7 @@ TP_EXPORT void gbm_device_destroy(struct gbm_device* gbm) {
         for (i = 0; i < TP_GBM_MAX; i++) {
             if (tp_g.gbms[i].gbm != gbm) continue;
             /* The menu's buffers are on the game's fd, which may close next: freed first too. */
+            tp_bfi_teardown_locked();
             tp_menu_teardown_locked("the game destroyed its GBM device");
             tp_shade_teardown_locked("the game destroyed its GBM device");
             forget_prop_caches(); /* the next device's ids may differ */
@@ -1400,6 +1401,7 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
     tp_g.crtc_id = crtc_id;
     tp_g.last_game_fb = fb_id;
     if (!tp_g.attached) tp_menu_attach_locked();
+    if (tp_bfi_hold_page_flip_locked(fd, crtc_id, fb_id, flags, user_data)) { pthread_mutex_unlock(&tp_g.lock); return 0; }
     out_fb = shade_for(fd, fb_id);
     if (tp_menu_live()) {
         int handled = 0;
@@ -1428,6 +1430,7 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
     if (r == 0) {
         tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
         tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
+        tp_bfi_note_content_locked(tp_now_ns());
         stack_flip_below_locked(fd, crtc_id, tp_g.last_shown_fb, flags);
     }
     if (tp_menu_live()) tp_menu_game_commit_locked(r == 0);
@@ -1869,6 +1872,7 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     if (game_fb != 0) {
         tp_g.last_game_fb = game_fb;
         if (!tp_g.attached) tp_menu_attach_locked();
+        if (!modeset && tp_bfi_hold_atomic_locked(fd, req, flags, user_data, plane, fb_prop, game_fb)) { pthread_mutex_unlock(&tp_g.lock); return 0; }
         out_fb = shade_for(fd, game_fb);
     }
     /* The display extras (PLANE-DISPLAY): at a mode set, the colour for a CRTC that has not had it
@@ -1928,6 +1932,7 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
         if (game_fb != 0) {
             tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
+            tp_bfi_note_content_locked(tp_now_ns());
         }
         /* What the plane holds now: what this commit added, else the game's own when its request
          * set all eight values, else as before. */
@@ -1973,6 +1978,16 @@ TP_EXPORT EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         pthread_mutex_unlock(&tp_g.lock);
     }
     return tp_real.eglSwapBuffers(dpy, surface);
+}
+
+TP_EXPORT int drmHandleEvent(int fd, drmEventContextPtr evctx) {
+    tp_real_resolve();
+    if (tp_g.forked || !tp_bfi_on_fast()) {
+        if (tp_real.drmHandleEvent == NULL) { errno = ENOSYS; return -1; }
+        return tp_real.drmHandleEvent(fd, evctx);
+    }
+    tp_hook_start();
+    return tp_bfi_handle_event(fd, evctx);
 }
 
 /* ---- Exported API ----------------------------------------------------------------------------- */

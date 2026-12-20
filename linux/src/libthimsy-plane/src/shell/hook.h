@@ -29,6 +29,7 @@
 #include "core/fbtable.h"
 #include "core/menu.h"
 #include "core/menu_plane.h"
+#include "core/bfi.h"
 #include "core/menu_proto.h"
 #include "core/shadestate.h"
 #include "core/turn.h"
@@ -50,6 +51,7 @@ typedef struct {
                                       const uint32_t[4], const uint64_t[4], uint32_t*, uint32_t);
     int (*drmModeRmFB)(int, uint32_t);
     int (*drmModeCloseFB)(int, uint32_t);
+    int (*drmHandleEvent)(int, drmEventContextPtr);
     struct gbm_device* (*gbm_create_device)(int);
     void (*gbm_device_destroy)(struct gbm_device*);
     EGLBoolean (*eglSwapBuffers)(EGLDisplay, EGLSurface);
@@ -267,6 +269,26 @@ typedef struct {
     pthread_t thread;
     int thread_started;
     int wake_fd; /* eventfd: wakes the thread for a compile request, an attach or a summon */
+
+    /* Black Frame Insertion (parity item 15; shell/bfi_kms.c). */
+    tp_bfi bfi;
+    tp_bfi_settings bfi_settings;
+    uint32_t bfi_settings_used;
+    int bfi_started;
+    int bfi_black_on;
+    int bfi_fallback_hold;
+    int bfi_logged_fallback;
+    int64_t bfi_next_ns;
+    int64_t bfi_last_flip_ns;
+    uint32_t bfi_black_handle, bfi_black_fb, bfi_black_w, bfi_black_h, bfi_black_pitch;
+    double bfi_black_floor_made;
+    uint32_t bfi_ctm_prop, bfi_gamma_prop;
+    uint64_t bfi_gamma_size;
+    int bfi_props_crtc;
+    struct { void* user_data; uint32_t crtc_id; int64_t due_ns; unsigned sequence; } bfi_events[16];
+    int bfi_event_count;
+    unsigned bfi_sequence;
+    struct { int kind; int fd; uint32_t crtc_id, fb_id, flags; void* user_data; uint64_t frame_id; drmModeAtomicReqPtr req; uint32_t plane, fb_prop; } bfi_pending;
 
     /* The menu plane (overlay.md 2A.3 to 2A.6). */
     int attached;           /* the game showed its fd and CRTC: the thread connects to the overlay */
@@ -560,5 +582,17 @@ void tp_menu_quad_drop_locked(int idx);
 
 /* The game's display or contexts are going: forget every import and cached GL name. */
 void tp_menu_quad_forget_locked(void);
+
+
+/* ---- Black Frame Insertion (shell/bfi_kms.c; parity item 15) ---- */
+int tp_bfi_on_fast(void);
+void tp_bfi_publish_settings(const ts_store* store);
+int tp_bfi_refresh_locked(void);
+int tp_bfi_hold_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data);
+int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data, uint32_t plane, uint32_t fb_prop, uint32_t game_fb);
+void tp_bfi_note_content_locked(int64_t now_ns);
+int64_t tp_bfi_thread_locked(int64_t now_ns);
+void tp_bfi_teardown_locked(void);
+int tp_bfi_handle_event(int fd, drmEventContextPtr evctx);
 
 #endif /* THIMSY_PLANE_HOOK_H */

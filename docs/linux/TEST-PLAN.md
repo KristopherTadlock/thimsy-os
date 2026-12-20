@@ -499,3 +499,12 @@ Round 2 (2026-12-14):
 ## Android and Linux parity (OA-72)
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+## Black Frame Insertion (parity item 15)
+
+- [ ] ARC panel 59.96 Hz: rows show, BFI halves shown rate, flicker as designed.
+- [ ] Docked 120 Hz: content/black alternating, no drops at 60 fps.
+- [ ] Live toggle/mode/black-floor mid-game.
+- [ ] Menu up stops BFI, close resumes.
+- [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
+- [ ] Shader on: shader once per shown frame, black replaces shaded copy.
