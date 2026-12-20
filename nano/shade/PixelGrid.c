@@ -68,10 +68,10 @@ static pg_grid make_sharp_grid(double s, double origin, int n, double ramp, int 
 static pg_grid grid_default(void) { return make_grid(0.0, 0.0, 0, PG_BILINEAR); }
 static double grid_end(const pg_grid* g) { return g->origin + g->n * g->s; }
 
-double pg_lock_reach(double s) { return pg_maxd(1.0, 0.5 * s); }
+double pg_lock_reach(const pg_grid* g) { return g->type == PG_PLATEAU ? 1.0 : pg_maxd(1.0, 0.5 * g->s); }
 
 int pg_content_outside_lock(const pg_grid* g, double start, double end) {
-    const double reach = pg_lock_reach(g->s);
+    const double reach = pg_lock_reach(g);
     return start < g->origin - reach || end > grid_end(g) + reach;
 }
 static double grid_centre(const pg_grid* g, int k) { return g->origin + (k + 0.5) * g->s; }

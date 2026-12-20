@@ -521,7 +521,8 @@ class FirmwareNetwork : public nanoplat::Network {
         std::string status = airplaneOn ? std::string() : runCmdShellout("cmd wifi status 2>/dev/null");
         bool wifiOff = !airplaneOn && (status.empty()
                     || strContainsCI(status, "Wifi is disabled")
-                    || strContainsCI(status, "is disabled");
+                    || strContainsCI(status, "is disabled"));
+        if (airplaneOn) ALOGI("Nano: Airplane Mode is on, Wi-Fi left off");
         if (wifiOff) {
             std::string saved = runCmdShellout(
                     "cmd wifi list-networks 2>/dev/null");

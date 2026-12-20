@@ -120,6 +120,14 @@ git -C "$SRC" submodule update -q --init --force --recursive --depth 1 --jobs 8 
 git -C "$SRC" submodule foreach -q --recursive 'git clean -qffdx'
 while read -r file _; do
   [[ -z "$file" || "$file" == \#* ]] && continue
+  # A series entry names a patch in this folder, never a path out of it.
+  case "$file" in
+    [0-9][0-9][0-9][0-9]-[a-z0-9]*.patch) ;;
+    *) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;;
+  esac
+  slug="${file#????-}"; slug="${slug%.patch}"
+  case "$slug" in ''|*[!a-z0-9-]*) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;; esac
+  [[ ! -L "$HERE/patches/$file" && -f "$HERE/patches/$file" ]] || { echo "series: $file is missing or not a regular file" >&2; exit 1; }
   git -C "$SRC" apply "$HERE/patches/$file"
   echo "applied $file"
 done < "$HERE/patches/series"

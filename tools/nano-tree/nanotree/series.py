@@ -133,11 +133,17 @@ def read_series_dir(patch_dir: str) -> Optional[bytes]:
     """The logical patch in PATCH_DIR: through the series manifest when there
     is one, else the old single file, else None."""
     manifest = os.path.join(patch_dir, SERIES_NAME)
+    if os.path.islink(manifest):
+        raise NanoTreeError("patches/thimsy/series is a symlink, not the series manifest")
     if os.path.isfile(manifest):
         with open(manifest, "rb") as f:
             names = parse_manifest(f.read())
         out = []
         for name in names:
+            # A link named like a part would pull in a file outside the series
+            # folder; the shell reader (patch_series.sh) refuses it too.
+            if os.path.islink(os.path.join(patch_dir, name)):
+                raise NanoTreeError("patches/thimsy/series lists %s but it is a symlink" % name)
             try:
                 with open(os.path.join(patch_dir, name), "rb") as f:
                     out.append(f.read())
@@ -145,6 +151,8 @@ def read_series_dir(patch_dir: str) -> Optional[bytes]:
                 raise NanoTreeError("patches/thimsy/series lists %s but it is missing" % name)
         return b"".join(out)
     single = os.path.join(patch_dir, SINGLE_NAME)
+    if os.path.islink(single):
+        raise NanoTreeError("patches/thimsy/%s is a symlink, not the Thimsy patch" % SINGLE_NAME)
     if os.path.isfile(single):
         with open(single, "rb") as f:
             return f.read()
@@ -158,6 +166,10 @@ def write_series_dir(patch_dir: str, data: bytes, nano_prefix: str) -> List[str]
     parts = split_patch(data, nano_prefix)
     os.makedirs(patch_dir, exist_ok=True)
     names = [n for n, _ in parts]
+    for name in names + [SERIES_NAME]:
+        if os.path.islink(os.path.join(patch_dir, name)):
+            raise NanoTreeError("patches/thimsy/%s is a symlink; refusing to write through it"
+                                % name)
     for name, body in parts:
         path = os.path.join(patch_dir, name)
         old = None
@@ -190,6 +202,8 @@ def series_problems(patch_dir: str, nano_prefix: str) -> List[str]:
     would write. Empty when the series is canonical."""
     problems = []
     manifest = os.path.join(patch_dir, SERIES_NAME)
+    if os.path.islink(manifest):
+        return ["patches/thimsy/series is a symlink, not the series manifest"]
     if not os.path.isfile(manifest):
         return ["patches/thimsy/series is missing (the patch is still the single "
                 "0001-thimsy.patch; run nano_tree.py regen)"]
@@ -204,6 +218,9 @@ def series_problems(patch_dir: str, nano_prefix: str) -> List[str]:
     bodies: Dict[str, bytes] = {}
     for name in names:
         path = os.path.join(patch_dir, name)
+        if os.path.islink(path):
+            problems.append("patches/thimsy/%s is listed in series but is a symlink" % name)
+            continue
         if not os.path.isfile(path):
             problems.append("patches/thimsy/%s is listed in series but missing" % name)
             continue
