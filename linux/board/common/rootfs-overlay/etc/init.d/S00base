@@ -129,22 +129,15 @@ nano_logs() {
 	[ -L "$R/run/thimsy/log/nano" ] && return 1
 	"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/log/nano" || return 1
 	chmod 0700 "$R/run/thimsy/log/nano" || return 1
-	set --
-	for _f in nano.log game.log overlay.log rescue.log; do
-		_p="$R/run/thimsy/log/nano/$_f"
-		# Inside its own folder nano can replace a log's name (a rerun after Nano ran): a link
-		# or a FIFO there is dropped, never followed or waited on, and a missing log is made
-		# with noclobber, so a name that appears meanwhile is not opened through either.
-		if [ -L "$_p" ] || { [ -e "$_p" ] && [ ! -f "$_p" ]; }; then
-			rm -f "$_p" || return 1
-		fi
-		if [ ! -e "$_p" ]; then
-			( set -C; : > "$_p" ) 2>/dev/null || return 1
-		fi
-		set -- "$@" "$_p"
-	done
-	# -h: a name swapped for a link since the test above gives away the link, never its target.
-	"$CHOWN" -h "$NANO_ID:$NANO_ID" "$@"
+	# The four files in it are thimsy-session's to make and give (giveFileIn,
+	# on a descriptor: no link, no second name), never this script's by name.
+	# Inside nano's own folder a rerun could find any name planted there,
+	# including a hard link to a root file nano can read and write (a
+	# root:nano 0660 key in /run/thimsy/props, same tmpfs): [ -f ] accepts
+	# that and chown -h hands root's file to nano, -h stopping only links,
+	# and a link-count test here would still race the chown. The session
+	# opens, checks the link count on the descriptor, and fchowns that
+	# inode, and drops a planted name and remakes the log instead.
 }
 
 # The names root's scripts write through after Nano runs, in folders Nano's
@@ -459,28 +452,33 @@ persist_files() {
 
 # Root's names in the config folder (CU-REVIEW-48, what CU-REVIEW-2 left):
 # wifi/ and bluetooth/ (D30net's network list and D35bluetooth's pairings,
-# 0700) and the files D20sound and D62fwcheck write through, asound.state
-# (0600), firmware-check and firmware-check.key (0644: Nano reads the
-# result). The folder is root:nano 1770 (nano_owner), so nano can make a
-# name there first and root would write through its link, or keep its
-# folder and hand it the network list or the pairing keys; D30net and
-# D35bluetooth already refused a folder that was not root's, which left the
-# radio off for good. So each is made here, at every boot, before anything
-# runs as nano, and the sticky bit then keeps nano from replacing it. A
-# name that is there but is not root's own file or folder (a link, a FIFO, a
-# folder or file of nano's, left by an earlier boot) is removed and made
-# again: nothing root trusted was ever kept under it, as the scripts that
-# use it refused it or had not run. A root file that is there keeps its
-# contents (the saved mixer state, the last check and its key); an empty
-# one is a first boot, which D20sound and D62fwcheck read as none yet.
-# Not here: swapfile and swapfile.mb, which D15swap deletes and makes again
-# while Nano runs, and firmware-check.tmp, which D62fwcheck moves away.
-# Those three are made by their scripts so that a planted link is not
-# followed (a noclobber create after the old name is removed).
+# 0700), root/ (0700), ssh/ (D50ssh's host key and password hash, 0700)
+# and firmware-check (0644: Nano reads the result). The folder is
+# root:nano 1770 (nano_owner), so nano can make a name there first and
+# root would write through its link, or keep its folder and hand it the
+# network list or the pairing keys; D30net and D35bluetooth already
+# refused a folder that was not root's, which left the radio off for
+# good. So each is made here, at every boot, before anything runs as
+# nano, and the sticky bit then keeps nano from replacing it. A name
+# that is there but is not root's own file or folder (a link, a FIFO, a
+# folder or file of nano's, left by an earlier boot) is removed and
+# made again: nothing root trusted was ever kept under it, as the
+# scripts that use it refused it or had not run. A root file that is
+# there keeps its contents (the last firmware check); an empty one is
+# a first boot, which D62fwcheck reads as none yet.
+# The names root deletes and makes again while Nano runs -- D15swap's
+# swapfile and swapfile.mb, D20sound's asound.state (alsactl writes
+# asound.state.new beside it), D62fwcheck's firmware-check.tmp and
+# firmware-check.key -- are not here but in root/, where nano can make
+# no name at all: in the config folder itself a link to a FIFO planted
+# between a removal and a noclobber create would block that create
+# (ash stats through the link), and alsactl would write through a
+# planted asound.state.new. Their scripts check root/ again and move
+# a root file an earlier image left in the config folder into it.
 config_names() {
 	[ -d "$THIMSY_CONFIG" ] || return 0
 	_rc=0
-	for _d in wifi bluetooth; do
+	for _d in wifi bluetooth root ssh; do
 		_p=$THIMSY_CONFIG/$_d
 		if { [ -e "$_p" ] || [ -L "$_p" ]; } && ! thimsy_own_dir "$_p"; then
 			thimsy_warn $TAG "${_p#"$R"} is not root's own folder: removed and made again"
@@ -491,7 +489,7 @@ config_names() {
 		# folder made in a setgid config folder inherits it.
 		thimsy_own_dir "$_p" && chmod 0700 "$_p" && chmod g-s "$_p" || _rc=1
 	done
-	for _f in asound.state:600 firmware-check:644 firmware-check.key:644; do
+	for _f in firmware-check:644; do
 		_p=$THIMSY_CONFIG/${_f%:*}
 		_m=${_f##*:}
 		if { [ -e "$_p" ] || [ -L "$_p" ]; } && ! thimsy_own_file "$_p"; then
