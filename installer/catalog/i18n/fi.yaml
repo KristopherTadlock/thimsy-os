@@ -166,6 +166,7 @@
 "The file is damaged or a different version. Delete it and download again.": "Tiedosto on vioittunut tai eri versio. Poista se ja lataa uudelleen."
 "The first boot can take 1 to 3 minutes and may seem stuck on the Anbernic logo. This is normal.": "Ensimmäinen käynnistys voi kestää 1–3 minuuttia ja näyttää jumittuvan Anbernic-logoon. Tämä on normaalia."
 "The first boot takes 1 to 3 minutes, and the screen may seem stuck on the boot logo. This is normal.": "Ensimmäinen käynnistys kestää 1–3 minuuttia, ja näyttö voi näyttää jumittuvan käynnistyslogoon. Tämä on normaalia."
+"The first boot takes a while, and the screen may seem stuck on the boot logo. This is normal.": "The first boot takes a while, and the screen may seem stuck on the boot logo. This is normal."
 "The first start takes a few minutes while Thimsy sets up your emulators. Don't turn it off.": "Ensimmäinen käynnistys kestää muutaman minuutin, kun Thimsy määrittää emulaattorisi. Älä sammuta laitetta."
 "The free space on this drive couldn't be checked. Choose another folder for the workspace.": "Tämän aseman vapaata tilaa ei voitu tarkistaa. Valitse työtilalle toinen kansio."
 "The installer couldn't check for the device; restart the device in download mode and try again.": "Asennusohjelma ei voinut tarkistaa laitetta. Käynnistä laite uudelleen lataustilaan ja yritä uudelleen."

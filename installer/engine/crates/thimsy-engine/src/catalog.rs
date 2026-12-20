@@ -242,6 +242,15 @@ pub struct LinuxInstall {
     /// user chooses an image file they already have.
     #[serde(default)]
     pub image: Option<Package>,
+    /// The published image's sha256 (of the assembled file, when it is
+    /// published in parts). When set, `sdcard-write` refuses any image
+    /// that doesn't hash to it, before the card is touched -- a corrupt
+    /// or wrong download is never written. Absent: only a caller-supplied
+    /// `--expect-sha256` is checked. Kept beside `image`, not in
+    /// `Package`: an Android package pins nothing (its own manifest is
+    /// the check), a disk image has no manifest.
+    #[serde(default)]
+    pub image_sha256: Option<String>,
     /// Smallest card the installer accepts, bytes.
     pub min_card_bytes: u64,
     /// The unit's own vendor BL31 is swapped into the card's u-boot
@@ -535,6 +544,14 @@ impl Catalog {
                 }
             }
             if let Some(l) = &d.linux {
+                if let Some(s) = &l.image_sha256 {
+                    if crate::util::normalize_sha256(s).as_deref() != Some(s.as_str()) {
+                        bail!(
+                            "device {}: linux image_sha256 must be 64 lowercase hex digits",
+                            d.id
+                        );
+                    }
+                }
                 if l.min_card_bytes < 1024 * 1024 * 1024 {
                     bail!("device {}: linux min_card_bytes is implausibly small", d.id);
                 }

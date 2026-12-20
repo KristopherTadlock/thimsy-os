@@ -98,6 +98,11 @@ pub enum Command {
         drive: PathBuf,
         /// The drive size the user confirmed, bytes.
         confirm_size: u64,
+        /// The image sha256 the caller expects, when it knows one (e.g.
+        /// from the download it approved). Checked before the card is
+        /// touched, as is the catalog's `linux.image_sha256` when set;
+        /// the two must agree.
+        expect_sha256: Option<String>,
         dry_run: bool,
     },
 }
@@ -383,6 +388,7 @@ fn dispatch(
             image,
             drive,
             confirm_size,
+            expect_sha256,
             dry_run,
         } => {
             let d = cat.device(&device)?;
@@ -392,6 +398,22 @@ fn dispatch(
                     format!("{device} has no Thimsy Linux card image"),
                 )
             })?;
+            // The catalog's published hash and the caller's must agree;
+            // whichever is known is checked before the card is touched.
+            let expected_sha256 = match (&expect_sha256, &linux.image_sha256) {
+                (Some(caller), Some(catalog))
+                    if crate::util::normalize_sha256(caller).as_deref()
+                        != Some(catalog.as_str()) =>
+                {
+                    return Err(crate::EngineError::new(
+                        crate::Code::BadInput,
+                        "the expected image sha256 does not match the catalog's",
+                    )
+                    .into());
+                }
+                (Some(caller), _) => Some(caller.clone()),
+                (None, catalog) => catalog.clone(),
+            };
             let target = sdcard::check_target(&drive, confirm_size)?;
             if target.size < linux.min_card_bytes {
                 return Err(crate::EngineError::new(
@@ -421,9 +443,14 @@ fn dispatch(
             }
             if dry_run {
                 let gpt = sdcard::read_gpt(&mut img)?;
-                let (first, last) =
-                    sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
+                let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
+                // The dry run approves this exact image, hash included.
+                let image_sha256 = match &expected_sha256 {
+                    Some(expected) => Some(sdcard::check_image_sha256(&mut img, expected, rep)?),
+                    None => None,
+                };
                 out(json!({"type": "result", "ok": true, "dry_run": true,
+                    "image_sha256": image_sha256,
                     "games_bytes": (last - first + 1) * sdcard::SECTOR}));
             } else {
                 let mut open = std::fs::OpenOptions::new();
@@ -468,7 +495,13 @@ fn dispatch(
                         "this device needs its own BL31 swapped in (decision 18);                          that step is not part of sdcard-write yet",
                     );
                 }
-                let r = sdcard::write_linux_card(&mut img, &mut disk, target.size, rep)?;
+                let r = sdcard::write_linux_card(
+                    &mut img,
+                    &mut disk,
+                    target.size,
+                    expected_sha256.as_deref(),
+                    rep,
+                )?;
                 out(json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
                     "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
                     "games_adopted": r.games_adopted,
