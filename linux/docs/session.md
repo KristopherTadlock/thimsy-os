@@ -593,8 +593,8 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    process group (`setsid`), `RLIMIT_RTPRIO` 0, `no_new_privs` as nano, the stdio the stage passed (stdin, stdout, stderr; a
    missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
    and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
-   with the game's pidfd. One game per launch: a second `spawn` is answered `spawn-failed`. A stage
-   that asks for no game within 15 s is ended.
+   with the game's pidfd. One game at a time: a second `spawn` is answered `spawn-failed` unless a
+   switch (below) asked for it. A stage that asks for no game within 15 s is ended.
 6. When the game exits, the session (its parent) sends `exited <pid> code <n>` or `exited <pid>
    signal <n>` and clears `sys.thimsy.game.pid`. The stage then ends the launch its way and exits.
 7. When the stage exits, the session writes `cgroup.kill` on `launch-<n>` (each process the cgroups
@@ -604,6 +604,21 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
    still there after 10 s is logged to the kernel log with their pids; the session keeps waiting
    (every second), since Nano cannot show the home while the game holds the card, and the long power
    hold (OA-17) is the way out (`overlay.md` 8, "Game is unkillable").
+
+**A switch (parity item 4).** From the Quick Menu over a game, the overlay asks the stage
+`close keep` (its save ladder, keeping the overlay); when the game is gone the stage enters
+`Between`, sends `between` on the launch channel, clears `sys.thimsy.game.drawn`/`.start_ms` and
+`sys.thimsy.overlay.path`/`.layout`, and starts a 20 s timer. The overlay then writes a new
+`launch.json` and sends `<seq>:next`, accepted only in `Between`: the session checks it as in step 1,
+sends `next` to the stage (which re-reads `launch.json`, takes definition/kind/output/rotation,
+refuses only a different `display` with `next-failed display`, and sends `spawn` with new pipes),
+forks the new game into the same `launch-<n>/game` cgroup, writes
+`sys.thimsy.game.definition`/`.pid`, and answers `<seq>:ok` after `spawned`. A refused `next` in
+`Between` is answered `<seq>:error:<why>` and the session sends the stage `close`. In `Between`, an
+overlay exit, `close`, `close now` or the timer ends the launch with stage status **4**; step 7 then
+also writes the `launch_failed` Nano notice ("The game did not start"), and the launch-loop rules
+count it as one launch. A sleep while `Between` waits until `spawned` or the launch's end (at most
+the 20 s timer); a power-off closes the launch as today.
 
 **With no stage installed** (the direct path, for images built without it) step 4 is skipped: the
 session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/game.log`

@@ -37,14 +37,19 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <thread>
+#include <vector>
 #include <set>
 #include <utility>
 
 #include <cutils/properties.h>
+#include <nanocompat/nanocompat.h>
 #include <log/log.h>
 
-#include "Emulators.h"        // emulatorDefinitions, deviceFacts
+#include "Emulators.h"
+#include "GamePause.h"        // emulatorDefinitions, deviceFacts
 #include "NanoJson.h"
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
@@ -548,6 +553,44 @@ class LinuxLauncherImpl : public LinuxLauncher {
         return end;
     }
 
+    bool switchFromHandshake(std::string* error) override {
+        // Build the request from committed keys, recovering full values commit() wrote.
+        controlkeys::LaunchRequest handshake;
+        handshake.trigger = "overlay-switch";
+        for (const char* k : {"launch_app", "launch_core", "launch_rom", "launch_game", "launch_system",
+                              "launch_intent"}) {
+            handshake.keys[std::string(kKeyPrefix) + k] = getProp((std::string(kKeyPrefix) + k).c_str());
+        }
+        const nanoplat::LaunchRequest request = requestFor(handshake);
+        std::string why;
+        if (!launch(request, &why)) {
+            stageClose();
+            return fail(error, why);
+        }
+        std::unique_ptr<Queued> q;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            q = std::move(queued_);
+            requested_ = false;
+        }
+        GameFacts facts;
+        if (!q || !prepareRun(*q, &facts, &why)) {
+            stageClose();
+            return fail(error, why.empty() ? "no launch queued" : why);
+        }
+        const std::string path = options_.runDir + "/" + kLaunchJsonFile;
+        if (!writeFileAtomic(path, launchJson(q->plan, facts, gameVariables(facts, sdlMappingPath())), &why)) {
+            stageClose();
+            return fail(error, why);
+        }
+        if (!requestNextAndWait(&why)) {
+            stageClose();
+            return fail(error, why);
+        }
+        ALOGI("switch: %s (%s) started as the next game", q->plan.definition.c_str(), q->plan.kind.c_str());
+        return true;
+    }
+
     bool childRunning() const override {
         std::lock_guard<std::mutex> lock(mu_);
         return pid_ > 0;
@@ -658,6 +701,81 @@ class LinuxLauncherImpl : public LinuxLauncher {
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
               onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
         return true;
+    }
+
+    void stageClose() {
+        if (options_.stageVerb) {
+            options_.stageVerb("close");
+        } else {
+            gamepause::sendStageVerb(gamepause::stagePath(options_.stagePath), "close");
+        }
+    }
+
+    bool requestNextAndWait(std::string* error) {
+        if (options_.sessionRequestAndWait) return options_.sessionRequestAndWait("next", error);
+        if (options_.sessionRequest) {
+            options_.sessionRequest("next");
+            return true;  // test hook: no answer channel
+        }
+        // Watch request (this thread's write gives the seq) and done (every answer while waiting).
+        struct Seen { std::mutex mu; std::string value; std::vector<std::string> answers; };
+        auto seen = std::make_shared<Seen>();
+        const std::thread::id me = std::this_thread::get_id();
+        const int doneId = nanocompat::addPropertyObserver(
+            "sys.thimsy.session.done", [seen](std::string_view, std::string_view v) {
+                if (v.empty()) return;
+                std::lock_guard<std::mutex> lock(seen->mu);
+                if (seen->answers.size() >= 64) seen->answers.erase(seen->answers.begin());
+                seen->answers.emplace_back(v);
+            });
+        const int reqId = nanocompat::addPropertyObserver(
+            "sys.thimsy.session.request", [seen, me](std::string_view, std::string_view v) {
+                if (std::this_thread::get_id() != me) return;
+                const std::string suffix = ":next";
+                if (v.size() <= suffix.size() ||
+                    v.compare(v.size() - suffix.size(), suffix.size(), suffix) != 0)
+                    return;
+                std::lock_guard<std::mutex> lock(seen->mu);
+                if (seen->value.empty()) seen->value = std::string(v);
+            });
+        controlkeys::sessionRequest("next");
+        nanocompat::removePropertyObserver(reqId);
+        std::string written;
+        {
+            std::lock_guard<std::mutex> lock(seen->mu);
+            written = seen->value;
+        }
+        const std::string seq =
+            written.size() > 5 ? written.substr(0, written.size() - 5) : std::string();
+        bool digits = !seq.empty();
+        for (char c : seq) digits = digits && c >= '0' && c <= '9';
+        if (!digits) {
+            nanocompat::removePropertyObserver(doneId);
+            return fail(error, "next request sequence not seen");
+        }
+        const std::string prefix = seq + ":";
+        for (int waited = 0;; waited += 100) {
+            std::vector<std::string> candidates;
+            {
+                std::lock_guard<std::mutex> lock(seen->mu);
+                candidates = seen->answers;
+            }
+            candidates.push_back(getProp("sys.thimsy.session.done"));
+            for (const std::string& done : candidates) {
+                if (done.compare(0, prefix.size(), prefix) != 0) continue;
+                nanocompat::removePropertyObserver(doneId);
+                if (done.compare(prefix.size(), std::string::npos, "ok") == 0) return true;
+                const std::string kError = "error:";
+                return fail(error, done.compare(prefix.size(), kError.size(), kError) == 0
+                                       ? done.substr(prefix.size() + kError.size())
+                                       : done.substr(prefix.size()));
+            }
+            if (waited >= 5000) {
+                nanocompat::removePropertyObserver(doneId);
+                return fail(error, "no answer to next in 5 s");
+            }
+            usleep(100000);
+        }
     }
 
     void note(const char* name, const std::string& full) {
@@ -1341,6 +1459,12 @@ void launchFromHandshake(const controlkeys::LaunchRequest& handshake) {
     // launch is as far as it gets while the menu runs: say so now, and the exit path ends at once.
     // thimsy-session clears the key when the game ends and before it starts Nano again.
     if (getProp(kAppLaunchedKey) != "1") property_set(kAppLaunchedKey, "1");
+}
+
+bool switchFromHandshake(std::string* error) {
+    LinuxLauncher* launcher = linuxLauncher();
+    if (!launcher) return fail(error, "the platform's launcher is not Linux's");
+    return launcher->switchFromHandshake(error);
 }
 
 std::optional<nanoplat::ChildExit> waitForChild(nanoplat::Launcher& launcher, int pollMs) {

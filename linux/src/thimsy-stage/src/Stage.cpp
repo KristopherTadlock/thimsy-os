@@ -89,6 +89,8 @@ class Stage {
     void onGameErr();
     void onUevent();
     void checkCgroup();
+    void onNext();
+    void resetGamePipes();
     void closeConn(int fd);
     void gameLog(const char* data, size_t len);
     void handleRaLine(const std::string& line);
@@ -453,7 +455,41 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
     }
 }
 
+void Stage::resetGamePipes() {
+    if (raIn_ >= 0) { ::close(raIn_); raIn_ = -1; }
+    if (raOut_ >= 0) { delFd(raOut_); ::close(raOut_); raOut_ = -1; }
+    if (errFd_ >= 0) { delFd(errFd_); ::close(errFd_); errFd_ = -1; }
+    if (pidfd_ >= 0) { delFd(pidfd_); ::close(pidfd_); pidfd_ = -1; }
+    raBuf_.clear();
+    gamePid_ = 0;
+}
+
+void Stage::onNext() {
+    std::string text, err;
+    LaunchInfo info;
+    if (!readFile(opts_.launchFile, &text) || !parseLaunchInfo(text, &info, &err)) {
+        if (err.empty()) err = opts_.launchFile + ": " + strerror(errno);
+        log("next: launch.json not read (" + err + ")");
+        if (channelFd_ >= 0) sendPacket(channelFd_, "next-failed launch.json");
+        return;
+    }
+    if (info.display != opts_.display) {
+        execute(core_->nextGame(monotonicMs(), info, bootMs()));  // sends next-failed display
+        return;
+    }
+    launch_ = info;
+    opts_.output = info.output;
+    opts_.rotation = info.rotation;
+    statusPath_.clear();
+    if (isExternalConnector(info.output)) statusPath_ = connectorStatusPath(opts_.sysfsRoot, info.output);
+    resetGamePipes();
+    execute(core_->nextGame(monotonicMs(), info, bootMs()));
+    if (ueventFd_ >= 0 && isExternalConnector(info.output))
+        execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+}
+
 void Stage::spawnGame(std::deque<Act>* more) {
+    resetGamePipes();
     const bool ra = launch_.retroarch();
     int inPipe[2] = {-1, -1}, outPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
     bool ok = pipe2(errPipe, O_CLOEXEC) == 0;
@@ -560,7 +596,11 @@ void Stage::onChannel() {
                 checkCgroup();
                 break;
             case ChanKind::Verb:
-                execute(core_->verb(now, m.verb, true).acts);
+                if (m.verb.kind == VerbKind::Next) {
+                    onNext();
+                } else {
+                    execute(core_->verb(now, m.verb, true).acts);
+                }
                 break;
             case ChanKind::Invalid:
                 log("from the session, not understood: " + m.text);

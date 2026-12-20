@@ -1100,3 +1100,16 @@ New questions from this revision:
 - `linux_handheld_plan.md` 5.3 and 5.4
 - `docs/linux/FEATURE-GAPS.md` (A75, A78; rows Q-1 to Q-21, C-1)
 - `HOTKEYS.md`
+
+
+## Parity item 4: launch from the Quick Menu over a game
+
+The shared overlay sequence (checks, Recently Played, `commitLaunch`, disc settle, arcade remap,
+emulator settings sync, fade hold, start watch) is unchanged; only the close and start go through
+`nano/platform/seams/OverlayLaunch.h`. Android's firmware side answers `Shared` (the shared
+`overlayCloseRunningApp`), `system(amCmd)`, and the detached force-stop. Linux asks the stage
+`close keep`, waits for `state=between`, then `launcher::switchFromHandshake` writes `launch.json`
+as the hand-off does and sends the session `next`; a refused close shows "did not start / It is
+still running" with the game held, and every post-close failure ends the launch so the home starts
+with the `launch_failed` banner. `giveUp` (no first frame in 30 s) sends stage `close now`.
+Device checks 1-9 of the design are owed; the panel is dark between games (measured there).

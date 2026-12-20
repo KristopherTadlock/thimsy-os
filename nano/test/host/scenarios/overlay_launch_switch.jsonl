@@ -1,0 +1,11 @@
+# Parity item 4: launch over a game. TODO: nano-headless may not build in every environment and
+# this scenario has not run; driving XMB/Recently Played/search/Applications picks headlessly
+# needs the first run's events to fix key sequences (as overlay_quick_menu.jsonl notes). The host
+# seam is scripted gone/ok and records close then start in the sys record.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_launch_close": "gone"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"wait_ms": 500}
+{"expect": {"exited": false}, "note": "pick sequences TODO from first headless run; seam order is pinned by test_overlay_launch.py"}
+{"quit": true}

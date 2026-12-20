@@ -1,0 +1,6 @@
+# Parity item 4: the OverlayLaunch seam for Linux and the host. Its firmware file is Android.bp's
+# platform/firmware/*.cpp glob; the header is nano/platform/seams/.
+[linux]
+platform/linux/OverlayLaunch.cpp
+[host]
+platform/host/OverlayLaunch.cpp

@@ -17,6 +17,10 @@ TEST(Protocol, EveryStageSockVerbParses) {
     EXPECT_EQ(parseVerb("resume rescue").kind, VerbKind::Resume);
     EXPECT_EQ(parseVerb("close").kind, VerbKind::Close);
     EXPECT_EQ(parseVerb("close now").kind, VerbKind::CloseNow);
+    EXPECT_EQ(parseVerb("close keep").kind, VerbKind::CloseKeep);
+    EXPECT_EQ(parseChannel("next").kind, ChanKind::Verb);
+    EXPECT_EQ(parseChannel("next").verb.kind, VerbKind::Next);
+    EXPECT_EQ(parseVerb("next").kind, VerbKind::Invalid);
     EXPECT_EQ(parseVerb("heartbeat").kind, VerbKind::Heartbeat);
     EXPECT_EQ(parseVerb("heartbeat off").kind, VerbKind::HeartbeatOff);
     EXPECT_EQ(parseVerb("overlay-reset").kind, VerbKind::OverlayReset);

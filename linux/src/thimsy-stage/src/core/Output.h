@@ -26,6 +26,7 @@ class UnplugWatch {
     UnplugWatch(bool enabled, Ms delayMs = 2000) : enabled_(enabled), delayMs_(delayMs) {}
 
     bool enabled() const { return enabled_; }
+    void reset(bool enabled) { enabled_ = enabled; deadline_ = kNever; fired_ = false; }
     // The output's state, read at start and at each drm uevent.
     void changed(Ms now, bool connected) {
         if (!enabled_ || fired_) return;

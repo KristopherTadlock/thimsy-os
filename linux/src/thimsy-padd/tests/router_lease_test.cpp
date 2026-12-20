@@ -658,3 +658,18 @@ TEST(RouterButtonActions, TheMenuTakingThePadLetsATappedButtonGo) {
     a.router->tick(200 * kMs);
     EXPECT_EQ(padCalls(a.host), std::vector<std::string>{});
 }
+
+TEST(RouterLease, ANewGamePidUnderTheSameStageReReadsProfiles) {
+    // Parity item 4: a switch starts a new game under the same stage.
+    Arc a;
+    a.host.store[pp::kGameDefinitionKey] = "retroarch";
+    a.host.store[pp::kGamePidKey] = "200";
+    a.set(pp::kStagePidKey, "100", 5);
+    const int loads = a.host.profileLoads;
+    EXPECT_GT(loads, 0);
+    a.set(pp::kGamePidKey, "200", 10);  // same game: no re-read
+    EXPECT_EQ(a.host.profileLoads, loads);
+    a.host.store[pp::kGameDefinitionKey] = "ppsspp";
+    a.set(pp::kGamePidKey, "201", 15);  // new game, same stage: re-read
+    EXPECT_EQ(a.host.profileLoads, loads + 1);
+}

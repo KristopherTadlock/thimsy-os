@@ -90,6 +90,7 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `resume [menu\|clock\|rescue]` | the overlay; `thimsy-rescue` (`rescue`) | removes it |
 | `close` | the overlay, padd (hold-quit, the `exit` driver) | the ladder |
 | `close now` | the overlay (`GamePause::closeGame`), padd | `cgroup.kill` at once |
+| `close keep` | the overlay (a switch) | the save ladder, keeping the overlay; `error no game` unless Running |
 | `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |
 | `heartbeat`, `heartbeat off` | the overlay | the watchdog |
 | `overlay-reset` | padd (the 10 s hold), `thimsy-rescue` | as the watchdog firing |
@@ -111,6 +112,9 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |
 | session to stage | `freeze sleep`, `thaw sleep` | reason `sleep`; answered `frozen sleep` / `thawed sleep`, or `freeze-failed sleep <why>` / `thaw-failed sleep <why>` |
 | session to stage | `close`, `close now` | the session closes the game (power, STAGE-2) |
+| stage to session | `between` | the old game is gone, the overlay kept (a switch); 20 s timer |
+| session to stage | `next` | start the new game `launch.json` names (Between only) |
+| stage to session | `next-failed <why>` | `next` refused (e.g. `display`); the stage stays Between |
 
 If the channel closes (the session was restarted), the stage goes on supervising the game through
 its pidfd and cgroup.
@@ -136,3 +140,14 @@ an `argv[0]` named `retroarch`.
   fake game (and a fake RetroArch on stdin and stdout), a fake overlay and a fake cgroup tree.
 - `make check` (host, g++ and make; the same guards as the session's Makefile), or CMake with
   `-DTHIMSY_BUILD_TESTS=ON`.
+
+
+## Between games (parity item 4)
+
+`close keep` runs the save ladder and, when the game is gone, enters `Between` instead of
+finishing: holds dropped, `sys.thimsy.game.drawn`/`.start_ms` and
+`sys.thimsy.overlay.path`/`.layout` cleared, overlay and rescue kept, `between` sent on the launch
+channel, 20 s timer. In Between, an overlay exit (no respawn), `close`, `close now` or the timer
+ends the launch with exit status **4**. `next` re-reads `launch.json`, takes definition, kind,
+output and rotation, refuses only a different `display` (`next-failed display`), resets the ladder,
+run state, unplug watch and drawn state, writes `start_ms`, and sends `spawn` with new pipes.

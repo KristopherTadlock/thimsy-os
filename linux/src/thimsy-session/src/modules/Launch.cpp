@@ -21,6 +21,7 @@
 #include "core/NanoJail.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
+#include "modules/Battery.h"
 #include "io/Cgroup.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
@@ -276,6 +277,15 @@ ChanIn parseChannel(std::string_view packet) {
         m.version = std::stoi(w[1]);
         return m;
     }
+    if (w[0] == "between" && w.size() == 1) {
+        m.kind = ChanKind::Between;
+        return m;
+    }
+    if (w[0] == "next-failed") {
+        m.kind = ChanKind::NextFailed;
+        m.why = restAfter(packet, 1);
+        return m;
+    }
     if (w[0] == "spawn") {
         // stdin, stdout, stderr: each at most once, in that order.
         static const char* const kOrder[] = {"stdin", "stdout", "stderr"};
@@ -516,6 +526,7 @@ class LaunchModule : public Module {
 
     void declare(Declarations& d) override {
         d.verb("launch");
+        d.verb("next");
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -531,7 +542,7 @@ class LaunchModule : public Module {
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
 
  private:
-    enum class Phase { Idle, WaitingForNano, Starting, Running, Ending };
+    enum class Phase { Idle, WaitingForNano, Starting, Running, Between, StartingNext, Ending };
     enum class Answer { Ok, Failed, None };
 
     struct Active {
@@ -552,11 +563,21 @@ class LaunchModule : public Module {
         // What the modules gave this launch's children (Module::launchFds); theirs to close.
         int gameFd = -1;
         int overlayFd = -1;
+        // A switch (parity item 4): the candidate next game, its request, and whether the stage
+        // has said between. The original launch request stays answered as it was.
+        Spec nextSpec;
+        Request nextRequest;
+        bool nextPending = false;
+        bool nextAnswered = true;
+        bool switchFailed = false;  // stage status 4: home with launch_failed notice
     };
 
     bool stageInstalled(Context& ctx) const;
-    bool lookUpDefinition(Context& ctx, bool safeMode, std::string* kind, std::string* err) const;
+    bool lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode, std::string* kind, std::string* err) const;
     void answer(Context& ctx, const std::string& result);
+    void answerNext(Context& ctx, const std::string& result);
+    std::string onNextRequest(Context& ctx, const Request& r);
+    void refuseNext(Context& ctx, const std::string& why);
     // The launch could not start: answered, Nano comes back.
     void failStart(Context& ctx, const std::string& why);
     bool startStage(Context& ctx, std::string* err);
@@ -649,6 +670,7 @@ void LaunchModule::stop(Context& ctx) {
     }
     // The session stops (rcK, or a stop before a respawn): the launch ends with it, so a session
     // started later finds the card free. Bounded wait, then the cgroups go if they are empty.
+    answerNext(ctx, "error:the session is stopping");
     ctx.log("the session stops: ending launch " + std::to_string(a_.n));
     killLaunch(ctx);
     closeChannel(ctx);
@@ -668,9 +690,10 @@ bool LaunchModule::stageInstalled(Context& ctx) const {
     return ctx.sysfs().exists(kStageMarker) && access(ctx.tool(kStageBin).c_str(), X_OK) == 0;
 }
 
-bool LaunchModule::lookUpDefinition(Context& ctx, bool safeMode, std::string* kind, std::string* err) const {
+bool LaunchModule::lookUpDefinition(Context& ctx, const std::string& definition, bool safeMode,
+                                    std::string* kind, std::string* err) const {
     for (const std::string& dir : definitionDirs(safeMode)) {
-        const std::string path = dir + "/" + a_.spec.definition + ".json";
+        const std::string path = dir + "/" + definition + ".json";
         std::string text;
         if (!readFile(ctx.path(path), &text)) continue;
         json::Value def;
@@ -679,7 +702,7 @@ bool LaunchModule::lookUpDefinition(Context& ctx, bool safeMode, std::string* ki
         *kind = definitionKind(def);
         return true;
     }
-    return fail(err, "no definition " + a_.spec.definition + (safeMode ? " (safe mode: shipped ones only)" : ""));
+    return fail(err, "no definition " + definition + (safeMode ? " (safe mode: shipped ones only)" : ""));
 }
 
 void LaunchModule::answer(Context& ctx, const std::string& result) {
@@ -688,7 +711,64 @@ void LaunchModule::answer(Context& ctx, const std::string& result) {
     ctx.answer(a_.request, result);
 }
 
+void LaunchModule::answerNext(Context& ctx, const std::string& result) {
+    if (a_.nextAnswered) return;
+    a_.nextAnswered = true;
+    ctx.answer(a_.nextRequest, result);
+}
+
+void LaunchModule::refuseNext(Context& ctx, const std::string& why) {
+    ctx.log("next refused: " + why + "; closing the launch");
+    answerNext(ctx, "error:" + why);
+    a_.nextPending = false;
+    if (a_.channel >= 0) sendPacket(a_.channel, kCloseVerb);
+}
+
+std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
+    if (!r.arg.empty()) return "error:next takes no argument";
+    if (phase_ != Phase::Between || a_.nextPending) {
+        // Not between: refuse, and (design) send close only when a launch is between/running?
+        // Before between the old game may still run; a stray next must not kill it. The design's
+        // "otherwise ... sends close" is for a next in Between that fails its checks.
+        return "error:not between games";
+    }
+    std::string text;
+    if (!readFile(ctx.path(kLaunchJson), &text)) {
+        a_.nextRequest = r; a_.nextAnswered = false; a_.nextPending = true;
+        refuseNext(ctx, std::string("no ") + kLaunchJson);
+        return "";
+    }
+    Spec spec;
+    std::string err;
+    if (!parseSpec(text, &spec, &err)) {
+        a_.nextRequest = r; a_.nextAnswered = false; a_.nextPending = true;
+        refuseNext(ctx, "launch.json: " + err);
+        return "";
+    }
+    const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
+    std::string defKind;
+    if (!lookUpDefinition(ctx, spec.definition, safeMode, &defKind, &err) ||
+        !checkAgainstDefinition(&spec, defKind, safeMode, &err)) {
+        a_.nextRequest = r; a_.nextAnswered = false; a_.nextPending = true;
+        refuseNext(ctx, err);
+        return "";
+    }
+    a_.nextSpec = spec;
+    a_.nextRequest = r;
+    a_.nextAnswered = false;
+    a_.nextPending = true;
+    phase_ = Phase::StartingNext;
+    ctx.store().set(kKeyGameDefinition, spec.definition);
+    if (a_.channel < 0 || !sendPacket(a_.channel, "next")) {
+        refuseNext(ctx, "the stage channel is closed");
+        return "";
+    }
+    ctx.log("next game " + spec.definition + " (" + spec.kind + ") asked of the stage");
+    return "";
+}
+
 std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
+    if (r.name == "next") return onNextRequest(ctx, r);
     if (!r.arg.empty()) return "error:launch takes no argument";
     if (phase_ != Phase::Idle) return "error:a launch is already starting or running";
     std::string text;
@@ -700,7 +780,7 @@ std::string LaunchModule::onRequest(Context& ctx, const Request& r) {
     a_ = next;
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
     std::string defKind;
-    if (!lookUpDefinition(ctx, safeMode, &defKind, &err) || !checkAgainstDefinition(&a_.spec, defKind, safeMode, &err)) {
+    if (!lookUpDefinition(ctx, a_.spec.definition, safeMode, &defKind, &err) || !checkAgainstDefinition(&a_.spec, defKind, safeMode, &err)) {
         a_ = Active();
         ctx.log("launch refused: " + err);
         return "error:" + err;
@@ -899,6 +979,20 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
             }
             return;
         case ChanKind::Spawn: handleSpawn(ctx, m, fds); return;
+        case ChanKind::Between:
+            if (phase_ == Phase::Running || phase_ == Phase::Starting) {
+                phase_ = Phase::Between;
+                a_.gameSpawned = false;
+                a_.gamePid = 0;
+                if (!ctx.store().get(kKeyGamePid).empty()) ctx.store().set(kKeyGamePid, "");
+                ctx.log("the stage is between games (a switch)");
+            }
+            return;
+        case ChanKind::NextFailed:
+            ctx.log("the stage refused next: " + m.why);
+            if (phase_ == Phase::StartingNext) phase_ = Phase::Between;
+            refuseNext(ctx, m.why.empty() ? "next failed" : m.why);
+            return;
         case ChanKind::Frozen:
         case ChanKind::FreezeFailed:
         case ChanKind::Thawed:
@@ -912,7 +1006,8 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
 }
 
 void LaunchModule::handleSpawn(Context& ctx, const ChanIn& m, std::vector<int>& fds) {
-    if (phase_ != Phase::Starting || a_.gameSpawned) {
+    const bool isNext = phase_ == Phase::StartingNext;
+    if ((phase_ != Phase::Starting && !isNext) || a_.gameSpawned) {
         sendPacket(a_.channel, "spawn-failed one game per launch");
         return;
     }
@@ -927,21 +1022,29 @@ void LaunchModule::handleSpawn(Context& ctx, const ChanIn& m, std::vector<int>& 
         if (m.names[i] == "stdout") out = fds[i];
         if (m.names[i] == "stderr") err = fds[i];
     }
+    if (isNext) {
+        a_.spec = a_.nextSpec;
+        ctx.store().set(kKeyGameDefinition, a_.spec.definition);
+    }
     std::string why;
     const pid_t pid = spawnGame(ctx, in, out, err, &why);
     if (pid < 0) {
         sendPacket(a_.channel, "spawn-failed " + why);
         ctx.log("the stage's game did not start: " + why);
-        return;   // the stage decides: it exits, and the launch ends
+        if (isNext) answerNext(ctx, "error:" + why);
+        a_.nextPending = false;
+        return;   // the stage decides: it exits (status 4 for a switch), and the launch ends
     }
     ctx.cancelTimer(kTimerSpawnWait);
     phase_ = Phase::Running;
+    a_.nextPending = false;
     // The pidfd: the stage watches the game with it (the session is the parent and reaps it).
     int pidfd = pidfdOpen(pid);
     if (!sendPacket(a_.channel, "spawned " + std::to_string(pid), pidfd)) {
         ctx.log("cannot tell the stage the game's pid: " + std::string(strerror(errno)));
     }
     closeFd(&pidfd);
+    if (isNext) answerNext(ctx, "ok");
 }
 
 LaunchModule::Answer LaunchModule::waitSleepAnswer(Context& ctx, ChanKind ok, ChanKind failed) {
@@ -979,6 +1082,25 @@ LaunchModule::Answer LaunchModule::waitSleepAnswer(Context& ctx, ChanKind ok, Ch
 }
 
 void LaunchModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) {
+    if (phase_ == Phase::Between || phase_ == Phase::StartingNext) {
+        // Design: a sleep while Between waits until spawned or the launch's end (at most the
+        // stage's 20 s between timer). Poll the channel, handling packets, until Running/Ending/Idle
+        // or 20 s; then freeze/thaw as usual for the new game (or nothing, if it ended).
+        const Ms until = realNow() + 20000;
+        while ((phase_ == Phase::Between || phase_ == Phase::StartingNext) && a_.channel >= 0 &&
+               realNow() < until) {
+            struct pollfd pfd;
+            pfd.fd = a_.channel; pfd.events = POLLIN; pfd.revents = 0;
+            const Ms left = until - realNow();
+            if (poll(&pfd, 1, static_cast<int>(left < 250 ? left : 250)) <= 0) continue;
+            std::string text; std::vector<int> fds;
+            const int got = recvPacket(a_.channel, &text, &fds);
+            if (got <= 0) { if (got == 0) closeChannel(ctx); break; }
+            handlePacket(ctx, text, fds);
+            for (int f : fds) close(f);
+        }
+        if (phase_ != Phase::Running && phase_ != Phase::Starting) return;
+    }
     if (phase_ != Phase::Starting && phase_ != Phase::Running) return;
     const std::string game = a_.hasCgroup ? tree_.gameDir(a_.n) : std::string();
     std::string err;
@@ -1037,6 +1159,9 @@ void LaunchModule::stageExited(Context& ctx, pid_t pid, int st) {
     a_.stagePid = 0;
     if (ctx.store().get(kKeyStagePid) == std::to_string(pid)) ctx.store().set(kKeyStagePid, "");
     ctx.log("thimsy-stage " + std::to_string(pid) + " ended (" + howEnded(st) + ")");
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 4) a_.switchFailed = true;
+    answerNext(ctx, "error:the stage ended");
+    a_.nextPending = false;
     closeChannel(ctx);
     if (phase_ == Phase::Ending) {
         checkEnded(ctx);
@@ -1062,7 +1187,9 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
 // The session closes the game (a power-off or reboot): the stage's close ladder (STAGE-2, W40-D1).
 // Only a launch the stage runs and whose channel is open; otherwise the session signals the game.
 Ms LaunchModule::closeGame(Context& ctx, bool now) {
-    if (phase_ != Phase::Starting && phase_ != Phase::Running) return 0;
+    if (phase_ != Phase::Starting && phase_ != Phase::Running && phase_ != Phase::Between &&
+        phase_ != Phase::StartingNext)
+        return 0;
     if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return 0;
     const char* verb = now ? kCloseNowVerb : kCloseVerb;
     if (!sendPacket(a_.channel, verb)) {
@@ -1096,6 +1223,8 @@ void LaunchModule::endLaunch(Context& ctx, const std::string& why) {
     phase_ = Phase::Ending;
     ctx.cancelTimer(kTimerSpawnWait);
     answer(ctx, "error:" + why);   // only when the stage ended before the request was answered
+    answerNext(ctx, "error:" + why);
+    a_.nextPending = false;
     killLaunch(ctx);
     a_.endingSince = ctx.now();
     checkEnded(ctx);
@@ -1139,8 +1268,10 @@ void LaunchModule::finishLaunch(Context& ctx) {
     }
     clearKeys(ctx);
     ctx.kmsg("launch " + std::to_string(a_.n) + " ended");
+    const bool notice = a_.switchFailed;
     phase_ = Phase::Idle;
     a_ = Active();
+    if (notice) writeNanoNotice(ctx, "launch_failed", "");
     ctx.launchEnded();   // Nano comes back
 }
 

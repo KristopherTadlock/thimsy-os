@@ -692,10 +692,12 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
 }
 
 void Router::followGame() {
-    // The launch: the stage's pid, else (no stage) the game's (C-7a); a new value is another app.
+    // The launch: the stage's pid and the game's (parity item 4: a switch starts a new game under
+    // the same stage, and its profiles/rules must be read), else (no stage) the game's (C-7a).
     const std::string stagePid = host_->get(pp::kStagePidKey);
     const std::string gamePid = host_->get(pp::kGamePidKey);
-    const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
+    const std::string launch = !stagePid.empty() ? "stage " + stagePid + " game " + gamePid
+                               : !gamePid.empty() ? "game " + gamePid : "";
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
     if (launch != hot_.launch() && !launch.empty()) {
         // The profiles are read once per launch, never per frame or per key (a user's edit counts
