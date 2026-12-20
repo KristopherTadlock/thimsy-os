@@ -712,7 +712,7 @@ mod tests {
         };
         let image = "  image: { file: thimsy.img, approx_size: 1, \
                      urls: [\"https://example.invalid/thimsy.img\"] }\n  \
-                     min_card_bytes: 4294967296\n";
+                     min_card_bytes: 4294967296\n  profiles: [small]\n";
         let err = load(image).unwrap_err();
         assert!(err.to_string().contains("image_sha256"), "{err}");
         // The same image pinned by its hash loads.
@@ -722,6 +722,6 @@ mod tests {
         );
         assert!(load(&pinned).is_ok());
         // No image published: no hash needed.
-        assert!(load("  min_card_bytes: 4294967296\n").is_ok());
+        assert!(load("  min_card_bytes: 4294967296\n  profiles: [small]\n").is_ok());
     }
 }
