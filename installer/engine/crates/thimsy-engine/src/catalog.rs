@@ -492,7 +492,8 @@ impl Catalog {
             // differ only by case, or carry illegal characters, would
             // collide or fail on the card.
             if s.folder.is_empty()
-                || s.folder.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                || s.folder
+                    .contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
                 || s.folder.ends_with(['.', ' '])
                 || s.folder == "."
                 || s.folder == ".."
@@ -649,9 +650,7 @@ mod tests {
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .map(|l| {
                 let folder = l.split_whitespace().next().unwrap().to_string();
-                let mut found = l
-                    .split_whitespace()
-                    .filter_map(|w| w.strip_prefix("exts="));
+                let mut found = l.split_whitespace().filter_map(|w| w.strip_prefix("exts="));
                 let mut exts: Vec<String> = Vec::new();
                 if let Some(list) = found.next() {
                     assert!(found.next().is_none(), "{folder} lists exts= twice");
