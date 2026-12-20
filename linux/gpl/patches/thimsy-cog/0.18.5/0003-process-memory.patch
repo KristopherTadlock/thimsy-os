@@ -1,0 +1,77 @@
+From bab22e684547e3e27bc26b6d3d29d6c3314f1987 Mon Sep 17 00:00:00 2001
+From: Kristopher Tadlock <kristophertadlock@gmail.com>
+Date: Sun, 20 Dec 2026 23:02:20 +0000
+Subject: [PATCH] 0003 process/memory: LD_PRELOAD, pressure limits, page cache,
+ downloads
+
+SPDX-License-Identifier: MIT
+---
+ launcher/cog-launcher.c | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+index 85f3b5a..849f8e9 100644
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -552,6 +552,10 @@ cog_launcher_startup(GApplication *application)
+      */
+     g_application_hold(application);
+ 
++    /* CU-BROWSER (patch 0003): the plane hook is preloaded for the Quick
++     * Menu and keyboard; WebKit's helper processes must not load it. */
++    g_unsetenv("LD_PRELOAD");
++
+     CogLauncher *self = COG_LAUNCHER(application);
+     self->shell = g_object_new(
+         COG_TYPE_SHELL, "name", g_get_prgname(), "automated", self->automated, "web-settings", self->web_settings,
+@@ -1398,6 +1402,16 @@ static GOptionEntry s_cli_options[] = {
+     {G_OPTION_REMAINING, '\0', 0, G_OPTION_ARG_FILENAME_ARRAY, &s_options.arguments, "", "[URL]"},
+     {NULL}};
+ 
++
++/* Downloads are not supported (CU-BROWSER): cancel and say so on the tab bar. */
++static void
++on_download_started(G_GNUC_UNUSED WebKitNetworkSession *session, WebKitDownload *download,
++                    G_GNUC_UNUSED CogLauncher *launcher)
++{
++    webkit_download_cancel(download);
++    cog_browser_tab_bar_show("Downloads are not supported", 2 * G_USEC_PER_SEC);
++}
++
+ static void
+ cog_launcher_constructed(GObject *object)
+ {
+@@ -1417,6 +1431,13 @@ cog_launcher_constructed(GObject *object)
+                                               "base-data-directory", data_dir, "base-cache-directory", cache_dir, NULL);
+ #endif
+ 
++
++#if COG_USE_WPE2
++    if (launcher->network_session)
++        g_signal_connect(launcher->network_session, "download-started",
++                         G_CALLBACK(on_download_started), launcher);
++#endif
++
+     cog_launcher_add_action(launcher, "quit", on_action_quit, NULL);
+     cog_launcher_add_action(launcher, "previous", on_action_prev, NULL);
+     cog_launcher_add_action(launcher, "next", on_action_next, NULL);
+@@ -1698,10 +1719,16 @@ static void
+ cog_launcher_init(CogLauncher *self)
+ {
+     self->web_settings = g_object_ref_sink(webkit_settings_new());
++    /* CU-BROWSER (patch 0003): no back/forward page cache on a low-memory
++     * device; the memory-pressure defaults below are first guesses for
++     * device check 6 (300 MB ARC-S, 450 MB ARC-D per web process). */
++    webkit_settings_set_enable_page_cache(self->web_settings, !cog_browser_low_memory());
+ 
+ #if COG_HAVE_MEM_PRESSURE
+     self->web_mem_settings = webkit_memory_pressure_settings_new();
+     self->net_mem_settings = webkit_memory_pressure_settings_new();
++    webkit_memory_pressure_settings_set_memory_limit(self->web_mem_settings,
++                                                     cog_browser_low_memory() ? 300 : 450);
+ #endif /* COG_HAVE_MEM_PRESSURE */
+ }
+ 
+-- 
+2.43.0
+

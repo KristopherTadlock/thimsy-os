@@ -1,0 +1,516 @@
+From 7fa08d2d97d25e282d6ae2b0328dd472c54df5da Mon Sep 17 00:00:00 2001
+From: Kristopher Tadlock <kristophertadlock@gmail.com>
+Date: Sun, 20 Dec 2026 23:01:59 +0000
+Subject: [PATCH] 0001 keys: browser actions, address keyboard, DRM key
+ interception
+
+SPDX-License-Identifier: MIT
+---
+ core/cog-browser.c              | 153 ++++++++++++++++++++++++++++++++
+ core/cog-browser.h              |  45 ++++++++++
+ core/cog.h                      |   1 +
+ core/meson.build                |   2 +
+ launcher/cog-launcher.c         |  96 ++++++++++++++++++++
+ platform/drm/cog-platform-drm.c |  62 +++++++++++--
+ 6 files changed, 352 insertions(+), 7 deletions(-)
+ create mode 100644 core/cog-browser.c
+ create mode 100644 core/cog-browser.h
+
+diff --git a/core/cog-browser.c b/core/cog-browser.c
+new file mode 100644
+index 0000000..8f154e6
+--- /dev/null
++++ b/core/cog-browser.c
+@@ -0,0 +1,153 @@
++/* SPDX-License-Identifier: MIT
++ * Copyright (c) 2026 Thimsy OS contributors
++ */
++#include "cog-browser.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++long
++cog_browser_meminfo_kb(const char *text, const char *name)
++{
++    if (!text || !name)
++        return -1;
++    gsize name_len = strlen(name);
++    for (const char *line = text; *line;) {
++        const char *eol = strchr(line, '\n');
++        gsize len = eol ? (gsize) (eol - line) : strlen(line);
++        if (len > name_len && strncmp(line, name, name_len) == 0 && line[name_len] == ':') {
++            char *end = NULL;
++            long value = strtol(line + name_len + 1, &end, 10);
++            if (end == line + name_len + 1 || value < 0)
++                return -1;
++            while (*end == ' ' || *end == '\t')
++                end++;
++            return strncmp(end, "kB", 2) == 0 ? value : -1;
++        }
++        if (!eol)
++            break;
++        line = eol + 1;
++    }
++    return -1;
++}
++
++gboolean
++cog_browser_low_memory_kb(long mem_total_kb)
++{
++    return mem_total_kb < 0 || mem_total_kb <= COG_BROWSER_LOW_MEM_KB;
++}
++
++static char *
++read_meminfo(void)
++{
++    const char *path = g_getenv("THIMSY_MEMINFO");
++    char *text = NULL;
++    if (!g_file_get_contents(path && *path ? path : "/proc/meminfo", &text, NULL, NULL))
++        return NULL;
++    return text;
++}
++
++gboolean
++cog_browser_low_memory(void)
++{
++    static int cached = -1;
++    if (cached < 0) {
++        g_autofree char *text = read_meminfo();
++        cached = cog_browser_low_memory_kb(cog_browser_meminfo_kb(text, "MemTotal")) ? 1 : 0;
++    }
++    return cached == 1;
++}
++
++long
++cog_browser_mem_available_kb(void)
++{
++    g_autofree char *text = read_meminfo();
++    return cog_browser_meminfo_kb(text, "MemAvailable");
++}
++
++static gboolean
++host_like(const char *text)
++{
++    /* Nano's openGoToUrl rule: no spaces and a dot, or localhost. */
++    if (!*text || strchr(text, ' ') || strchr(text, '\t'))
++        return FALSE;
++    return strchr(text, '.') != NULL || strncmp(text, "localhost", 9) == 0;
++}
++
++char *
++cog_browser_search_url(const char *query, const char *search_template)
++{
++    const char *tpl = search_template && strstr(search_template, "%s") ? search_template
++                                                                        : "https://duckduckgo.com/?q=%s";
++    g_autofree char *escaped = g_uri_escape_string(query ? query : "", NULL, TRUE);
++    const char *at = strstr(tpl, "%s");
++    return g_strdup_printf("%.*s%s%s", (int) (at - tpl), tpl, escaped, at + 2);
++}
++
++char *
++cog_browser_address_url(const char *text, const char *search_template)
++{
++    if (!text)
++        return NULL;
++    g_autofree char *trimmed = g_strstrip(g_strdup(text));
++    if (!*trimmed)
++        return NULL;
++    if (strstr(trimmed, "://") || strncmp(trimmed, "about:", 6) == 0)
++        return g_steal_pointer(&trimmed);
++    if (host_like(trimmed))
++        return g_strdup_printf("https://%s", trimmed);
++    return cog_browser_search_url(trimmed, search_template);
++}
++
++static void *s_active_backend;
++
++void
++cog_browser_set_active_backend(void *backend)
++{
++    s_active_backend = backend;
++}
++
++void *
++cog_browser_active_backend(void)
++{
++    return s_active_backend;
++}
++
++static char *s_tab_bar_text;
++static gint64 s_tab_bar_until;
++static gboolean s_tab_bar_peek;
++static guint s_tab_bar_version;
++
++void
++cog_browser_tab_bar_show(const char *text, gint64 show_us)
++{
++    g_free(s_tab_bar_text);
++    s_tab_bar_text = g_strdup(text ? text : "");
++    s_tab_bar_until = g_get_monotonic_time() + show_us;
++    s_tab_bar_version++;
++}
++
++void
++cog_browser_tab_bar_peek(gboolean held)
++{
++    if (s_tab_bar_peek != held) {
++        s_tab_bar_peek = held;
++        s_tab_bar_version++;
++    }
++}
++
++const char *
++cog_browser_tab_bar_text(gboolean *visible)
++{
++    gboolean show = s_tab_bar_text && *s_tab_bar_text &&
++                    (s_tab_bar_peek || g_get_monotonic_time() < s_tab_bar_until);
++    if (visible)
++        *visible = show;
++    return s_tab_bar_text ? s_tab_bar_text : "";
++}
++
++guint
++cog_browser_tab_bar_version(void)
++{
++    return s_tab_bar_version;
++}
+diff --git a/core/cog-browser.h b/core/cog-browser.h
+new file mode 100644
+index 0000000..f165f4c
+--- /dev/null
++++ b/core/cog-browser.h
+@@ -0,0 +1,45 @@
++/* SPDX-License-Identifier: MIT
++ * Copyright (c) 2026 Thimsy OS contributors
++ *
++ * Thimsy's browser helpers (CU-BROWSER): the low-memory rule, the address
++ * bar's text-to-URL rule, and the small state the launcher, the DRM
++ * platform and its GLES renderer share (the active view's backend and the
++ * tab bar). Pure parts are host-tested (tabs_test.c).
++ */
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++/* Android's LOW_MEM_KB (mods/15-update-apps.sh); nano/NanoLowMem.h's
++ * kLowMemKb. test_lowmem_constants.py holds the three together. */
++#define COG_BROWSER_LOW_MEM_KB 1300000L
++#define COG_BROWSER_MAX_TABS 8
++#define COG_BROWSER_MAX_LOADED_TABS 3
++#define COG_BROWSER_DISCARD_BELOW_KB (200L * 1024)
++
++/* The kB value of meminfo's "<name>: 123 kB" line, or -1. */
++long cog_browser_meminfo_kb(const char *text, const char *name);
++gboolean cog_browser_low_memory_kb(long mem_total_kb);
++/* Reads THIMSY_MEMINFO or /proc/meminfo once (cached). */
++gboolean cog_browser_low_memory(void);
++long cog_browser_mem_available_kb(void);
++
++/* Address-bar text to a URL: a URL as typed, a host-like word over https,
++ * anything else searched with search_template (%s) or DuckDuckGo. */
++char *cog_browser_address_url(const char *text, const char *search_template);
++char *cog_browser_search_url(const char *query, const char *search_template);
++
++/* The active tab's wpe_view_backend (opaque here), for platform input. */
++void cog_browser_set_active_backend(void *backend);
++void *cog_browser_active_backend(void);
++
++/* The tab bar the GLES renderer draws: text, shown until a monotonic time
++ * (microseconds) or while peek is held. Version bumps on every change. */
++void cog_browser_tab_bar_show(const char *text, gint64 show_us);
++void cog_browser_tab_bar_peek(gboolean held);
++const char *cog_browser_tab_bar_text(gboolean *visible);
++guint cog_browser_tab_bar_version(void);
++
++G_END_DECLS
+diff --git a/core/cog.h b/core/cog.h
+index 1be5279..68843ce 100644
+--- a/core/cog.h
++++ b/core/cog.h
+@@ -12,6 +12,7 @@
+ 
+ #define COG_INSIDE_COG__ 1
+ 
++#include "cog-browser.h"
+ #include "cog-config.h"
+ #include "cog-directory-files-handler.h"
+ #include "cog-gamepad.h"
+diff --git a/core/meson.build b/core/meson.build
+index 4028614..8965e62 100644
+--- a/core/meson.build
++++ b/core/meson.build
+@@ -32,6 +32,7 @@ cogcore_headers = files(
+     'cog-platform.h',
+     'cog-modules.h',
+     'cog-gamepad.h',
++    'cog-browser.h',
+ )
+ cogcore_sources = files(
+     'cog-directory-files-handler.c',
+@@ -44,6 +45,7 @@ cogcore_sources = files(
+     'cog-utils.c',
+     'cog-webkit-utils.c',
+     'cog-gamepad.c',
++    'cog-browser.c',
+ )
+ 
+ cogcore_dependencies = [
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+index e431b55..5b3e758 100644
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "cog-launcher.h"
++#include <dlfcn.h>
+ #include <glib-unix.h>
+ #include <math.h>
+ #include <stdlib.h>
+@@ -158,6 +159,97 @@ on_action_open(G_GNUC_UNUSED GAction *action, GVariant *param, CogLauncher *laun
+     webkit_web_view_load_uri(cog_shell_get_web_view(launcher->shell), g_variant_get_string(param, NULL));
+ }
+ 
++
++/* Thimsy's browser keys (CU-BROWSER, patch 0001): the DRM platform turns
++ * KEY_BACK/KEY_FORWARD and the Ctrl chords into these actions. Nano's
++ * keyboard is libthimsy-plane's OSK, found with dlsym (the hook is
++ * preloaded); its API has no initial text, so Ctrl+L opens it empty. */
++typedef int (*PlaneOskOpen)(int);
++typedef int (*PlaneOskPoll)(char *, unsigned long);
++typedef void (*PlaneOskClose)(void);
++
++static PlaneOskOpen
++plane_osk_open_fn(void)
++{
++    static PlaneOskOpen fn;
++    static gboolean tried;
++    if (!tried) {
++        tried = TRUE;
++        fn = (PlaneOskOpen) dlsym(RTLD_DEFAULT, "thimsy_plane_osk_open");
++    }
++    return fn;
++}
++
++static PlaneOskPoll
++plane_osk_poll_fn(void)
++{
++    static PlaneOskPoll fn;
++    static gboolean tried;
++    if (!tried) {
++        tried = TRUE;
++        fn = (PlaneOskPoll) dlsym(RTLD_DEFAULT, "thimsy_plane_osk_poll");
++    }
++    return fn;
++}
++
++static PlaneOskClose
++plane_osk_close_fn(void)
++{
++    static PlaneOskClose fn;
++    static gboolean tried;
++    if (!tried) {
++        tried = TRUE;
++        fn = (PlaneOskClose) dlsym(RTLD_DEFAULT, "thimsy_plane_osk_close");
++    }
++    return fn;
++}
++
++struct AddressPrompt {
++    CogLauncher *launcher;
++    guint source;
++};
++
++static gboolean
++address_prompt_poll(gpointer data)
++{
++    struct AddressPrompt *prompt = data;
++    PlaneOskPoll poll = plane_osk_poll_fn();
++    if (!poll)
++        return G_SOURCE_REMOVE;
++    char text[8192];
++    int state = poll(text, sizeof text);
++    if (state == 0) /* shown */
++        return G_SOURCE_CONTINUE;
++    if (state == 1) { /* commit */
++        g_autofree char *url = cog_browser_address_url(text, g_getenv("THIMSY_SEARCH_URL"));
++        if (url)
++            webkit_web_view_load_uri(cog_shell_get_web_view(prompt->launcher->shell), url);
++    }
++    g_free(prompt);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++on_action_browser_address(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
++{
++    PlaneOskOpen open = plane_osk_open_fn();
++    if (!open || !open(0 /* text */))
++        return;
++    struct AddressPrompt *prompt = g_new0(struct AddressPrompt, 1);
++    prompt->launcher = launcher;
++    prompt->source = g_timeout_add(50, address_prompt_poll, prompt);
++}
++
++static void
++on_action_browser_back(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
++{
++    WebKitWebView *view = cog_shell_get_web_view(launcher->shell);
++    if (webkit_web_view_can_go_back(view))
++        webkit_web_view_go_back(view);
++    else
++        g_application_quit(G_APPLICATION(launcher));
++}
++
+ static gboolean
+ on_signal_quit(CogLauncher *launcher)
+ {
+@@ -1244,6 +1336,10 @@ cog_launcher_constructed(GObject *object)
+     cog_launcher_add_action(launcher, "next", on_action_next, NULL);
+     cog_launcher_add_action(launcher, "reload", on_action_reload, NULL);
+     cog_launcher_add_action(launcher, "open", on_action_open, G_VARIANT_TYPE_STRING);
++    cog_launcher_add_action(launcher, "browser-back", on_action_browser_back, NULL);
++    cog_launcher_add_action(launcher, "browser-forward", on_action_next, NULL);
++    cog_launcher_add_action(launcher, "browser-reload", on_action_reload, NULL);
++    cog_launcher_add_action(launcher, "browser-address", on_action_browser_address, NULL);
+ 
+     g_application_add_main_option_entries(G_APPLICATION(object), s_cli_options);
+     cog_launcher_add_web_settings_option_entries(launcher);
+diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
+index b9f28a8..75c5126 100644
+--- a/platform/drm/cog-platform-drm.c
++++ b/platform/drm/cog-platform-drm.c
+@@ -17,6 +17,7 @@
+ #include <fcntl.h>
+ #include <gbm.h>
+ #include <libinput.h>
++#include <linux/input.h>
+ #include <libudev.h>
+ #include <string.h>
+ #include <wayland-server.h>
+@@ -711,9 +712,56 @@ init_egl (void)
+ }
+ 
+ 
++
++/* Thimsy's browser keys (CU-BROWSER, patch 0001): KEY_BACK/KEY_FORWARD,
++ * Ctrl+R/L/T/W/Tab and KEY_F13 (Select held: the tab bar) become launcher
++ * actions instead of page keys. key is the xkb keycode (evdev + 8). */
++static gboolean
++browser_key_event(uint32_t key, enum libinput_key_state state)
++{
++    static gboolean ctrl, shift;
++    uint32_t evdev = key - 8;
++    if (evdev == KEY_LEFTCTRL || evdev == KEY_RIGHTCTRL)
++        ctrl = !!state;
++    if (evdev == KEY_LEFTSHIFT || evdev == KEY_RIGHTSHIFT)
++        shift = !!state;
++    const char *action = NULL;
++    if (state) {
++        if (evdev == KEY_BACK)
++            action = "browser-back";
++        else if (evdev == KEY_FORWARD)
++            action = "browser-forward";
++        else if (ctrl && evdev == KEY_R)
++            action = "browser-reload";
++        else if (ctrl && evdev == KEY_L)
++            action = "browser-address";
++        else if (ctrl && evdev == KEY_T)
++            action = "browser-tab-new";
++        else if (ctrl && evdev == KEY_W)
++            action = "browser-tab-close";
++        else if (ctrl && evdev == KEY_TAB)
++            action = shift ? "browser-tab-prev" : "browser-tab-next";
++    }
++    if (evdev == KEY_F13) {
++        GApplication *app = g_application_get_default();
++        if (app)
++            g_action_group_activate_action(G_ACTION_GROUP(app), "browser-tab-bar-peek",
++                                           g_variant_new_string(state ? "1" : "0"));
++        return TRUE;
++    }
++    if (!action)
++        return FALSE;
++    GApplication *app = g_application_get_default();
++    if (app)
++        g_action_group_activate_action(G_ACTION_GROUP(app), action, NULL);
++    return TRUE;
++}
++
+ static void
+ input_dispatch_key_event (uint32_t time, uint32_t key, enum libinput_key_state state)
+ {
++    if (browser_key_event(key, state))
++        return;
+     struct wpe_input_xkb_context *default_context = wpe_input_xkb_context_get_default ();
+ 
+     // if wpe is unable to prepare an xkb context (e.g. environment without
+@@ -751,7 +799,7 @@ input_dispatch_key_event (uint32_t time, uint32_t key, enum libinput_key_state s
+             .modifiers = modifiers,
+     };
+ 
+-    wpe_view_backend_dispatch_keyboard_event (wpe_view_data.backend, &event);
++    wpe_view_backend_dispatch_keyboard_event (cog_browser_active_backend() ?: wpe_view_data.backend, &event);
+ }
+ 
+ static void
+@@ -819,7 +867,7 @@ input_handle_touch_event (enum libinput_event_type touch_type, struct libinput_e
+                 .time = time,
+             };
+ 
+-            wpe_view_backend_dispatch_touch_event (wpe_view_data.backend, &event);
++            wpe_view_backend_dispatch_touch_event (cog_browser_active_backend() ?: wpe_view_data.backend, &event);
+ 
+             for (int i = 0; i < G_N_ELEMENTS (input_data.touch_points); ++i) {
+                 struct wpe_input_touch_event_raw *touch_point = &input_data.touch_points[i];
+@@ -894,7 +942,7 @@ input_handle_pointer_motion_event(struct libinput_event_pointer *pointer_event,
+         .modifiers = 0,
+     };
+ 
+-    wpe_view_backend_dispatch_pointer_event(wpe_view_data.backend, &event);
++    wpe_view_backend_dispatch_pointer_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event);
+     kms_plane_set(cursor.plane, cursor.cursor, cursor.x, cursor.y);
+ }
+ 
+@@ -914,7 +962,7 @@ input_handle_pointer_button_event (struct libinput_event_pointer *pointer_event)
+         .modifiers = 0,
+     };
+ 
+-    wpe_view_backend_dispatch_pointer_event(wpe_view_data.backend, &event);
++    wpe_view_backend_dispatch_pointer_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event);
+ }
+ 
+ #if LIBINPUT_CHECK_VERSION(1, 19, 0)
+@@ -937,7 +985,7 @@ input_handle_pointer_discrete_scroll_event(struct libinput_event_pointer *pointe
+         event.x_axis = drm_data.device_scale * libinput_event_pointer_get_scroll_value_v120(
+                                                    pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+ 
+-    wpe_view_backend_dispatch_axis_event(wpe_view_data.backend, &event.base);
++    wpe_view_backend_dispatch_axis_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event.base);
+ }
+ 
+ static void
+@@ -959,7 +1007,7 @@ input_handle_pointer_smooth_scroll_event(struct libinput_event_pointer *pointer_
+         event.x_axis = drm_data.device_scale *
+                        libinput_event_pointer_get_scroll_value(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+ 
+-    wpe_view_backend_dispatch_axis_event(wpe_view_data.backend, &event.base);
++    wpe_view_backend_dispatch_axis_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event.base);
+ }
+ #else
+ static void
+@@ -994,7 +1042,7 @@ input_handle_pointer_axis_event(struct libinput_event_pointer *pointer_event)
+     event.x_axis *= drm_data.device_scale;
+     event.y_axis *= drm_data.device_scale;
+ 
+-    wpe_view_backend_dispatch_axis_event(wpe_view_data.backend, &event.base);
++    wpe_view_backend_dispatch_axis_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event.base);
+ }
+ #endif /* !LIBINPUT_CHECK_VERSION(1, 19, 0) */
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,31 @@
+config BR2_PACKAGE_THIMSY_COG
+	bool "thimsy-cog"
+	depends on BR2_PACKAGE_THIMSY_WPEWEBKIT
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_USE_MMU
+	depends on BR2_PACKAGE_HAS_UDEV # libinput
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGBM
+	depends on BR2_PACKAGE_LIBGBM_HAS_FEATURE_DMA_BUF
+	depends on BR2_PACKAGE_LIBGBM_HAS_FEATURE_FORMAT_MODIFIER_PLANE_COUNT
+	# No BR2_PACKAGE_DBUS select, unlike Buildroot's cog: dbus belongs to the
+	# Bluetooth pack here (linux/tools/bt_pack.py) and a features fragment may
+	# not select it. Cog's user-bus control is GIO's; cog-start runs it under
+	# dbus-run-session when that is present and directly when it is not
+	# (CU-BROWSER, a recorded deviation from the design's plain exec).
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_LIBINPUT
+	select BR2_PACKAGE_FREETYPE
+	select BR2_PACKAGE_HARFBUZZ
+	help
+	  Single "window" launcher for the WebKit WPE port: the
+	  browser (CU-BROWSER), DRM platform, patched with tabs
+	  (linux/gpl/patches/thimsy-cog/).
+
+	  https://github.com/Igalia/cog
+
+comment "thimsy-cog needs thimsy-wpewebkit, udev, EGL and GBM"
+	depends on !BR2_PACKAGE_THIMSY_WPEWEBKIT || !BR2_PACKAGE_HAS_UDEV || \
+		!BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGBM || \
+		!BR2_PACKAGE_LIBGBM_HAS_FEATURE_DMA_BUF || \
+		!BR2_PACKAGE_LIBGBM_HAS_FEATURE_FORMAT_MODIFIER_PLANE_COUNT
