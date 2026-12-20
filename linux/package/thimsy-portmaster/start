@@ -4,8 +4,9 @@
 # PortMaster's browser (mods/emulators/portmaster-gui.json, W40-D10): prepares
 # the control folder (portmaster-prepare), then runs PortMaster.sh there, with
 # harbourmaster's folders set to /roms/ports for its program, its ports and
-# their scripts, as ROCKNIX's layout has them, then merges each port's
-# gameinfo.xml into the ports' gamelist.xml (gamelist-merge.py).
+# their scripts, as ROCKNIX's layout has them, merging each port's
+# gameinfo.xml into the ports' gamelist.xml (gamelist-merge.py) before the
+# GUI and again after it.
 # `start --prepare` only prepares.
 here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
@@ -15,10 +16,38 @@ export HM_TOOLS_DIR="$PM_PORTS"
 export HM_PORTS_DIR="$PM_PORTS"
 export HM_SCRIPTS_DIR="$PM_PORTS"
 cd "$PM_CONTROL" || exit 1
-/bin/bash ./PortMaster.sh
-rc=$?
-# The GUI may have installed or removed ports: refresh the playlist's game
-# list from each port's gameinfo.xml (W40-D10). A merge failure never hides
-# the GUI's own result.
-python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+# The playlist's game list from each port's gameinfo.xml (W40-D10), before
+# the GUI and after it. Before, so ports a previous GUI installed and then
+# died over (or that were copied in by hand) are listed even if this run
+# never gets to its own merge; after, because the GUI may have installed
+# or removed ports. A merge failure never hides the GUI's own result.
+merge_gamelist() {
+	python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+}
+merge_gamelist
+# The GUI runs in the background under a trap, not in the foreground with
+# this shell waiting on it untrapped: closing the app sends SIGTERM to the
+# whole process group (thimsy-stage), and an untrapped non-interactive
+# bash dies on it at once, so the merge after the GUI would never run and
+# ports installed in that session would stay unlisted. Trapped, the TERM
+# is forwarded to the GUI (it already has the group's; a TERM sent to this
+# shell alone still reaches it), the wait resumes until the GUI is really
+# gone, and the merge runs. The trap stays up through the merge, so a
+# second TERM cannot cut it either; only the stage's SIGKILL escalation
+# can, and the next start's merge before the GUI covers that.
+gui=
+forward_term() {
+	[ -n "$gui" ] && kill -TERM "$gui" 2>/dev/null
+	return 0
+}
+trap forward_term TERM INT HUP
+/bin/bash ./PortMaster.sh &
+gui=$!
+while :; do
+	wait "$gui"
+	rc=$?
+	kill -0 "$gui" 2>/dev/null || break
+done
+gui=
+merge_gamelist
 exit $rc

@@ -36,6 +36,7 @@
 
 #include "NanoCpuRaster.h"
 #include "NanoRescueCore.h"
+#include "NanoRescueInput.h"
 #include "NanoRescueShm.h"
 #include "rescue/RescueLinux.h"
 #include "rescue/RescueSocket.h"
@@ -552,6 +553,22 @@ TEST(RescueCore, AHeldFunctionButtonOpensTheCpuMenuOnlyWhenTheOverlayCannotAnswe
 
     // The overlay is dead: the same hold opens the CPU menu at 2 s, with no summon at all.
     f.alivePids = {777};
+    // The tap decoders rescue_main feeds releases through, composed as it
+    // composes them. One saw this press; the other is the Linux path, whose
+    // tap is leased only while the menu is up, so it never saw the press.
+    namespace nri = android::nanorescueinput;
+    constexpr int kFnCode = 0x44;   // KEY_F10, a function code for the decoder
+    nri::Decoder seen([](int c) { return c == kFnCode; }, [](int) { return false; });
+    nri::Decoder unseen([](int c) { return c == kFnCode; }, [](int) { return false; });
+    auto feedRelease = [&](nri::Decoder& d) {
+        const auto key = d.feed(0, nri::kEvKey, kFnCode, 0, clock.now);
+        const int64_t pressMs =
+                key && *key == android::nanoconfirm::Key::Function ? d.releasedPressMs() : -1;
+        if (key && core.shown() && nri::forMenu(*key, clock.now, pressMs, core.openedAtMs()))
+            core.key(*key);
+        return key;
+    };
+    EXPECT_FALSE(seen.feed(0, nri::kEvKey, kFnCode, 1, clock.now).has_value());
     f.props[kFnHoldKey] = std::to_string(clock.now);
     advance(1999);
     EXPECT_FALSE(core.shown());
@@ -560,11 +577,22 @@ TEST(RescueCore, AHeldFunctionButtonOpensTheCpuMenuOnlyWhenTheOverlayCannotAnswe
     EXPECT_EQ(core.reason(), android::nanostall::Verdict::HoldNoSummon);
     EXPECT_EQ(f.props[kRescueActiveKey], "1");
     EXPECT_EQ(f.stage, (std::vector<std::string>{"rescue-active 1", "pause rescue"}));
-    // Letting go does not close it (the release of the press that opened it is not Resume).
+    // Letting go does not close it: the release of the press that opened it
+    // is not Resume, fed through the decoder and forMenu as rescue_main
+    // feeds it, both where the decoder saw the press (forMenu refuses a
+    // press from before the open) and where it never did (the tap lease
+    // starts with the menu, so the release is a key for nobody).
     f.props[kFnHoldKey] = "0";
     advance(100);
+    ASSERT_TRUE(feedRelease(seen).has_value());
     EXPECT_TRUE(core.shown());
-    core.key(android::nanoconfirm::Key::B);   // Resume
+    EXPECT_FALSE(feedRelease(unseen).has_value());
+    EXPECT_TRUE(core.shown());
+    // A fresh press and release after the open is Resume and closes it, so
+    // the releases above were refused, not merely unheard.
+    EXPECT_FALSE(seen.feed(0, nri::kEvKey, kFnCode, 1, clock.now).has_value());
+    advance(100);
+    ASSERT_TRUE(feedRelease(seen).has_value());
     EXPECT_FALSE(core.shown());
     nshm::unmap(hb);
 }

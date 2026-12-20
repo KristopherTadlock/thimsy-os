@@ -173,21 +173,37 @@ TEST(RunPaths, ALogFileIsMadeForItsUserInAnOwnerOnlyFolderOnly) {
     std::string text;
     ASSERT_TRUE(readRegularIn(t.p("log"), "nano.log", 64, &text, &err)) << err;
     EXPECT_EQ(text, "kept\n");
-    // A link in the folder is not followed, and nothing is made through a dangling one.
+    // A link in the folder is not followed: the name is dropped and the log
+    // remade, the link's target untouched, and nothing made through a
+    // dangling one.
     t.write("victim", "root's\n");
     ASSERT_EQ(chmod(t.p("victim").c_str(), 0600), 0);
     ASSERT_EQ(symlink(t.p("victim").c_str(), t.p("log/rescue.log").c_str()), 0);
-    EXPECT_FALSE(giveFileIn(t.p("log"), "rescue.log", geteuid(), getegid(), 0644, &err));
+    ASSERT_TRUE(giveFileIn(t.p("log"), "rescue.log", geteuid(), getegid(), 0644, &err)) << err;
     EXPECT_EQ(modeOf(t.p("victim")), 0600u);
-    ASSERT_EQ(symlink(t.p("made").c_str(), t.p("log/game.log").c_str()), 0);
-    EXPECT_FALSE(giveFileIn(t.p("log"), "game.log", geteuid(), getegid(), 0644, &err));
+    EXPECT_EQ(modeOf(t.p("log/rescue.log")), 0644u);
     struct stat st;
+    ASSERT_EQ(lstat(t.p("log/rescue.log").c_str(), &st), 0);
+    EXPECT_TRUE(S_ISREG(st.st_mode));
+    ASSERT_EQ(symlink(t.p("made").c_str(), t.p("log/game.log").c_str()), 0);
+    ASSERT_TRUE(giveFileIn(t.p("log"), "game.log", geteuid(), getegid(), 0644, &err)) << err;
     EXPECT_NE(lstat(t.p("made").c_str(), &st), 0);
-    // A second name of another file (a hard link) is refused: its mode stays.
+    // A second name of another file (a hard link): only this name goes, the
+    // other file keeps its mode and contents, and the log is a fresh file.
     ASSERT_EQ(link(t.p("victim").c_str(), t.p("log/stage.log").c_str()), 0);
-    EXPECT_FALSE(giveFileIn(t.p("log"), "stage.log", geteuid(), getegid(), 0644, &err));
-    EXPECT_NE(err.find("one name"), std::string::npos) << err;
+    ASSERT_TRUE(giveFileIn(t.p("log"), "stage.log", geteuid(), getegid(), 0644, &err)) << err;
     EXPECT_EQ(modeOf(t.p("victim")), 0600u);
+    ASSERT_EQ(stat(t.p("victim").c_str(), &st), 0);
+    EXPECT_EQ(st.st_nlink, 1);
+    text.clear();
+    ASSERT_TRUE(readRegularIn(t.p("log"), "stage.log", 64, &text, &err)) << err;
+    EXPECT_EQ(text, "");
+    // A FIFO and an empty folder under a log's name are dropped the same way,
+    // without waiting on the FIFO.
+    ASSERT_EQ(mkfifo(t.p("log/fifo.log").c_str(), 0644), 0);
+    ASSERT_TRUE(giveFileIn(t.p("log"), "fifo.log", geteuid(), getegid(), 0644, &err)) << err;
+    ASSERT_EQ(mkdir(t.p("log/dir.log").c_str(), 0755), 0);
+    ASSERT_TRUE(giveFileIn(t.p("log"), "dir.log", geteuid(), getegid(), 0644, &err)) << err;
     // A folder others can write is nobody's own: a file there could be swapped under root. (The
     // folder Nano's logs live in is nano's own 0700, which onlyOwnerWrites takes; a test running
     // as one user cannot make a folder another user's to show it.)
