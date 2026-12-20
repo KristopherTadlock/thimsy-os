@@ -683,14 +683,13 @@ fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
     // not record it was written before the extract step verified the
     // source FIT, so its segments may be a bad read with fresh hashes:
     // refused, re-extract from the source.
-    let recorded_verified = match (
-        meta["source_kind"].as_str(),
-        meta["source_hashes_verified"].as_bool(),
-    ) {
-        (Some("fit" | "extract"), Some(true)) => true,
-        (Some("elf"), Some(false)) => true,
-        _ => false,
-    };
+    let recorded_verified = matches!(
+        (
+            meta["source_kind"].as_str(),
+            meta["source_hashes_verified"].as_bool(),
+        ),
+        (Some("fit" | "extract"), Some(true)) | (Some("elf"), Some(false))
+    );
     if !recorded_verified {
         bail!(
             "{}: this extract does not record a verified source \
@@ -1280,7 +1279,9 @@ mod tests {
         let unhex = |s: &str| -> Vec<u8> {
             let digits: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
             digits
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
                 .collect()
         };
