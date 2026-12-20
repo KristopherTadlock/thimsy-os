@@ -1,0 +1,4 @@
+# Parity item 20: the shared orientation resolver's unit test (NanoOrientToken.h is header-only,
+# reached from NanoMenuOverlay.cpp and NanoMenuPS3Menu.cpp in [core]).
+[test-unit]
+test/unit/NanoOrientToken_test.cpp

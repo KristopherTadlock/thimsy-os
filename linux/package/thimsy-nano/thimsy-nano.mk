@@ -104,4 +104,13 @@ define THIMSY_NANO_LED_FOLLOW_MARKER
 endef
 THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_LED_FOLLOW_MARKER
 
+# Per-app Screen Orientation (parity item 20): Nano's Launcher turns a launch by the stored token
+# and its overlay turns a running program, so thimsy-nano installs the app-orientation marker
+# Cap::AppOrientation asks for (nano/platform/linux/Capabilities.cpp).
+define THIMSY_NANO_APP_ORIENTATION_MARKER
+	mkdir -p $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/app-orientation
+endef
+THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_APP_ORIENTATION_MARKER
+
 $(eval $(cmake-package))

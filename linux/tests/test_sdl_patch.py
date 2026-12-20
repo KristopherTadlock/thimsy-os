@@ -295,10 +295,12 @@ class KeyboardTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_OskDevice(device);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskPump(_this);", text, name)
             self.assertIn("KMSDRM_Thimsy_OskQuit(_this);", text, name)
-            # The keyboard, then Dual Screen's lease (DUAL-1b), last in the series.
-            self.assertEqual([p.name for p in series_files(name)[-2:]],
-                             ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (len(series_files(name)) - 1),
-                              "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % len(series_files(name))], name)
+            # The keyboard, Dual Screen's lease (DUAL-1b), then per-app orientation's live turn
+            # (parity item 20), last in the series.
+            self.assertEqual([p.name for p in series_files(name)[-3:]],
+                             ["%04d-thimsy-kmsdrm-nano-keyboard.patch" % (len(series_files(name)) - 2),
+                              "%04d-thimsy-kmsdrm-dual-screen-lease.patch" % (len(series_files(name)) - 1),
+                              "%04d-thimsy-live-rotation.patch" % len(series_files(name))], name)
 
     def test_driver_opens_the_card_through_the_lease(self):
         # DUAL-1b (DECISIONS.md CU-DUAL-8): every open of the card asks the linked hook's
@@ -485,3 +487,15 @@ class FragmentTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveRotationTest(unittest.TestCase):
+    def test_size_changed_event(self):
+        # Parity item 20: SDL reads the live rotation from the hook at its swap and tells the
+        # window its new logical size.
+        for name, event in (("sdl2", "SDL_WINDOWEVENT_SIZE_CHANGED"),
+                            ("sdl3", "SDL_EVENT_WINDOW_RESIZED")):
+            p = [f for f in series_files(name) if "live-rotation" in f.name][0]
+            text = p.read_text(encoding="utf-8")
+            self.assertIn("thimsy_plane_rotation", text, name)
+            self.assertIn("SDL_SendWindowEvent(window, %s, w, h)" % event, text, name)

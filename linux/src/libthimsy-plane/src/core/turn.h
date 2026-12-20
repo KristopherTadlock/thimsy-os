@@ -56,6 +56,15 @@ void tp_turn_rect(int degrees, uint32_t fb_w, uint32_t fb_h, uint32_t game_mode_
  * of out_w x out_h. Column-major 3x3, as glUniformMatrix3fv takes it with transpose GL_FALSE. */
 void tp_turn_uv(int degrees, uint32_t out_w, uint32_t out_h, float m[9]);
 
+/* The live turn (parity item 20): a program that only took its turn at launch is turned by a delta
+ * in the hook's copy, into a panel-sized buffer, scaled to fit with black bars when the turned
+ * frame's shape differs from the panel's. tp_turn_fit gives the fitted box (in out_w x out_h) for
+ * a src_w x src_h frame turned by degrees; tp_turn_uv_fit is tp_turn_uv for that box: an out
+ * pixel outside the box maps outside [0,1] (the copy's shader paints it black). */
+tp_turn_box tp_turn_fit(int degrees, uint32_t src_w, uint32_t src_h, uint32_t out_w, uint32_t out_h);
+void tp_turn_uv_fit(int degrees, uint32_t src_w, uint32_t src_h, uint32_t out_w, uint32_t out_h,
+                    float m[9]);
+
 /* A mode's name as the game should read it: "WxH" or "WxHi" (libdrm's and the kernel's form) with
  * its two numbers swapped, into out (cap bytes, NUL-terminated); any other name is copied as it is.
  * Returns 1 when the name was swapped. */

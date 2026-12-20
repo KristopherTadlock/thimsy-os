@@ -201,6 +201,10 @@ struct GameFacts {
     // Dual-Stack Display's packages (persist.gammaos.dualstack.pkgs, NanoPkgList.h): a game whose
     // package is here spans both panels of a two-panel device (DUAL-PANEL-c, CU-DUAL-PANEL-8).
     std::vector<std::string> dualStack;
+    // Per-app Screen Orientation's resolved token for this launch (parity item 20,
+    // NanoOrientToken.h): set by prepareRun from the plan's package, since gameFactsNow does not
+    // know it. "" (not resolved, as in a bare gameFactsNow) turns nothing beyond the panel.
+    std::string orientToken;
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
@@ -356,9 +360,14 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 // in facts.dualStack and the game is not docked (the session leases it both panels; CU-DUAL-PANEL-8),
 // else left out.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
-// launch.json's rotation: 0 on a monitor (onMonitor), else the panel's (90, 180 or 270; anything else
-// is 0).
+// launch.json's rotation: 0 on a monitor (onMonitor, never turned), else the panel's rotation plus
+// the orient token's turn (parity item 20), normalized to 0, 90, 180 or 270.
 int launchRotation(const GameFacts& facts);
+// The token for a launch of `package` (launch.json's package): an app launch (kind "app") resolves
+// rule 3, a ROM launch rule 4 (its emulator package's entry, else Nano's setting), Force
+// Orientation above both. Reads persist.gammaos.nano.orientation/.orient_mode and
+// /data/system/nano_app_orient.json (THIMSY_APP_ORIENT_FILE overrides the path, for tests).
+std::string orientTokenFor(const std::string& package, bool appLaunch);
 
 // A config rotation's settings (W40-D2e, DECISIONS.md CU-W40-D2-7): the plan's values for
 // `rotation` (launchRotation's degrees) as provision rules, one ini set rule a section in the

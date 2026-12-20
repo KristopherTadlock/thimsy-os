@@ -178,3 +178,13 @@ TEST(CanvasTurn, TurnedFirstKeepsThePanelsOwnCorrection) {
     EXPECT_FLOAT_EQ(m[2], 0.0f);
     EXPECT_FLOAT_EQ(m[3], 1.0f);
 }
+
+TEST(CanvasTurn, OverlayTurnIsPanelPlusNanoSetting) {
+    // Parity item 20 section 5: the Quick Menu over a game is at Nano's own Screen Orientation,
+    // independent of the game's turn: panel rotation plus homeTurnFor(nanoSetting).
+    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("landscape")), 90);
+    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("portrait")), 0);
+    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("rev_portrait")), 180);
+    EXPECT_EQ(ct::contentTurn(90, ct::homeTurnFor("rev_landscape")), 270);
+    EXPECT_EQ(ct::contentTurn(0, ct::homeTurnFor("portrait")), 270);
+}

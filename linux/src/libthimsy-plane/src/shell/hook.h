@@ -211,6 +211,11 @@ typedef struct {
     /* The turned copy (ORIENT D4c, core/turn.h; shade_pass.c). turn_deg is read once, before the
      * game's first query (tp_turn_init); the rest lives in the frame context. */
     int turn_deg;               /* 0 off; 90, 180 or 270: the hook turns the game's frames */
+    int live_turn_delta;        /* parity item 20: the overlay's `turn <delta>`, beyond turn_deg;
+                                   the copy runs while turn_deg + delta is not 0, fitted to the
+                                   panel. Guarded by lock; read by shade_for under it */
+    int live_rotation;          /* parity item 20: the overlay's `rotation <deg>` for Thimsy's SDL,
+                                   -1 for none yet. Atomic: SDL reads it at its swap */
     int turn_failed;            /* the copy failed: the game's frames pass through, sideways (logged) */
     tp_scanout turn_ring[TP_RING];
     int turn_ring_count, turn_ring_next;

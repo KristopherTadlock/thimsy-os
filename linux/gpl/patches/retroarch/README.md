@@ -23,3 +23,4 @@ an offset is fine, a hunk that needs fuzz or fails is fixed then (TODO.md, "Catc
 On 2026-12-13 (step W40-later-dual) the series was applied to a `v1.22.2` checkout with no fuzz
 (offsets only), and `0005` was written there and its three files compile against it
 (`-fsyntax-only` with libdrm's headers); the whole program is still unbuilt.
+| `0006` | `command.c` | Per-app Screen Orientation's live turn (parity item 20): `THIMSY_ROTATION <0-3>` on stdin sets `video_rotation` and re-applies `retroarch_get_rotation()` through `video_driver_set_rotation()`, so a Quick Menu orientation change turns a running game as the menu closes, at no per-frame cost. Nano sends it through thimsy-stage's `ra` verb. Not yet applied to a v1.22.2 checkout (OA-36); the first build checks the hunk. |

@@ -499,3 +499,14 @@ Round 2 (2026-12-14):
 ## Android and Linux parity (OA-72)
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+### Per-app Screen Orientation (parity item 20, ORIENT-APP): written and host-tested, device checks owed
+
+- [ ] 1. PortMaster's GUI, options > Screen Orientation > Portrait: it opens on the panel unturned; `THIMSY_PANEL_ROTATION=0` in its environment.
+- [ ] 2. Over a running SNES game, Quick Menu > Display > Screen Orientation > Portrait: the game turns when the menu closes, without restarting; the next SNES game starts portrait; Default returns it to Nano's setting.
+- [ ] 3. Nano's Screen Orientation Portrait, then a SNES game with no entry: the game is portrait; the Quick Menu over it is upright.
+- [ ] 4. Force Orientation > Force Landscape with the app set to Portrait: landscape.
+- [ ] 5. Over ScummVM, Quick Menu > Screen Orientation > Portrait: it turns at once, letterboxed; the next launch is full-screen portrait with no copy.
+- [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
+- [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
+- [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.

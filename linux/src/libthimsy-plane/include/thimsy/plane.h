@@ -36,6 +36,13 @@ unsigned thimsy_plane_settings_generation(void);
  * thread. SDL looks it up with dlsym, so an older hook without it only leaves the audio running. */
 void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user);
 
+/* Per-app Screen Orientation's live turn for Thimsy's SDL (parity item 20): the new launch
+ * rotation (0, 90, 180, 270) the overlay sent on overlay.sock, or -1 when it sent none this
+ * launch. SDL reads it at its next swap and, when it changed, turns itself and sends
+ * SDL_WINDOWEVENT_SIZE_CHANGED if the shape changed. Any thread; look it up with dlsym, so an
+ * older hook without it leaves SDL at its launch rotation. */
+int thimsy_plane_rotation(void);
+
 /* Nano's keyboard over the game (KEYBOARD; docs/linux/DECISIONS.md CU-KEYBOARD): Thimsy's SDL calls
  * these for a game's SDL_StartTextInput, as SDL on Android shows Nano Keyboard. The hook asks Nano
  * through nano-144's keyboard bridge (the store's sys.gammaos.nano.osk_* keys and two files in

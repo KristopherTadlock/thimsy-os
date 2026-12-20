@@ -45,6 +45,10 @@ static char s_last_path[TP_PROTO_LINE_MAX];
 
 int tp_menu_live(void) { return __atomic_load_n(&s_live, __ATOMIC_ACQUIRE); }
 
+TP_EXPORT int thimsy_plane_rotation(void) {
+    return __atomic_load_n(&tp_g.live_rotation, __ATOMIC_ACQUIRE);
+}
+
 void tp_menu_gate_wait(void) {
     if (!__atomic_load_n(&s_gate, __ATOMIC_ACQUIRE) || tp_g.forked) return;
     if (tp_g.thread_started && pthread_equal(pthread_self(), tp_g.thread)) return;
@@ -1043,6 +1047,17 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
             tp_menu_pause(M, 1, now);
             break;
         case TP_MSG_PAUSE_OFF: tp_menu_pause(M, 0, now); break;
+        case TP_MSG_TURN:
+            tp_menu_heartbeat(M, now);
+            tp_g.live_turn_delta = m->degrees;
+            tp_g.turn_frames = 0; /* log the copy's new angle once */
+            tp_log("live turn: delta %d degrees (launch turn %d)", m->degrees, tp_g.turn_deg);
+            break;
+        case TP_MSG_ROTATION:
+            tp_menu_heartbeat(M, now);
+            __atomic_store_n(&tp_g.live_rotation, m->degrees, __ATOMIC_RELEASE);
+            tp_log("live rotation: %d degrees for Thimsy's SDL", m->degrees);
+            break;
         case TP_MSG_HEARTBEAT:
         default: tp_menu_heartbeat(M, now); break;
     }

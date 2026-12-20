@@ -85,6 +85,10 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     EXPECT_FALSE(caps->has(Cap::BluetoothAudio));
     EXPECT_TRUE(nanolinux::caps::create()->has(Cap::BluetoothAudio));
     EXPECT_EQ(nanolinux::caps::markerPath("quick-resume"), features + "/quick-resume");
+    // Parity item 20: per-app orientation behind thimsy-nano's marker alone.
+    EXPECT_FALSE(caps->has(Cap::AppOrientation));
+    ASSERT_TRUE(touch(features + "/app-orientation"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::AppOrientation));
     EXPECT_EQ(nanolinux::caps::markerPath("../etc"), "");
     EXPECT_EQ(nanolinux::caps::markerPath(""), "");
 }

@@ -749,6 +749,11 @@ enum class Cap {
     // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
     // DECISIONS.md CU-DUAL-PANEL-3).
     ControlCenter,
+    // Per-app Screen Orientation (parity item 20): the system turns the foreground program's
+    // output to its stored token (sys.gammaos.nano.force_orientation). The firmware:
+    // WindowManagerService reads the key. Linux: the app-orientation marker, installed by
+    // thimsy-nano, whose Launcher and overlay turn the program (parity plan item 20).
+    AppOrientation,
     Count                // not a capability: how many there are
 };
 
@@ -955,6 +960,13 @@ class GamePause {
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
     // crashed or was stopped while it held a game).
     virtual void recover() = 0;
+
+    // Per-app Screen Orientation changed over the running program (parity item 20): turn it live
+    // to `token` (NanoOrientToken.h's resolved token) as the overlay hides. Linux sends
+    // RetroArch THIMSY_ROTATION through the stage, Thimsy's SDL a `rotation` line and the rest a
+    // hook `turn <delta>`; the firmware does nothing (WindowManagerService turns the app from
+    // force_orientation) and answers false. True when the live turn was sent.
+    virtual bool turnLive(const std::string& /*token*/) { return false; }
 };
 // --- end GamePause -------------------------------------------------------------------------------
 // --- ExternalPads (W31-external-controllers) -----------------------------------------------------

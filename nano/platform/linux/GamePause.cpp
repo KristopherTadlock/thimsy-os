@@ -20,6 +20,13 @@
 
 #include "GamePause.h"
 
+#include <stdio.h>
+
+#include <cutils/properties.h>
+
+#include "NanoJson.h"
+#include "NanoOrientToken.h"  // orienttoken::turnFor (parity item 20)
+
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,6 +94,66 @@ void LinuxGamePause::gate(bool on) {
 void LinuxGamePause::setGate(Gate gate) {
     std::lock_guard<std::mutex> lock(mu_);
     gate_ = std::move(gate);
+}
+
+void LinuxGamePause::setVerbSender(VerbSender sender) {
+    std::lock_guard<std::mutex> lock(mu_);
+    verbSender_ = std::move(sender);
+}
+
+// Parity item 20, section 6: turn the running program as the overlay hides. launch.json says how
+// it was launched (its rotation, rotation_mode, sdl_program, close); the new launch rotation is
+// the panel's plus the token's turn. RetroArch turns itself (THIMSY_ROTATION through the stage's
+// `ra` verb), Thimsy's SDL turns itself (`rotation <deg>` on overlay.sock, read at its next swap),
+// and a program that only took its turn at launch is turned by the hook's copy (`turn <delta>`,
+// the per-frame GPU work Q9 accepts for those programs until their next launch).
+bool LinuxGamePause::turnLive(const std::string& token) {
+    const char* path = getenv("THIMSY_LAUNCH_JSON");
+    std::string content;
+    if (FILE* f = fopen(path && *path ? path : "/run/thimsy/launch.json", "re")) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) content.append(buf, n);
+        fclose(f);
+    }
+    android::njson::Value root;
+    if (!android::njson::parse(content, &root) || !root.isObject()) {
+        ALOGW("live turn: no launch.json to read; the next launch turns");
+        return false;
+    }
+    auto str = [&root](const char* key) {
+        const android::njson::Value* v = root.find(key);
+        return v && v->isString() ? v->str : std::string();
+    };
+    if (!str("output").empty()) return false;  // a monitor is never turned
+    const android::njson::Value* rot = root.find("rotation");
+    const int launch = rot && rot->type == android::njson::Type::Number ? (int)rot->num : 0;
+    char pb[PROPERTY_VALUE_MAX] = {};
+    property_get("ro.thimsy.device.panel.rotation", pb, "0");
+    const int panel = atoi(pb);
+    const int panelTurn = panel == 90 || panel == 180 || panel == 270 ? panel : 0;
+    const int now = (panelTurn + android::orienttoken::turnFor(token)) % 360;
+    if (str("close") == "retroarch") {
+        const std::string verb = "ra THIMSY_ROTATION " + std::to_string(now / 90);
+        const bool ok = send(verb.c_str());
+        ALOGI("live turn: RetroArch rotation %d (%s)", now, ok ? "sent" : "not sent");
+        return ok;
+    }
+    VerbSender sender;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        sender = verbSender_;
+    }
+    if (!sender) {
+        ALOGW("live turn: no hook connection; the next launch turns");
+        return false;
+    }
+    const std::string line = (str("rotation_mode") == "sdl" && str("sdl_program") == "1")
+                                     ? "rotation " + std::to_string(now)
+                                     : "turn " + std::to_string((now - launch + 360) % 360);
+    const bool ok = sender(line);
+    ALOGI("live turn: `%s` (%s)", line.c_str(), ok ? "sent" : "not sent");
+    return ok;
 }
 
 void LinuxGamePause::pause(const std::string& package, int /*pid*/, unsigned /*reasons*/) {

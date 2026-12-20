@@ -50,6 +50,7 @@
 #include "NanoSdMove.h"      // emuMoveRunning for the overlay launch check
 #include "NanoMenuUtils.h"    // setDrasticNanoRomPath for the overlay launch route
 #include "NanoJson.h"        // per-app orientation override persistence
+#include "NanoOrientToken.h" // orienttoken::resolve: the shared token (parity item 20)
 #include "NanoHotkeys.h"
 #include "NanoDeviceKeys.h"
 #include "NanoLaunch.h"       // shared launch-intent builder, shell quoting, package checks
@@ -3400,12 +3401,7 @@ void NanoMenu::appOrientLoad() {
         while ((n = read(fd, buf, sizeof(buf))) > 0) content.append(buf, (size_t)n);
     }
     close(fd);
-    njson::Value root;
-    if (!njson::parse(content, &root) || !root.isObject()) return;
-    if (const njson::Value* apps = root.find("apps"); apps && apps->isObject())
-        for (const auto& kv : apps->obj)
-            if (kv.second.isString() && !kv.second.str.empty())
-                mAppOrient[kv.first] = kv.second.str;
+    mAppOrient = orienttoken::parseApps(content);
 }
 
 void NanoMenu::appOrientSave() {
@@ -4513,32 +4509,23 @@ void NanoMenu::orientationTick() {
     char mb[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.orient_mode", mb, "normal");
     std::string mode = mb[0] ? std::string(mb) : std::string("normal");
-    std::string forced;
-    if      (mode == "force_landscape")     forced = "landscape";
-    else if (mode == "force_portrait")      forced = "portrait";
-    else if (mode == "force_rev_landscape") forced = "rev_landscape";
-    else if (mode == "force_rev_portrait")  forced = "rev_portrait";
-
-    std::string token;
-    if (overlayShown || drmActive) {
-        token = nanoSetting;                     // nano menu / overlay is foreground
-    } else if (!forced.empty()) {
-        token = forced;                          // force mode overrides the app entirely
-    } else {
-        // An app owns SurfaceFlinger. Identify it by the package nano launched -
-        // reliable and cheap, unlike the dumpsys foreground-resolver popen which
-        // returns empty from the parked overlay's render thread. Empty = fall back
-        // to nano's own setting.
+    // The shared resolver (NanoOrientToken.h): rules 1-3 as they were, rule 4 now resolving a
+    // ROM game's emulator package too, so the Quick Menu's row over a game turns it (parity
+    // item 20, Q8). app_launched/launch_app name that game; launched_pkg an app.
+    orienttoken::Inputs in;
+    in.nanoInFront = overlayShown || drmActive;
+    in.orientMode = mode;
+    in.nanoSetting = nanoSetting;
+    {
         char pb[PROPERTY_VALUE_MAX] = {};
         property_get("sys.gammaos.nano.launched_pkg", pb, "");
-        std::string fg = pb;
-        if (fg.empty()) {
-            token = nanoSetting;
-        } else {
-            std::string ov = appOrientGet(fg);   // per-app override, else honor the app
-            token = ov.empty() ? std::string("none") : ov;
-        }
+        in.launchedPkg = pb;
+        property_get("sys.gammaos.nano.launch_app", pb, "");
+        in.launchApp = pb;
     }
+    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+    const std::string token = orienttoken::resolve(
+        in, [this](const std::string& pkg) { return appOrientGet(pkg); });
 
     if (token != mLastOrientToken) {
         mLastOrientToken = token;

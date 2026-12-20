@@ -1,0 +1,74 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (parity item 20, 2026-12-20); uncompiled until builds resume (OA-36)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] kmsdrm: per-app Screen Orientation's live turn
+
+The overlay sends the new launch rotation to the plane hook on
+overlay.sock (`rotation <deg>`); KMSDRM_Thimsy_Rotation reads it back
+through thimsy_plane_rotation, so the copy, the renderer and the
+rotating plane turn from the next swap with no per-frame cost beyond
+the launch case. The swap tells the window its new logical size
+(SDL_WINDOWEVENT_SIZE_CHANGED) and recreates the surfaces when the shape swapped.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+--- a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
+@@ -113,6 +113,7 @@
+ } THIMSY_Window;
+ 
+ static int s_rotation = -1;
++static int s_rotation_changed; /* a live turn (SDL_THIMSY) the swap has not told the window about yet */
+ static int s_gate_on;
+ 
+ /* ---- The plane hook's entry points, looked up at run time (overlay.md 2A.2) ------------------ */
+@@ -180,6 +181,27 @@
+         }
+         s_rotation = r;
+         SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: panel rotation %d (clockwise)", r);
++    /* Per-app Screen Orientation's live turn (SDL_THIMSY) (parity item 20): the overlay sends the new launch
++       rotation to the hook on overlay.sock; read it here, so every path that asks the rotation
++       (the copy, the renderer, the plane) turns with it from the next swap. -1: none sent. */
++    {
++        static int (*live_rotation)(void);
++        static int looked;
++        if (!looked) {
++            void *p = hook_symbol("thimsy_plane_rotation");
++            if (p) {
++                SDL_memcpy(&live_rotation, &p, sizeof(p));
++            }
++            looked = 1;
++        }
++        if (live_rotation) {
++            const int live = live_rotation();
++            if ((live == 0 || live == 90 || live == 180 || live == 270) && live != s_rotation) {
++                SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: live rotation %d (was %d)", live, s_rotation);
++                s_rotation = live;
++                s_rotation_changed = 1;
++            }
++        }
+     }
+     return s_rotation;
+ }
+@@ -660,6 +682,20 @@
+     uint32_t flip_flags = DRM_MODE_PAGE_FLIP_EVENT;
+     int ret;
+ 
++    /* A live turn (SDL_THIMSY, parity item 20): the logical size may have swapped; tell the window and
++       recreate the surfaces at the new shape before this frame. */
++    (void)KMSDRM_Thimsy_Rotation();
++    if (s_rotation_changed) {
++        int w = window->w, h = window->h;
++        s_rotation_changed = 0;
++        if ((s_rotation == 90 || s_rotation == 270) != (w > h)) {
++            const int t = w;
++            w = h;
++            h = t;
++        }
++        SDL_SendWindowEvent(window, SDL_WINDOWEVENT_SIZE_CHANGED, w, h);
++        windata->egl_surface_dirty = 1;
++    }
+     /* Skip the swap if we've switched away to another VT */
+     if (windata->egl_surface == EGL_NO_SURFACE) {
+         SDL_Delay(10);

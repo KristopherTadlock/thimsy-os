@@ -140,6 +140,9 @@ int tp_proto_parse(const char* line, size_t len, tp_msg* m) {
             return 0;
         }
         m->kind = TP_MSG_SAMPLE;
+    } else if (word_is(&ws, 0, "turn") || word_is(&ws, 0, "rotation")) {
+        if (ws.count != 2 || !word_int(&ws, 1, 270, &m->degrees) || m->degrees % 90 != 0) return 0;
+        m->kind = word_is(&ws, 0, "turn") ? TP_MSG_TURN : TP_MSG_ROTATION;
     } else if (word_is(&ws, 0, "samples")) {
         if (ws.count != 2 || !word_int(&ws, 1, TP_SAMPLE_N_MAX, &m->sample_n) || m->sample_n < TP_SAMPLE_N_MIN) return 0;
         m->kind = TP_MSG_SAMPLES;
@@ -274,6 +277,14 @@ int tp_proto_sample(char* out, size_t cap, int n, int fps, int prefx) {
 }
 
 int tp_proto_samples(char* out, size_t cap, int n) { return snprintf(out, cap, "samples %d\n", n); }
+
+static int quarter(int deg) { return deg == 90 || deg == 180 || deg == 270 ? deg : 0; }
+int tp_proto_turn(char* out, size_t cap, int delta) {
+    return snprintf(out, cap, "turn %d\n", quarter(delta));
+}
+int tp_proto_rotation(char* out, size_t cap, int deg) {
+    return snprintf(out, cap, "rotation %d\n", quarter(deg));
+}
 
 /* ---- The shared samples ----------------------------------------------------------------------------- */
 

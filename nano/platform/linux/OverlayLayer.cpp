@@ -120,6 +120,15 @@ void handGateToGamePause(Gate gate) {
         return;
     }
     linuxPause->setGate(std::move(gate));
+    // Parity item 20's turn/rotation lines go on the same connection.
+    if (gate) {
+        linuxPause->setVerbSender([](const std::string& line) {
+            std::lock_guard<std::mutex> lock(gMu);
+            return gBook.created() && sendToHook(line.c_str());
+        });
+    } else {
+        linuxPause->setVerbSender(nullptr);
+    }
 }
 
 std::string storeValue(const char* key) {
@@ -164,9 +173,20 @@ bool create(const Spec& spec, Created* out) {
     }
     out->width = size.w;
     out->height = size.h;
-    // ORIENT (W40-D4a): the buffers are at the game's mode, the panel's own, so the Quick Menu is drawn
-    // turned by the panel's rotation, as the home is (Display.h kRotationKey; 0 on an output).
-    out->turnDeg = android::canvasturn::normalized(atoi(storeValue(nanolinux::display::kRotationKey).c_str()));
+    // ORIENT (W40-D4a) and parity item 20: the buffers are at the game's mode, the panel's own, so
+    // the Quick Menu is drawn turned by the panel's rotation (Display.h kRotationKey; 0 on an
+    // output) plus Nano's own Screen Orientation, independent of the game's turn, as Android's
+    // rule 1 shows the overlay at Nano's orientation. On a monitor neither turns it.
+    {
+        const int panel = android::canvasturn::normalized(
+            atoi(storeValue(nanolinux::display::kRotationKey).c_str()));
+        const std::string shown = storeValue(nanolinux::display::kShownKey);
+        const bool onMonitor = !shown.empty() && shown != nanolinux::display::kPanelOutput;
+        const int home = onMonitor ? 0
+                                   : android::canvasturn::homeTurnFor(
+                                         storeValue(nanolinux::display::kHomeOrientationKey));
+        out->turnDeg = android::canvasturn::contentTurn(panel, home);
+    }
     ALOGI("overlay layer: made, %dx%d, drawn into the plane's canvas turned %d degrees", size.w, size.h,
           out->turnDeg);
     handGateToGamePause(gamePauseGate());

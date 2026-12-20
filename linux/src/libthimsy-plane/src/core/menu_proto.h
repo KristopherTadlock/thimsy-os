@@ -26,6 +26,13 @@
  *   pause on | pause off the pause gate (2A.5)
  *   heartbeat            every 500 ms while the menu is shown or `pause on` holds (section 8,
  *                        guard 2); any other line counts as one too
+ *   turn <delta>         per-app Screen Orientation's live turn (parity item 20): the hook's copy
+ *                        turns the game's frames by delta (0, 90, 180, 270) beyond its launch turn,
+ *                        fitted into the panel with black bars; 0 turns the copy off again. For
+ *                        programs that only take their turn at launch (config, hook, Cog)
+ *   rotation <deg>       the same change for Thimsy's SDL programs, which turn themselves: the new
+ *                        launch rotation (0, 90, 180, 270), read by SDL at its next swap through
+ *                        thimsy_plane_rotation; the hook makes no copy for it
  *   sample <n> <fps> <prefx> | sample off   Follow Screen over the game (W40-D12b; DECISIONS.md
  *                        CU-W40-D12b-1): sample the game's frame fps times a second (1 to 60) as an
  *                        n x n picture (8 to 256), before the global shader (prefx 1) or as shown
@@ -123,6 +130,8 @@ typedef enum {
     TP_MSG_PAUSE_OFF,
     TP_MSG_HEARTBEAT,
     TP_MSG_SAMPLE,
+    TP_MSG_TURN,
+    TP_MSG_ROTATION,
     /* hook -> overlay (parsed too, for the tests and for the overlay's own copy of the rules) */
     TP_MSG_HELLO,
     TP_MSG_ALLOC,
@@ -153,6 +162,7 @@ typedef struct {
     int sample_n;             /* sample (0: `sample off`), samples */
     int sample_fps;           /* sample */
     int sample_prefx;         /* sample: 1 before the global shader, 0 as shown */
+    int degrees;              /* turn, rotation: 0, 90, 180 or 270 */
     char text[TP_PROTO_LINE_MAX]; /* path's name and reason, shader's, grid's and target's words */
 } tp_msg;
 
@@ -180,6 +190,9 @@ int tp_proto_target(char* out, size_t cap, const char* target);
 /* `sample <n> <fps> <prefx>`, or `sample off` for n 0 (the overlay's line; written here for the tests),
  * and the hook's answer `samples <n>`. */
 int tp_proto_sample(char* out, size_t cap, int n, int fps, int prefx);
+/* `turn <delta>` / `rotation <deg>` (parity item 20); a value that is no quarter turn writes 0. */
+int tp_proto_turn(char* out, size_t cap, int delta);
+int tp_proto_rotation(char* out, size_t cap, int deg);
 int tp_proto_samples(char* out, size_t cap, int n);
 
 const char* tp_alpha_name(tp_alpha_form a);

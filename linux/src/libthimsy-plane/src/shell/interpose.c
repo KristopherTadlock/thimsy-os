@@ -1374,7 +1374,7 @@ static uint32_t shade_for(int fd, uint32_t fb_id) {
         tp_shade_flip_action(&tp_g.shade, &tp_g.settings, tp_g.dpy != EGL_NO_DISPLAY, 1) == TP_DO_SHADE)
         out = tp_shade_s1_locked(fd, fb_id, 1);
     s_frame_shaded = out != 0;
-    if (tp_g.turn_deg == 0) return out;
+    if ((tp_g.turn_deg + tp_g.live_turn_delta) % 360 == 0) return out;
     turned = tp_turn_frame_locked(fd, out ? out : fb_id);
     if (turned == 0) return out; /* the copy failed (logged): the shaded frame, or the game's, unturned */
     s_frame_turned = 1;

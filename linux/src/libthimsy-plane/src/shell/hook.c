@@ -40,6 +40,7 @@ tp_hook tp_g = {
     .drm_fd = -1,
     .wake_fd = -1,
     .mk = {.caps_atomic = -1, .caps_universal = -1, .crtc_index = -1},
+    .live_rotation = -1,
 };
 
 static pthread_once_t s_start_once = PTHREAD_ONCE_INIT;
@@ -346,7 +347,7 @@ static void* thread_main(void* arg) {
                 tp_g.shade.last_reshade_ns = now;
                 if (tp_shade_refresh_locked()) fb = tp_shade_s1_locked(tp_g.drm_fd, tp_g.last_game_fb, 0);
                 if (fb == 0) fb = tp_g.last_game_fb; /* off now: the game's own frame goes back */
-                if (tp_g.turn_deg != 0) { /* a turned game's frame stays turned (ORIENT D4c) */
+                if ((tp_g.turn_deg + tp_g.live_turn_delta) % 360 != 0) { /* a turned frame stays turned (ORIENT D4c, parity-20 live) */
                     const uint32_t turned = tp_turn_frame_locked(tp_g.drm_fd, fb);
                     if (turned != 0) fb = turned;
                 }

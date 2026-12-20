@@ -102,9 +102,14 @@ class LinuxGamePause : public nanoplat::GamePause {
     bool closeAsksFirst() const override { return true; }   // nano-144's No / Yes (OA-80)
     void closeGame(const std::string& package, int pid) override;
     void recover() override {}
+    bool turnLive(const std::string& token) override;
 
     // The overlay layer's connection to the hook (O5); an empty Gate takes it away.
     void setGate(Gate gate);
+    // The same connection for whole overlay.sock lines (parity item 20's turn/rotation); empty
+    // takes it away. Set beside the gate by the overlay layer.
+    using VerbSender = std::function<bool(const std::string& line)>;
+    void setVerbSender(VerbSender sender);
 
     // Whether a `pause` the stage took is outstanding, with the gate closed (for tests).
     bool paused() const;
@@ -116,6 +121,7 @@ class LinuxGamePause : public nanoplat::GamePause {
     const std::string stagePath_;
     mutable std::mutex mu_;
     Gate gate_;             // guarded by mu_
+    VerbSender verbSender_; // guarded by mu_
     bool paused_ = false;   // guarded by mu_
 };
 
