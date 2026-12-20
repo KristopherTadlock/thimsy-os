@@ -1,5 +1,5 @@
 # Linux: ship the full systems list
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 2 of 16). No code in this PR yet.
+> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 2 of 20). No code in this PR yet.
 
 ## Problem
 
@@ -30,9 +30,9 @@ A fresh Linux install, and a device after Restore Default Settings, seeds the sa
 
 ## Not in scope
 
-- Building the emulators (plan item 3) and the install-aware defaults (also plan item 3; this item depends on it).
+- Building the light profile's emulators (plan item 3) and the install-aware defaults (also plan item 3; this item depends on it).
 - Saturn on RK3566 (#119).
-- Adding the new systems to an existing Linux install's list (Open questions 1).
+- Adding the new systems to an existing Linux install's list (Settled 1: as on Android, only a fresh setup gets the file).
 - The heavy Android-only systems (GameCube, Wii, 3DS, PS2, Xbox): FEATURE-GAPS Q-21, "Later".
 - `check_system_art.py` on Linux (W7-THEME-8); it can be turned on later now that the file exists.
 
@@ -52,7 +52,7 @@ Android's build is unchanged: it does not pass `--linux`.
 
 ### 2. Linux's RetroArch definition covers Android's RetroArch systems
 
-`mods/emulators/retroarch.json` adds `fds`, `pcenginecd` and `neogeo` to `systems`, and defaults that match Android's players: `fds` `mesen` (built in apps-alpha), `pcenginecd` `mednafen_pce_fast`, `neogeo` `fbneo` (both in the v1 set, plan item 3). `linux/tests/test_emulator_defs.py` already validates the file against `linux/schema/emulator-def.schema.json`; the names are ES-DE folder names, which `goodSystem` requires.
+`mods/emulators/retroarch.json` adds `fds`, `pcenginecd` and `neogeo` to `systems`, and defaults that match Android's players: `fds` `mesen` (built in apps-alpha), `pcenginecd` `mednafen_pce_fast`, `neogeo` `fbneo` (both in the light profile, plan item 3). `linux/tests/test_emulator_defs.py` already validates the file against `linux/schema/emulator-def.schema.json`; the names are ES-DE folder names, which `goodSystem` requires.
 
 ### 3. A seeded system starts with the image default (shared, android-surface)
 
@@ -73,15 +73,16 @@ Nano hides a system until its folder has games (unchanged shared rule), so the l
 
 ## Dependencies
 
-- Plan item 3 (Build the v1 emulator set; defaults only point at installed emulators): required. Without its `imageDefaultsFor` change, systems whose core is not built (PC Engine, Atari, MSX and others on today's images) keep a default, stay enabled and fail to launch. Merge item 3 first, or carry its `imageDefaultsFor` change here if item 3 slips.
+- Plan item 3 (light profile emulators; defaults only point at installed emulators): required. Without its `imageDefaultsFor` change, systems whose core is not built (PC Engine, Atari, MSX and others on today's images) keep a default, stay enabled and fail to launch. Merge item 3 first, or carry its `imageDefaultsFor` change here if item 3 slips.
 - Plan item 1 (first-boot setup): independent; both are needed for a complete first home.
+- Plan item 17 (SeedlessDS on Linux): changes the `nds` image default from melonDS DS (the interim default) to SeedlessDS; the seeded `nds` system takes whichever default the image has, so nothing here changes with it.
 - #119 (YabaSanshiro 2): gives Saturn a default on RK3566; until then Saturn is disabled there by step 3, which is correct.
 - SYNC54 (#110 to #113) changes `NanoMenuXmb.cpp` and `NanoSystemsHeal.h` (7 lines); rebase whichever lands second.
 
 ## Risks
 
 - A future edit of `mods/nano-systems.txt` for Android that adds an Android-only system is dropped on Linux silently except for the build log line; the test below pins today's dropped set so a change is noticed.
-- The seed's launch fields are replaced only on the first run; installs seeded before this PR keep `gpsp` for GBA and the 15-system list (Open questions 1).
+- The seed's launch fields are replaced only on the first run; installs seeded before this PR keep `gpsp` for GBA and the 15-system list (Settled 1, as Android's fresh-setup-only copy).
 - The image grows by one small JSON file (about 25 KB).
 
 ## Testing
@@ -117,7 +118,11 @@ Nano hides a system until its folder has games (unchanged shared rule), so the l
 - A user who puts games for any Android-listed system that Linux can run on a fresh Linux card sees that system on the home without adding it by hand.
 - Every pack-in game whose emulator is installed is listed and starts in Linux's chosen default emulator.
 
-## Open questions
+## Settled (owner, 2026-12-20)
 
-1. Should existing Linux installs (seeded before this PR) get the missing systems? Options: (a) new installs and factory resets only, as Android's setup step copies the file only on a fresh setup; (b) a one-time add of the bundled systems the device lacks, remembered in `nano_systems.json` as `platformAdded` is. Default in this doc: (a). Recommendation: (a), since no Linux build has shipped (`shippedLabelPicks` is false, OA-55 Q5).
-2. Should the Linux list drop systems no Linux definition runs, or ship them disabled? Options: (a) drop at build time (gc, wii, n3ds, xbox, ps2, androidgames); (b) ship all 41 and let the runtime rule disable them, so they appear in Game Systems ready for a later Dolphin or Azahar package (Q-21). Default: (a). Recommendation: (a); a later package adds its system to its definition and the generator keeps it.
+The owner's rule: where Android has a defined behaviour, Linux matches it.
+
+1. Existing installs keep their list; only a fresh setup and a factory reset get the full one. Android copies `nano_systems.json` into `/data/system/` only when `FRESH_SETUP` is 1 (`wt-android` `mods/50-nano.sh:232-239`), so an upgraded Android device keeps the list it had. Linux does the same: Nano's `seedSystemsConfig()` seeds only when `/data/system/nano_systems.json` is missing, which is a fresh install or a Restore Default Settings. No one-time merge is added.
+2. The Linux list leaves out, at build time, every system no shipped emulator runs. Android's list only ever holds systems whose player the image installs: `scripts/nano_systems.py` fails the build when a system's app is not in `apps.list` or its core is not in `retroarch-cores.txt` (lines 78-99). On Linux every definition in `mods/emulators` ships (thimsy-emulators, `linux/build.sh:340`), so the `--linux` mode keeps a system only when a definition lists it, and drops gc, wii, n3ds, xbox, ps2 and androidgames today. A system whose emulator is defined but not installed on this device (a per-family package) stays in the list and is turned off on this device at run time (step 3), the Linux counterpart of Android building a different image per device.
+
+None open.
