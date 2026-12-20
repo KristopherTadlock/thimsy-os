@@ -13595,10 +13595,10 @@ index 00000000000..48a12d675ea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 new file mode 100644
-index 00000000000..9b1b024a9ca
+index 00000000000..0e0fbcc934b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
-@@ -0,0 +1,926 @@
+@@ -0,0 +1,927 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14122,7 +14122,8 @@ index 00000000000..9b1b024a9ca
 +        std::string status = airplaneOn ? std::string() : runCmdShellout("cmd wifi status 2>/dev/null");
 +        bool wifiOff = !airplaneOn && (status.empty()
 +                    || strContainsCI(status, "Wifi is disabled")
-+                    || strContainsCI(status, "is disabled");
++                    || strContainsCI(status, "is disabled"));
++        if (airplaneOn) ALOGI("Nano: Airplane Mode is on, Wi-Fi left off");
 +        if (wifiOff) {
 +            std::string saved = runCmdShellout(
 +                    "cmd wifi list-networks 2>/dev/null");

@@ -204,8 +204,11 @@ rm -f "$tmp"   # never write through a link left under the temporary name
 	echo "VERSION_ID=\"$os_version_q\""
 	echo "PRETTY_NAME=\"Thimsy $os_version_q\""
 	if [ -n "$keep_from" ]; then
-		# grep's 1 is "no line kept", not a failure to read.
-		grep -a -v -E '^[ \t]*(export[ \t]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[ \t]*=' \
+		# grep's 1 is "no line kept", not a failure to read. The tab is a
+		# literal one: in a bracket expression \t is backslash or t, not tab,
+		# so a tab-indented NAME= would survive and override Thimsy's.
+		tab=$(printf '\t')
+		grep -a -v -E "^[ $tab]*(export[ $tab]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[ $tab]*=" \
 			"$keep_from" || [ $? -eq 1 ]
 	fi
 } > "$tmp"
