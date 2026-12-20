@@ -1739,6 +1739,37 @@ static void scenario_follow(void) {
     no_violations();
 }
 
+/* The Screenshot tile (parity-09): a shot is answered with one sealed fd at the frame's size,
+ * never in the game's flip (the flip after it is the game's own, unheld). */
+static void scenario_shot(void) {
+    overlay o;
+    game g;
+    struct stat st;
+    void* map;
+    dev_h700();
+    fk_gl_read_fill(0x11223344u);
+    CHECK(connect_game(&o, &g, 640, 480), "connected");
+    game_flip(&g, 1, EVENT);
+    ov_send(&o, "shot 3\n");
+    CHECK(ov_expect(&o, "shot 3 640 480 2560", 1500) && s_got_nfds == 1, "the picture, one fd: '%s' (%d fds)",
+          s_got, s_got_nfds);
+    if (s_got_nfds == 1) {
+        const int fd = dup(s_got_fds[0]);
+        CHECK(fstat(fd, &st) == 0 && st.st_size == 640 * 480 * 4, "its size: %lld", (long long)st.st_size);
+        CHECK((fcntl(fd, F_GET_SEALS) & (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE)) ==
+                  (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE),
+              "sealed");
+        map = mmap(NULL, 640 * 480 * 4, PROT_READ, MAP_SHARED, fd, 0);
+        CHECK(map != MAP_FAILED && ((const uint32_t*)map)[0] == 0x11223344u, "the frame's pixels");
+        if (map != MAP_FAILED) munmap(map, 640 * 480 * 4);
+        close(fd);
+    }
+    game_flip(&g, 0, EVENT); /* the game flips on, unheld */
+    ov_send(&o, "shot 4\n");
+    CHECK(ov_expect(&o, "shot 4 640 480 2560", 1500) && s_got_nfds == 1, "a second shot: '%s'", s_got);
+    no_violations();
+}
+
 /* ---- Running them ----------------------------------------------------------------------------- */
 
 
@@ -2282,6 +2313,7 @@ static const scenario kScenarios[] = {
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},
     {"docked", scenario_docked},               {"docked_busy", scenario_docked_busy},
     {"target", scenario_target},               {"follow", scenario_follow},
+    {"shot", scenario_shot},
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
     {"turn_landscape", scenario_turn_landscape},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},

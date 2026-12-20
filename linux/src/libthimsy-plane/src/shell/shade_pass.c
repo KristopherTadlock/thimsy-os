@@ -1367,13 +1367,15 @@ static void turn_free_locked(int gl) {
 /* ---- Follow Screen's samples (W40-D12b, sample.c) ---------------------------------------------- */
 
 static GLuint s_sample_tex, s_sample_fbo;
-static int s_sample_n;
+static int s_sample_n; /* the target's width; s_sample_h its height */
+static int s_sample_h;
 
 static void sample_free_locked(int gl) {
     if (gl && s_sample_fbo) glDeleteFramebuffers(1, &s_sample_fbo);
     if (gl && s_sample_tex) glDeleteTextures(1, &s_sample_tex);
     s_sample_fbo = s_sample_tex = 0;
     s_sample_n = 0;
+    s_sample_h = 0;
 }
 
 /* The turned copy's buffer behind fb_id, when it is one: its texture, made at first use. */
@@ -1393,13 +1395,13 @@ static GLuint turn_ring_texture(uint32_t fb_id) {
     return 0;
 }
 
-/* An n x n RGBA8 target in the frame context (current). */
-static int sample_target(int n) {
-    if (s_sample_fbo && s_sample_n == n) return 1;
+/* A w x h RGBA8 target in the frame context (current): Follow Screen's n x n, a shot's full size. */
+static int sample_target_wh(int w, int h) {
+    if (s_sample_fbo && s_sample_n == w && s_sample_h == h) return 1;
     sample_free_locked(1);
     glGenTextures(1, &s_sample_tex);
     glBindTexture(GL_TEXTURE_2D, s_sample_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, n, n, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -1412,9 +1414,12 @@ static int sample_target(int n) {
         return 0;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    s_sample_n = n;
+    s_sample_n = w;
+    s_sample_h = h;
     return 1;
 }
+
+static int sample_target(int n) { return sample_target_wh(n, n); }
 
 int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out) {
     egl_saved sv;
@@ -1473,6 +1478,122 @@ int tp_shade_sample_locked(int fd, uint32_t fb_id, int n, uint8_t* out) {
     glReadPixels(0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, out);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     ok = glGetError() == GL_NO_ERROR;
+    restore_current(&sv);
+    return ok;
+}
+
+/* ---- The Screenshot tile's capture (parity-09, shot.c) ------------------------------------------ */
+
+/* What the panel shows: the shaded or turned copy of the last commit, else the game's last
+ * framebuffer. 0 when nothing has been shown yet. */
+static uint32_t shot_source_locked(void) {
+    return tp_g.last_shown_fb != 0 ? tp_g.last_shown_fb : tp_g.last_game_fb;
+}
+
+/* The source's size and the turn that makes its picture upright: the turned copy is panel-shaped,
+ * so the inverse of the panel's turn; a shaded copy or the game's own framebuffer is already the
+ * picture as shown. Needs no context for the hook's own rings; the game's framebuffer is looked
+ * up in the table (a lookup needs the card, and is the capture's job). */
+static int shot_dims_locked(uint32_t fb_id, uint32_t* w, uint32_t* h, int* deg) {
+    int i;
+    *deg = 0;
+    for (i = 0; i < tp_g.turn_ring_count; i++) {
+        if (tp_g.turn_ring[i].fb_id != fb_id) continue;
+        *deg = (360 - tp_g.turn_deg) % 360;
+        *w = tp_turn_swaps(*deg) ? tp_g.turn_h : tp_g.turn_w;
+        *h = tp_turn_swaps(*deg) ? tp_g.turn_w : tp_g.turn_h;
+        return *w != 0 && *h != 0;
+    }
+    for (i = 0; i < tp_g.ring_count; i++) {
+        if (tp_g.ring[i].fb_id != fb_id) continue;
+        *w = tp_g.ring_w;
+        *h = tp_g.ring_h;
+        return *w != 0 && *h != 0;
+    }
+    {
+        const tp_fb* fb = tp_fbtable_find(&tp_g.fbs, fb_id);
+        if (fb == NULL) return 0;
+        *w = fb->width;
+        *h = fb->height;
+        return *w != 0 && *h != 0;
+    }
+}
+
+int tp_shade_shot_size_locked(uint32_t* w, uint32_t* h, const char** why) {
+    int deg;
+    const uint32_t fb_id = shot_source_locked();
+    if (fb_id == 0 || !shot_dims_locked(fb_id, w, h, &deg)) {
+        *why = "no-frame";
+        return 0;
+    }
+    return 1;
+}
+
+int tp_shade_shot_locked(int fd, uint8_t* out, uint32_t w, uint32_t h, uint32_t stride, const char** why) {
+    egl_saved sv;
+    tp_fb like;
+    tp_fb* fb;
+    GLuint tex;
+    float m[9];
+    int deg = 0, ok;
+    uint32_t sw = 0, sh = 0;
+    const uint32_t fb_id = shot_source_locked();
+    *why = "no-context";
+    if (fb_id == 0) {
+        *why = "no-frame";
+        return 0;
+    }
+    if (out == NULL || w == 0 || h == 0 || stride != w * 4u) return 0;
+    if (!shot_dims_locked(fb_id, &sw, &sh, &deg) || sw != w || sh != h) {
+        *why = "no-frame"; /* the picture changed size since it was measured */
+        return 0;
+    }
+    if (!ensure_context() || !make_current(&sv)) return 0;
+    tex = shade_ring_texture(fb_id, &like);
+    if (tex == 0) tex = turn_ring_texture(fb_id);
+    if (tex == 0) {
+        fb = tp_fbtable_find(&tp_g.fbs, fb_id);
+        if (fb == NULL) fb = lookup_fb(fd, fb_id);
+        tex = fb ? fb_texture(fd, fb) : 0;
+    }
+    if (tex == 0 || !turn_program_locked() || !sample_target_wh((int)w, (int)h)) {
+        restore_current(&sv);
+        return 0;
+    }
+    tp_turn_uv(deg, w, h, m);
+    glBindFramebuffer(GL_FRAMEBUFFER, s_sample_fbo);
+    glViewport(0, 0, (GLsizei)w, (GLsizei)h);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (tp_g.caps.gles_major >= 3) {
+        glBindVertexArray(0);
+        glBindSampler(0, 0);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    }
+    glUseProgram(tp_g.turn_program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glUniform1i(tp_g.turn_u_tex, 0);
+    glUniformMatrix3fv(tp_g.turn_u_m, 1, GL_FALSE, m);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, kTurnTri);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisableVertexAttribArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ok = glGetError() == GL_NO_ERROR;
+    sample_free_locked(1); /* the full-size target goes right after the one readback */
     restore_current(&sv);
     return ok;
 }

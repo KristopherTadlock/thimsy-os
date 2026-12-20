@@ -1,0 +1,142 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Screenshot.h (parity-09). libpng is already linked into Nano (nano/CMakeLists.txt's nano::png).
+
+#define LOG_TAG "ThimsyScreenshot"
+
+#include "Screenshot.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <png.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <thread>
+#include <vector>
+
+#include <log/log.h>
+
+namespace nanolinux {
+namespace screenshot {
+namespace {
+
+bool makeDirs(const std::string& dir) {
+    std::string path;
+    size_t i = 0;
+    if (dir.empty()) return false;
+    if (dir[0] == '/') {
+        path = "/";
+        i = 1;
+    }
+    while (i <= dir.size()) {
+        const size_t slash = dir.find('/', i);
+        const std::string part = dir.substr(i, slash == std::string::npos ? slash : slash - i);
+        if (!part.empty() && part != ".") {
+            if (path.size() > 1 && path.back() != '/') path += '/';
+            path += part;
+            if (mkdir(path.c_str(), 0775) != 0 && errno != EEXIST) {
+                ALOGW("screenshot: mkdir %s: %s", path.c_str(), strerror(errno));
+                return false;
+            }
+            struct stat st;
+            if (stat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+        }
+        if (slash == std::string::npos) break;
+        i = slash + 1;
+    }
+    return true;
+}
+
+}  // namespace
+
+std::string fileName(std::time_t when) {
+    struct tm tm;
+    char buf[64];
+    localtime_r(&when, &tm);
+    if (strftime(buf, sizeof(buf), "Screenshot_%Y%m%d_%H%M%S.png", &tm) == 0) return "Screenshot.png";
+    return buf;
+}
+
+bool save(int fd, uint32_t w, uint32_t h, uint32_t stride, const std::string& dir, std::time_t when) {
+    if (fd < 0 || w == 0 || h == 0 || stride < w * 4u) return false;
+    const size_t bytes = static_cast<size_t>(stride) * h;
+    void* map = mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) {
+        ALOGW("screenshot: mmap: %s", strerror(errno));
+        return false;
+    }
+    bool ok = false;
+    std::string tmp;
+    FILE* fp = nullptr;
+    png_structp png = nullptr;
+    png_infop info = nullptr;
+    if (makeDirs(dir)) {
+        tmp = dir + "/." + fileName(when) + ".tmp";
+        fp = fopen(tmp.c_str(), "wb");
+        if (fp == nullptr) ALOGW("screenshot: %s: %s", tmp.c_str(), strerror(errno));
+    }
+    if (fp != nullptr) {
+        png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+        info = png ? png_create_info_struct(png) : nullptr;
+        if (png != nullptr && info != nullptr && setjmp(png_jmpbuf(png)) == 0) {
+            png_init_io(png, fp);
+            png_set_IHDR(png, info, w, h, 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE,
+                         PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+            png_write_info(png, info);
+            std::vector<png_bytep> rows(h);
+            for (uint32_t y = 0; y < h; ++y)
+                rows[y] = static_cast<png_bytep>(map) + static_cast<size_t>(y) * stride;
+            png_write_image(png, rows.data());
+            png_write_end(png, info);
+            ok = fflush(fp) == 0 && fsync(fileno(fp)) == 0;
+            if (!ok) ALOGW("screenshot: writing %s: %s", tmp.c_str(), strerror(errno));
+        } else {
+            ALOGW("screenshot: libpng could not write %ux%u", w, h);
+        }
+    }
+    if (png != nullptr) png_destroy_write_struct(&png, info ? &info : nullptr);
+    if (fp != nullptr && fclose(fp) != 0) ok = false;
+    munmap(map, bytes);
+    if (!ok) {
+        if (!tmp.empty()) unlink(tmp.c_str());
+        return false;
+    }
+    const std::string dst = dir + "/" + fileName(when);
+    if (rename(tmp.c_str(), dst.c_str()) != 0) {
+        ALOGW("screenshot: rename to %s: %s", dst.c_str(), strerror(errno));
+        unlink(tmp.c_str());
+        return false;
+    }
+    if (chown(dst.c_str(), 1000, 1000) != 0 && errno != EPERM)
+        ALOGW("screenshot: chown %s: %s", dst.c_str(), strerror(errno));
+    ALOGI("screenshot: %s (%ux%u)", dst.c_str(), w, h);
+    return true;
+}
+
+void saveAsync(int fd, uint32_t w, uint32_t h, uint32_t stride) {
+    std::thread([fd, w, h, stride] {
+        save(fd, w, h, stride, kDefaultDir, std::time(nullptr));
+        close(fd);
+    }).detach();
+}
+
+}  // namespace screenshot
+}  // namespace nanolinux

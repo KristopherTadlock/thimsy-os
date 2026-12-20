@@ -3161,6 +3161,7 @@
   "platform/linux/ControlCenter.cpp": {
    "includes": [
     "nano:platform/linux/ControlKeys.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/ControlCenter.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -3477,6 +3478,13 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/Screenshot.cpp": {
+   "includes": [
+    "lib:libpng:png.h",
+    "nano:platform/linux/Screenshot.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/SecondScreenSeam.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -3746,6 +3754,7 @@
   "platform/linux/display/DisplayOverlayPlane.cpp": {
    "includes": [
     "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/Screenshot.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/linux/display/OverlayRgbFollow.h",
@@ -4105,6 +4114,7 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "missing:compat_test_util.h",
+    "missing:display/DisplayOverlayPlane.h",
     "nano:platform/seams/ControlCenter.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -4373,6 +4383,14 @@
     "nano:NanoRgbFollow.h",
     "nano:platform/seams/RgbFollow.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/screenshot_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:libpng:png.h",
+    "missing:Screenshot.h",
+    "missing:compat_test_util.h"
    ]
   },
   "platform/linux/tests/secondscreen_test.cpp": {

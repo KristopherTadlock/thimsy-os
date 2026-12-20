@@ -405,6 +405,13 @@ TEST(OverlayPlaneProto, ReadsTheHooksLines) {
     ASSERT_TRUE(parse("grid x=320/2.250/bilinear y=unlocked(bob)\n", &m));
     EXPECT_TRUE(m.kind == Kind::Grid);
     EXPECT_EQ(m.text, "x=320/2.250/bilinear y=unlocked(bob)");
+    ASSERT_TRUE(parse("shot 7 640 480 2560\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Shot);
+    EXPECT_EQ(m.shotId, 7);
+    EXPECT_EQ(m.pitch, 2560u);
+    ASSERT_TRUE(parse("shot 7 fail no-frame\n", &m));
+    EXPECT_EQ(m.text, "no-frame");
+    EXPECT_EQ(shotLine(7), "shot 7\n");
     ASSERT_TRUE(parse("target composition\n", &m));
     EXPECT_TRUE(m.kind == Kind::Target);
     EXPECT_EQ(m.text, "composition");
@@ -1235,4 +1242,55 @@ TEST_F(PlaneTest, NoFollowNoSampleLine) {
     EXPECT_EQ(hook.next(300), "");
     ASSERT_TRUE(hook.send("samples 16\n", 1));   // ignored, its fd closed
     EXPECT_TRUE(p->connected());
+}
+
+// The Screenshot tile (parity-09): `shot <n>` to the hook, its fd to the writer, one at a time,
+// and an unanswered shot dropped after kShotTimeoutMs.
+TEST_F(PlaneTest, TheShotAnswerReachesTheWriter) {
+    std::atomic<int64_t> clock{100000};
+    std::mutex mu;
+    std::vector<std::string> shots;
+    Options o = options();
+    o.nowMs = [&clock] { return clock.load(); };
+    o.shotSink = [&](int fd, uint32_t w, uint32_t h, uint32_t stride) {
+        std::lock_guard<std::mutex> l(mu);
+        shots.push_back(std::to_string(w) + "x" + std::to_string(h) + "/" + std::to_string(stride));
+        close(fd);
+    };
+    std::unique_ptr<PlaneLayer> p(new PlaneLayer(o));
+    ASSERT_TRUE(p->start());
+    EXPECT_FALSE(p->requestShot());   // no hook yet
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    ASSERT_TRUE(hook.send("hello 1 4242\n"));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+    ASSERT_TRUE(p->requestShot());
+    EXPECT_TRUE(p->shotPending());
+    EXPECT_FALSE(p->requestShot());   // one at a time
+    EXPECT_EQ(hook.next(), "shot 1\n");
+    ASSERT_TRUE(hook.send("shot 1 640 480 2560\n", 1));
+    ASSERT_TRUE(compat_test::eventually([&] {
+        std::lock_guard<std::mutex> l(mu);
+        return shots.size() == 1;
+    }));
+    {
+        std::lock_guard<std::mutex> l(mu);
+        EXPECT_EQ(shots[0], "640x480/2560");
+    }
+    EXPECT_FALSE(p->shotPending());
+    // A failure clears the pending shot too.
+    ASSERT_TRUE(p->requestShot());
+    EXPECT_EQ(hook.next(), "shot 2\n");
+    ASSERT_TRUE(hook.send("shot 2 fail no-frame\n"));
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->shotPending(); }));
+    // No answer in 3 s: dropped, and the next tap asks again.
+    ASSERT_TRUE(p->requestShot());
+    EXPECT_EQ(hook.next(), "shot 3\n");
+    clock += kShotTimeoutMs + 1;
+    ASSERT_TRUE(hook.send("shown\n"));   // wakes the link thread to notice the deadline
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->shotPending(); }));
+    ASSERT_TRUE(p->requestShot());
+    EXPECT_EQ(hook.next(), "shot 4\n");
+    ASSERT_TRUE(hook.send("shot 4 640 480 2560\n", 1));
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->shotPending(); }));
 }
