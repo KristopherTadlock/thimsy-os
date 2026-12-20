@@ -528,10 +528,16 @@ fn dispatch(
             if dry_run {
                 let gpt = sdcard::read_gpt(&mut img)?;
                 let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
-                // The dry run approves this exact image, hash included.
+                // The dry run approves this exact image, hash included:
+                // it always hashes the image it checked and reports
+                // the hash, pinned or not, so the write repeats it as
+                // --expect-sha256 and an image file swapped since the
+                // check is refused. (No device pins a hash yet, so
+                // reporting only a pinned hash reported null and bound
+                // nothing.)
                 let image_sha256 = match &expected_sha256 {
-                    Some(expected) => Some(sdcard::check_image_sha256(&mut img, expected, rep)?),
-                    None => None,
+                    Some(expected) => sdcard::check_image_sha256(&mut img, expected, rep)?,
+                    None => sdcard::hash_image(&mut img, rep)?,
                 };
                 // What a real write would keep and still owe, so the app
                 // can say both before anything is erased: an old library

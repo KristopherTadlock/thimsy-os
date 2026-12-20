@@ -455,9 +455,10 @@ class AppState extends ChangeNotifier {
   /// drive, not only its path and size.
   String? _checkedCardSerial;
 
-  /// The image hash (`image_sha256`) that check reported, or null
-  /// when no hash is pinned. The write repeats it (`--expect-sha256`)
-  /// when there is one, so an image file swapped since the check is
+  /// The image hash (`image_sha256`) that check reported: the engine
+  /// always hashes the image it checked, pinned or not, so this is
+  /// set by every passed check. The write repeats it
+  /// (`--expect-sha256`), so an image file swapped since the check is
   /// refused before anything is erased.
   String? _checkedImageSha;
 

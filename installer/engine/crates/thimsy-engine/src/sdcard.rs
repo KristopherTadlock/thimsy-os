@@ -593,6 +593,18 @@ pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u
     Ok(span)
 }
 
+/// Hashes the whole image, with the `check_image` stage/progress.
+/// The dry-run check always reports this hash, pinned or not, so the
+/// write can repeat it as `--expect-sha256` and an image file swapped
+/// since the check is refused before anything is erased.
+pub fn hash_image(image: &mut File, rep: &Reporter) -> Result<String> {
+    let len = image.metadata()?.len();
+    rep.stage("check_image", "Checking the image");
+    crate::util::sha256_range(image, 0, len, &mut |d, t| {
+        rep.progress("Checking the image", d, t)
+    })
+}
+
 /// Hashes the whole image and refuses it unless it is `expected`
 /// (64 hex digits, either case). Runs before a byte of the card is
 /// touched, so a corrupt or wrong download never erases anything.
@@ -604,11 +616,7 @@ pub fn check_image_sha256(image: &mut File, expected: &str, rep: &Reporter) -> R
             "the expected image sha256 is not 64 hex digits",
         )
     })?;
-    let len = image.metadata()?.len();
-    rep.stage("check_image", "Checking the image");
-    let got = crate::util::sha256_range(image, 0, len, &mut |d, t| {
-        rep.progress("Checking the image", d, t)
-    })?;
+    let got = hash_image(image, rep)?;
     if got != want {
         return Err(EngineError::new(
             Code::HashMismatch,
@@ -828,6 +836,26 @@ pub fn check_target(path: &Path, confirm_size: u64) -> Result<Target> {
             "that is a file, not a card or USB drive",
         )
         .into());
+    }
+    // Anything that is neither a regular file nor a block device (a
+    // folder, a FIFO, a socket) is drive_protected on every host,
+    // before the OS split: on macOS/Windows it is not a drive this
+    // host merely cannot write yet, and the protocol sample for it
+    // must not depend on the host running the test.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if !meta.file_type().is_block_device() {
+            return Err(
+                EngineError::new(Code::DriveProtected, "that is not a card or USB drive").into(),
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    if meta.is_dir() {
+        return Err(
+            EngineError::new(Code::DriveProtected, "that is not a card or USB drive").into(),
+        );
     }
     #[cfg(target_os = "linux")]
     {
@@ -1409,5 +1437,17 @@ mod tests {
         // appearing (a different drive) is refused.
         assert!(check_confirm_serial(&target(None), Some("")).is_ok());
         assert!(check_confirm_serial(&target(Some("ABC")), Some("")).is_err());
+    }
+
+    /// A folder is drive_protected on every host, not
+    /// unsupported_host on the hosts with no card writer yet: the
+    /// refusal happens before the OS split.
+    #[test]
+    fn a_folder_target_is_drive_protected_on_every_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = check_target(dir.path(), 4096).unwrap_err();
+        let code = err.downcast_ref::<EngineError>().map(|e| e.code);
+        assert_eq!(code, Some(Code::DriveProtected), "{err}");
+        assert!(err.to_string().contains("not a card or USB drive"), "{err}");
     }
 }

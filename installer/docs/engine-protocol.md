@@ -643,14 +643,17 @@ or WWID, or `null` where the host reports none); the write repeats it as
 card swapped in at the same path between check and write is
 `drive_changed` before anything is erased. Where no serial is reported
 (some USB readers show only the reader), that swap cannot be told apart;
-the path and size binding still applies. The app likewise repeats the
-check's `image_sha256` as `--expect-sha256` when one was reported, so
-an image file swapped since the check is refused too. System
+the path and size binding still applies. The check always hashes the
+image it checked and reports that hash as `image_sha256`, pinned or
+not; the app repeats it as `--expect-sha256`, so an image file swapped
+since the check is refused too. System
 disks, partitions, fixed internal disks (eMMC included) and drives with
 anything mounted, in swap or held by dm/md/LVM are `drive_protected`; a card
 too small for the image plus a 64 MiB games drive is `drive_too_small`.
 Real-card writing is Linux-host only for now; other hosts answer
-`unsupported_host` until their drive enumeration and elevation land.
+`unsupported_host` until their drive enumeration and elevation land
+(a target that is neither a regular file nor a block device -- a
+folder, say -- is `drive_protected` on every host).
 An old library's complete exFAT where the games drive goes is re-adopted
 (basic data, its own extent), never formatted, as D60firstboot does.
 When the catalog sets `linux.image_sha256`, or the caller passes
@@ -658,11 +661,13 @@ When the catalog sets `linux.image_sha256`, or the caller passes
 the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
 Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false,"drive_serial":"…"}`
 (`--dry-run` runs every pre-write check, the hash included, and reports
-`games_bytes` and the checked `image_sha256` (null when no hash was
-expected) with `"dry_run":true`, plus `drive_serial`, `games_adopted`
+`games_bytes` and the checked image's `image_sha256` (always: the hash
+of the image it checked, whether or not one was pinned) with
+`"dry_run":true`, plus `drive_serial`, `games_adopted`
 and `bl31_swap_required`, so the app can warn about all three before
 anything is erased; `games_bytes` is the adopted library's extent when
-one is kept). Stages: `check_image` (only when a hash is expected),
+one is kept). Stages: `check_image` (the dry run, and a write with an
+expected hash),
 `write_card`, then `verify_card`. A device
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
 the swap is not part of this command yet.
@@ -684,12 +689,17 @@ reported in `kept_changed`. Links are never followed on either side.
 Only a distinctive extension places a ROM by extension (generic ones
 like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
 links and unusable names). Result carries `root_id` (an opaque identity token for the mounted
-root: device/inode and filesystem id on Linux, volume serial on
-Windows, or `null`), `folders_made`, `copied`,
-`kept_identical`, `kept_changed`, `unplaced`. The real run repeats the
-preview's `root_id` as `--confirm-root-id` (empty when the preview
-reported `null`), so a different card mounted at the same path between
-preview and Prepare is `drive_changed` before anything is written. Formatting a blank drive
+root: device/inode plus the volume UUID/partition UUID on Linux
+where udev publishes them -- for FAT/exFAT the UUID is the volume
+serial; `statfs` f_fsid is only the block device number there, so it
+is not used -- volume serial on Windows, or `null`), `folders_made`,
+`copied`, `kept_identical`, `kept_changed`, `unplaced`. The real run
+repeats the preview's `root_id` as `--confirm-root-id` (empty when
+the preview reported `null`), so a different card mounted at the same
+path between preview and Prepare is `drive_changed` before anything
+is written, where a volume identity is obtainable; where none is,
+the token binds the device and root inode only and a same-reader
+swap may go undetected. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
 

@@ -52,8 +52,8 @@ class FakeEngine extends Engine {
   String? cardSerial = 'FAKE-CARD-0001';
 
   /// The image hash the fake check reports (`image_sha256`); tests
-  /// change it between check and write for a swapped image file.
-  /// Null: no hash is pinned, so the check reports none.
+  /// change it between check and write for a swapped image file. The
+  /// real check always reports the hash of the image it checked.
   String? cardImageSha =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 

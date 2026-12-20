@@ -142,10 +142,19 @@ pub struct StorageOptions {
 
 /// The best identity obtainable for a mounted root, as an opaque
 /// token: on Unix the device and inode of the root folder plus, on
-/// Linux, the filesystem id (for FAT/exFAT, derived from the volume
-/// serial); on Windows the volume serial. A different card mounted at
-/// the same path between preview and Prepare changes it; remounting
-/// the same card may too, which only costs a fresh preview.
+/// Linux, the mounted volume's UUID and partition UUID where udev
+/// publishes them (`/dev/disk/by-uuid`, `by-partuuid` -- for FAT/exFAT
+/// the UUID is the volume serial); on Windows the volume serial.
+/// (`statfs` f_fsid is not that identity on Linux: FAT and exFAT set
+/// it from the block device number, `huge_encode_dev(sb->s_bdev->bd_dev)`,
+/// so two cards in the same reader share it, exactly like the device
+/// number itself.) A different card mounted at the same path between
+/// preview and Prepare changes the token where a volume identity is
+/// obtainable; where none is (no udev links), it binds the device and
+/// root inode only and a same-reader swap may go undetected, as with
+/// a drive serial the host does not report. Remounting the same card
+/// may change it too, which only costs a fresh preview; cloned cards
+/// with the same serial cannot be told apart by any of this.
 pub fn root_id(root: &Path) -> Option<String> {
     #[cfg(unix)]
     {
@@ -153,20 +162,9 @@ pub fn root_id(root: &Path) -> Option<String> {
         let m = std::fs::metadata(root).ok()?;
         let mut id = format!("{}:{}", m.dev(), m.ino());
         #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            if let Ok(c) = std::ffi::CString::new(root.as_os_str().as_bytes()) {
-                // SAFETY: statfs fills the zeroed struct; `c` is
-                // NUL-terminated.
-                unsafe {
-                    let mut st: libc::statfs = std::mem::zeroed();
-                    if libc::statfs(c.as_ptr(), &mut st) == 0 {
-                        // fsid_t is two i32s with private fields.
-                        let fsid: [i32; 2] = std::mem::transmute(st.f_fsid);
-                        id.push_str(&format!(":{:x}:{:x}", fsid[0], fsid[1]));
-                    }
-                }
-            }
+        for volume in linux_volume_ids(root) {
+            id.push(':');
+            id.push_str(&volume);
         }
         Some(id)
     }
@@ -203,6 +201,113 @@ pub fn root_id(root: &Path) -> Option<String> {
         let _ = root;
         None
     }
+}
+
+/// Unescapes a mountinfo field: space, tab, newline and backslash are
+/// octal-escaped (`\040` and friends) so fields split on whitespace.
+#[cfg(target_os = "linux")]
+fn unescape_mountinfo(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
+    let mut chars = field.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let octal: String = chars.by_ref().take(3).collect();
+            if octal.len() == 3 {
+                if let Ok(n) = u32::from_str_radix(&octal, 8) {
+                    if let Some(c) = char::from_u32(n) {
+                        out.push(c);
+                        continue;
+                    }
+                }
+            }
+            out.push('\\');
+            out.push_str(&octal);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The (major, minor) of the filesystem mounted at or above `root` in
+/// mountinfo text: the longest mountpoint that is a component-wise
+/// prefix of `root`, the last such mount when several stack on one
+/// mountpoint (the topmost is listed last).
+#[cfg(target_os = "linux")]
+fn mount_device_for_path(mountinfo: &str, root: &Path) -> Option<(u64, u64)> {
+    let mut best: Option<(usize, (u64, u64))> = None;
+    for line in mountinfo.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(_id), Some(_parent), Some(dev), Some(_fsroot), Some(mountpoint)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        let Some((major, minor)) = dev.split_once(':') else {
+            continue;
+        };
+        let (Ok(major), Ok(minor)) = (major.parse::<u64>(), minor.parse::<u64>()) else {
+            continue;
+        };
+        let mountpoint = PathBuf::from(unescape_mountinfo(mountpoint));
+        if root.starts_with(&mountpoint) {
+            let depth = mountpoint.components().count();
+            if best.is_none_or(|(d, _)| depth >= d) {
+                best = Some((depth, (major, minor)));
+            }
+        }
+    }
+    best.map(|(_, dev)| dev)
+}
+
+/// The mounted volume's UUID/PARTUUID tokens for `root`, from udev's
+/// `/dev/disk/by-uuid` and `by-partuuid` links whose target is the
+/// block device mountinfo names for the mount holding `root`. Empty
+/// where udev publishes none (or the mount is not a block device):
+/// reading the serial off the device itself would need read access
+/// to the partition node, which a desktop user usually does not have.
+#[cfg(target_os = "linux")]
+fn linux_volume_ids(root: &Path) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(root) = std::fs::canonicalize(root) else {
+        return Vec::new();
+    };
+    let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    let Some((major, minor)) = mount_device_for_path(&mountinfo, &root) else {
+        return Vec::new();
+    };
+    if major == 0 {
+        return Vec::new(); // anonymous device (tmpfs, overlay): no volume
+    }
+    // makedev(): the kernel's dev_t encoding.
+    let dev = ((major & 0xfff) << 8)
+        | (minor & 0xff)
+        | ((minor & !0xff) << 12)
+        | ((major & !0xfff) << 32);
+    let mut ids = Vec::new();
+    for (dir, label) in [
+        ("/dev/disk/by-uuid", "uuid"),
+        ("/dev/disk/by-partuuid", "partuuid"),
+    ] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.rdev() == dev))
+            .map(|e| e.file_name().to_string_lossy().to_lowercase())
+            .collect();
+        names.sort();
+        names.dedup();
+        ids.extend(names.into_iter().map(|n| format!("{label}={n}")));
+    }
+    ids
 }
 
 /// The contract folders: every system in Nano's list (a card moves between
@@ -1043,5 +1148,35 @@ mod tests {
         o.confirm_root_id = Some(id);
         assert!(prepare(&cat, &o, &rep).is_err());
         assert!(!other.join("ROMs").exists());
+    }
+
+    /// The volume identity lookup: mountinfo names the block device
+    /// for the mount holding the root (longest mountpoint wins, a
+    /// stacked mount's topmost entry wins, escaped spaces unescape),
+    /// so by-uuid can be matched against that device -- not the
+    /// reader's device number, which two cards in one reader share.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mountinfo_names_the_mounted_volume_device() {
+        let mountinfo = "\
+1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+2 1 8:17 / /media/you/CARD\\040ONE rw - exfat /dev/sdb1 rw\n\
+3 1 179:6 / /media/you/other rw - exfat /dev/mmcblk0p6 rw\n\
+4 1 8:33 / /media/you/CARD\\040ONE rw - exfat /dev/sdc1 rw\n";
+        // The stacked remount at the same path is the topmost: 8:33.
+        assert_eq!(
+            mount_device_for_path(mountinfo, Path::new("/media/you/CARD ONE")),
+            Some((8, 33))
+        );
+        assert_eq!(
+            mount_device_for_path(mountinfo, Path::new("/media/you/other/sub")),
+            Some((179, 6))
+        );
+        // A sibling sharing a name prefix is not under the mount.
+        assert_eq!(
+            mount_device_for_path(mountinfo, Path::new("/media/you/CARD ONE2")),
+            Some((8, 1))
+        );
+        assert_eq!(unescape_mountinfo("a\\040b\\134c"), "a b\\c");
     }
 }

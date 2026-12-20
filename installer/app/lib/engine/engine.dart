@@ -130,12 +130,10 @@ abstract class Engine {
   /// check reported none; null only when not binding, i.e. the check
   /// itself), so a same-size card swapped in at the same path since
   /// the check is refused (`drive_changed`) before anything is erased.
-  /// Likewise the write repeats the check's `image_sha256` as
-  /// [expectSha256] when the check reported one (the catalog pins a
-  /// hash, or a caller supplied one), so an image file swapped since
-  /// the check is `hash_mismatch` before anything is erased; where no
-  /// hash is pinned the check reports null and there is nothing to
-  /// repeat.
+  /// Likewise the check always hashes the image it checked and
+  /// reports that hash as `image_sha256`, pinned or not, and the
+  /// write repeats it as [expectSha256], so an image file swapped
+  /// since the check is `hash_mismatch` before anything is erased.
   EngineRun sdcardWrite({
     required String device,
     required String image,
