@@ -644,6 +644,74 @@ TEST(Provision, PpssppSharpBilinearUpscalerOnceAndOffStaysOff) {
     EXPECT_EQ(slurp(file), t);
 }
 
+// bmapsize56: a settings file past 1 MB (PPSSPP's recent list with long paths here; Azahar's
+// SharedPreferences hold its whole game list) is still an app's settings file: provisioned, the rest
+// kept as it was. One past Nano's settings limit (appdef::kMaxSettingsFile, 16 MB) is left alone.
+TEST(Provision, SettingsFilePastOneMegabyteIsProvisioned) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/ppsspp.ini";
+    const std::string sc = app + "/owned";
+    std::string recent = "[Recent]\n";
+    for (int i = 0; recent.size() <= (1u << 20) + 4096; i++)
+        recent += "FileName" + std::to_string(i) + " = /storage/1234-ABCD/Roms/PSP/" + std::string(4000, 'g') + ".iso\n";
+    spit(file, "[Graphics]\nExternalDisplay = 1\n" + recent);
+    provision("ppsspp", "${sdcard}/PSP/SYSTEM/ppsspp.ini", file, state(sc, false));
+    const std::string t = slurp(file);
+    EXPECT_NE(t.find("[PostShaderList]\nPostShader1 = UpscaleSharpBilinear\n"), std::string::npos);
+    EXPECT_NE(t.find(recent), std::string::npos);   // the recent list as it was
+    // Past the limit: not read, not written.
+    const std::string big = app + "/big/ppsspp.ini";
+    mkdir((app + "/big").c_str(), 0755);
+    spit(big, "");
+    ASSERT_EQ(0, truncate(big.c_str(), (off_t)(16u << 20) + 1));
+    provision("ppsspp", "${sdcard}/PSP/SYSTEM/ppsspp.ini", big, state(app + "/big/owned", false));
+    struct stat st;
+    ASSERT_EQ(0, stat(big.c_str(), &st));
+    EXPECT_EQ((off_t)(16u << 20) + 1, st.st_size);
+}
+
+// bmapsize56 review: Azahar's SharedPreferences (its user folder, for ${azahar} and the trigger pins)
+// are read as provisioning reads a settings file, not with no bound and through any link: a file past
+// 1 MB (its game list) is read whole; past 16 MB, a link at the file or on its way, a folder or a FIFO
+// there, or nothing there, gives nothing.
+TEST(Provision, AppSettingsReadIsBoundedAndFollowsNoLink) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    mkdir((app + "/shared_prefs").c_str(), 0755);
+    const std::string prefs = app + "/shared_prefs/org.azahar_emu.azahar_preferences.xml";
+    std::string games = "<map>\n    <set name=\"Games\">\n";
+    while (games.size() <= (1u << 20) + 4096) games += "        <string>" + std::string(9400, 'A') + "</string>\n";
+    const std::string text = games + "    </set>\n    <string name=\"CITRA_DIRECTORY\">content://x</string>\n</map>\n";
+    spit(prefs, text);
+    std::string out = "stale";
+    ASSERT_TRUE(nanohotkeys::readSettingsFile(prefs, &out));
+    EXPECT_EQ(text, out);
+    // A link at the file, even to a readable one: nothing read.
+    const std::string atLink = app + "/shared_prefs/linked.xml";
+    ASSERT_EQ(0, symlink(prefs.c_str(), atLink.c_str()));
+    out = "stale";
+    EXPECT_FALSE(nanohotkeys::readSettingsFile(atLink, &out));
+    EXPECT_EQ("", out);
+    // A link on the way (the app's folder replaced by one): nothing read.
+    ASSERT_EQ(0, symlink((app + "/shared_prefs").c_str(), (app + "/via").c_str()));
+    EXPECT_FALSE(nanohotkeys::readSettingsFile(app + "/via/org.azahar_emu.azahar_preferences.xml", &out));
+    // A folder, a FIFO (never waited on) or nothing at the path.
+    mkdir((app + "/shared_prefs/dir.xml").c_str(), 0755);
+    EXPECT_FALSE(nanohotkeys::readSettingsFile(app + "/shared_prefs/dir.xml", &out));
+    ASSERT_EQ(0, mkfifo((app + "/shared_prefs/fifo.xml").c_str(), 0644));
+    EXPECT_FALSE(nanohotkeys::readSettingsFile(app + "/shared_prefs/fifo.xml", &out));
+    EXPECT_FALSE(nanohotkeys::readSettingsFile(app + "/shared_prefs/none.xml", &out));
+    // Past Nano's settings limit (appdef::kMaxSettingsFile): not read.
+    ASSERT_EQ(0, truncate(prefs.c_str(), (off_t)(16u << 20) + 1));
+    out = "stale";
+    EXPECT_FALSE(nanohotkeys::readSettingsFile(prefs, &out));
+    EXPECT_EQ("", out);
+    ASSERT_EQ(0, truncate(prefs.c_str(), (off_t)(16u << 20)));
+    EXPECT_TRUE(nanohotkeys::readSettingsFile(prefs, &out));
+    EXPECT_EQ((size_t)(16u << 20), out.size());
+}
+
 TEST(Provision, DolphinSharpBilinearResamplingOnce) {
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());

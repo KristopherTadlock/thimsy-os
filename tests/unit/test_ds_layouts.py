@@ -239,7 +239,11 @@ class Engine(util.TestCase):
                      "Provision.YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick",
                      "Provision.PpssppSharpBilinearUpscalerOnceAndOffStaysOff",
                      "Provision.DolphinSharpBilinearResamplingOnce", "Provision.Joey64SharpPixelsOnceInItsVideoFile",
-                     "Provision.RetroArchGlobalPresetsMadeOnceAndShadersOn"):
+                     "Provision.RetroArchGlobalPresetsMadeOnceAndShadersOn",
+                     # bmapsize56: a settings file past 1 MB is provisioned (16 MB limit)
+                     "Provision.SettingsFilePastOneMegabyteIsProvisioned",
+                     # bmapsize56 review: Azahar's preferences read bounded, no link followed
+                     "Provision.AppSettingsReadIsBoundedAndFollowsNoLink"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertFalse(re.search(r"FAILED", proc.stdout))
 
