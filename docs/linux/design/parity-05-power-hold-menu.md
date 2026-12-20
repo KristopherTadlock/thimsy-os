@@ -1,0 +1,129 @@
+# Linux: power-hold menu at home and over a game
+> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 5 of 16). No code in this PR yet.
+
+## Problem
+
+On Android, holding the power button opens a menu. At Nano's home a 1.5 s hold opens Quick Menu > Power (Restart, Power Off, and the reboot modes the platform has). Over a running game the hold raises the Quick Menu over the game and pauses it; a second hold hides the menu and the game runs again. A 7 s hold shuts the device down either way.
+
+On Linux, a long hold does nothing visible, at home or over a game. Only the 7 s, 12 s and 60 s shutdown rules work (thimsy-session's PowerWatch). The user has no power menu from the power button.
+
+Evidence on linux-next 6355ac24:
+
+- `linux/src/thimsy-session/src/core/KeyMachine.cpp:29-33`, `KeyMachine::longAction`, pushes `KeyAction::PowerLongPress` only when `ctx.nanoRunning`. `Session.cpp:2062` and `:2155` fill it from `Supervisor::nanoRunning()` (`core/Supervisor.h:127`, `nano_.pid > 0`), the home Nano's pid. The home exits for every launch, and the overlay (`nano --overlay`) is the stage's child, not the Supervisor's, so a long press during a game emits nothing.
+- `KeyMachine.h:64`: `KeyConfig::longPressMs = 3000`. Android's home uses 1.5 s (`nano/NanoMenuInput.cpp:3967`, "1.5s hold while the menu is visible").
+- `Session.cpp:1435-1437`: `PowerLongPress` only writes `sys.thimsy.key.power_long` with a running count (`kKeyPowerLong`, `Session.cpp:110`). No file under `nano/`, `linux/src/` or `nano/platform/linux/` reads that key (grep). The session's e2e test checks only the write (`tests/e2e/test_e2e.py:533-536`).
+- Nano's own power path, `NanoMenuInput.cpp:3913-3932`, `continue`s unless `persist.gammaos.nano.grab_input` is set, and also in overlay mode. Linux never sets `grab_input` (it is only read in `nano/platform/firmware/InputPolicy.cpp` and the host fakes). It must not: on Linux the session owns sleep and the power key, and Nano acting on it too would sleep twice.
+- `openQuickPowerMenu` (`NanoMenuPS3Menu.cpp:2428`) has two callers, the grab path above (`NanoMenuInput.cpp:3979`) and the `powermenu` nav hook that Android's PhoneWindowManager sets (`NanoMenuInput.cpp:3045-3053`). Nothing on Linux reaches either.
+- `nano/platform/linux/ControlKeys.cpp:96-97` already names `controlkeys.d/powerlong.inc` in its `__has_include` list. The file does not exist. A control key is a key Nano writes; nothing in this design needs Nano to write a key for the power hold, so the file stays absent (see Proposed fix, step 6).
+- `docs/linux/PARITY.md:72`, PA-34, says "3 s Nano's power menu" and **Matches**. The code above does not match: there is no menu at 3 s, at home or over a game. The 7 s, 12 s and 60 s rules do work (`core/PowerWatch.h`).
+- `linux/docs/session.md:152` and `:492` say "Nano shows its power menu"; `docs/linux/overlay.md:367` and `:533` say a long press during a game opens Quick Menu > Power through the overlay's `openQuickPowerMenu`, and `overlay.md:833` records that `power_long` over the overlay was never written.
+
+Android (nano-144 at 614ef51b):
+
+- PhoneWindowManager's power hold over an app sets `sys.gammaos.nano.show_overlay` with no summon code, so the overlay rises as `RaiseKind::PowerHold` (`nano/NanoOverlayPause.h:84`, `raiseKindForSummon` default at `:109-114`). That raise lands on the Quick Menu at the first row after Close Game (`overlayPrepareXmb`, `NanoMenuOverlay.cpp:1221-1239`, `quickMenuLandingRow`), and the game is paused because PowerHold is a holding raise (`NanoOverlayPause.h:161`).
+- A power hold with any overlay up over a game hides it and resumes the game (`OWNER_DECISIONS_45.md`, armsnd53, the bullet "Holding Power over a game hides whatever overlay is up" and the owner's Q3, recommended "keep it as it is").
+- At the home, the hold opens Quick Menu > Power (`openQuickPowerMenu`), also over the button map there.
+- 7 s: `mNanoPowerOff` shuts down (PhoneWindowManager patch, `nanoPowerOffHold`).
+
+Note: `overlay.md:533` planned that over a game the hold would open Quick Menu > Power directly. Android does not do that; it raises the Quick Menu at its landing row. This design follows Android (OA-72, "Linux and android should have the same behavior").
+
+## Goal
+
+The power hold does on Linux what it does on Android: at the home it opens Quick Menu > Power; over a game it raises the Quick Menu and pauses the game, and a second hold hides it and resumes; 7 s still shuts down with the game closed first.
+
+## Scope
+
+- thimsy-session: emit the long press while a game runs too, and at 1.5 s instead of 3 s.
+- Nano (shared code plus a Linux platform answer): read the session's long-press counter at the home and in the overlay, and act as Android does.
+- The overlay lets go of the game when a session shutdown starts, so the 7 s shutdown still saves a game the power-hold menu had paused.
+- Docs: PARITY PA-34, `linux/docs/session.md`, `docs/linux/overlay.md` rows, DECISIONS entries.
+
+## Not in scope
+
+- The 7 s, 12 s and 60 s rules themselves (unchanged).
+- Short press sleep (unchanged).
+- Launching from the Quick Menu over a game (plan item 4).
+- The CPU Quick Menu (`thimsy-rescue`) taking the raise when the GPU menu cannot; `overlayShow` already leaves a raise to it when `rescue_active` is set, and that path is unchanged.
+- Games whose overlay path is `none` (the hook did not reach them): no Nano menu can show over them; the hold does nothing visible there, as for padd's summons (overlay.md 4.5).
+
+## Proposed fix
+
+1. **thimsy-session, `core/KeyMachine`.**
+   - `KeyMachine::longAction`: push `PowerLongPress` when `ctx.nanoRunning || ctx.gameRunning`. `gameRunning` is already filled at both call sites (`Session.cpp:2063`, `:2156`).
+   - `KeyConfig::longPressMs`: 1500 (Android's home hold). `resumeIgnoreMs` stays 1000.
+   - The header comment (`KeyMachine.h:8-16`) and the enum comment (`:52`) say "Nano or a game is in front".
+2. **thimsy-session, `Session::onKeyActions`** (`Session.cpp:1435`): unchanged write of the counter. Add one log line naming who should act (`home` when the Supervisor's Nano runs, `overlay` when a game runs, and `nobody: overlay path none` when `sys.thimsy.overlay.path` starts with `none`).
+3. **Nano, a platform answer for the counter.** Add to `nanoplat::Power` (`nano/NanoPlatform.h:283`) a non-pure `virtual bool takePowerHold() { return false; }`. The firmware keeps the default: PhoneWindowManager and the grab path already deliver the hold there. Linux (`nano/platform/linux/Power.cpp`) keeps the last value of `sys.thimsy.key.power_long` it saw; the first call only records it, so a count left from before Nano started never opens a menu; each later change returns true once. The host fake (`platform/host`) gets a settable count for tests.
+4. **Nano at the home** (`NanoMenuInput.cpp`, next to the `sys.gammaos.nano.nav` hook at `:2997-3053`, not in overlay mode): when `takePowerHold()` is true and `mPs3Xmb`, do what the `powermenu` nav hook does: `openQuickPowerMenu()`. A pop-up (`mPromptUp`) drops it, as the nav hook does. Setup wizard and boot screens: no menu (`mPs3Xmb` is false there).
+5. **Nano in the overlay** (`overlayPoll`, `NanoMenuOverlay.cpp`, before the `show_overlay` read at `:2955-2958`): when `takePowerHold()` is true:
+   - not shown: write `sys.gammaos.nano.show_overlay` = `1` with `qs_summon` left at 0, so the next lines call `overlayShow()` and the raise is `RaiseKind::PowerHold`: the Quick Menu at its landing row, the game paused through `nanoplat::GamePause` (the stage's `pause menu` and the hook's gate), the intercept lease taken on the tap connection the parked overlay keeps.
+   - shown over a game (not `mOverlayWallpaper`): write `show_overlay` = `0`, so the existing hide path runs (`overlayHide`, the game resumed). This matches Android whatever overlay is up (Quick Menu, Applications, button map).
+   - shown as the home (`mOverlayWallpaper`): `openQuickPowerMenu()`, as the home does.
+   The parked loop wakes on `show_overlay` or every 250 ms (`NanoMenu.cpp:4457-4479`), so a hold reaches the overlay within 250 ms. Plan item 8 changes this wait; if it lands first, the hold wakes the loop at once.
+6. **No control key.** `controlkeys.d/powerlong.inc` stays absent; its `__has_include` line stays (it costs nothing). Nano writes `show_overlay` "1", which `controlkeys.d/overlay.inc` already accepts as Action::Reset, and "0", which no row matches and is a plain store write. `test_control_keys.py` needs no change.
+7. **The 7 s shutdown with the menu up.** With step 5 the game is paused at 1.5 s, and the 7 s hold then reaches `Session::power` (`Session.cpp:1614`), which asks the stage to `close` (QUIT on RetroArch's stdin, SIGTERM otherwise). A game blocked in the hook's gate cannot read QUIT, so it would be killed without saving at the ladder's end. So in `overlayPoll`, on Linux, when `sys.thimsy.shutdown_started` turns `1` while the overlay holds the game, call the same release `prepareShutdown` uses (`overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false))`, then hide), without starting a shutdown of its own. The read goes behind a second `nanoplat::Power` answer, `virtual bool shutdownStarted() { return false; }`, so the firmware is unchanged. The ladder's 3 s grace covers the overlay's reaction time.
+8. **Docs.**
+   - `docs/linux/PARITY.md` PA-34: status "Gap" with a pointer to this PR until it merges; the PR itself sets "Matches" with the new text (1.5 s, home: Quick Menu > Power; game: the Quick Menu, a second hold hides it).
+   - `linux/docs/session.md:152` and the key table row at `:492`: 1.5 s, "Nano or a game".
+   - `docs/linux/overlay.md:367`, `:533` and the session row at `:833`: the overlay raises the Quick Menu as a power hold (Android's landing row), not the Power submenu.
+   - `docs/linux/DECISIONS.md`: new entries (CU-POWERHOLD-1 to 4: the 1.5 s, the overlay toggle, the release on shutdown, no control key), and a note that this revises G3b-11 and CU-SESSION-POWER-2's 3 s.
+   - `docs/linux/FEATURE-GAPS.md` Q-3: the menu half done.
+
+Android stays unchanged: the shared code only acts when the platform answers true, and the firmware never does.
+
+## Dependencies
+
+- Plan item 8 (Volume and brightness bar over a game) also changes the parked overlay's wait. Either can land first; the second rebases the wait change.
+- Plan item 4 (Launch games and apps from the Quick Menu over a game) touches `NanoMenuOverlay.cpp` too; no logic overlap.
+- Open PRs: the SYNC54 stack (#110-#113) moves lines in `Session.cpp` (`kKeyPowerLong` is at `:119` on the stack top) and `linux/docs/session.md` (`:155`, `:503`); rebase onto it if it merges first. Per the parity review, none of #91-#120 changes this path.
+
+## Risks
+
+- **1.5 s instead of 3 s.** A slow short press that was a sleep before can become a menu. Android has the same threshold at its home. Listed as an open question.
+- **The overlay's 250 ms wake.** The menu can come up to a quarter second after the threshold. Acceptable; item 8 removes it.
+- **A hold while a raise is already coming** (padd's summon in flight): the toggle may hide what padd just raised. The one-overlay-at-a-time rule (armsnd53, `nano/NanoOverlayGate.h`, which reaches Linux with the SYNC54 stack) is not changed; a hold acts on what is up when the overlay reads it.
+- **Shutdown release timing.** If the overlay is stuck (GPU hang), it cannot lift the gate; the ladder then kills the game at 6 s as today, and the hook already lifts its gate when the overlay's heartbeat stops for 2 s (overlay.md 2A.6). No new failure mode.
+
+## Testing
+
+### Host
+
+- `linux/src/thimsy-session/tests/key_machine_test.cpp`: long press with `gameRunning` and no Nano emits `PowerLongPress`; with neither, nothing; it fires at 1500 ms while held and the release does nothing; a release at 1499 ms is `Sleep`; the resume rule still drops the wake press. Run by `make -C linux/src/thimsy-session check` (and `tests/run.sh cxx`).
+- `linux/src/thimsy-session/tests/e2e/test_e2e.py`: `test_08` with a 1600 ms hold; a new case with a stand-in game running (as `test_03` does) checks the counter is bumped and nothing is powered off.
+- `nano/platform/linux/tests/power_test.cpp` (in `platform.mk`): `takePowerHold` returns false on its first call whatever the key holds, true once per later change, false when the key is unchanged; `shutdownStarted` follows the key.
+- `nano/test/host/headless/tests/fake_power_test.cpp`: the fake's count drives the home: one change opens the Quick Menu's Power level (`quickMenuOpen()` and the top level titled "Power"); a change with a pop-up up does nothing.
+- `nano/test/host/scenarios/overlay_quick_menu.jsonl` (or a new `overlay_power_hold.jsonl`): in overlay mode a change raises the Quick Menu with raise kind PowerHold and the GamePause fake sees one pause; a second change hides it and the fake sees the resume; `shutdown_started` while held gives the release call.
+- `test/unit/NanoOverlayPause_test.cpp`: unchanged; confirms PowerHold still holds.
+- `tools/nano-tree/tests/test_registries.py`, `test_control_keys.py`: still pass with no new fragment.
+
+### Device (RG ARC-D / ARC-S)
+
+1. At the home, hold Power 2 s. Quick Menu > Power opens with Restart and Power Off (and Safe Mode where its marker is installed). Restart reboots; Power Off powers off.
+2. At the home, tap Power. The device sleeps; another tap wakes it. No menu.
+3. In a RetroArch game, hold Power 2 s. The Quick Menu rises over the game on the row after Close Game; the game is paused (sound stops, the picture is still).
+4. Hold Power again 2 s. The menu goes and the game runs on.
+5. In PPSSPP and in a PortMaster port, repeat 3 and 4.
+6. In a RetroArch game, hold Power through 7 s. The menu rises at 1.5 s, then the device shuts down; at the next boot the game's SRAM save is there and `/run/thimsy/log/stage.log` from the previous boot (or the session log) shows the game ended at the QUIT step, not killed.
+7. Hold Power 12 s with a game stuck (a stand-in that ignores QUIT and SIGTERM): forced power-off at 12 s as before.
+8. Over the button map at the home, hold Power: the Power menu replaces the map.
+
+## Acceptance criteria
+
+- [ ] `KeyMachine::longAction` emits for `nanoRunning || gameRunning`; `longPressMs` is 1500; key_machine_test covers both.
+- [ ] Nano reads `sys.thimsy.key.power_long` only through `nanoplat::Power::takePowerHold`; the firmware's answer is the base default (no firmware file changed).
+- [ ] At the home a hold calls `openQuickPowerMenu`; in the overlay a hold toggles `show_overlay` as described; host tests cover each.
+- [ ] The overlay lifts its hold when `sys.thimsy.shutdown_started` turns 1; host test covers it.
+- [ ] No `controlkeys.d/powerlong.inc` is added; `tests/run.sh nano` and `tests/run.sh cxx` pass.
+- [ ] PARITY PA-34, session.md, overlay.md and DECISIONS are updated as listed.
+- [ ] Device checks 1 to 8 pass on an ARC-D and an ARC-S.
+
+## Success criteria
+
+- A user can restart or power off from the power button at the home, as on Android.
+- Holding Power over a game brings up the Quick Menu and pauses the game, and holding it again returns to the game.
+- The 7 s shutdown still saves the running game.
+
+## Open questions
+
+1. **The long-press time.** Options: 1.5 s (Android's home hold); keep 3 s (CU-SESSION-POWER-2). Default here: 1.5 s. Recommendation: 1.5 s, for one feel across both builds.
+2. **What the hold opens over a game.** Options: the Quick Menu at its landing row, a second hold hides it (Android, armsnd53 Q3); Quick Menu > Power directly (`overlay.md:533`'s plan). Default: Android's. Recommendation: Android's, since OA-72 asks for the same behaviour and the Power row is one step away.
