@@ -99,8 +99,9 @@ TEST(DebugModule, UntrustedNetworkIsAskedOnceDenyTurnsItOff) {
     EXPECT_NE(req.find("\"type\":\"adb_wifi\""), std::string::npos) << req;
     EXPECT_NE(req.find("aa:bb:cc:dd:ee:ff"), std::string::npos);
     EXPECT_EQ(r.rig.svc.store().get(debug::kTrustedNowKey), "0");
-    // The reply Nano writes: id 1, deny.
-    r.rig.setKey("sys.gammaos.prompt.reply", "1.1|-|answer|10|deny|20|always=0");
+    // The reply Nano writes: the asked id, deny.
+    const std::string id = r.rig.svc.store().get("sys.gammaos.prompt.req");
+    r.rig.setKey("sys.gammaos.prompt.reply", id + "|-|answer|10|deny|20|always=0");
     EXPECT_EQ(r.rig.svc.store().get(debug::kSshEnabledKey), "0");
 }
 
@@ -113,7 +114,8 @@ TEST(DebugModule, AlwaysTrustsTheNetwork) {
     const size_t np = req.find("\"nonce\":\"");
     ASSERT_NE(np, std::string::npos) << req;
     const std::string nonce = req.substr(np + 9, 16);
-    r.rig.setKey("sys.gammaos.prompt.reply", "1.1|" + nonce + "|answer|10|allow|20|always=1");
+    const std::string id = r.rig.svc.store().get("sys.gammaos.prompt.req");
+    r.rig.setKey("sys.gammaos.prompt.reply", id + "|" + nonce + "|answer|10|allow|20|always=1");
     EXPECT_EQ(r.rig.svc.store().get(debug::kTrustedNowKey), "1");
     EXPECT_TRUE(debug::trustedContains(r.rig.svc.store().get(debug::kTrustedKey), "aa:bb:cc:dd:ee:ff"));
     // Leaving the network turns Wireless Debugging off.

@@ -174,9 +174,24 @@ class DebugModule : public Module {
         return runWait(s, 10000);
     }
 
+    bool devImage(Context& ctx) {
+        std::string text;
+        return readFile(ctx.path("/usr/share/thimsy/build.props"), &text) &&
+               text.find("ro.thimsy.build.type=dev") != std::string::npos;
+    }
+
     void evaluate(Context& ctx) {
         const bool usb = ctx.store().get(kUsbDebugKey) == "1";
         bool wifi = ctx.store().get(kSshEnabledKey) == "1";
+        // Dev images keep D50ssh's existing default (SSH on, OA-3): the
+        // credential rule governs the two switches, not the dev default, and
+        // the module must not clear a switch the user never set. On a dev
+        // image with no credential, leave D50ssh to its boot start and only
+        // publish the gate state.
+        if (devImage(ctx) && !credentialNow(ctx)) {
+            ctx.store().set(kTrustedNowKey, "1");
+            return;
+        }
         // The credential rule's backstop: Nano refuses the toggle, but a key set
         // any other way must not start SSH on the public default password.
         if ((usb || wifi) && !credentialNow(ctx)) {
@@ -224,14 +239,15 @@ class DebugModule : public Module {
 
     void ask(Context& ctx, const std::string& ssid, const std::string& bssid) {
         askedBssid_ = bssid;
+        if (promptId_ == 0) promptId_ = (long long)(ctx.now() / 1000) + 1;
         promptId_ = promptId_ + 1;
-        nonce_ = "0123456789abcdef";
-        // A fresh nonce per question, from the id and the BSSID (not a secret:
-        // it only binds the reply to this question, as NanoPrompt's does).
-        unsigned h = 2166136261u;
-        for (char c : bssid + std::to_string(promptId_)) { h ^= (unsigned char)c; h *= 16777619u; }
+        // A fresh random nonce per question: an allow reply must carry it.
+        unsigned char raw[8] = {};
+        FILE* ur = fopen("/dev/urandom", "rb");
+        if (ur) { (void)fread(raw, 1, sizeof raw, ur); fclose(ur); }
         char nb[17];
-        snprintf(nb, sizeof nb, "%08x%08x", h, h * 2654435761u);
+        snprintf(nb, sizeof nb, "%02x%02x%02x%02x%02x%02x%02x%02x", raw[0], raw[1], raw[2],
+                 raw[3], raw[4], raw[5], raw[6], raw[7]);
         nonce_ = nb;
         const std::string dir = ctx.path(kPromptDir);
         std::string err;
