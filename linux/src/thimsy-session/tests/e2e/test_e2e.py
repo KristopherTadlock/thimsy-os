@@ -682,6 +682,13 @@ class RespawnedSession(SessionCase):
         self.assertEqual(self.ran("mount"), [])  # adopted, not mounted again
         self.assertEqual(self.ran("rcD"), [])
         self.assertIn("deferred services ran before this session", self.log())
+        # The marker only says an earlier session started rcD: with no deferred-done
+        # breadcrumb yet it may still be running (on a first boot D60firstboot has not
+        # made the games drive), so the first-scan key stays 0 until rcD finishes.
+        self.assertEqual(self.prop("sys.thimsy.boot.deferred_done"), "0")
+        self.r.write("/run/thimsy/boot/deferred-done", "19.75\n")
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
+                 what="deferred_done once rcD's breadcrumb lands")
 
 
 # A Nano that launches, as thimsy-nano does since linux-host-impls-1: its first run starts a game in
