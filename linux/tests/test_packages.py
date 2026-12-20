@@ -115,7 +115,12 @@ class CommittedRecipes(unittest.TestCase):
         def version(pkg):
             return lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[lp.prefix_of(pkg) + "_VERSION"]
         self.assertEqual(version("retroarch"), ra)
-        self.assertEqual(version("ppsspp"), "v" + pp)
+        # PPSSPP is pinned to the peeled commit of the Android version's
+        # tag (a movable tag would build whatever it later points at);
+        # the recipe names the tag it came from.
+        self.assertRegex(version("ppsspp"), r"^[0-9a-f]{40}$")
+        mk = (LINUX / "package/ppsspp/ppsspp.mk").read_text(encoding="utf-8")
+        self.assertIn("v" + pp + " tag's peeled commit", mk)
         self.assertEqual(version("scummvm"), sv)
 
     def test_core_repositories_match_core_sources(self):

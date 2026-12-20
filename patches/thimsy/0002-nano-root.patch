@@ -43989,10 +43989,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..e9b966b3783
+index 00000000000..64645ea2599
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,777 @@
 +#include "NanoHotkeys.h"
 +#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
 +#include "NanoAbxy.h"
@@ -44107,7 +44107,6 @@ index 00000000000..e9b966b3783
 +    }
 +    closedir(d);
 +    return out;
-+}
 +}
 +
 +// RetroArch's packages: its profile's, else the builds Thimsy knows.
@@ -44402,6 +44401,8 @@ index 00000000000..e9b966b3783
 +    clock_gettime(CLOCK_MONOTONIC, &t1);
 +    return (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
 +}
++
++}  // namespace
 +
 +std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
 +    std::map<std::string, Profile> byId;
