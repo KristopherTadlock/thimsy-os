@@ -357,6 +357,47 @@ class Unit(unittest.TestCase):
                 parse_manifest(b"../escape.patch\n")
             with self.assertRaises(NanoTreeError):
                 parse_manifest(b"0001-a.patch\n0001-a.patch\n")
+            # A part that is a symlink pulls in a file outside the series
+            # folder, whatever its name says: both readers refuse it.
+            part = os.path.join(d, names[0])
+            os.remove(part)
+            os.symlink("/etc/hostname", part)
+            with self.assertRaises(NanoTreeError):
+                read_series_dir(d)
+            self.assertTrue(any("symlink" in p for p in series_problems(d, NANO + "/")))
+            with self.assertRaises(NanoTreeError):
+                write_series_dir(d, data, NANO + "/")
+
+    def test_series_shell_reader(self):
+        """patch_series.sh reads the series as parse_manifest does: whitespace
+        trimmed, comments skipped, and a path, an absolute name, a duplicate,
+        an empty series or a symlinked part refused with nothing written."""
+        script = os.path.join(TOOL_DIR, "patch_series.sh")
+        with tempfile.TemporaryDirectory() as d:
+            pd = os.path.join(d, "patches", "thimsy")
+            os.makedirs(pd)
+            write(os.path.join(pd, "0001-a.patch"), b"A\n")
+            write(os.path.join(pd, "0002-b-c.patch"), b"B\n")
+
+            def cat(series):
+                write(os.path.join(pd, "series"), series)
+                proc = subprocess.run(
+                    ["sh", "-c", '. "$1"; thimsy_patch_cat "$2"', "sh", script, d],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                return proc.returncode, proc.stdout
+
+            self.assertEqual(cat(b"# c\n\n 0001-a.patch \r\n\t0002-b-c.patch\n"), (0, b"A\nB\n"))
+            for bad in (b"../../etc/hostname\n", b"/etc/hostname\n", b"0001-a.patch\n0001-a.patch\n",
+                        b"# only a comment\n", b"0001-A.patch\n", b"0001-a_b.patch\n",
+                        b"0001-a.patch.patch\n", b"001-a.patch\n", b"0001-.patch\n",
+                        b"0001-a.patch\n0003-missing.patch\n"):
+                rc, out = cat(bad)
+                self.assertNotEqual(rc, 0, bad)
+                self.assertEqual(out, b"", bad)   # refused before any byte is written
+            os.symlink("/etc/hostname", os.path.join(pd, "0003-link.patch"))
+            rc, out = cat(b"0003-link.patch\n")
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(out, b"")
 
     def test_first_difference(self):
         self.assertIsNone(first_difference(b"a\nb\n", b"a\nb\n"))
