@@ -11314,10 +11314,10 @@ index 00000000000..eb94aeb3f0c
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
 new file mode 100644
-index 00000000000..c67c3d16770
+index 00000000000..8973f92239d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,143 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11416,6 +11416,7 @@ index 00000000000..c67c3d16770
 +    struct stat st;
 +    return stat(("/data/data/" + package).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 +}
++bool romSeedWriterOnPlatform(const std::string& /*package*/) { return true; }
 +
 +// NanoMenuRomSeed.cpp's readyForSeeding test, before the seam, unchanged: storage, the drives apps
 +// see and the bridge are up (a cold boot: the home starts before them).
@@ -13595,10 +13596,10 @@ index 00000000000..48a12d675ea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 new file mode 100644
-index 00000000000..9b1b024a9ca
+index 00000000000..0e0fbcc934b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
-@@ -0,0 +1,926 @@
+@@ -0,0 +1,927 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14122,7 +14123,8 @@ index 00000000000..9b1b024a9ca
 +        std::string status = airplaneOn ? std::string() : runCmdShellout("cmd wifi status 2>/dev/null");
 +        bool wifiOff = !airplaneOn && (status.empty()
 +                    || strContainsCI(status, "Wifi is disabled")
-+                    || strContainsCI(status, "is disabled");
++                    || strContainsCI(status, "is disabled"));
++        if (airplaneOn) ALOGI("Nano: Airplane Mode is on, Wi-Fi left off");
 +        if (wifiOff) {
 +            std::string saved = runCmdShellout(
 +                    "cmd wifi list-networks 2>/dev/null");
@@ -17369,10 +17371,10 @@ index 00000000000..1bb13942a1b
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..e145cfaeb83
+index 00000000000..c6be972d045
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,138 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17464,6 +17466,13 @@ index 00000000000..e145cfaeb83
 +// emulator definition `package` names can run here (nanolinux::romSeedInstalledFor, C2), so
 +// RetroArch is seeded and Android's apps never are. The host: false.
 +bool romSeedInstalled(const std::string& package);
++// Whether this platform has a seeding writer for `package` at all. False is cleanly
++// inert (the seeding neither waits for nor retries its settings file); true with no
++// settings file yet is waited for. Linux: RetroArch, Flycast and PPSSPP only --
++// YabaSanshiro 2's Linux frontend has no game-folder list to seed (Nano is the
++// library; CU-YABA2-LINUX-1), and the other Android writers have no Linux build.
++// The firmware and the host: true (their writers are the Android ones).
++bool romSeedWriterOnPlatform(const std::string& package);
 +// The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
 +// gives it); "" when this platform names none. The firmware's: the Android files the writer table
 +// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's, SeedlessDS's, Joey64's,

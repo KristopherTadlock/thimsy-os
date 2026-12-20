@@ -8,11 +8,11 @@
 # (NanoArchive.cpp; the catch-up's ARCHIVE package, docs/linux/DECISIONS.md
 # CU-ARCHIVE). The library Android links (gammaos-nano's shared_libs), at the
 # Android 14 tag, so NanoArchive.cpp is the same file on both builds
-# (CU-ARCHIVE-1). The tag's commit was
-# f3ee062b6f56f0bfb1add915a17f245376bd7155 when read on 2026-12-08.
+# (CU-ARCHIVE-1). Pinned to the android-14.0.0_r1 tag's commit (read
+# 2026-12-08), not the movable tag.
 # TODO(G10): compare with the system/libziparchive revision of the AOSP tree
 # that builds nano-144 (repo info) and pin that commit if it differs.
-THIMSY_ZIPARCHIVE_VERSION = android-14.0.0_r1
+THIMSY_ZIPARCHIVE_VERSION = f3ee062b6f56f0bfb1add915a17f245376bd7155
 THIMSY_ZIPARCHIVE_SITE = https://android.googlesource.com/platform/system/libziparchive
 THIMSY_ZIPARCHIVE_SITE_METHOD = git
 THIMSY_ZIPARCHIVE_LICENSE = Apache-2.0 (libziparchive), MIT (Thimsy's build file and libbase/liblog stand-ins)

@@ -471,7 +471,7 @@ class StandalonesTest(unittest.TestCase):
 
     def test_the_packages_install_what_the_definitions_start(self):
         fly = (PACKAGES / "flycast" / "flycast.mk").read_text(encoding="utf-8")
-        self.assertIn("FLYCAST_VERSION = v2.7", fly)   # the Android app's (mods/10-update-emulators.sh)
+        self.assertRegex(fly, r"FLYCAST_VERSION = [0-9a-f]{40}")   # the v2.7 tag's commit, pinned
         self.assertIn("-DLIBRETRO=OFF", fly)
         self.assertIn("-DUSE_GLES=ON", fly)
         self.assertIn("-DUSE_VULKAN=OFF", fly)
