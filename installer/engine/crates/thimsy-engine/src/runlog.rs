@@ -71,7 +71,10 @@ pub fn target(cmd: &Command, user_dir: &dyn Fn() -> Option<PathBuf>) -> Option<T
             ..
         } => (user_dir(), "sdcard-write", Some(device.clone())),
         Command::Storage { dry_run: false, .. } => (user_dir(), "storage", None),
+<<<<<<< HEAD
         Command::Preseed { device, .. } => (user_dir(), "preseed", Some(device.clone())),
+=======
+>>>>>>> abfd0348 (Review #116: rustfmt for this slice; record read in one open)
         Command::Drivers {
             device,
             install: true,
