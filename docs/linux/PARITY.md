@@ -318,3 +318,8 @@ Each was fixed in its own document once the branches met on `linux-next`:
 - `controls.md` P-22 and P-28's target, and `overlay.md` 5.1 divergence 4 and 5.2's Hotkey + Select row, said the shader chord does nothing on Linux; OA-70 puts it in v1. P-22 and the `overlay.md` rows were fixed by the merge of `step/w26-shaders`; P-28's target was fixed after the merge of `step/w28-android-pause`.
 - `global-shaders.md` 8 said padd's hotkey layer is "not on this branch"; it is on `linux-next` since W24, with the chord still withheld. Fixed after the merge of `step/w28-android-pause`.
 - FEATURE-GAPS Q-15 said "Not planned"; it is In v1 (OA-70), partly written on `linux-next` since the merge of `step/w26-shaders`.
+
+- parity-13 (CU-PARITY-13): Stay Awake While Charging holds Nano's own timer on both
+  builds while outside power is in. Show Touches and Pointer Location draw at the home,
+  in Nano's menus and over a running game on Linux, as Android's framework draws them;
+  on Android Nano never draws them. The ARC-S shows no touch row.

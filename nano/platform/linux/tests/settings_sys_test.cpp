@@ -211,10 +211,11 @@ TEST_F(SysTest, PerformanceFollowsTheHookAndBatterySaverIsHidden) {
     EXPECT_EQ(prop("low_power"), "<unset>");   // nothing kept under Android's name
 }
 
-// W40-C9, the owner's Linux settings split: developer options, Battery Saver, Do Not Disturb,
-// Location and Deep Sleep Mode are Android's alone, so their rows stay hidden on Linux even with
-// every marker the features near them install (touch-viz, usb-debugging, stay-awake) and the
-// family hook's profiles.
+// W40-C9, the owner's Linux settings split, as parity-13 amended it: the animation scales,
+// Battery Saver, Do Not Disturb, Location and Deep Sleep Mode are Android's alone, so their rows
+// stay hidden on Linux even with every marker near them installed. Stay Awake, Show Touches and
+// Pointer Location moved to DeveloperOptionsRows (parity-13); adb_enabled/adb_wifi_enabled stay
+// until parity-14.
 TEST_F(SysTest, AndroidOnlyRowsStayHidden) {
     for (const char* m : {"touch-viz", "usb-debugging", "stay-awake", "screen-saver"}) {
         ASSERT_TRUE(touch(features + "/" + m));
@@ -222,10 +223,7 @@ TEST_F(SysTest, AndroidOnlyRowsStayHidden) {
     hookOffersProfiles();
     std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(&actions);
     struct Row { SettingSource source; const char* key; };
-    for (const Row& r : {Row{SettingSource::kGlobal, "stay_on_while_plugged_in"},
-                         Row{SettingSource::kSystem, "show_touches"},
-                         Row{SettingSource::kSystem, "pointer_location"},
-                         Row{SettingSource::kGlobal, "transition_animation_scale"},
+    for (const Row& r : {Row{SettingSource::kGlobal, "transition_animation_scale"},
                          Row{SettingSource::kGlobal, "window_animation_scale"},
                          Row{SettingSource::kGlobal, "animator_duration_scale"},
                          Row{SettingSource::kGlobal, "adb_enabled"},
@@ -236,6 +234,30 @@ TEST_F(SysTest, AndroidOnlyRowsStayHidden) {
                          Row{SettingSource::kProp, "persist.gammaos.ultra_low_power_saving_mode"}}) {
         EXPECT_FALSE(s->supports(r.source, r.key)) << r.key;
     }
+}
+
+// parity-13: Stay Awake, Show Touches and Pointer Location are supported only with their
+// markers (and, for the touch rows, the device's touch flag).
+TEST_F(SysTest, DeveloperOptionsRows) {
+    {
+        std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(&actions);
+        EXPECT_FALSE(s->supports(SettingSource::kGlobal, "stay_on_while_plugged_in"));
+        EXPECT_FALSE(s->supports(SettingSource::kSystem, "show_touches"));
+        EXPECT_FALSE(s->supports(SettingSource::kSystem, "pointer_location"));
+    }
+    ASSERT_TRUE(touch(features + "/stay-awake"));
+    ASSERT_TRUE(touch(features + "/touch-viz"));
+    {
+        std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(&actions);
+        EXPECT_TRUE(s->supports(SettingSource::kGlobal, "stay_on_while_plugged_in"));
+        // No touch flag (the ARC-S): the touch rows stay hidden even with the marker.
+        EXPECT_FALSE(s->supports(SettingSource::kSystem, "show_touches"));
+        EXPECT_FALSE(s->supports(SettingSource::kSystem, "pointer_location"));
+    }
+    ASSERT_EQ(property_set("ro.thimsy.device.touch", "true"), 0);
+    std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(&actions);
+    EXPECT_TRUE(s->supports(SettingSource::kSystem, "show_touches"));
+    EXPECT_TRUE(s->supports(SettingSource::kSystem, "pointer_location"));
 }
 
 // --- PerfMode -------------------------------------------------------------------------------------

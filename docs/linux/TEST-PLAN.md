@@ -499,3 +499,16 @@ Round 2 (2026-12-14):
 ## Android and Linux parity (OA-72)
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+### parity-13: developer options (device, RG ARC-D / ARC-S)
+
+- [ ] ARC-D home, Screen timeout 30 s, Stay Awake off, charger in: dims and sleeps at
+  30 s. Stay Awake on: stays lit 5 minutes charging; pull the charger, sleeps 30 s later.
+  Same on a computer's USB cable.
+- [ ] Show Touches on: the disc is under the finger at the home in each Screen
+  Orientation, fades after lift; over a DS game discs show, the game still takes the
+  touches, frame time within overlay.md 7.1. Pointer Location: two trails and the bar
+  update, trails stay after lift; over a game the bar stays, frame time recorded;
+  `cat /proc/bus/input/devices` and padd's log show the touchscreen is not grabbed.
+- [ ] Quick Menu over a game: dots show over the menu. ARC-S: Stay Awake only.
+  Reboot: all three values kept. Cube: Stay Awake holds nano-144's own-timer home.

@@ -2519,3 +2519,7 @@ Each emulator's own ROM folder list gets the folders of the systems it plays whe
 - [ ] 5. Settings > Handheld settings (full Android): the entry's icon is the Thimsy logo, readable at its size, and tinted like the other entries (light and dark theme). If it is too detailed to read, say so (brand-6).
 - [ ] 6. Look through the launcher icons of GammaEQ, GammaShares and the other prebuilt apps for a leftover cube (brand-7).
 - [ ] 7. MTP friendly name (brand-8): connect to a Windows PC that cached "GammaOS Next" for this device; the name becomes Thimsy and the manufacturer in the device properties reads Thimsy (was "unknown") (reconnect once; if it still shows the old name, uninstall the device in Device Manager once).
+
+- [ ] nano-144 follow-up (parity-13, CU-PARITY-13-1): pull the shared Stay Awake idle
+  change (`NanoIdlePolicy.h`, `NanoMenuInput.cpp`, `NanoSettingRows.h`) into nano-144
+  after merge and Cube-check that Stay Awake holds the own-timer home.

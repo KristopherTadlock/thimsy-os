@@ -1533,3 +1533,12 @@ class Fragments(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Parity13Markers(unittest.TestCase):
+    """parity-13: thimsy-nano installs the stay-awake and touch-viz markers."""
+
+    def test_thimsy_nano_installs_developer_options_markers(self):
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/stay-awake", mk)
+        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/touch-viz", mk)
