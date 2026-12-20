@@ -49,7 +49,7 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
-#include "NanoPlatform.h"
+#include "NanoPlatform.h" // nanoplat::Cap: the Power submenu's reboot modes (W6-caps), the Global Shaders rows (W26-shaders)
 #include "NanoSearchEngines.h"  // nanosearch: the Internet Search engines (CU-BROWSER)
 #include "stb_image.h"     // stbi_load for the cinfo hover background JPEG (impl lives in NanoMenuPS3Icons.cpp)
 #include <utils/SystemClock.h>  // android::uptimeMillis() for touch-gesture timing (long-press, tap, velocity)

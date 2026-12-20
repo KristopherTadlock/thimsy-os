@@ -51,8 +51,8 @@
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
-#include "NanoRaConfig.h"
-#include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)     // kRaConfigLock, the provisioning runs' lock
+#include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
+#include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
 #include "ShellGate.h"        // platformExecve
 #include "display/Display.h"  // the docked keys (DISP-OUT)
 

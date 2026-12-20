@@ -104,7 +104,7 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
     // has no right stick.
     mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
-    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0, false);
+    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0, browserLowMemory_);
     return merger_->layout();
 }
 

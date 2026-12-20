@@ -328,7 +328,7 @@ class Router {
     const MouseMode& mouse() const { return mouse_; }
     const BrowserMode& browser() const { return browser_; }
     // The daemon reads the low-memory rule once at start (CU-BROWSER).
-    void setBrowserLowMemory(bool low) { browser_.setLowMemory(low); }
+    void setBrowserLowMemory(bool low) { browserLowMemory_ = low; browser_.setLowMemory(low); }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
     // Android's bmap_dev form of a player's pad: "vid:pid::name" (no descriptor on Linux); "" when
@@ -433,6 +433,7 @@ class Router {
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
     BrowserMode browser_;      // the pad drives the browser (CU-BROWSER)
     bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
+    bool browserLowMemory_ = false;  // MemTotal at/below the cutoff: no tab outputs
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.
