@@ -11463,10 +11463,10 @@ index 00000000000..8973f92239d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
 new file mode 100644
-index 00000000000..822a20542e0
+index 00000000000..56fa754ca7b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,113 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11512,6 +11512,12 @@ index 00000000000..822a20542e0
 + public:
 +    bool coreInstalled(const std::string& coreSo) override;
 +    bool appInstalled(const std::string& pkg) override;
++    // Android's catalog readiness is the package list alone, as before Linux's definitions
++    // existed; appInstalled()'s fail-open must not leak into it.
++    bool catalogAppReady(const std::string& /*package*/, bool inPackageList) override {
++        return inPackageList;
++    }
++    bool autoAddTakesImageDefault() override { return false; }   // Android's pick is unchanged
 +    std::vector<SystemEmulator> imageDefaults() override { return {}; }
 +    bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
 +    std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults
