@@ -27,10 +27,15 @@ E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-session", "thi
                "thimsy-fonts", "thimsy-gpu-pack", "retroarch", "ppsspp", "scummvm"]
 ALPHA_CORES = ["snes9x", "genesis_plus_gx", "picodrive", "mgba", "sameboy", "mesen", "fceumm",
                "pcsx_rearmed"]
-V1_CORES = ["fbneo", "mame2003_plus", "mamearcade", "stella", "prosystem", "a5200", "gearcoleco",
-            "bluemsx", "mednafen_vb", "mednafen_ngp", "mednafen_pce_fast", "mednafen_wswan",
-            "mednafen_lynx", "fake08", "opera", "yabasanshiro", "mupen64plus_next", "melondsds",
-            "flycast"]
+# parity-03: the light profile's cores (features/emulators-light.fragment). The full MAME
+# (mamearcade), the duplicate flycast/mupen64plus_next cores and yabasanshiro are left out;
+# their packages stay in the tree, unselected.
+LIGHT_CORES = ["fbneo", "mame2003_plus", "stella", "prosystem", "a5200", "gearcoleco",
+               "bluemsx", "mednafen_vb", "mednafen_ngp", "mednafen_pce_fast", "mednafen_wswan",
+               "mednafen_lynx", "fake08", "opera", "melondsds"]
+LEFT_OUT = ["BR2_PACKAGE_LIBRETRO_MAMEARCADE", "BR2_PACKAGE_LIBRETRO_FLYCAST",
+            "BR2_PACKAGE_LIBRETRO_MUPEN64PLUS_NEXT", "BR2_PACKAGE_LIBRETRO_YABASANSHIRO",
+            "BR2_PACKAGE_DRASTIC"]
 
 
 def kconfig_values(path: Path) -> dict:
@@ -319,22 +324,42 @@ class CommittedTree(unittest.TestCase):
 
     def test_every_e3_package_has_a_config_in_and_its_symbol(self):
         symbols = self.tree.external_symbols()
-        dirs = list(E3_PACKAGES) + ["libretro-" + c.replace("_", "-") for c in ALPHA_CORES + V1_CORES]
-        self.assertEqual(len(ALPHA_CORES) + len(V1_CORES), 27)
+        dirs = list(E3_PACKAGES) + ["libretro-" + c.replace("_", "-") for c in ALPHA_CORES + LIGHT_CORES]
+        self.assertEqual(len(ALPHA_CORES) + len(LIGHT_CORES), 23)
         for d in dirs:
             with self.subTest(package=d):
                 self.assertTrue((LINUX / "package" / d / "Config.in").is_file())
                 self.assertIn("BR2_PACKAGE_" + d.upper().replace("-", "_"), symbols)
-        for c in ALPHA_CORES + V1_CORES:
+        for c in ALPHA_CORES + LIGHT_CORES:
             self.assertIn("BR2_PACKAGE_LIBRETRO_" + c.upper(), symbols)
 
     def test_cores_in_the_app_fragments(self):
         alpha = {s.symbol for s in self.tree.parse("apps-alpha")}
-        v1 = {s.symbol for s in self.tree.parse("apps-v1")}
+        light = {s.symbol for s in self.tree.parse("configs/fragments/features/emulators-light.fragment")}
         self.assertEqual({"BR2_PACKAGE_LIBRETRO_" + c.upper() for c in ALPHA_CORES},
                          {s for s in alpha if s.startswith("BR2_PACKAGE_LIBRETRO_")})
-        self.assertEqual({"BR2_PACKAGE_LIBRETRO_" + c.upper() for c in V1_CORES},
-                         {s for s in v1 if s.startswith("BR2_PACKAGE_LIBRETRO_")})
+        self.assertEqual({"BR2_PACKAGE_LIBRETRO_" + c.upper() for c in LIGHT_CORES},
+                         {s for s in light if s.startswith("BR2_PACKAGE_LIBRETRO_")})
+        # apps-v1 is gone (parity-03): its content moved to the features fragment above.
+        self.assertFalse((LINUX / "configs" / "fragments" / "apps-v1.fragment").exists())
+        for target in self.tree.targets.values():
+            self.assertNotIn("apps-v1", target.fragments, target.name)
+
+    def test_every_tier_builds_the_light_set(self):
+        # parity-03: the build-time defconfig (features fragments merged) of every tier
+        # selects the light set and none of what the owner left out.
+        for name, target in self.tree.targets.items():
+            if target.kind != "tier":
+                continue
+            m = self.tree.merge(name, features=True)
+            with self.subTest(target=name):
+                for c in LIGHT_CORES:
+                    self.assertTrue(m.is_y("BR2_PACKAGE_LIBRETRO_" + c.upper()), c)
+                for symbol in ("BR2_PACKAGE_PPSSPP", "BR2_PACKAGE_SCUMMVM",
+                               "BR2_PACKAGE_FLYCAST", "BR2_PACKAGE_MUPEN64PLUS"):
+                    self.assertTrue(m.is_y(symbol), symbol)
+                for symbol in LEFT_OUT:
+                    self.assertFalse(m.is_y(symbol), symbol)
 
     def test_external_tree_files(self):
         desc = (LINUX / "external.desc").read_text(encoding="utf-8")

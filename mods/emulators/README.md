@@ -18,8 +18,10 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
 - `defaults` (an image definition's only) names the image's default emulator per system
   for Linux: a core in RetroArch's definition, the emulator itself in any other, with an
   optional `devices` block for a device-specific default. Linux's platform reads them at
-  Nano's first start (OA-38; docs/linux/DECISIONS.md CU-CORES-1). Today they are OA-67's
-  light defaults on every device.
+  Nano's first start (OA-38; docs/linux/DECISIONS.md CU-CORES-1), and only for an emulator
+  installed on that image (parity-03): a core default whose core is not shipped is skipped
+  for the standalone default after it (n64, dreamcast, naomi, atomiswave). Today they are
+  OA-67's light defaults as the owner settled them 2026-12-20, on every device.
 - Each of Android's other RetroArch cores has a definition of its own (`bsnes.json`,
   `doublecherrygb.json`, `gpsp.json`, `mednafen-psx-hw.json`, `mednafen-saturn.json`,
   `swanstation.json`): its systems and the devices that show it (OA-22). A core its
@@ -31,5 +33,47 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   (kind `app`) is PortMaster's own browser, which Nano lists in Applications with every
   other definition of kind `app` that runs on the device (W40-D10; docs/linux/DECISIONS.md
   CU-W40-D10-1, -2). Both start through package thimsy-portmaster's scripts.
+
+## DraStic is not shipped (parity-03)
+
+Thimsy has no grant to redistribute DraStic, so no `drastic.json` ships and
+the DS default is the melonDS DS core until SeedlessDS lands (plan item 17).
+A user who owns DraStic can still run their own copy: put the aarch64 binary
+under `/storage/.config/thimsy/emulators/drastic/` and a definition beside
+it at `/storage/.config/thimsy/emulators/drastic.json`:
+
+    {
+      "schema": 1,
+      "id": "drastic",
+      "name": "DraStic",
+      "kind": "standalone",
+      "packages": ["com.dsemu.drastic"],
+      "systems": ["nds"],
+      "extensions": [".nds", ".zip"],
+      "config": {"home": "/storage/.config/drastic",
+                 "main": "/storage/.config/drastic/config/drastic.cfg"},
+      "folders": {"data": "/storage/.config/drastic",
+                  "cheats": "/storage/.config/drastic/cheats"},
+      "launch": {"linux": [{
+        "id": "drastic",
+        "argv": ["/storage/.config/thimsy/emulators/drastic/drastic", "{file.path}"],
+        "env": {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "sdl"},
+        "first_frame_timeout_s": 20,
+        "close": {"step": "sigterm", "grace_ms": 3000},
+        "exit_key": "hotkey+start"
+      }]}
+    }
+
+A user definition runs a program under its own folder
+(`/storage/.config/thimsy/emulators/<id>/`); it may not set `LD_PRELOAD`
+(the session preloads the hook itself, `hook: preload`). A user definition's
+`defaults` are never read, so pick DraStic for Nintendo DS in Game Systems
+once. Thimsy's `drastic.cfg` seeding does not apply to this route: the
+program keeps its own settings under its config home. The DraStic Data and
+Cheats Folder rows act on the folders above.
 
 Licence: Apache-2.0, as the rest of this repository (LICENSE, NOTICE).

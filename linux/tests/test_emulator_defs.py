@@ -28,7 +28,6 @@ LINUX = HERE.parent
 REPO = LINUX.parent
 DEFS = REPO / "mods" / "emulators"
 SCHEMA = LINUX / "schema" / "emulator-def.schema.json"
-DRASTIC = LINUX / "package" / "drastic"
 PACKAGES = LINUX / "package"
 FEATURES = LINUX / "configs" / "fragments" / "features"
 NANO_XMB = REPO / "nano" / "NanoMenuXmb.cpp"
@@ -70,7 +69,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
-            "bsnes", "doublecherrygb", "drastic", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
+            "bsnes", "doublecherrygb", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
             "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "swanstation"])
 
     def test_each_matches_the_schema(self):
@@ -187,11 +186,13 @@ class RulesTest(unittest.TestCase):
         self.assertIn("org.scummvm.scummvm", s["packages"])
         self.assertIn("{file.content}", s["launch"]["linux"][0]["argv"])
 
-    def test_drastic_has_its_folders_and_package(self):
-        d = self.defs["drastic"]
-        self.assertIn("com.dsemu.drastic", d["packages"])   # the DraStic rows and the BIOS slot name it
-        self.assertEqual(set(d["folders"]), {"data", "cheats"})
-        self.assertEqual([b["slot"] for b in d["bios"]], ["drastic"])
+    def test_drastic_is_not_shipped(self):
+        # parity-03: no grant to redistribute it; the user-supplied route is in the README,
+        # and its id and package name are free for a user definition.
+        self.assertNotIn("drastic", self.defs)
+        readme = (DEFS / "README.md").read_text(encoding="utf-8")
+        self.assertIn("/storage/.config/thimsy/emulators/drastic/drastic", readme)
+        self.assertIn('"com.dsemu.drastic"', readme)
 
     def test_ports_are_set_aside_in_safe_mode(self):
         self.assertEqual(self.defs["portmaster"]["kind"], "port")   # NanoEmuDefs' safe mode skips kind port
@@ -345,7 +346,7 @@ class DefaultsTest(unittest.TestCase):
         parity-03's ordered fallbacks: RetroArch's core default (not shipped) and the
         standalone that is the effective default."""
         seen = {}
-        fallbacks = {"n64", "dreamcast", "naomi", "atomiswave", "nds"}
+        fallbacks = {"n64", "dreamcast", "naomi", "atomiswave"}
         for name, d in self.defs.items():
             for e in d.get("defaults", []):
                 if "devices" not in e and e["system"] not in fallbacks:
@@ -355,8 +356,7 @@ class DefaultsTest(unittest.TestCase):
             names = [name for name, d in self.defs.items()
                      for e in d.get("defaults", [])
                      if e["system"] == system and "devices" not in e]
-            want = {"n64": ["mupen64plus", "retroarch"],
-                    "nds": ["drastic", "retroarch"]}.get(system, ["flycast", "retroarch"])
+            want = ["mupen64plus", "retroarch"] if system == "n64" else ["flycast", "retroarch"]
             self.assertEqual(sorted(names), want, system)
 
     def test_a_default_names_its_core_only_in_retroarchs_definitions(self):
@@ -522,43 +522,21 @@ class StandalonesTest(unittest.TestCase):
 
 
 class PackagingTest(unittest.TestCase):
-    def test_drastic_package(self):
-        mk = (DRASTIC / "drastic.mk").read_text(encoding="utf-8")
-        self.assertIn("DRASTIC_LICENSE = Proprietary", mk)
-        self.assertIn("DRASTIC_REDISTRIBUTE = NO", mk)
-        for installed in ("/usr/share/drastic/drastic;", "/usr/share/drastic/thimsy-drastic.cfg",
-                          "/usr/share/drastic/drastic-run"):
-            self.assertIn(installed, mk)
-        cfg = (DRASTIC / "drastic.cfg").read_text(encoding="utf-8")
-        for line in cfg.splitlines():   # drastic-run applies it key by key: "key = value"
-            self.assertRegex(line, r"^[a-z0-9_.]+ = \S+$")
-        self.assertRegex(cfg, r"(?m)^screen_orientation = \d+$")
-        run = (DRASTIC / "drastic-run").read_text(encoding="utf-8")
-        self.assertTrue(run.startswith("#!/bin/sh\n"))
-        for key in ("persist.gammaos.drastic.data_dir", "persist.gammaos.drastic.cheats_dir"):
-            self.assertIn(key, run)   # the DraStic Data and Cheats Folder rows (S-1/drastic)
-        self.assertEqual(definitions()["drastic"]["launch"]["linux"][0]["argv"][0], "/usr/share/drastic/drastic-run")
-        self.assertTrue((DRASTIC / "Config.in").is_file())
-        self.assertTrue((DRASTIC / "drastic.hash").is_file())
-
-    def test_drastic_runs_defaults_are_the_definitions_folders(self):
-        """drastic-run keeps its own copy of the definition's default folders (CU-EMU-DEFS-7): the data
-        folder is its HOME_DIR, and with no choice the cheats folder is the one inside the data folder."""
-        run = (DRASTIC / "drastic-run").read_text(encoding="utf-8")
-        folders = definitions()["drastic"]["folders"]
-        self.assertRegex(run, r"(?m)^HOME_DIR=" + re.escape(folders["data"]) + "$")
-        self.assertEqual(folders["cheats"], folders["data"] + "/cheats")
-        self.assertIn("cheats=${data:-$HOME_DIR}/cheats", run)
-
-    def test_drastic_names_no_missing_licence_file(self):
-        """legal-info (build.sh --publish) copies each LICENSE_FILES entry and stops on a missing one;
-        the archive's licence text is named once it has been looked at (TODO.md, Phase 0)."""
-        mk = (DRASTIC / "drastic.mk").read_text(encoding="utf-8")
-        self.assertNotRegex(mk, r"(?m)^DRASTIC_LICENSE_FILES = TODO$")
+    def test_drastic_is_not_packaged(self):
+        # parity-03: the package, its fragment and its definition are gone.
+        self.assertFalse((LINUX / "package" / "drastic").exists())
+        self.assertFalse((FEATURES / "drastic.fragment").exists())
+        self.assertNotIn("package/drastic", (LINUX / "package" / "Config.in").read_text(encoding="utf-8"))
 
     def test_features_fragments(self):
-        drastic = (FEATURES / "drastic.fragment").read_text(encoding="utf-8")
-        self.assertIn("BR2_PACKAGE_DRASTIC=y", drastic)
+        light = (FEATURES / "emulators-light.fragment").read_text(encoding="utf-8")
+        for symbol in ("BR2_PACKAGE_LIBRETRO_FBNEO=y", "BR2_PACKAGE_LIBRETRO_MAME2003_PLUS=y",
+                       "BR2_PACKAGE_LIBRETRO_MELONDSDS=y", "BR2_PACKAGE_PPSSPP=y",
+                       "BR2_PACKAGE_SCUMMVM=y"):
+            self.assertIn(symbol, light)
+        for symbol in ("MAMEARCADE", "LIBRETRO_FLYCAST", "MUPEN64PLUS_NEXT", "YABASANSHIRO",
+                       "DRASTIC"):
+            self.assertNotIn(symbol, light)
         defs = (FEATURES / "emu-defs.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_THIMSY_EMULATORS=y", defs)
 
