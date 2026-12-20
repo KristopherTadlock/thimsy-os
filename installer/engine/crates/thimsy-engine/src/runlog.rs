@@ -70,9 +70,7 @@ pub fn target(cmd: &Command, user_dir: &dyn Fn() -> Option<PathBuf>) -> Option<T
             dry_run: false,
             ..
         } => (user_dir(), "sdcard-write", Some(device.clone())),
-        Command::Storage {
-            dry_run: false, ..
-        } => (user_dir(), "storage", None),
+        Command::Storage { dry_run: false, .. } => (user_dir(), "storage", None),
         Command::Drivers {
             device,
             install: true,
