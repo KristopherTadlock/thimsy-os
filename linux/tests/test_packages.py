@@ -182,7 +182,11 @@ class CommittedRecipes(unittest.TestCase):
         # Offline: libchdr redirected to the pinned archive, the
         # unconditional external_zlib kept out of `all` (it would
         # git-clone), and a guard if libpng/curl ever join this build.
-        self.assertIn("EXCLUDE_FROM_ALL", mk)
+        # The TRUE is load-bearing: a bare EXCLUDE_FROM_ALL in
+        # ExternalProject_Add takes the next token as its value and
+        # is false, so both the sed and its guard must name it.
+        self.assertIn("EXCLUDE_FROM_ALL TRUE|", mk)
+        self.assertIn("grep -Eq 'EXCLUDE_FROM_ALL[[:space:]]+TRUE'", mk)
         self.assertIn("external_(libpng|curl)", mk)
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertIn("archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2", build)

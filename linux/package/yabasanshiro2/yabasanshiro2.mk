@@ -79,8 +79,10 @@ YABASANSHIRO2_CONF_OPTS = \
 # the pinned archive below) and external_zlib.cmake unconditionally.
 # An ExternalProject target is in `all` by default, so the zlib one
 # would git-clone madler/zlib at build time even though only the
-# Windows build depends on it; EXCLUDE_FROM_ALL keeps it out of this
-# build (the system zlib above is the one linked). external_libpng
+# Windows build depends on it; EXCLUDE_FROM_ALL TRUE keeps it out of
+# this build (the system zlib above is the one linked; the TRUE is
+# load-bearing -- a bare EXCLUDE_FROM_ALL in ExternalProject_Add
+# takes the next token as its value and is false). external_libpng
 # and external_curl are included only by the android, glfw, nx,
 # retro_arena and vulkan ports, none of which this build compiles
 # (YAB_PORTS=thimsy, Vulkan off), so libpng is not downloaded; the
@@ -105,9 +107,9 @@ define YABASANSHIRO2_APPLY_THIMSY_FORK
 	$(SED) '/GIT_TAG/d' $(@D)/yabause/CMake/Packages/external_libchdr.cmake
 	@! grep -q 'GIT_REPOSITORY' $(@D)/yabause/CMake/Packages/external_libchdr.cmake || { \
 		echo "yabasanshiro2: external_libchdr.cmake still downloads libchdr"; exit 1; }
-	$(SED) 's|^\(    zlib\)[[:space:]]*$$|\1\n    EXCLUDE_FROM_ALL|' \
+	$(SED) 's|^\(    zlib\)[[:space:]]*$$|\1\n    EXCLUDE_FROM_ALL TRUE|' \
 		$(@D)/yabause/CMake/Packages/external_zlib.cmake
-	@grep -q 'EXCLUDE_FROM_ALL' $(@D)/yabause/CMake/Packages/external_zlib.cmake || { \
+	@grep -Eq 'EXCLUDE_FROM_ALL[[:space:]]+TRUE' $(@D)/yabause/CMake/Packages/external_zlib.cmake || { \
 		echo "yabasanshiro2: external_zlib.cmake changed shape; it would download zlib"; \
 		exit 1; }
 	@if grep -Eq '^[[:space:]]*include\(.*external_(libpng|curl)' \
