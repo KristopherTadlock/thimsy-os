@@ -82,6 +82,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::SpeakerEq:
         case Cap::AirplaneMode:
         case Cap::WebBrowser:
+        case Cap::BrowserTabs:   // Brave and Fulguris both have tabs
         case Cap::ScreenMap:
         case Cap::MouseMode:
         case Cap::CpuQuickMenu:

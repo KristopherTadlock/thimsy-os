@@ -96,6 +96,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::SpeakerEq: return "SpeakerEq";
     case Cap::AirplaneMode: return "AirplaneMode";
     case Cap::WebBrowser: return "WebBrowser";
+    case Cap::BrowserTabs: return "BrowserTabs";
     case Cap::ScreenMap: return "ScreenMap";
     case Cap::MouseMode: return "MouseMode";
     case Cap::CpuQuickMenu: return "CpuQuickMenu";

@@ -21,6 +21,8 @@
 
 #include "Capabilities.h"
 
+#include "NanoLowMem.h"
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,6 +94,7 @@ constexpr Condition deviceCount(const char* name) { return Condition{Source::Dev
 constexpr Condition runtimeKey(const char* key) { return Condition{Source::RuntimeKey, key, false}; }
 constexpr Condition hookAction(const char* action) { return Condition{Source::HookAction, action, false}; }
 constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
+constexpr Condition memAbove(long kb) { return Condition{Source::MemAbove, "", false, kb}; }
 
 // The rules, in Cap order. `owner` names the catch-up package that installs the marker, writes the
 // key or sets the define (or says why Linux never offers it); docs/linux/IMPLEMENTATION.md "Catch-up
@@ -146,6 +149,7 @@ constexpr Rule kRules[] = {
     {Cap::SpeakerEq, marker("speaker-eq"), kNone, "EQ: the ALSA plugin"},
     {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), kNone, "SEAM-SYS: persist.thimsy.airplane"},
     {Cap::WebBrowser, marker("web-browser"), kNone, "BROWSER"},
+    {Cap::BrowserTabs, marker("web-browser"), memAbove(android::lowmem::kLowMemKb), "BROWSER"},
     {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP"},
     {Cap::MouseMode, marker("mouse-mode"), kNone, "PADD-MOUSE"},
     {Cap::CpuQuickMenu, marker("cpu-quick-menu"), kNone, "RESCUE"},
@@ -241,6 +245,17 @@ bool evalFixed(const Condition& c) {
         return familyHookOffers(c.name);
     case Source::Shaders:
         return globalShadersShipped();
+    case Source::MemAbove: {
+        const char* path = getenv("THIMSY_MEMINFO");
+        FILE* file = fopen(path && *path ? path : "/proc/meminfo", "re");
+        if (file == nullptr) return false;
+        std::string text;
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, file)) > 0) text.append(buf, n);
+        fclose(file);
+        return android::lowmem::memTotalKb(text) > c.threshold;
+    }
     case Source::RuntimeKey:
         return false;   // never fixed: kept by an observer
     }
@@ -319,6 +334,7 @@ const char* sourceName(Source source) {
     case Source::RuntimeKey: return "runtime key";
     case Source::HookAction: return "hook action";
     case Source::Shaders: return "shaders shipped";
+    case Source::MemAbove: return "memory above the low-memory cutoff";
     }
     return "?";
 }

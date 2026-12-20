@@ -697,6 +697,8 @@ enum class Cap {
     SpeakerEq,           // the speaker equaliser (GammaEQ)
     AirplaneMode,        // airplane mode: every radio off, then back as it was
     WebBrowser,          // a web browser Nano can open a page in
+    BrowserTabs,         // the browser has tabs (both Android browsers do; Linux: Cog above the
+                         // low-memory cutoff, NanoLowMem.h: one page at or below it)
     ScreenMap,           // touch-to-buttons screen mapping
     MouseMode,           // the stick as a mouse pointer
     CpuQuickMenu,        // the CPU fallback Quick Menu, drawn without the GPU
