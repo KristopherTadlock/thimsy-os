@@ -30,3 +30,8 @@ THIMSY_PADD_KEY(kSafeModeKey, "sys.thimsy.safe_mode")
 THIMSY_PADD_KEY(kTapLeaseOn, "intercept on")
 THIMSY_PADD_KEY(kTapLeaseOff, "intercept off")
 THIMSY_PADD_KEY(kTapKeyRequest, "key ")
+
+// "1" while the launch in front is a browser (CU-BROWSER: the session's Launch module, from the
+// definition's "browser": true, never launch.json's word alone). padd's BrowserMode drives it.
+THIMSY_PADD_KEY(kGameBrowserKey, "sys.thimsy.game.browser")
+THIMSY_PADD_WATCH(kGameBrowserKey)

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// Browser Mode (CU-BROWSER): player 1's pad drives the browser in front, as gammapad's
+// BrowserMode does on Android (nano/ps3xmb/buttonmap/browser.json is the table):
+//   A Enter (cursor mode: left click), B Back (KEY_BACK), X Refresh (Ctrl+R; cursor: right
+//   click), Y nothing (Cog has no bookmarks), L1/R1 previous/next tab (Ctrl+Shift+Tab/Ctrl+Tab),
+//   L3 close tab (Ctrl+W), R3 new tab (Ctrl+T, on release, so L3+R3 stays the hotkey combo),
+//   R2/L2 left/right click, left stick scroll, right stick cursor, d-pad arrows (cursor mode:
+//   move the cursor), Start address bar (Ctrl+L), Select nothing on its own (it shows Cog's tab
+//   bar while held, KEY_F13), Select+L1/R1 close/new tab, Select+d-pad scroll, Select+A cursor
+//   mode on/off. On a low-memory device (NanoLowMem.h's rule, read by the daemon) the tab
+//   outputs are silent: one page only. Mouse Mode is off while this runs (Router).
+//
+// Pure, like MouseMode: Thimsy Gamepad's output events in (Router::emitPad), keys on Thimsy Keys
+// and pointer/wheel on Thimsy Virtual Mouse out. A switch either way is clean: turning on lets
+// the pad go of what it takes, turning off releases every output it holds, and an input held
+// across a switch is dropped until let go.
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <set>
+#include <vector>
+
+#include "core/Merger.h"
+#include "core/MouseMode.h"   // MouseConfig: the pointer/scroll speeds are Mouse Mode's rows
+
+namespace padd {
+
+class BrowserMode {
+ public:
+    static constexpr int64_t kTickNs = 16000000;   // the pointer's step, as Mouse Mode's
+    static constexpr double kDeadZone = 0.2;
+
+    void configure(const Layout& layout, bool rightStick, bool lowMemory);
+    void setConfig(const MouseConfig& c) { cfg_ = c; }
+    void setLowMemory(bool low) { lowMemory_ = low; }
+
+    bool active() const { return active_; }
+    bool cursorMode() const { return cursor_; }
+    void setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out);
+
+    // Thimsy Gamepad's events, about to be written: what Browser Mode takes is consumed and
+    // turned into keys/clicks; everything else passes. State is followed on or off.
+    void filter(std::vector<OutEvent>* evs, int64_t nowNs);
+    // The pointer/scroll step when one is due.
+    void tick(int64_t nowNs, std::vector<OutEvent>* out);
+    int64_t nextDeadlineNs() const;
+
+ private:
+    struct Axis { int32_t min = 0, max = 0, rest = 0, value = 0; bool trigger = false; };
+    double stickPart(uint16_t code) const;
+    double triggerPart(uint16_t code) const;
+    bool held(uint16_t code) const { return held_.count(code) && !suppressed_.count(code); }
+    void keyOut(uint16_t code, int value, std::vector<OutEvent>* out);
+    void chord(uint16_t code, bool shift, std::vector<OutEvent>* out);   // Ctrl(+Shift)+code tap
+    void setClick(uint16_t button, uint16_t source, bool down, std::vector<OutEvent>* out);
+    void press(uint16_t code, std::vector<OutEvent>* out);
+    void release(uint16_t code, std::vector<OutEvent>* out);
+    void hatChanged(std::vector<OutEvent>* out);
+    bool moving() const;
+
+    MouseConfig cfg_;
+    bool active_ = false;
+    bool cursor_ = false;
+    bool rightStick_ = true;
+    bool lowMemory_ = false;
+    std::set<uint16_t> keys_;        // pad keys present
+    std::map<uint16_t, Axis> axes_;
+    std::set<uint16_t> held_;        // pad keys held now
+    std::set<uint16_t> suppressed_;  // held across a switch
+    std::set<uint16_t> triggerDown_;
+    std::set<uint16_t> triggerLatched_;
+    std::map<uint16_t, std::set<uint16_t>> clicks_;   // BTN_LEFT/RIGHT -> sources
+    std::set<uint16_t> keysOut_;     // Thimsy Keys held by us
+    bool r3Overlapped_ = false;      // L3 was held while R3 was: the combo, no new tab
+    int hatX_ = 0, hatY_ = 0;        // d-pad state as arrows/scroll/cursor see it
+    int64_t nextStep_ = -1;
+    double fx_ = 0, fy_ = 0, fw_ = 0, fh_ = 0;
+};
+
+}  // namespace padd

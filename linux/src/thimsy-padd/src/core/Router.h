@@ -112,6 +112,7 @@
 #include <vector>
 
 #include "NanoPadMerge.h"
+#include "core/BrowserMode.h"
 #include "core/ButtonActions.h"
 #include "core/Chords.h"
 #include "core/DockWake.h"
@@ -325,6 +326,9 @@ class Router {
     int64_t nextDeadlineNs() const;
     bool intercept() const { return intercept_; }
     const MouseMode& mouse() const { return mouse_; }
+    const BrowserMode& browser() const { return browser_; }
+    // The daemon reads the low-memory rule once at start (CU-BROWSER).
+    void setBrowserLowMemory(bool low) { browser_.setLowMemory(low); }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
     // Android's bmap_dev form of a player's pad: "vid:pid::name" (no descriptor on Linux); "" when
@@ -350,6 +354,9 @@ class Router {
     void emitPad(std::vector<OutEvent> evs);
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
+    // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
+    // Mouse Mode is off while it runs (CU-BROWSER).
+    void updateBrowser();
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
@@ -424,6 +431,8 @@ class Router {
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
     DockWake dockWake_;        // a button wakes a docked, sleeping device (CU-W40-D7-4)
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
+    BrowserMode browser_;      // the pad drives the browser (CU-BROWSER)
+    bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further. pad: dockPad's key.

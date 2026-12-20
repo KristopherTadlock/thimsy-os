@@ -88,6 +88,8 @@ constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
 constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
+// "1" while the launch is a browser (CU-BROWSER), from the definition's "browser": true.
+constexpr const char* kKeyGameBrowser = "sys.thimsy.game.browser";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
 
 // ---- Users, limits and times -------------------------------------------------------------------
@@ -135,6 +137,7 @@ struct Spec {
     int rotation = 0;              // 0, 90, 180 or 270
     std::string cwd;               // the game's working directory; "" leaves the session's
     std::string rom;
+    bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
     std::map<std::string, std::string> extra;   // every top-level string field
 };
 
@@ -157,7 +160,7 @@ std::vector<std::string> definitionDirs(bool safeMode);
 // Fills the spec's kind from the definition and checks it: a launch.json kind that the definition
 // contradicts is refused, a port needs a definition that says "port" (OA-45), safe mode starts no
 // port, and the kind must be known. Defaults hook by kind (retroarch: linked; others: preload).
-bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool safeMode, std::string* err);
+bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool defBrowser, bool safeMode, std::string* err);
 
 // The GameInfo the game-environment contributions see (core/Module.h).
 GameInfo gameInfoOf(const Spec& spec);
