@@ -2519,6 +2519,18 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
                                 const std::string& url) {
     if (pkg.empty() || url.empty()) return false;
     if (biosWorkerBusy()) { showLaunchBusyToast(); return true; }   // a BIOS install runs
+    if (nanoplat::get().emulators().listsBrowsers()) {
+        // CU-BROWSER: the URL goes in the intent file, as the home launch writes it, and the
+        // launch itself is the overlay's start seam (parity item 4): its worker commits the
+        // package, and the Linux launcher reads the page from the file. No am command exists here.
+        const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
+        const char* f = "/data/system/nano_launch_intent.txt";
+        int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (ifd >= 0) { ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w; close(ifd); chmod(f, 0644); }
+        commitLaunch(LaunchTuple().intent(ifd >= 0 ? "file" : ""));
+        overlayLaunchCommand(pkg, "");
+        return true;
+    }
     std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
     if (!comp.empty()) cmd += " -n " + overlayShq(comp);
     else               cmd += " " + overlayShq(pkg);

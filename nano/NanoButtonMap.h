@@ -293,7 +293,10 @@ struct ContextInputs {
     bool historyNewer = false; // content_history.lpl's newest entry is newer than the launch
     std::string historyCore, historyPath;
     // Both.
-    std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = gammapad's default)
+    std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = the platform default)
+    std::string defaultBrowserPkgs;  // that default: "" is Brave/Fulguris; Linux passes "emu:cog"
+    bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
+    bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
     std::vector<ProfileRef> profiles;
     // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
     // profile is emulator "portmaster". "" (Android): none is.
@@ -309,6 +312,8 @@ struct Context {
     std::string core;         // RetroArch core basename ("snes9x"), else ""
     std::string romPath;
     std::string browserPkg;
+    bool browserTabs = true;
+    bool browserNoBookmarks = false;
 };
 Context resolveContext(const ContextInputs& in, const Catalog& cat);
 // A system id as the catalogue knows it: itself, else the first of its ROM-folder aliases it has
@@ -319,7 +324,8 @@ std::string knownSystem(const Catalog& cat, const std::string& systemId);
 std::string coreSystem(const CoreMap& cm, const std::string& systemId);
 std::string coreFromSo(const std::string& soPath);   // ".../snes9x_libretro_android.so" -> "snes9x"
 bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule (NanoPackageMatch.h)
-bool isBrowserPackage(const std::string& list, const std::string& pkg);
+bool isBrowserPackage(const std::string& list, const std::string& pkg,
+                      const std::string& defaults = std::string());
 std::string defaultSystemFor(const std::string& emulator);   // ppsspp -> psp ...
 // RetroArch's content_history.lpl: its newest entry. False when malformed or empty.
 struct HistoryEntry { std::string path, corePath, coreName; };
@@ -334,6 +340,7 @@ struct Row {
     std::string offPad;       // bound to what this pad does not have ("Keyboard F2")
     std::string keys;         // a chord, as its buttons' labels ("Select + L1"); "" = phys
     std::string note;
+    bool dim = false;   // shown greyed: the action is not on this device/browser (CU-BROWSER)
     bool unbound() const { return phys.empty() && offPad.empty(); }
 };
 struct HotkeyRow {

@@ -266,6 +266,7 @@ struct LaunchPlan {
     std::string rotationFile;
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
+    bool browser = false;             // a browser definition (CU-BROWSER): launch.json says so
     bool retroarch = false;           // RetroArch: the append config is written
     std::string rom;                  // the content ("" for none)
     std::string system;               // the ROM folder's system id
@@ -279,6 +280,12 @@ struct PlanContext {
     std::string appendPath;           // {append}: <runDir>/ra-append.cfg
     std::string cardRoot;             // {card}: the card in use, "" for none
     android::nanoemudefs::DeviceFacts facts;
+    // A browser launch (CU-BROWSER): the intent file nanoWriteUrlLaunch wrote, read when the
+    // request's intent is "file"; the chosen search engine's key
+    // (persist.gammaos.nano.search_engine); the panel's rotation in degrees.
+    std::string intentFile = "/data/system/nano_launch_intent.txt";
+    std::string searchEngine;
+    int panelRotation = 0;
 };
 
 // The launch for `request`:
@@ -295,7 +302,10 @@ struct PlanContext {
 // definition's), {append}, {card}. With no ROM, a token that is only a {file.*} placeholder is left
 // out; with no core, a token that is only {core.path} is left out with the option token before it
 // ("-L"). Any other placeholder with no value refuses the launch. False with *error: no definition,
-// not shown here, a core path that names no core, a placeholder with no value. Reads no keys; reads
+// not shown here, a core path that names no core, a placeholder with no value. A browser
+// definition with intent "file" reads the intent file's -d URL into {url} (http, https and about
+// only, at most 8 KB, no control characters; anything else refuses the launch), and its env gains
+// THIMSY_SEARCH_URL, THIMSY_HOME_URL and THIMSY_PANEL_ROTATION. Reads no keys; reads
 // the ROM's first 4 KB only when the template uses {file.content}.
 bool planFor(const nanoplat::LaunchRequest& request, const std::vector<android::nanoemudefs::Definition>& defs,
              const PlanContext& context, LaunchPlan* plan, std::string* error);

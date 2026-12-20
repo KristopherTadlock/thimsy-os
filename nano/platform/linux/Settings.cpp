@@ -61,7 +61,7 @@ constexpr const char kShownPanel[] = "panel";
 // display.saturation (Android's colour matrix), which Linux's display applies where the CRTC has a
 // CTM, so they are settings.d/colour.inc's rows, behind Cap::DisplayColour (DISPLAY-2),
 // screencal.* (the RK356x display controller,
-// baseparameter and the Rockchip composer), browser_pkg (an Android app), emu_sd (moves Android
+// baseparameter and the Rockchip composer), emu_sd (moves Android
 // emulators' files) and pspclock.freezeapp and pspclock.liveapp (the app under the clock).
 // rescue.always (System Settings > CPU Quick Menu) is in: thimsy-rescue, Linux's CPU Quick Menu
 // (docs/linux/overlay.md 8.1), reads it from the same store, as Android's nano-rescue does (D13c).
@@ -70,6 +70,7 @@ constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.boot_sound",
     "persist.gammaos.nano.boot_to",
     "persist.gammaos.nano.brightness",
+    "persist.gammaos.nano.browser_pkg",   // Default Browser's pick (CU-BROWSER)
     "persist.gammaos.nano.cc.doubletapwake",
     "persist.gammaos.nano.cc.sleeptimeout",
     "persist.gammaos.nano.esde.settingstheme",

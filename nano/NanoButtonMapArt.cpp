@@ -115,7 +115,7 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
             sr.anchor = row.consoleId;
             sr.console = row.consoleName;
             sr.keys = bmap::rowKeys(row, pad);
-            sr.dim = row.unbound() && row.keys.empty();
+            sr.dim = row.dim || (row.unbound() && row.keys.empty());
             s.rows.push_back(sr);
         }
     for (const auto& h : r.hotkeys) s.hotkeys.push_back({h.keys, h.action});

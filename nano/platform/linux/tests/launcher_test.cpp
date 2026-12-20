@@ -1765,4 +1765,82 @@ TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
     EXPECT_EQ(nanolinux::launcher::definitionId(nullptr), "");
 }
 
+
+// CU-BROWSER: a browser definition's {url} from the intent file.
+std::string cogDef() {
+    return R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
+  "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"],
+    "env": {"HOME": "/storage"}, "hook": "preload", "display": "kms", "sdl": false,
+    "rotation": {"mode": "none"}, "first_frame_timeout_s": 30,
+    "close": {"step": "sigterm", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
+}
+bool writeIntent(const std::string& path, const std::string& url) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const std::string intent = "-n\temu:cog/browser\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
+    const bool ok = fwrite(intent.data(), 1, intent.size(), f) == intent.size();
+    return fclose(f) == 0 && ok;
+}
+
+TEST(LauncherPlan, UrlLaunchFillsTheUrlArgument) {
+    compat_test::ScratchDir dir;
+    const std::vector<emudefs::Definition> defs = {parseDef(cogDef())};
+    PlanContext c = context();
+    c.intentFile = dir / "intent.txt";
+    c.searchEngine = "duckduckgo";
+    c.panelRotation = 90;
+    ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/a b?x=1&y=2"));
+    LaunchRequest r = packageRequest("emu:cog", "");
+    r.intent = "file";
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start",
+                                                   "https://example.com/a b?x=1&y=2"}));   // one argument
+    EXPECT_TRUE(plan.browser);
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
+                                             {"THIMSY_SEARCH_URL", "https://duckduckgo.com/?q=%s"},
+                                             {"THIMSY_HOME_URL", "https://duckduckgo.com"},
+                                             {"THIMSY_PANEL_ROTATION", "90"}}));
+}
+
+TEST(LauncherPlan, AppLaunchWithoutUrlDropsThePlaceholder) {
+    const std::vector<emudefs::Definition> defs = {parseDef(cogDef())};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:cog", ""), defs, context(), &plan, &err)) << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start"}));
+}
+
+TEST(LauncherPlan, UrlLaunchRefusesOtherSchemes) {
+    compat_test::ScratchDir dir;
+    const std::vector<emudefs::Definition> defs = {parseDef(cogDef())};
+    PlanContext c = context();
+    c.intentFile = dir / "intent.txt";
+    LaunchRequest r = packageRequest("emu:cog", "");
+    r.intent = "file";
+    LaunchPlan plan;
+    std::string err;
+    for (const char* url : {"file:///etc/passwd", "javascript:alert(1)", "intent://x", "",
+                            "https://example.com/\x01", "https://example.com/\n"}) {
+        ASSERT_TRUE(writeIntent(c.intentFile, url)) << url;
+        EXPECT_FALSE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << url;
+    }
+    ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/" + std::string(9000, 'a')));
+    EXPECT_FALSE(nanolinux::launcher::planFor(r, defs, c, &plan, &err));   // over 8 KB
+    ASSERT_TRUE(writeIntent(c.intentFile, "about:blank"));
+    EXPECT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    c.intentFile = dir / "missing.txt";
+    EXPECT_FALSE(nanolinux::launcher::planFor(r, defs, c, &plan, &err));
+}
+
+TEST(LauncherPlan, UrlLaunchWritesBrowserIntoLaunchJson) {
+    const std::vector<emudefs::Definition> defs = {parseDef(cogDef())};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:cog", ""), defs, context(), &plan, &err)) << err;
+    EXPECT_NE(nanolinux::launcher::launchJson(plan, GameFacts{}, {}).find("\"browser\": \"1\""),
+              std::string::npos);
+}
+
 }  // namespace

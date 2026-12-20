@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <map>
@@ -201,6 +202,11 @@ class LinuxEmulators : public nanoplat::Emulators {
 
     std::vector<nanoplat::PlatformSystem> platformSystems() override {
         return platformSystemsFor(defs(), facts_, root_);
+    }
+
+    bool listsBrowsers() override { return true; }   // CU-BROWSER: from the definitions, below
+    std::optional<std::vector<nanoplat::BrowserApp>> browsers() override {
+        return browsersFor(defs(), facts_, root_);
     }
 
  private:
@@ -466,9 +472,53 @@ std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<emude
     return out;
 }
 
+std::vector<nanoplat::BrowserApp> browsersFor(const std::vector<emudefs::Definition>& defs,
+                                              const emudefs::DeviceFacts& facts, const std::string& root) {
+    std::vector<nanoplat::BrowserApp> out;
+    for (const emudefs::Definition& def : defs) {
+        if (!def.browser || def.launch.empty() || !runnableHere(def, facts, root)) continue;
+        const std::string pkg = "emu:" + def.id;
+        out.push_back({pkg, def.name.empty() ? def.id : def.name, pkg + "/" + def.launch[0].id});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const nanoplat::BrowserApp& a, const nanoplat::BrowserApp& b) {
+        return lower(a.label) < lower(b.label);
+    });
+    return out;
+}
+
+const char kBrowsersFile[] = "/data/system/nano_browsers.txt";
+
+bool publishBrowserList(const std::vector<nanoplat::BrowserApp>& browsers, const std::string& path) {
+    // The parent folders (/data/system is a link into /storage on Linux): made, not assumed.
+    for (size_t slash = path.find('/', 1); slash != std::string::npos; slash = path.find('/', slash + 1))
+        mkdir(path.substr(0, slash).c_str(), 0755);
+    std::string text;
+    for (const nanoplat::BrowserApp& b : browsers)
+        text += b.package + "|" + b.label + "|" + b.component + "\n";
+    const std::string tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) { ALOGW("browsers: cannot write %s", tmp.c_str()); return false; }
+    const bool wrote = text.empty() || fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (fclose(f) != 0 || !wrote || rename(tmp.c_str(), path.c_str()) != 0) {
+        ALOGW("browsers: cannot write %s", path.c_str());
+        unlink(tmp.c_str());
+        return false;
+    }
+    chmod(path.c_str(), 0644);
+    char gen[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.browsers_generation", gen, "0");
+    property_set("sys.gammaos.nano.browsers_generation", std::to_string(atoi(gen) + 1).c_str());
+    ALOGI("browsers: %zu listed in %s", browsers.size(), path.c_str());
+    return true;
+}
+
 const char kAppsListedKey[] = "sys.thimsy.apps.listed";
 
 void publishAppsListed(nanoplat::Emulators& emulators) {
+    if (const auto browsers = emulators.browsers()) {
+        const char* overridePath = getenv("THIMSY_BROWSERS_FILE");
+        publishBrowserList(*browsers, overridePath && *overridePath ? overridePath : kBrowsersFile);
+    }
     const auto apps = emulators.applications();
     const bool listed = apps && !apps->empty();
     property_set(kAppsListedKey, listed ? "1" : "0");

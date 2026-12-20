@@ -49,7 +49,8 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
-#include "NanoPlatform.h" // nanoplat::Cap: the Power submenu's reboot modes (W6-caps), the Global Shaders rows (W26-shaders)
+#include "NanoPlatform.h"
+#include "NanoSearchEngines.h"  // nanosearch: the Internet Search engines (CU-BROWSER)
 #include "stb_image.h"     // stbi_load for the cinfo hover background JPEG (impl lives in NanoMenuPS3Icons.cpp)
 #include <utils/SystemClock.h>  // android::uptimeMillis() for touch-gesture timing (long-press, tap, velocity)
 #include <utils/Timers.h>       // systemTime()
@@ -977,6 +978,11 @@ static bool ps3FeatureRowAvailable(const char* name) {
     // System Update installs through the platform's updater (CU-UPDATER; Linux: thimsy-update's
     // ota-update marker).
     if (!strcmp(name, "System Update")) return platform.has(nanoplat::Cap::OtaUpdate);
+    // The browser rows are there only on an image carrying a browser (CU-BROWSER: Linux's
+    // web-browser marker; the firmware always has one).
+    if (!strcmp(name, "Internet Browser") || !strcmp(name, "Internet Search") ||
+        !strcmp(name, "Default Browser"))
+        return platform.has(nanoplat::Cap::WebBrowser);
     return true;
 }
 
@@ -6306,23 +6312,11 @@ void NanoMenu::ps3XmbBumperSkip(int dir) {
 // Opens a URL in the user's browser (see launchUrl). The browser is a separate app, so
 // nano holds nothing browser-related when it is not open (zero idle cost). The search
 // engine is a persisted prop, default Google.
-struct NanoSearchEngine { const char* key; const char* label; const char* query; const char* home; };
-static const NanoSearchEngine kNanoSearchEngines[] = {
-    { "google",     "Google",     "https://www.google.com/search?q=%s",           "https://www.google.com"     },
-    { "bing",       "Bing",       "https://www.bing.com/search?q=%s",             "https://www.bing.com"       },
-    { "duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s",                 "https://duckduckgo.com"     },
-    { "brave",      "Brave",      "https://search.brave.com/search?q=%s",         "https://search.brave.com"   },
-    { "startpage",  "Startpage",  "https://www.startpage.com/sp/search?query=%s", "https://www.startpage.com"  },
-    { "ecosia",     "Ecosia",     "https://www.ecosia.org/search?q=%s",           "https://www.ecosia.org"     },
-};
-static const int kNanoSearchEngineCount = (int)(sizeof(kNanoSearchEngines)/sizeof(kNanoSearchEngines[0]));
-
+using NanoSearchEngine = nanosearch::Engine;
 static const NanoSearchEngine& nanoSearchEngine() {
     char buf[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.search_engine", buf, "google");
-    for (int i = 0; i < kNanoSearchEngineCount; ++i)
-        if (!strcmp(buf, kNanoSearchEngines[i].key)) return kNanoSearchEngines[i];
-    return kNanoSearchEngines[0];   // unknown/empty -> Google
+    return nanosearch::engineFor(buf);
 }
 
 static std::string nanoSearchUrl(const std::string& query) {
@@ -6367,6 +6361,10 @@ void NanoMenu::launchUrl(const std::string& url) {
     for (const auto& b : mBrowserEntries)
         if (b.packageName == picked) { comp = b.component; break; }
     if (comp.empty() && mBrowserEntries.size() == 1) comp = mBrowserEntries.front().component;
+    // Where the platform lists the browsers itself there is no Android to ask (CU-BROWSER): the
+    // first listed is the default until the user picks one.
+    if (comp.empty() && nanoplat::get().emulators().listsBrowsers())
+        comp = mBrowserEntries.front().component;
     const bool askAndroid = comp.empty();
     const std::string fallback = mBrowserEntries.front().component;
 

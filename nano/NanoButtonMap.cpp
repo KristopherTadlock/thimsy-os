@@ -715,9 +715,11 @@ bool packageMatches(const std::string& entry, const std::string& pkg) {
     return nanopkg::packageMatches(entry, pkg);   // the one copy, shared with the game pause
 }
 
-bool isBrowserPackage(const std::string& list, const std::string& pkg) {
+bool isBrowserPackage(const std::string& list, const std::string& pkg, const std::string& defaults) {
     if (pkg.empty()) return false;
-    const std::string l = list.empty() ? "com.brave.browser,net.slions.fulguris.*" : list;
+    const std::string l = !list.empty() ? list
+                          : !defaults.empty() ? defaults
+                                              : "com.brave.browser,net.slions.fulguris.*";
     size_t i = 0;
     while (i <= l.size()) {
         size_t e = l.find(',', i);
@@ -773,10 +775,12 @@ std::string coreSystem(const CoreMap& cm, const std::string& systemId) {
 
 Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     Context c;
+    c.browserTabs = in.browserTabs;
+    c.browserNoBookmarks = in.browserNoBookmarks;
     if (!triggerOpens(in.trigger, in.where)) return c;
     if (in.where == Where::kNanoMenus) {
         if (in.focus == ContextInputs::kFocusAppRow) {
-            if (isBrowserPackage(in.browserPkgs, in.appPkg)) {
+            if (isBrowserPackage(in.browserPkgs, in.appPkg, in.defaultBrowserPkgs)) {
                 c.kind = Context::kBrowser;
                 c.browserPkg = c.package = in.appPkg;
             }
@@ -829,7 +833,7 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         return c;
     }
     if (in.fgPkg.empty()) return c;
-    if (isBrowserPackage(in.browserPkgs, in.fgPkg)) {
+    if (isBrowserPackage(in.browserPkgs, in.fgPkg, in.defaultBrowserPkgs)) {
         c.kind = Context::kBrowser;
         c.browserPkg = c.package = in.fgPkg;
         return c;
@@ -1024,6 +1028,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         r.consoleName = "Browser Controls";
         r.emulatorName = ctx.browserPkg.rfind("net.slions.fulguris", 0) == 0 ? "Fulguris"
                          : ctx.browserPkg == "com.brave.browser"           ? "Brave"
+                         : ctx.browserPkg == "emu:cog"                     ? "Cog"
                                                                            : ctx.browserPkg;
         r.source = Source::kConfig;
         auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
@@ -1050,6 +1055,14 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             Row row;
             row.consoleName = b.action;
             if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
+            // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
+            // on any Linux device. Greyed, with the reason, rather than hidden or lying.
+            const bool tabRow = b.control == "BTN_TL" || b.control == "BTN_TR" ||
+                                b.control == "BTN_THUMBL" || b.control == "BTN_THUMBR" ||
+                                b.control == "BTN_SELECT+BTN_TL" || b.control == "BTN_SELECT+BTN_TR";
+            const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
+            if (tabRow && !ctx.browserTabs) { row.dim = true; row.note = "Not on this device"; }
+            if (bookmarkRow && ctx.browserNoBookmarks) { row.dim = true; row.note = "Not in this browser"; }
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
             if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off

@@ -853,6 +853,39 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
     EXPECT_EQ("none", passes());
 }
 
+// CU-BROWSER: Cog is the Linux browser; its tab rows grey on the low-memory device and its
+// bookmark rows grey everywhere on Linux.
+TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
+    EXPECT_TRUE(isBrowserPackage("", "emu:cog", "emu:cog"));
+    EXPECT_FALSE(isBrowserPackage("", "com.brave.browser", "emu:cog"));
+    EXPECT_TRUE(isBrowserPackage("com.brave.browser", "com.brave.browser", "emu:cog"));
+    Context ctx;
+    ctx.kind = Context::kBrowser;
+    ctx.browserPkg = "emu:cog";
+    ctx.browserTabs = false;
+    ctx.browserNoBookmarks = true;
+    ReaderEnv env;
+    const MapResult r = build(env, ctx, cube(true), catalog());
+    EXPECT_EQ("Cog", r.emulatorName);
+    std::map<std::string, const Row*> byAction;
+    for (const Row& row : r.rows) byAction[row.consoleName] = &row;
+    for (const char* action : {"Previous tab", "Next tab", "Close tab", "New tab"}) {
+        ASSERT_TRUE(byAction.count(action)) << action;
+        EXPECT_TRUE(byAction[action]->dim) << action;
+        EXPECT_EQ("Not on this device", byAction[action]->note) << action;
+    }
+    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
+        ASSERT_TRUE(byAction.count(action)) << action;
+        EXPECT_TRUE(byAction[action]->dim) << action;
+        EXPECT_EQ("Not in this browser", byAction[action]->note) << action;
+    }
+    EXPECT_FALSE(byAction["Enter"]->dim);
+    ctx.browserTabs = true;   // ARC-D: tabs live, bookmarks still greyed
+    const MapResult d = build(env, ctx, cube(true), catalog());
+    for (const Row& row : d.rows)
+        if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
+}
+
 // ---- the hotkeys section ----
 
 // The Disc Swap Button's row: by position (the left button, printed Y, by default), only where the

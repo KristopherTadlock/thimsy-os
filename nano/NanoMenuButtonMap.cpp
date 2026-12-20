@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
+#include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 
 #include <GLES2/gl2.h>
 #include <fcntl.h>
@@ -336,6 +337,11 @@ void NanoMenu::bmapOpenOverApp() {
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
+    if (places.paths.plainPaths) {   // Linux (CU-BROWSER): Cog, tabs by capability, no bookmarks
+        in.defaultBrowserPkgs = "emu:cog";
+        in.browserTabs = nanoplat::get().has(nanoplat::Cap::BrowserTabs);
+        in.browserNoBookmarks = true;
+    }
     in.profiles = profileRefs(profiles);
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
@@ -486,6 +492,11 @@ void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnb
         in.portsSystem = places.paths.portsSystem;
     }
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
+    if (places.paths.plainPaths) {   // Linux (CU-BROWSER): Cog, tabs by capability, no bookmarks
+        in.defaultBrowserPkgs = "emu:cog";
+        in.browserTabs = nanoplat::get().has(nanoplat::Cap::BrowserTabs);
+        in.browserNoBookmarks = true;
+    }
     in.profiles = profileRefs(profiles);
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
