@@ -89,6 +89,19 @@ TEST_F(CapabilityRulesTest, MarkerFiles) {
     EXPECT_EQ(nanolinux::caps::markerPath(""), "");
 }
 
+// parity-12: the charging-sounds and monitor-modes markers turn their caps on; lock-sounds
+// is not installed (Android's Nano mode plays no lock sounds), so its cap stays false.
+TEST_F(CapabilityRulesTest, Parity12Markers) {
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::ChargingSounds));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::MonitorModes));
+    ASSERT_TRUE(touch(features + "/charging-sounds"));
+    ASSERT_TRUE(touch(features + "/monitor-modes"));
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_TRUE(caps->has(Cap::ChargingSounds));
+    EXPECT_TRUE(caps->has(Cap::MonitorModes));
+    EXPECT_FALSE(caps->has(Cap::LockSounds));
+}
+
 // W40-D5: thimsy-padd's marker shows Custom Button Actions and, since D5b, Per-App Actions, whose
 // picker lists the emulator definitions (CU-W40-D5-6), and since D5c Launch App and Run Shell
 // Command (CU-W40-D5-9, -10).

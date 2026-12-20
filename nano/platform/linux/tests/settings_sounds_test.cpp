@@ -86,7 +86,7 @@ TEST_F(SoundsSettingsTest, ChargingSoundsKeepTheirValueForTheSession) {
     EXPECT_EQ(prop("charging_sounds_enabled"), "<unset>");   // nothing kept under Android's name
     // Only the secure row: the same name elsewhere is not it.
     EXPECT_FALSE(settings->supports(SettingSource::kSystem, "charging_sounds_enabled"));
-    // Screen Lock Sounds waits for its own marker (the Cube check).
+    // Screen Lock Sounds stays hidden: no lock-sounds marker ships (parity-12).
     EXPECT_FALSE(settings->supports(SettingSource::kSystem, "lockscreen_sounds_enabled"));
 }
 

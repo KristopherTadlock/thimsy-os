@@ -499,3 +499,16 @@ Round 2 (2026-12-14):
 ## Android and Linux parity (OA-72)
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+### parity-12: charging sounds, no lock sounds, monitor modes (device, RG ARC-D / ARC-S)
+
+- [ ] Unplug, then plug in the charger at the home: the AOSP charging sound plays once,
+  through the speaker, mixed with Nano's music. Settings > Sound Settings shows Charging
+  Sounds, On; Off silences it, On restores it. Headphones in: it plays in the headphones.
+  During a RetroArch game: it plays over the game without a stutter.
+- [ ] Sound Settings has no Screen Lock Sounds row; Power to sleep and wake play nothing.
+  Cube confirmation (OQ-LOCKSOUNDS): Android Nano mode likewise plays no lock sounds.
+- [ ] Docked to an HDMI TV at the home: External Display shows Output Resolution and
+  Forget Monitor Resolutions; a pick redraws with the 15 s countdown, Keep holds it
+  across a Nano restart, Forget returns to Auto. Undocked: Forget shows, no Output
+  Resolution.

@@ -1533,3 +1533,15 @@ class Fragments(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Parity12Markers(unittest.TestCase):
+    """parity-12: thimsy-nano installs the monitor-modes marker (MonitorModes.cpp
+    is Nano's); the charging-sounds marker ships with charging.wav in the overlay
+    (test_sounds.py)."""
+
+    def test_thimsy_nano_installs_monitor_modes(self):
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_NANO_MONITOR_MODES_MARKER", mk)
+        self.assertIn("touch $(TARGET_DIR)/usr/share/thimsy/features/monitor-modes", mk)
+        self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_MONITOR_MODES_MARKER", mk)

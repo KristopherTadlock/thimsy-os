@@ -318,3 +318,10 @@ Each was fixed in its own document once the branches met on `linux-next`:
 - `controls.md` P-22 and P-28's target, and `overlay.md` 5.1 divergence 4 and 5.2's Hotkey + Select row, said the shader chord does nothing on Linux; OA-70 puts it in v1. P-22 and the `overlay.md` rows were fixed by the merge of `step/w26-shaders`; P-28's target was fixed after the merge of `step/w28-android-pause`.
 - `global-shaders.md` 8 said padd's hotkey layer is "not on this branch"; it is on `linux-next` since W24, with the chord still withheld. Fixed after the merge of `step/w28-android-pause`.
 - FEATURE-GAPS Q-15 said "Not planned"; it is In v1 (OA-70), partly written on `linux-next` since the merge of `step/w26-shaders`.
+
+- parity-12 (CU-PARITY-12): Charging Sounds plays AOSP's charging sound on Linux as on
+  Android, and its row shows. Screen Lock Sounds plays nothing on either build's Nano
+  mode (Android: no keyguard, no SystemUI; Linux: no marker, row hidden; Android's
+  no-op row is a later Android change). Monitor modes were not hidden: the rows follow
+  `Cap::ExternalDisplay` and the held mode; thimsy-nano now installs the
+  `monitor-modes` marker so `Cap::MonitorModes` tells the truth.

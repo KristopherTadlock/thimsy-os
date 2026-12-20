@@ -15,10 +15,9 @@
 //
 // Each needs its feature marker (/usr/share/thimsy/features/charging-sounds, lock-sounds), which
 // also shows the Settings row (Cap::ChargingSounds, Cap::LockSounds), and its sound file in
-// /usr/share/thimsy/sounds. The lock-sounds marker is not installed until the Cube shows that Screen
-// Lock Sounds play on sleep and wake in Nano mode (TODO.md, SESSION-POWER): until then nothing plays
-// and the row stays hidden, so the lock sounds' default is off on Linux today (the plan's default 0)
-// while an unset key still reads as Nano's row shows it once the marker comes (CU-SESSION-POWER-8).
+// /usr/share/thimsy/sounds. The lock-sounds marker is not installed: Android's Nano mode plays no
+// lock sounds (no keyguard, no SystemUI; parity-12, DECISIONS CU-PARITY-12), so nothing plays and
+// the row stays hidden, as on Android. The lock code stays dormant behind its marker.
 // A doze runs no module step, so it plays no lock sound.
 //
 // Sounds play with aplay on ALSA's "default" (the dmix), with the ALSA_CARD Nano was given (read
