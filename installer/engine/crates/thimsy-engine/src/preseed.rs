@@ -37,11 +37,9 @@ pub fn install_json(device: &Device, profile: &str) -> Result<String> {
         )
     })?;
     if !LINUX_PROFILES.contains(&profile) {
-        return Err(EngineError::new(
-            Code::BadInput,
-            format!("unknown Linux profile {profile:?}"),
-        )
-        .into());
+        return Err(
+            EngineError::new(Code::BadInput, format!("unknown Linux profile {profile:?}")).into(),
+        );
     }
     if !linux.profiles.iter().any(|p| p == profile) {
         return Err(EngineError::new(
@@ -72,7 +70,8 @@ pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
             bail!("install.json has an unexpected key {k:?}");
         }
         if k.is_empty()
-            || !k.bytes()
+            || !k
+                .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         {
             bail!("install.json keys are bare names, not {k:?}");
@@ -89,6 +88,64 @@ pub fn check_install_json(text: &str) -> Result<BTreeMap<String, String>> {
         out.insert(k, v.to_string());
     }
     Ok(out)
+}
+
+/// What reading a small file on the card found.
+enum SmallRead {
+    Missing,
+    Text(String),
+    /// A link, FIFO, device or folder: never followed, never blocked on.
+    NotRegular,
+    TooLarge,
+}
+
+/// Reads a small file on the card in one open: `O_NOFOLLOW |
+/// O_NONBLOCK` (a reparse point opened as itself on Windows), then
+/// the handle itself must be a regular file within `cap`. Checking
+/// with `symlink_metadata` and then reading by path would follow a
+/// link planted after the check (or already there, for the marker)
+/// and block on a FIFO; the data partition is user-writable, so
+/// neither is trusted.
+fn read_small_regular(path: &Path, cap: u64) -> std::io::Result<SmallRead> {
+    use std::io::Read;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself, so the
+        // regular-file check below refuses it instead of following it.
+        open.custom_flags(0x0020_0000);
+    }
+    let mut f = match open.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SmallRead::Missing),
+        // O_NOFOLLOW on a link is ELOOP: a non-regular file, not an
+        // unreadable one.
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(SmallRead::NotRegular),
+        Err(e) => return Err(e),
+    };
+    let meta = f.metadata()?;
+    if !meta.is_file() {
+        return Ok(SmallRead::NotRegular);
+    }
+    if meta.len() > cap {
+        return Ok(SmallRead::TooLarge);
+    }
+    let mut text = String::new();
+    // The cap is checked again by the read itself: the file may grow
+    // between the metadata and the read.
+    f.by_ref().take(cap + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > cap {
+        return Ok(SmallRead::TooLarge);
+    }
+    Ok(SmallRead::Text(text))
 }
 
 /// Writes `<root>/thimsy/install.json` under a mounted data root. An
@@ -118,26 +175,53 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
     }
     // Beside device.json (D12): when the card says which device it
     // is, a mismatch means the wrong partition or the wrong card.
+    // Read in one open (read_small_regular): a planted link or FIFO
+    // at the marker is refused, never followed or blocked on.
     let marker = dir.join("device.json");
-    if std::fs::symlink_metadata(&marker).is_ok() {
-        let text = std::fs::read_to_string(&marker)
-            .context("thimsy/device.json exists but cannot be read; keeping the card as it is")?;
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
-                if id != device.id {
-                    return Err(EngineError::new(
-                        Code::BadInput,
-                        format!("that card is for {id}, not {}", device.id),
-                    )
-                    .into());
+    match read_small_regular(&marker, 64 * 1024)
+        .context("thimsy/device.json exists but cannot be read; keeping the card as it is")?
+    {
+        SmallRead::Missing => {}
+        SmallRead::NotRegular | SmallRead::TooLarge => {
+            bail!("thimsy/device.json is not a small regular file; keeping the card as it is")
+        }
+        SmallRead::Text(text) => {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
+                    if id != device.id {
+                        return Err(EngineError::new(
+                            Code::BadInput,
+                            format!("that card is for {id}, not {}", device.id),
+                        )
+                        .into());
+                    }
                 }
             }
         }
     }
-    match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.is_file() => {
-            let existing = std::fs::read_to_string(&path)
-                .context("thimsy/install.json exists but cannot be read; keeping it")?;
+    match read_small_regular(&path, 64 * 1024)
+        .context("thimsy/install.json exists but cannot be read; keeping it")?
+    {
+        SmallRead::Missing => {}
+        SmallRead::NotRegular => {
+            return Err(EngineError::new(
+                Code::BadInput,
+                "thimsy/install.json is not a regular file; keeping it",
+            )
+            .into())
+        }
+        // Too large to be a preseed is different contents: kept
+        // without force, replaced with it, like any other difference.
+        SmallRead::TooLarge if !force => {
+            return Err(EngineError::new(
+                Code::BadInput,
+                "thimsy/install.json already exists with different contents; \
+                 pass --force to replace it",
+            )
+            .into());
+        }
+        SmallRead::TooLarge => {}
+        SmallRead::Text(existing) => {
             if existing == text {
                 return Ok(path);
             }
@@ -159,15 +243,6 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
                 .into());
             }
         }
-        Ok(_) => {
-            return Err(EngineError::new(
-                Code::BadInput,
-                "thimsy/install.json is not a regular file; keeping it",
-            )
-            .into())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).context("checking thimsy/install.json"),
     }
     std::fs::create_dir_all(&dir)?;
     // Exclusive temporary, renamed over: a pre-planted link at the
@@ -274,5 +349,38 @@ mod tests {
         write_preseed(dir.path(), d, "small", true).unwrap();
         let map = check_install_json(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(map["profile"], "small");
+    }
+
+    /// A linked or FIFO marker/install.json is refused in the open
+    /// itself: never followed (even to a valid file) and never
+    /// blocked on. An oversized install.json is different contents:
+    /// kept without force, replaced with it.
+    #[cfg(unix)]
+    #[test]
+    fn linked_or_fifo_preseed_files_are_refused_not_followed() {
+        let cat = Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-arc-d").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("thimsy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let elsewhere = root.path().join("elsewhere.json");
+        std::fs::write(&elsewhere, r#"{"id":"anbernic-rg-arc-d"}"#).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join("device.json")).unwrap();
+        assert!(write_preseed(root.path(), d, "small", false).is_err());
+        std::fs::remove_file(dir.join("device.json")).unwrap();
+        let fifo = |p: &Path| {
+            let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: c is NUL-terminated; mkfifo only creates the node.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        };
+        fifo(&dir.join("device.json"));
+        assert!(write_preseed(root.path(), d, "small", false).is_err());
+        std::fs::remove_file(dir.join("device.json")).unwrap();
+        fifo(&dir.join("install.json"));
+        assert!(write_preseed(root.path(), d, "small", true).is_err());
+        std::fs::remove_file(dir.join("install.json")).unwrap();
+        std::fs::write(dir.join("install.json"), "x".repeat(64 * 1024 + 1)).unwrap();
+        assert!(write_preseed(root.path(), d, "small", false).is_err());
+        write_preseed(root.path(), d, "small", true).unwrap();
     }
 }

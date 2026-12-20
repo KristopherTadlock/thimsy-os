@@ -6,7 +6,7 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, preseed, runlog, sdcard, storage, Reporter};
+use crate::{detect, drivers, flash, job, preseed, resolve, runlog, sdcard, storage, Reporter};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
