@@ -611,7 +611,7 @@ A failed `drivers` ends with the current state:
   for it.
 - `cancelled`: the app went away before the first write was confirmed.
 
-### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--dry-run] --json`
+### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
 streams the disk image onto the whole drive, creates GPT entry 6 (the
 games drive, Linux reserved, named `games`) at full card size with the
@@ -626,9 +626,14 @@ Real-card writing is Linux-host only for now; other hosts answer
 `unsupported_host` until their drive enumeration and elevation land.
 An old library's complete exFAT where the games drive goes is re-adopted
 (basic data, its own extent), never formatted, as D60firstboot does.
+When the catalog sets `linux.image_sha256`, or the caller passes
+`--expect-sha256` (the two must agree), the image must hash to it before
+the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
 Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false}`
-(`--dry-run` runs every pre-write check and reports `games_bytes` with
-`"dry_run":true`). Stages: `write_card`, then `verify_card`. A device
+(`--dry-run` runs every pre-write check, the hash included, and reports
+`games_bytes` and the checked `image_sha256` (null when no hash was
+expected) with `"dry_run":true`). Stages: `check_image` (only when a hash
+is expected), `write_card`, then `verify_card`. A device
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
 the swap is not part of this command yet.
 `catalog` devices gain `"linux": true|false`.
