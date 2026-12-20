@@ -1,5 +1,5 @@
 # Linux: build the light profile's emulator set in release images, and default only to installed emulators
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 3 of 20). No code in this PR yet.
+> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 3 of 21). No code in this PR yet.
 
 > **Owner decisions, 2026-12-20.** Kristopher: "We are focusing on the light profile. Seedless will be the default." For arcade: "ship FB Neo core and the MAME 2003 core, but leave the up-to-dated MAME full core out." For the rest the trimmed set applies: no libretro core that only duplicates a standalone emulator already in the image. So this PR builds the light profile's set listed below, DraStic leaves the images, and the DS default becomes SeedlessDS once plan item 17 (SeedlessDS on Linux) lands. Until then melonDS DS is the interim DS default, so the DS pack-in game starts on the first image.
 
@@ -70,7 +70,7 @@ What is in and out, for the owner to adjust:
 | DS: melonDS DS until SeedlessDS (plan item 17) | libretro `yabasanshiro`: Saturn comes from #119's YabaSanshiro 2 |
 | Kept from today: the alpha cores, `cores-extra` (with the Flycast and Mupen64Plus standalones), PortMaster | DraStic (owner) |
 
-Note for the owner: OA-67 and CU-CORES-2 name the `mupen64plus_next` and `flycast` cores as the light profile's N64 and Dreamcast defaults. The trimmed set replaces them with the standalones, which Android's light picks also use (Joey64 and the Flycast app). DECISIONS gets an entry recording the change.
+The owner settled N64 and Dreamcast on 2026-12-20: "Don't bother shipping the RetroArch cores. We'll ship Mupen64Plus, and we will ship standalone Flycast." This replaces OA-67's and CU-CORES-2's `mupen64plus_next` and `flycast` light defaults; DECISIONS gets an entry recording the change.
 
 `apps-v1.fragment` is then removed (its content moves to the feature fragment, minus the left-out packages), and `docs/linux/DECISIONS.md` gets a CU entry replacing CU-CORES-12's note. Committed `configs/*_defconfig` files do not change (features fragments apply at build time).
 
@@ -158,6 +158,7 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 Settled by the owner on 2026-12-20:
 - DraStic: dropped from the images; SeedlessDS becomes the DS default through plan item 17, with melonDS DS in between.
 - Arcade: FBNeo and MAME 2003 Plus in, the full current MAME (`mamearcade`) out.
-- The rest: the trimmed set; libretro cores that only duplicate a standalone are left out (table above). The owner can move any row between the columns.
+- N64 and Dreamcast: the standalone Mupen64Plus and Flycast only; their RetroArch cores are not shipped (replaces OA-67's light defaults for those systems).
+- The rest: the trimmed set; libretro cores that only duplicate a standalone are left out (table above).
 
 None open.
