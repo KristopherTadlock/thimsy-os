@@ -1,4 +1,4 @@
-From ce2a99c778aead8c2401ca58369878004416d471 Mon Sep 17 00:00:00 2001
+From ed4c5fc396c17eb6e2cb58d1491690ea59c305bf Mon Sep 17 00:00:00 2001
 From: Kristopher Tadlock <kristophertadlock@gmail.com>
 Date: Sun, 20 Dec 2026 23:05:17 +0000
 Subject: [PATCH] 0004 tabs: tab list, restore, discard, tab bar, multi-view
@@ -13,14 +13,14 @@ SPDX-License-Identifier: MIT
  core/cog-tabs.c                         | 323 ++++++++++++++++++++++
  core/cog-tabs.h                         |  54 ++++
  core/meson.build                        |   2 +
- launcher/cog-launcher.c                 | 350 +++++++++++++++++++++++-
- platform/common/cog-gl-utils.c          | 168 ++++++++++++
+ launcher/cog-launcher.c                 | 352 +++++++++++++++++++++++-
+ platform/common/cog-gl-utils.c          | 168 +++++++++++
  platform/common/cog-gl-utils.h          |   8 +
  platform/common/meson.build             |   3 +
  platform/drm/cog-drm-gles-renderer.c    |  83 +++++-
  platform/drm/cog-drm-modeset-renderer.c |  64 ++++-
  platform/drm/cog-platform-drm.c         |  31 ++-
- 14 files changed, 1073 insertions(+), 36 deletions(-)
+ 14 files changed, 1075 insertions(+), 36 deletions(-)
  create mode 100644 core/cog-tabs.c
  create mode 100644 core/cog-tabs.h
 
@@ -501,7 +501,7 @@ index 8965e62..408b0b0 100644
  
  cogcore_dependencies = [
 diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
-index 849f8e9..4c1bdc8 100644
+index 849f8e9..88834a2 100644
 --- a/launcher/cog-launcher.c
 +++ b/launcher/cog-launcher.c
 @@ -124,10 +124,22 @@ struct _CogLauncher {
@@ -563,7 +563,7 @@ index 849f8e9..4c1bdc8 100644
  }
  
  static CogPlatform *
-@@ -428,17 +446,320 @@ cog_browser_im_context_init(CogBrowserImContext *self)
+@@ -428,17 +446,322 @@ cog_browser_im_context_init(CogBrowserImContext *self)
      (void) self;
  }
  
@@ -743,8 +743,10 @@ index 849f8e9..4c1bdc8 100644
 +static void
 +tabs_save(CogLauncher *self)
 +{
-+    if (!self->tabs || !cog_tabs_count(self->tabs))
++    if (!self->tabs)
 +        return;
++    /* An empty list is written too: closing the last tab quits, and the
++     * next start must not resurrect it. */
 +    for (guint i = 0; i < cog_tabs_count(self->tabs); i++)
 +        tab_sync(self, i);
 +    g_autofree char *path = tabs_file_path();
@@ -887,7 +889,7 @@ index 849f8e9..4c1bdc8 100644
  
      WebKitWebContext *web_context = cog_shell_get_web_context(shell);
  
-@@ -535,12 +856,18 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
+@@ -535,12 +858,18 @@ cog_launcher_create_view(CogLauncher *self, CogShell *shell)
      cog_web_view_connect_default_progress_handlers(web_view);
      cog_web_view_connect_default_error_handlers(web_view);
  
@@ -909,7 +911,7 @@ index 849f8e9..4c1bdc8 100644
  static void
  cog_launcher_startup(GApplication *application)
  {
-@@ -584,6 +911,7 @@ cog_launcher_startup(GApplication *application)
+@@ -584,6 +913,7 @@ cog_launcher_startup(GApplication *application)
      g_object_set(self->shell, "device-scale-factor", s_options.device_scale_factor, NULL);
  
      cog_shell_startup(self->shell);
@@ -917,7 +919,7 @@ index 849f8e9..4c1bdc8 100644
  
      if (s_options.handler_map) {
          GHashTableIter i;
-@@ -629,6 +957,7 @@ cog_launcher_activate(GApplication *application)
+@@ -629,6 +959,7 @@ cog_launcher_activate(GApplication *application)
  static void
  cog_launcher_shutdown(GApplication *application)
  {
@@ -925,7 +927,7 @@ index 849f8e9..4c1bdc8 100644
      cog_shell_shutdown(cog_launcher_get_shell(COG_LAUNCHER(application)));
  
      G_APPLICATION_CLASS(cog_launcher_parent_class)->shutdown(application);
-@@ -1447,6 +1776,11 @@ cog_launcher_constructed(GObject *object)
+@@ -1447,6 +1778,11 @@ cog_launcher_constructed(GObject *object)
      cog_launcher_add_action(launcher, "browser-forward", on_action_next, NULL);
      cog_launcher_add_action(launcher, "browser-reload", on_action_reload, NULL);
      cog_launcher_add_action(launcher, "browser-address", on_action_browser_address, NULL);
