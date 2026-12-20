@@ -183,8 +183,10 @@ fn parse_gpt(hdr: &[u8; 512], disk: &mut (impl Read + Seek), primary: bool) -> R
     for i in 0..count {
         let e = &raw[i * entry_size as usize..(i + 1) * entry_size as usize];
         let name_units: Vec<u16> = e[56..128]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .take_while(|&u| u != 0)
             .collect();
         entries.push(GptEntry {
@@ -471,7 +473,7 @@ pub(crate) fn probe_library(
     disk.read_exact(&mut dir)
         .context("reading the old library's root directory")?;
     let (mut bitmap, mut upcase) = (false, false);
-    for e in dir.chunks_exact(32) {
+    for e in dir.as_chunks::<32>().0 {
         match e[0] {
             0 => break,
             0x81 => bitmap = true,
@@ -484,7 +486,7 @@ pub(crate) fn probe_library(
     }
     // VolumeLength is in exFAT sectors; the extent in disk sectors,
     // clamped to the card (D60firstboot does the same).
-    let sectors = vol_len.checked_mul(1u64 << (bpss - 9)).unwrap_or(u64::MAX);
+    let sectors = vol_len.saturating_mul(1u64 << (bpss - 9));
     Ok(Some(sectors.min(last_usable + 1 - first)))
 }
 
@@ -564,7 +566,7 @@ pub struct CardWritten {
 pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u64)> {
     check_linux_image(gpt)?;
     let span = games_span(gpt, card_bytes)?;
-    if image_bytes == 0 || image_bytes % SECTOR != 0 {
+    if image_bytes == 0 || !image_bytes.is_multiple_of(SECTOR) {
         return Err(EngineError::new(
             Code::BadInput,
             "the Linux image is empty or not a whole number of sectors",
@@ -628,15 +630,27 @@ pub fn check_image_sha256(image: &mut File, expected: &str, rep: &Reporter) -> R
     Ok(got)
 }
 
+/// Whether a BLKFLSBUF failure is fatal: EACCES/EPERM only means no
+/// CAP_SYS_ADMIN, and the checked fadvise already dropped the cache.
+#[cfg(target_os = "linux")]
+fn blkflsbuf_is_fatal(e: &std::io::Error) -> bool {
+    !matches!(e.raw_os_error(), Some(libc::EACCES) | Some(libc::EPERM))
+}
+
 /// Drops the OS page/buffer cache for `disk` so the read-back verify
 /// reads the card, not the bytes just written through the same fd: a
 /// fake-capacity card that silently drops writes would otherwise
 /// verify from cache. The caller has `sync_all`ed first, so the pages
-/// are clean and droppable. On Linux a block device gets BLKFLSBUF
-/// (flush the buffer cache) and every target gets
-/// `posix_fadvise(POSIX_FADV_DONTNEED)`; a block device whose
-/// BLKFLSBUF fails is a verify failure, never a pass from cache. On
-/// macOS `F_NOCACHE` makes the following reads bypass the cache.
+/// are clean and droppable. On Linux every target gets
+/// `posix_fadvise(POSIX_FADV_DONTNEED)` -- checked, and a failure is a
+/// verify failure, never a pass from cache -- and a block device also
+/// gets BLKFLSBUF (flush the buffer cache). BLKFLSBUF needs
+/// CAP_SYS_ADMIN, so a non-root writer (the disk group, a udev rule, a
+/// future broker) gets EACCES/EPERM from it after the whole card is
+/// written; that alone is not fatal, because the checked fadvise above
+/// already dropped the cached pages. Any other BLKFLSBUF failure is a
+/// verify failure. On macOS `F_NOCACHE` (also checked) makes the
+/// following reads bypass the cache.
 /// Other hosts have no real-card write yet (see [`check_target`]), so
 /// there is nothing to invalidate there.
 fn invalidate_card_cache(disk: &File) -> Result<()> {
@@ -646,9 +660,18 @@ fn invalidate_card_cache(disk: &File) -> Result<()> {
         use std::os::unix::io::AsRawFd;
         let fd = disk.as_raw_fd();
         // SAFETY: fd is the open card handle; fadvise/ioctl only
-        // advise/flush the cache for it.
-        unsafe {
-            libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+        // advise/flush the cache for it. posix_fadvise returns the
+        // error number directly (0 on success), not -1/errno.
+        let rc = unsafe { libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED) };
+        if rc != 0 {
+            return Err(EngineError::new(
+                Code::VerifyFailed,
+                format!(
+                    "could not drop the card's cache before checking it: {}",
+                    std::io::Error::from_raw_os_error(rc)
+                ),
+            )
+            .into());
         }
         let is_block = disk
             .metadata()
@@ -660,14 +683,14 @@ fn invalidate_card_cache(disk: &File) -> Result<()> {
             // SAFETY: as above; BLKFLSBUF takes no argument.
             let rc = unsafe { libc::ioctl(fd, BLKFLSBUF) };
             if rc != 0 {
-                return Err(EngineError::new(
-                    Code::VerifyFailed,
-                    format!(
-                        "could not flush the card's cache before checking it: {}",
-                        std::io::Error::last_os_error()
-                    ),
-                )
-                .into());
+                let e = std::io::Error::last_os_error();
+                if blkflsbuf_is_fatal(&e) {
+                    return Err(EngineError::new(
+                        Code::VerifyFailed,
+                        format!("could not flush the card's cache before checking it: {e}"),
+                    )
+                    .into());
+                }
             }
         }
     }
@@ -676,8 +699,16 @@ fn invalidate_card_cache(disk: &File) -> Result<()> {
         use std::os::unix::io::AsRawFd;
         // SAFETY: fd is the open card handle; F_NOCACHE only sets
         // the cache policy for reads through it.
-        unsafe {
-            libc::fcntl(disk.as_raw_fd(), libc::F_NOCACHE, 1);
+        let rc = unsafe { libc::fcntl(disk.as_raw_fd(), libc::F_NOCACHE, 1) };
+        if rc != 0 {
+            return Err(EngineError::new(
+                Code::VerifyFailed,
+                format!(
+                    "could not bypass the card's cache before checking it: {}",
+                    std::io::Error::last_os_error()
+                ),
+            )
+            .into());
         }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -1241,6 +1272,24 @@ mod tests {
         let mut cur = Cursor::new(&mut img);
         write_gpt(&mut cur, &gpt, mib * MIB).unwrap();
         img
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn blkflsbuf_permission_errors_are_not_fatal() {
+        // A non-root writer has no CAP_SYS_ADMIN for BLKFLSBUF; the
+        // checked fadvise is its invalidation, so these must not fail
+        // the verify after the card is written. Anything else does.
+        for errno in [libc::EACCES, libc::EPERM] {
+            assert!(!blkflsbuf_is_fatal(&std::io::Error::from_raw_os_error(
+                errno
+            )));
+        }
+        for errno in [libc::EINVAL, libc::EIO, libc::ENOTTY] {
+            assert!(blkflsbuf_is_fatal(&std::io::Error::from_raw_os_error(
+                errno
+            )));
+        }
     }
 
     #[test]
