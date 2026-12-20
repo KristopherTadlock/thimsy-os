@@ -1,0 +1,30 @@
+# First-boot setup finishes (parity-01): an empty store runs the wizard; the host's
+# SetupInstall is ready and done at once and tails the jail's setup.log (two step lines, as
+# D60firstboot writes on Linux), so the installing page completes instead of waiting on
+# Android's setup.sh keys, and no settings/locksettings command is sent. TODO(G10): the key
+# sequence is a first guess at the wizard's pages, fixed from the first run's captures.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}, "files": {"/run/thimsy/boot/setup.log": "Copying the pack-in games.\nThe games drive is ready.\n"}}}
+{"expect": {"present_count_at_least": 1}, "within_ms": 30000, "note": "Welcome"}
+{"press": "START", "note": "Welcome to Language"}
+{"wait_ms": 1000}
+{"press": "START", "note": "Language to Wi-Fi"}
+{"wait_ms": 1000}
+{"press": "START", "note": "skip Wi-Fi (off): to the time zone globe"}
+{"wait_ms": 1000}
+{"press": "START", "note": "time zone to Configuring Thimsy"}
+{"expect": {"event": {"ev": "sys", "call": "setup start"}}, "within_ms": 30000}
+{"capture": "setup-installing.ppm", "note": "the two setup.log lines above Configuration Complete"}
+{"wait_ms": 1000}
+{"press": "A", "note": "installing done: to the microSD step (the jail's card is in)"}
+{"wait_ms": 1000}
+{"press": "DPAD_RIGHT", "note": "Keep ES-DE on microSD: On (the card has ES-DE) to Off"}
+{"wait_ms": 500}
+{"press": "A", "note": "both switches off: to the BIOS step"}
+{"wait_ms": 1000}
+{"press": "A", "note": "BIOS step: continue"}
+{"wait_ms": 1000}
+{"press": "START", "note": "You're all set: finish"}
+{"expect_persist": {"key": "persist.gammaos.nano.setup_done", "equals": "1"}, "within_ms": 30000}
+{"expect": {"event": {"ev": "sys", "call": "setup provisioned"}}}
+{"expect_no_shell": ["settings ", "locksettings"]}
+{"expect": {"present_count_at_least": 10}, "note": "the home presents frames afterwards"}
