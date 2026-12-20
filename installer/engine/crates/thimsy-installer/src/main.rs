@@ -164,6 +164,10 @@ enum Cmd {
         /// drive of any other size.
         #[arg(long)]
         confirm_size: u64,
+        /// The image's expected sha256 (64 hex digits). The write refuses
+        /// an image that doesn't hash to it, before erasing the card.
+        #[arg(long)]
+        expect_sha256: Option<String>,
         #[arg(long)]
         dry_run: bool,
     },
@@ -380,12 +384,14 @@ fn main() {
             image,
             drive,
             confirm_size,
+            expect_sha256,
             dry_run,
         } => cli::Command::SdcardWrite {
             device,
             image,
             drive,
             confirm_size,
+            expect_sha256,
             dry_run,
         },
     };

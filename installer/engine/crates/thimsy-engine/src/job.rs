@@ -880,6 +880,10 @@ fn known_files(cat: &Catalog) -> std::collections::HashSet<String> {
             names.insert(pkg.file.clone());
             names.extend(pkg.parts.iter().map(|p| p.file.clone()));
         }
+        if let Some(img) = d.linux.as_ref().and_then(|l| l.image.as_ref()) {
+            names.insert(img.file.clone());
+            names.extend(img.parts.iter().map(|p| p.file.clone()));
+        }
     }
     names
 }

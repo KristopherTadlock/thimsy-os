@@ -166,6 +166,7 @@
 "The file is damaged or a different version. Delete it and download again.": "檔案已損毀或版本不符。請刪除後重新下載。"
 "The first boot can take 1 to 3 minutes and may seem stuck on the Anbernic logo. This is normal.": "第一次啟動可能需要 1 到 3 分鐘，並可能看起來停在 Anbernic 標誌上。這是正常的。"
 "The first boot takes 1 to 3 minutes, and the screen may seem stuck on the boot logo. This is normal.": "第一次啟動需要 1 到 3 分鐘，螢幕可能看起來停在開機標誌上。這是正常的。"
+"The first boot takes a while, and the screen may seem stuck on the boot logo. This is normal.": "The first boot takes a while, and the screen may seem stuck on the boot logo. This is normal."
 "The first start takes a few minutes while Thimsy sets up your emulators. Don't turn it off.": "首次啟動需要幾分鐘，Thimsy 正在設定模擬器。請勿關機。"
 "The free space on this drive couldn't be checked. Choose another folder for the workspace.": "無法檢查此磁碟機的可用空間。請為工作區選擇其他資料夾。"
 "The installer couldn't check for the device; restart the device in download mode and try again.": "安裝程式無法偵測裝置。請以下載模式重新啟動裝置，然後再試一次。"
