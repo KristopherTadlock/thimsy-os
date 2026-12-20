@@ -622,3 +622,94 @@ TEST(MergeRoom, TakenOutQuietlyReportsTheKeysOnlyItHeld) {
     EXPECT_TRUE(m.withheld().empty());
     EXPECT_EQ(padd_test::fmt(out), Strings{});  // the built-in L1 holds BTN_TL; BTN_MODE was withheld
 }
+
+// parity-10: the gate over the layout's trigger axes (the fixture's ABS_Z, calibrated
+// 100..1100). The synthetic BTN_TL2 is the hook's only; the axis is the game's, held back
+// while a trigger chord has it.
+TEST_F(MergerTest, TriggerAxisChordBlockAndSyntheticKey) {
+    std::vector<KeyEdge> seen;
+    m->setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m->setTriggerChord(true, &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), Strings{});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}}));
+    EXPECT_EQ(m->shown(EV_ABS, ABS_Z), 0);
+    out.clear();
+    m->setTriggerChord(false, &out);
+    EXPECT_TRUE(out.empty());  // still pulled: the tail stays held back
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 100}}), Strings{});
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
+    // Held before the chord: the game's until let go.
+    out.clear();
+    m->setTriggerChord(true, &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 100}}), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, kSticks, {{EV_ABS, ABS_Z, 1100}}), Strings{});
+}
+
+// The ARC-like layout has no trigger axes: the gate has no sides and nothing changes (a
+// merged pad's triggers are BTN_TL2/BTN_TR2 keys there, withheld as before).
+TEST(Merger, NoTriggerAxesNoGate) {
+    PadSpec s;
+    std::string err;
+    ASSERT_TRUE(padd_test::parseSpec(
+        R"({"pad": {"producer": "padd", "sources": [{"id": "k", "role": "buttons", "match": {"name": "k"}}],
+            "buttons": [{"source": "k", "code": "BTN_A", "to": "BTN_SOUTH"}]}})",
+        &s, &err));
+    Merger x(s, {std::nullopt}, true);
+    std::vector<OutEvent> out;
+    x.setTriggerChord(true, &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(x, 0, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    x.setTriggerChord(false, &out);
+    EXPECT_TRUE(out.empty());
+}
+
+// A merged pad attaching with its trigger held while a chord is on: held from before, as an
+// adopted key is, and unseen by the hook until let go and pulled afresh.
+TEST(MergeRoom, AdoptedMergedTriggerIsHeldFromBefore) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m.setTriggerChord(true, &out);
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    m.syncSource(x, {}, {{ABS_Z, 200}}, &out, /*adopt=*/true);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_Z 200", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 0}}), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 255}}), Strings{});  // pulled afresh: the chord's
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}}));
+}
+
+// A real BTN_TL2 and the trigger axis held together are one press to the hook, let go when
+// both are (the gate's synthetic key unions with the real one in physicalKeys()).
+TEST(MergeRoom, RealAndSyntheticTriggerKeysAreOnePress) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    SourceCaps ds = xpadCaps();
+    ds.keys.insert(BTN_TL2);  // a DualSense: the key and ABS_Z both
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(ds, 2, &out));
+    const int x = m.mergedSource();
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_TL2, 1}}), (Strings{"pad BTN_TL2 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 255}}), (Strings{"pad ABS_Z 255", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}}));
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_TL2, 0}}), (Strings{"pad BTN_TL2 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen.size(), 1u);  // the axis still holds it for the hook
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_Z, 0}}), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}, {BTN_TL2, false}}));
+}

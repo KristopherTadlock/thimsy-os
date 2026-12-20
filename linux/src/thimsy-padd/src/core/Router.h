@@ -353,6 +353,13 @@ class Router {
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
+    // The trigger chord (core/Chords.h's triggerChord) to the Merger and every Mirror, on a
+    // change only. Called after the batch that changed it has been emitted (runActions,
+    // setIntercept), never from inside a device's flush: the hook runs there, and a device
+    // flushed again from inside it would show a key the hook is about to withhold. A trigger
+    // pulled in the same batch as the function button therefore counts as held from before
+    // the chord, as gammapad sees the same order from one device.
+    void propagateTriggerChord();
     // Back held 3 s: backhold::plan's steps (the overlay up, go_home sent, the game quit), and the
     // watch on its answer: kCheckMs later, unanswered, the request once more, then the recovery.
     void goHome(bool quitSent);
@@ -421,6 +428,7 @@ class Router {
     int nextHandle_ = 0;
     int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
     Chords chords_;
+    bool triggerChord_ = false;  // the last triggerChord() told to the devices
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
     DockWake dockWake_;        // a button wakes a docked, sleeping device (CU-W40-D7-4)
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)

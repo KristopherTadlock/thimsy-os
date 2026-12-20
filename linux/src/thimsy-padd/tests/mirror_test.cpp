@@ -242,3 +242,169 @@ TEST(Mirror, KeysHeldWhenThePadIsAdoptedAreNoPress) {
     EXPECT_EQ(padd_test::fmt(out), Strings{});
     EXPECT_EQ(feed(n, {{EV_KEY, BTN_TL, 0}}), Strings{});
 }
+
+// An xpad pad: triggers are ABS_Z/ABS_RZ only, no BTN_TL2/BTN_TR2 (parity-10).
+SourceCaps xpadCaps(int32_t triggerMax = 255) {
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR,
+              BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR};
+    AbsInfo stick;
+    stick.min = -32768;
+    stick.max = 32767;
+    AbsInfo trigger;
+    trigger.min = 0;
+    trigger.max = triggerMax;
+    c.abs[ABS_X] = stick;
+    c.abs[ABS_Y] = stick;
+    c.abs[ABS_Z] = trigger;
+    c.abs[ABS_RX] = stick;
+    c.abs[ABS_RY] = stick;
+    c.abs[ABS_RZ] = trigger;
+    return c;
+}
+
+TEST(Mirror, AxisOnlyTriggerSendsTheHookASyntheticKeyAndNoGameKey) {
+    Mirror m(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{BTN_TR2};  // the chord withholds it; there is no slot to withhold
+    });
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 127}}), (Strings{"pad ABS_RZ 127", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    // Past half travel: one BTN_TR2 press to the hook, and the mirror emits no EV_KEY for it.
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad ABS_RZ 200", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
+    EXPECT_EQ(m.shown(EV_KEY, BTN_TR2), INT32_MIN);  // never declared
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 96}}), (Strings{"pad ABS_RZ 96", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen.size(), 1u);
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 95}}), (Strings{"pad ABS_RZ 95", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}, {BTN_TR2, false}}));
+}
+
+TEST(Mirror, TriggerChordBlocksTheAxisAtItsRestValue) {
+    Mirror m(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m.setTriggerChord(true, &out);
+    EXPECT_TRUE(out.empty());
+    // Pulled during the chord: the hook hears BTN_TR2 (the hotkey fires), the game reads 0.
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 255}}), Strings{});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
+    EXPECT_EQ(m.shown(EV_ABS, ABS_RZ), 0);
+    m.setTriggerChord(false, &out);
+    EXPECT_TRUE(out.empty());  // still pulled: its tail stays held back
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad ABS_RZ 200", "pad SYN_REPORT 0"}));
+    // Held before the chord: the game's until let go, then the chord's.
+    out.clear();
+    m.setTriggerChord(true, &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad ABS_RZ 255", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 0}}), (Strings{"pad ABS_RZ 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 255}}), Strings{});
+    // A part-pulled trigger is taken by the chord and given back at its value.
+    Mirror n(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
+    EXPECT_EQ(feed(n, {{EV_ABS, ABS_Z, 76}}), (Strings{"pad ABS_Z 76", "pad SYN_REPORT 0"}));
+    out.clear();
+    n.setTriggerChord(true, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));
+    out.clear();
+    n.setTriggerChord(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_Z 76", "pad SYN_REPORT 0"}));
+}
+
+TEST(Mirror, TriggerScaleUsesThePadsOwnRange) {
+    // An Xbox One pad's triggers are 0..1023: half travel is 512 there, not 128.
+    Mirror m(xpadCaps(1023), kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    feed(m, {{EV_ABS, ABS_RZ, 511}});
+    EXPECT_TRUE(seen.empty());
+    feed(m, {{EV_ABS, ABS_RZ, 512}});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
+    feed(m, {{EV_ABS, ABS_RZ, 384}});  // three eighths of 1023, still held
+    EXPECT_EQ(seen.size(), 1u);
+    feed(m, {{EV_ABS, ABS_RZ, 300}});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}, {BTN_TR2, false}}));
+}
+
+TEST(Mirror, ATriggerWithItsOwnKeyGetsNoSyntheticEdgeButIsBlocked) {
+    Mirror m(ds4(), kTagXbox);  // BTN_TR2 and ABS_RZ both
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m.setTriggerChord(true, &out);
+    // The pad's own key edge is the hook's; the axis still reads 0 for the game.
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_TR2, 1}, {EV_ABS, ABS_RZ, 255}}),
+              (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
+    EXPECT_EQ(m.shown(EV_ABS, ABS_RZ), 0);
+}
+
+TEST(Mirror, DropReleasesTheSyntheticTriggerKey) {
+    Mirror m(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    feed(m, {{EV_ABS, ABS_RZ, 255}});
+    std::vector<OutEvent> out;
+    m.drop(&out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_RZ 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}, {BTN_TR2, false}}));
+}
+
+TEST(Mirror, AnAdoptedTriggerIsHeldFromBefore) {
+    Mirror m(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m.setTriggerChord(true, &out);  // a chord is already on when the pad arrives here
+    m.sync({}, {{ABS_RZ, 200}}, &out, /*adopt=*/true);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_RZ 200", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 0}}), (Strings{"pad ABS_RZ 0", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 200}}), Strings{});  // pulled afresh: the chord's
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
+}
+
+// A pad with both ABS_Z and ABS_BRAKE for the left trigger: either axis fires the synthetic
+// key, and both are held back in a chord.
+TEST(Mirror, BothTriggerAxesOfASideFeedTheGate) {
+    SourceCaps c = xpadCaps();
+    AbsInfo brake;
+    brake.min = 0;
+    brake.max = 255;
+    c.abs[ABS_BRAKE] = brake;
+    Mirror m(c, kTagXbox, android::bmap::PadCodes::XInput);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m.setTriggerChord(true, &out);
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_BRAKE, 255}}), Strings{});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}}));
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_Z, 255}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_BRAKE, 0}}), Strings{});  // ABS_Z still holds it
+    EXPECT_EQ(seen.size(), 1u);
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_Z, 0}}), Strings{});
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL2, true}, {BTN_TL2, false}}));
+}

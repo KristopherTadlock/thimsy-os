@@ -146,6 +146,12 @@ bool Chords::functionHeld() const {
     return false;
 }
 
+bool Chords::triggerChord() const {
+    if (!game_ || shown_ || !cfg_.hotkeysEnabled) return false;
+    if (cfg_.fnToSystem && functionHeld()) return true;
+    return combo_.armed && cfg_.bindings;
+}
+
 bool Chords::physFunctionHeld() const {
     for (const auto& c : held_) {
         for (uint16_t k : c.second) {

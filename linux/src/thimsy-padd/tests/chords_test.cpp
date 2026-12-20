@@ -1101,3 +1101,69 @@ TEST(ChordConfig, ThePackagesKeys) {
     EXPECT_FALSE(thimsy::padd::isWatched(thimsy::padd::kFnKey));      // padd writes it
     EXPECT_FALSE(thimsy::padd::isWatched(thimsy::padd::kActionKey));  // nobody acts on it since PADD-ROUTER
 }
+
+// parity-10: whether a trigger chord is on (core/TriggerGate.h's gate), Android's
+// triggerChordAllowed: over a game, menu hidden, Universal Hotkeys on, and a function button
+// held and the system's, or the combo armed with Controller Bindings on.
+TEST_F(ChordsTest, TriggerChordFollowsTheFunctionButton) {
+    EXPECT_FALSE(chords.triggerChord());
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(chords.triggerChord());
+    chords.setMenuShown(true);
+    EXPECT_FALSE(chords.triggerChord());  // the menu is up: intercept centres the axes
+    chords.setMenuShown(false);
+    EXPECT_TRUE(chords.triggerChord());
+    key(kPad, BTN_MODE, false, 100);
+    EXPECT_FALSE(chords.triggerChord());
+    // No game: nothing.
+    key(kPad, BTN_MODE, true, 200);
+    chords.setGameRunning(false);
+    EXPECT_FALSE(chords.triggerChord());
+}
+
+TEST_F(ChordsTest, TriggerChordNeedsUniversalHotkeysAndTheSystemFunctionButton) {
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_FALSE(chords.triggerChord());
+    key(kPad, BTN_MODE, false, 100);
+    // Toolbox's switch off: the function button is the game's, so it blocks nothing.
+    c = chords.config();
+    c.hotkeysEnabled = true;
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 200);
+    EXPECT_FALSE(chords.triggerChord());
+}
+
+TEST_F(ChordsTest, TriggerChordWhileTheComboIsArmed) {
+    key(kPad, BTN_SELECT, true, 0);
+    EXPECT_FALSE(chords.triggerChord());
+    key(kPad, BTN_START, true, 50);
+    EXPECT_TRUE(chords.comboArmed());
+    EXPECT_TRUE(chords.triggerChord());
+    key(kPad, BTN_START, false, 100);
+    key(kPad, BTN_SELECT, false, 100);
+    EXPECT_FALSE(chords.triggerChord());
+    // A trigger pulled before the combo keeps it from arming (hkcombo's rule for any held
+    // button, the synthetic BTN_TR2 among them), so no block either.
+    key(kPad, BTN_TR2, true, 200);
+    key(kPad, BTN_SELECT, true, 250);
+    key(kPad, BTN_START, true, 300);
+    EXPECT_FALSE(chords.comboArmed());
+    EXPECT_FALSE(chords.triggerChord());
+}
+
+TEST_F(ChordsTest, ControllerBindingsGatesTheCombosBlockNotTheFunctionButtons) {
+    ChordConfig c = chords.config();
+    c.bindings = false;
+    chords.setConfig(c);
+    key(kPad, BTN_SELECT, true, 0);
+    key(kPad, BTN_START, true, 50);
+    EXPECT_FALSE(chords.triggerChord());
+    key(kPad, BTN_START, false, 100);
+    key(kPad, BTN_SELECT, false, 100);
+    key(kPad, BTN_MODE, true, 200);
+    EXPECT_TRUE(chords.triggerChord());
+}

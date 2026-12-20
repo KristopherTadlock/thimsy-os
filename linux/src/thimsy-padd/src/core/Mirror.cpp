@@ -42,6 +42,34 @@ Mirror::Mirror(const SourceCaps& caps, int faceTag, android::bmap::PadCodes code
         x.rule = positionalAxis(a.first, caps_);
         axes[a.first] = x;
     }
+    // The trigger gate: each side's primary axis as mergedRoutes picks it (ABS_Z/ABS_RZ when
+    // the pad has ABS_RX, else ABS_BRAKE/ABS_GAS), and whether the pad has its key.
+    const bool rx = caps_.abs.count(ABS_RX) > 0;
+    const uint16_t primary[2] = {static_cast<uint16_t>(rx ? ABS_Z : ABS_BRAKE),
+                                 static_cast<uint16_t>(rx ? ABS_RZ : ABS_GAS)};
+    const uint16_t keyCode[2] = {BTN_TL2, BTN_TR2};
+    TriggerSide sides[2];
+    const uint16_t secondary[2] = {ABS_BRAKE, ABS_GAS};
+    for (int t = 0; t < 2; ++t) {
+        auto it = caps_.abs.find(primary[t]);
+        if (it == caps_.abs.end()) {
+            it = caps_.abs.find(secondary[t]);
+            if (it == caps_.abs.end()) continue;
+            triggerAxis_[t] = secondary[t];
+        } else {
+            triggerAxis_[t] = primary[t];
+            auto it2 = caps_.abs.find(secondary[t]);
+            if (it2 != caps_.abs.end()) {
+                triggerAxis2_[t] = secondary[t];
+                triggerRange2_[t] = resolveRange(Calibration{}, &it2->second, false, true);
+            }
+        }
+        triggerRange_[t] = resolveRange(Calibration{}, &it->second, false, true);
+        sides[t].present = true;
+        sides[t].hasKey = caps_.keys.count(keyCode[t]) > 0;
+        sides[t].keyCode = keyCode[t];
+    }
+    gate_.configure(sides[0], sides[1]);
     xform_.setDevice(caps_.keys, axes, codes_);
 }
 
@@ -50,6 +78,20 @@ std::vector<int32_t> Mirror::neutral() const {
     v.reserve(slots_.size());
     for (const Slot& s : slots_) v.push_back(s.neutral);
     return v;
+}
+
+int Mirror::triggerSideOf(uint16_t code) const {
+    if (!isTriggerOf(code, caps_)) return -1;
+    return (code == ABS_Z || code == ABS_BRAKE) ? 0 : 1;
+}
+
+void Mirror::triggerMoved(int t, uint16_t code, int32_t raw, bool adopt) {
+    if (triggerAxis_[t] == code) triggerValue_[t] = scaleTrigger(triggerRange_[t], raw);
+    else if (triggerAxis2_[t] == code) triggerValue2_[t] = scaleTrigger(triggerRange2_[t], raw);
+    else return;
+    const int v = std::max(triggerValue_[t], triggerValue2_[t]);
+    if (adopt) gate_.adopt(t, v);
+    else gate_.onAxis(t, v, nullptr);
 }
 
 void Mirror::apply(const SourceEvent& ev) {
@@ -64,7 +106,10 @@ void Mirror::apply(const SourceEvent& ev) {
         }
         // 2 is autorepeat: the held state already says it.
     } else if (ev.type == EV_ABS) {
-        if (caps_.abs.count(ev.code)) abs_[ev.code] = ev.value;
+        if (!caps_.abs.count(ev.code)) return;
+        abs_[ev.code] = ev.value;
+        const int t = triggerSideOf(ev.code);
+        if (t >= 0) triggerMoved(t, ev.code, ev.value, false);
     }
 }
 
@@ -77,7 +122,10 @@ std::vector<int32_t> Mirror::desired() const {
     }
     for (const auto& a : abs_) {
         auto it = slotIndex_.find({EV_ABS, a.first});
-        if (it != slotIndex_.end()) v[it->second] = a.second;
+        if (it == slotIndex_.end()) continue;
+        const int t = triggerSideOf(a.first);
+        // A trigger the chord has reads at its rest value, in the pad's own range.
+        v[it->second] = (t >= 0 && gate_.blocked(t)) ? slots_[it->second].neutral : a.second;
     }
     if (swap_) {
         // By position, in the pad's codes: bottom with right, top with left.
@@ -99,6 +147,10 @@ void Mirror::noteEdges() {
     std::set<uint16_t> now;
     for (uint16_t c : held_) {
         if (!adopted_.count(c)) now.insert(c);
+    }
+    // A synthetic trigger key (core/TriggerGate.h): the hook's only, never a slot.
+    for (int t = 0; t < 2; ++t) {
+        if (gate_.syntheticDown(t)) now.insert(gate_.keyCode(t));
     }
     std::vector<KeyEdge> edges;
     for (uint16_t c : physical_) {
@@ -210,6 +262,23 @@ void Mirror::sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, i
     for (const auto& a : abs) {
         if (caps_.abs.count(a.first)) abs_[a.first] = a.second;
     }
+    for (int t = 0; t < 2; ++t) {
+        // Held when the mirror takes the pad: held from before, unseen by the hook, as an
+        // adopted key is. A resync's value is an ordinary move.
+        bool moved = false;
+        for (int axis : {triggerAxis_[t], triggerAxis2_[t]}) {
+            if (axis < 0) continue;
+            auto it = abs.find(static_cast<uint16_t>(axis));
+            if (it == abs.end()) continue;
+            if (axis == triggerAxis_[t]) triggerValue_[t] = scaleTrigger(triggerRange_[t], it->second);
+            else triggerValue2_[t] = scaleTrigger(triggerRange2_[t], it->second);
+            moved = true;
+        }
+        if (!moved) continue;
+        const int v = std::max(triggerValue_[t], triggerValue2_[t]);
+        if (adopt) gate_.adopt(t, v);
+        else gate_.onAxis(t, v, nullptr);
+    }
     if (adopt) {
         // The pad's place changed with these held (an unmerge, a reassignment, the Merge Controllers row
         // pressed on this pad): the device it left let them go, and they are no press here, to the
@@ -230,6 +299,13 @@ void Mirror::drop(std::vector<OutEvent>* out) {
     suppressed_.clear();
     adopted_.clear();
     abs_.clear();
+    // The synthetic trigger keys are let go with the rest: noteEdges' difference is the
+    // release the hook hears, so a lost pad never leaves L2/R2 held in Chords.
+    gate_.releaseKeys(nullptr);
+    for (int t = 0; t < 2; ++t) {
+        triggerValue_[t] = triggerValue2_[t] = 0;
+        gate_.onAxis(t, 0, nullptr);
+    }
     flush(out);
 }
 
@@ -245,6 +321,13 @@ void Mirror::setSwap(bool on, std::vector<OutEvent>* out) {
     if (on == swap_) return;
     swap_ = on;
     flush(out);
+}
+
+void Mirror::setTriggerChord(bool on, std::vector<OutEvent>* out) {
+    if (on == gate_.chord()) return;
+    std::vector<std::pair<int, int>> outputs;
+    gate_.setChord(on, &outputs);
+    flush(out);  // the axes it took go to rest, or come back, in one batch
 }
 
 int32_t Mirror::shown(uint16_t type, uint16_t code) const {

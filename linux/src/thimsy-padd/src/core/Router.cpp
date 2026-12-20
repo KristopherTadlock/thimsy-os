@@ -84,6 +84,7 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_.reset(new Merger(spec_, caps, /*mergeRoom=*/true));
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(hookFor(Chords::kBuiltIn));
+    { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
     // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
     // has no right stick.
     mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
@@ -303,6 +304,7 @@ void Router::startMirror(int id, int player) {
     p.core->setSwap(storeSwap(), &none);
     p.core->setIntercept(intercept_, &none);
     p.core->setXform(xformConfigFrom([this](const std::string& k) { return host_->get(k); }), &none);
+    p.core->setTriggerChord(triggerChord_, &none);  // before the adopting sync below
     // What the pad holds now: a button held as it came here (from Thimsy Gamepad, an old number, or
     // the row pressed on this pad) is no press on its new mirror (adopt).
     std::set<uint16_t> keys;
@@ -642,6 +644,7 @@ void Router::setIntercept(bool on) {
         if (!out.empty()) host_->mirrorEvents(p.second.player, out);
     }
     chords_.setMenuShown(on);
+    propagateTriggerChord();  // the menu shown or hidden ends or resumes a trigger chord
     hot_.setHeld(on, asleep_, now_, &hotOut_);
     // The menu took the pad (a summon or a lease request, the Power-hold raise among them): a
     // key_hold key is let go, as Android lets one go whenever the Quick Menu opens (HOTKEYS.md "Held
@@ -762,6 +765,23 @@ std::string Router::padIdentity(int player) const {
     return std::string(ids) + "::" + n.name;
 }
 
+void Router::propagateTriggerChord() {
+    const bool on = chords_.triggerChord();
+    if (on == triggerChord_) return;
+    triggerChord_ = on;
+    if (merger_) {
+        std::vector<OutEvent> out;
+        merger_->setTriggerChord(on, &out);
+        if (!out.empty()) emitPad(out);
+    }
+    for (auto& p : pads_) {
+        if (!p.second.core) continue;
+        std::vector<OutEvent> out;
+        p.second.core->setTriggerChord(on, &out);
+        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
+    }
+}
+
 void Router::runActions() {
     // The hotkey layer's state changes no key brought (a game started or ended, the menu opened, a
     // pad went): the function button's state among them (Chords::tick).
@@ -831,6 +851,7 @@ void Router::runActions() {
                 break;
         }
     }
+    propagateTriggerChord();
     runButtonActions();
     flushHotkeys();
     // Start+Select LED: only a change is written, and nothing while the setting is off.

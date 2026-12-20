@@ -255,6 +255,12 @@ class Chords {
     int64_t nextDeadlineNs() const;
     // The hotkey combo is armed (tests).
     bool comboArmed() const { return combo_.armed; }
+    // A trigger chord is on now: padd acts over a game with the menu hidden, Universal
+    // Hotkeys on, and either a function button held and the system's (Toolbox's switch), or
+    // the hotkey combo armed with Controller Bindings on. Android's triggerChordAllowed
+    // exactly: Controller Bindings gates the combo's block, not the function button's. The
+    // Router tells every Merger and Mirror when this changes (core/TriggerGate.h).
+    bool triggerChord() const;
     // The function button's state last sent (a Function action), tests.
     bool functionShown() const { return fnShown_; }
 
