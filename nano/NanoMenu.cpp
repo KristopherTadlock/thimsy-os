@@ -104,6 +104,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
+#include "platform/seams/Hud.h"          // the bar over a game (parity-08)
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
 #include "platform/seams/ControlCenter.h"   // the bottom panel's digitizer (CU-DUAL-PANEL-7)
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
@@ -4157,6 +4158,7 @@ if (sRingPrimedCount >= 2) {
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
                 bannerParkedTick();   // an app's toast or a notice over the app, layer only (NanoMenuRender.cpp)
+                hudParkedTick();      // the volume/brightness bar over the game (parity-08)
                 // A platform that lights a two-panel device's bottom panel itself (Linux's overlay on its lease,
                 // CU-DUAL-PANEL-7): whether the overlay holds it now, which render()'s dualPanelTick asks
                 // only while the overlay draws. Android's poll never reports a change.
@@ -4464,9 +4466,26 @@ if (sRingPrimedCount >= 2) {
                 // we never miss a state change the wait did not observe.
                 static const prop_info* sShowPi = nullptr;
                 static uint32_t sShowSerial = 0;
+                static uint32_t sGlobalSerial = 0;
                 if (!sShowPi)
                     sShowPi = __system_property_find("sys.gammaos.nano.show_overlay");
-                if (sShowPi) {
+                // The wait's timeout: 250 ms, or sooner for a live bar's deadline or a draw the
+                // 30/s cap held back (parity-08), so the bar goes on time and a held step shows.
+                int64_t waitMs = 250;
+                if (mHudParkedUntilMs > 0) {
+                    const int64_t nowMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
+                    int64_t left = mHudParkedUntilMs - nowMs;
+                    if (mHudDrawPending) left = std::min(left, mHudLastDrawMs + 33 - nowMs);
+                    waitMs = std::max<int64_t>(1, std::min(waitMs, left));
+                }
+                if (nanoseam::hud::present()) {
+                    // Linux (parity-08): the global serial, so a volume or brightness step (and a
+                    // power hold, plan item 5) wakes the parked overlay at once, not at the 250 ms
+                    // re-poll. Each wake is a few key reads; the throttles below are time-based, so
+                    // the heavier work keeps its old rate. The firmware keeps the show_overlay wait.
+                    struct timespec to = { (time_t)(waitMs / 1000), (long)(waitMs % 1000) * 1000000L };
+                    __system_property_wait(nullptr, sGlobalSerial, &sGlobalSerial, &to);
+                } else if (sShowPi) {
                     // Block until the property's serial advances past the last one
                     // we observed (or 250ms). sShowSerial starts at 0, so the first
                     // wait returns at once and hands back the live serial via the
@@ -4492,15 +4511,23 @@ if (sRingPrimedCount >= 2) {
                 // wakes ~every 250ms) so the foreground-package dumpsys probe does not
                 // steal CPU from the running game.
                 {
-                    static unsigned sParkOrientCounter = 0;
-                    if ((sParkOrientCounter++ & 3u) == 0) orientationTick();
+                    // Time-throttled, not counted (parity-08): the global-serial wait above may
+                    // wake this loop far oftener than every 250 ms.
+                    static int64_t sParkOrientAtMs = 0;
+                    const int64_t nowMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
+                    if (nowMs >= sParkOrientAtMs) {
+                        sParkOrientAtMs = nowMs + 1000;
+                        orientationTick();
+                    }
                 }
                 // Dual screen: a monitor plugged in or out behind the game, checked about once a
                 // second, and the displays followed. Nothing is raised for it (owner, 2026-12-08: no
                 // Quick Menu by itself on a plug-in; the game keeps the controller, NanoInputMode.h).
                 {
-                    static unsigned sParkDisplayCounter = 0;
-                    if ((sParkDisplayCounter++ & 3u) == 0) {   // ~1 s
+                    static int64_t sParkDisplayAtMs = 0;   // time-throttled (parity-08), as above
+                    const int64_t nowMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
+                    if (nowMs >= sParkDisplayAtMs) {   // ~1 s
+                        sParkDisplayAtMs = nowMs + 1000;
                         std::vector<uint64_t> ids;
                         for (const PhysicalDisplayId& id : SurfaceComposerClient::getPhysicalDisplayIds())
                             ids.push_back(id.value);
@@ -4508,9 +4535,7 @@ if (sRingPrimedCount >= 2) {
                                 android::base::GetProperty("persist.gammaos.display.mode", "docked");
                         mParkIds = std::move(ids);
                         mParkMode = mode;
-                    }
-                    if ((sParkDisplayCounter & 3u) == 1 && (mDualPanel || mParkMode == "dual")) {   // the same pass
-                        followDisplay0();
+                        if (mDualPanel || mParkMode == "dual") followDisplay0();
                     }
                 }
                 panelAppTick();   // dual screen: the panel's app exiting while a game runs

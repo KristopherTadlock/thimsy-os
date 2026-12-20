@@ -1693,7 +1693,8 @@ class SessionPower(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "70:ok", what="the volume request")
         wait_for(lambda: any(c.endswith(" 40%") for c in self.ran("amixer")), what="amixer at 40 %")
         wait_for(lambda: "persist.gammaos.nano.volume=8" in persist(), what="the mirror after the request")
-        self.assertEqual(self.prop("sys.thimsy.hud.volume"), hud)
+        self.assertEqual(self.prop("sys.thimsy.hud.volume"), hud)   # no bar for the slider (parity-08)
+        self.assertEqual(self.prop("sys.thimsy.hud.brightness"), "")
 
     def test_03_function_and_volume_step_the_brightness_over_a_game(self):
         game = subprocess.Popen(["sleep", "60"], start_new_session=True)
@@ -1710,6 +1711,8 @@ class SessionPower(SessionCase):
             wait_for(lambda: self.prop("sys.thimsy.padd.fn_used") not in ("", used), what="fn_used written")
             wait_for(lambda: "persist.gammaos.nano.brightness=126" in
                      self.r.read("/storage/.config/thimsy/persist.props"), what="Nano's brightness record")
+            # Parity-08: the step's level for the parked overlay's bar over the game.
+            self.assertEqual(self.prop("sys.thimsy.hud.brightness"), "126")
             self.assertEqual(len(self.ran("amixer")), amixer)   # the volume did not move
             self.set_prop("sys.thimsy.padd.fn", "0")
             self.keys("event1", "KEY_VOLUMEDOWN 1\nKEY_VOLUMEDOWN 0\n")

@@ -148,7 +148,8 @@ listed under System modules.
 | `sys.thimsy.boot.reason` | `S00base`, from the kernel command line's `thimsy.boot_reason=` | `charger` when a charger switched the device on (U-Boot's `boot.cmd`); unset on every other boot. The `Charge` module reads it at its start (Charge screen, below). |
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
 | `sys.thimsy.session.done` | session | Answers to requests, above. |
-| `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's slider. |
+| `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's bar over a game (parity-08; the parked overlay reads it through the Hud seam). The Control Center's volume request writes no HUD key: its slider is its own bar. |
+| `sys.thimsy.hud.brightness` | session | The new brightness level (1 to 255, Nano's scale) after a function + Volume step, for Nano's bar over a game (parity-08). |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |

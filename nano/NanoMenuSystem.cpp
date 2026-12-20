@@ -265,7 +265,7 @@ void NanoMenu::renderBrightnessBar() {
     }
 
     // DSi / Minima draw the themed HUD; XMB keeps the shared flat system slider (top slot).
-    if (mNdsTheme || mMinimaTheme) {
+    if ((mNdsTheme || mMinimaTheme) && !mHudParkedDraw) {   // parked: the flat slider (parity-08)
         renderThemedSliderHud(false, mBrightness * 100 / 255, 0);
         return;
     }
@@ -329,7 +329,7 @@ void NanoMenu::renderVolumeBar() {
     int pct = (mMaxVolume > 0) ? (mVolume * 100 / mMaxVolume) : 0;
     int slot = mShowBrightnessBar ? 1 : 0;
     // DSi / Minima draw the themed HUD; XMB keeps the shared flat system slider.
-    if (mNdsTheme || mMinimaTheme) {
+    if ((mNdsTheme || mMinimaTheme) && !mHudParkedDraw) {   // parked: the flat slider (parity-08)
         renderThemedSliderHud(true, pct, slot);
         return;
     }

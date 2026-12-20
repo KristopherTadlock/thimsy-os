@@ -107,6 +107,9 @@ constexpr const char* kKeyMediaState = "sys.gammaos.nano.media.state";
 constexpr const char* kKeyMediaKind = "sys.gammaos.nano.media.kind";
 constexpr const char* kKeyVolumesSerial = "sys.thimsy.volumes.serial";
 constexpr const char* kKeyHudVolume = "sys.thimsy.hud.volume";
+// The brightness twin (parity-08): the new level (1-255, Nano's scale) after a brightness step,
+// for the parked overlay's bar over a game.
+constexpr const char* kKeyHudBrightness = "sys.thimsy.hud.brightness";
 constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
 // SESSION-POWER (DECISIONS.md CU-SESSION-POWER).
 // Set first by every shutdown the session runs (OA-17), before the game is closed.
@@ -1558,6 +1561,7 @@ void Session::stepBrightnessKey(int dir) {
         log("brightness key: " + result);
         return;
     }
+    store_->set(kKeyHudBrightness, std::to_string(next));   // parity-08: the bar over the game
     // Kept in Nano's record once the keys rest (flushPersist), as the volume is.
     pendingBrightness_ = next;
     persistBrightnessAt_ = monoNow() + kPersistRestMs;
