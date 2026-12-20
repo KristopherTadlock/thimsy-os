@@ -12,6 +12,9 @@ CONFIG_FEATURE_IP_LINK=y
 CONFIG_FEATURE_IP_ROUTE=y
 CONFIG_UDHCPC=y
 CONFIG_FEATURE_UDHCPC_ARPING=y
+# USB Debugging (parity-14): the session's Usb module serves the one computer
+# on the gadget's NCM link (10.73.0.2) with udhcpd.
+CONFIG_UDHCPD=y
 
 # D40time: "ntpd -n -p SERVER ...".
 CONFIG_NTPD=y

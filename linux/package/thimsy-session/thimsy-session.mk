@@ -52,4 +52,14 @@ define THIMSY_SESSION_NANO_HEADERS_UNPACK
 endef
 THIMSY_SESSION_POST_RSYNC_HOOKS += THIMSY_SESSION_NANO_HEADERS_UNPACK
 
+# USB Debugging and Wireless Debugging are SSH (parity-14): the Debug module
+# ships in the session, so the usb-debugging feature marker ships with it.
+# The rows still gate on the port (sys.thimsy.usb.supported) and on Wi-Fi
+# existing (sys.thimsy.net.wifi).
+define THIMSY_SESSION_USB_DEBUGGING_MARKER
+	mkdir -p $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/usb-debugging
+endef
+THIMSY_SESSION_POST_INSTALL_TARGET_HOOKS += THIMSY_SESSION_USB_DEBUGGING_MARKER
+
 $(eval $(cmake-package))

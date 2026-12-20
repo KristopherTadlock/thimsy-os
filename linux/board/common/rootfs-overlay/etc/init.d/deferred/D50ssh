@@ -2,7 +2,9 @@
 # D50ssh: SSH, dropbear run per connection by BusyBox tcpsvd.
 # SPDX-License-Identifier: MIT
 #
-# The switch is persist.thimsy.ssh.enabled: on by default in dev images
+# The switches (parity-14) are persist.thimsy.ssh.enabled (Wireless
+# Debugging) and persist.thimsy.usb.debug (USB Debugging): either starts SSH.
+# persist.thimsy.ssh.enabled is on by default in dev images
 # (ro.thimsy.build.type=dev), off in release images until the user turns it
 # on (decision OA-3). Root logs in with a password or with a key in
 # /root/.ssh/authorized_keys (S00base binds root's home from the data
@@ -224,12 +226,16 @@ start)
 	type=$BUILD_PROP_OUT
 	default=0
 	[ "$type" = dev ] && default=1
-	thimsy_persist persist.thimsy.ssh.enabled $default
-	[ "$PERSIST_OUT" = 1 ] || exit 0
+	ssh_wanted() {
+		thimsy_persist persist.thimsy.ssh.enabled $default
+		[ "$PERSIST_OUT" = 1 ] && return 0
+		thimsy_persist persist.thimsy.usb.debug 0
+		[ "$PERSIST_OUT" = 1 ]
+	}
+	ssh_wanted || exit 0
 	take_lock
-	# A stop may have run (and the switch gone off) while this waited.
-	thimsy_persist persist.thimsy.ssh.enabled $default
-	[ "$PERSIST_OUT" = 1 ] || exit 0
+	# A stop may have run (and the switches gone off) while this waited.
+	ssh_wanted || exit 0
 	pid_of "$PIDFILE" "$TCPSVD_NAME" && exit 0
 	if ! command -v "$TCPSVD" > /dev/null 2>&1; then
 		thimsy_warn $TAG "SSH is on, but tcpsvd is not on this image"

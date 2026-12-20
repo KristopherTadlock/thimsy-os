@@ -580,7 +580,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `RebootAndroid` | never | no Android home |
 | `OtaUpdate` | marker `ota-update` | UPDATER: thimsy-update (OA-16) |
 | `Mtp` | runtime key `sys.thimsy.usb.supported` | MTP-A: the session's USB gadget |
-| `TypecRole` | runtime key `sys.thimsy.usb.typec` | TYPEC: a Type-C port whose role the session sets |
+| `TypecRole` | runtime key `sys.thimsy.usb.typec` | Recorded exception on the ARC; no writer of the role keys until a device with a Type-C controller (parity-14) |
 | `MediaPlayback` | define `NANO_FEATURE_MEDIA` | MEDIA-CORE: NANO_WITH_MEDIA (OA-24) |
 | `CpuProfiles` | hook action `perf-max` | SESSION-SYS: the family hook's perf-<mode> actions |
 | `Dnd` | never | no notification service |
@@ -617,8 +617,9 @@ A derived key is written only when the block yields it; a block that is absent w
 | `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output (the common overlay's marker; thimsy-session reads the key; CU-AUDIO-BT-6) |
 | `Bfi` | marker `bfi` | BFI: the plane hook's black frames |
 | `RefreshLock` | marker `refresh-lock` | PLANE-DISPLAY installs it with the hook's half; Nano's half is DISPLAY-2's (CU-DISPLAY-2-9) |
-| `UsbDebugging` | marker `usb-debugging` | MTP-B: the adbd package |
-| `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | MTP-B: the controller's role switch |
+| `UsbDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.usb.supported` | DEBUG: SSH over the gadget's NCM link (parity-14, CU-PARITY-14) |
+| `WirelessDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.net.wifi` | DEBUG: SSH over Wi-Fi on an allowed network (parity-14) |
+| `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | Recorded exception on the ARC (fixed role, no Type-C controller); contract for a later device in linux/docs/session.md (parity-14) |
 | `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` | TOUCH-VIZ, where device.json's `touch.present` is true |
 | `ExternalDisplay` | runtime key `sys.thimsy.display.external` | DISP-OUT: Nano on the external output |
 | `StayAwake` | marker `stay-awake` | IDLE |

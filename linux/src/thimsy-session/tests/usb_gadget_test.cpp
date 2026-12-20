@@ -5,6 +5,7 @@
 // device.json's gadget block, the sixteen slots and which drive takes which, the messages a slot
 // change needs, umtprd.conf, the hashed serial, and the connection's life: after Nano's first
 // frame, one responder per connection, the bind window, the back-off, unplug, chargers and sleep.
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -680,4 +681,36 @@ TEST(UsbConnection, AUdcCableSourcesResponderThatEndsIsStartedAgainAfterTheBackO
     EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
     c.started(0, 1300);
     EXPECT_EQ(c.nextDeadline(), 1300 + retryDelay(2));
+}
+
+TEST(UsbDebug, GadgetPlan) {
+    const GadgetPlan off = gadgetPlan(false);
+    EXPECT_EQ(off.functions, std::vector<std::string>{"ffs.mtp"});
+    EXPECT_EQ(off.productId, 0x0100u);
+    EXPECT_STREQ(off.configuration, "MTP");
+    const GadgetPlan on = gadgetPlan(true);
+    EXPECT_EQ(on.functions, (std::vector<std::string>{"ffs.mtp", "ncm.usb0"}));
+    EXPECT_EQ(on.productId, 0x0104u);
+    EXPECT_STREQ(on.configuration, "MTP + Debug");
+    EXPECT_STREQ(debugState(false, true), "off");
+    EXPECT_STREQ(debugState(true, false), "waiting");
+    EXPECT_STREQ(debugState(true, true), "up");
+    const std::string conf = renderUdhcpdConf();
+    EXPECT_NE(conf.find("start 10.73.0.2"), std::string::npos);
+    EXPECT_NE(conf.find("interface usb0"), std::string::npos);
+    EXPECT_NE(conf.find("max_leases 1"), std::string::npos);
+}
+
+TEST(UsbDebug, TogglingRestartsAConnectionThatIsUp) {
+    Connection c(true, true);
+    c.setReady(0);
+    c.take();
+    c.started(500, 0);
+    c.tick(kBindFirstMs);
+    c.take();
+    c.bindDone(BindResult::Ok, kBindFirstMs);
+    c.restart(1000);   // USB Debugging toggled: unbind, stop, start again
+    const std::vector<Act> acts = c.take();
+    EXPECT_NE(std::find(acts.begin(), acts.end(), Act::Unbind), acts.end());
+    EXPECT_NE(std::find(acts.begin(), acts.end(), Act::StopResponder), acts.end());
 }

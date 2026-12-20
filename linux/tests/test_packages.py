@@ -1531,5 +1531,24 @@ class Fragments(unittest.TestCase):
         self.assertIn("--family=qemu-aarch64-virt", qemu)
 
 
+class Parity14Markers(unittest.TestCase):
+    """Parity-14: thimsy-session installs the usb-debugging marker (its Debug
+    module ships), and rk3566's kernel fragment has the NCM function."""
+
+    def test_session_installs_the_marker(self):
+        mk = (LINUX / "package/thimsy-session/thimsy-session.mk").read_text(encoding="utf-8")
+        self.assertIn("usr/share/thimsy/features/usb-debugging", mk)
+        self.assertIn("THIMSY_SESSION_POST_INSTALL_TARGET_HOOKS", mk)
+
+    def test_ncm_in_the_rk3566_fragment_and_pinned(self):
+        frag = (LINUX / "board/rk3566/linux.d/usb-debug.fragment").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_USB_CONFIGFS_NCM=y", frag.splitlines())
+        self.assertIn("CONFIG_USB_F_NCM=y", frag.splitlines())
+        pin = (LINUX / "tools/thimsy-import/kernel-critical.d/mtp.conf").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_USB_CONFIGFS_NCM=y", pin.splitlines())
+        bb = (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8")
+        self.assertIn("CONFIG_UDHCPD=y", bb.splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,6 @@
+# USB Debugging (parity-14): SSH over a CDC NCM function beside MTP in the
+# session's configfs gadget. Built in (nothing loads modules on hotplug);
+# kernel-critical.d/mtp.conf pins both.
+# SPDX-License-Identifier: MIT
+CONFIG_USB_CONFIGFS_NCM=y
+CONFIG_USB_F_NCM=y

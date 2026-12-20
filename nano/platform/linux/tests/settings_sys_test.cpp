@@ -211,7 +211,8 @@ TEST_F(SysTest, PerformanceFollowsTheHookAndBatterySaverIsHidden) {
     EXPECT_EQ(prop("low_power"), "<unset>");   // nothing kept under Android's name
 }
 
-// W40-C9, the owner's Linux settings split: developer options, Battery Saver, Do Not Disturb,
+// W40-C9, the owner's Linux settings split (USB/Wireless Debugging reversed by parity-14, in
+// settings_usb_test): developer options, Battery Saver, Do Not Disturb,
 // Location and Deep Sleep Mode are Android's alone, so their rows stay hidden on Linux even with
 // every marker the features near them install (touch-viz, usb-debugging, stay-awake) and the
 // family hook's profiles.
@@ -228,8 +229,6 @@ TEST_F(SysTest, AndroidOnlyRowsStayHidden) {
                          Row{SettingSource::kGlobal, "transition_animation_scale"},
                          Row{SettingSource::kGlobal, "window_animation_scale"},
                          Row{SettingSource::kGlobal, "animator_duration_scale"},
-                         Row{SettingSource::kGlobal, "adb_enabled"},
-                         Row{SettingSource::kGlobal, "adb_wifi_enabled"},
                          Row{SettingSource::kGlobal, "low_power"},
                          Row{SettingSource::kGlobal, "zen_mode"},
                          Row{SettingSource::kSecure, "location_mode"},

@@ -154,7 +154,7 @@ constexpr Rule kRules[] = {
     {Cap::MultiVolume, marker("multi-volume"), kNone, "AUDIO-BT: a volume per output"},
     {Cap::Bfi, marker("bfi"), kNone, "BFI: the plane hook's black frames"},
     {Cap::RefreshLock, marker("refresh-lock"), kNone, "PLANE-DISPLAY's marker; Nano's mode pick is DISPLAY-2's (CU-DISPLAY-2-9)"},
-    {Cap::UsbDebugging, marker("usb-debugging"), kNone, "MTP-B: the adbd package"},
+    {Cap::UsbDebugging, marker("usb-debugging"), runtimeKey("sys.thimsy.usb.supported"), "DEBUG: SSH over the gadget's NCM link; hidden where the port is not a USB device (parity-14)"},
     {Cap::UsbRoleSwitch, runtimeKey("sys.thimsy.usb.role_switch"), kNone, "MTP-B: the controller's role switch"},
     {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ, where device.json's touch.present is true"},
     {Cap::ExternalDisplay, runtimeKey("sys.thimsy.display.external"), kNone, "DISP-OUT: Nano on the external output"},
@@ -174,6 +174,7 @@ constexpr Rule kRules[] = {
     {Cap::PerAppPadActions, marker("pad-actions"), kNone, "PADD-ACTIONS: the picker lists the emulator definitions (CU-W40-D5-6)"},
     {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
     {Cap::ControlCenter, deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split"), "DUAL-PANEL-b3: the session splits the two panels at a game's launch, the overlay draws on the bottom one's lease (CU-DUAL-PANEL-5, -7)"},
+    {Cap::WirelessDebugging, marker("usb-debugging"), runtimeKey("sys.thimsy.net.wifi"), "DEBUG: SSH over Wi-Fi, where a Wi-Fi interface exists (parity-14)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");

@@ -499,3 +499,15 @@ Round 2 (2026-12-14):
 ## Android and Linux parity (OA-72)
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
+
+### Parity-14 USB/Wireless Debugging (SSH) and Type-C role: written, device checks owed
+
+- [ ] 1. ARC UDC enumeration: the device port enumerates as a USB device on a computer (the M0 check); record the result and remove the guess from device.json. Until then the USB Debugging row gates on `sys.thimsy.usb.supported`.
+- [ ] 2. USB Debugging on with no password/key: the keyboard asks once, then the switch turns on; cancelling leaves it off. No confirm otherwise.
+- [ ] 3. Plugged into a computer: MTP and the NCM link both appear (composite product id); `ssh root@10.73.0.1` works with the set password/key; the computer gets 10.73.0.2 by DHCP.
+- [ ] 4. Toggling USB Debugging while connected restarts the gadget (a copy in flight is interrupted); unplug takes usb0 and udhcpd down.
+- [ ] 5. Wireless Debugging on an untrusted network: the adb_wifi question shows SSID/BSSID; Allow admits SSH, Always trusts across reboots, Deny turns the switch off.
+- [ ] 6. Leaving the Wi-Fi network turns Wireless Debugging off; ssh-gate refuses LAN peers while it is off or untrusted, and the cable peer while USB Debugging is off.
+- [ ] 7. Both switches off: D50ssh stopped; reboot keeps both switches' states.
+- [ ] 8. No USB Controller Switch / Type-C rows on the ARC.
+- [ ] 9. Cube (Android) unchanged: adb rows behave as before.

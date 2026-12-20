@@ -11,6 +11,13 @@
 # fe80::/10, ::1, and IPv4 peers written as ::ffff:a.b.c.d. Anything else,
 # or no address at all, closes the connection without a word. D50ssh does
 # not use the gate when persist.thimsy.ssh.any_network=1.
+#
+# Debugging (parity-14): the USB cable's peer (10.73.0.2 on the gadget's
+# /30) is admitted only while persist.thimsy.usb.debug=1. Any other peer is
+# admitted only while persist.thimsy.ssh.enabled=1 (Wireless Debugging) and
+# the session says the joined network is trusted or allowed
+# (sys.thimsy.ssh.wifi_trusted_now=1, the Debug module). Loopback stays
+# admitted: it is the device itself. Fails closed when a key is missing.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 # lan_peer ADDR: true when ADDR (no port, lower case) is on the local network.
@@ -49,5 +56,24 @@ case $peer in
 esac
 peer=${peer%%\%*}
 thimsy_lower_hex "$peer"
-lan_peer "$LOWER_OUT" || exit 1
+peer=$LOWER_OUT
+lan_peer "$peer" || exit 1
+case $peer in
+127.* | ::1)
+	exec "$@"
+	;;
+10.73.0.2 | ::ffff:10.73.0.2)
+	thimsy_persist persist.thimsy.usb.debug 0
+	[ "$PERSIST_OUT" = 1 ] || exit 1
+	;;
+*)
+	thimsy_persist persist.thimsy.ssh.enabled 0
+	[ "$PERSIST_OUT" = 1 ] || exit 1
+	_trusted=0
+	if [ -r "$R/run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now" ]; then
+		read -r _trusted < "$R/run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now" || :
+	fi
+	[ "$_trusted" = 1 ] || exit 1
+	;;
+esac
 exec "$@"

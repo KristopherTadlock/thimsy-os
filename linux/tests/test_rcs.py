@@ -2437,6 +2437,14 @@ class TestSshGate(WorldCase):
         "8.8.8.8", "", "garbage", "[10.0.0.1]", "fe80::1",
     ]
 
+    def setUp(self) -> None:
+        super().setUp()
+        # Parity-14: Wireless Debugging on and the joined network trusted, so the
+        # LAN ranges below are admitted; the parity-14 test turns each off.
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=1\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+
     def gate(self, addr: Optional[str]) -> bool:
         env = {"TCPREMOTEADDR": addr} if addr is not None else {}
         e = self.w._env(env)
@@ -2464,6 +2472,22 @@ class TestSshGate(WorldCase):
         for addr in self.REFUSED + [None]:
             with self.subTest(addr=addr):
                 self.assertFalse(self.gate(addr))
+
+    def test_parity14_debugging_gates(self) -> None:
+        # The cable's peer needs USB Debugging; a Wi-Fi peer needs Wireless
+        # Debugging on a trusted network; loopback is the device itself.
+        self.assertTrue(self.gate("10.73.0.2:51000"))
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=0\n")
+        self.assertFalse(self.gate("10.73.0.2:51000"))
+        self.assertTrue(self.gate("192.168.1.20:40000"))
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "0")
+        self.assertFalse(self.gate("192.168.1.20:40000"))
+        self.assertTrue(self.gate("127.0.0.1:5"))
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+        self.assertFalse(self.gate("192.168.1.20:40000"))
 
     def test_no_program(self) -> None:
         r = subprocess.run(SH + [posix(self.w.root / GATE_REL)],

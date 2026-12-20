@@ -382,6 +382,30 @@ std::string serialFor(std::string_view unitSerial) {
     return buf;
 }
 
+// ---- USB Debugging's gadget plan (parity-14) -----------------------------------------------------
+
+GadgetPlan gadgetPlan(bool debug) {
+    GadgetPlan p;
+    p.functions.push_back(std::string("ffs.") + kFfsName);
+    if (debug) {
+        p.functions.push_back(std::string("ncm.") + kNcmName);
+        p.productId = kCompositeProductId;   // so a computer does not reuse the MTP-only binding
+        p.configuration = "MTP + Debug";
+    }
+    return p;
+}
+
+const char* debugState(bool debug, bool configured) {
+    if (!debug) return "off";
+    return configured ? "up" : "waiting";
+}
+
+std::string renderUdhcpdConf() {
+    // The cable is the whole network: a /30, serving the one computer only.
+    return std::string("start ") + kDebugPeer + "\nend " + kDebugPeer +
+           "\ninterface " + kNcmName + "\noption subnet 255.255.255.252\nmax_leases 1\n";
+}
+
 // ---- Connection ----------------------------------------------------------------------------------
 
 void Connection::setReady(Ms now) {
@@ -488,6 +512,14 @@ void Connection::transferOn(Ms now) {
         failures_ = 0;
         retryAt_ = kNever;
     }
+    evaluate(now);
+}
+
+void Connection::restart(Ms now) {
+    if (active()) end(true);
+    if (phase_ == Phase::Backoff) phase_ = Phase::Down;
+    failures_ = 0;
+    if (cableFromUdc_) startAt_ = now + kUdcRestartMs;   // the old responder closes ep0 first
     evaluate(now);
 }
 

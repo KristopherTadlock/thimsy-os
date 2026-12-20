@@ -75,7 +75,9 @@ class SystemUsbIo : public UsbIo {
         return stat(ctx_.path("/sys/class/udc/" + udc).c_str(), &st) == 0;
     }
 
-    bool prepare(const Gadget& g, const std::string& model, const std::string& serial, std::string* err) override {
+    bool prepare(const Gadget& g, const std::string& model, const std::string& serial, bool debug,
+                 std::string* err) override {
+        const GadgetPlan plan = gadgetPlan(debug);
         if (!runDirIsOurs(true, err)) return false;
         if (!mountConfigfs(err)) return false;
         const std::string gd = ctx_.path(kGadgetDir);
@@ -83,13 +85,13 @@ class SystemUsbIo : public UsbIo {
             *err = gd + ": " + strerror(errno);
             return false;
         }
-        bool ok = writeText(gd + "/idVendor", hex4(kVendorId), err) && writeText(gd + "/idProduct", hex4(kProductId), err) &&
+        bool ok = writeText(gd + "/idVendor", hex4(kVendorId), err) && writeText(gd + "/idProduct", hex4(plan.productId), err) &&
                   writeText(gd + "/bcdUSB", "0x0200", err) && writeText(gd + "/bcdDevice", "0x0100", err) &&
                   makeDirs(gd + "/strings/0x409") && writeText(gd + "/strings/0x409/manufacturer", kManufacturer, err) &&
                   writeText(gd + "/strings/0x409/product", model.empty() ? kFallbackName : model, err) &&
                   makeDirs(gd + "/configs/c.1/strings/0x409") && writeText(gd + "/configs/c.1/MaxPower", "500", err) &&
                   writeText(gd + "/configs/c.1/bmAttributes", "0xc0", err) &&
-                  writeText(gd + "/configs/c.1/strings/0x409/configuration", "MTP", err);
+                  writeText(gd + "/configs/c.1/strings/0x409/configuration", plan.configuration, err);
         if (!ok) return false;
         if (!serial.empty()) writeText(gd + "/strings/0x409/serialnumber", serial, nullptr);
         // Older kernels have no max_speed attribute; the controller's own limit then holds.
@@ -105,6 +107,21 @@ class SystemUsbIo : public UsbIo {
         if (lstat(link.c_str(), &st) != 0 && symlink(fn.c_str(), link.c_str()) != 0) {
             *err = link + ": " + strerror(errno);
             return false;
+        }
+        // USB Debugging's NCM function beside MTP (parity-14), linked only while it is on.
+        const std::string ncmFn = gd + "/functions/ncm." + kNcmName;
+        const std::string ncmLink = gd + "/configs/c.1/ncm." + kNcmName;
+        if (debug) {
+            if (!makeDirs(ncmFn)) {
+                *err = ncmFn + ": " + strerror(errno);
+                return false;
+            }
+            if (lstat(ncmLink.c_str(), &st) != 0 && symlink(ncmFn.c_str(), ncmLink.c_str()) != 0) {
+                *err = ncmLink + ": " + strerror(errno);
+                return false;
+            }
+        } else if (lstat(ncmLink.c_str(), &st) == 0) {
+            unlink(ncmLink.c_str());
         }
         return mountFfs(err) && makeSlotRoot(err);
     }
@@ -155,6 +172,43 @@ class SystemUsbIo : public UsbIo {
         std::string err;
         // configfs takes "" (a newline alone) as unbind.
         if (!writeText(file, fake_ ? "" : "\n", &err)) ctx_.log("cannot unbind: " + err);
+    }
+
+    void debugLink(bool up) override {
+        if (up == debugLinkUp_) return;
+        debugLinkUp_ = up;
+        if (fake_) {
+            fakeLog(up ? std::string("debuglink up ") + kDebugAddress + " udhcpd " + kDebugPeer
+                       : "debuglink down",
+                    nullptr);
+            return;
+        }
+        if (!up) {
+            if (udhcpdPid_ > 0) kill(-udhcpdPid_, SIGTERM);
+            udhcpdPid_ = 0;
+            SpawnSpec s;
+            s.argv = {ctx_.tool("ip"), "link", "set", kNcmName, "down"};
+            runWait(s, 2000);
+            return;
+        }
+        // The fixed address on the cable's /30, then udhcpd serving the one computer.
+        SpawnSpec addr;
+        addr.argv = {ctx_.tool("ip"), "addr", "add", kDebugAddress, "dev", kNcmName};
+        runWait(addr, 2000);   // EEXIST on a link that stayed up is fine
+        SpawnSpec link;
+        link.argv = {ctx_.tool("ip"), "link", "set", kNcmName, "up"};
+        if (runWait(link, 2000) != 0) ctx_.log(std::string("cannot bring ") + kNcmName + " up");
+        std::string err;
+        if (!makeDirs(ctx_.path(kRunDir)) ||
+            !writeText(ctx_.path(kUdhcpdConf), renderUdhcpdConf(), &err)) {
+            ctx_.log("cannot write udhcpd.conf: " + err);
+            return;
+        }
+        SpawnSpec dhcp;
+        dhcp.argv = {ctx_.tool("udhcpd"), "-f", ctx_.path(kUdhcpdConf)};
+        dhcp.logFile = ctx_.path("/run/thimsy/log/udhcpd.log");
+        udhcpdPid_ = ctx_.spawn(std::move(dhcp), nullptr);
+        if (udhcpdPid_ <= 0) ctx_.log("cannot start udhcpd for the debug link");
     }
 
     bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) override {
@@ -426,6 +480,8 @@ class SystemUsbIo : public UsbIo {
 
     Context& ctx_;
     bool fake_;
+    bool debugLinkUp_ = false;
+    pid_t udhcpdPid_ = 0;
 };
 
 }  // namespace

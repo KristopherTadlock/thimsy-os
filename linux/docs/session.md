@@ -1428,6 +1428,17 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`. While
   `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
+- **USB Debugging (parity-14).** While `persist.thimsy.usb.debug=1` the gadget also links
+  `ncm.usb0` beside `ffs.mtp` (composite product `0x0104`, configuration "MTP + Debug"); toggling
+  it restarts a connection that is up. While configured, `usb0` is `10.73.0.1/30` and BusyBox
+  `udhcpd` serves the one computer `10.73.0.2`. `sys.thimsy.usb.debug` publishes `off`/`waiting`/`up`.
+  The `Debug` module owns D50ssh at runtime for both debugging switches, answers
+  `debug:password-set`, and asks Android's per-network question for Wireless Debugging
+  (CU-PARITY-14). Type-C role contract for a later device: a session module that can set the
+  port's role publishes `sys.thimsy.usb.typec` and `sys.thimsy.usb.role_switch` and takes the
+  role writes; until a device has a Type-C controller nothing writes those keys and the rows
+  stay hidden (the ARC's recorded exception).
+
 Nano's transfer watch (W40-D8e, CU-W40-D8-5) reads the byte count of `umtprd`'s `io_thread`
 from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). The kernel shows
 a thread's `io` file only to the process's own user, so `umtprd` runs as Nano's user: in Nano's jail,

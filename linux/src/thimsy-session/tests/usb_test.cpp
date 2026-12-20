@@ -31,8 +31,9 @@ class FakeUsbIo : public usb::UsbIo {
     explicit FakeUsbIo(FakeServices* svc) : svc_(svc) {}
 
     bool udcExists(const std::string& udc) override { return udcPresent && udc == "fcc00000.usb"; }
-    bool prepare(const usb::Gadget& g, const std::string& model, const std::string& serial, std::string* err) override {
-        prepared = g.udc + " " + model + " " + serial;
+    bool prepare(const usb::Gadget& g, const std::string& model, const std::string& serial, bool debug,
+                 std::string* err) override {
+        prepared = g.udc + " " + model + " " + serial + (debug ? " debug" : "");
         if (!prepareOk) *err = "configfs has no usb_gadget";
         return prepareOk;
     }
@@ -58,6 +59,7 @@ class FakeUsbIo : public usb::UsbIo {
         }
         return releaseResult;
     }
+    void debugLink(bool up) override { calls.push_back(up ? "debuglink up" : "debuglink down"); }
     void pause(Ms ms) override { paused += ms; }
     pid_t liveConnection(const std::string& u) override { return u == "fcc00000.usb" ? live : 0; }
     int watchExit(pid_t) override {

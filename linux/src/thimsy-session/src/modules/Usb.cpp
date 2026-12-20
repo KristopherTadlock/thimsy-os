@@ -22,6 +22,7 @@ void UsbModule::declare(Declarations& d) {
         .uevents("udc")
         .watch(kFirstFrameKey)
         .watch(kVolumesSerialKey)
+        .watch(kDebugKey)
         .sleepStep(SleepPhase::PreSuspend, kSleepRank, kStepOff)
         .sleepStep(SleepPhase::PostWake, kWakeRank, kStepOn);
 }
@@ -34,12 +35,13 @@ bool UsbModule::start(Context& ctx) {
         why = "no UDC " + gadget_.udc;
         supported = false;
     }
+    debug_ = ctx.store().get(kDebugKey) == "1";
     // A connection a session before left whole is taken over; anything less is cleared.
     const pid_t live = supported ? io_->liveConnection(gadget_.udc) : 0;
     if (supported && live <= 0) {
         io_->clearLeftover();
         const std::string model = ctx.device()["model"].asString();
-        if (!io_->prepare(gadget_, confString(model), serialFor(io_->unitSerial()), &why)) {
+        if (!io_->prepare(gadget_, confString(model), serialFor(io_->unitSerial()), debug_, &why)) {
             ctx.kmsg("no file transfer: " + why);
             supported = false;
         }
@@ -157,6 +159,18 @@ void UsbModule::onUevent(Context& ctx, const Uevent&) {
 }
 
 void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
+    if (key == kDebugKey) {
+        const bool on = value == "1";
+        if (on != debug_) {
+            debug_ = on;
+            // The gadget's shape changes: a connection that is up ends and a new one starts
+            // (unbind, re-prepare, bind), as a responder restart does. A copy in flight is
+            // interrupted; Nano's notice says so (fileTransferActive).
+            if (conn_.supported() && conn_.active()) conn_.restart(ctx.now());
+        }
+        run(ctx);
+        return;
+    }
     if (!conn_.supported()) return;
     if (key == kFirstFrameKey && value == "1") {
         conn_.setReady(ctx.now());
@@ -235,6 +249,11 @@ void UsbModule::applyDrives(Context& ctx) {
 }
 
 void UsbModule::startResponder(Context& ctx) {
+    // The gadget as the plan now says (USB Debugging may have toggled since start).
+    std::string why;
+    const std::string model = ctx.device()["model"].asString();
+    if (!io_->prepare(gadget_, confString(model), serialFor(io_->unitSerial()), debug_, &why))
+        ctx.log("gadget prepare: " + why);
     std::array<bool, kSlotCount> filled{};
     std::array<bool, kSlotCount> readOnly{};
     for (size_t s = 0; s < kSlotCount; ++s) {
@@ -310,6 +329,12 @@ void UsbModule::run(Context& ctx) {
             }
         }
     }
+    // The debug link follows the configured gadget (parity-14).
+    const bool wantLink = debug_ && conn_.configured();
+    if (wantLink != debugLinkUp_) {
+        debugLinkUp_ = wantLink;
+        io_->debugLink(wantLink);
+    }
     if (!conn_.active() && pid_ <= 0) detachAll();
     if (conn_.configured()) flush(ctx);
     // What a session that restarts needs to take the connection over.
@@ -332,12 +357,14 @@ void UsbModule::publish(Context& ctx) {
     if (!conn_.supported()) {
         ctx.store().set(kStateKey, "");
         ctx.store().set(kResponderKey, "");
+        ctx.store().set(kDebugStateKey, "off");
         return;
     }
     // The responder first: whoever sees the state change then reads the pid that goes with it
     // (Nano's transfer counters; a reader that saw "unplugged" must not find the old pid).
     ctx.store().set(kResponderKey, conn_.responder() > 0 ? std::to_string(conn_.responder()) : "");
     ctx.store().set(kStateKey, conn_.state());
+    ctx.store().set(kDebugStateKey, debugState(debug_, conn_.configured()));
 }
 
 std::unique_ptr<Module> makeUsbModule() { return std::unique_ptr<Module>(new UsbModule()); }
