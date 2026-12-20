@@ -12424,6 +12424,7 @@ std::string shaderCustomTarget() {
 // meta file.
 void NanoMenu::shaderLoadParams() {
     mShaderParams.clear();
+    mShaderParamsPreset.clear();   // loadShaderParamMeta stamps it for a custom preset
     const gs_type type = gsCurType();
     int n = 0;
     const int first = gs_param_first(type, &n);
@@ -12447,8 +12448,30 @@ void NanoMenu::shaderLoadParams() {
 
 // Read /data/media/0/GammaShader/.shader_param_meta (id|desc|initial|min|max|step),
 // then overlay any current overrides from .shader_params (id=value), both by the shared readers.
+// The values are overlaid only while they are the current preset's: the owner file
+// (.shader_params.preset) names whose they are, and a preset changed by another route
+// (the Settings tree's row) while a compile runs leaves the previous preset's values
+// there, which a slider confirm would otherwise save into the new preset's override
+// file. The meta's rows are still offered at the preset's own values: on Android
+// SurfaceFlinger publishes the meta and nothing rewrites the owner, so refusing the
+// rows too could hide them for good. No owner file is the legacy case (before it
+// existed): the values are this preset's, as the migration reads them. An owner
+// there but unreadable: whose is unknown, and
+// nothing is overlaid.
 void NanoMenu::loadShaderParamMeta() {
     mShaderParams.clear();
+    const std::string canonical = shaderCanonicalPreset(
+        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
+    mShaderParamsPreset = canonical;
+    bool overlay = !canonical.empty();
+    std::string owner;
+    if (shaderReadSmallFile(kShaderValsPresetPath, &owner)) {
+        if (!gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str()))
+            overlay = false;   // the previous preset's values, not this one's
+    } else {
+        struct stat ost;
+        if (stat(kShaderValsPresetPath, &ost) == 0) overlay = false;
+    }
     FILE* f = fopen(kShaderMetaPath, "r");
     if (!f) return;
     char line[1024];
@@ -12464,7 +12487,7 @@ void NanoMenu::loadShaderParamMeta() {
     }
     fclose(f);
     // Overlay current overrides: the value the chains use, unclamped, as they read it.
-    FILE* v = fopen(kShaderValsPath, "r");
+    FILE* v = overlay ? fopen(kShaderValsPath, "r") : nullptr;
     if (v) {
         std::string text;
         size_t got;
@@ -12480,6 +12503,12 @@ void NanoMenu::loadShaderParamMeta() {
 
 // Rewrite .shader_params with EVERY custom param as id=value (native reloads on mtime).
 void NanoMenu::writeShaderParams() {
+    // mShaderParams is the loaded meta's preset's; if the preset changed
+    // under an open slider, writing it would name these values as the new
+    // preset's. The next load offers that preset's own.
+    if (mShaderParamsPreset.empty() || mShaderParamsPreset != shaderCanonicalPreset(
+            readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "")))
+        return;
     std::string text;
     for (const auto& p : mShaderParams) {
         if (!p.isFile) continue;
@@ -12497,7 +12526,7 @@ void NanoMenu::writeShaderParams() {
 void NanoMenu::shaderSaveOverrides() {
     const std::string canonical = shaderCanonicalPreset(
         readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
-    if (canonical.empty()) return;
+    if (canonical.empty() || canonical != mShaderParamsPreset) return;   // not this meta's preset
     std::vector<gs_override_entry> entries;
     for (const auto& p : mShaderParams) {
         if (!p.isFile) continue;
@@ -13061,6 +13090,7 @@ void NanoMenu::shaderSelectPreset(const std::string& path) {
     property_set("persist.gammaos.shader.custom.preset", path.c_str());
     mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
     mShaderParams.clear();
+    mShaderParamsPreset.clear();
     // Where Nano launches the compile: look the preset up now, also when it is the one already on
     // (no key changed then, and the launcher writes the metadata removed above again).
     if (nanoshade::running()) nanoshade::picked(shaderCompileRoots(retroarchDirRaw()));
