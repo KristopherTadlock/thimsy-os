@@ -500,6 +500,7 @@ private:
     // The platform systems' folders added once, kept in nano_systems.json ("platformAdded").
     std::set<std::string> mPlatformSystemsAdded;
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
+    void seededSystemsTakeImageDefaults();   // parity-02: seeded systems take the image defaults' launch fields
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of
     // nano_systems.json (-1 when absent) and the stamp of this process's last

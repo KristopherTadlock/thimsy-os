@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -124,6 +125,36 @@ struct SplitAdd {
 // platform, one that chose the folder or a folder around it). Platforms in order of first appearance.
 std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,
                                       const std::vector<std::string>& platformIds);
+
+// The image's default emulator for a system (OA-38's store entry): a RetroArch
+// core, or an app package with its intent template.
+struct ImageDefault {
+    std::string coreSo;
+    std::string package;
+    std::string intent;
+};
+
+// A seeded system's launch fields, as takeImageDefaults rewrites them.
+struct SeededLaunch {
+    std::string id;
+    std::string romDir;
+    bool libretro = true;   // launchType is libretro-core (else custom-package)
+    std::string coreSo;
+    std::string packageName;
+    std::string launchPkg;
+    std::string launchIntent;
+    std::string launchArgs;
+};
+
+// parity-02: seeded systems start with the image's default emulator, not the
+// seed file's player (Android's list seeds GBA with gpsp where Linux's light
+// default is mgba). Each system with a default (looked up by romDir, else id,
+// as emuDefaultFields does) takes its launch fields and clears launchArgs; a
+// system with no default is unchanged (systemsWithoutEmuOff then disables it
+// here). The caller runs this only when the platform has defaults of its own,
+// so Android keeps the seed's fields exactly.
+void takeImageDefaults(std::vector<SeededLaunch>* systems,
+                       const std::map<std::string, ImageDefault>& defaults);
 
 // One of a platform's players in Nano's emulator catalog (ps3xmb/daijishou), as it launches.
 struct Player {

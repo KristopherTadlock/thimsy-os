@@ -352,6 +352,7 @@ void NanoMenu::initXmbSystems() {
         mSystemsSeeded = true;
     }
     seedEmuDefaults();   // OA-38: once, on the first run
+    if (seeded) seededSystemsTakeImageDefaults();   // parity-02, after the store is seeded
     if (seeded) systemsWithoutEmuOff();   // OA-55 Q15
     platformSystemsAdd();   // W40-D10: the platform's own playlists (Linux's PortMaster), once each
     if (!mGameEmusLoaded) loadGameEmulators();   // decides the one-time label import (OA-55 Q5)
@@ -1018,6 +1019,41 @@ static void systemNoEmulatorHere(NanoMenu::XmbSystem& s) {
     s.launchPkg.clear();
     s.launchIntent.clear();
     s.launchArgs.clear();
+}
+
+// parity-02: a seeded system starts with this platform's image default emulator, not the seed
+// file's player (the Linux list is Android's, whose GBA player is gpsp where Linux's light
+// default is mgba). Only for a platform with a table of its own: the firmware's defaults are
+// these systems, so Android keeps the seed's fields exactly. Runs after seedEmuDefaults, whose
+// store it reads, and before systemsWithoutEmuOff disables what has no default here.
+void NanoMenu::seededSystemsTakeImageDefaults() {
+    if (nanoplat::get().emulators->imageDefaults().empty()) return;
+    if (!mEmuDefaultsLoaded) loadEmuDefaults();
+    std::map<std::string, nanosys::ImageDefault> defaults;
+    for (const auto& kv : mEmuDefaults)
+        defaults.emplace(kv.first, nanosys::ImageDefault{kv.second.coreSo, kv.second.package, kv.second.intent});
+    std::vector<nanosys::SeededLaunch> launches;
+    for (const XmbSystem& s : mXmbSystems)
+        launches.push_back({s.id, s.romDir, s.launchType == XLT_LIBRETRO_CORE, s.coreSo, s.packageName,
+                            s.launchPkg, s.launchIntent, s.launchArgs});
+    nanosys::takeImageDefaults(&launches, defaults);
+    bool changed = false;
+    for (size_t i = 0; i < mXmbSystems.size(); i++) {
+        XmbSystem& s = mXmbSystems[i];
+        const nanosys::SeededLaunch& l = launches[i];
+        const int type = l.libretro ? XLT_LIBRETRO_CORE : XLT_CUSTOM_PACKAGE;
+        if (s.launchType == type && s.coreSo == l.coreSo && s.packageName == l.packageName &&
+            s.launchPkg == l.launchPkg && s.launchIntent == l.launchIntent && s.launchArgs == l.launchArgs)
+            continue;
+        s.launchType = type;
+        s.coreSo = l.coreSo;
+        s.packageName = l.packageName;
+        s.launchPkg = l.launchPkg;
+        s.launchIntent = l.launchIntent;
+        s.launchArgs = l.launchArgs;
+        changed = true;
+    }
+    if (changed) saveSystemsConfig(true);
 }
 
 // On a first run, a system the image seeds that has no image default on this platform has no emulator
