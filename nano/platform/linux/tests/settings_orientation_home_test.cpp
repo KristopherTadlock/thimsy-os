@@ -121,6 +121,37 @@ TEST_F(OrientationHomeTest, AutoTurnsByTheAccelerometer) {
     EXPECT_EQ(gRestarts, 4);   // Portrait's home, Auto's unpublished Landscape
 }
 
+// The restart is owed against the turn the home shows (home_turn), not the
+// old row's turn: under Auto the Accel turn can have moved while its restart
+// was held back (cooldown, game, sleep), and picking that turn fixed must
+// still restart, or nothing turns the home once the row leaves Auto.
+TEST_F(OrientationHomeTest, TheShownTurnIsWhatTheWriteIsComparedAgainst) {
+    property_set("sys.thimsy.display.shown", "panel");
+    property_set("sys.thimsy.display.home_turn", "0");
+    property_set("sys.thimsy.accel.turn", "270");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "auto"));
+    EXPECT_EQ(gRestarts, 1);   // shown Landscape, Auto's Portrait
+    // The home has not restarted yet (shown still 0): leaving Auto for the
+    // Accel turn fixed restarts too, where the old row's turn would not.
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 2);
+    // Once the home shows Portrait, that same fixed choice is no change,
+    // whatever the Accel turn has since done.
+    property_set("sys.thimsy.display.home_turn", "270");
+    property_set("sys.thimsy.accel.turn", "90");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 2);
+    // A fixed row changed behind Nano's back: shown Landscape, row Portrait,
+    // choosing Portrait again is the restart that applies it.
+    property_set("sys.thimsy.display.home_turn", "0");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 3);
+    // No turn published (no splash yet): the old row's turn stands in.
+    property_set("sys.thimsy.display.home_turn", "");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 3);
+}
+
 TEST_F(OrientationHomeTest, OnAMonitorTheTurnWaitsForThePanel) {
     property_set("sys.thimsy.display.shown", "HDMI-A-1");
     EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));

@@ -21,6 +21,13 @@ namespace android {
 // trDyn returned stay valid after a change, and trDyn may be called from any thread.
 void i18nLoad(const char* localeCode);
 
+// One translation file's text, for i18nLoad: a regular file of at most
+// 1 MiB, never through a link and never waiting on a FIFO (the /data
+// override is in a tree Nano's user can write, and the rescue reads it at
+// startup). false when the name is none of those, so the caller falls
+// back to the shipped file.
+bool i18nReadFile(const char* path, std::string* out);
+
 // i18nLoad from the text of a <code>.json resource instead of the file (tests, tools). A language
 // loaded before is replaced, but its strings stay valid for anyone holding them.
 void i18nLoadFromText(const char* localeCode, const std::string& jsonText);
