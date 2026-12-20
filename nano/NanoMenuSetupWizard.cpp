@@ -463,14 +463,15 @@ void NanoMenu::setupApplyTimezone(const std::string& tz) {
 void NanoMenu::startSetupScript() {
     if (mSetupScriptRunning) return;
 
-    // The setup.sh init service needs sys.boot_completed=1 AND real external storage.
-    // setup.sh does heavy /sdcard writes (tar of ROMs / RetroArch / emulator data). On some
-    // platforms (Allwinner ceres) the emulated FUSE volume mounts several seconds after
-    // boot_completed; firing setup.sh before that mount is served extracts into the empty
-    // tmpfs placeholder vold leaves at /storage/emulated/0 and corrupts the install with
-    // symlink / ENOENT errors. So the trigger (persist.gammaos.setupwizard_run=1) is deferred
-    // to the log-tail thread until isQrRomStorageReady() passes; the UI shows the
-    // "waiting for system" line until then.
+    // The platform's install step waits for the platform to be ready for it
+    // (setupinstall::ready, parity-01). On Android that is sys.boot_completed=1 AND real
+    // external storage: setup.sh does heavy /sdcard writes (tar of ROMs / RetroArch /
+    // emulator data), and on some platforms (Allwinner ceres) the emulated FUSE volume
+    // mounts several seconds after boot_completed; firing setup.sh before that mount is
+    // served extracts into the empty tmpfs placeholder vold leaves at /storage/emulated/0
+    // and corrupts the install with symlink / ENOENT errors. On Linux it is the deferred
+    // boot work (D60firstboot) having finished. The start is deferred to the log-tail
+    // thread; the UI shows the "waiting for system" line until then.
     {
         std::lock_guard<std::mutex> lk(mSetupLogMutex);
         mSetupLogLines.clear();
@@ -486,7 +487,7 @@ void NanoMenu::startSetupScript() {
     // platform is ready for it (see setupLogTailThreadFunc; parity-01).
     nanoseam::setupinstall::reset();
 
-    // Start log tail thread (waits for storage, triggers setup.sh, then tails the log)
+    // Start log tail thread (waits for readiness, starts the install step, tails its log)
     mSetupLogThread = std::thread(&NanoMenu::setupLogTailThreadFunc, this);
 }
 
@@ -501,12 +502,13 @@ void NanoMenu::stopSetupLogThread() {
 void NanoMenu::setupLogTailThreadFunc() {
     long pos = 0;
 
-    // Gate the setup.sh trigger on real external-storage readiness before firing it (see
-    // startSetupScript). isPrimaryStorageReady() = the framework's ext_storage_ready signal +
-    // a /storage/emulated/0/Android probe that tells the real FUSE mount apart from vold's
-    // early tmpfs placeholder. (Deliberately not isQrRomStorageReady(): setup.sh only writes
-    // primary /sdcard, so it must not couple to a stale Quick-Resume external-SD ROM path.)
-    // Bounded so a storage failure still runs setup.sh (degraded) instead of hanging forever.
+    // Gate the install step on the platform's readiness (see startSetupScript). Android's
+    // ready() is boot_completed plus isPrimaryStorageReady(): the framework's
+    // ext_storage_ready signal + a /storage/emulated/0/Android probe that tells the real
+    // FUSE mount apart from vold's early tmpfs placeholder. (Deliberately not
+    // isQrRomStorageReady(): setup.sh only writes primary /sdcard, so it must not couple
+    // to a stale Quick-Resume external-SD ROM path.) Linux's is deferred-done. Bounded so
+    // a readiness failure still runs the step (degraded) instead of hanging forever.
     {
         const int kStorageWaitMaxMs = 120000;   // 2 minute ceiling
         int waited = 0;

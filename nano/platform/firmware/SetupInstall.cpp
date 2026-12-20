@@ -71,8 +71,9 @@ void markProvisioned() {
     (void)system("settings put secure user_setup_complete 1 2>/dev/null");
     (void)system("settings put secure tv_user_setup_complete 1 2>/dev/null");
     // Show the OSK even when a controller is misdetected as a hardware keyboard. (The IME
-    // reset and re-select stay in the wizard, between these and the lock clear as before:
-    // they are the Keyboards seam's, and selectDefaultIme runs on a thread of its own.)
+    // reset and re-select stay in the wizard after this returns: they are the Keyboards
+    // seam's, and selectDefaultIme runs on a thread of its own, so the lock clear below
+    // was never strictly ordered against the re-select.)
     (void)system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
     // Disable lockscreen (no swipe to unlock).
     (void)system("locksettings clear --old \"\" 2>/dev/null");
