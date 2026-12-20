@@ -71,6 +71,16 @@ if [ -r "$R/etc/thimsy/init.conf" ]; then
 fi
 
 THIMSY_CONFIG=$R/storage/.config/thimsy
+# Root's own folder in it (0700, S00base's config_names, as wifi/ and
+# bluetooth/): names root makes and removes again while Nano runs, which
+# S00base therefore cannot make before Nano and keep -- D15swap's swap
+# file and size, D20sound's state (alsactl writes STATE.new beside it),
+# D62fwcheck's temporary file and key. In the config folder itself
+# (1770) nano could plant a link or a FIFO under such a name between
+# its removal and its making, and a noclobber create does not refuse
+# either: ash stats through the link and opens a FIFO's target, which
+# blocks. In here nano can make no name at all.
+THIMSY_CONFIG_ROOT=$THIMSY_CONFIG/root
 
 # --- logging -------------------------------------------------------------
 
