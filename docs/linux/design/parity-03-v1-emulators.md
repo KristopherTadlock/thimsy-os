@@ -1,5 +1,7 @@
-# Linux: build the v1 emulator set in release images, and default only to installed emulators
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 3 of 16). No code in this PR yet.
+# Linux: build the light profile's emulator set in release images, and default only to installed emulators
+> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 3 of 20). No code in this PR yet.
+
+> **Owner decisions, 2026-12-20.** Kristopher: "We are focusing on the light profile. Seedless will be the default." For arcade: "ship FB Neo core and the MAME 2003 core, but leave the up-to-dated MAME full core out." For the rest the trimmed set applies: no libretro core that only duplicates a standalone emulator already in the image. So this PR builds the light profile's set listed below, DraStic leaves the images, and the DS default becomes SeedlessDS once plan item 17 (SeedlessDS on Linux) lands. Until then melonDS DS is the interim DS default, so the DS pack-in game starts on the first image.
 
 ## Problem
 
@@ -17,14 +19,14 @@ Correction to the parity review: it says the N64 and Dreamcast standalones are r
 
 ## Goal
 
-Release and dev images carry an emulator for every system Android's home lists that Linux can run, each system's stored default names an emulator that is installed on that image, and the image ships no emulator Thimsy has no grant to redistribute.
+Release and dev images carry the light profile's emulator for every system Android's home lists that Linux can run (OA-67), each system's stored default names an emulator that is installed on that image, and the image ships no emulator Thimsy has no grant to redistribute.
 
 ## Scope
 
-- A features fragment that selects the chosen v1 set in every tier.
+- A features fragment that selects the light profile's set in every tier.
 - Install-aware image defaults in `Emulators.cpp`, with ordered fallbacks.
-- `defaults` entries for the Flycast and Mupen64Plus standalones, and melonDS DS as the DS default.
-- DraStic out of the images (default of Open questions 1), with a documented user-supplied route.
+- `defaults` entries for the Flycast and Mupen64Plus standalones, which become the N64, Dreamcast, Naomi and Atomiswave defaults (their libretro cores are left out as duplicates); melonDS DS as the interim DS default until plan item 17.
+- DraStic out of the images (the owner's decision), with a documented user-supplied route.
 - The GLideN64 pin and the pin sources for the three cores Android does not build.
 - A static test that every built-in system with a pack-in game has an installed default on every tier.
 
@@ -36,12 +38,14 @@ Release and dev images carry an emulator for every system Android's home lists t
 - ScummVM's pack-in entry in `scummvm.ini` (FEATURE-GAPS E-25, needs E-24): follow-up once ScummVM is in the image.
 - The full systems list (plan item 2), which depends on this PR.
 - Button Map readers for the standalones (plan item 11).
+- SeedlessDS on Linux and the switch of the DS default to it (plan item 17).
+- Medium, Large and Ultra profiles (OA-67: later).
 
 ## Proposed fix
 
-### 1. Select the v1 set in every tier
+### 1. Select the light profile's set in every tier
 
-Add `linux/configs/fragments/features/emulators-v1.fragment` (features fragments are merged into every tier by `defconfig.py --build`, CU-REG-BUILD; the features README says Buildroot selects for a feature go there, not in `apps-*`). Default selection:
+Add `linux/configs/fragments/features/emulators-light.fragment` (features fragments are merged into every tier by `defconfig.py --build`, CU-REG-BUILD; the features README says Buildroot selects for a feature go there, not in `apps-*`). Default selection:
 
 | Package | Systems | Size (Android arm64 build, uncompressed, `mods/retroarch-cores.txt`) |
 |---|---|---|
@@ -51,10 +55,22 @@ Add `linux/configs/fragments/features/emulators-v1.fragment` (features fragments
 | libretro gearcoleco, bluemsx | ColecoVision, MSX | 1.1, 1.8 MB |
 | libretro mednafen_vb, mednafen_ngp, mednafen_pce_fast, mednafen_wswan | VB, NGP/NGPC, PC Engine and CD, WonderSwan | 0.3, 0.5, 4.2, 1.3 MB |
 | libretro fake08, opera | PICO-8, 3DO | 1.7, 0.4 MB |
-| libretro melondsds | nds (new default) | not in Android's list; to measure |
+| libretro melondsds | nds (interim default until plan item 17) | not in Android's list; to measure |
 | PPSSPP, ScummVM (standalones on thimsy-sdl2) | psp, scummvm | not measured; to measure |
 
-Known sizes add about 124 MB before EROFS compression. Left out by default (Open questions 2 and 3): `mamearcade` (256.9 MB; DECISIONS lines 189-191 and CU-CORES-2 keep it a pick), the libretro `flycast` core (37.9 MB; the Flycast standalone is already built), `mupen64plus_next` and `yabasanshiro` (standalones cover N64 and, with #119, Saturn; no Android pin source).
+Known sizes add about 124 MB before EROFS compression.
+
+What is in and out, for the owner to adjust:
+
+| In the image | Out of the image |
+|---|---|
+| Arcade: FBNeo, MAME 2003 Plus (owner) | Arcade: `mamearcade`, the full current MAME (256.9 MB, owner) |
+| Atari 2600, 5200, 7800, Lynx; ColecoVision; MSX; Virtual Boy; Neo Geo Pocket; PC Engine and CD; WonderSwan; PICO-8; 3DO (cores above) | libretro `flycast` (37.9 MB): duplicates the Flycast standalone |
+| PSP: PPSSPP; ScummVM | libretro `mupen64plus_next`: duplicates the Mupen64Plus standalone |
+| DS: melonDS DS until SeedlessDS (plan item 17) | libretro `yabasanshiro`: Saturn comes from #119's YabaSanshiro 2 |
+| Kept from today: the alpha cores, `cores-extra` (with the Flycast and Mupen64Plus standalones), PortMaster | DraStic (owner) |
+
+Note for the owner: OA-67 and CU-CORES-2 name the `mupen64plus_next` and `flycast` cores as the light profile's N64 and Dreamcast defaults. The trimmed set replaces them with the standalones, which Android's light picks also use (Joey64 and the Flycast app). DECISIONS gets an entry recording the change.
 
 `apps-v1.fragment` is then removed (its content moves to the feature fragment, minus the left-out packages), and `docs/linux/DECISIONS.md` gets a CU entry replacing CU-CORES-12's note. Committed `configs/*_defconfig` files do not change (features fragments apply at build time).
 
@@ -69,13 +85,13 @@ In `imageDefaultsFor()`:
 - Pick, among installed candidates: a device-specific default before a plain one; then RetroArch's definition (the light defaults, CU-CORES-2) before another; then definition file order (sorted by name in `NanoEmuDefs.cpp:691`).
 - A system with no installed candidate gets no default, so on the first run `systemsWithoutEmuOff()` disables it on this device (OA-55 Q15) instead of listing games that cannot start.
 
-Definitions: `mupen64plus.json` gains `"defaults": [{"system": "n64"}]`, `flycast.json` gains defaults for dreamcast, naomi and atomiswave. RetroArch's `mupen64plus_next` and `flycast` defaults stay in `retroarch.json`; with those cores left out they are skipped and the standalones are the effective defaults, as Android's Joey64 and Flycast apps are. `retroarch.json` gains `{"system": "nds", "core": "melondsds"}`.
+Definitions: `mupen64plus.json` gains `"defaults": [{"system": "n64"}]`, `flycast.json` gains defaults for dreamcast, naomi and atomiswave. RetroArch's `mupen64plus_next` and `flycast` defaults stay in `retroarch.json`; with those cores left out they are skipped, and the standalones are the effective defaults. `retroarch.json` gains `{"system": "nds", "core": "melondsds"}` as the interim DS default; plan item 17 removes that entry in the same PR that ships `seedlessds.json` with the `nds` default, so no new ordering mechanism is needed.
 
 Stored defaults are written once (OA-38), so existing installs keep theirs; the launch fallback still covers them.
 
-### 3. DraStic out of the images (default)
+### 3. DraStic out of the images (owner's decision)
 
-- Delete `features/drastic.fragment`; keep `linux/package/drastic` for a later decision, or delete it too if Open question 1 is answered (a).
+- Delete `features/drastic.fragment` and `linux/package/drastic`.
 - Remove `mods/emulators/drastic.json` from the shipped definitions, so its `nds` default and its package name `com.dsemu.drastic` are free for a user definition, since a user definition never replaces a shipped one (`mods/emulators/README.md`).
 - The user-supplied route exists in code: `NanoEmuDefs.cpp:328-336` lets a user definition in `/storage/.config/thimsy/emulators/` run a program "under its own folder", `/storage/.config/thimsy/emulators/<id>/`. A user who owns DraStic copies the aarch64 binary there and writes a definition (kind standalone, `hook: preload`, `sdl: true`, rotation mode `sdl`; `LD_PRELOAD` in `env` is refused for user definitions, line 359, and the session preloads the hook itself). Document this in `mods/emulators/README.md` with a sample; `drastic-run`'s seeding of Thimsy's `drastic.cfg` does not apply to that route.
 - The DraStic Data and Cheats Folder rows (S-1/drastic) then have nothing to act on; plan item 6 hides rows with no backend.
@@ -83,7 +99,7 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 ### 4. Pins
 
 - `mupen64plus.mk`: pin `MUPEN64PLUS_GLIDEN64_VERSION` to a GLideN64 release tag at G10, chosen with the Mupen64Plus 2.6.0 parts it builds with.
-- `libretro-melondsds.mk`: its pin cannot come from I10's lock; pin an upstream release tag of libretro's melonDS DS at G10, and record the exception to I10 in DECISIONS. Same note for `mupen64plus_next` and `yabasanshiro` if Open question 3 brings them back.
+- `libretro-melondsds.mk`: its pin cannot come from I10's lock (Android does not build it); pin an upstream release tag at G10, and record the exception to I10 in DECISIONS.
 - `tools/lint_packages.py` keeps reporting the new packages as pending, as it does for the alpha cores.
 
 ## Dependencies
@@ -91,13 +107,14 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 - Plan item 2 (full systems list) depends on part 2 of this PR; merge this first.
 - Plan item 11 (Button Map for Flycast and Mupen64Plus standalones): more urgent once those are the N64 and Dreamcast defaults.
 - Plan item 6 (hide rows with no backend): hides the DraStic folder rows.
+- Plan item 17 (SeedlessDS on Linux): moves the DS default from melonDS DS to SeedlessDS.
 - #111 (PPSSPP 2.0), #113 (ppsspp.ini seeding), #119 (Saturn). This PR touches none of their files except `mods/emulators/` definitions other than theirs.
 
 ## Risks
 
 - Root size: about 124 MB known plus PPSSPP, ScummVM and melonDS DS unmeasured, on top of `cores-extra`. Mitigation: measure at the first build; the left-out packages stay out; slang shaders are the next switch.
-- melonDS DS speed on RK3566 is unknown. If it cannot run DS games at full speed, the DS default gets worse than DraStic's. This is part of Open question 1.
-- G10 pins: three packages need sources outside I10's rule.
+- melonDS DS speed on RK3566 is unknown. It is only the interim DS default; DS games may run below full speed until plan item 17 ships SeedlessDS.
+- G10 pins: melonDS DS needs a source outside I10's rule.
 - Changing the selection order in `imageDefaultsFor` changes which default a device gets where two definitions name one system; the order is spelled out and tested.
 
 ## Testing
@@ -105,7 +122,7 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 ### Host
 
 - `nano/platform/linux/tests/emulators_test.cpp` (`tests/run.sh cxx`): `ImageDefaultsSkipAnEmulatorThatIsNotInstalled` (definition visible, program missing: no default); `ImageDefaultsSkipACoreThatIsNotInstalled`; `ImageDefaultsFallToTheStandaloneWhenTheCoreIsMissing` (n64 gives `org.mupen64plusae.v3.fzurita`); `ImageDefaultsPreferRetroArchWhenBothAreInstalled`; `ADeviceSpecificDefaultStillWins` (saturn on rk3588 with `mednafen_saturn` installed). The existing `ImageDefaultsComeFromTheDefinitions` gets installed fixtures.
-- `linux/tests/test_defconfig.py`: every tier's build-time defconfig selects the chosen v1 packages, leaves `LIBRETRO_MAMEARCADE`, `LIBRETRO_FLYCAST`, `LIBRETRO_MUPEN64PLUS_NEXT`, `LIBRETRO_YABASANSHIRO` and `DRASTIC` unset, and `apps-v1` is gone from `targets.json` and the tree.
+- `linux/tests/test_defconfig.py`: every tier's build-time defconfig selects the chosen v1 packages, selects `LIBRETRO_FBNEO` and `LIBRETRO_MAME2003_PLUS`, leaves `LIBRETRO_MAMEARCADE`, `LIBRETRO_FLYCAST`, `LIBRETRO_MUPEN64PLUS_NEXT`, `LIBRETRO_YABASANSHIRO` and `DRASTIC` unset, and `apps-v1` is gone from `targets.json` and the tree.
 - New `linux/tests/test_defaults_installed.py`: for each tier, every system with a pack-in game in `mods/bundled-roms.txt` that some shipped definition lists has a default whose package is selected (cores mapped to `BR2_PACKAGE_LIBRETRO_<CORE>`, standalones to their package), except systems a definition hides on every family that tier serves.
 - `linux/tests/test_emulator_defs.py`: the new `defaults` entries validate; `drastic.json` is no longer shipped.
 - `linux/tests/test_packages.py` and `lint_packages.py`: new packages reported pending, none failed; `mupen64plus.mk` has no `TODO` once pinned.
@@ -114,18 +131,18 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 
 1. Fresh card: the PSP, Neo Geo Pocket and PICO-8 pack-in games each start and reach gameplay.
 2. Atari 2600, PC Engine, Virtual Boy, 32X and ScummVM pack-ins start.
-3. The Nintendo DS pack-in starts in melonDS DS; note the frame rate on the ARC-S (1 GB) and ARC-D (2 GB).
-4. A Dreamcast and an N64 game start in the Flycast and Mupen64Plus standalones as their default (no fallback line in `nano.log`).
+3. The Nintendo DS pack-in starts in melonDS DS (the interim default); note the frame rate on the ARC-S (1 GB) and ARC-D (2 GB) as the baseline plan item 17 is compared with.
+4. A Dreamcast and an N64 game start in the Flycast and Mupen64Plus standalones as their default (no fallback line in `nano.log`). An arcade game starts in MAME 2003 Plus and a Neo Geo game in FBNeo.
 5. `/run/thimsy/log/nano.log` at first start: "image default emulators: N systems", and no default names a missing program.
 6. `df` on the root and the build's EROFS size are recorded in `firmware-sizes.md`; the root fits its 1 GiB slot.
 7. No `drastic` file under `/usr/share`.
 
 ## Acceptance criteria
 
-- [ ] `features/emulators-v1.fragment` exists, `apps-v1.fragment` is removed, and DECISIONS records the change and the left-out packages.
+- [ ] `features/emulators-light.fragment` exists, `apps-v1.fragment` is removed, and DECISIONS records the change and the left-out packages.
 - [ ] `imageDefaultsFor` skips emulators that are not installed and orders candidates as described; tests cover each rule.
-- [ ] `mupen64plus.json` and `flycast.json` carry defaults; `retroarch.json` names `melondsds` for nds.
-- [ ] DraStic is not selected in any tier and `drastic.json` is not shipped (or the owner's other answer to Open question 1 is implemented).
+- [ ] `mupen64plus.json` and `flycast.json` carry fallback defaults; `retroarch.json` names `melondsds` for nds until plan item 17.
+- [ ] DraStic is not selected in any tier, `linux/package/drastic` is gone and `drastic.json` is not shipped.
 - [ ] `mupen64plus.mk` no longer has `GLIDEN64_VERSION = TODO` after G10, and the pin-source exception is recorded.
 - [ ] Host suites pass in CI (`tests/run.sh cxx`, `tests/run.sh linux`).
 - [ ] Device checks 1 to 7 pass, with the root size recorded.
@@ -133,11 +150,14 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 ## Success criteria
 
 - Every built-in system shown on a fresh Linux home starts its games; no pack-in game ends in "The game did not start".
-- Arcade, Atari, PC Engine, MSX, WonderSwan, 3DO and ScummVM games play on Linux as on Android.
+- Arcade, Atari, PC Engine, MSX, WonderSwan, 3DO and ScummVM games play on Linux as on Android, with the light profile's emulators.
 - The Linux image redistributes nothing without a grant.
 
 ## Open questions
 
-1. DraStic. Options: (a) drop it from images, make melonDS DS the DS default, and document the user-supplied route through a user definition; (b) keep shipping DraStic as the DS default, accepting the redistribution question nano-144 resolved the other way; (c) drop it from images and have the installer fetch it onto the user's card at install time. Default in this doc: (a). Recommendation: (a) now, with (c) as a later option if melonDS DS is too slow on RK3566 (device check 3).
-2. `mamearcade` (257 MB). Options: (a) leave it out, `mame2003_plus` stays the arcade default; (b) build it in every tier; (c) build it in v8_2 only. Default: (a). Recommendation: (a) until the root size is measured.
-3. Cores the standalones already cover (libretro `flycast`, `mupen64plus_next`, `yabasanshiro`). Options: (a) leave them out; (b) build them as alternatives the user can pick. Default: (a). Recommendation: (a), which also avoids three pins outside I10.
+Settled by the owner on 2026-12-20:
+- DraStic: dropped from the images; SeedlessDS becomes the DS default through plan item 17, with melonDS DS in between.
+- Arcade: FBNeo and MAME 2003 Plus in, the full current MAME (`mamearcade`) out.
+- The rest: the trimmed set; libretro cores that only duplicate a standalone are left out (table above). The owner can move any row between the columns.
+
+None open.
