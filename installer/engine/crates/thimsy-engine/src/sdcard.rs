@@ -593,19 +593,52 @@ pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u
     Ok(span)
 }
 
+/// Hashes the whole image and refuses it unless it is `expected`
+/// (64 hex digits, either case). Runs before a byte of the card is
+/// touched, so a corrupt or wrong download never erases anything.
+/// Returns the image's sha256.
+pub fn check_image_sha256(image: &mut File, expected: &str, rep: &Reporter) -> Result<String> {
+    let want = crate::util::normalize_sha256(expected).ok_or_else(|| {
+        EngineError::new(
+            Code::BadInput,
+            "the expected image sha256 is not 64 hex digits",
+        )
+    })?;
+    let len = image.metadata()?.len();
+    rep.stage("check_image", "Checking the image");
+    let got = crate::util::sha256_range(image, 0, len, &mut |d, t| {
+        rep.progress("Checking the image", d, t)
+    })?;
+    if got != want {
+        return Err(EngineError::new(
+            Code::HashMismatch,
+            format!("the Linux image has sha256 {got}, expected {want}"),
+        )
+        .hint("The file is damaged or a different version. Delete it and download again.")
+        .into());
+    }
+    Ok(got)
+}
+
 /// Streams `image` onto `disk`, finalizes the GPT for a card of
 /// `card_bytes`, and reads the image region back to verify it. The caller
 /// has already passed [`check_target`]; `disk` is opened read/write.
+/// When `expected_sha256` is set (the catalog's published hash, or the
+/// caller's), the image must hash to it before the card is touched.
 pub fn write_linux_card(
     image: &mut File,
     disk: &mut File,
     card_bytes: u64,
+    expected_sha256: Option<&str>,
     rep: &Reporter,
 ) -> Result<CardWritten> {
     let image_bytes = image.metadata()?.len();
     // Validate the image before touching the card.
     let gpt = read_gpt(image)?;
     preflight(&gpt, image_bytes, card_bytes)?;
+    if let Some(expected) = expected_sha256 {
+        check_image_sha256(image, expected, rep)?;
+    }
 
     rep.stage("write_card", "Writing the card");
     image.seek(SeekFrom::Start(0))?;
@@ -624,11 +657,18 @@ pub fn write_linux_card(
     }
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
-    let image_sha256 = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let image_sha256 = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if let Some(expected) = expected_sha256 {
+        // Already checked before the write; a mismatch now means the
+        // image file changed while it was being written.
+        if crate::util::normalize_sha256(expected).as_deref() != Some(image_sha256.as_str()) {
+            return Err(EngineError::new(
+                Code::HashMismatch,
+                "the Linux image changed while it was being written",
+            )
+            .into());
+        }
+    }
 
     let (first, last, adopted) = finalize_linux_card(disk, card_bytes)?;
     disk.sync_all()
@@ -663,10 +703,7 @@ pub fn write_linux_card(
     disk.seek(SeekFrom::Start((total - 1) * SECTOR))?;
     disk.read_exact(&mut tail)?;
     let backup = parse_gpt(&tail, disk, false)?;
-    if backup.entries[5].first_lba != first
-        || backup.entries[5].last_lba != last
-        || backup.disk_guid != gpt.disk_guid
-    {
+    if backup.entries != gpt.entries || backup.disk_guid != gpt.disk_guid {
         return Err(EngineError::new(
             Code::VerifyFailed,
             "the backup GPT does not match the primary",
@@ -683,14 +720,24 @@ pub fn write_linux_card(
         image.read_exact(&mut a)?;
         disk.read_exact(&mut b)?;
         // Sectors 1..34 hold the primary GPT we rewrote; the backup GPT
-        // sits past the image. Everything else must match byte for byte.
+        // sits past the image. Sector 0's partition area (bytes
+        // 446..510) is rewritten too: finalize_linux_card zeroes it and
+        // writes the one protective entry covering the card, where the
+        // image's covers the image. Everything else -- sector 0's boot
+        // code and signature included -- must match byte for byte.
         let start_sector = checked / SECTOR;
         for s in 0..(want as u64 / SECTOR) {
             if (1..34).contains(&(start_sector + s)) {
                 continue;
             }
             let at = (s * SECTOR) as usize;
-            if a[at..at + SECTOR as usize] != b[at..at + SECTOR as usize] {
+            let (a, b) = (&a[at..at + SECTOR as usize], &b[at..at + SECTOR as usize]);
+            let same = if start_sector + s == 0 {
+                a[..446] == b[..446] && a[510..] == b[510..]
+            } else {
+                a == b
+            };
+            if !same {
                 return Err(EngineError::new(
                     Code::VerifyFailed,
                     format!(
@@ -1018,12 +1065,20 @@ mod tests {
 
     /// A synthetic Thimsy Linux image: GPT entries 1-5, `mib` MiB long.
     pub(crate) fn linux_image(mib: u64) -> Vec<u8> {
+        linux_image_sized(mib, [16, 64, 512, 256, 64])
+    }
+
+    /// As `linux_image`, with entry sizes in MiB: a small image whose
+    /// file ends before the games drive starts, as a published image
+    /// does (the 1 GiB fixture's entries end at 913 MiB, so a whole
+    /// 1 GiB file would run into the games span and preflight refuses).
+    pub(crate) fn linux_image_sized(mib: u64, sizes: [u64; 5]) -> Vec<u8> {
         let total = mib * MIB / SECTOR;
         let names = ["uboot", "boot", "root", "data", "info"];
         let mut entries = Vec::new();
         let mut at = 2048u64; // 1 MiB
         for (i, name) in names.iter().enumerate() {
-            let size = [16, 64, 512, 256, 64][i] * MIB / SECTOR;
+            let size = sizes[i] * MIB / SECTOR;
             entries.push(GptEntry {
                 type_guid: IMAGE_TYPES[i],
                 unique_guid: [i as u8 + 1; 16],
@@ -1193,9 +1248,108 @@ mod tests {
         );
     }
 
+    fn rep() -> Reporter {
+        Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()))
+    }
+
+    /// End to end: the synthetic image (whose protective MBR covers the
+    /// image, CHS and all, as genimage writes it) onto a larger card
+    /// file. The read-back must accept the sector 0 and GPT finalize
+    /// rewrote, and refuse nothing else.
+    #[test]
+    fn write_linux_card_end_to_end() {
+        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let mut img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        // genimage's protective entry: CHS filled, start 1, size the image.
+        img[446 + 1] = 0x00;
+        img[446 + 2] = 0x02;
+        img[446 + 3] = 0x00;
+        img[446 + 5] = 0xff;
+        img[446 + 6] = 0xff;
+        img[446 + 7] = 0xff;
+        img[446 + 8..446 + 12].copy_from_slice(&1u32.to_le_bytes());
+        let cover = (12 * MIB / SECTOR - 1) as u32;
+        img[446 + 12..446 + 16].copy_from_slice(&cover.to_le_bytes());
+        // Boot code the read-back must still compare.
+        img[..446].copy_from_slice(&[0x5a; 446]);
+        let sha = crate::util::sha256_hex(&img);
+        let image_path = d.path().join("image.img");
+        std::fs::write(&image_path, &img).unwrap();
+        let card_path = d.path().join("card.img");
+        let card = std::fs::File::create(&card_path).unwrap();
+        card.set_len(128 * MIB).unwrap();
+        drop(card);
+        let mut image = File::open(&image_path).unwrap();
+        let mut disk = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&card_path)
+            .unwrap();
+        // Upper-case expected hash is accepted.
+        let r = write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&sha.to_ascii_uppercase()),
+            &rep(),
+        )
+        .unwrap();
+        assert_eq!(r.image_sha256, sha);
+        assert_eq!(r.image_bytes, 12 * MIB);
+        assert!(!r.games_adopted);
+        let gpt = read_gpt(&mut disk).unwrap();
+        assert_eq!(gpt.entries[5].name, "games");
+        assert_eq!(gpt.entries[5].type_guid, TYPE_LINUX_RESERVED);
+        // Sector 0 now covers the card, boot code kept.
+        let mut mbr = [0u8; 512];
+        disk.seek(SeekFrom::Start(0)).unwrap();
+        disk.read_exact(&mut mbr).unwrap();
+        assert_eq!(&mbr[..446], &[0x5a; 446]);
+        assert_eq!(mbr[446 + 4], 0xee);
+        let cover = u32::from_le_bytes(mbr[446 + 12..446 + 16].try_into().unwrap());
+        assert_eq!(cover as u64, 128 * MIB / SECTOR - 1);
+    }
+
+    /// A wrong expected hash refuses before the card is touched.
+    #[test]
+    fn write_linux_card_refuses_a_wrong_expected_hash_before_erasing() {
+        let d = tempfile::Builder::new().tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        let image_path = d.path().join("image.img");
+        std::fs::write(&image_path, &img).unwrap();
+        let card_path = d.path().join("card.img");
+        std::fs::write(&card_path, vec![0xa5; MIB as usize]).unwrap();
+        let card = std::fs::OpenOptions::new().write(true).open(&card_path).unwrap();
+        card.set_len(128 * MIB).unwrap();
+        drop(card);
+        let mut image = File::open(&image_path).unwrap();
+        let mut disk = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&card_path)
+            .unwrap();
+        let err = write_linux_card(
+            &mut image,
+            &mut disk,
+            128 * MIB,
+            Some(&"0".repeat(64)),
+            &rep(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch);
+        // The card still holds its sentinel, byte for byte.
+        let mut head = vec![0u8; MIB as usize];
+        disk.seek(SeekFrom::Start(0)).unwrap();
+        disk.read_exact(&mut head).unwrap();
+        assert!(head.iter().all(|&b| b == 0xa5));
+        // A malformed expected hash is bad input, also before erasing.
+        let err = check_image_sha256(&mut image, "not-a-hash", &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+    }
+
     #[test]
     fn a_bad_crc_is_refused() {
-        let mut img = linux_image(1024);
+        let mut img = linux_image_sized(12, [1, 2, 4, 2, 1]);
         img[2 * 512 + 100] ^= 0xff;
         let mut cur = Cursor::new(img);
         assert!(read_gpt(&mut cur).is_err());
