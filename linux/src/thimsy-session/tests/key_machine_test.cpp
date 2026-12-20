@@ -54,36 +54,46 @@ std::vector<KeyAction> pressFor(KeyMachine* km, Ms holdMs, const KeyContext& c) 
 
 }  // namespace
 
-TEST(KeyMachine, PressOf2900msIsShortAndSleeps) {
+// Parity plan item 5: the long press is PhoneWindowManager's 0.5 s, at the home and over a game.
+TEST(KeyMachine, PressOf499msIsShortAndSleeps) {
     KeyMachine km;
-    std::vector<KeyAction> a = pressFor(&km, 2900, ctx(false, false));
+    std::vector<KeyAction> a = pressFor(&km, 499, ctx(true, false));
     ASSERT_EQ(a.size(), 1u);
     EXPECT_EQ(a[0], KeyAction::Sleep);
 }
 
 // OA-17: the 3 s power-off with Nano not running is gone; a 7 s hold is PowerWatch's orderly
 // shutdown (power_watch_test.cpp).
-TEST(KeyMachine, PressOf3100msDoesNothingWhenNanoIsNotRunning) {
+TEST(KeyMachine, PressOf600msDoesNothingWhenNeitherNanoNorAGameRuns) {
     KeyMachine km;
-    std::vector<KeyAction> a = pressFor(&km, 3100, ctx(false, false));
+    std::vector<KeyAction> a = pressFor(&km, 600, ctx(false, false));
     EXPECT_TRUE(a.empty());
     EXPECT_FALSE(km.powerHeld());
 }
 
-TEST(KeyMachine, PressOf3100msGoesToNanoWhenItRuns) {
+TEST(KeyMachine, PressOf600msGoesToNanoWhenItRuns) {
     KeyMachine km;
-    std::vector<KeyAction> a = pressFor(&km, 3100, ctx(true, false));
+    std::vector<KeyAction> a = pressFor(&km, 600, ctx(true, false));
     ASSERT_EQ(a.size(), 1u);
     EXPECT_EQ(a[0], KeyAction::PowerLongPress);
 }
 
-TEST(KeyMachine, LongPressFiresAtThreeSecondsWhileStillHeld) {
+// Over a game the home Nano has exited for the launch: the overlay answers, so a game running
+// alone is enough.
+TEST(KeyMachine, PressOf600msGoesToNanoOverAGame) {
+    KeyMachine km;
+    std::vector<KeyAction> a = pressFor(&km, 600, ctx(false, true));
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0], KeyAction::PowerLongPress);
+}
+
+TEST(KeyMachine, LongPressFiresAt500msWhileStillHeld) {
     KeyMachine km;
     KeyContext c = ctx(true, false);
     EXPECT_TRUE(km.onEvent(key(KEY_POWER, 1, 1000), c).empty());
-    EXPECT_EQ(km.nextDeadline(), 4000);
-    EXPECT_TRUE(km.onTick(3999, c).empty());
-    std::vector<KeyAction> a = km.onTick(4000, c);
+    EXPECT_EQ(km.nextDeadline(), 1500);
+    EXPECT_TRUE(km.onTick(1499, c).empty());
+    std::vector<KeyAction> a = km.onTick(1500, c);
     ASSERT_EQ(a.size(), 1u);
     EXPECT_EQ(a[0], KeyAction::PowerLongPress);
     EXPECT_EQ(km.nextDeadline(), kNever);
@@ -91,17 +101,17 @@ TEST(KeyMachine, LongPressFiresAtThreeSecondsWhileStillHeld) {
     EXPECT_TRUE(km.onEvent(key(KEY_POWER, 0, 9500), c).empty());  // the release does nothing more
 }
 
-TEST(KeyMachine, ALateReleaseStampedPastThreeSecondsIsStillLong) {
+TEST(KeyMachine, ALateReleaseStampedPast500msIsStillLong) {
     // Stamped events read in one batch: the loop never ticked between them.
     KeyMachine km;
-    KeyContext c = ctx(true, false);
+    KeyContext c = ctx(false, true);
     EXPECT_TRUE(km.onEvent(key(KEY_POWER, 1, 0), c).empty());
-    std::vector<KeyAction> a = km.onEvent(key(KEY_POWER, 0, 3100), c);
+    std::vector<KeyAction> a = km.onEvent(key(KEY_POWER, 0, 600), c);
     ASSERT_EQ(a.size(), 1u);
     EXPECT_EQ(a[0], KeyAction::PowerLongPress);
     KeyMachine km2;
     EXPECT_TRUE(km2.onEvent(key(KEY_POWER, 1, 0), c).empty());
-    a = km2.onEvent(key(KEY_POWER, 0, 2900), c);
+    a = km2.onEvent(key(KEY_POWER, 0, 499), c);
     ASSERT_EQ(a.size(), 1u);
     EXPECT_EQ(a[0], KeyAction::Sleep);
 }
@@ -110,8 +120,8 @@ TEST(KeyMachine, AutorepeatOfThePowerKeyIsIgnored) {
     KeyMachine km;
     KeyContext c = ctx(true, false);
     km.onEvent(key(KEY_POWER, 1, 0), c);
-    EXPECT_TRUE(km.onEvent(key(KEY_POWER, 2, 500), c).empty());
-    std::vector<KeyAction> a = km.onEvent(key(KEY_POWER, 0, 600), c);
+    EXPECT_TRUE(km.onEvent(key(KEY_POWER, 2, 200), c).empty());
+    std::vector<KeyAction> a = km.onEvent(key(KEY_POWER, 0, 400), c);
     ASSERT_EQ(a.size(), 1u);
     EXPECT_EQ(a[0], KeyAction::Sleep);
 }

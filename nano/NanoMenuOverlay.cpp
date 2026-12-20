@@ -2817,6 +2817,19 @@ void NanoMenu::overlayOskPoll() {
 
 void NanoMenu::overlayPoll() {
     promptPoll();   // Nano mode's pop-ups, parked or not (NanoMenuPrompt.cpp)
+    // Parity item 5, before the launch/killing early returns below: a shutdown releases a held
+    // game even mid-launch, and a power hold then is dropped, not saved to toggle later.
+    if (nanoplat::get().power->shutdownStarted()) {
+        if (mOverlayShown && !mOverlayWallpaper) {
+            ALOGI("overlay: shutdown started, letting the game go so it can save");
+            overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
+            property_set("sys.gammaos.nano.show_overlay", "0");
+            overlayHide();
+        }
+        (void)nanoplat::get().power->takePowerHold();
+    } else if (mOverlayLaunchPending || property_get_bool("sys.gammaos.nano.killing", false)) {
+        (void)nanoplat::get().power->takePowerHold();
+    }
     overlayOskPoll();
     overlayTouchOnlyReconcile();
     // Thimsy: Back held 3 s asks for Nano's menu on top with nothing open on it (go_home, a number
@@ -2950,6 +2963,24 @@ void NanoMenu::overlayPoll() {
             return;
         }
         mOverlayCloseKilling = false;
+    }
+
+    // The power hold and the platform's shutdown (parity plan item 5; Linux only, through
+    // nanoplat::Power: the firmware answers false to both, PhoneWindowManager toggles the
+    // overlay itself there and prepareShutdown releases the game).
+    if (!nanoplat::get().power->shutdownStarted() && nanoplat::get().power->takePowerHold()) {
+        // Android's toggle: not shown, raise as a power hold (show_overlay with no summon code,
+        // so overlayShow below lands on the Quick Menu's landing row and holds the game); shown
+        // over a game, hide whatever overlay is up and resume it; shown as the home, Quick
+        // Menu > Power, as at the home.
+        if (!mOverlayShown) {
+            property_set("sys.gammaos.nano.qs_summon", "0");
+            property_set("sys.gammaos.nano.show_overlay", "1");
+        } else if (mOverlayWallpaper) {
+            if (!mPromptUp && mPs3Xmb) openQuickPowerMenu();
+        } else {
+            property_set("sys.gammaos.nano.show_overlay", "0");
+        }
     }
 
     char v[PROPERTY_VALUE_MAX] = {};

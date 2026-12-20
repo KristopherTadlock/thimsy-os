@@ -531,9 +531,31 @@ class BootDrivesKeysAndRequests(SessionCase):
                  what="persisted volume")
 
     def test_08_a_long_power_press_goes_to_nano(self):
-        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 3100\n")
+        # PhoneWindowManager's 0.5 s (parity plan item 5): a 600 ms hold is the long press, and
+        # a 300 ms press still sleeps.
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 600\n")
         wait_for(lambda: self.prop("sys.thimsy.key.power_long") == "1", what="long press")
         self.assertEqual(self.ran("poweroff"), [])
+        before = self.log().count("sleep: suspend")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 300\n")
+        wait_for(lambda: self.log().count("sleep: suspend") > before, what="the short press's sleep")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+
+    def test_08b_a_long_power_press_over_a_game_goes_to_the_overlay(self):
+        # The home Nano has exited for the launch; a game running alone still gets the count
+        # (the overlay toggles the Quick Menu on it).
+        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 600\n")
+            wait_for(lambda: self.prop("sys.thimsy.key.power_long") == "2", what="long press over a game")
+            self.assertEqual(self.ran("poweroff"), [])
+            self.assertIsNone(game.poll())
+        finally:
+            if game.poll() is None:
+                game.kill()
+                game.wait()
+            self.set_prop("sys.thimsy.game.pid", "")
 
     def test_09_requests(self):
         self.set_prop("sys.thimsy.session.request", "1:brightness:50")

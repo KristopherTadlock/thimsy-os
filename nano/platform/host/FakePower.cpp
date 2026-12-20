@@ -22,6 +22,8 @@
 #include <mutex>
 #include <string>
 
+#include <cutils/properties.h>
+
 #include "HostControl.h"
 
 namespace nanohost {
@@ -35,6 +37,8 @@ bool gBatteryCharging = false;
 bool gUsbOnline = false;      // guarded by gMu
 bool gAcOnline = false;
 bool gFileTransfer = false;   // guarded by gMu
+const char kPowerLongKey[] = "sys.thimsy.key.power_long";
+const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";
 
 class FakePower : public nanoplat::Power {
  public:
@@ -127,6 +131,29 @@ class FakePower : public nanoplat::Power {
         gRecord.transferReads++;
         return gFileTransfer;
     }
+
+    // As Linux's, over the session's keys: the first call only records the count, each later
+    // change is one hold.
+    bool takePowerHold() override {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(kPowerLongKey, v, "");
+        std::lock_guard<std::mutex> lock(gMu);
+        if (!powerHoldSeen_) {
+            powerHoldSeen_ = true;
+            powerHoldLast_ = v;
+            return false;
+        }
+        if (powerHoldLast_ == v) return false;
+        powerHoldLast_ = v;
+        gRecord.powerHolds++;
+        return true;
+    }
+
+    bool shutdownStarted() override { return property_get_bool(kShutdownStartedKey, false); }
+
+ private:
+    bool powerHoldSeen_ = false;
+    std::string powerHoldLast_;
 };
 
 }  // namespace
@@ -147,6 +174,10 @@ void setFakeFileTransfer(bool active) {
     std::lock_guard<std::mutex> lock(gMu);
     gFileTransfer = active;
 }
+
+void setFakePowerHoldCount(long count) { property_set(kPowerLongKey, std::to_string(count).c_str()); }
+
+void setFakeShutdownStarted(bool started) { property_set(kShutdownStartedKey, started ? "1" : "0"); }
 
 std::unique_ptr<nanoplat::Power> createFakePower() {
     return std::unique_ptr<nanoplat::Power>(new FakePower);

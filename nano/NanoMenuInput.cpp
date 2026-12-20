@@ -2982,6 +2982,15 @@ void NanoMenu::pollInput() {
         });
         mOskPlaintext = true;   // show the key in the clear so a stray char is visible
     }
+    // The power hold at the home (parity plan item 5): where the platform's power owner reports
+    // it through takePowerHold (Linux's session, at PhoneWindowManager's 0.5 s; the firmware
+    // never does, PhoneWindowManager sends the "powermenu" nav hook below instead), open Quick
+    // Menu > Power, as that hook does. Not in overlay mode (overlayPoll toggles the Quick Menu
+    // over a game, and opens this menu when the overlay is the home), not over a pop-up (dropped,
+    // as scripted nav is), and not where the menu is not on screen (the setup wizard and the
+    // boot screens have mPs3Xmb false). The button map at the home is replaced, as on Android.
+    if (!mOverlayMode && nanoplat::get().power->takePowerHold() && !mPromptUp && mPs3Xmb)
+        openQuickPowerMenu();
     // Test navigation hook: `setprop sys.gammaos.nano.nav <action>` injects one
     // nav action (left/right/up/down/enter/back) then clears the prop. The
     // device analog of the web app's simulateInput, used for scripted on-device

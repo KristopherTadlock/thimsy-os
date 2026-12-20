@@ -152,3 +152,21 @@ TEST(FakeActions, RecordsEachCall) {
     EXPECT_TRUE(actionsRecord().empty());
     ASSERT_TRUE(openEvents(""));
 }
+
+// Parity plan item 5: the fake follows the session's keys as Linux's does.
+TEST(FakePower, PowerHoldAndShutdownFollowTheSessionKeys) {
+    setFakePowerHoldCount(3);
+    setFakeShutdownStarted(false);
+    std::unique_ptr<nanoplat::Power> p = createFakePower();
+    EXPECT_FALSE(p->takePowerHold());  // the first call only records the count
+    EXPECT_FALSE(p->takePowerHold());
+    setFakePowerHoldCount(4);
+    EXPECT_TRUE(p->takePowerHold());
+    EXPECT_FALSE(p->takePowerHold());
+    EXPECT_EQ(powerRecord().powerHolds, 1);
+    EXPECT_FALSE(p->shutdownStarted());
+    setFakeShutdownStarted(true);
+    EXPECT_TRUE(p->shutdownStarted());
+    setFakeShutdownStarted(false);
+    EXPECT_FALSE(p->shutdownStarted());
+}

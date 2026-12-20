@@ -29,6 +29,10 @@
 // "home 1", "overlay 0" and so on, each setOwnTimeout as "1" or "0", and each is a {"ev":"power"}
 // event, "op" "screen_hold" (with "overlay" and "hold") or "own_timeout" (with "own").
 // fileTransferActive reports what setFakeFileTransfer set (false by default).
+// takePowerHold and shutdownStarted read the session's keys (sys.thimsy.key.power_long and
+// sys.thimsy.shutdown_started) as Linux's do, so a scenario drives them with set_prop; the first
+// takePowerHold call only records the count, each later change is reported once.
+// setFakePowerHoldCount and setFakeShutdownStarted write those keys for the unit tests.
 //
 // FakeActions: each call is one line of actionsRecord() and one {"ev":"action","call":...} event:
 // "wifi on", "wifi off", "forget <id>", "bt on", "bt off", "bt connect <mac>", "time 12h",
@@ -53,6 +57,7 @@ struct PowerRecord {
     std::vector<std::string> screenHolds;  // setScreenHold: "home 1", "overlay 0", ..., in order
     std::vector<std::string> ownTimeouts;  // setOwnTimeout: "1" or "0", in order
     int transferReads = 0;               // fileTransferActive calls
+    int powerHolds = 0;                  // takePowerHold calls that reported a hold
 };
 
 // The battery the fake power reports from now on; percent < 0: none.
@@ -63,6 +68,12 @@ void setFakeSupplies(bool usbOnline, bool acOnline);
 
 // What fileTransferActive reports from now on (a computer using USB file transfer).
 void setFakeFileTransfer(bool active);
+
+// The session's power-hold count as the fake sees it (sys.thimsy.key.power_long on Linux).
+void setFakePowerHoldCount(long count);
+
+// What shutdownStarted reports from now on (the session's 7 s shutdown under way).
+void setFakeShutdownStarted(bool started);
 
 std::unique_ptr<nanoplat::Power> createFakePower();
 std::unique_ptr<nanoplat::SystemActions> createFakeActions();

@@ -54576,7 +54576,7 @@ index 00000000000..a53effd1ea2
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
-index 4af4ff27eea..787744ec216 100644
+index 4af4ff27eea..c77075dfb93 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 @@ -33,9 +33,11 @@
@@ -56567,7 +56567,7 @@ index 4af4ff27eea..787744ec216 100644
          return;
      }
      // Home (non-overlay) launch fade-out: once the launching select has been
-@@ -1939,29 +2944,38 @@ void NanoMenu::pollInput() {
+@@ -1939,35 +2944,53 @@ void NanoMenu::pollInput() {
      // The DSi theme plays a longer launch effect (tile lift + sparkle ring + a 44f white
      // wash) before handing off, so it holds the exit until the wash has fully covered the
      // screen (~47 frames); every other theme keeps the quick 260ms fade.
@@ -56614,7 +56614,22 @@ index 4af4ff27eea..787744ec216 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) return;
              addAndConnectWifi(mWifiPendingSsid, mWifiPendingSecurity, pw, true);
-@@ -1985,6 +2999,8 @@ void NanoMenu::pollInput() {
+         });
+         mOskPlaintext = true;   // show the key in the clear so a stray char is visible
+     }
++    // The power hold at the home (parity plan item 5): where the platform's power owner reports
++    // it through takePowerHold (Linux's session, at PhoneWindowManager's 0.5 s; the firmware
++    // never does, PhoneWindowManager sends the "powermenu" nav hook below instead), open Quick
++    // Menu > Power, as that hook does. Not in overlay mode (overlayPoll toggles the Quick Menu
++    // over a game, and opens this menu when the overlay is the home), not over a pop-up (dropped,
++    // as scripted nav is), and not where the menu is not on screen (the setup wizard and the
++    // boot screens have mPs3Xmb false). The button map at the home is replaced, as on Android.
++    if (!mOverlayMode && nanoplat::get().power->takePowerHold() && !mPromptUp && mPs3Xmb)
++        openQuickPowerMenu();
+     // Test navigation hook: `setprop sys.gammaos.nano.nav <action>` injects one
+     // nav action (left/right/up/down/enter/back) then clears the prop. The
+     // device analog of the web app's simulateInput, used for scripted on-device
+@@ -1985,6 +3008,8 @@ void NanoMenu::pollInput() {
          if (!sNavPi) sNavPi = __system_property_find("sys.gammaos.nano.nav");
          if (sNavPi && __system_property_serial(sNavPi) != sNavSerial) {
          char navbuf[PROPERTY_VALUE_MAX];
@@ -56623,7 +56638,7 @@ index 4af4ff27eea..787744ec216 100644
          if (property_get("sys.gammaos.nano.nav", navbuf, "") > 0 && navbuf[0]) {
              mLastInputMs = android::uptimeMillis();   // scripted nav = activity
              if      (!strcmp(navbuf, "left"))  handleLeft();
-@@ -2004,12 +3020,12 @@ void NanoMenu::pollInput() {
+@@ -2004,12 +3029,12 @@ void NanoMenu::pollInput() {
                      mLaunchFadeStart = uptimeMillis();
              }
              else if (!strcmp(navbuf, "back"))  handleBack();
@@ -56640,7 +56655,7 @@ index 4af4ff27eea..787744ec216 100644
              else if (!strcmp(navbuf, "ota_internet")) { if (!mOtaFlowActive) startOtaFlow(true); }
              // OSK scripting for 1:1 verification: `type:<text>` inserts each ASCII
              // character at the caret, `submit` commits the on-screen keyboard.
-@@ -2098,10 +3114,6 @@ void NanoMenu::pollInput() {
+@@ -2098,10 +3123,6 @@ void NanoMenu::pollInput() {
                      else if (!strcmp(navbuf, "r1")) ps3XmbBumperSkip(+1);
                  }
              }
@@ -56651,7 +56666,7 @@ index 4af4ff27eea..787744ec216 100644
              // Setup-wizard scripting for 1:1 verification: jump straight into the WiFi Internet
              // Connection wizard / the Manage Bluetooth wizard (bypasses deep menu navigation so the
              // DSi wizard reskin can be captured + tuned headlessly).
-@@ -2111,7 +3123,7 @@ void NanoMenu::pollInput() {
+@@ -2111,7 +3132,7 @@ void NanoMenu::pollInput() {
              // Select); "search:<query>" runs the search directly (bypasses the OSK so
              // the categorized results overlay can be verified headlessly).
              else if (!strcmp(navbuf, "search")) { if (mPs3Xmb) gsearchOpen(); }
@@ -56660,7 +56675,7 @@ index 4af4ff27eea..787744ec216 100644
              // Video playback scripting: "vidplay:<substr>" opens the first library video whose
              // path contains <substr> directly in the player (bypasses column navigation so the
              // .ts/demuxer A/V path can be verified headlessly without resume-position drift).
-@@ -2214,14 +3226,55 @@ void NanoMenu::pollInput() {
+@@ -2214,14 +3235,55 @@ void NanoMenu::pollInput() {
      }
  
      struct input_event ev;
@@ -56718,7 +56733,7 @@ index 4af4ff27eea..787744ec216 100644
              // GammaOS hardware rotation key: while the overlay/home owns input (over a running app
              // the framework drops it via drop_input, so PhoneWindowManager never sees the swivel
              // switch), handle the rotate key here too. Setting sys.gammaos.rotate.state drives BOTH
-@@ -2282,6 +3335,7 @@ void NanoMenu::pollInput() {
+@@ -2282,6 +3344,7 @@ void NanoMenu::pollInput() {
                  // so the burst/icon stream differs per swivel, like the web's per-run
                  // hashIconRnd. Only on the down transition, not key-repeat/close.
                  if (slideVal == 1 && !mPspClockOn) mPspIconSeed += 17;
@@ -56726,7 +56741,7 @@ index 4af4ff27eea..787744ec216 100644
                  mPspClockOn = (slideVal == 1);
                  // DSi/Minima have no XMB category rail or wave that legitimately sits behind the
                  // clock, so the slide clock is ALWAYS a standalone overlay there. This evdev
-@@ -2324,26 +3378,67 @@ void NanoMenu::pollInput() {
+@@ -2324,26 +3387,67 @@ void NanoMenu::pollInput() {
                  // screenoff/wake/launch/none are framework-side; nano only drives rotation here.
                  continue;   // swallow so the switch never navigates the menu
              }
@@ -56804,7 +56819,7 @@ index 4af4ff27eea..787744ec216 100644
                  gpCaptureEvent(fd, ev.type, ev.code, ev.value);
                  if (ev.type == EV_KEY) gpScreenHandleKey(ev.code, ev.value);
                  continue;
-@@ -2351,36 +3446,171 @@ void NanoMenu::pollInput() {
+@@ -2351,36 +3455,171 @@ void NanoMenu::pollInput() {
              // Colour picker: mirror raw button/axis into the live-state maps (colorPickerTick
              // reads them for smooth hue/brightness movement) and consume the event so it does
              // not navigate the menu behind. Press edges (confirm/cancel/sat) go to handleKey.
@@ -56985,7 +57000,7 @@ index 4af4ff27eea..787744ec216 100644
                  mTouchFromPointer = false;                    // a real finger now owns the touch
                  if (mTouchMaxX <= mTouchMinX) {
                      struct input_absinfo a{};
-@@ -2391,8 +3621,8 @@ void NanoMenu::pollInput() {
+@@ -2391,8 +3630,8 @@ void NanoMenu::pollInput() {
                  continue;
              }
              if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_Y) {
@@ -56996,7 +57011,7 @@ index 4af4ff27eea..787744ec216 100644
                  if (mTouchMaxY <= mTouchMinY) {
                      struct input_absinfo a{};
                      if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) == 0 && a.maximum > a.minimum) {
-@@ -2406,6 +3636,13 @@ void NanoMenu::pollInput() {
+@@ -2406,6 +3645,13 @@ void NanoMenu::pollInput() {
              // hit-test. nano already opens+grabs any plugged-in mouse, so these events already
              // arrive here; without this they fall through unhandled. Standard relative mice use
              // EV_REL (absolute pointers report ABS_X/Y and go through the stick path).
@@ -57010,7 +57025,7 @@ index 4af4ff27eea..787744ec216 100644
              if (ev.type == EV_REL) {
                  if (ev.code == REL_X || ev.code == REL_Y) {
                      if (ev.code == REL_X) mCursorX += (float)ev.value;
-@@ -2419,7 +3656,8 @@ void NanoMenu::pollInput() {
+@@ -2419,7 +3665,8 @@ void NanoMenu::pollInput() {
                  if (ev.code == REL_WHEEL && ev.value != 0) {
                      // One list step per detent, driven directly so a concurrently held d-pad
                      // direction's auto-repeat is not disturbed. Respect the PSP-clock input block.
@@ -57020,7 +57035,7 @@ index 4af4ff27eea..787744ec216 100644
                          if (ev.value > 0) handleUp(); else handleDown();
                      }
                      mCursorVisible = true;
-@@ -2437,16 +3675,19 @@ void NanoMenu::pollInput() {
+@@ -2437,16 +3684,19 @@ void NanoMenu::pollInput() {
                  mCursorVisible = true;
                  mLastPointerMs = android::uptimeMillis();
                  if (ev.code == BTN_LEFT) {
@@ -57041,7 +57056,7 @@ index 4af4ff27eea..787744ec216 100644
                          openXmbOpt();   // middle = options
                      }
                  }
-@@ -2468,63 +3709,97 @@ void NanoMenu::pollInput() {
+@@ -2468,63 +3718,97 @@ void NanoMenu::pollInput() {
                  // pickers - renders on the PRIMARY panel and is button/D-pad driven. Swallow all touch here
                  // so a blind tap on the blank bottom panel cannot fire a phantom key/row press into that
                  // now-hidden UI. Single-screen setup is unaffected (hasSecondaryDisplay()==false, its
@@ -57179,7 +57194,7 @@ index 4af4ff27eea..787744ec216 100644
                  // GammaOS touch-launch handoff safety net. A launch triggered by a touch tap sets
                  // mWaitForRelease, but a touch has no physical select-key release, so the key-release
                  // handler below never stamps the launch fade - and the non-overlay home instance
-@@ -2556,10 +3831,31 @@ void NanoMenu::pollInput() {
+@@ -2556,10 +3840,31 @@ void NanoMenu::pollInput() {
                  }
                  continue; // discard all other events while waiting
              }
@@ -57212,7 +57227,7 @@ index 4af4ff27eea..787744ec216 100644
                      // Photo viewer: SELECT toggles the EXIF/Information overlay (the
                      // "Display" control), matching the real PS3 photo viewer - which is
                      // why the viewer panel shows the SELECT pill only on that control.
-@@ -2576,34 +3872,32 @@ void NanoMenu::pollInput() {
+@@ -2576,34 +3881,32 @@ void NanoMenu::pollInput() {
                          }
                      }
                      // PS3 XMB: SELECT invokes the global search on RELEASE (tap), not on
@@ -57264,7 +57279,7 @@ index 4af4ff27eea..787744ec216 100644
                  }
              }
              if (ev.type == EV_KEY && ev.code == BTN_START) {
-@@ -2619,19 +3913,7 @@ void NanoMenu::pollInput() {
+@@ -2619,19 +3922,7 @@ void NanoMenu::pollInput() {
              }
              // Power button handling
              if (ev.type == EV_KEY && ev.code == KEY_POWER) {
@@ -57285,7 +57300,7 @@ index 4af4ff27eea..787744ec216 100644
                  // PhoneWindowManager owns the power button unless nano grabs input.
                  //
                  // Overlay XMB: PWM detects nano mode and TOGGLES the overlay (show/hide)
-@@ -2671,13 +3953,16 @@ void NanoMenu::pollInput() {
+@@ -2671,13 +3962,16 @@ void NanoMenu::pollInput() {
                          struct input_event pe;
                          bool released = false;
                          for (int pfd : mInputFds) {
@@ -57302,7 +57317,7 @@ index 4af4ff27eea..787744ec216 100644
                          if (released) break;
                          if (android::uptimeMillis() - mPowerPressTime > 1500) {
                              // 1.5s hold while the menu is visible -> open the Quick Menu Power
-@@ -2689,6 +3974,7 @@ void NanoMenu::pollInput() {
+@@ -2689,6 +3983,7 @@ void NanoMenu::pollInput() {
                          }
                      }
                      if (powerHold) {
@@ -57310,7 +57325,7 @@ index 4af4ff27eea..787744ec216 100644
                          mPowerPressTime = 0;
                          openQuickPowerMenu();
                          continue;
-@@ -2702,6 +3988,7 @@ void NanoMenu::pollInput() {
+@@ -2702,6 +3997,7 @@ void NanoMenu::pollInput() {
                          ALOGI("NanoMenu: power short press ignored, system update in progress");
                          continue;
                      }
@@ -57318,7 +57333,7 @@ index 4af4ff27eea..787744ec216 100644
                      ALOGI("NanoMenu: power short press, sleeping");
                      if (!enterDrmSleep()) return;
                  }
-@@ -2721,6 +4008,7 @@ void NanoMenu::pollInput() {
+@@ -2721,6 +4017,7 @@ void NanoMenu::pollInput() {
                      // SoC up); it will be on screen when the lid opens.
                      ALOGI("NanoMenu: lid closed, not sleeping: system update in progress");
                  } else if (ev.value != 0) {   // lid closed
@@ -57326,7 +57341,7 @@ index 4af4ff27eea..787744ec216 100644
                      ALOGI("NanoMenu: lid closed, sleeping");
                      if (!enterDrmSleep()) return;
                  }
-@@ -2737,16 +4025,29 @@ void NanoMenu::pollInput() {
+@@ -2737,16 +4034,29 @@ void NanoMenu::pollInput() {
                  case KEY_RIGHT: navRelease(NavDir::Right); break;
                  case BTN_SOUTH: if (mOskActive) oskARelease(); break;
                  case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: mKbdShiftHeld = false; break;
@@ -57361,7 +57376,7 @@ index 4af4ff27eea..787744ec216 100644
                          adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
                      } else if (ev.value == 1) {
                          adjustVolume(ev.code == KEY_VOLUMEUP ? 1 : -1);
-@@ -2779,6 +4080,9 @@ void NanoMenu::pollInput() {
+@@ -2779,6 +4089,9 @@ void NanoMenu::pollInput() {
                          // buttons to the wiz* handlers (Select/Back already chain
                          // through ps3XmbSelect/Back -> wizConfirm/wizBack; Up/Down/
                          // Left/Right via navPress; X = re-scan the AP list).
@@ -57371,7 +57386,7 @@ index 4af4ff27eea..787744ec216 100644
                          if (mPs3WizActive) {
                              switch (ev.code) {
                              case BTN_SOUTH: case KEY_ENTER: handleSelect(); break;
-@@ -2809,17 +4113,13 @@ void NanoMenu::pollInput() {
+@@ -2809,17 +4122,13 @@ void NanoMenu::pollInput() {
                          }
                          continue;
                      }
@@ -57391,7 +57406,7 @@ index 4af4ff27eea..787744ec216 100644
                      switch (ev.code) {
                      case KEY_UP:
                          navPress(NavDir::Up); break;
-@@ -2840,11 +4140,28 @@ void NanoMenu::pollInput() {
+@@ -2840,11 +4149,28 @@ void NanoMenu::pollInput() {
                          // button to KEY_ENTER.
                          if (mOskActive) oskConfirm();
                          else if (mSetupWizardActive) handleSetupStart();
@@ -57422,7 +57437,7 @@ index 4af4ff27eea..787744ec216 100644
                          if (mSetupWizardActive) handleSetupBack();
                          else handleBack();
                          break;
-@@ -2853,12 +4170,20 @@ void NanoMenu::pollInput() {
+@@ -2853,12 +4179,20 @@ void NanoMenu::pollInput() {
                      case KEY_RIGHT:
                          navPress(NavDir::Right); break;
                      case BTN_WEST: // Y button (Nintendo layout: BTN_WEST = Y); PS3 Square in music
@@ -57443,7 +57458,7 @@ index 4af4ff27eea..787744ec216 100644
                          // Photo album grid: Y cycles the Sort By order (+ banner). Group
                          // Content lives in the Triangle option menu (a submenu).
                          if (mPs3Xmb && !mOskActive && !mPs3OptActive && !mPs3DlgActive
-@@ -2894,21 +4219,10 @@ void NanoMenu::pollInput() {
+@@ -2894,21 +4228,10 @@ void NanoMenu::pollInput() {
                              mOskQuery = mIconGridFilter; mOsk.caret = (int)mOskQuery.size();
                              break;
                          }
@@ -57468,7 +57483,7 @@ index 4af4ff27eea..787744ec216 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW) {
                                  int si = its[sel].a;
-@@ -2919,7 +4233,7 @@ void NanoMenu::pollInput() {
+@@ -2919,7 +4242,7 @@ void NanoMenu::pollInput() {
                          }
                          // Scan-folders screen: Y removes the selected folder. A user scan source asks
                          // to confirm (destructive); a built-in default folder toggles off/on inline.
@@ -57477,7 +57492,7 @@ index 4af4ff27eea..787744ec216 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size()) {
                                  if (its[sel].kind == PS3_GS_SCANSRC)
-@@ -2932,21 +4246,21 @@ void NanoMenu::pollInput() {
+@@ -2932,21 +4255,21 @@ void NanoMenu::pollInput() {
                              break;
                          }
                          // Music folders screen: Y removes the selected music folder.
@@ -57502,7 +57517,7 @@ index 4af4ff27eea..787744ec216 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_VIDEO_FOLDER_ROW)
                                  videoRemoveFolder(its[sel].a);
-@@ -3007,6 +4321,14 @@ void NanoMenu::pollInput() {
+@@ -3007,6 +4330,14 @@ void NanoMenu::pollInput() {
                                  itemHideToggle(its[sel].payloadStr);
                              break;
                          }
@@ -57517,7 +57532,7 @@ index 4af4ff27eea..787744ec216 100644
                          // Triangle on the focused Internet Search item picks the engine
                          // (before the generic option menu).
                          if (tryOpenSearchEngineChooser()) break;
-@@ -3025,6 +4347,9 @@ void NanoMenu::pollInput() {
+@@ -3025,6 +4356,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpPrev(); break; }   // L1: previous track in Now Playing
                          if (mPvActive) { pvStep(-1); break; }   // L1: previous photo in the viewer
@@ -57527,7 +57542,7 @@ index 4af4ff27eea..787744ec216 100644
                          // Game Systems list: L1 moves the selected system up.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3070,6 +4395,9 @@ void NanoMenu::pollInput() {
+@@ -3070,6 +4404,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpNext(); break; }   // R1: next track in Now Playing
                          if (mPvActive) { pvStep(+1); break; }   // R1: next photo in the viewer
@@ -57537,7 +57552,7 @@ index 4af4ff27eea..787744ec216 100644
                          // Game Systems list: R1 moves the selected system down.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3099,13 +4427,30 @@ void NanoMenu::pollInput() {
+@@ -3099,13 +4436,30 @@ void NanoMenu::pollInput() {
                          ALOGD("Quick Resume: %s", mQuickResumeEnabled ? "ON" : "OFF");
                          break;
                      case BTN_TL2:
@@ -57568,7 +57583,7 @@ index 4af4ff27eea..787744ec216 100644
                      default: break;
                      }
                  }
-@@ -3153,7 +4498,20 @@ void NanoMenu::pollInput() {
+@@ -3153,7 +4507,20 @@ void NanoMenu::pollInput() {
                  }
              }
          }
@@ -63355,7 +63370,7 @@ index 3f568ae08a5..632d36b4042 100644
            theme, pkg ? pkg : "");
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..60d6b8f327a 100644
+index afbd4bb49c5..0e4886a915b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -65469,10 +65484,9 @@ index afbd4bb49c5..60d6b8f327a 100644
 +    } else {
 +        usleep(2500000);   // pids unknown: give the ESC time to save and quit
 +        ALOGI("overlay: ESC-exited %s (pids unknown, fixed wait)", old.c_str());
-     }
- }
- 
--void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd) {
++    }
++}
++
 +// A launch Nano started drew no window within kStartWatchMs (overlayPoll's watch): the game or app is
 +// stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it can be saved:
 +// it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
@@ -65498,14 +65512,15 @@ index afbd4bb49c5..60d6b8f327a 100644
 +    property_set("sys.gammaos.nano.win_drawn_pkg", "");
 +    if (nanolaunch::isValidPackageName(pkg)) {
 +        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();
-+    }
+     }
 +    overlayStayAsLauncher("launch failed");
 +    property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
 +    showXmbMessage(trDyn(game ? "The game did not start" : "The app did not start"),
 +                   trDyn("It was stopped. You can try again."), 300);
 +    mDisplayDirty = true;
-+}
-+
+ }
+ 
+-void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd) {
 +void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game,
 +                                    const std::string& arcadeCore, const std::string& arcadeRom,
 +                                    const DiscIndexWrite& discIndex) {
@@ -65987,11 +66002,24 @@ index afbd4bb49c5..60d6b8f327a 100644
          mOskOverApp = false;
          mOskAppReqId.clear();
          property_set("sys.gammaos.nano.osk_gen", "");
-@@ -1530,7 +2816,40 @@ void NanoMenu::overlayOskPoll() {
+@@ -1530,7 +2816,53 @@ void NanoMenu::overlayOskPoll() {
  }
  
  void NanoMenu::overlayPoll() {
 +    promptPoll();   // Nano mode's pop-ups, parked or not (NanoMenuPrompt.cpp)
++    // Parity item 5, before the launch/killing early returns below: a shutdown releases a held
++    // game even mid-launch, and a power hold then is dropped, not saved to toggle later.
++    if (nanoplat::get().power->shutdownStarted()) {
++        if (mOverlayShown && !mOverlayWallpaper) {
++            ALOGI("overlay: shutdown started, letting the game go so it can save");
++            overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
++            property_set("sys.gammaos.nano.show_overlay", "0");
++            overlayHide();
++        }
++        (void)nanoplat::get().power->takePowerHold();
++    } else if (mOverlayLaunchPending || property_get_bool("sys.gammaos.nano.killing", false)) {
++        (void)nanoplat::get().power->takePowerHold();
++    }
      overlayOskPoll();
 +    overlayTouchOnlyReconcile();
 +    // Thimsy: Back held 3 s asks for Nano's menu on top with nothing open on it (go_home, a number
@@ -66028,7 +66056,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
      // is the resumed activity, or a safety timeout. Throttle the ActivityManager
-@@ -1567,21 +2886,46 @@ void NanoMenu::overlayPoll() {
+@@ -1567,21 +2899,46 @@ void NanoMenu::overlayPoll() {
              // fall through to show/hide reconciliation below (do NOT return)
          } else {
              bool ready = false;
@@ -66080,7 +66108,7 @@ index afbd4bb49c5..60d6b8f327a 100644
              }
              return;   // keep the overlay shown during the launch transition
          }
-@@ -1600,9 +2944,12 @@ void NanoMenu::overlayPoll() {
+@@ -1600,9 +2957,30 @@ void NanoMenu::overlayPoll() {
          char kb[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.killing", kb, "0");
          if (kb[0] == '1' && kb[1] == '\0') {
@@ -66091,10 +66119,28 @@ index afbd4bb49c5..60d6b8f327a 100644
              return;
          }
 +        mOverlayCloseKilling = false;
++    }
++
++    // The power hold and the platform's shutdown (parity plan item 5; Linux only, through
++    // nanoplat::Power: the firmware answers false to both, PhoneWindowManager toggles the
++    // overlay itself there and prepareShutdown releases the game).
++    if (!nanoplat::get().power->shutdownStarted() && nanoplat::get().power->takePowerHold()) {
++        // Android's toggle: not shown, raise as a power hold (show_overlay with no summon code,
++        // so overlayShow below lands on the Quick Menu's landing row and holds the game); shown
++        // over a game, hide whatever overlay is up and resume it; shown as the home, Quick
++        // Menu > Power, as at the home.
++        if (!mOverlayShown) {
++            property_set("sys.gammaos.nano.qs_summon", "0");
++            property_set("sys.gammaos.nano.show_overlay", "1");
++        } else if (mOverlayWallpaper) {
++            if (!mPromptUp && mPs3Xmb) openQuickPowerMenu();
++        } else {
++            property_set("sys.gammaos.nano.show_overlay", "0");
++        }
      }
  
      char v[PROPERTY_VALUE_MAX] = {};
-@@ -1610,6 +2957,59 @@ void NanoMenu::overlayPoll() {
+@@ -1610,6 +2988,59 @@ void NanoMenu::overlayPoll() {
      bool want = (v[0] == '1' && v[1] == '\0');
      if (want && !mOverlayShown) {
          overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
@@ -66154,7 +66200,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +3027,13 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +3058,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -66168,7 +66214,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,7 +3041,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,7 +3072,7 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -66177,7 +66223,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      bool standalone;
      bool fromRecent = false;
      if (mXmbSystemIndex == -1) {                  // Recently Played
-@@ -1643,16 +3050,31 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1643,16 +3081,31 @@ void NanoMenu::overlayLaunchGame() {
          romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
          launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
          romName = re.displayName; fromRecent = true;
@@ -66210,7 +66256,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1663,6 +3085,20 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1663,6 +3116,20 @@ void NanoMenu::overlayLaunchGame() {
          return;
      }
  
@@ -66231,7 +66277,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // Same emulator guard as the home launcher: if the core .so or standalone app is not on the
      // device, warn instead of replacing the running app with an emulator that immediately dies.
      if (standalone) {
-@@ -1671,6 +3107,18 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1671,6 +3138,18 @@ void NanoMenu::overlayLaunchGame() {
          showEmuMissingMsg(romName, false); return;
      }
  
@@ -66250,7 +66296,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // GammaOS: drastic-nano intercept for the resident overlay launcher. The
      // home XMB reroutes a DS ROM to the drastic-nano binary when
      // persist.gammaos.nano.drastic_nano=1; do the same here so launching a DS
-@@ -1683,7 +3131,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1683,7 +3162,7 @@ void NanoMenu::overlayLaunchGame() {
      property_get("persist.gammaos.nano.drastic_nano", dnGate, "0");
      char dnBackend[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.drastic_nano.backend", dnBackend, "auto");
@@ -66259,7 +66305,7 @@ index afbd4bb49c5..60d6b8f327a 100644
          setDrasticNanoRomPath(romPath);
          // Keep Quick Resume's boot preview in sync with the game launched here. The
          // preview shows qr_game_name and, when storage is slow to mount, falls back
-@@ -1709,7 +3157,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1709,7 +3188,9 @@ void NanoMenu::overlayLaunchGame() {
              property_set("sys.gammaos.nano.cache_ready", "0");
              property_set("sys.gammaos.nano.cache_op", "populate_drastic");
          }
@@ -66270,7 +66316,7 @@ index afbd4bb49c5..60d6b8f327a 100644
              // SurfaceFlinger mode: launch the DrasticSf host activity through the
              // SAME overlay launch path as any other app (overlayLaunchCommand).
              // That is what dismisses the XMB onto the new app (overlayPoll), sets
-@@ -1719,39 +3169,33 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1719,39 +3200,33 @@ void NanoMenu::overlayLaunchGame() {
              // the drastic-nano binary itself (start_sf from onResume); we never
              // touch DRM master and never _exit.
              ALOGW("drastic nano: overlay launch -> drastic-nano (SF host)");
@@ -66324,7 +66370,7 @@ index afbd4bb49c5..60d6b8f327a 100644
          // The app the overlay is sitting over (a RetroArch game, say) must be gone
          // before drastic-nano takes DRM master: left running it keeps rendering and
          // holding the GPU and CPU under the DS session, and SurfaceFlinger keeps
-@@ -1760,19 +3204,22 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1760,19 +3235,22 @@ void NanoMenu::overlayLaunchGame() {
          // hung one), run off the render thread so the overlay keeps drawing the
          // fade hold; the hand-off fires from that thread once the app is gone.
          {
@@ -66350,7 +66396,7 @@ index afbd4bb49c5..60d6b8f327a 100644
                  // No framework app resumes after this hand-off (drastic-nano is not an
                  // activity), so nothing else would clear the guard; left at 1 it makes
                  // RootWindowContainer skip every later home and app launch.
-@@ -1784,6 +3231,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1784,6 +3262,9 @@ void NanoMenu::overlayLaunchGame() {
                  ALOGW("drastic nano: overlay launch -> drastic-nano (DRM), %s closed",
                        old.empty() ? "no app" : old.c_str());
                  property_set("sys.gammaos.drastic_nano.start", "1");
@@ -66360,7 +66406,7 @@ index afbd4bb49c5..60d6b8f327a 100644
                  _exit(0);
              }).detach();
          }
-@@ -1800,18 +3250,23 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1800,18 +3281,23 @@ void NanoMenu::overlayLaunchGame() {
      std::string pkg, cmd;
      if (standalone) {
          pkg = launchPkg;
@@ -66392,7 +66438,7 @@ index afbd4bb49c5..60d6b8f327a 100644
          if (rom.find("/data/media/0/") == 0) rom = "/sdcard/" + rom.substr(14);
          else if (rom.find("/mnt/media_rw/") == 0) rom = "/storage/" + rom.substr(14);
          std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
-@@ -1833,7 +3288,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1833,7 +3319,7 @@ void NanoMenu::overlayLaunchGame() {
                " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
                " --activity-clear-task --activity-clear-top"
                " --es ROM " + overlayShq(rom) +
@@ -66401,7 +66447,7 @@ index afbd4bb49c5..60d6b8f327a 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,6 +3303,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,6 +3334,7 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -66409,7 +66455,7 @@ index afbd4bb49c5..60d6b8f327a 100644
          if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
              XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
-@@ -1857,6 +3313,15 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,6 +3344,15 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -66425,7 +66471,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // Quick Resume prime for the overlay-launched game, mirroring the home XMB
      // launch (launchXmbGame). On the Brick the resident overlay IS the home after
      // the first game, so every launch after that comes through here -- and without
-@@ -1870,10 +3335,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1870,10 +3366,10 @@ void NanoMenu::overlayLaunchGame() {
      if (!standalone && mQuickResumeEnabled) {
          std::string corePath =
                  "/data/data/com.retroarch.aarch64/cores/" + coreSo;
@@ -66438,7 +66484,7 @@ index afbd4bb49c5..60d6b8f327a 100644
          size_t ls = gameName.rfind('/');
          if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
          size_t dot = gameName.rfind('.');
-@@ -1901,7 +3366,8 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1901,7 +3397,8 @@ void NanoMenu::overlayLaunchGame() {
  
      ALOGI("overlay: launch game pkg=%s standalone=%d rom=%s",
            pkg.c_str(), standalone ? 1 : 0, romPath.c_str());
@@ -66448,7 +66494,7 @@ index afbd4bb49c5..60d6b8f327a 100644
  }
  
  // ===================== Orientation control =====================
-@@ -2020,6 +3486,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +3517,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -66460,7 +66506,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +3511,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +3542,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -66478,7 +66524,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +3568,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +3599,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -66493,7 +66539,7 @@ index afbd4bb49c5..60d6b8f327a 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2111,6 +3589,856 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2111,6 +3620,856 @@ void NanoMenu::overlayUpdateSurfaceSize() {
            lw, lh, qw, qh, prevW, prevH);
      mWidth = qw; mHeight = qh;
      mDisplayDirty = true;
@@ -106270,10 +106316,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..cc6f1a836e3
+index 00000000000..2dd0b13ada2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1033 @@
+@@ -0,0 +1,1048 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -106625,6 +106671,21 @@ index 00000000000..cc6f1a836e3
 +    // the whole connection (DECISIONS.md OA-81). The host's is what the test set. Any thread; reads
 +    // one key (Linux two while connected).
 +    virtual bool fileTransferActive() = 0;
++
++    // The power hold (parity plan item 5). On Android PhoneWindowManager owns the power button
++    // on a standard home: at the home it sends the "powermenu" nav hook, over an app it toggles
++    // the overlay, and Nano's own path runs only on a home that grabs every input device. So the
++    // firmware keeps these defaults and shared code acts only when a platform answers true.
++    // Linux's session owns the power key as PhoneWindowManager does and bumps
++    // sys.thimsy.key.power_long at its 0.5 s long press; takePowerHold() reports each new count
++    // once (the first call only records it, so a count left from before Nano started opens
++    // nothing). The home opens Quick Menu > Power on it; the overlay toggles the Quick Menu.
++    virtual bool takePowerHold() { return false; }
++    // A shutdown the platform started is under way (Linux: sys.thimsy.shutdown_started, set by
++    // thimsy-session's 7 s hold before it closes the game): the overlay lets go of a game it
++    // holds so the game can save on its close. The firmware's shutdown goes through
++    // prepareShutdown, which releases the game itself.
++    virtual bool shutdownStarted() { return false; }
 +};
 +// --- end Power -----------------------------------------------------------------------------------
 +
