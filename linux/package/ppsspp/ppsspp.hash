@@ -2,5 +2,5 @@
 # allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
 # files until then, and linux/tools/lint_packages.py reports the package as
 # pending. One line per file:
-# sha256  <hash>  ppsspp-v2.0-git4.tar.gz
+# sha256  <hash>  ppsspp-30ac244e064748164c2ea4a135a597761aa1ab63-git4.tar.gz
 # sha256  <hash>  LICENSE.TXT

@@ -102,6 +102,10 @@ void LinuxGamePause::pause(const std::string& package, int pid, unsigned /*reaso
 
 void LinuxGamePause::resume() {
     std::lock_guard<std::mutex> lock(mu_);
+    resumeLocked();
+}
+
+void LinuxGamePause::resumeLocked() {
     if (!paused_) return;
     gate(false);       // first: a gated game would not read RetroArch's PAUSE_TOGGLE
     send("resume");
@@ -111,11 +115,12 @@ void LinuxGamePause::resume() {
 }
 
 void LinuxGamePause::resumeTarget(const std::string& package, int pid) {
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (!paused_ || package_ != package || pid_ != pid) return;   // not this game: leave it
-    }
-    resume();
+    // Check and resume under one lock: releasing it between them would let
+    // another thread resume this game and pause a different one, which
+    // this call would then thaw -- the thing resumeTarget exists to prevent.
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!paused_ || package_ != package || pid_ != pid) return;   // not this game: leave it
+    resumeLocked();
 }
 
 bool LinuxGamePause::held(const std::string& package, int pid) {
