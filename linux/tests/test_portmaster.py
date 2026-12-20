@@ -284,6 +284,64 @@ class PortMasterScripts(unittest.TestCase):
         self.assertIn("<name>Celeste</name>", gamelist)
         self.assertIn("<name>Bare</name>", gamelist)
 
+    def test_start_closed_during_the_before_gui_merge_never_launches_the_gui(self) -> None:
+        # A close while the before-GUI merge runs is not swallowed: the
+        # merge does not ignore TERM (only the after-GUI one does), the
+        # trap notes the close, and PortMaster is never started for the
+        # stage to kill seconds later. Both ways the close can arrive:
+        # to the whole group (python dies with it; the list is the old
+        # one or the new one, the write being a rename) and to the shell
+        # alone (python finishes, the merge stands, the GUI still does
+        # not start). The shell dies by the TERM either way.
+        import signal
+        import time
+        ports = self.storage / "ports"
+        (ports / "celeste").mkdir(parents=True)
+        (ports / "Celeste.sh").write_text("#!/bin/bash\n")
+        (ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste</name></game>")
+        launched = self.root / "gui-launched"
+        (self.share / "PortMaster" / "PortMaster.sh").write_text(
+            'touch "%s"\n' % launched)
+        merging = self.root / "merging"
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        (fakebin / "python3").write_text(
+            "#!/bin/sh\n"
+            'touch "%s"\n'
+            "sleep 2\n"
+            'exec "%s" "$@"\n' % (merging, sys.executable))
+        os.chmod(fakebin / "python3", 0o755)
+        env = self.env()
+        env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
+        for group in (True, False):
+            for f in (merging, launched):
+                if f.exists():
+                    f.unlink()
+            proc = subprocess.Popen([BASH, str(self.share / "start")], env=env,
+                                    cwd=str(self.root), stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    start_new_session=True)
+            try:
+                for _ in range(200):
+                    if merging.exists():
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(merging.exists(), "the before-GUI merge never started")
+                if group:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                else:
+                    proc.send_signal(signal.SIGTERM)
+                proc.communicate(timeout=30)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+            self.assertEqual(proc.returncode, -signal.SIGTERM, "group=%r" % group)
+            self.assertFalse(launched.exists(), "the GUI launched after a close (group=%r)" % group)
+        # The shell-alone close let the merge finish, so Celeste is listed.
+        self.assertIn("<name>Celeste</name>", (ports / "gamelist.xml").read_text())
+
     def test_run_port_runs_the_script_in_its_folder(self) -> None:
         game = self.storage / "ports" / "Cave Story"
         game.mkdir(parents=True)
