@@ -43989,10 +43989,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..1eaefa23cde
+index 00000000000..2ab1aa80f70
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,767 @@
+@@ -0,0 +1,766 @@
 +#include "NanoHotkeys.h"
 +#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
 +#include "NanoAbxy.h"
@@ -44107,7 +44107,6 @@ index 00000000000..1eaefa23cde
 +    }
 +    closedir(d);
 +    return out;
-+}
 +}
 +
 +// RetroArch's packages: its profile's, else the builds Thimsy knows.

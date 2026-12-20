@@ -113,7 +113,6 @@ std::set<std::string> runningPackages() {
     closedir(d);
     return out;
 }
-}
 
 // RetroArch's packages: its profile's, else the builds Thimsy knows.
 std::vector<std::string> retroarchPackages(const std::vector<Profile>& profiles) {

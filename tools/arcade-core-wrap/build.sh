@@ -60,7 +60,7 @@ nano_sources() {
     cp "$ROOT/$NANO/NanoButtonMapArcade.cpp" "$ROOT/$NANO/NanoButtonMapArcade.h" "$dir/$NANO/"
   fi
   test -f "$dir/$NANO/NanoButtonMapArcade.cpp" -a -f "$dir/$NANO/NanoButtonMapArcade.h" ||
-    { echo "no $NANO/NanoButtonMapArcade.cpp (neither in $PATCH nor beside this script)" >&2; exit 1; }
+    { echo "no $NANO/NanoButtonMapArcade.cpp (neither in $PATCH_DIR nor beside this script)" >&2; exit 1; }
 }
 
 case "$mode" in

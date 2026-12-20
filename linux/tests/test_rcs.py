@@ -4176,6 +4176,9 @@ class TestPostBuild(unittest.TestCase):
         with Buildroot's other lines kept."""
         buildroot = ('NAME=Buildroot\nVERSION=2026.08.2\nID=buildroot\nVERSION_ID=2026.08\n'
                      'PRETTY_NAME="Buildroot 2026.08"\nOS_NAME=Buildroot\nOS_VERSION=2026.08\n'
+                     # A tab-indented NAME= is dropped too (a bracket \t is not a
+                     # tab), and a line merely starting with t is kept.
+                     '\tNAME=Buildroot\nexport\tOS_NAME=Buildroot\ntID=kept-t\n'
                      'BUILD_ID=kept\n')
 
         def run(target: Path, version: str = "v0.2.0") -> Dict[str, str]:
@@ -4213,6 +4216,7 @@ class TestPostBuild(unittest.TestCase):
         self.assertNotIn("OS_NAME", fields)       # would shadow NAME for CFW_NAME
         self.assertNotIn("OS_VERSION", fields)    # would shadow VERSION_ID for CFW_VERSION
         self.assertEqual(fields["BUILD_ID"], "kept")
+        self.assertEqual(fields["tID"], "kept-t")
         self.assertNotIn("Buildroot", (target / "usr/lib/os-release").read_text())
         # Re-runnable (Buildroot runs post-build on every make): the same file again,
         # the kept line kept once.
