@@ -7,7 +7,7 @@
 // module runs "D15swap start" again when the key changes, one run at a time (a change during a run
 // runs it once more afterwards). Root runs swapon, which Nano (user nano) cannot.
 //
-// D15swap keeps the file at /storage/.config/thimsy/swapfile (the data partition, ext4), sized to
+// D15swap keeps the file at /storage/.config/thimsy/root/swapfile (the data partition, ext4), sized to
 // the request or to what the partition can spare (it keeps a quarter of the partition, at least
 // 64 MiB, free), and publishes sys.thimsy.swap.size_mb (the size in use) and sys.thimsy.swap.state
 // (on, off, or error:<why>).

@@ -440,6 +440,9 @@ TEST(ShadeCompile, TheFirstStartMigratesShaderParamsIntoTheOverrideFile) {
     EXPECT_EQ(io.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
     EXPECT_EQ(io.dirs, std::vector<std::string>{std::string(kUser) + "/" + GS_OVERRIDE_DIR});
     EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\nGONE=3.0\n");
+    // And the values are named as this preset's, so a later change of preset cannot migrate them.
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE),
+              std::string(kPreset) + "\n");
     // Nothing differs: no file is written and .shader_params is emptied, so it is not retried.
     FakeIo io2;
     customOn(io2);
@@ -449,6 +452,39 @@ TEST(ShadeCompile, TheFirstStartMigratesShaderParamsIntoTheOverrideFile) {
     l2.moment(Moment::Boot, true);
     EXPECT_FALSE(io2.has(overridePath(kPreset)));
     EXPECT_EQ(io2.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+    EXPECT_EQ(io2.text(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE),
+              std::string(kPreset) + "\n");
+}
+
+TEST(ShadeCompile, AnotherPresetsValuesAreNeverMigratedIntoThisOne) {
+    // The preset was changed by a route that does not write .shader_params (the Settings tree's
+    // shader_custom_preset row, a restored backup): the values still hold the previous preset's
+    // CURV, named as its, and this preset has no override file. That is not the migration's
+    // first start: nothing is saved into this preset's file, and its own values stand.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\n");
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE,
+           "/user/GammaShader/crt/other.slangp\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::PresetPicked, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_FALSE(io.has(overridePath(kPreset)));
+    EXPECT_TRUE(io.dirs.empty());
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE),
+              std::string(kPreset) + "\n");
+    // Named as this preset's, the same values are its to migrate (set before its override file
+    // existed, or left by a slider whose confirm never saved them).
+    FakeIo io2;
+    customOn(io2);
+    cached(io2, kKeyA);
+    io2.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\n");
+    io2.put(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE, std::string(kPreset) + "\n");
+    ShadeLauncher l2(io2, config());
+    l2.moment(Moment::Boot, true);
+    EXPECT_EQ(io2.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
 }
 
 TEST(ShadeCompile, AnUncachedPresetCompilesThenPublishes) {
