@@ -52046,7 +52046,7 @@ index dcd7bbaf475..52fe3c4d795 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..0c7c45ffb1f 100644
+index 88e7cae6699..09922ed14c0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -54389,7 +54389,7 @@ index 88e7cae6699..0c7c45ffb1f 100644
      void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
 +    std::string emuPlatformFor(const XmbSystem& sys);   // the catalog platform a system plays ("" = none)
 +    std::vector<int> emuPlatformChoices(const std::string& uid, bool& noneReady);   // its runnable emulators
-+    int emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback);  // the image default's catalog entry when ready, else ready[0]/fallback
++    int emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback);  // Linux: the image default's entry when ready; Android: ready[0]/fallback
 +    std::vector<nanosys::Player> emuPlatformPlayers(const std::string& uid, std::vector<int>* catIdx);
 +    bool emuEntryUsable(const XmbSystem& launch, const std::set<std::string>& installed);
 +    std::string emuEntryLabel(int catIdx) const;   // a catalog emulator's picker name
