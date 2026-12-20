@@ -1,5 +1,5 @@
 # padd: block analog triggers during hotkey chords, and L2/R2 keys for unmerged axis-only pads
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 10 of 16). No code in this PR yet.
+> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 10 of 20). No code in this PR yet.
 
 ## Problem
 
@@ -30,7 +30,7 @@ Every padd device behaves as gammapad's `TriggerGate` does: the L2/R2 hotkeys fi
 
 - Thimsy Gamepad's identity (Xbox 045e:0b13 vs Thimsy 5448:0001): an owner question already open (CU-SYNC54-6, FEATURE-GAPS C-3).
 - Making Thimsy Gamepad's triggers analog axes on devices without them (controls.md "Merge room", OA-77 follow-up 4).
-- The Calibrate Analog Sticks regression from SYNC54 (#110's right stick on `ABS_Z`/`ABS_RZ`): a separate fix in the SYNC54 stack.
+- The Calibrate Analog Sticks regression from SYNC54 (#110's right stick on `ABS_Z`/`ABS_RZ`): fixed in shared code by one added commit in the #110-#113 stack (owner, 2026-12-20), not here.
 - Android. gammapad is unchanged.
 - Mouse Mode's use of R2/L2 (`core/MouseMode`): player 1 only, after the output stage; unchanged.
 
@@ -66,10 +66,12 @@ The output value on a mirror is in the pad's own range: the gate decides pass or
 
 ### 2. `Chords::triggerChord()` (`core/Chords.h`, `Chords.cpp`)
 
-True when padd acts over a game with the menu hidden (`game_ && !shown_`), Universal Hotkeys on and Controller Bindings on, and either:
+True when padd acts over a game with the menu hidden and input not dropped (`game_ && !shown_`), Universal Hotkeys on, and either:
 
 - a function button is held and is the system's (`functionHeld()`, which already applies `fnToSystem`, Toolbox's switch), or
-- the hotkey combo is armed (`combo_.armed`, `hkcombo::step`, which already requires no other pad button held and the 200 ms window for stick clicks).
+- the hotkey combo is armed (`combo_.armed`, `hkcombo::step`, which already requires no other pad button held and the 200 ms window for stick clicks) and Controller Bindings is on.
+
+This is Android's gate exactly: `GamepadManager::triggerChordAllowed` (wt-android patch :296448-296467) sets `overApp` only with `show_overlay` and `drop_input` not 1, `fnAllowed = hotkeys && functionToSystem(...)` and `comboAllowed = hotkeys && bindings != "0"`, so Controller Bindings gates the combo's block and not the function button's.
 
 These are gammapad's `fnAllowed` / `comboAllowed` gates (TriggerGate.h's `onKey` comment: Nano over a running app, hotkeys on, Toolbox). Because the synthetic trigger keys reach `Chords` as key edges, "a trigger pulled past the press point keeps the combo from arming" (gammapad case 9) comes from `hkcombo::step`'s existing rule for any held button, with no new code.
 
@@ -118,7 +120,7 @@ All in `make -C linux/src/thimsy-padd check` (`tests/run.sh cxx` runs it).
 - New `tests/trigger_gate_test.cpp`: one test per rule above, named after gammapad's (OnePressAndOneReleasePerPull, NoPolicyKeyForASideThatHasItsKey, APullDuringTheChordIsHeldBackUntilLetGo, LetGoDuringTheChordPassesAfterIt, ATriggerHeldBeforeTheChordStaysTheGames, AHeldTriggerLetGoDuringTheChordIsTheChordsThen, APartPulledTriggerIsNotHeldThroughTheChord, HeldIsByTheThresholdWithoutPolicyKeysToo, ATriggerHeldBackFromAChordStaysHeldBackAtTheNext, ResetReleasesHeldKeysAndClearsBlocks, AHeldTriggerAfterAResetStaysTheGamesThroughAChord), plus `TheThresholdsAreHalfAndThreeEighths` (128 == 256/2, 96 == 256*3/8).
 - `tests/mirror_test.cpp`: an xpad caps fixture (keys without `BTN_TL2`/`BTN_TR2`, `ABS_Z`/`ABS_RZ` 0..255 with `ABS_RX`): a pull past 128 gives the hook one `BTN_TR2` press and the mirror never emits `EV_KEY BTN_TR2`; with `setTriggerChord(true)` the output `ABS_RZ` goes to 0; a DualSense fixture (both key and axis) gets no synthetic edge but the axis is still blocked; `drop` releases the synthetic key.
 - `tests/merger_test.cpp`: a spec with trigger axes (the existing four-source fixture at :22) gets the block on `ABS_Z`; the ARC-like spec (no axes) has no gate side and unchanged output.
-- `tests/chords_test.cpp`: `triggerChord()` true for function held over a game, false with the menu shown, false with Universal Hotkeys off, false with the function button given to games (Toolbox), true while the combo is armed, false when a trigger is pulled before the combo.
+- `tests/chords_test.cpp`: `triggerChord()` true for function held over a game, false with the menu shown, false with Universal Hotkeys off, false with the function button given to games (Toolbox), true while the combo is armed, false when a trigger is pulled before the combo, false for the combo with Controller Bindings off while the function button still gives true.
 - New trace `tests/traces/xbox-triggers.trace` and `.golden` (Merge Controllers off in the header, as `xbox-faces.trace` does): an xpad pad as player 2; function + R2 runs the fast_forward hotkey through the router and the mirror's `ABS_RZ` reads 0 during the chord; a trigger held before the function press stays at its value; release order variants.
 - `tests/replay_test.cpp` runs the new trace (goldens by `make golden`, reviewed by hand).
 
@@ -148,5 +150,8 @@ On the ARC, function + L2/R2 hotkeys work from every connected pad, merged or no
 
 ## Open questions
 
-1. **Should the block also apply when the Quick Menu is shown?** Options: only over a game with the menu hidden (gammapad's gate, since intercept already sends nothing to games while the menu is up); always. Default: menu hidden only. Recommendation: menu hidden only, which is the same result because intercept already centres every axis.
-2. **Should the hotkey combo (Start + Select) also block triggers?** gammapad does (case 8). Default: yes, as gammapad. Recommendation: yes.
+None open.
+
+Settled (owner, 2026-12-20: same as Android):
+- The block applies only over a game with the Quick Menu hidden. Android's `triggerChordAllowed` (wt-android patch :296448-296460) needs `show_overlay` and `drop_input` not 1; while the menu is up, padd's intercept already centres every axis for the game.
+- The hotkey combo (Start + Select) blocks triggers too, while Controller Bindings is on: `comboAllowed = hotkeys && bindings != "0"` (patch :296466), and the gate's combo chord (TriggerGate.h `chordActive()`: `fnChord_ || comboChord_`, patch :298312).
