@@ -14,7 +14,11 @@
 //! A BL31 source is an AArch64 ELF (rkbin's), a FIT holding BL31 images
 //! (a unit's `uboot` partition read back; each BL31 image's hash nodes
 //! must verify, and one with none is refused), or an extract directory
-//! (`bl31.json` + `atf-N.bin`, sha256-checked). A Rockchip trust image
+//! (`bl31.json` + `atf-N.bin`, sha256-checked, and recording in
+//! `source_kind`/`source_hashes_verified` that its source FIT's hashes
+//! verified at extract time -- an extract that does not record that is
+//! refused, since its segment hashes alone would launder a bad read).
+//! A Rockchip trust image
 //! ("BL3X") is refused: whether a unit keeps BL31 that way is a Phase 0
 //! check. A signed FIT is refused (it cannot be re-signed here).
 //! Nothing here logs segment bytes; reports carry names, addresses, sizes
@@ -445,9 +449,11 @@ pub fn check_hashes(blob: &[u8]) -> Result<Vec<String>> {
 /// verify: this is how a unit's BL31 is read back, and a bad read (wrong
 /// offset, truncated pull, failing eMMC) must not be laundered into a
 /// card whose fresh hashes bless corrupt secure-world firmware. (An ELF
-/// source has no hashes to check; an extract directory's are checked
-/// against `bl31.json`.) `swap`'s read-back goes through here too, so a
-/// template BL31 with no hash nodes is refused there as well.
+/// source has no hashes to check; an extract directory's segments are
+/// checked against `bl31.json`, which must also record that its own
+/// source's hashes verified -- see `read_extract`.) `swap`'s read-back
+/// goes through here too, so a template BL31 with no hash nodes is
+/// refused there as well.
 pub fn fit_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     let (root, size, _rsv) = fit_parts(blob)?;
     let images = root.child("images").unwrap();
@@ -478,10 +484,7 @@ pub fn fit_segments(blob: &[u8]) -> Result<Vec<Segment>> {
         }
         let bad = image_hash_problems(blob, size, n)?;
         if !bad.is_empty() {
-            bail!(
-                "the source FIT's BL31 does not verify: {}",
-                bad.join("; ")
-            );
+            bail!("the source FIT's BL31 does not verify: {}", bad.join("; "));
         }
         // Raw bytes labelled compressed would not boot; compressed
         // bytes labelled raw would not either. Refuse both.
@@ -580,22 +583,119 @@ pub fn elf_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     Ok(segs)
 }
 
+/// Why reading a regular file within a size cap failed.
+enum ReadRegularError {
+    Io(std::io::Error),
+    NotRegular,
+    TooLarge,
+}
+
+/// Reads a regular file of at most `cap` bytes in one open:
+/// `O_NONBLOCK` (and `O_NOFOLLOW` unless `follow_link`; a reparse
+/// point opened as itself on Windows), then the handle itself must be
+/// a regular file within the cap, checked again by the read. Checking
+/// metadata by path and then reading by path would follow a link
+/// planted after the check and block on a FIFO.
+fn read_regular_capped(
+    path: &Path,
+    cap: u64,
+    follow_link: bool,
+) -> std::result::Result<Vec<u8>, ReadRegularError> {
+    use std::io::Read;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut flags = libc::O_NONBLOCK;
+        if !follow_link {
+            flags |= libc::O_NOFOLLOW;
+        }
+        open.custom_flags(flags);
+    }
+    #[cfg(windows)]
+    if !follow_link {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself, so the
+        // regular-file check below refuses it instead of following it.
+        open.custom_flags(0x0020_0000);
+    }
+    let mut f = match open.open(path) {
+        Ok(f) => f,
+        // O_NOFOLLOW on a link is ELOOP: a non-regular file, not an
+        // unreadable one.
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(ReadRegularError::NotRegular)
+        }
+        Err(e) => return Err(ReadRegularError::Io(e)),
+    };
+    let meta = f.metadata().map_err(ReadRegularError::Io)?;
+    if !meta.is_file() {
+        return Err(ReadRegularError::NotRegular);
+    }
+    if meta.len() > cap {
+        return Err(ReadRegularError::TooLarge);
+    }
+    let mut data = Vec::new();
+    f.by_ref()
+        .take(cap + 1)
+        .read_to_end(&mut data)
+        .map_err(ReadRegularError::Io)?;
+    if data.len() as u64 > cap {
+        return Err(ReadRegularError::TooLarge);
+    }
+    Ok(data)
+}
+
 fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
     let meta_path = dir.join("bl31.json");
-    if std::fs::metadata(&meta_path).is_ok_and(|m| m.len() > 64 * 1024) {
-        bail!(
+    let raw = match read_regular_capped(&meta_path, 64 * 1024, false) {
+        Ok(raw) => raw,
+        Err(ReadRegularError::TooLarge) => bail!(
             "{}: too large to be a bl31 extract index",
             meta_path.display()
-        );
-    }
-    let text = std::fs::read_to_string(&meta_path)
-        .with_context(|| format!("{}: cannot read", meta_path.display()))?;
+        ),
+        Err(ReadRegularError::NotRegular) => bail!(
+            "{}: not a regular file; refusing to follow it",
+            meta_path.display()
+        ),
+        Err(ReadRegularError::Io(e)) => {
+            return Err(e).context(format!("{}: cannot read", meta_path.display()))
+        }
+    };
+    let text = String::from_utf8(raw)
+        .with_context(|| format!("{}: does not parse", meta_path.display()))?;
     let meta: serde_json::Value = serde_json::from_str(&text)
         .with_context(|| format!("{}: does not parse", meta_path.display()))?;
     let segments = meta["segments"].as_array();
     if meta["format"] != 1 || segments.is_none_or(|s| s.is_empty()) {
         bail!(
             "{}: not a bl31_fit.py extract (format 1)",
+            meta_path.display()
+        );
+    }
+    // The segment sha256s below only prove the files match this index;
+    // they say nothing about the source the index was made from. That
+    // is what source_kind/source_hashes_verified record: a FIT (or an
+    // extract of one) whose BL31 hash nodes verified at extract time,
+    // or an ELF, which has no hashes to verify. An extract that does
+    // not record it was written before the extract step verified the
+    // source FIT, so its segments may be a bad read with fresh hashes:
+    // refused, re-extract from the source.
+    let recorded_verified = match (
+        meta["source_kind"].as_str(),
+        meta["source_hashes_verified"].as_bool(),
+    ) {
+        (Some("fit" | "extract"), Some(true)) => true,
+        (Some("elf"), Some(false)) => true,
+        _ => false,
+    };
+    if !recorded_verified {
+        bail!(
+            "{}: this extract does not record a verified source \
+             (source_kind/source_hashes_verified); re-extract it from \
+             the unit's FIT or ELF with bl31_fit.py",
             meta_path.display()
         );
     }
@@ -617,15 +717,20 @@ fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
                 meta_path.display()
             );
         }
-        let meta = std::fs::symlink_metadata(dir.join(name))?;
-        if !meta.is_file() {
-            bail!("{name} is not a regular file");
-        }
-        total += meta.len();
-        if meta.len() > UBOOT_PARTITION_BYTES as u64 || total > UBOOT_PARTITION_BYTES as u64 {
+        // One open, never following a link at the segment name and
+        // never blocking on a FIFO there.
+        let data = match read_regular_capped(&dir.join(name), UBOOT_PARTITION_BYTES as u64, false) {
+            Ok(data) => data,
+            Err(ReadRegularError::NotRegular) => bail!("{name} is not a regular file"),
+            Err(ReadRegularError::TooLarge) => {
+                bail!("{name} is larger than the uboot partition")
+            }
+            Err(ReadRegularError::Io(e)) => return Err(e.into()),
+        };
+        total += data.len() as u64;
+        if total > UBOOT_PARTITION_BYTES as u64 {
             bail!("{name} is larger than the uboot partition");
         }
-        let data = std::fs::read(dir.join(name))?;
         if data.is_empty() {
             bail!("{name} is empty");
         }
@@ -651,14 +756,18 @@ pub fn read_source(path: &Path) -> Result<Vec<Segment>> {
     if path.is_dir() {
         return read_extract(path);
     }
-    let meta = std::fs::metadata(path)?;
-    if !meta.is_file() || meta.len() > UBOOT_PARTITION_BYTES as u64 {
-        bail!(
+    // The source path is the caller's own, so a link there is followed;
+    // the open is still non-blocking and the handle must be a regular
+    // file within the partition size, so a FIFO or a swapped-in huge
+    // file cannot block or exhaust memory.
+    let blob = match read_regular_capped(path, UBOOT_PARTITION_BYTES as u64, true) {
+        Ok(blob) => blob,
+        Err(ReadRegularError::NotRegular | ReadRegularError::TooLarge) => bail!(
             "{} is not a BL31 source file within the uboot partition size",
             path.display()
-        );
-    }
-    let blob = std::fs::read(path)?;
+        ),
+        Err(ReadRegularError::Io(e)) => return Err(e.into()),
+    };
     if blob.starts_with(b"\x7fELF") {
         return elf_segments(&blob);
     }
@@ -1175,9 +1284,7 @@ mod tests {
                 .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
                 .collect()
         };
-        let blob = unhex(include_str!(
-            "../tests/fixtures/bl31/golden-input.hex"
-        ));
+        let blob = unhex(include_str!("../tests/fixtures/bl31/golden-input.hex"));
         let want = unhex(include_str!("../tests/fixtures/bl31/golden-swap.hex"));
         let segs = vec![
             Segment {
@@ -1196,7 +1303,10 @@ mod tests {
                 data: b"UNIT-BL31-THREE".to_vec(),
             },
         ];
-        assert_eq!(swap(&blob, &segs, Some(UBOOT_PARTITION_BYTES)).unwrap(), want);
+        assert_eq!(
+            swap(&blob, &segs, Some(UBOOT_PARTITION_BYTES)).unwrap(),
+            want
+        );
     }
 
     #[test]
@@ -1324,6 +1434,52 @@ mod tests {
         }
         let err = fit_segments(&build_fdt(&root, &rsv, ALIGN)).unwrap_err();
         assert!(err.to_string().contains("has no value"), "{err}");
+    }
+
+    /// An extract directory must record a verified source: segment
+    /// hashes matching bl31.json alone would launder a bad read of the
+    /// unit's FIT (the extract step now verifies the source FIT's
+    /// hash nodes and records it; older extracts record nothing and
+    /// are refused). An ELF extract records no hashes, honestly.
+    #[test]
+    fn extract_must_record_a_verified_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = b"UNIT-BL31".to_vec();
+        std::fs::write(dir.path().join("atf-1.bin"), &data).unwrap();
+        let write_meta = |extra: &str| {
+            std::fs::write(
+                dir.path().join("bl31.json"),
+                format!(
+                    "{{\"format\":1,{extra}\"segments\":[{{\"file\":\"atf-1.bin\",\
+                     \"load\":\"0x40000\",\"entry\":\"0x40000\",\"sha256\":\"{}\"}}]}}",
+                    hex::encode(sha2::Sha256::digest(&data))
+                ),
+            )
+            .unwrap();
+        };
+        // No record at all (an older extract): refused.
+        write_meta("");
+        let err = read_extract(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("re-extract"), "{err}");
+        // A FIT source recorded unverified: refused.
+        write_meta("\"source_kind\":\"fit\",\"source_hashes_verified\":false,");
+        assert!(read_extract(dir.path()).is_err());
+        // A FIT source recorded verified: accepted.
+        write_meta("\"source_kind\":\"fit\",\"source_hashes_verified\":true,");
+        assert_eq!(read_extract(dir.path()).unwrap()[0].data, data);
+        // An ELF source, honestly unverified: accepted.
+        write_meta("\"source_kind\":\"elf\",\"source_hashes_verified\":false,");
+        assert_eq!(read_extract(dir.path()).unwrap()[0].data, data);
+        // A linked segment file is refused, never followed.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(dir.path().join("atf-1.bin")).unwrap();
+            let elsewhere = dir.path().join("elsewhere.bin");
+            std::fs::write(&elsewhere, &data).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.path().join("atf-1.bin")).unwrap();
+            let err = read_extract(dir.path()).unwrap_err();
+            assert!(err.to_string().contains("not a regular file"), "{err}");
+        }
     }
 
     #[test]

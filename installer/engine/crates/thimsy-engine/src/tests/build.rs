@@ -1397,7 +1397,9 @@ fn clean_removes_only_what_the_engine_made() {
     assert!(listed(&cache.join(format!("{PACKAGE}.partial.json"))));
     assert!(listed(&cache.join("fw.7z.002.ok.tmp.1234")));
     assert!(listed(&cache.join("fw.7z.002.ok.tmp.1234-2")));
-    assert!(listed(&cache.join(format!("{PACKAGE}.partial.json.tmp.999"))));
+    assert!(listed(
+        &cache.join(format!("{PACKAGE}.partial.json.tmp.999"))
+    ));
     assert!(
         !listed(&cache.join("fw.7z.001.ok")),
         "markers go with their download"
