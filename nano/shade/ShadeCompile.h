@@ -731,19 +731,26 @@ class ShadeLauncher {
         }
     }
 
+    // .shader_params and, beside it, whose values they are (GS_PARAM_VALUES_PRESET_FILE): the
+    // values first, so a stop between the two leaves the old name on new values, which the
+    // migration then refuses, rather than the new name on the old preset's values.
+    void writeValues(const std::string& preset, const std::string& values) {
+        io_.writeFile(userFile(GS_PARAM_VALUES_FILE), values);
+        io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");
+    }
+
     // The preset's saved values (9.6), put in .shader_params before its bundle is published, at
     // boot, on a pick and when a custom type is turned on: GammaShader/.params/<name>.ovr, <name>
     // the cache index's name for the canonical preset path. A bad file counts as no overrides, so
     // .shader_params is emptied and the preset's own values stand. With no override file, the
-    // one-time migration: .shader_params holds this preset's values from before the override file
-    // existed, and the ones that differ from the preset's own (the meta shaderc or the reuse just
-    // wrote) are saved into it, so nothing the user set is lost; .shader_params itself is left as
-    // it is then, and emptied when nothing in it differs. The menu writes .shader_params itself
-    // on a pick and on a slider step, and the override file on a slider's confirm; this is the
-    // same file read back where the bundle is published, so a preset changed by anything else
-    // (a restored backup) still gets its own saved values. The migration cannot tell that case
-    // from the first start it is for: with no override file, .shader_params is taken to be this
-    // preset's, as 9.6's migration says, whoever changed the preset since it was written.
+    // one-time migration, but only where .shader_params is this preset's to migrate: its name file
+    // (GS_PARAM_VALUES_PRESET_FILE, written with the values by the menu and by here) is absent,
+    // from before the override file existed, or names this preset. A preset changed by any other
+    // route (the Settings tree's row, a restored backup) has the previous preset's name there, so
+    // it gets no overrides and .shader_params is emptied, never the previous preset's values saved
+    // into its file. The ones that differ from the preset's own (the meta shaderc or the reuse
+    // just wrote) are saved into it, so nothing the user set is lost; .shader_params itself is
+    // left as it is then, and emptied when nothing in it differs.
     void applyOverrides(const std::string& preset) {
         char name[SB_KEY_HEX + 1];
         sb_path_name(preset.c_str(), name);
@@ -754,16 +761,26 @@ class ShadeLauncher {
             std::string values(text.size() + 1, '\0');
             const int n = gs_override_values_text(text.data(), text.size(), preset.c_str(), &values[0], values.size());
             values.resize(n > 0 ? static_cast<size_t>(n) : 0);
-            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), values);
+            writeValues(preset, values);
             return;
         }
         if (io_.exists(path)) {  // there, but unreadable, too long or not a file: bad, no overrides
-            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), "");
+            writeValues(preset, "");
+            return;
+        }
+        std::string owner;
+        if (io_.readFile(userFile(GS_PARAM_VALUES_PRESET_FILE), &owner)) {
+            if (!gs_param_values_preset_is(owner.data(), owner.size(), preset.c_str())) {
+                writeValues(preset, "");  // another preset's values: not this one's to migrate
+                return;
+            }
+        } else if (io_.exists(userFile(GS_PARAM_VALUES_PRESET_FILE))) {
+            writeValues(preset, "");  // there but unreadable: whose they are cannot be told
             return;
         }
         std::string values;
         if (!io_.readFile(userFile(GS_PARAM_VALUES_FILE), &values) || values.empty()) {
-            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), "");
+            writeValues(preset, "");
             return;
         }
         std::string meta;
@@ -784,7 +801,7 @@ class ShadeLauncher {
             s = e + 1;
         }
         if (gs_override_migrate(values.data(), values.size(), entries.data(), static_cast<int>(entries.size())) == 0) {
-            io_.writeFile(userFile(GS_PARAM_VALUES_FILE), "");
+            writeValues(preset, "");
             return;
         }
         const int need = gs_override_format(entries.data(), static_cast<int>(entries.size()), preset.c_str(), nullptr, 0);
@@ -794,6 +811,7 @@ class ShadeLauncher {
         out.resize(static_cast<size_t>(need));
         io_.makeDir(dir);
         io_.writeFile(path, out);
+        io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");
     }
 
     // <effective target>:<key> and target_now, from the bundle's own target. false when the

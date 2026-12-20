@@ -653,6 +653,12 @@ static inline int gs_status_is_failure(gs_status s) {
 
 #define GS_PARAM_META_FILE ".shader_param_meta"
 #define GS_PARAM_VALUES_FILE ".shader_params"
+/* Whose values .shader_params holds: the canonical preset path and a newline, written beside it
+ * by whoever writes the values (the menu, the launch policy). The one-time migration (9.6) may
+ * take .shader_params to be the current preset's only when this file is absent (from before it
+ * existed) or names that preset; a preset changed by any other route (the Settings tree's row, a
+ * restored backup) then gets its own saved values or none, never the previous preset's. */
+#define GS_PARAM_VALUES_PRESET_FILE ".shader_params.preset"
 #define GS_PARAM_ID_MAX 128
 #define GS_PARAM_DESC_MAX 256
 
@@ -1026,8 +1032,18 @@ static inline int gs_override_values_text(const char* text, size_t len, const ch
     return need;
 }
 
+/* Whether a GS_PARAM_VALUES_PRESET_FILE's text names preset: the canonical path alone, with a
+ * trailing newline (or \r\n) allowed and nothing else. */
+static inline int gs_param_values_preset_is(const char* text, size_t len, const char* preset) {
+    size_t n;
+    if (text == NULL || preset == NULL) return 0;
+    while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r')) len--;
+    n = strlen(preset);
+    return len == n && memcmp(text, preset, n) == 0;
+}
+
 /* The one-time migration (9.6): .shader_params holds the current preset's values from before the
- * override file existed. Entries start at their initial values and take the file's values for the
+ * override file existed, which the caller has established from GS_PARAM_VALUES_PRESET_FILE. Entries start at their initial values and take the file's values for the
  * ids they have (an id the preset no longer declares is dropped); the caller then writes
  * gs_override_format's text, or no file when it returns 0. Returns how many entries differ from
  * the preset's own, the lines that would be written. */

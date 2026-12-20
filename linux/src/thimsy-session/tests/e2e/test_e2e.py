@@ -749,6 +749,13 @@ class RespawnedSession(SessionCase):
         self.assertEqual(self.deferred_starts(), 0)
         self.assertEqual(self.ran("rcD"), [])
         self.assertIn("deferred services ran before this session", self.log())
+        # The marker only says an earlier session started rcD: with no deferred-done
+        # breadcrumb yet it may still be running (on a first boot D60firstboot has not
+        # made the games drive), so the first-scan key stays 0 until rcD finishes.
+        self.assertEqual(self.prop("sys.thimsy.boot.deferred_done"), "0")
+        self.r.write("/run/thimsy/boot/deferred-done", "19.75\n")
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
+                 what="deferred_done once rcD's breadcrumb lands")
 
 
 # A Nano that launches, as thimsy-nano does since linux-host-impls-1: its first run starts a game in
@@ -892,13 +899,16 @@ class ALaunchLoopBacksOff(SessionCase):
         r.tool("thimsy-nano", NANO_LAUNCH_LOOP)
 
     def test_the_fourth_quick_restart_waits(self):
-        # The three free restarts, by event: once the third exit has been handled and the
-        # loop has ticked, the fourth start has spawned (a back-off would still be holding
-        # it, unless the sync itself took over that 1 s, in which case this passes either
-        # way). No upper bound on a gap: load stretches one past any bound chosen.
-        wait_for(lambda: self.nano_exits() >= 3, what="the third quick exit")
-        self.sync()
-        self.assertGreaterEqual(self.nano_starts(), 4)
+        # The three free restarts, by event, each one: once an exit has been handled and
+        # the loop has ticked, the next start has spawned (a back-off would still be
+        # holding it, unless the sync itself took over that 1 s, in which case this
+        # passes either way). No upper bound on a gap: load stretches one past any bound
+        # chosen, so each restart is proved as it comes due, not only the third.
+        for k in (1, 2, 3):
+            wait_for(lambda k=k: self.nano_exits() >= k, what="quick exit %d" % k)
+            self.sync()
+            self.assertGreaterEqual(self.nano_starts(), k + 1,
+                                    "restart %d was backed off" % k)
         wait_for(lambda: len(self.r.read("/nano.starts").split()) >= 6, what="six Nano starts")
         starts = [int(x) for x in self.r.read("/nano.starts").split()]
         gaps = [b - a for a, b in zip(starts, starts[1:])]
@@ -1058,7 +1068,9 @@ class BluetoothCardFollows(SessionCase):
         self.card_becomes("7", "the Bluetooth card once a sink is connected")
         self.assertIn("AudioCard: card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed",
                       self.log())
-        # The forwarder dies; its key stays "1".
+        # The forwarder dies; its key stays "1". The 5 s check's phase is wherever the
+        # last publish armed it, so no lower bound on the wait can be asserted (the
+        # death may land just before a check); the timeout is only a failure bound.
         os.remove(self.r.p("/proc/4343/comm"))
         self.card_becomes("1", "the built-in card after the forwarder check", timeout=30.0)
         self.assertIn("Bluetooth sink not used (thimsy-btaudio is not running)", self.log())
@@ -1812,8 +1824,13 @@ class SessionPower(SessionCase):
         game = subprocess.Popen(["sleep", "60"], start_new_session=True)
         try:
             self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            pressed = time.monotonic()
             self.keys("event0", "KEY_POWER 1\n")
             wait_for(lambda: "power hold: orderly" in self.log(), what="the 7 s hold")
+            # The hold really was 7 s: a lower bound only, which load can only widen
+            # (the press is stamped before it is sent, the line seen after it is
+            # written), so it cannot flake; the wait's timeout is just a failure bound.
+            self.assertGreaterEqual(time.monotonic() - pressed, 6.9)
             self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
             # The game is closed first, then the power-off.
             game.wait(timeout=30)

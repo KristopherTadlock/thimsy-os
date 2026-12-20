@@ -22,6 +22,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from xml.parsers import expat
 
 FIELDS = ("name", "image", "desc", "releasedate", "developer", "publisher",
           "players", "genre")
@@ -44,8 +45,21 @@ def parse_xml(path: Path, limit: int):
         data = f.read(limit + 1)
     if len(data) > limit:
         raise ET.ParseError(f"over {limit} bytes")
-    if re.search(rb"<!\s*(?:DOCTYPE|ENTITY)", data, re.IGNORECASE):
+    # The refusal is the parser's, not a byte pattern's: a UTF-16 file (BOM
+    # or encoding=) spells <!DOCTYPE in bytes no ASCII pattern matches, and
+    # expat would expand its internal entities. A first expat pass raises
+    # on any document type, in whatever encoding, before ElementTree (the
+    # same expat) builds the tree; a comment or CDATA merely mentioning a
+    # doctype is not one and passes.
+    def refuse_doctype(*_args):
         raise ET.ParseError("a document type is not allowed here")
+    checker = expat.ParserCreate()
+    checker.StartDoctypeDeclHandler = refuse_doctype
+    checker.EntityDeclHandler = refuse_doctype
+    try:
+        checker.Parse(data, True)
+    except expat.ExpatError as e:
+        raise ET.ParseError(str(e)) from e
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True,
                                                  insert_pis=True))
     return ET.fromstring(data, parser=parser)
@@ -123,24 +137,45 @@ def image_value(value, info: Path, ports: Path):
     of its names, is made relative; one outside it, and a relative path
     climbing out, is not the port's cover and clears the field rather
     than pointing the list outside the ports."""
+    # A .. part climbs out under either spelling: an absolute path under
+    # the ports folder by prefix alone (/storage/ports/../../etc/passwd)
+    # is no more inside it than a relative ../ is.
+    if ".." in value.split("/"):
+        return None
     roots = {str(ports), str(ports.resolve()), *ALIASES}
     if os.path.isabs(value):
         for root in roots:
-            if value == root or value.startswith(root.rstrip("/") + "/"):
-                return "./" + value[len(root.rstrip("/")) + 1:]
+            prefix = root.rstrip("/") + "/"
+            if value.startswith(prefix):
+                rel = value[len(prefix):]
+                return "./" + rel if rel and _inside(ports / rel, ports) else None
         return None
     rel = value[2:] if value.startswith("./") else value
-    if rel == ".." or rel.startswith("../") or "/../" in rel:
+    if rel in ("", "."):
         return None
     if (ports / rel).is_file():
-        return "./" + rel
+        return "./" + rel if _inside(ports / rel, ports) else None
     beside = info.parent / rel
     if beside.is_file():
         try:
             return "./" + str(beside.resolve().relative_to(ports.resolve()))
         except ValueError:
             return None
-    return "./" + rel
+    # Not there (yet): kept as spelled, unless a link on the way already
+    # leads out of the ports folder.
+    return "./" + rel if _inside(ports / rel, ports) else None
+
+
+def _inside(candidate: Path, ports: Path) -> bool:
+    """Whether candidate, its links followed, stays in the ports folder:
+    a cover spelled inside it but reached through a link out of it points
+    the list outside just the same. A file not there yet resolves as far
+    as its folders do."""
+    try:
+        candidate.resolve().relative_to(ports.resolve())
+    except (ValueError, RuntimeError, OSError):
+        return False
+    return True
 
 
 def fields_from(info: Path, ports: Path):
