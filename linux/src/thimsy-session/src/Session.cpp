@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
@@ -95,6 +96,9 @@ constexpr const char* kKeyDeferredDone = "sys.thimsy.boot.deferred_done";
 // rcD's own breadcrumb, written after its last script (init/lib.sh's thimsy_mark): a session
 // respawned while an earlier session's rcD still runs watches for it (init, tick).
 constexpr const char* kDeferredDoneMark = "/run/thimsy/boot/deferred-done";
+// rcD's start breadcrumb, stamped with the seconds since boot (thimsy_mark's
+// uptime): Nano's give-up counts 300 s from it (Volumes.h's kDeferredGiveUpSec).
+constexpr const char* kDeferredStartMark = "/run/thimsy/boot/deferred-start";
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
@@ -318,8 +322,9 @@ class Session : public Services {
     int gameWatchPid_ = 0;   // the game Nano left running (WatchGame), until it ends
     Ms gamePollAt_ = kNever;
     // A respawned session waiting for an earlier session's rcD to finish (kDeferredDoneMark):
-    // when to look again, and when to give up (Nano's own give-up is 300 s after deferred-start,
-    // Volumes.h's kDeferredGiveUpSec, so past that the key must not hold its seeding up either).
+    // when to look again, and when to give up: 300 s after deferred-start, as Nano's own
+    // give-up counts it (Volumes.h's kDeferredGiveUpSec), so past that the key must not hold
+    // its seeding up either. From the respawn only when the breadcrumb holds no stamp.
     Ms deferredWatchAt_ = kNever;
     Ms deferredWatchUntil_ = kNever;
     int logFd_ = -1;
@@ -1058,7 +1063,24 @@ bool Session::init() {
             // breadcrumb, then reads the waiting uevents before setting it, as reap does.
             store_->set(kKeyDeferredDone, "0");
             deferredWatchAt_ = monoNow() + 250;
+            // The give-up is Nano's: 300 s after deferred-start's stamp
+            // (seconds since boot, CLOCK_BOOTTIME as Nano reads it), not
+            // 300 s after this respawn, which could hold the key long past
+            // Nano's own seeding. No stamp, no clock to count from: the
+            // respawn's own 300 s, so the watch still ends.
             deferredWatchUntil_ = monoNow() + 300000;
+            std::string stamp;
+            if (readFile(P(kDeferredStartMark), &stamp)) {
+                char* end = nullptr;
+                const double startedAt = strtod(stamp.c_str(), &end);
+                struct timespec boot;
+                if (end != stamp.c_str() && startedAt >= 0 &&
+                    clock_gettime(CLOCK_BOOTTIME, &boot) == 0) {
+                    const double left = startedAt + 300.0 -
+                                        (static_cast<double>(boot.tv_sec) + boot.tv_nsec / 1e9);
+                    deferredWatchUntil_ = monoNow() + (left > 0 ? static_cast<Ms>(left * 1000) : 0);
+                }
+            }
             log("deferred services may still be running; waiting for rcD to finish");
         }
     }
