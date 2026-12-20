@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -364,7 +365,22 @@ class PortMasterScripts(unittest.TestCase):
             'printf "#!/bin/bash\\n" > "$HM_PORTS_DIR/Bare.sh"\n'
             'touch "%s"\n'
             "while :; do sleep 1; done\n" % ready)
-        proc = subprocess.Popen([BASH, str(self.share / "start")], env=self.env(),
+        # The after-GUI merge is slow, and a second group TERM lands during
+        # it (the stage's, 3 s after the first on a hotkey/session close):
+        # python in the foreground must not be killed by it.
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        merging = self.root / "merging"
+        (fakebin / "python3").write_text(
+            "#!/bin/sh\n"
+            "n=$(cat \"%s/count\" 2>/dev/null || echo 0)\n"
+            "n=$((n + 1)); echo $n > \"%s/count\"\n"
+            "if [ $n -ge 2 ]; then touch \"%s\"; sleep 2; fi\n"
+            "exec \"%s\" \"$@\"\n" % (self.root, self.root, merging, sys.executable))
+        os.chmod(fakebin / "python3", 0o755)
+        env = self.env()
+        env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
+        proc = subprocess.Popen([BASH, str(self.share / "start")], env=env,
                                 cwd=str(self.root), stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True,
                                 start_new_session=True)
@@ -374,6 +390,12 @@ class PortMasterScripts(unittest.TestCase):
                     break
                 time.sleep(0.05)
             self.assertTrue(ready.exists(), "the GUI never came up")
+            os.killpg(proc.pid, signal.SIGTERM)
+            for _ in range(200):
+                if merging.exists():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(merging.exists(), "the after-GUI merge never started")
             os.killpg(proc.pid, signal.SIGTERM)
             out, err = proc.communicate(timeout=30)
         finally:
