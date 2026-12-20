@@ -502,10 +502,12 @@ fn dispatch(
                     expected_sha256.as_deref(),
                     rep,
                 )?;
-                out(json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
+                out(
+                    json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
                     "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
                     "games_adopted": r.games_adopted,
-                    "bl31_swap_required": linux.bl31_swap}));
+                    "bl31_swap_required": linux.bl31_swap}),
+                );
             }
         }
         Command::Drivers { device, install } => {
