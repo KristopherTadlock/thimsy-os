@@ -219,14 +219,14 @@ class TestD15Swap(WorldCase):
         fake_tool(self.w, "swapon", 'printf "%s file 1 0 -2\\n" "$1" >> "$R/proc/swaps"\n')
         fake_tool(self.w, "swapoff", 'grep -v "^$1 " "$R/proc/swaps" > "$R/proc/swaps.new"; '
                                      'mv "$R/proc/swaps.new" "$R/proc/swaps"\n')
-        self.swapfile = self.w.root.as_posix() + "/storage/.config/thimsy/swapfile"
+        self.swapfile = self.w.root.as_posix() + "/storage/.config/thimsy/root/swapfile"
 
     def size_kb(self, total: int, avail: int) -> None:
         """The partition: total and free KiB before any swap file; the fake fallocate's file (its
         length in it) takes its size from the free space, as a real one does."""
         fake_tool(self.w, "df",
                   'avail=%d\n'
-                  'f="$R/storage/.config/thimsy/swapfile"\n'
+                  'f="$R/storage/.config/thimsy/root/swapfile"\n'
                   'if [ -f "$f" ]; then read -r len < "$f"; avail=$((avail - len / 1024)); fi\n'
                   'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
                   'echo "/dev/mmcblk1p4 %d $((%d - avail)) $avail 10%% /storage"\n' % (avail, total, total))
@@ -247,11 +247,11 @@ class TestD15Swap(WorldCase):
         # 256 MiB partition, 195 MiB free: 64 MiB stays free, 131 MiB of room, 128 MiB of swap.
         self.want("512")
         self.run_start()
-        self.assertEqual(calls_of(self.w, "fallocate"), [["-l", str(128 * 1048576), "/storage/.config/thimsy/swapfile"]])
-        self.assertEqual(calls_of(self.w, "mkswap"), [["/storage/.config/thimsy/swapfile"]])
-        self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(calls_of(self.w, "fallocate"), [["-l", str(128 * 1048576), "/storage/.config/thimsy/root/swapfile"]])
+        self.assertEqual(calls_of(self.w, "mkswap"), [["/storage/.config/thimsy/root/swapfile"]])
+        self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(self.keys(), ("on", "128"))
-        self.assertEqual(self.w.read("storage/.config/thimsy/swapfile.mb").strip(), "128")
+        self.assertEqual(self.w.read("storage/.config/thimsy/root/swapfile.mb").strip(), "128")
         self.assertIn("asked for 512 MB, room for 131 MB: 128 MB", self.w.boot_log())
         # Unchanged: nothing is made again.
         self.run_start()
@@ -266,8 +266,8 @@ class TestD15Swap(WorldCase):
         self.assertEqual(self.keys(), ("on", "256"))
         self.want("512")
         self.run_start()
-        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/swapfile"]])
-        self.assertEqual(calls_of(self.w, "fallocate"), [["-l", str(512 * 1048576), "/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/root/swapfile"]])
+        self.assertEqual(calls_of(self.w, "fallocate"), [["-l", str(512 * 1048576), "/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(self.keys(), ("on", "512"))
 
     def test_off_removes_the_file(self) -> None:
@@ -276,9 +276,9 @@ class TestD15Swap(WorldCase):
         self.run_start()
         self.want("0")
         self.run_start()
-        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/swapfile"]])
-        self.assertFalse((self.w.root / "storage/.config/thimsy/swapfile").exists())
-        self.assertFalse((self.w.root / "storage/.config/thimsy/swapfile.mb").exists())
+        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/root/swapfile"]])
+        self.assertFalse((self.w.root / "storage/.config/thimsy/root/swapfile").exists())
+        self.assertFalse((self.w.root / "storage/.config/thimsy/root/swapfile.mb").exists())
         self.assertEqual(self.keys(), ("off", "0"))
         # Unset or not a number is off too.
         self.w.write("storage/.config/thimsy/persist.props", "")
@@ -308,11 +308,14 @@ class TestD15Swap(WorldCase):
         self.assertEqual(calls_of(self.w, "fallocate"), [])
         self.assertEqual(self.keys(), ("error:the data partition is not mounted", "0"))
 
-    # CU-REVIEW-48: swapfile and swapfile.mb are in the config folder, which nano may write, and
-    # D15swap makes them again while Nano runs. Links planted under both names (the size one
-    # naming this size, so the kept file would have been turned on as it was) are not followed:
-    # fallocate, mkswap and swapon get root's own new file, 0600, and the files the links named
-    # are untouched.
+    # CU-REVIEW-48: swapfile and swapfile.mb are in root/, root's folder in the config
+    # folder, since D15swap makes them again while Nano runs and a link to a FIFO planted in
+    # the config folder would block a noclobber create there. Links planted under both names
+    # in root/ and at the old config-folder places (the size one naming this size, so the kept
+    # file would have been turned on as it was) are not followed: fallocate, mkswap and
+    # swapon get root's own new file, 0600, and the files the links named are untouched. A
+    # link planted at the old run-key temporary name in the props folder is not written
+    # through either: the keys are published by thimsy-prop.
     @needs_links
     def test_planted_links_are_not_followed(self) -> None:
         cfg = self.w.root / "storage/.config/thimsy"
@@ -320,38 +323,50 @@ class TestD15Swap(WorldCase):
         write_lf(victim, "12345\n")     # a number: the fake df reads a swap file's length from it
         size_victim = self.w.root / "size-victim"
         write_lf(size_victim, "128\n")
+        (cfg / "root").mkdir()
+        os.symlink(str(victim), str(cfg / "root/swapfile"))
+        os.symlink(str(size_victim), str(cfg / "root/swapfile.mb"))
         os.symlink(str(victim), str(cfg / "swapfile"))
         os.symlink(str(size_victim), str(cfg / "swapfile.mb"))
+        for pid in range(1, 64):
+            os.symlink(str(victim),
+                       str(self.w.root / ("run/thimsy/props/.sys.thimsy.swap.state.tmp.%d" % pid)))
         self.want("512")        # room for 128, as in test_room_decides_the_size
         self.run_start()
         self.assertEqual(victim.read_text(encoding="utf-8"), "12345\n")
         self.assertEqual(size_victim.read_text(encoding="utf-8"), "128\n")
-        self.assertTrue((cfg / "swapfile").is_file() and not (cfg / "swapfile").is_symlink())
-        self.assertEqual((cfg / "swapfile").stat().st_mode & 0o777, 0o600)
-        self.assertTrue((cfg / "swapfile.mb").is_file()
-                        and not (cfg / "swapfile.mb").is_symlink())
-        self.assertEqual((cfg / "swapfile.mb").stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.w.read("storage/.config/thimsy/swapfile.mb").strip(), "128")
+        self.assertTrue((cfg / "root/swapfile").is_file()
+                        and not (cfg / "root/swapfile").is_symlink())
+        self.assertEqual((cfg / "root/swapfile").stat().st_mode & 0o777, 0o600)
+        self.assertTrue((cfg / "root/swapfile.mb").is_file()
+                        and not (cfg / "root/swapfile.mb").is_symlink())
+        self.assertEqual((cfg / "root/swapfile.mb").stat().st_mode & 0o777, 0o600)
+        self.assertFalse((cfg / "swapfile").exists())
+        self.assertFalse((cfg / "swapfile.mb").exists())
+        self.assertEqual(self.w.read("storage/.config/thimsy/root/swapfile.mb").strip(), "128")
         self.assertEqual(calls_of(self.w, "fallocate"),
-                         [["-l", str(128 * 1048576), "/storage/.config/thimsy/swapfile"]])
-        self.assertEqual(calls_of(self.w, "mkswap"), [["/storage/.config/thimsy/swapfile"]])
-        self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/swapfile"]])
+                         [["-l", str(128 * 1048576), "/storage/.config/thimsy/root/swapfile"]])
+        self.assertEqual(calls_of(self.w, "mkswap"), [["/storage/.config/thimsy/root/swapfile"]])
+        self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(self.keys(), ("on", "128"))
 
-    # A folder under the swap file's name and a FIFO under the size's: neither is read or kept,
-    # and both names are made again as root's own files (a blocked read of the FIFO would time
-    # the test out).
+    # A folder under the swap file's name and a FIFO under the size's, in root/ and at the
+    # old config-folder places: neither is read or kept, and both names are made again as
+    # root's own files (a blocked read or create on a FIFO would time the test out).
     def test_a_planted_folder_and_fifo_are_made_again(self) -> None:
         if not hasattr(os, "mkfifo"):
             self.skipTest("no FIFOs here")
         cfg = self.w.root / "storage/.config/thimsy"
+        (cfg / "root/swapfile" / "inside").mkdir(parents=True)
+        os.mkfifo(str(cfg / "root/swapfile.mb"), 0o600)
         (cfg / "swapfile" / "inside").mkdir(parents=True)
         os.mkfifo(str(cfg / "swapfile.mb"), 0o600)
         self.want("512")
         self.run_start()
-        self.assertTrue((cfg / "swapfile").is_file() and not (cfg / "swapfile").is_symlink())
-        self.assertTrue((cfg / "swapfile.mb").is_file()
-                        and not (cfg / "swapfile.mb").is_symlink())
+        self.assertTrue((cfg / "root/swapfile").is_file()
+                        and not (cfg / "root/swapfile").is_symlink())
+        self.assertTrue((cfg / "root/swapfile.mb").is_file()
+                        and not (cfg / "root/swapfile.mb").is_symlink())
         self.assertEqual(self.keys(), ("on", "128"))
 
     def test_stop_turns_it_off_and_keeps_the_file(self) -> None:
@@ -360,8 +375,23 @@ class TestD15Swap(WorldCase):
         self.run_start()
         self.w.clear_calls()
         self.w.run(INITD + "/deferred/D15swap", "stop")
-        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/swapfile"]])
-        self.assertTrue((self.w.root / "storage/.config/thimsy/swapfile").exists())
+        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/root/swapfile"]])
+        self.assertTrue((self.w.root / "storage/.config/thimsy/root/swapfile").exists())
+
+    def test_a_kept_file_from_an_earlier_image_is_moved_into_root(self) -> None:
+        # swapfile and swapfile.mb in the config folder itself, as an earlier image left
+        # them: moved into root/ and turned on again at the same size, not made again.
+        cfg = self.w.root / "storage/.config/thimsy"
+        write_lf(cfg / "swapfile", str(128 * 1048576) + "\n")
+        write_lf(cfg / "swapfile.mb", "128\n")
+        self.want("512")        # room for 128, as in test_room_decides_the_size
+        self.run_start()
+        self.assertEqual(calls_of(self.w, "fallocate"), [])
+        self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/root/swapfile"]])
+        self.assertFalse((cfg / "swapfile").exists())
+        self.assertFalse((cfg / "swapfile.mb").exists())
+        self.assertTrue((cfg / "root/swapfile").is_file())
+        self.assertEqual(self.keys(), ("on", "128"))
 
 
 # --- D40time ------------------------------------------------------------------------------------------

@@ -5,15 +5,19 @@
 # The state lives on the data partition. Without one (first boot), the
 # family's hook sets its defaults (THIMSY_HOOK=sound-defaults).
 #
-# The state file is in the config folder, which Nano's user may write
-# (1770; CU-REVIEW-48, what CU-REVIEW-2 left): S00base makes it there as
-# root's own file (0600, empty on a first boot) before Nano runs, and the
-# sticky bit keeps nano from replacing it. alsactl opens the name itself,
-# so this script still trusts it only while it is root's own regular file:
-# a link planted there (S00base did not run, or an earlier image left one)
-# is not restored from, and at stop it is removed and the file made again
-# with noclobber before alsactl stores into it, so the store never writes
-# through a link. An empty file is no state yet: the defaults.
+# The state file is in root/, root's own folder in the config folder
+# (0700; CU-REVIEW-48, what CU-REVIEW-2 left). alsactl does not write
+# the file it is given in place: store writes STATE.new beside it
+# (fopen, following links) and renames it over STATE, so in the config
+# folder itself, which Nano's user may write (1770), a link planted at
+# asound.state.new would be truncated at every shutdown and then left
+# at asound.state by the rename; and a link to a FIFO planted between
+# a removal and a noclobber create of the state itself would block
+# that create. In root/ nano can make neither name. The state is
+# still trusted only while it is root's own regular file, and at stop
+# it is made again with noclobber when it is not. A state an earlier
+# image left in the config folder itself is moved in, only while it
+# is root's own file. An empty file is no state yet: the defaults.
 #
 # The card is device.json's audio.card_index (ro.thimsy.device.audio.card_index,
 # card 0 without one): the card thimsy-session gives Nano and its games as
@@ -24,7 +28,8 @@
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D20sound
-STATE=$THIMSY_CONFIG/asound.state
+STATE=$THIMSY_CONFIG_ROOT/asound.state
+OLD_STATE=$THIMSY_CONFIG/asound.state
 
 thimsy_ro ro.thimsy.device.audio.card_index 0
 CARD=$RO_OUT
@@ -91,11 +96,21 @@ check_card() {
 	done
 }
 
+# root_dir: root/, root's own folder (see the header), made and checked,
+# with a state an earlier image left in the config folder moved in.
+root_dir() {
+	mkdir -p "$THIMSY_CONFIG_ROOT" 2>/dev/null
+	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
+		chmod g-s "$THIMSY_CONFIG_ROOT" || return 1
+	if [ ! -e "$STATE" ] && [ ! -L "$STATE" ] && thimsy_own_file "$OLD_STATE"; then
+		mv "$OLD_STATE" "$STATE" || :
+	fi
+}
+
 # make_state: the state file as root's own regular file, 0600, made again
-# when the name is not that already (see the header). A name planted after
-# the removal makes the noclobber create fail, not be followed; it is
-# removed and the create tried again, a few times.
+# when the name is not that already (see the header).
 make_state() {
+	root_dir || return 1
 	thimsy_own_file "$STATE" && { chmod 600 "$STATE"; return; }
 	_i=0
 	while [ "$_i" -lt 3 ]; do
@@ -117,6 +132,7 @@ start)
 		exit 0
 	fi
 	check_card
+	root_dir || thimsy_warn $TAG "${THIMSY_CONFIG_ROOT#"$R"} is not root's own folder: the sound defaults are used"
 	if thimsy_own_file "$STATE" && [ -s "$STATE" ]; then
 		"$ALSACTL" -f "$STATE" restore > /dev/null 2>&1 ||
 			thimsy_log $TAG "alsactl restore failed ($?)"
