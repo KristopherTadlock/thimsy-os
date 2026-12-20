@@ -243,12 +243,16 @@ pub struct LinuxInstall {
     #[serde(default)]
     pub image: Option<Package>,
     /// The published image's sha256 (of the assembled file, when it is
-    /// published in parts). When set, `sdcard-write` refuses any image
-    /// that doesn't hash to it, before the card is touched -- a corrupt
-    /// or wrong download is never written. Absent: only a caller-supplied
-    /// `--expect-sha256` is checked. Kept beside `image`, not in
-    /// `Package`: an Android package pins nothing (its own manifest is
-    /// the check), a disk image has no manifest.
+    /// published in parts). Required whenever `image` is set (the
+    /// catalog is refused without it): a published image is never
+    /// written with no integrity check. `sdcard-write` refuses any
+    /// image that doesn't hash to it, before the card is touched -- a
+    /// corrupt or wrong download is never written. Absent only when
+    /// no image is published and the user chooses a file; then only a
+    /// caller-supplied `--expect-sha256` (or the dry-run check's hash)
+    /// is checked. Kept beside `image`, not in `Package`: an Android
+    /// package pins nothing (its own manifest is the check), a disk
+    /// image has no manifest.
     #[serde(default)]
     pub image_sha256: Option<String>,
     /// Smallest card the installer accepts, bytes.
@@ -571,6 +575,13 @@ impl Catalog {
                     }
                 }
                 if let Some(img) = &l.image {
+                    if l.image_sha256.is_none() {
+                        bail!(
+                            "device {}: linux image is published but linux image_sha256 \
+                             is not set; a published image must be pinned by its hash",
+                            d.id
+                        );
+                    }
                     if !plain(&img.file) || img.parts.iter().any(|x| !plain(&x.file)) {
                         bail!(
                             "device {}: linux image file names must be plain names",
@@ -675,5 +686,44 @@ mod tests {
             c.profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
             ["light", "medium", "heavy"]
         );
+    }
+
+    /// A published Linux image with no pinned hash is refused: it
+    /// would otherwise be written with no integrity check. No image
+    /// published (the user chooses a file) needs no hash, and a
+    /// published image with its hash loads.
+    #[test]
+    fn published_linux_image_requires_its_sha256() {
+        let device = |linux: &str| {
+            format!(
+                "id: d\nname: Dev\nmaker: M\nsoc: S\ndisplay: \"1x1\"\n\
+                 status: candidate\n\
+                 hardware: {{ android_api: 0, armv82: false, vulkan: false, \
+                 ram_gb: 2, gpu: g }}\n\
+                 support: {{ build: candidate, boot: candidate, \
+                 install: {{ linux: untested }} }}\n\
+                 linux:\n{linux}\
+                 guides: {{ unlock: {{ route: none, steps: [] }} }}\n"
+            )
+        };
+        let load = |linux: &str| {
+            Catalog::from_files(vec![
+                ("catalog.yaml".into(), "version: t\nrelease: R\n".into()),
+                ("devices/d.yaml".into(), device(linux)),
+            ])
+        };
+        let image = "  image: { file: thimsy.img, approx_size: 1, \
+                     urls: [\"https://example.invalid/thimsy.img\"] }\n  \
+                     min_card_bytes: 4294967296\n";
+        let err = load(image).unwrap_err();
+        assert!(err.to_string().contains("image_sha256"), "{err}");
+        // The same image pinned by its hash loads.
+        let pinned = format!(
+            "{image}  image_sha256: \"{}\"\n",
+            "0123456789abcdef".repeat(4)
+        );
+        assert!(load(&pinned).is_ok());
+        // No image published: no hash needed.
+        assert!(load("  min_card_bytes: 4294967296\n").is_ok());
     }
 }
