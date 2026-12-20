@@ -5,8 +5,8 @@
 ################################################################################
 
 # Mupen64Plus as a standalone (CU-CORES, Q-14): Android starts M64Plus FZ, a
-# fork of this project, for N64; Linux had only the mupen64plus_next core,
-# which stays the light default (OA-67). One package builds the parts a game
+# fork of this project, for N64; since parity-03 this standalone is the light
+# default and the mupen64plus_next core is not shipped. One package builds the parts a game
 # needs, each from its own upstream repository at the same release:
 #
 #   core        libmupen64plus.so.2 and its data files (mupen64plus.ini,

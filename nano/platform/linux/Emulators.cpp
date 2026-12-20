@@ -295,6 +295,7 @@ std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs
             if (!d.core.empty()) {
                 p.emulator.coreSo = d.core + "_libretro_android.so";
                 if (coreHiddenOn(defs, p.emulator.coreSo, facts)) continue;
+                if (def.coreDir.empty()) continue;   // no core folder: nowhere the core could be
                 struct stat st;
                 const std::string so = root + def.coreDir + "/" + d.core + "_libretro.so";
                 if (stat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) continue;
