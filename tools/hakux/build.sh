@@ -117,6 +117,14 @@ if [[ -z "${SOURCE_DIR:-}" ]]; then
   git -C "$NC_DEPS/adrenotools" apply "$SRC/tools/native/adrenotools-kgsl-context-priority.patch"
   while read -r file _; do
     [[ -z "$file" || "$file" == \#* ]] && continue
+    # A series entry names a patch in this folder, never a path out of it.
+    case "$file" in
+      [0-9][0-9][0-9][0-9]-[a-z0-9]*.patch) ;;
+      *) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;;
+    esac
+    slug="${file#????-}"; slug="${slug%.patch}"
+    case "$slug" in ''|*[!a-z0-9-]*) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;; esac
+    [[ ! -L "$HERE/patches/$file" && -f "$HERE/patches/$file" ]] || { echo "series: $file is missing or not a regular file" >&2; exit 1; }
     git -C "$SRC" apply "$HERE/patches/$file"
     patches+=("$file")
     echo "applied $file"
@@ -124,7 +132,14 @@ if [[ -z "${SOURCE_DIR:-}" ]]; then
 else
   echo "== source: $SOURCE_DIR (as it is)"
   while read -r file _; do
-    [[ -z "$file" || "$file" == \#* ]] || patches+=("$file")
+    [[ -z "$file" || "$file" == \#* ]] && continue
+    case "$file" in
+      [0-9][0-9][0-9][0-9]-[a-z0-9]*.patch) ;;
+      *) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;;
+    esac
+    slug="${file#????-}"; slug="${slug%.patch}"
+    case "$slug" in ''|*[!a-z0-9-]*) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;; esac
+    patches+=("$file")
   done < "$HERE/patches/series"
 fi
 

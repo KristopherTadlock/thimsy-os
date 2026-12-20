@@ -683,14 +683,25 @@ TEST(PixelGridParity, ToastsAndSnapBack) {
 }
 
 // SYNC54 slice 8 (nano-144 96912f2c): the shared C lock's reach past its ends is
-// max(1, 0.5*s). The renderengine reference in the patch does not have it yet, so this
-// pins the C rule itself rather than parity with a copy of it; the frame scenarios above
-// still run both trackers bit for bit.
+// max(1, 0.5*s), except a plateau grid's, which stays one texel. The renderengine
+// reference in the patch does not have it yet, so this pins the C rule itself rather
+// than parity with a copy of it; the frame scenarios above still run both trackers
+// bit for bit.
 TEST(PixelGridParity, LockReachPastTheEnds) {
-    EXPECT_EQ(1.0, pg_lock_reach(1.1));
-    EXPECT_EQ(1.0, pg_lock_reach(2.0));
-    EXPECT_EQ(1.125, pg_lock_reach(2.25));
-    EXPECT_EQ(2.25, pg_lock_reach(4.5));
+    const pg_grid fine11{1.1, 0.0, 100, PG_BILINEAR, 0.0, 0};
+    const pg_grid fine20{2.0, 0.0, 100, PG_BILINEAR, 0.0, 0};
+    const pg_grid fine225{2.25, 0.0, 100, PG_BILINEAR, 0.0, 0};
+    const pg_grid coarse45{4.5, 0.0, 100, PG_BILINEAR, 0.0, 0};
+    EXPECT_EQ(1.0, pg_lock_reach(&fine11));
+    EXPECT_EQ(1.0, pg_lock_reach(&fine20));
+    EXPECT_EQ(1.125, pg_lock_reach(&fine225));
+    EXPECT_EQ(2.25, pg_lock_reach(&coarse45));
+    // A plateau lock keeps the one-texel reach however coarse it is.
+    const pg_grid plateau{4.5, 10.0, 100, PG_PLATEAU, 0.0, 0};   // ends at 10 and 460
+    EXPECT_EQ(1.0, pg_lock_reach(&plateau));
+    EXPECT_FALSE(pg_content_outside_lock(&plateau, 9.0, 461.0));
+    EXPECT_TRUE(pg_content_outside_lock(&plateau, 8.0, 460.0));
+    EXPECT_TRUE(pg_content_outside_lock(&plateau, 10.0, 462.0));
     // A coarse lock (s = 4.5, origin 10, 100 native pixels: ends at 10 and 460): content
     // reaching 2 texels past either end is still the locked picture; 3 past is a move.
     const pg_grid coarse{4.5, 10.0, 100, PG_BILINEAR, 0.0, 0};

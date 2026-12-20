@@ -115,6 +115,8 @@ class LinuxGamePause : public nanoplat::GamePause {
  private:
     bool send(const char* verb) { return sendStageVerb(stagePath_, verb); }
     void gate(bool on);            // mu_ held
+    void resumeLocked();           // mu_ held: resume() and resumeTarget() share it, so
+                                   // resumeTarget's check and the resume are one lock
 
     const std::string stagePath_;
     mutable std::mutex mu_;
