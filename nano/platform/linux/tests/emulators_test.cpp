@@ -413,6 +413,20 @@ TEST_F(EmulatorsTest, NoShippedLabelPicks) {
     EXPECT_FALSE(emus->shippedLabelPicks());   // OA-55 Q5: nothing to import on Linux
 }
 
+// CU-YABA2-LINUX-1: with no package list, a runnable definition makes a catalog
+// standalone ready, and an auto-added system takes the image default. (The
+// firmware answers the opposite on both, so Android is unchanged.)
+TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
+    define(emudefs::kImageDir, "ppsspp", kPpssppDef);
+    auto emus = make({"rk3566", 1024});
+    EXPECT_FALSE(emus->catalogAppReady("org.ppsspp.ppsspp", false));   // defined, not installed
+    install("/usr/bin/ppsspp");
+    emus = make({"rk3566", 1024});
+    EXPECT_TRUE(emus->catalogAppReady("org.ppsspp.ppsspp", false));
+    EXPECT_FALSE(emus->catalogAppReady("org.scummvm.scummvm", false));   // no definition
+    EXPECT_TRUE(emus->autoAddTakesImageDefault());
+}
+
 TEST_F(EmulatorsTest, NoDefinitionsNoDefaults) {
     // The image's defaults come from its definitions (CU-CORES-1); with none, there are none, and Nano
     // seeds no store from this platform.
