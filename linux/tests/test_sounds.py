@@ -62,6 +62,19 @@ class TheShippedSounds(unittest.TestCase):
         self.assertFalse((SOUNDS / "unlock.wav").exists())
 
 
+class TheImportScriptPins(unittest.TestCase):
+    """The script's pins, read as text: checked on every host, bash or not."""
+
+    def test_pins(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('AOSP_SOUNDS_TAG="android-15.0.0_r1"', text)
+        self.assertIn("ChargingStarted.ogg|%s|charging.wav" % SRC_SHA, text)
+        self.assertIn("?format=TEXT", text)
+        self.assertIn("-ac 2 -ar 48000 -sample_fmt s16", text)
+        self.assertIn("-map_metadata -1", text)
+        self.assertIn("-bitexact", text)
+
+
 @unittest.skipUnless(BASH and SCRIPT.is_file(), "needs bash")
 class TheImportScript(unittest.TestCase):
     def setUp(self):
@@ -88,13 +101,6 @@ class TheImportScript(unittest.TestCase):
                    "bash", str(SCRIPT), source_list, str(self.cache), str(self.out)]
         return subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, timeout=60)
-
-    def test_pins(self):
-        text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('AOSP_SOUNDS_TAG="android-15.0.0_r1"', text)
-        self.assertIn("ChargingStarted.ogg|%s|charging.wav" % SRC_SHA, text)
-        self.assertIn("?format=TEXT", text)
-        self.assertIn("-ac 2 -ar 48000 -sample_fmt s16", text)
 
     def test_usage(self):
         self.assertEqual(self.run_script().returncode, 2)
