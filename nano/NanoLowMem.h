@@ -4,8 +4,8 @@
 // (no tabs) and Keep Running does not keep apps there (parity item 19). MemTotal is read at run
 // time from /proc/meminfo, never taken from device.json's ram_mb, which is a catalogue figure (the
 // ARC-S's is marked a guess). Header only and plain C++, so Nano, thimsy-padd and the host tests
-// share one copy; Cog's patch 0004 carries the same number in C, held to this one and to
-// mods/15-update-apps.sh by linux/tests/test_lowmem_constants.py.
+// share one copy; Cog's patch 0001 (cog-browser.h) carries the same number in C, held to this one
+// and to mods/15-update-apps.sh by linux/tests/test_cog_patches.py (test_lowmem_constant_agrees).
 #pragma once
 
 #include <stdlib.h>

@@ -6363,7 +6363,7 @@ void NanoMenu::launchUrl(const std::string& url) {
     if (comp.empty() && mBrowserEntries.size() == 1) comp = mBrowserEntries.front().component;
     // Where the platform lists the browsers itself there is no Android to ask (CU-BROWSER): the
     // first listed is the default until the user picks one.
-    if (comp.empty() && nanoplat::get().emulators().listsBrowsers())
+    if (comp.empty() && nanoplat::get().emulators->listsBrowsers())
         comp = mBrowserEntries.front().component;
     const bool askAndroid = comp.empty();
     const std::string fallback = mBrowserEntries.front().component;

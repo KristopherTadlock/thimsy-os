@@ -294,7 +294,10 @@ struct ContextInputs {
     std::string historyCore, historyPath;
     // Both.
     std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = the platform default)
-    std::string defaultBrowserPkgs;  // that default: "" is Brave/Fulguris; Linux passes "emu:cog"
+    // That default: "" is gammapad's (Brave, Fulguris); a platform that lists its browsers itself
+    // (Emulators::browsers, Linux) passes their packages, comma-separated, and their names.
+    std::string defaultBrowserPkgs;
+    std::map<std::string, std::string> browserLabels;   // package -> the name the platform lists
     bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
     bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
     std::vector<ProfileRef> profiles;
@@ -312,6 +315,7 @@ struct Context {
     std::string core;         // RetroArch core basename ("snes9x"), else ""
     std::string romPath;
     std::string browserPkg;
+    std::string browserLabel;   // the platform's name for browserPkg ("" = Brave/Fulguris by package)
     bool browserTabs = true;
     bool browserNoBookmarks = false;
 };

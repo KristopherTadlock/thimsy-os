@@ -2519,7 +2519,15 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
                                 const std::string& url) {
     if (pkg.empty() || url.empty()) return false;
     if (biosWorkerBusy()) { showLaunchBusyToast(); return true; }   // a BIOS install runs
-    if (nanoplat::get().emulators().listsBrowsers()) {
+    if (nanoplat::get().emulators->listsBrowsers()) {
+#if !__has_include("platform/seams/OverlayLaunch.h")
+        // The overlay's close/start seam (parity item 4) is not in this tree yet: here
+        // overlayLaunchCommand would close the game and then start nothing (no am command on
+        // Linux). The game keeps running and the user is told; the seam's header lifts this.
+        showXmbMessage(trDyn("Close the game to open the browser"), std::string(), 300);
+        mDisplayDirty = true;
+        return true;
+#else
         // CU-BROWSER: the URL goes in the intent file, as the home launch writes it, and the
         // launch itself is the overlay's start seam (parity item 4): its worker commits the
         // package, and the Linux launcher reads the page from the file. No am command exists here.
@@ -2530,6 +2538,7 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
         commitLaunch(LaunchTuple().intent(ifd >= 0 ? "file" : ""));
         overlayLaunchCommand(pkg, "");
         return true;
+#endif
     }
     std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
     if (!comp.empty()) cmd += " -n " + overlayShq(comp);

@@ -620,7 +620,6 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         c.facts = options_.facts ? *options_.facts : deviceFacts();
         c.searchEngine = getProp("persist.gammaos.nano.search_engine");
-        c.panelRotation = atoi(getProp(kPanelRotationKey).c_str());
         return c;
     }
 
@@ -1072,12 +1071,12 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->sdl = entry->sdl;
     plan->browser = def->browser;
     if (def->browser) {
-        // The address bar searches Nano's engine and a new tab opens its home (CU-BROWSER);
-        // cog-start turns Cog's output by the panel's rotation.
+        // The address bar searches Nano's engine and a new tab opens its home (CU-BROWSER).
+        // cog-start turns Cog's output by THIMSY_PANEL_ROTATION, which the session passes every
+        // game with the hook from launch.json's rotation (launchRotation: 0 on a monitor).
         const android::nanosearch::Engine& engine = android::nanosearch::engineFor(context.searchEngine.c_str());
         plan->env.emplace_back("THIMSY_SEARCH_URL", engine.query);
         plan->env.emplace_back("THIMSY_HOME_URL", engine.home);
-        plan->env.emplace_back("THIMSY_PANEL_ROTATION", std::to_string(context.panelRotation));
     }
     plan->retroarch = isRetroarch;
     plan->rom = rom;
@@ -1097,9 +1096,6 @@ bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std
     char engine[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.search_engine", engine, "");
     context.searchEngine = engine;
-    char rotation[PROPERTY_VALUE_MAX] = {};
-    property_get(kPanelRotationKey, rotation, "0");
-    context.panelRotation = atoi(rotation);
     LaunchPlan plan;
     if (!planFor(request, definitionsOf(options), context, &plan, error)) return false;
     *argv = plan.argv;

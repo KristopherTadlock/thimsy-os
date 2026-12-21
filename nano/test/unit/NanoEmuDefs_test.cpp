@@ -465,7 +465,7 @@ TEST(NanoEmuDefs, BrowserDefinitionAndUrlPlaceholder) {
 
     auto variant = [](const std::string& kind, const std::string& browser, const std::string& argvJson,
                       const std::string& envJson = "{}") {
-        return std::string(R"({"schema": 1, "id": "x", "name": "X", "kind": ")") + kind +
+        return std::string(R"({"schema": 1, "id": "x", "name": "X", "kind": )") + kind +
                R"(, "browser": )" + browser + R"(, "systems": ["nes"], "launch": {"linux": [{"id": "a", "argv": )" +
                argvJson + R"(, "env": )" + envJson + "}]}}";
     };

@@ -862,6 +862,7 @@ TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
     Context ctx;
     ctx.kind = Context::kBrowser;
     ctx.browserPkg = "emu:cog";
+    ctx.browserLabel = "Cog";   // the platform's name for it (Emulators::browsers)
     ctx.browserTabs = false;
     ctx.browserNoBookmarks = true;
     ReaderEnv env;
@@ -884,6 +885,40 @@ TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
     const MapResult d = build(env, ctx, cube(true), catalog());
     for (const Row& row : d.rows)
         if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
+}
+
+// CU-BROWSER: the platform's browser list (Linux's runnable browser definitions) is the default
+// browser list, with its names; any of them gets Browser Controls, the user's list still wins, and
+// Android's default (Brave, Fulguris) is unchanged where the platform lists none.
+TEST(ButtonMapBrowser, PlatformListedBrowsersAndTheirNames) {
+    ContextInputs in = over("emu:surf");
+    in.defaultBrowserPkgs = "emu:cog,emu:surf";
+    in.browserLabels = {{"emu:cog", "Cog"}, {"emu:surf", "Surf"}};
+    in.browserTabs = false;
+    in.browserNoBookmarks = true;
+    Context c = resolveContext(in, catalog());
+    EXPECT_EQ(Context::kBrowser, c.kind);
+    EXPECT_EQ("emu:surf", c.browserPkg);
+    EXPECT_EQ("Surf", c.browserLabel);
+    EXPECT_FALSE(c.browserTabs);
+    EXPECT_TRUE(c.browserNoBookmarks);
+    ReaderEnv env;
+    EXPECT_EQ("Surf", build(env, c, cube(true), catalog()).emulatorName);
+    in.fgPkg = "emu:cog";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ(Context::kBrowser, c.kind);
+    EXPECT_EQ("Cog", c.browserLabel);
+    in.browserPkgs = "emu:surf";   // the user's list wins over the platform's
+    EXPECT_NE(Context::kBrowser, resolveContext(in, catalog()).kind);
+    // Android: no platform list, gammapad's default.
+    ContextInputs a = over("com.brave.browser");
+    c = resolveContext(a, catalog());
+    EXPECT_EQ(Context::kBrowser, c.kind);
+    EXPECT_EQ("", c.browserLabel);
+    EXPECT_TRUE(c.browserTabs);
+    EXPECT_FALSE(c.browserNoBookmarks);
+    EXPECT_EQ("Brave", build(env, c, cube(true), catalog()).emulatorName);
+    EXPECT_NE(Context::kBrowser, resolveContext(over("emu:cog"), catalog()).kind);
 }
 
 // ---- the hotkeys section ----

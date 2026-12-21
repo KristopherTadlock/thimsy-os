@@ -1788,7 +1788,6 @@ TEST(LauncherPlan, UrlLaunchFillsTheUrlArgument) {
     PlanContext c = context();
     c.intentFile = dir / "intent.txt";
     c.searchEngine = "duckduckgo";
-    c.panelRotation = 90;
     ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/a b?x=1&y=2"));
     LaunchRequest r = packageRequest("emu:cog", "");
     r.intent = "file";
@@ -1798,10 +1797,10 @@ TEST(LauncherPlan, UrlLaunchFillsTheUrlArgument) {
     EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/libexec/thimsy/cog-start",
                                                    "https://example.com/a b?x=1&y=2"}));   // one argument
     EXPECT_TRUE(plan.browser);
+    // No THIMSY_PANEL_ROTATION: the session passes launch.json's rotation (0 on a monitor).
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
                                              {"THIMSY_SEARCH_URL", "https://duckduckgo.com/?q=%s"},
-                                             {"THIMSY_HOME_URL", "https://duckduckgo.com"},
-                                             {"THIMSY_PANEL_ROTATION", "90"}}));
+                                             {"THIMSY_HOME_URL", "https://duckduckgo.com"}}));
 }
 
 TEST(LauncherPlan, AppLaunchWithoutUrlDropsThePlaceholder) {

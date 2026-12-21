@@ -783,6 +783,8 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
             if (isBrowserPackage(in.browserPkgs, in.appPkg, in.defaultBrowserPkgs)) {
                 c.kind = Context::kBrowser;
                 c.browserPkg = c.package = in.appPkg;
+                auto it = in.browserLabels.find(in.appPkg);
+                if (it != in.browserLabels.end()) c.browserLabel = it->second;
             }
             return c;
         }
@@ -836,6 +838,8 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     if (isBrowserPackage(in.browserPkgs, in.fgPkg, in.defaultBrowserPkgs)) {
         c.kind = Context::kBrowser;
         c.browserPkg = c.package = in.fgPkg;
+        auto it = in.browserLabels.find(in.fgPkg);
+        if (it != in.browserLabels.end()) c.browserLabel = it->second;
         return c;
     }
     c.emulator = emulatorForPackage(in.profiles, in.fgPkg);
@@ -1026,9 +1030,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
     if (ctx.kind == Context::kBrowser) {
         r.console = "browser";
         r.consoleName = "Browser Controls";
-        r.emulatorName = ctx.browserPkg.rfind("net.slions.fulguris", 0) == 0 ? "Fulguris"
+        r.emulatorName = !ctx.browserLabel.empty()                            ? ctx.browserLabel
+                         : ctx.browserPkg.rfind("net.slions.fulguris", 0) == 0 ? "Fulguris"
                          : ctx.browserPkg == "com.brave.browser"           ? "Brave"
-                         : ctx.browserPkg == "emu:cog"                     ? "Cog"
                                                                            : ctx.browserPkg;
         r.source = Source::kConfig;
         auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {

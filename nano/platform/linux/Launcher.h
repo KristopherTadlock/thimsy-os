@@ -282,10 +282,9 @@ struct PlanContext {
     android::nanoemudefs::DeviceFacts facts;
     // A browser launch (CU-BROWSER): the intent file nanoWriteUrlLaunch wrote, read when the
     // request's intent is "file"; the chosen search engine's key
-    // (persist.gammaos.nano.search_engine); the panel's rotation in degrees.
+    // (persist.gammaos.nano.search_engine).
     std::string intentFile = "/data/system/nano_launch_intent.txt";
     std::string searchEngine;
-    int panelRotation = 0;
 };
 
 // The launch for `request`:
@@ -305,7 +304,8 @@ struct PlanContext {
 // not shown here, a core path that names no core, a placeholder with no value. A browser
 // definition with intent "file" reads the intent file's -d URL into {url} (http, https and about
 // only, at most 8 KB, no control characters; anything else refuses the launch), and its env gains
-// THIMSY_SEARCH_URL, THIMSY_HOME_URL and THIMSY_PANEL_ROTATION. Reads no keys; reads
+// THIMSY_SEARCH_URL and THIMSY_HOME_URL (the rotation is the session's THIMSY_PANEL_ROTATION,
+// from launch.json). Reads no keys; reads
 // the ROM's first 4 KB only when the template uses {file.content}.
 bool planFor(const nanoplat::LaunchRequest& request, const std::vector<android::nanoemudefs::Definition>& defs,
              const PlanContext& context, LaunchPlan* plan, std::string* error);
