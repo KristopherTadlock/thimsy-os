@@ -324,8 +324,8 @@ TEST(Mirror, AKeptRealTriggerKeyHoldsItsAxisAtRest) {
 // The function button and a full trigger pull in one report (xpad sends buttons before the
 // axes in each packet, so gammapad's chord is on when the axis comes): the hook takes the
 // synthetic R2 as a chord press and keeps it, and the game never reads the pull, though the
-// Router turns the gate's chord on only after this batch (the trigger then counts as held
-// from before, the game's by the gate, but its key is still kept). Let go, the chord has it.
+// Router turns the gate's chord on only after this batch (the kept key claims the trigger for
+// the chord then, so it is not let through as held from before).
 TEST(Mirror, TheFunctionButtonAndATriggerInOneReport) {
     Mirror m(xpadCaps(), kTagXbox, android::bmap::PadCodes::XInput);
     std::vector<KeyEdge> seen;
@@ -354,6 +354,36 @@ TEST(Mirror, TheFunctionButtonAndATriggerInOneReport) {
     EXPECT_EQ(feed(m, {{EV_KEY, BTN_MODE, 0}}), Strings{});
     m.setTriggerChord(false, &out);
     EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_RZ 70", "pad SYN_REPORT 0"}));
+}
+
+// The same on a pad with the key and the axis both (a DualShock 4): its real BTN_TR2 can be
+// let go while the axis is still past three eighths, and the chord, which claimed the trigger,
+// keeps the rest of that pull from the game, as gammapad's chord on before the axis does.
+TEST(Mirror, TheFunctionButtonAndARealTriggerInOneReport) {
+    Mirror m(ds4(), kTagXbox);
+    bool fn = false;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        std::set<uint16_t> keep;
+        for (const KeyEdge& e : edges) {
+            if (e.code == BTN_MODE) fn = e.down;
+        }
+        for (const KeyEdge& e : edges) {
+            if (e.down && (e.code == BTN_MODE || fn)) keep.insert(e.code);
+        }
+        return keep;
+    });
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_MODE, 1}, {EV_KEY, BTN_TR2, 1}, {EV_ABS, ABS_RZ, 255}}), Strings{});
+    std::vector<OutEvent> out;
+    m.setTriggerChord(true, &out);  // the Router, after the batch
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_TR2, 0}, {EV_ABS, ABS_RZ, 150}}), Strings{});
+    EXPECT_TRUE(m.withheld().count(BTN_MODE));
+    EXPECT_FALSE(m.withheld().count(BTN_TR2));
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_MODE, 0}}), Strings{});
+    m.setTriggerChord(false, &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(m, {{EV_ABS, ABS_RZ, 40}}), (Strings{"pad ABS_RZ 40", "pad SYN_REPORT 0"}));
 }
 
 TEST(Mirror, TriggerChordBlocksTheAxisAtItsRestValue) {

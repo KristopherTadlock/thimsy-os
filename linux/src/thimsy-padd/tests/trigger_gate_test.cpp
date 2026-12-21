@@ -110,6 +110,31 @@ TEST(TriggerGate, ATriggerHeldBeforeTheChordStaysTheGames) {
     EXPECT_EQ(g.output(kRight), 100);
 }
 
+// Not one of gammapad's cases: there the chord is on before an axis that came in the function
+// button's own report. padd turns the chord on after that report, so a trigger the hotkey layer
+// kept is claimed for the chord: held back through it and its tail, as a pull during it.
+TEST(TriggerGate, AClaimedTriggerIsTheChordsNotHeldFromBefore) {
+    TriggerGate g;
+    g.configure({true, true, BTN_TL2}, {true, true, BTN_TR2});  // keys and axes both
+    EXPECT_EQ(axis(g, kRight, 200), 200);
+    g.claim(kRight);  // no chord: nothing
+    EXPECT_EQ(g.output(kRight), 200);
+    chord(g, true);
+    EXPECT_EQ(g.output(kRight), 200);  // held from before, by the gate alone
+    g.claim(kRight);
+    EXPECT_TRUE(g.blocked(kRight));
+    EXPECT_EQ(axis(g, kRight, 150), 0);  // its key let go, the axis still past three eighths
+    chord(g, false);
+    EXPECT_EQ(g.output(kRight), 0);      // the tail held back
+    EXPECT_EQ(axis(g, kRight, 95), 95);
+    // A side at rest is not let through, so a claim changes nothing there.
+    chord(g, true);
+    g.claim(kLeft);
+    EXPECT_TRUE(g.blocked(kLeft));
+    chord(g, false);
+    EXPECT_FALSE(g.blocked(kLeft));
+}
+
 TEST(TriggerGate, AHeldTriggerLetGoDuringTheChordIsTheChordsThen) {
     TriggerGate g = xpad();
     axis(g, kRight, 200);

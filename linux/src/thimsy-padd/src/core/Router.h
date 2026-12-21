@@ -359,7 +359,8 @@ class Router {
     // flushed again from inside it would show a key the hook is about to withhold. A trigger
     // pulled in the same batch as the function button reaches the hook as a chord press
     // (Chords takes function presses first) and is kept, and a device holds a trigger axis at
-    // rest while the hook keeps its L2/R2 key (Mirror::desired, Merger::gateApply). So the game
+    // rest while the hook keeps its L2/R2 key (Mirror::desired, Merger::gateApply), and the
+    // chord, once on, claims that trigger (TriggerGate::claim, in setTriggerChord). So the game
     // never reads that pull, as on Android, where xpad reports the buttons before the axes in
     // each packet and gammapad gates each event in order, the chord already on at the axis.
     void propagateTriggerChord();

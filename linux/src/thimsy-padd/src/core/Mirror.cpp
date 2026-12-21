@@ -335,6 +335,10 @@ void Mirror::setSwap(bool on, std::vector<OutEvent>* out) {
 void Mirror::setTriggerChord(bool on, std::vector<OutEvent>* out) {
     if (on == gate_.chord()) return;
     gate_.setChord(on, nullptr);
+    // A trigger whose L2/R2 key the hook keeps was not the game's as the chord began: the chord's.
+    for (int t = 0; on && t < 2; ++t) {
+        if (gate_.present(t) && withheld_.count(gate_.keyCode(t))) gate_.claim(t);
+    }
     flush(out);  // the axes it took go to rest, or come back, in one batch
 }
 

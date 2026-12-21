@@ -53,6 +53,13 @@ class TriggerGate {
     // menu, a pad's keys gone), and a lost pad goes through releaseKeys (Mirror::drop).
     void setChord(bool on, std::vector<std::pair<int, int>>* outputs);
 
+    // Just after the chord came on: trigger t was not the game's then, because the hotkey layer
+    // keeps its L2/R2 key (a chord press in the function button's own report, which the Router
+    // turns on only after that report; or a Custom Button Action's rule), so it is the chord's,
+    // as any trigger not the game's at a chord's start is, and not let through as held from
+    // before. Nothing for a side not let through, or with no chord.
+    void claim(int t);
+
     // The pad went away: appends the release of each synthetic key still sent, and no synthetic
     // key is sent again until its trigger is let go and pulled afresh.
     void releaseKeys(std::vector<KeyEdge>* edges);
