@@ -166,6 +166,11 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {}}\n{"feed": [{"event": [1, 2]}]}',
             '{"boot": {}}\n{"feed": [{"event": [70000, 1, 1]}]}',
             '{"boot": {}}\n{"feed": [{"key": "A"}]}',
+            '{"boot": {}}\n{"expect_order": [{"ev": "sys"}]}',              # parity item 4: two or more
+            '{"boot": {}}\n{"expect_order": {"ev": "sys"}}',
+            '{"boot": {}}\n{"expect_order": [{"ev": "sys"}, {"call": "x"}]}',  # each needs "ev"
+            '{"boot": {}}\n{"expect_no_event": [{"ev": "sys"}]}',
+            '{"boot": {}}\n{"expect_no_event": {"call": "x"}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -709,6 +714,32 @@ class RunnerChecks(util.TestCase):
         self.assertTrue(run._launched(self.SNES))
         run.launch_from = run.launch_matched + 1      # an expect_launch matched it
         self.assertFalse(run._launched(self.SNES))
+
+    def test_events_in_order(self):
+        """Parity item 4: expect_order finds its events in that order in the current process, each
+        after the one before, and the next expect_order looks only past the last one it matched."""
+        close = {"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}
+        start = {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}
+        run = self.run_over([{"ev": "start"}, dict(start), {"ev": "sys", "call": "x"}, dict(close)])
+        run.start_index = 0
+        self.assertIsNone(run._in_order([close, {"ev": "sys", "call": "x"}]))   # x came before the close
+        self.assertEqual(run._in_order([start, close]), (1, 3))
+        self.assertIsNone(run._in_order([close, start]))
+        run.events.all.append(dict(start))
+        self.assertEqual(run._in_order([close, start]), (3, 4))
+        run.order_from = 5                            # an expect_order matched up to there
+        self.assertIsNone(run._in_order([close, start]))
+        run.events.all += [dict(close), dict(start)]
+        self.assertEqual(run._in_order([close, start]), (5, 6))
+        # expect_no_event looks from the first event the last expect_order matched.
+        run.do({"_kind": "expect_order", "_where": "t", "expect_order": [close, start], "within_ms": 100})
+        self.assertEqual((run.order_mark, run.order_from), (5, 7))
+        run.do({"_kind": "expect_no_event", "_where": "t", "expect_no_event": {"ev": "sys", "call": "x"}})
+        with self.assertRaises(nano_scenario.ScenarioFailure):
+            run.do({"_kind": "expect_no_event", "_where": "t", "expect_no_event": start})
+        # Partial fields match, as expect's event does.
+        self.assertTrue(nano_scenario.event_matches(dict(close, extra=1), {"ev": "sys"}))
+        self.assertFalse(nano_scenario.event_matches(close, {"ev": "sys", "call": "y"}))
 
     def test_exit_statuses_and_sanitizer_reports(self):
         run = self.run_over([{"ev": "start"}])

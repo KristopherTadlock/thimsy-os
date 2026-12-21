@@ -56,7 +56,7 @@ SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING
                      "runtime error:", "SUMMARY: AddressSanitizer", "SUMMARY: UndefinedBehaviorSanitizer")
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
-         "expect_shader",
+         "expect_shader", "expect_order", "expect_no_event",
          "press", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
@@ -160,6 +160,11 @@ def match_value(value: str, cond: Dict[str, Any]) -> bool:
     if "endswith" in cond:
         return value.endswith(cond["endswith"])
     return bool(value) == bool(cond.get("nonempty"))
+
+
+def event_matches(e: Dict[str, Any], want: Dict[str, Any]) -> bool:
+    """An event matches when each of the wanted fields equals the event's."""
+    return all(e.get(k) == x for k, x in want.items())
 
 
 def parse(text: str, name: str = "scenario") -> List[Dict[str, Any]]:
@@ -270,6 +275,13 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     elif kind == "expect_no_shell":
         if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
             raise ScenarioError("%s: expect_no_shell lists command prefixes" % where)
+    elif kind == "expect_order":
+        if not isinstance(v, list) or len(v) < 2 or \
+                not all(isinstance(x, dict) and isinstance(x.get("ev"), str) for x in v):
+            raise ScenarioError("%s: expect_order lists two or more events, each with \"ev\"" % where)
+    elif kind == "expect_no_event":
+        if not isinstance(v, dict) or not isinstance(v.get("ev"), str):
+            raise ScenarioError("%s: expect_no_event is an event with \"ev\"" % where)
     elif kind == "press":
         key_code(v)
         if "hold_ms" in step and (not isinstance(step["hold_ms"], int) or step["hold_ms"] < 0):
@@ -508,6 +520,11 @@ class HeadlessRun:
         self.launch_from = 0
         self.launch_matched = -1
         self.start_index = 0
+        # expect_order looks from this index of events.all on: the current process's start, or just
+        # past the last event the previous expect_order matched. expect_no_event looks from
+        # order_mark on: the first event the last expect_order matched, or the process's start.
+        self.order_from = 0
+        self.order_mark = 0
         self.http_server = None   # the fixture server for boot.http, while the scenario runs
 
     # -- life cycle
@@ -685,6 +702,18 @@ class HeadlessRun:
                    and any(str(e.get("cmd", "")).startswith(p) for p in v)]
             if bad:
                 raise ScenarioFailure("%s: shell commands that must not run: %s" % (where, bad))
+        elif kind == "expect_order":
+            self.wait_for(lambda: self._in_order(v) is not None, self.within(step),
+                          "%s these events in this order: %s" % (where, json.dumps(v)))
+            first, last = self._in_order(v)
+            self.order_mark = first
+            self.order_from = last + 1
+        elif kind == "expect_no_event":
+            self.events.poll()
+            since = max(self.order_mark, self.start_index)
+            bad = [e for e in self.events.all[since:] if event_matches(e, v)]
+            if bad:
+                raise ScenarioFailure("%s: events that must not happen: %s" % (where, json.dumps(bad)))
         elif kind == "press":
             self.press(key_code(v), step.get("hold_ms", 80), step.get("device"))
         elif kind == "feed":
@@ -725,14 +754,27 @@ class HeadlessRun:
             raise ScenarioFailure("thimsy-shade-settings failed (%d): %s" % (r.returncode, r.stderr.strip()))
         return parse_shade_settings(r.stdout)
 
+    def _in_order(self, wants: List[Dict[str, Any]]) -> Optional[Tuple[int, int]]:
+        """The indexes in events.all of the first and the last of `wants` when each matched an event
+        of the current process after the one before it (from order_from on), else None."""
+        i = max(self.order_from, self.start_index)
+        found: List[int] = []
+        for want in wants:
+            while i < len(self.events.all) and not event_matches(self.events.all[i], want):
+                i += 1
+            if i >= len(self.events.all):
+                return None
+            found.append(i)
+            i += 1
+        return found[0], found[-1]
+
     def _expect(self, v: Dict[str, Any]) -> bool:
         if "present_count_at_least" in v and self.presents() < v["present_count_at_least"]:
             return False
         if "prop" in v and not match_value(self.prop_now(v["prop"]["key"]), v["prop"]):
             return False
         if "event" in v:
-            want = v["event"]
-            if not any(all(e.get(k) == x for k, x in want.items()) for e in self.events.since_start()):
+            if not any(event_matches(e, v["event"]) for e in self.events.since_start()):
                 return False
         if "exited" in v and (not self.running()) != bool(v["exited"]):
             return False

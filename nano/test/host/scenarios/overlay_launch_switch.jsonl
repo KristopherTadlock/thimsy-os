@@ -1,11 +1,92 @@
-# Parity item 4: launch over a game. TODO: nano-headless may not build in every environment and
-# this scenario has not run; driving XMB/Recently Played/search/Applications picks headlessly
-# needs the first run's events to fix key sequences (as overlay_quick_menu.jsonl notes). The host
-# seam is scripted gone/ok and records close then start in the sys record.
-{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_launch_close": "gone"}}}
-{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
-{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+# Parity item 4 (docs/linux/design/parity-04-overlay-launch.md): a launch from the Quick Menu over a
+# game, through the shared sequence and the OverlayLaunch seam. nano-headless runs as `--overlay` over a
+# game (boot.overlay); the host's seam (platform/host/OverlayLaunch.cpp) closes as scripted by
+# sys.thimsy.host.overlay_launch_close and records each call as a sys event, so the order of the old
+# game's close and the new one's start is checked here, with Recently Played after the pick and no
+# Android start reaching the shell. The start watch then waits for the new game's first frame
+# (win_drawn_pkg, the host's drawn key) and for it to be in front (sys.thimsy.host.overlay_launch_front)
+# before the menu drops onto it, with no give-up. Picks from the XMB, Recently Played, search and
+# Applications; then a refused close, after which the game is still held and the menu's close resumes it.
+# The key sequences and waits are first guesses, as the other scenarios' were: the first run's events
+# and captures fix them (the XMB's layout over a game, the search keyboard, Applications' list).
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_launch_close": "gone"}, "files": {"/storage/1234-ABCD/ROMs/snes/First Game.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n", "/data/system/nano_xmb_recent.list": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/First Game.sfc\tsnes9x_libretro_android.so\t\t\tFirst Game\tSNES\tsnes\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\tsnes9x_libretro_android.so\t\t\tSecond Game\tSNES\tsnes\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "apps": ["org.ppsspp.ppsspp"]}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000, "note": "the layer is made once, at start"}
+# 1. The XMB: the Game column, the SNES system, its second game.
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 5000, "note": "the game under the menu is held"}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_RIGHT"}], "note": "out of the Quick Menu's category to the Game column (nothing confines it, as on Android)"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}], "note": "the SNES system"}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "Second Game"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}]}
+{"expect_order": [{"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}, {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}], "within_ms": 15000, "note": "the old game closed first, then the new one started; the disc settle, the arcade remap and the settings sync run between them in the worker"}
+{"expect": {"event": {"ev": "pause", "op": "abandon", "exit_key": false}}, "within_ms": 5000, "note": "Gone: the pause's state cleared for a game that has gone, never resumed"}
+{"expect_file": {"path": "/data/system/nano_xmb_recent.list", "contains": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\t"}, "note": "the new game first in Recently Played"}
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "com.retroarch.aarch64", "sys.thimsy.host.overlay_launch_front": "com.retroarch.aarch64"}, "note": "its first frame, and it is in front"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 15000, "note": "the menu drops onto the new game"}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch giveUp com.retroarch.aarch64"}}
+# 2. Recently Played: its first entry (Second Game, the running one: a game always relaunches).
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "", "sys.thimsy.host.overlay_launch_front": "", "sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
 {"wait_ms": 500}
-{"expect": {"exited": false}, "note": "pick sequences TODO from first headless run; seam order is pinned by test_overlay_launch.py"}
+{"feed": [{"press": "DPAD_RIGHT"}], "note": "the Game column, with Recently Played first"}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "Recently Played"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}]}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "First Game, now second"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}]}
+{"expect_order": [{"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}, {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}], "within_ms": 15000}
+{"expect_file": {"path": "/data/system/nano_xmb_recent.list", "contains": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/First Game.sfc\t"}, "note": "moved to the front"}
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "com.retroarch.aarch64", "sys.thimsy.host.overlay_launch_front": "com.retroarch.aarch64"}}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 15000}
+# 3. Search: Select opens the global search; "second" on the keyboard; its first hit.
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "", "sys.thimsy.host.overlay_launch_front": "", "sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"wait_ms": 500}
+{"feed": [{"press": "SELECT"}], "note": "tap-to-search fires on the release"}
+{"wait_ms": 500}
+{"feed": [{"press": 31}, {"press": 18}, {"press": 46}, {"press": 24}, {"press": 49}, {"press": 32}, {"press": "ENTER"}], "note": "s e c o n d, then Enter"}
+{"wait_ms": 500}
+{"feed": [{"press": "A"}], "note": "the first hit"}
+{"expect_order": [{"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}, {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}], "within_ms": 15000}
+{"expect_file": {"path": "/data/system/nano_xmb_recent.list", "contains": "#nano-recent v2\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\t"}}
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "com.retroarch.aarch64", "sys.thimsy.host.overlay_launch_front": "com.retroarch.aarch64"}}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 15000}
+# 4. Applications (function + Start: summon 2), its first app.
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "", "sys.thimsy.host.overlay_launch_front": "", "sys.gammaos.nano.qs_summon": "2", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"wait_ms": 500}
+{"feed": [{"press": "A"}], "note": "the first app (PPSSPP)"}
+{"expect_order": [{"ev": "sys", "call": "overlayLaunch closeForSwitch gone"}, {"ev": "sys", "call": "overlayLaunch start org.ppsspp.ppsspp"}], "within_ms": 15000}
+{"set_prop": {"sys.gammaos.nano.win_drawn_pkg": "org.ppsspp.ppsspp", "sys.thimsy.host.overlay_launch_front": "org.ppsspp.ppsspp"}}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 15000}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch giveUp org.ppsspp.ppsspp"}}
+# 5. A refused close (Linux: the stage took no `close keep`): nothing starts, "It is still running.",
+# and the game is still held under the menu, so the menu's close resumes it.
+{"set_prop": {"sys.thimsy.host.overlay_launch_close": "refused", "sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"wait_ms": 500}
+{"feed": [{"press": "DPAD_RIGHT"}], "note": "the Game column"}
+{"wait_ms": 300}
+{"feed": [{"press": "A"}], "note": "the SNES system"}
+{"wait_ms": 500}
+{"feed": [{"press": "A"}], "note": "First Game"}
+{"expect": {"event": {"ev": "sys", "call": "overlayLaunch closeForSwitch refused"}}, "within_ms": 15000}
+{"wait_ms": 1000}
+{"feed": [{"press": "B"}], "note": "the message away"}
+{"wait_ms": 300}
+{"feed": [{"press": "B"}], "note": "Back closes the menu"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
+{"expect_order": [{"ev": "sys", "call": "overlayLaunch closeForSwitch refused"}, {"ev": "pause", "op": "resume"}], "within_ms": 5000, "note": "the menu's hold was taken again: its close resumes the game"}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}, "note": "nothing started after the refused close"}
+{"expect_no_event": {"ev": "pause", "op": "stopping"}, "note": "nor was the game let through to a stop"}
+{"expect_no_shell": ["am start", "cmd package", "monkey"]}
+{"expect": {"exited": false}, "note": "the overlay instance stays parked for the next summon"}
 {"quit": true}
