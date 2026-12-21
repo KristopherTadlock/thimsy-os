@@ -369,7 +369,7 @@ def merge(ports: Path) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) > 2:
-        print(__doc__.splitlines()[-2], file=sys.stderr)
+        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         sys.exit(2)
     sys.exit(merge(Path(sys.argv[1]) if len(sys.argv) > 1
                    else Path("/storage/ports")))

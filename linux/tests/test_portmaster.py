@@ -493,6 +493,14 @@ class GamelistMerge(unittest.TestCase):
         self.assertEqual(self.merge().returncode, 0)
         self.assertEqual(victim.read_text(), "important")
 
+    def test_too_many_arguments_prints_the_usage(self) -> None:
+        import subprocess as sp
+        r = sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports), "extra"],
+                   capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Usage: gamelist-merge.py", r.stderr)
+        self.assertFalse((self.ports / "gamelist.xml").exists())
+
     def test_unreadable_gamelist_left_alone(self) -> None:
         (self.ports / "gamelist.xml").write_text("not xml")
         self.assertEqual(self.merge().returncode, 1)
