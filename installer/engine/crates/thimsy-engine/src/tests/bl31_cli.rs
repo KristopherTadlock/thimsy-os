@@ -110,10 +110,7 @@ fn check_mode_answers_ok_false_for_a_bad_hash_and_exits_0() {
     assert_eq!(code, 0, "{l:#?}");
     assert_eq!(l.last().unwrap()["ok"], true);
     let mut blob = crate::bl31::tests::fit();
-    let at = blob
-        .windows(12)
-        .position(|w| w == b"OLD-BL31-ONE")
-        .unwrap();
+    let at = blob.windows(12).position(|w| w == b"OLD-BL31-ONE").unwrap();
     blob[at] ^= 0xff;
     std::fs::write(&fit, blob).unwrap();
     let (code, l) = run(swap(&fit, None, None));
