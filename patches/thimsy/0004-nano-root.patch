@@ -840,10 +840,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..18f8ce93a07
+index 00000000000..f482027ba53
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1038 @@
+@@ -0,0 +1,1047 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1745,6 +1745,15 @@ index 00000000000..18f8ce93a07
 +    // where the driver can tell).
 +    virtual void pause(const std::string& package, int pid, unsigned reasons) = 0;
 +    virtual void resume() = 0;
++    // resume, but only the game named: a main screen change's waiting resume (NanoMenuOverlay.cpp's
++    // swapResumeWait) must not thaw a different game a newer raise holds (SYNC54 slice 5). A game
++    // that is not held, or another game held, is left as it is. Any thread; returns at once.
++    virtual void resumeTarget(const std::string& package, int pid) = 0;
++    // The worker's read-back: this game is held now, or a suspend of it is scheduled to be tried
++    // again (the firmware's busy-binder retry), so the ask still stands. The menu asks instead of
++    // reckoning from its own flags (overlaySwapSuspended; needsSuspend's clientEffective). Any
++    // thread; reads the platform's own state and does not block.
++    virtual bool held(const std::string& package, int pid) = 0;
 +
 +    // The game is closing while paused (Close Game, Kill All, a launch over it, a power-off, the
 +    // microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only lets
@@ -17254,10 +17263,10 @@ index 00000000000..63b639bc939
 +}  // namespace nanosearchhome
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
 new file mode 100644
-index 00000000000..590889a0aaa
+index 00000000000..10c0217177d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,124 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17280,6 +17289,7 @@ index 00000000000..590889a0aaa
 +// use it; no Android code, so the host tests run it.
 +#pragma once
 +
++#include <atomic>
 +#include <string>
 +
 +namespace android {
@@ -17323,6 +17333,19 @@ index 00000000000..590889a0aaa
 +    // After the write, the radios off or back (nanoseam::radios::setAirplaneMode), as the Quick
 +    // Menu's toggle does.
 +    AirplaneMode,
++};
++
++// Airplane Mode's ordering, shared by every row that toggles it (the Settings tree's and the
++// XMB menu's; SYNC54 slice 7): the radios turn off the render thread, one change at a time,
++// and only the latest toggle applies, so two quick toggles' threads cannot run out of order
++// and leave the radios the opposite of the row (nano-144 review 52).
++class LatestToggle {
++ public:
++    unsigned next() { return ++mGen; }                    // a toggle was made: its generation
++    bool current(unsigned gen) const { return gen == mGen.load(); }   // still the latest
++
++ private:
++    std::atomic<unsigned> mGen{0};
 +};
 +
 +inline ToggleEffect toggleEffect(const std::string& key) {

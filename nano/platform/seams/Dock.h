@@ -29,10 +29,27 @@
 // does not block.
 #pragma once
 
+#include <string>
+
 namespace nanoseam {
 namespace dock {
 
 bool heldAwakeForDock();
+
+// The dock facts for NanoDockState.h's ghost-on-wake rule (SYNC54 slice 6): only the facts are
+// the platform's, the rule is shared. monitor: the connector named as the main or second screen
+// ("" when none is named). known: the platform published its connector facts (Linux: the
+// session's sys.thimsy.display.connected, the listed outputs whose DRM connector reads
+// connected, "-" for none; the session supplies facts only, Nano judges the ghost). The
+// firmware and the host answer not known: SurfaceFlinger's displays are derive()'s facts
+// there, and nothing docks on the host.
+struct Facts {
+    bool known = false;
+    bool monitorNamed = false;
+    bool monitorConnected = false;
+    std::string monitor;
+};
+Facts facts();
 
 }  // namespace dock
 }  // namespace nanoseam

@@ -41,6 +41,7 @@
 #include <stdint.h>
 
 #include <deque>
+#include <set>
 #include <functional>
 #include <string>
 #include <utility>
@@ -656,48 +657,109 @@ enum class Kind { kPause, kResume, kAbandon, kLetRun, kClose, kRecover, kWait };
 
 struct Request {
     Kind kind = Kind::kPause;
-    Target target;             // kPause, kClose: the game under the overlay
+    Target target;             // kPause, kClose: the game under the overlay; kResume: only this
+                               // game when valid (resumeTarget), every held game when not
     unsigned reasons = 0;      // kPause: the hold's set of reasons now (Hold::reasons())
     bool exitKey = false;      // kAbandon: abandon(true)
     bool keptRunning = false;  // kAbandon from resumeKept: the game stays, so its pause is undone
     int64_t madeNs = 0;        // when the overlay made the call (0: when the driver sends it)
+    int attempt = 0;           // kPause: which try this is (0 first; suspendRetryDelayMs between)
+    int64_t dueMs = 0;         // kPause retry: not before this uptime ms (0: at once)
 };
 
-// The worker's queue, with tickets for the calls that wait (abandon, resumeKept, letRun, closeGame).
-// Not thread-safe: the platform holds its mutex around every call; any thread posts, the worker takes.
+// The worker's queue, with tickets for the calls that wait (abandon, resumeKept, letRun, closeGame,
+// waitSent). Not thread-safe: the platform holds its mutex around every call; any thread posts, the
+// worker takes.
+//
+// A suspend that froze nothing (Sent::kRetry) is not retried inline on the worker (SYNC54 slice 5,
+// nano-144's scheduled retries): the worker hands the request back (Outcome::retry) and the platform
+// schedules it here again under its first ticket (scheduleRetry), due after suspendRetryDelayMs. While
+// it waits, later requests run first: a resume (of that game, or of every game), an abandon, a letRun,
+// a close of that game, or any new pause cancels it (post() settles its ticket), so a game the menu
+// already let go is never frozen by a retry that lands after its resume. A waitSent behind it still
+// waits for it: its ticket settles only when the retry is carried out, given up or cancelled.
 class PauseQueue {
  public:
-    // Adds `r`; its ticket, which done() reaches once the worker has carried r out or skipped it.
+    // Adds `r`; its ticket, which done() reaches once the worker has carried r out, skipped it, or
+    // cancelled it as a scheduled retry (below). Posting a request that lets the game go, or a new
+    // pause, cancels a scheduled retry it supersedes.
     uint64_t post(Request r) {
-        mQueue.push_back(std::move(r));
-        return ++mPosted;
+        if (r.kind == Kind::kPause)
+            for (const Entry& e : mQueue)
+                if (isRetry(e.request) && e.request.target == r.target && e.request.attempt > r.attempt)
+                    r.attempt = e.request.attempt;   // the tries stay bounded (cancelRetriesFor)
+        cancelRetriesFor(r);
+        const uint64_t ticket = ++mPosted;
+        mQueue.push_back(Entry{std::move(r), ticket});
+        return ticket;
     }
     bool empty() const { return mQueue.empty(); }
 
-    // One step of the worker: the request to carry out (run), and how many requests it settles.
+    // The scheduled retry waiting now, for the platform's read-back (GamePause::held): its target,
+    // or an invalid Target when none waits.
+    Target retryTarget() const {
+        for (const Entry& e : mQueue)
+            if (isRetry(e.request)) return e.request.target;
+        return Target();
+    }
+    // When the front request may run: 0 when it may now (or nothing waits), else its due time.
+    // A request behind a waiting retry that may run now (its canceller was already taken with it,
+    // or a recover) makes this 0: take() reaches it.
+    int64_t nextDueMs(int64_t nowMs) const {
+        for (size_t i = 0; i < mQueue.size(); i++) {
+            const Request& r = mQueue[i].request;
+            if (!isRetry(r) || r.dueMs <= nowMs) return 0;
+            // A waiting retry: only a request behind it that neither cancels it (post() removed
+            // it then) nor waits for it may run first: a recover, or a resume/close of another
+            // game. A waitSent behind it waits.
+            for (size_t j = i + 1; j < mQueue.size(); j++) {
+                const Request& b = mQueue[j].request;
+                if (b.kind == Kind::kRecover) return 0;
+                if ((b.kind == Kind::kResume || b.kind == Kind::kClose) && b.target.valid() &&
+                    b.target != r.target)
+                    return 0;
+            }
+            return r.dueMs;
+        }
+        return 0;
+    }
+
+    // One step of the worker: the request to carry out (run), and the tickets it settles (its own,
+    // and a paired resume's in the skip below).
     struct Next {
         Request request;
         bool run = true;
-        uint64_t count = 1;
+        uint64_t ticket = 0;
+        uint64_t pairedTicket = 0;   // the resume taken with a skipped pause, else 0
+        uint64_t count = 1;          // requests settled, as before (for logs and old tests)
     };
-    // The front request; call only when !empty().
+    // The front request that may run at nowMs; call only when !empty() and nextDueMs(nowMs) == 0.
     //   - A close waiting behind it: a pause, resume or letRun is not carried out. The game is closed
     //     as it is, frozen or not, never thawed first (a frozen or hung app closes the same).
     //   - A pause with its resume right behind it while the worker holds nothing (the menu opened and
     //     closed before the pause reached the game) is taken with that resume, and neither runs.
     //     While a game is held the pair is not skipped: the pause does nothing then, and the resume
     //     must still undo the hold. `held` is PauseWorker::remembers(), which counts a menu hold let
-    //     run too: its resume must still forget it.
-    Next take(bool held) {
+    //     run and a scheduled retry too: its resume must still forget it. A resume of another game
+    //     does not pair with this pause.
+    //   - A scheduled retry not yet due is stepped over only by a request that cancels it (post()
+    //     already removed it then) or a recover; a waitSent behind it waits, so the caller must not
+    //     take while nextDueMs says the retry is the next thing due.
+    Next take(bool held, int64_t nowMs = 0) {
+        size_t at = 0;
+        while (at < mQueue.size() && isRetry(mQueue[at].request) && mQueue[at].request.dueMs > nowMs) at++;
         Next n;
-        n.request = std::move(mQueue.front());
-        mQueue.pop_front();
+        n.request = std::move(mQueue[at].request);
+        n.ticket = mQueue[at].ticket;
+        mQueue.erase(mQueue.begin() + (long)at);
         const Kind k = n.request.kind;
         if ((k == Kind::kPause || k == Kind::kResume || k == Kind::kLetRun) && closeWaits()) {
             n.run = false;
             return n;
         }
-        if (k == Kind::kPause && !held && !mQueue.empty() && mQueue.front().kind == Kind::kResume) {
+        if (k == Kind::kPause && !held && !mQueue.empty() && mQueue.front().request.kind == Kind::kResume &&
+            (!mQueue.front().request.target.valid() || mQueue.front().request.target == n.request.target)) {
+            n.pairedTicket = mQueue.front().ticket;
             mQueue.pop_front();
             n.run = false;
             n.count = 2;
@@ -705,19 +767,81 @@ class PauseQueue {
         return n;
     }
     // The worker has carried out (or skipped) n.
-    void finish(const Next& n) { mDone += n.count; }
-    bool done(uint64_t ticket) const { return mDone >= ticket; }
+    void finish(const Next& n) {
+        settle(n.ticket);
+        if (n.pairedTicket) settle(n.pairedTicket);
+    }
+    // n's pause froze nothing and is tried again at dueMs, under n's ticket (so a waitSent behind
+    // it still waits). False when a request already queued cancels it (a resume of its game posted
+    // while the worker was trying): the ticket settles instead and nothing is scheduled.
+    bool scheduleRetry(const Next& n, Request r, int64_t dueMs) {
+        for (const Entry& e : mQueue)
+            if (cancels(e.request, r.target)) {
+                settle(n.ticket);
+                return false;
+            }
+        r.dueMs = dueMs;
+        mQueue.push_front(Entry{std::move(r), n.ticket});
+        return true;
+    }
+    bool done(uint64_t ticket) const { return ticket <= mDoneWatermark || mSettledAhead.count(ticket) != 0; }
 
  private:
+    struct Entry {
+        Request request;
+        uint64_t ticket;
+    };
+    static bool isRetry(const Request& r) { return r.kind == Kind::kPause && r.attempt > 0; }
+    // Whether posting `r` cancels a scheduled retry of `t`: the game is let go (a resume of it or
+    // of every game, an abandon, a letRun, its close), or a new pause supersedes the old ask (the
+    // same game with a new set of reasons, or another game raised over it).
+    static bool cancels(const Request& r, const Target& t) {
+        switch (r.kind) {
+        case Kind::kPause:
+        case Kind::kAbandon:
+        case Kind::kLetRun:
+            return true;
+        case Kind::kResume:
+            return !r.target.valid() || r.target == t;
+        case Kind::kClose:
+            return r.target == t;
+        case Kind::kRecover:
+        case Kind::kWait:
+            return false;
+        }
+        return false;
+    }
+    void cancelRetriesFor(const Request& r) {
+        for (size_t i = 0; i < mQueue.size();) {
+            if (isRetry(mQueue[i].request) && cancels(r, mQueue[i].request.target)) {
+                // A new pause of the same game keeps the try count, so the retries stay bounded
+                // however often the reasons change while the app's binder is busy.
+                settle(mQueue[i].ticket);
+                mQueue.erase(mQueue.begin() + (long)i);
+            } else {
+                i++;
+            }
+        }
+    }
+    void settle(uint64_t ticket) {
+        if (ticket == 0 || done(ticket)) return;
+        if (ticket == mDoneWatermark + 1) {
+            mDoneWatermark = ticket;
+            while (mSettledAhead.erase(mDoneWatermark + 1) != 0) mDoneWatermark++;
+        } else {
+            mSettledAhead.insert(ticket);
+        }
+    }
     bool closeWaits() const {
-        for (const Request& r : mQueue)
-            if (r.kind == Kind::kClose) return true;
+        for (const Entry& e : mQueue)
+            if (e.request.kind == Kind::kClose) return true;
         return false;
     }
 
-    std::deque<Request> mQueue;
+    std::deque<Entry> mQueue;
+    std::set<uint64_t> mSettledAhead;   // settled out of order (a cancelled retry ahead of its resume)
     uint64_t mPosted = 0;
-    uint64_t mDone = 0;
+    uint64_t mDoneWatermark = 0;
 };
 
 // What the worker does to the game, one driver at a time: the firmware's binder calls, am start,
@@ -748,6 +872,12 @@ struct Outcome {
     bool exitKey = false;            // kLeftForClose
     bool clock = false;              // the clock's hold, not the menu's
     Target target;
+    // The pause froze nothing (Sent::kRetry) and is tried again: the platform schedules
+    // retryRequest after retryDelayMs (PauseQueue::scheduleRetry), it does not sleep on the
+    // worker. The game is not held yet, but the ask stands (PauseWorker::heldTarget).
+    bool retry = false;
+    Request retryRequest;
+    int64_t retryDelayMs = 0;
 };
 
 // The worker's state: what it holds, for the menu and for the clock, and with which driver. Touched
@@ -769,7 +899,12 @@ struct Outcome {
 //   - a raise over another app lets the earlier hold go before it holds the new one;
 //   - a menu hold let run (letRun) is not taken again until a new raise: a change of the clock's
 //     reason while the menu is up leaves the app running (nano-144's overlayEnsureAppRunning forgot
-//     the suspend), so the clock alone starts or finishes its activity.
+//     the suspend), so the clock alone starts or finishes its activity;
+//   - a suspend that froze nothing (Sent::kRetry) is scheduled again (Outcome::retry), never slept
+//     out on the worker, and a resume, abandon, letRun or close that reaches the worker first
+//     forgets it: the game is let go, not frozen after its resume (SYNC54 slice 5);
+//   - a resume naming a game (resumeTarget) lets only that game go: a main screen change's waiting
+//     resume can no longer thaw a different game a newer raise holds.
 class PauseWorker {
  public:
     explicit PauseWorker(Drivers& drivers) : mDrivers(drivers) {}
@@ -779,24 +914,43 @@ class PauseWorker {
         case Kind::kPause:
             return hold(r);
         case Kind::kResume: {
-            mLetRun = Target();
-            const Outcome m = letGo(mMenu, r.madeNs, Outcome::kResumed);
-            const Outcome c = letGo(mClock, r.madeNs, Outcome::kResumed);
+            if (!r.target.valid() || mLetRun == r.target) mLetRun = Target();
+            if (!r.target.valid() || mPending == r.target) mPending = Target();
+            const Outcome m = (!r.target.valid() || mMenu.target == r.target)
+                                      ? letGo(mMenu, r.madeNs, Outcome::kResumed)
+                                      : Outcome();
+            const Outcome c = (!r.target.valid() || mClock.target == r.target)
+                                      ? letGo(mClock, r.madeNs, Outcome::kResumed)
+                                      : Outcome();
             return m.what != Outcome::kNothing ? m : c;
         }
         case Kind::kAbandon: {
             mLetRun = Target();
+            mPending = Target();
             const Outcome m = leave(mMenu, r);
             const Outcome c = leave(mClock, r);
             return m.what != Outcome::kNothing ? m : c;
         }
         case Kind::kLetRun:
+            // A suspend still scheduled to be tried again is forgotten (the queue cancelled it):
+            // the game must run for the action, and the hold's later changes do not freeze it
+            // again, as a let-run freeze is not taken again.
+            if (mPending.valid() && !mMenu.held()) {
+                mLetRun = mPending;
+                mPending = Target();
+                Outcome o;
+                o.what = Outcome::kLetRun;
+                o.target = mLetRun;
+                return o;
+            }
+            mPending = Target();
             // Only a frozen app cannot do its part (its Esc save, a Quick Resume save, laying itself
             // out again). The other drivers' pauses leave it able to: their exits go through abandon.
             if (mMenu.driver != Driver::kAppCtl) return Outcome();
             return letRun(r.madeNs);
         case Kind::kClose: {
             mLetRun = Target();
+            if (mPending == r.target) mPending = Target();
             mDrivers.close(r.target, r.madeNs);
             Outcome o;
             o.what = Outcome::kClosed;
@@ -819,14 +973,23 @@ class PauseWorker {
     }
 
     bool held() const { return mMenu.held() || mClock.held(); }
+    // The worker's read-back for one game (GamePause::held): held now, or a suspend of it is
+    // scheduled to be tried again, so the ask still stands (needsSuspend's clientEffective).
+    bool heldTarget(const Target& t) const {
+        return t.valid() && ((mMenu.held() && mMenu.target == t) || (mClock.held() && mClock.target == t) ||
+                             mPending == t);
+    }
+    const Target& pending() const { return mPending; }
     // What PauseQueue::take asks: the worker holds the game, or remembers a menu hold it let run.
     // Either way a pause with its resume behind it is not skipped: the resume must forget it.
-    bool remembers() const { return held() || mLetRun.valid(); }
+    bool remembers() const { return held() || mLetRun.valid() || mPending.valid(); }
     // The driver that holds the game: the menu's, else the clock's.
     Driver driver() const { return mMenu.held() ? mMenu.driver : mClock.driver; }
     Driver menuDriver() const { return mMenu.driver; }
     Driver clockDriver() const { return mClock.driver; }
     const Target& target() const { return mMenu.held() ? mMenu.target : mClock.target; }
+    const Target& menuTarget() const { return mMenu.target; }    // invalid while not held
+    const Target& clockTarget() const { return mClock.target; }  // invalid while not held
     // While idle and holding the game through lifecycle, the worker starts the pause activity again
     // every 30 s, half its 60 s watchdog.
     bool rearmDue() const { return mMenu.driver == Driver::kLifecycle || mClock.driver == Driver::kLifecycle; }
@@ -858,6 +1021,9 @@ class PauseWorker {
     }
 
     Outcome hold(const Request& r) {
+        // A fresh pause supersedes a scheduled retry (the queue cancelled it); only the retry
+        // itself (its try count carried, same game) keeps the pending ask.
+        if (!(r.attempt > 0 && mPending == r.target)) mPending = Target();
         Outcome o;
         const bool menu = (r.reasons & kReasonMenu) != 0;
         const bool clock = (r.reasons & kReasonClock) != 0;
@@ -871,30 +1037,41 @@ class PauseWorker {
             drop(mMenu);
         }
         if (menu && !mMenu.held()) {
-            if (r.target.valid() && !wasLetRun) o = take(mMenu, r.target, menuChoice(r.target), r.madeNs);
+            if (r.target.valid() && !wasLetRun) o = take(mMenu, r, menuChoice(r.target));
         } else if (!menu && mMenu.held()) {
             o = letGo(mMenu, r.madeNs, Outcome::kResumed);
         }
+        if (o.retry) return o;   // the clock stands aside while the menu's ask is scheduled again
         Outcome c;
         if (clock && !mClock.held() && !mMenu.held()) {
-            if (!r.target.pkg.empty()) c = take(mClock, r.target, clockChoice(menuChoice(r.target)), r.madeNs);
+            if (!r.target.pkg.empty()) c = take(mClock, r, clockChoice(menuChoice(r.target)));
         } else if (!clock && mClock.held()) {
             c = letGo(mClock, r.madeNs, Outcome::kResumed);
         }
-        c.clock = c.what != Outcome::kNothing;
-        return o.what != Outcome::kNothing ? o : c;
+        c.clock = c.what != Outcome::kNothing || c.retry;
+        return o.what != Outcome::kNothing || o.retry ? o : c;
     }
 
-    // The choice's driver, else its fallback; held only when one of them took hold.
-    Outcome take(Layer& l, const Target& t, const Choice& c, int64_t madeNs) {
+    // The choice's driver, else its fallback; held only when one of them took hold. A driver that
+    // froze nothing (Sent::kRetry: the app's binder busy) is scheduled again, not fallen back from
+    // and not slept out here; once the tries are spent the game is left running, as nano-144 gave
+    // up, and the next raise asks again.
+    Outcome take(Layer& l, const Request& r, const Choice& c) {
+        const Target& t = r.target;
         Outcome o;
         o.target = t;
         Driver d = c.first;
-        if (!engage(l, d, t, madeNs)) {
+        Sent sent = engage(l, d, t, r.madeNs);
+        if (sent == Sent::kRetry) return retryOutcome(o, r, d);
+        if (sent == Sent::kFailed) {
             o.fellBack = true;
             o.tried = d;
-            d = engage(l, c.fallback, t, madeNs) ? c.fallback : Driver::kNone;
+            d = c.fallback;
+            sent = engage(l, d, t, r.madeNs);
+            if (sent == Sent::kRetry) return retryOutcome(o, r, d);
+            if (sent == Sent::kFailed) d = Driver::kNone;
         }
+        mPending = Target();
         if (d != Driver::kNone) {
             l.driver = d;
             l.target = t;
@@ -903,10 +1080,28 @@ class PauseWorker {
         o.driver = d;
         return o;
     }
+    Outcome retryOutcome(Outcome o, const Request& r, Driver d) {
+        const int64_t delay = suspendRetryDelayMs(r.attempt);
+        if (delay < 0) {
+            mPending = Target();
+            o.what = Outcome::kLeftRunning;   // given up: the game runs under the menu
+            o.driver = Driver::kNone;
+            o.tried = d;
+            return o;
+        }
+        mPending = r.target;
+        o.retry = true;
+        o.retryRequest = r;
+        o.retryRequest.attempt = r.attempt + 1;
+        o.retryDelayMs = delay;
+        o.driver = d;
+        return o;
+    }
     // A pause with no answer counts as held: the call may still land, so its resume must go out.
-    bool engage(const Layer& l, Driver d, const Target& t, int64_t madeNs) {
-        if (d == Driver::kNone || shared(l, d)) return true;
-        return mDrivers.engage(d, t, madeNs) != Sent::kFailed;
+    // kRetry is its own answer: nothing was frozen, and the ask is scheduled again.
+    Sent engage(const Layer& l, Driver d, const Target& t, int64_t madeNs) {
+        if (d == Driver::kNone || shared(l, d)) return Sent::kOk;
+        return mDrivers.engage(d, t, madeNs);
     }
 
     Sent undoLayer(const Layer& l, int64_t madeNs) {
@@ -969,7 +1164,8 @@ class PauseWorker {
     Drivers& mDrivers;
     Layer mMenu;    // kReasonMenu's hold
     Layer mClock;   // kReasonClock's hold
-    Target mLetRun; // the app the menu's hold let run (letRun), until the hold ends or a new raise
+    Target mLetRun;  // the app the menu's hold let run (letRun), until the hold ends or a new raise
+    Target mPending; // a suspend scheduled to be tried again (Outcome::retry), not held yet
 };
 
 }  // namespace overlaypause

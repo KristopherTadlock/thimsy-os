@@ -60,5 +60,23 @@ inline bool secondScreenGone(bool dualOn, const Screens& now) {
     return dualOn && !now.dual && !now.keepDual;
 }
 
+// The same ghost on a platform whose displays are named by another process (Linux: thimsy-session
+// names the output and the second screen, and supplies the DRM facts; SYNC54 slice 6). The dock
+// removed while the device slept leaves the monitor still named at the wake, before the session's
+// hotplug settle re-reads the connectors: a named monitor whose connector the facts say is not
+// connected is a ghost, and Nano is on the built-in screen alone until the session names a real
+// one. Facts not known (the session has not published them) never make a ghost: the named screen
+// stands, as before.
+struct WakeFacts {
+    bool known = false;             // the platform published its connector facts
+    bool monitorNamed = false;      // a monitor is named as the main or the second screen
+    bool monitorConnected = false;  // its connector reads connected in those facts
+};
+inline bool ghostMonitor(const WakeFacts& f) {
+    return f.known && f.monitorNamed && !f.monitorConnected;
+}
+// On a ghost, Dual Screen is over and the panel is the main screen, whatever was named.
+inline bool singleScreenOnWake(const WakeFacts& f) { return ghostMonitor(f); }
+
 }  // namespace nanodock
 }  // namespace android

@@ -34910,10 +34910,10 @@ index 00000000000..c04b1f599a2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCloseLabel_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCloseLabel_test.cpp
 new file mode 100644
-index 00000000000..e537ede9730
+index 00000000000..f431ba7af14
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCloseLabel_test.cpp
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,108 @@
 +// The Close Game / Close App row, its confirmation dialog's title and name, and where the Quick
 +// Menu's cursor lands (NanoCloseLabel.h, PLAN.md sections 2.1-2.2, D11-D13).
 +
@@ -34992,6 +34992,35 @@ index 00000000000..e537ede9730
 +    EXPECT_EQ(landingRow(true, 1), 0);
 +    EXPECT_EQ(landingRow(true, 0), 0);
 +    EXPECT_EQ(landingRow(false, 0), 0);
++}
++
++// SYNC54 slice 5: the row only for a live app in front, from the platform's facts.
++TEST(CloseLabel, TheRowShowsOnlyForALiveAppInFront) {
++    const Focus game = focus(FocusKind::Game, "com.game");
++    LiveFacts live;
++    live.published = true;
++    live.front = "com.game";
++    EXPECT_TRUE(rowShown(true, false, game, live));
++    EXPECT_FALSE(rowShown(false, false, game, live));   // not the overlay
++    EXPECT_FALSE(rowShown(true, true, game, live));     // Nano's home
++    live.frontGone = true;                              // its task/process is gone
++    EXPECT_FALSE(rowShown(true, false, game, live));
++    live.frontGone = false;
++    live.front = "com.dialog";                          // another app in front: still its row
++    EXPECT_TRUE(rowShown(true, false, game, live));
++    live.prevGone = "com.game";                         // finished behind the dialog
++    EXPECT_FALSE(rowShown(true, false, game, live));
++    live.prevGone = "com.other";
++    live.front = "";                                    // nothing in front any more
++    EXPECT_FALSE(rowShown(true, false, game, live));
++    live.published = false;                             // not known yet: never on a guess
++    EXPECT_TRUE(rowShown(true, false, game, live));
++    const Focus ds = focus(FocusKind::NativeGame, "");
++    live.pidRunning = true;
++    EXPECT_TRUE(rowShown(true, false, ds, live));
++    live.pidRunning = false;
++    EXPECT_FALSE(rowShown(true, false, ds, live));
++    EXPECT_FALSE(rowShown(true, false, Focus(), live));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoConfirm_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoConfirm_test.cpp
 new file mode 100644
@@ -37311,10 +37340,10 @@ index 00000000000..6860d2332a1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDockState_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDockState_test.cpp
 new file mode 100644
-index 00000000000..a35aec3db9d
+index 00000000000..5f5729b073b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDockState_test.cpp
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,126 @@
 +// What Nano holds about the screens, worked out from the displays there are now (NanoDockState.h):
 +// a dock removed while the device is asleep in Dual Screen mode is back to a single screen at the next
 +// look, with the menus on the main screen (dockwake52).
@@ -37421,6 +37450,25 @@ index 00000000000..a35aec3db9d
 +    const Screens back = look({panel(1, 0, 2), monitor(2, 1, 0)}, false, false);
 +    EXPECT_TRUE(back.dual);
 +    EXPECT_TRUE(back.targetMonitor);
++}
++
++// SYNC54 slice 6: the ghost on a platform that names its screens from another process
++// (Linux: the session names, and supplies the DRM facts; Nano judges).
++TEST(DockState, ANamedMonitorNotConnectedIsAGhostOnWake) {
++    WakeFacts f;
++    f.known = true;
++    f.monitorNamed = true;
++    f.monitorConnected = false;   // the dock went while asleep; still named at the wake
++    EXPECT_TRUE(ghostMonitor(f));
++    EXPECT_TRUE(singleScreenOnWake(f));
++    f.monitorConnected = true;    // plugged back in, or never removed
++    EXPECT_FALSE(ghostMonitor(f));
++    f.monitorConnected = false;
++    f.monitorNamed = false;       // nothing named: the panel, no ghost to ignore
++    EXPECT_FALSE(ghostMonitor(f));
++    f.monitorNamed = true;
++    f.known = false;              // facts not published: never a ghost on a guess
++    EXPECT_FALSE(ghostMonitor(f));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDockWake_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDockWake_test.cpp
 new file mode 100644
@@ -49571,10 +49619,10 @@ index 00000000000..1e1b744549a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp
 new file mode 100644
-index 00000000000..9dea2f084c4
+index 00000000000..27ad97cef14
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp
-@@ -0,0 +1,1196 @@
+@@ -0,0 +1,1334 @@
 +// The game's pause under the overlays (NanoOverlayPause.h): when Nano pauses and resumes it, which
 +// raises hold it, what each overlay action needs first, which call each exit makes, and Android's
 +// drivers: the profile lookup, the respawn record, and the worker's queue and state that
@@ -50174,6 +50222,144 @@ index 00000000000..9dea2f084c4
 +    EXPECT_FALSE(w.held());
 +}
 +
++
++// SYNC54 slice 5: a suspend that froze nothing is scheduled again, not slept out on the worker, and
++// anything that lets the game go cancels it.
++TEST(OverlayPauseQueue, ABusySuspendIsScheduledAgainAndAResumeCancelsIt) {
++    FakeDrivers d;
++    d.engages[Driver::kAppCtl] = Sent::kRetry;   // the app's binder busy: nothing frozen
++    PauseWorker w(d);
++    PauseQueue q;
++    const uint64_t pause = q.post(pauseReq(pkg("g")));
++    PauseQueue::Next n = q.take(w.remembers(), 1000);
++    const Outcome o = w.handle(n.request);
++    EXPECT_TRUE(o.retry);
++    EXPECT_EQ(200, o.retryDelayMs);
++    EXPECT_EQ(1, o.retryRequest.attempt);
++    EXPECT_FALSE(w.held());
++    EXPECT_TRUE(w.heldTarget(pkg("g")));          // the ask stands: needsSuspend does not re-ask
++    EXPECT_FALSE(w.heldTarget(pkg("other")));
++    EXPECT_TRUE(q.scheduleRetry(n, o.retryRequest, 1200));
++    EXPECT_FALSE(q.done(pause));                  // waitSent still waits for the retry
++    EXPECT_EQ(1200, q.nextDueMs(1000));
++    EXPECT_EQ(pkg("g"), q.retryTarget());
++    // The menu closes before the retry is due: it is cancelled, never freezes after the resume.
++    const uint64_t resume = q.post(req(Kind::kResume));
++    EXPECT_TRUE(q.done(pause));
++    EXPECT_FALSE(q.done(resume));
++    EXPECT_EQ(0, q.nextDueMs(1000));
++    d.calls.clear();
++    drain(q, w);
++    EXPECT_TRUE(d.calls.empty());                 // nothing to undo: it never froze
++    EXPECT_FALSE(w.heldTarget(pkg("g")));
++}
++
++TEST(OverlayPauseQueue, AResumeOfAnotherGameDoesNotCancelTheRetry) {
++    FakeDrivers d;
++    d.engages[Driver::kAppCtl] = Sent::kRetry;
++    PauseWorker w(d);
++    PauseQueue q;
++    const uint64_t pause = q.post(pauseReq(pkg("g")));
++    PauseQueue::Next n = q.take(w.remembers(), 0);
++    const Outcome o = w.handle(n.request);
++    ASSERT_TRUE(q.scheduleRetry(n, o.retryRequest, 200));
++    Request other = req(Kind::kResume);
++    other.target = pkg("other");
++    q.post(other);
++    EXPECT_FALSE(q.done(pause));                  // g's retry still stands
++    EXPECT_EQ(0, q.nextDueMs(0));                 // and the other resume runs first
++    n = q.take(w.remembers(), 0);
++    EXPECT_EQ(Kind::kResume, n.request.kind);
++    w.handle(n.request);
++    q.finish(n);
++    EXPECT_TRUE(w.heldTarget(pkg("g")));
++    // At its due time the retry runs; the binder answers now.
++    d.engages[Driver::kAppCtl] = Sent::kOk;
++    EXPECT_EQ(200, q.nextDueMs(0));
++    n = q.take(w.remembers(), 200);
++    const Outcome o2 = w.handle(n.request);
++    EXPECT_EQ(Outcome::kPaused, o2.what);
++    q.finish(n);
++    EXPECT_TRUE(q.done(pause));
++    EXPECT_TRUE(w.held());
++}
++
++TEST(OverlayPauseQueue, AWaitBehindARetryWaitsAndANewPauseKeepsTheTryCount) {
++    FakeDrivers d;
++    d.engages[Driver::kAppCtl] = Sent::kRetry;
++    PauseWorker w(d);
++    PauseQueue q;
++    q.post(pauseReq(pkg("g")));
++    PauseQueue::Next n = q.take(w.remembers(), 0);
++    const Outcome o = w.handle(n.request);
++    ASSERT_TRUE(q.scheduleRetry(n, o.retryRequest, 200));
++    const uint64_t wait = q.post(req(Kind::kWait));
++    EXPECT_EQ(200, q.nextDueMs(0));               // waitSent does not pass the retry
++    EXPECT_FALSE(q.done(wait));
++    // The reasons change while it waits: the new pause supersedes, keeping attempt 1, so the
++    // tries stay bounded; the wait behind it still waits for the new pause.
++    q.post(pauseReq(pkg("g"), kReasonMenu | kReasonClock));
++    EXPECT_EQ(0, q.nextDueMs(0));
++    n = q.take(w.remembers(), 0);                 // the wait first: all before it is settled
++    EXPECT_EQ(Kind::kWait, n.request.kind);
++    q.finish(n);
++    EXPECT_TRUE(q.done(wait));
++    n = q.take(w.remembers(), 0);
++    EXPECT_EQ(1, n.request.attempt);
++    const Outcome o2 = w.handle(n.request);
++    EXPECT_TRUE(o2.retry);
++    EXPECT_EQ(400, o2.retryDelayMs);              // the second delay, not the first again
++    ASSERT_TRUE(q.scheduleRetry(n, o2.retryRequest, 400));
++}
++
++TEST(OverlayPauseWorker, ABusySuspendGivesUpAfterTheTriesAndTheNextRaiseAsksAgain) {
++    FakeDrivers d;
++    d.engages[Driver::kAppCtl] = Sent::kRetry;
++    PauseWorker w(d);
++    Request r = pauseReq(pkg("g"));
++    for (int attempt = 0; attempt < 3; attempt++) {
++        r.attempt = attempt;
++        const Outcome o = w.handle(r);
++        EXPECT_TRUE(o.retry) << attempt;
++        EXPECT_EQ(suspendRetryDelayMs(attempt), o.retryDelayMs);
++        r = o.retryRequest;
++    }
++    const Outcome last = w.handle(r);             // attempt 3: no try left
++    EXPECT_EQ(Outcome::kLeftRunning, last.what);
++    EXPECT_FALSE(last.retry);
++    EXPECT_FALSE(w.heldTarget(pkg("g")));
++    d.engages[Driver::kAppCtl] = Sent::kOk;
++    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("g"))).what);
++}
++
++TEST(OverlayPauseWorker, ATargetResumeLetsOnlyThatGameGo) {
++    FakeDrivers d;
++    PauseWorker w(d);
++    w.handle(pauseReq(pkg("g")));
++    Request other = req(Kind::kResume);
++    other.target = pkg("other");
++    EXPECT_EQ(Outcome::kNothing, w.handle(other).what);
++    EXPECT_TRUE(w.heldTarget(pkg("g")));          // a stale swap resume cannot thaw g
++    Request mine = req(Kind::kResume);
++    mine.target = pkg("g");
++    EXPECT_EQ(Outcome::kResumed, w.handle(mine).what);
++    EXPECT_FALSE(w.held());
++}
++
++TEST(OverlayPauseWorker, LetRunForgetsAScheduledSuspend) {
++    FakeDrivers d;
++    d.engages[Driver::kAppCtl] = Sent::kRetry;
++    PauseWorker w(d);
++    EXPECT_TRUE(w.handle(pauseReq(pkg("g"))).retry);
++    EXPECT_EQ(Outcome::kLetRun, w.handle(req(Kind::kLetRun)).what);
++    EXPECT_FALSE(w.heldTarget(pkg("g")));
++    // The hold's later change does not freeze it again until a new raise (letRun's rule).
++    d.engages[Driver::kAppCtl] = Sent::kOk;
++    d.calls.clear();
++    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"))).what);
++    EXPECT_FALSE(w.heldTarget(pkg("g")));
++}
++
 +TEST(OverlayPauseWorker, TheFallbackTakesOverWhenTheDriverCannotHold) {
 +    // A profile with RetroArch's port named first: the port is off as shipped, so it does not answer,
 +    // and the fallback holds it.
@@ -50459,7 +50645,7 @@ index 00000000000..9dea2f084c4
 +    PauseWorker w(d);
 +    w.handle(pauseReq(pkg("g"), kReasonMenu));
 +    d.calls.clear();
-+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock)).what);
++    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"))).what);
 +    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu)).what);   // the clock goes
 +    EXPECT_TRUE(d.calls.empty());
 +    EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
@@ -58246,10 +58432,10 @@ index 00000000000..ffa1d2cb1da
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
 new file mode 100644
-index 00000000000..53e87d0cb91
+index 00000000000..e52408ac6f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSettingRows_test.cpp
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,75 @@
 +// What a Settings tree row stores, what its toggle does, and the choices a list row offers
 +// (NanoSettingRows.h; DECISIONS.md CU-W40-C8-1 to 3).
 +
@@ -58314,6 +58500,16 @@ index 00000000000..53e87d0cb91
 +    const std::string modes = "docked:Docked,dual:Dual Screen,mirror:Mirror";
 +    EXPECT_EQ(listOptionsShown(kDisplayModeKey, modes, noAccel), modes);
 +    EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
++}
++
++// SYNC54 slice 7: both Airplane Mode rows share the latest-toggle-wins ordering.
++TEST(SettingRows, OnlyTheLatestAirplaneToggleApplies) {
++    LatestToggle latest;
++    const unsigned first = latest.next();
++    EXPECT_TRUE(latest.current(first));
++    const unsigned second = latest.next();
++    EXPECT_FALSE(latest.current(first));   // superseded: applies nothing
++    EXPECT_TRUE(latest.current(second));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSetupTzLookup_test.cpp
 new file mode 100644

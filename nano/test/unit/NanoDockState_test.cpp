@@ -105,3 +105,22 @@ TEST(DockState, ADockPluggedBackInIsDualScreenAgain) {
     EXPECT_TRUE(back.dual);
     EXPECT_TRUE(back.targetMonitor);
 }
+
+// SYNC54 slice 6: the ghost on a platform that names its screens from another process
+// (Linux: the session names, and supplies the DRM facts; Nano judges).
+TEST(DockState, ANamedMonitorNotConnectedIsAGhostOnWake) {
+    WakeFacts f;
+    f.known = true;
+    f.monitorNamed = true;
+    f.monitorConnected = false;   // the dock went while asleep; still named at the wake
+    EXPECT_TRUE(ghostMonitor(f));
+    EXPECT_TRUE(singleScreenOnWake(f));
+    f.monitorConnected = true;    // plugged back in, or never removed
+    EXPECT_FALSE(ghostMonitor(f));
+    f.monitorConnected = false;
+    f.monitorNamed = false;       // nothing named: the panel, no ghost to ignore
+    EXPECT_FALSE(ghostMonitor(f));
+    f.monitorNamed = true;
+    f.known = false;              // facts not published: never a ghost on a guess
+    EXPECT_FALSE(ghostMonitor(f));
+}

@@ -2075,11 +2075,14 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
                         : (!strcmp(pm, "powersave") ? "Power Saver" : "Normal"); }
 }
 
-// Close Game / Close App shows: the overlay is up over an app or game that has focus (NanoFocus.h),
-// launched by Nano or not; never at Nano's home (the cold-boot home, the overlay as the launcher, or
-// ES-DE's home copy of the Quick Menu, which are all the wallpaper mode or not the overlay).
+// Close Game / Close App shows: the overlay is up over a live app or game that has focus
+// (NanoFocus.h, launched by Nano or not; the platform's liveness facts through the LaunchWatch
+// seam, judged by NanoCloseLabel.h's rowShown, SYNC54 slice 5); never at Nano's home (the
+// cold-boot home, the overlay as the launcher, or ES-DE's home copy of the Quick Menu, which
+// are all the wallpaper mode or not the overlay), and not once the app has gone.
 bool NanoMenu::quickCloseRowShown() const {
-    return mOverlayMode && !mOverlayWallpaper && mRaiseFocus.any();
+    if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return false;
+    return nanoclose::rowShown(mOverlayMode, mOverlayWallpaper, mRaiseFocus, closeLiveFacts());
 }
 
 // Where the cursor lands when the Quick Menu is raised (D11): the row after Close while it shows.
@@ -13840,10 +13843,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                         bool on = (v != "0" && v != "false");
                         const char* cmd = nullptr;
                         if (!strcmp(b->label, "Airplane Mode"))
-                            // The radios through platform/seams/Radios.h (the firmware runs cmd
-                            // connectivity airplane-mode as this row did; Linux turns the radios
-                            // through SystemActions), off the render thread (CU-MENU-A-3).
-                            std::thread([on]{ nanoseam::radios::setAirplaneMode(on); }).detach();
+                            airplaneModeApply(on);   // shared with the Settings tree row (latest wins)
                         else if (!strcmp(b->label, "Wi-Fi"))
                             cmd = on ? "cmd wifi set-wifi-enabled enabled 2>/dev/null"
                                      : "cmd wifi set-wifi-enabled disabled 2>/dev/null";

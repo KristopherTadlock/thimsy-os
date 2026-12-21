@@ -2183,10 +2183,10 @@ index 00000000000..d4164eadfdd
 +GS_PARAM(BLUR_LUMA_THRESHOLD,  GS_TYPE_BLUR_FILL,  "blurfill.luma_threshold",   "Luma Threshold",     "uLumaThreshold",    0.0f,  0.3f,    0.001f, 0.06f,  3, 0.0f,          0.3f,         GS_BAD_DEFAULT, 1)
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.c b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.c
 new file mode 100644
-index 00000000000..01ffb868e55
+index 00000000000..7a2086ece07
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.c
-@@ -0,0 +1,3570 @@
+@@ -0,0 +1,3577 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2256,6 +2256,13 @@ index 00000000000..01ffb868e55
 +
 +static pg_grid grid_default(void) { return make_grid(0.0, 0.0, 0, PG_BILINEAR); }
 +static double grid_end(const pg_grid* g) { return g->origin + g->n * g->s; }
++
++double pg_lock_reach(const pg_grid* g) { return g->type == PG_PLATEAU ? 1.0 : pg_maxd(1.0, 0.5 * g->s); }
++
++int pg_content_outside_lock(const pg_grid* g, double start, double end) {
++    const double reach = pg_lock_reach(g);
++    return start < g->origin - reach || end > grid_end(g) + reach;
++}
 +static double grid_centre(const pg_grid* g, int k) { return g->origin + (k + 0.5) * g->s; }
 +
 +static int tuning_windows(const pg_tuning* t) { return pg_clampi(t->windows, 2, PG_MAX_WINDOWS); }
@@ -4833,7 +4840,7 @@ index 00000000000..01ffb868e55
 +        /* A lock the exact fits found was placed on the frame's main block: a small island of content
 +         * outside it (an overlay icon) doesn't move the picture. */
 +        const pg_span content = lines_grid(&g, t) ? main_block(p, measured, t) : measured;
-+        const int outside = content.start < g.origin - 1.0 || content.end > grid_end(&g) + 1.0;
++        const int outside = pg_content_outside_lock(&g, content.start, content.end);
 +        const int shrunk = content.start >= g.origin + g.s && content.end <= grid_end(&g) - g.s;
 +        /* Inside the lock, or inside the span it was locked on, at one end only: a move once it has
 +         * lasted snap_back_ns. */
@@ -5759,10 +5766,10 @@ index 00000000000..01ffb868e55
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.h b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.h
 new file mode 100644
-index 00000000000..3eb2fce7019
+index 00000000000..2d98c222c33
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.h
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,619 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6075,6 +6082,15 @@ index 00000000000..3eb2fce7019
 +
 +/* Whether two grids are the same within the agreement tolerances. */
 +int pg_same_grid(const pg_grid* a, const pg_grid* b, const pg_tuning* t);
++
++/* How far past a lock's ends content may reach and still be the locked picture (nano-144
++ * 96912f2c, SYNC54 slice 8): half a native pixel, at least a texel -- except a plateau
++ * grid, whose reach stays one texel however coarse it is (nano-144's rule). Content
++ * reaching just past an end (a bright edge texel, a notification touching the picture)
++ * keeps the lock; farther past it, the picture moved or resized. */
++double pg_lock_reach(const pg_grid* g);
++/* Whether content [start, end) reaches farther than pg_lock_reach past either end of g. */
++int pg_content_outside_lock(const pg_grid* g, double start, double end);
 +
 +/* ---- Temporal tracker ------------------------------------------------------------------------- */
 +
