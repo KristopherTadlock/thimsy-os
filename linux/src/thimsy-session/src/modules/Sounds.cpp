@@ -10,6 +10,7 @@
 #include "io/Proc.h"
 #include "io/Sysfs.h"
 #include "modules/Battery.h"
+#include "modules/Charge.h"
 #include "thimsy/uevent.h"
 
 namespace thimsy {
@@ -56,6 +57,10 @@ class SoundsModule : public Module {
         const bool plugged = online && !online_;
         online_ = online;
         if (!plugged) return;
+        // Android's off-mode charger plays no sound on a re-plug (CU-CHARGE-SCREEN-8, CU-PARITY-12-4):
+        // nor does the charge screen here, nor the power-off after it.
+        const std::string chargeState = ctx.store().get(kKeyChargeState);
+        if (chargeState == "charging" || chargeState == "poweroff") return;
         if (!chargingSoundOn(marker(ctx, "charging-sounds"), ctx.store().get(kChargingSoundKey))) return;
         play(ctx, "charging.wav", false);
     }

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The Sounds module (modules/Sounds.h): Charging Sounds plays charging.wav when outside power comes,
-// Screen Lock Sounds plays unlock.wav after a wake (each on unless its key is "0"), each only with its
-// feature marker and its file; a wake kept dark plays no unlock, and the sleep again after it no lock;
+// The Sounds module (modules/Sounds.h): Charging Sounds plays charging.wav when outside power comes
+// (never on the charge screen), Screen Lock Sounds plays unlock.wav after a wake (each on unless its
+// key is "0"), each only with its feature marker and its file; a wake kept dark plays no unlock, and
+// the sleep again after it no lock;
 // the sound goes to Nano's card. The lock sound before the suspend waits for aplay (runWait) and is
 // left to the E2E and the device: here it would start a real process, so the tests below ship no
 // lock.wav and read the module's "nothing played" line instead.
@@ -11,6 +12,7 @@
 #include <string>
 
 #include "gtest/gtest.h"
+#include "modules/Charge.h"
 #include "modules/Sounds.h"
 #include "session_power_fakes.h"
 
@@ -96,6 +98,34 @@ TEST(SoundsModule, ChargingSoundsOffOrNotShippedPlaysNothing) {
     noFile.uevent();
     EXPECT_TRUE(noFile.services.spawned.empty());
     EXPECT_TRUE(noFile.services.logged("nothing played"));
+}
+
+TEST(SoundsModule, NoChargingSoundOnTheChargeScreen) {
+    Rig r(makeSoundsModule());
+    ship(&r, "charging-sounds", "charging.wav");
+    outside(&r, true);   // a charger-mode boot: the charger switched the device on
+    r.start();
+    r.services.store().set(kKeyChargeState, "charging");
+    outside(&r, false);
+    r.uevent();
+    outside(&r, true);   // pulled out and plugged in again on the charge screen: Android plays nothing
+    r.uevent();
+    EXPECT_TRUE(r.services.spawned.empty());
+
+    r.services.store().set(kKeyChargeState, "poweroff");   // the power-off after it: nothing either
+    outside(&r, false);
+    r.uevent();
+    outside(&r, true);
+    r.uevent();
+    EXPECT_TRUE(r.services.spawned.empty());
+
+    r.services.store().set(kKeyChargeState, "boot");   // Power held: the device booted, as any boot
+    outside(&r, false);
+    r.uevent();
+    outside(&r, true);
+    r.uevent();
+    ASSERT_EQ(r.services.spawned.size(), 1u);
+    EXPECT_EQ(r.services.spawned[0].argv[4], r.services.sysfs().path("/usr/share/thimsy/sounds/charging.wav"));
 }
 
 TEST(SoundsModule, UnlockAfterAWakeOnlyWhenOnAndLit) {
