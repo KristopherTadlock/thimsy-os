@@ -35,6 +35,12 @@ class TriggerGate {
     // Clears every side's state and the chord.
     void configure(TriggerSide left, TriggerSide right);
 
+    // The out-parameters below (edges, drop, outputs) may be null. padd's devices (Mirror,
+    // Merger) pass null and read the state back in their own flush instead -- syntheticDown()
+    // into the hook's key set, blocked() into the axis they write -- because a device emits the
+    // difference between what it should show and what it showed, never single edges; the
+    // out-parameters give the same answers edge by edge, for the gate's own tests.
+
     // A trigger's value on 0..255. Returns the value games see on the same scale (0 while the
     // chord has it); *drop, when given, is whether the value is held back. Appends a synthetic
     // KeyEdge when a side with no key of its own crosses a threshold.
@@ -42,14 +48,10 @@ class TriggerGate {
 
     // The chord state from Chords. Appends (trigger, game value) for each output that
     // changes: a 0 for a trigger the chord takes, the raw value back for one it lets go.
+    // There is no separate reset for lost input, as gammapad's TriggerGate has: the Router
+    // turns the chord off here whenever Chords' triggerChord() goes false (a game ending, the
+    // menu, a pad's keys gone), and a lost pad goes through releaseKeys (Mirror::drop).
     void setChord(bool on, std::vector<std::pair<int, int>>* outputs);
-
-    // The chord is forgotten (a game or the menu changed under it): the triggers' values and
-    // held state stay, a block stays while its trigger is still pulled past the release point
-    // (as at a chord's end), and a synthetic key sent is taken back without an edge here --
-    // the caller tells the hotkey layer the keys are gone (releaseKeys, or keysGone) -- and is
-    // not sent again until the trigger is let go and pulled afresh.
-    void reset();
 
     // The pad went away: appends the release of each synthetic key still sent, and no synthetic
     // key is sent again until its trigger is let go and pulled afresh.

@@ -69,18 +69,6 @@ void TriggerGate::setChord(bool on, std::vector<std::pair<int, int>>* outputs) {
     }
 }
 
-void TriggerGate::reset() {
-    chord_ = false;
-    for (Side& s : sides_) {
-        s.passThrough = false;
-        s.blocked = s.blocked && s.value >= kTriggerRelease;
-        if (s.syntheticDown) {
-            s.syntheticDown = false;
-            s.suppressed = true;
-        }
-    }
-}
-
 void TriggerGate::releaseKeys(std::vector<KeyEdge>* edges) {
     for (Side& s : sides_) {
         if (!s.syntheticDown) continue;

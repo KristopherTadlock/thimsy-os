@@ -1,5 +1,5 @@
 # padd: block analog triggers during hotkey chords, and L2/R2 keys for unmerged axis-only pads
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 10 of 20). No code in this PR yet.
+> Design and implementation (bb399dfe and later). Part of the Linux parity plan of 2026-12-20 (plan item 10 of 21).
 
 ## Problem
 
@@ -49,7 +49,6 @@ class TriggerGate {
   int onAxis(int t, int v255, std::vector<KeyEdge>* edges, bool* drop);
   // The chord state from Chords; appends the outputs that change (a 0, or the raw value back).
   void setChord(bool on, std::vector<std::pair<int,int>>* outputs);
-  void reset();                       // input lost: as TriggerGate::reset
   void releaseKeys(std::vector<KeyEdge>* edges);   // the pad went away
 };
 ```
@@ -60,7 +59,8 @@ Rules (each one a test, named after gammapad's own test cases):
 - Synthetic keys only for a side with no real key: one press per pull at 128, one release below 96 (gammapad case 1; case 2 for a side that has its key).
 - At a chord's start: a trigger held then is let through (pass-through) until it falls below 96, from then on the chord has it (cases 5, 5b). Any other trigger, including one resting short of 128, reads 0 for the chord (case 5c, 5d). A trigger still held back from an earlier chord is not the game's at the next one (5e).
 - During a chord a pull reads 0 (case 4). At the chord's end a trigger still at or above 96 stays blocked until it falls below 96, then passes (cases 4, 4b).
-- `reset` forgets the chord but keeps the triggers' values and blocks (cases 11, 11b).
+- No `reset` (gammapad's cases 11, 11b): on Linux the Router turns the chord off through `setChord` whenever `Chords::triggerChord()` goes false, so the chord's end rule covers lost input, and a lost pad's synthetic keys go through `releaseKeys` (`Mirror::drop`). *(Implementation note: the first implementation had a `reset` that nothing in padd called; it was removed in review.)*
+- A trigger axis also reads at rest while the hotkey layer keeps its side's L2/R2 key, real or synthetic, until that key is let go: a chord press in the same report as the function button (the Router tells the gate after the batch), and a Custom Button Action's rule on L2/R2. *(Added in review.)*
 
 The output value on a mirror is in the pad's own range: the gate decides pass or 0 on the 0..255 scale, and the mirror writes the raw value or the axis's rest value (`restValue`, `Mirror.cpp:16-23`, the trigger minimum).
 

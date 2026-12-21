@@ -162,36 +162,6 @@ TEST(TriggerGate, ATriggerHeldBackFromAChordStaysHeldBackAtTheNext) {
     EXPECT_EQ(axis(g, kRight, 200), 200);
 }
 
-TEST(TriggerGate, ResetReleasesHeldKeysAndClearsBlocks) {
-    TriggerGate g = xpad();
-    chord(g, true);
-    std::vector<KeyEdge> edges;
-    EXPECT_EQ(axis(g, kRight, 50, &edges), 0);  // part-pulled, the chord's
-    EXPECT_EQ(axis(g, kLeft, 255, &edges), 0);
-    EXPECT_EQ(edges, (std::vector<KeyEdge>{{BTN_TL2, true}}));
-    g.reset();
-    EXPECT_FALSE(g.chord());
-    EXPECT_FALSE(g.syntheticDown(kLeft));  // taken back; the caller tells Chords it is gone
-    EXPECT_EQ(g.output(kRight), 50);       // a block short of the release point clears
-    EXPECT_EQ(g.output(kLeft), 0);         // one still pulled stays, as at a chord's end
-    edges.clear();
-    EXPECT_EQ(axis(g, kLeft, 255, &edges), 0);
-    EXPECT_TRUE(edges.empty());  // not sent again until let go and pulled afresh
-    EXPECT_EQ(axis(g, kLeft, 0, &edges), 0);
-    EXPECT_EQ(axis(g, kLeft, 255, &edges), 255);
-    EXPECT_EQ(edges, (std::vector<KeyEdge>{{BTN_TL2, true}}));
-}
-
-TEST(TriggerGate, AHeldTriggerAfterAResetStaysTheGamesThroughAChord) {
-    TriggerGate g = xpad();
-    axis(g, kRight, 200);
-    g.reset();
-    EXPECT_EQ(g.output(kRight), 200);  // its value and held state stay
-    chord(g, true);
-    EXPECT_EQ(g.output(kRight), 200);
-    EXPECT_EQ(axis(g, kRight, 255), 255);
-}
-
 TEST(TriggerGate, ReleaseKeysLetsGoAndStaysQuietUntilAPull) {
     TriggerGate g = xpad();
     std::vector<KeyEdge> edges;
