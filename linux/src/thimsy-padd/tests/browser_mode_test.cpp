@@ -236,6 +236,31 @@ TEST(BrowserMode, SticksAndTriggers) {
     EXPECT_TRUE(wheel);   // left stick down scrolls down (wheel -1)
 }
 
+TEST(BrowserMode, OffPassesTheFaceTagWithItsButton) {
+    // Off (no browser in front), every game gets the pad as Merger wrote it: a face button's
+    // MSC_SERIAL tag stays right before the button (Router::emitPad runs this filter first).
+    BrowserMode m;
+    m.configure(layout(), true, false);
+    const OutEvent tag{Dev::Pad, EV_MSC, MSC_SERIAL, 1};
+    auto evs = feed(m, batch({tag, key(BTN_SOUTH, 1)}));
+    ASSERT_EQ(evs.size(), 3u);
+    EXPECT_EQ(evs[0], tag);
+    EXPECT_EQ(evs[1], key(BTN_SOUTH, 1));
+    evs = feed(m, batch({tag, key(BTN_SOUTH, 0), tag, key(BTN_EAST, 1)}));
+    ASSERT_EQ(evs.size(), 5u);
+    EXPECT_EQ(evs[0], tag);
+    EXPECT_EQ(evs[1], key(BTN_SOUTH, 0));
+    EXPECT_EQ(evs[2], tag);
+    EXPECT_EQ(evs[3], key(BTN_EAST, 1));
+    // On, a consumed button's tag goes with it.
+    std::vector<OutEvent> out;
+    m.setActive(true, 0, &out);
+    feed(m, batch({tag, key(BTN_EAST, 0)}));
+    evs = feed(m, batch({tag, key(BTN_SOUTH, 1)}));
+    EXPECT_FALSE(has(evs, Dev::Pad, EV_MSC, MSC_SERIAL, 1));
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+}
+
 TEST(BrowserMode, SwitchOffReleasesAndSuppresses) {
     BrowserMode m = on();
     feed(m, batch({key(BTN_SOUTH, 1), key(BTN_TR2, 1)}));

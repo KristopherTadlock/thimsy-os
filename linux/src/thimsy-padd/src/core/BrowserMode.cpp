@@ -354,7 +354,12 @@ void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
             kept.push_back(e);
             continue;
         }
-        tagPending = false;   // the face tag of a consumed button goes with it
+        if (active_) {
+            tagPending = false;   // the face tag of a consumed button goes with it
+        } else if (tagPending) {   // off: the button passes, its face tag still before it
+            kept.push_back(tag);
+            tagPending = false;
+        }
         if (takeKey) {
             if (e.value) {
                 const bool fresh = held_.insert(e.code).second;
