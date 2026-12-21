@@ -1821,10 +1821,14 @@ TEST(LauncherPlan, UrlLaunchRefusesOtherSchemes) {
     LaunchPlan plan;
     std::string err;
     for (const char* url : {"file:///etc/passwd", "javascript:alert(1)", "intent://x", "",
-                            "https://example.com/\x01", "https://example.com/\n"}) {
+                            "https://example.com/\x01", "https://example.com/\nhttps://other.example/"}) {
         ASSERT_TRUE(writeIntent(c.intentFile, url)) << url;
         EXPECT_FALSE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << url;
     }
+    // A line break that only ends the file is the file's, not the URL's.
+    ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/\r\n"));
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.argv.back(), "https://example.com/");
     ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/" + std::string(9000, 'a')));
     EXPECT_FALSE(nanolinux::launcher::planFor(r, defs, c, &plan, &err));   // over 8 KB
     ASSERT_TRUE(writeIntent(c.intentFile, "about:blank"));

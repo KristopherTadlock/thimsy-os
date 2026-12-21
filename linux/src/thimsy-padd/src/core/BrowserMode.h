@@ -27,6 +27,8 @@
 // across a switch is dropped until let go.
 #pragma once
 
+#include <linux/input.h>   // BTN_SELECT in selectHeld
+
 #include <cstdint>
 #include <map>
 #include <set>

@@ -257,7 +257,9 @@ TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
 }
 
 TEST_F(DefinitionsTest, BrowsersListTheRunnableBrowserDefinitions) {
-    // CU-BROWSER: nano_browsers.txt's lines, and the generation bump a running Nano re-reads by.
+    // CU-BROWSER: nano_browsers.txt's lines, and the generation bump a running Nano re-reads by
+    // (a property, so this test has a store of its own).
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
     const char* kCogDef = R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
       "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"]}]}})";
     define(emudefs::kImageDir, "cog", kCogDef);
