@@ -218,7 +218,6 @@ pub fn add(a: u64, b: u64) -> Result<u64> {
     }
 }
 
-/// Atomically writes a small file (write to `<name>.tmp`, then rename).
 /// What reading a small file on the card found.
 pub(crate) enum SmallRead {
     Missing,
@@ -276,6 +275,7 @@ pub(crate) fn read_small_regular(path: &Path, cap: u64) -> std::io::Result<Small
     Ok(SmallRead::Text(text))
 }
 
+/// Atomically writes a small file (write to `<name>.tmp`, then rename).
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
