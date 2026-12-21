@@ -378,7 +378,19 @@ fn dispatch(
             let mut img = std::fs::File::open(&image)
                 .with_context(|| format!("opening the Linux image {}", image.display()))?;
             // The image must not be the drive: writing it onto itself
-            // would destroy the source as it is read.
+            // would destroy the source as it is read. The canonical
+            // paths catch the same path on every host; dev+inode
+            // below also catches a hard link or a second node for the
+            // same disk on Unix.
+            if std::fs::canonicalize(&image).ok().is_some_and(|p| {
+                std::fs::canonicalize(&drive).ok().as_ref() == Some(&p)
+            }) {
+                return Err(crate::EngineError::new(
+                    crate::Code::BadInput,
+                    "the image and the drive are the same file",
+                )
+                .into());
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
@@ -411,7 +423,7 @@ fn dispatch(
                 #[cfg(target_os = "linux")]
                 if !target.is_file {
                     use std::os::unix::fs::OpenOptionsExt;
-                    open.custom_flags(0o200); // O_EXCL
+                    open.custom_flags(libc::O_EXCL);
                 }
                 let mut disk = open
                     .open(&drive)
