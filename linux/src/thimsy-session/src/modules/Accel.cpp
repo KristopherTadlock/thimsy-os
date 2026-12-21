@@ -121,7 +121,7 @@ bool readSample(const Sysfs& sysfs, const std::string& dir, const Config& cfg, S
     // the wrong way.
     if (sharedPresent && !(sharedScale > 0)) return false;
     double v[3] = {0, 0, 0};
-    bool scaled = sharedPresent;
+    int scaledAxes = 0;   // axes a scale file (shared or per-axis) scaled
     const char axes[3] = {'x', 'y', 'z'};
     for (int i = 0; i < 3; i++) {
         const std::string chan = dir + "/in_accel_" + axes[i];
@@ -132,16 +132,21 @@ bool readSample(const Sysfs& sysfs, const std::string& dir, const Config& cfg, S
         bool present = false;
         if (!readNumber(sysfs, chan + "_scale", sharedScale, &scale, &present)) return false;
         if (present && !(scale > 0)) return false;
-        scaled = scaled || present;
+        if (sharedPresent || present) scaledAxes++;
         if (!readNumber(sysfs, chan + "_offset", 0, &offset, &present)) return false;
         v[i] = (static_cast<double>(raw) + offset) * scale;
         if (!isfinite(v[i])) return false;
     }
+    // Mixed units: some axes in m/s^2, others in raw counts. Neither the magnitude nor the
+    // ratios mean anything then (x_scale 0.0096 alone reads Portrait's x as -9.8 beside a
+    // raw y of 15, and the turn comes out Landscape), so the reading is refused, as a zero
+    // or negative scale is: present stays 0 and Auto hidden rather than wrong.
+    if (scaledAxes != 0 && scaledAxes != 3) return false;
     Sample s;
     s.x = cfg.mount[0] * v[0] + cfg.mount[1] * v[1] + cfg.mount[2] * v[2];
     s.y = cfg.mount[3] * v[0] + cfg.mount[4] * v[1] + cfg.mount[5] * v[2];
     s.z = cfg.mount[6] * v[0] + cfg.mount[7] * v[1] + cfg.mount[8] * v[2];
-    s.scaled = scaled;
+    s.scaled = scaledAxes == 3;
     *out = s;
     return true;
 }
