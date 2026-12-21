@@ -502,6 +502,11 @@ private:
     void platformSystemsAdd();     // W40-D10: the platform's own systems (Linux's PortMaster), once each
     // The platform systems' folders added once, kept in nano_systems.json ("platformAdded").
     std::set<std::string> mPlatformSystemsAdded;
+    // W40-D10: each platform system's own gamelist.xml (PlatformSystem::gamelist), by its folder name
+    // in lower case, read after ES-DE's for the system of that folder (esdeEnsureGamelistLoaded).
+    // Empty on Android: the firmware has no platform systems.
+    std::unordered_map<std::string, std::string> mPlatformGamelists;
+    std::string platformGamelistFor(int sysIdx) const;
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of

@@ -1055,10 +1055,10 @@ index 00000000000..cb4a854fe28
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
 new file mode 100644
-index 00000000000..156afed489c
+index 00000000000..deb4a22b00e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
-@@ -0,0 +1,1074 @@
+@@ -0,0 +1,1111 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2101,6 +2101,43 @@ index 00000000000..156afed489c
 +    while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r')) len--;
 +    n = strlen(preset);
 +    return len == n && memcmp(text, preset, n) == 0;
++}
++
++/* How a file the Parameters rows depend on was found: absent, read whole, or there but not
++ * readable whole (unreadable, over the read limit, not a file). */
++typedef enum { GS_ROWS_FILE_ABSENT = 0, GS_ROWS_FILE_READ, GS_ROWS_FILE_BAD } gs_rows_file;
++
++/* Where a custom preset's Parameters rows take their values from, over the meta's defaults. */
++typedef enum {
++    GS_ROWS_VALUES = 0, /* .shader_params: the values are this preset's */
++    GS_ROWS_OVERRIDE,   /* the preset's own override file: .shader_params is not this preset's */
++    GS_ROWS_DEFAULTS,   /* the meta's defaults alone: no saved values to know of */
++    GS_ROWS_HIDE        /* no rows: the saved values are there but cannot be known */
++} gs_rows_source;
++
++/* The rows must hold the preset's whole set of values, or a slider's confirm saves (or, at the
++ * default, deletes) its override file from the defaults alone and the saved values are lost.
++ * .shader_params is the set only while it is this preset's: GS_PARAM_VALUES_PRESET_FILE (owner)
++ * names this preset, or is absent (from before it existed, as the migration reads it); a preset
++ * changed by another route (the Settings tree's row) leaves another preset's values there, and an
++ * owner there but unreadable says nothing. Otherwise, or with no .shader_params to read whole,
++ * the preset's own override file (ovr) is the set over the defaults; with none, the defaults are.
++ * An override file there but unreadable, or not this preset's valid file, hides the rows: no
++ * confirm may write over saved values it cannot read (the migration leaves a bad file alone too).
++ * canonical: the current preset's canonical path; "" or NULL (the preset is gone) is the
++ * defaults, which no confirm saves. owner and ovr are read only when *_state is
++ * GS_ROWS_FILE_READ. */
++static inline gs_rows_source gs_param_rows_source(const char* canonical, gs_rows_file owner_state, const char* owner,
++                                                  size_t owner_len, gs_rows_file values_state, gs_rows_file ovr_state,
++                                                  const char* ovr, size_t ovr_len) {
++    int mine;
++    if (canonical == NULL || canonical[0] == '\0') return GS_ROWS_DEFAULTS;
++    mine = owner_state == GS_ROWS_FILE_ABSENT ||
++           (owner_state == GS_ROWS_FILE_READ && gs_param_values_preset_is(owner, owner_len, canonical));
++    if (mine && values_state == GS_ROWS_FILE_READ) return GS_ROWS_VALUES;
++    if (ovr_state == GS_ROWS_FILE_ABSENT) return GS_ROWS_DEFAULTS;
++    if (ovr_state == GS_ROWS_FILE_READ && gs_override_valid(ovr, ovr_len, canonical)) return GS_ROWS_OVERRIDE;
++    return GS_ROWS_HIDE;
 +}
 +
 +/* The one-time migration (9.6): .shader_params holds the current preset's values from before the
@@ -8357,10 +8394,10 @@ index 00000000000..daf13f09880
 +#endif /* THIMSY_SHADE_CHAIN_PLAN_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
 new file mode 100644
-index 00000000000..4d8ed19fe0c
+index 00000000000..c88c4772003
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeCompile.h
-@@ -0,0 +1,1011 @@
+@@ -0,0 +1,1054 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -8934,6 +8971,46 @@ index 00000000000..4d8ed19fe0c
 +
 +}  // namespace linuxsession
 +
++// ---- The one-time migration (9.6) -------------------------------------------------------------
++
++// The one-time migration's override file (9.6): .shader_params (values) taken over the preset's
++// own parameters (meta, .shader_param_meta's lines) for the preset at canonical. Returns how many
++// values differ from the preset's own, with *out the file's text: 0 means nothing to save, so no
++// file is written and .shader_params is emptied (both callers' rule: nothing is left to migrate
++// again); above 0 with *out empty, nothing could be written (a preset path a preset line cannot
++// hold), and .shader_params is left as it is so nothing is lost. The caller has established that
++// values are this preset's (GS_PARAM_VALUES_PRESET_FILE) and that it has no override file. One
++// copy for both callers: the launch policy (applyOverrides, below) and the menu's migration where
++// no driver runs (Android) and for a preset being picked away from.
++inline int overrideMigrateText(const std::string& meta, const std::string& values, const std::string& canonical,
++                               std::string* out) {
++    out->clear();
++    std::vector<gs_override_entry> entries;
++    size_t s = 0;
++    while (s < meta.size()) {
++        size_t e = meta.find('\n', s);
++        if (e == std::string::npos) e = meta.size();
++        gs_param_meta m;
++        if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
++            gs_override_entry entry{};
++            std::copy(m.id, m.id + sizeof(entry.id), entry.id);
++            entry.initial = entry.value = m.initial;
++            entry.decimals = m.decimals;
++            entries.push_back(entry);
++        }
++        s = e + 1;
++    }
++    const int n = static_cast<int>(entries.size());
++    const int differing = gs_override_migrate(values.data(), values.size(), entries.data(), n);
++    if (differing == 0) return 0;
++    const int need = gs_override_format(entries.data(), n, canonical.c_str(), nullptr, 0);
++    if (need <= 0) return differing;
++    out->assign(static_cast<size_t>(need) + 1, '\0');
++    gs_override_format(entries.data(), n, canonical.c_str(), &(*out)[0], out->size());
++    out->resize(static_cast<size_t>(need));
++    return differing;
++}
++
 +// ---- The launcher: the moments, one compile at a time ------------------------------------------
 +
 +enum class Moment {
@@ -8959,6 +9036,13 @@ index 00000000000..4d8ed19fe0c
 +            republish();
 +            return;
 +        }
++        // A new preset by any route (the menu's pick removes these itself; the Settings tree's
++        // row and a restored backup do not): the previous preset's parameters and target are not
++        // this one's, even while its compile still runs and this one waits, or this one fails
++        // before shaderc writes its own. The Parameters rows show
++        // "Loading parameters..." until the reuse or shaderc writes this preset's, so no slider
++        // confirm saves this preset's values from the previous one's list (9.6).
++        if (m == Moment::PresetPicked) forgetPresetFiles();
 +        if (running_) {  // acted on when the compile ends
 +            pending_ = true;
 +            return;
@@ -9029,6 +9113,13 @@ index 00000000000..4d8ed19fe0c
 +        io_.setProperty(kCompileKey, "");
 +    }
 +
++    // The files shaderc (or a reuse) writes for the preset it is given: removed before another
++    // writes them, so what is on disk is the preset's that is being looked up or none.
++    void forgetPresetFiles() {
++        io_.removeFile(userFile(GS_PARAM_META_FILE));
++        io_.removeFile(userFile(GS_TARGET_FILE));
++    }
++
 +    void start() {
 +        const std::string raw = io_.getProperty(kPresetKey);
 +        const std::string preset = io_.canonical(raw);
@@ -9062,6 +9153,10 @@ index 00000000000..4d8ed19fe0c
 +        job_.panelH = cfg_.panelH;
 +        job_.memoryMb = memoryLimitMb(cfg_.ramBytes);
 +        if (!job_.statusPath.empty()) io_.removeFile(job_.statusPath);
++        // shaderc writes them again for this preset once it is parsed; one that fails first must
++        // not leave another preset's there (a preset changed while a compile ran, a type turned
++        // on after the preset changed while it was off).
++        forgetPresetFiles();
 +        io_.setProperty(kCompileKey, "compiling");
 +        running_ = true;
 +        if (!io_.spawn(job_)) {
@@ -9076,12 +9171,15 @@ index 00000000000..4d8ed19fe0c
 +        const std::string dir = joinPath_(cfg_.cacheDir, key);
 +        std::string meta;
 +        if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) io_.writeFile(userFile(GS_PARAM_META_FILE), meta);
++        else io_.removeFile(userFile(GS_PARAM_META_FILE));  // never another preset's list
 +        std::string manifest;
 +        gs_target_resolved own;
 +        if (io_.readFile(joinPath_(dir, "manifest"), &manifest) && manifestTarget(manifest, &own)) {
 +            char line[64];
 +            gs_shader_target_format(own, line, sizeof(line));
 +            io_.writeFile(userFile(GS_TARGET_FILE), line);
++        } else {
++            io_.removeFile(userFile(GS_TARGET_FILE));
 +        }
 +        applyOverrides(preset);  // the saved values, before the bundle is published (9.6)
 +        if (publishKey(key)) {
@@ -9148,30 +9246,12 @@ index 00000000000..4d8ed19fe0c
 +        }
 +        std::string meta;
 +        if (!io_.readFile(userFile(GS_PARAM_META_FILE), &meta)) return;  // cannot judge yet; leave the values
-+        std::vector<gs_override_entry> entries;
-+        size_t s = 0;
-+        while (s < meta.size()) {
-+            size_t e = meta.find('\n', s);
-+            if (e == std::string::npos) e = meta.size();
-+            gs_param_meta m;
-+            if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
-+                gs_override_entry entry{};
-+                std::copy(m.id, m.id + sizeof(entry.id), entry.id);
-+                entry.initial = entry.value = m.initial;
-+                entry.decimals = m.decimals;
-+                entries.push_back(entry);
-+            }
-+            s = e + 1;
-+        }
-+        if (gs_override_migrate(values.data(), values.size(), entries.data(), static_cast<int>(entries.size())) == 0) {
++        std::string out;
++        if (overrideMigrateText(meta, values, preset, &out) == 0) {  // nothing to save or migrate again
 +            writeValues(preset, "");
 +            return;
 +        }
-+        const int need = gs_override_format(entries.data(), static_cast<int>(entries.size()), preset.c_str(), nullptr, 0);
-+        if (need <= 0) return;
-+        std::string out(static_cast<size_t>(need) + 1, '\0');
-+        gs_override_format(entries.data(), static_cast<int>(entries.size()), preset.c_str(), &out[0], out.size());
-+        out.resize(static_cast<size_t>(need));
++        if (out.empty()) return;  // nothing could be written: the values stay where they are
 +        io_.makeDir(dir);
 +        io_.writeFile(path, out);
 +        io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");

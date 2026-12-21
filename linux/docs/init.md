@@ -102,6 +102,11 @@ on a FIFO, and the session drops a planted name and remakes the log. Not covered
 names in `/run/thimsy`, D15swap's swap file and its run keys, and D20sound's
 and D62fwcheck's files in the config folder.
 
+Root never creates a file in `log/nano`: the two logs it opens there for a
+child it starts (Nano's `nano.log`, the direct path's `game.log`) are given
+again just before each such start, and that open has no `O_CREAT`, so a name
+nano removed in between gives `/dev/null` (`session.md`, step 3).
+
 `rcS` writes `thimsy: rcS done` to `/dev/kmsg` when it ends (the QEMU test's
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,

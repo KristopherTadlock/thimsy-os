@@ -230,3 +230,39 @@ TEST(RunPaths, ALogFileIsMadeForItsUserInAnOwnerOnlyFolderOnly) {
     EXPECT_NE(err.find("only its owner can write"), std::string::npos) << err;
     EXPECT_NE(access(t.p("log/new.log").c_str(), F_OK), 0);
 }
+
+// Another owner's regular file renamed into the log folder, as any user can run it (Host tests run
+// as the runner user, not root, so the root-only case in the test above never runs in CI): the
+// test's own file is another owner's for uid + 1. It is dropped, never handed over: the remade
+// log's chown to uid + 1 then fails (EPERM, not root; as root it is made uid + 1's), but the
+// renamed inode lost its name in the folder and kept its owner and contents. An open descriptor
+// keeps that inode alive, so the remade file cannot reuse its number.
+TEST(RunPaths, AnotherOwnersFileRenamedInIsDroppedNotHandedOver) {
+    Tmp t;
+    ASSERT_EQ(mkdir(t.p("log").c_str(), 0755), 0);
+    std::string err, text;
+    struct stat st;
+    t.write("props-secret", "secret\n");
+    struct stat before;
+    ASSERT_EQ(stat(t.p("props-secret").c_str(), &before), 0);
+    const int keep = open(t.p("props-secret").c_str(), O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(keep, 0);
+    ASSERT_EQ(rename(t.p("props-secret").c_str(), t.p("log/renamed.log").c_str()), 0);
+    EXPECT_EQ(giveFileIn(t.p("log"), "renamed.log", geteuid() + 1, getegid(), 0644, &err), geteuid() == 0)
+        << err;
+    ASSERT_EQ(lstat(t.p("log/renamed.log").c_str(), &st), 0);
+    EXPECT_TRUE(S_ISREG(st.st_mode));
+    EXPECT_NE(st.st_ino, before.st_ino);
+    text.clear();
+    ASSERT_TRUE(readRegularIn(t.p("log"), "renamed.log", 64, &text, &err)) << err;
+    EXPECT_EQ(text, "");
+    struct stat kept;
+    ASSERT_EQ(fstat(keep, &kept), 0);
+    EXPECT_EQ(kept.st_nlink, 0u);
+    EXPECT_EQ(kept.st_uid, before.st_uid);
+    EXPECT_EQ(kept.st_mode, before.st_mode);
+    char buf[16] = {};
+    EXPECT_EQ(pread(keep, buf, sizeof buf - 1, 0), 7);
+    EXPECT_STREQ(buf, "secret\n");
+    close(keep);
+}
