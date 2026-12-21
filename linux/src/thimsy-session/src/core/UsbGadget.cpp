@@ -391,6 +391,9 @@ GadgetPlan gadgetPlan(bool debug) {
         p.functions.push_back(std::string("ncm.") + kNcmName);
         p.productId = kCompositeProductId;   // so a computer does not reuse the MTP-only binding
         p.configuration = "MTP + Debug";
+        p.deviceClass = 0xEF;   // Miscellaneous
+        p.deviceSubClass = 0x02;   // Common Class
+        p.deviceProtocol = 0x01;   // Interface Association Descriptor
     }
     return p;
 }
@@ -400,10 +403,12 @@ const char* debugState(bool debug, bool configured) {
     return configured ? "up" : "waiting";
 }
 
-std::string renderUdhcpdConf() {
-    // The cable is the whole network: a /30, serving the one computer only.
-    return std::string("start ") + kDebugPeer + "\nend " + kDebugPeer +
-           "\ninterface " + kNcmName + "\noption subnet 255.255.255.252\nmax_leases 1\n";
+std::string renderUdhcpdConf(const std::string& ifname) {
+    // The cable is the whole network: a /30, serving the one computer only, with no router or DNS
+    // (the computer keeps its own Internet route). Its leases and pid stay in the run folder.
+    return std::string("start ") + kDebugPeer + "\nend " + kDebugPeer + "\ninterface " +
+           (ifname.empty() ? std::string(kNcmName) : ifname) +
+           "\noption subnet 255.255.255.252\nmax_leases 1\nlease_file " + kUdhcpdLeases + "\n";
 }
 
 // ---- Connection ----------------------------------------------------------------------------------

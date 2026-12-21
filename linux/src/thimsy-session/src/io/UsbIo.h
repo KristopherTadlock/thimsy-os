@@ -71,9 +71,10 @@ class UsbIo {
     // and the "MTP + Debug" configuration; without it, the link is removed again.
     virtual bool prepare(const Gadget& g, const std::string& model, const std::string& serial,
                          bool debug, std::string* err) = 0;
-    // The debug link (parity-14): usb0 up at kDebugAddress with BusyBox udhcpd serving the
-    // one computer, or down again. Idempotent.
-    virtual void debugLink(bool up) {}
+    // The debug link (parity-14): the NCM function's network device (its configfs ifname, usb0
+    // when unreadable) up at kDebugAddress with BusyBox udhcpd serving the one computer, or down
+    // again. Idempotent. Each ip call is waited on for at most a second.
+    virtual void debugLink(bool /*up*/) {}
     // /sys/class/udc/<udc>/state ("" when unreadable).
     virtual std::string udcState(const std::string& udc) = 0;
     // The text of the extcon state file that has a USB device-side line (extconCable), "" if none.

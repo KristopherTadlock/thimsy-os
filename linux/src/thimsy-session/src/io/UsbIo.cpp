@@ -66,6 +66,12 @@ std::string hex4(unsigned v) {
     return buf;
 }
 
+std::string hex2(unsigned v) {
+    char buf[8];
+    snprintf(buf, sizeof buf, "0x%02x", v & 0xff);
+    return buf;
+}
+
 class SystemUsbIo : public UsbIo {
  public:
     explicit SystemUsbIo(Context& ctx) : ctx_(ctx), fake_(ctx.fakeHw()) {}
@@ -91,7 +97,11 @@ class SystemUsbIo : public UsbIo {
                   writeText(gd + "/strings/0x409/product", model.empty() ? kFallbackName : model, err) &&
                   makeDirs(gd + "/configs/c.1/strings/0x409") && writeText(gd + "/configs/c.1/MaxPower", "500", err) &&
                   writeText(gd + "/configs/c.1/bmAttributes", "0xc0", err) &&
-                  writeText(gd + "/configs/c.1/strings/0x409/configuration", plan.configuration, err);
+                  writeText(gd + "/configs/c.1/strings/0x409/configuration", plan.configuration, err) &&
+                  // Misc/IAD while composite (Windows binds NCM beside MTP by it), 0 otherwise.
+                  writeText(gd + "/bDeviceClass", hex2(plan.deviceClass), err) &&
+                  writeText(gd + "/bDeviceSubClass", hex2(plan.deviceSubClass), err) &&
+                  writeText(gd + "/bDeviceProtocol", hex2(plan.deviceProtocol), err);
         if (!ok) return false;
         if (!serial.empty()) writeText(gd + "/strings/0x409/serialnumber", serial, nullptr);
         // Older kernels have no max_speed attribute; the controller's own limit then holds.
@@ -174,12 +184,32 @@ class SystemUsbIo : public UsbIo {
         if (!writeText(file, fake_ ? "" : "\n", &err)) ctx_.log("cannot unbind: " + err);
     }
 
+    // The NCM function's network device: the kernel names it usb%d when the function binds and
+    // reports the name in functions/ncm.<instance>/ifname. The instance name is not the device's
+    // name: a USB Ethernet adapter in the host socket whose driver also uses usb%d (cdc_ether,
+    // rndis_host) may hold usb0 already. kNcmName when the file cannot be read.
+    std::string ncmIfname() {
+        std::string text;
+        if (!readFile(ctx_.path(std::string(kGadgetDir) + "/functions/ncm." + kNcmName + "/ifname"), &text))
+            return kNcmName;
+        size_t e = text.find_first_of(" \t\r\n");
+        if (e != std::string::npos) text.resize(e);
+        // A network device name: at most 15 characters, no '/', nothing that is not printable.
+        if (text.empty() || text.size() > 15) return kNcmName;
+        for (char c : text)
+            if (c == '/' || c <= ' ' || c > '~') return kNcmName;
+        return text;
+    }
+
+    // The ip calls are each waited on for at most a second (the module rule: a tool run on the
+    // loop stays under a second); ip answers in milliseconds.
     void debugLink(bool up) override {
         if (up == debugLinkUp_) return;
         debugLinkUp_ = up;
+        if (up) debugIf_ = ncmIfname();
         if (fake_) {
-            fakeLog(up ? std::string("debuglink up ") + kDebugAddress + " udhcpd " + kDebugPeer
-                       : "debuglink down",
+            fakeLog(up ? "debuglink up " + debugIf_ + " " + kDebugAddress + " udhcpd " + kDebugPeer
+                       : "debuglink down " + debugIf_,
                     nullptr);
             return;
         }
@@ -187,20 +217,20 @@ class SystemUsbIo : public UsbIo {
             if (udhcpdPid_ > 0) kill(-udhcpdPid_, SIGTERM);
             udhcpdPid_ = 0;
             SpawnSpec s;
-            s.argv = {ctx_.tool("ip"), "link", "set", kNcmName, "down"};
-            runWait(s, 2000);
+            s.argv = {ctx_.tool("ip"), "link", "set", debugIf_, "down"};
+            runWait(s, 1000);
             return;
         }
         // The fixed address on the cable's /30, then udhcpd serving the one computer.
         SpawnSpec addr;
-        addr.argv = {ctx_.tool("ip"), "addr", "add", kDebugAddress, "dev", kNcmName};
-        runWait(addr, 2000);   // EEXIST on a link that stayed up is fine
+        addr.argv = {ctx_.tool("ip"), "addr", "add", kDebugAddress, "dev", debugIf_};
+        runWait(addr, 1000);   // EEXIST on a link that stayed up is fine
         SpawnSpec link;
-        link.argv = {ctx_.tool("ip"), "link", "set", kNcmName, "up"};
-        if (runWait(link, 2000) != 0) ctx_.log(std::string("cannot bring ") + kNcmName + " up");
+        link.argv = {ctx_.tool("ip"), "link", "set", debugIf_, "up"};
+        if (runWait(link, 1000) != 0) ctx_.log("cannot bring " + debugIf_ + " up");
         std::string err;
         if (!makeDirs(ctx_.path(kRunDir)) ||
-            !writeText(ctx_.path(kUdhcpdConf), renderUdhcpdConf(), &err)) {
+            !writeText(ctx_.path(kUdhcpdConf), renderUdhcpdConf(debugIf_), &err)) {
             ctx_.log("cannot write udhcpd.conf: " + err);
             return;
         }
@@ -481,6 +511,7 @@ class SystemUsbIo : public UsbIo {
     Context& ctx_;
     bool fake_;
     bool debugLinkUp_ = false;
+    std::string debugIf_ = kNcmName;   // the NCM network device the link is on
     pid_t udhcpdPid_ = 0;
 };
 

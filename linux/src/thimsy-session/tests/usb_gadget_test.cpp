@@ -688,17 +688,25 @@ TEST(UsbDebug, GadgetPlan) {
     EXPECT_EQ(off.functions, std::vector<std::string>{"ffs.mtp"});
     EXPECT_EQ(off.productId, 0x0100u);
     EXPECT_STREQ(off.configuration, "MTP");
+    EXPECT_EQ(off.deviceClass, 0x00u);
+    EXPECT_EQ(off.deviceSubClass, 0x00u);
+    EXPECT_EQ(off.deviceProtocol, 0x00u);
     const GadgetPlan on = gadgetPlan(true);
     EXPECT_EQ(on.functions, (std::vector<std::string>{"ffs.mtp", "ncm.usb0"}));
     EXPECT_EQ(on.productId, 0x0104u);
     EXPECT_STREQ(on.configuration, "MTP + Debug");
+    // Misc/IAD while composite: Windows' composite driver binds NCM beside MTP by it.
+    EXPECT_EQ(on.deviceClass, 0xEFu);
+    EXPECT_EQ(on.deviceSubClass, 0x02u);
+    EXPECT_EQ(on.deviceProtocol, 0x01u);
     EXPECT_STREQ(debugState(false, true), "off");
     EXPECT_STREQ(debugState(true, false), "waiting");
     EXPECT_STREQ(debugState(true, true), "up");
-    const std::string conf = renderUdhcpdConf();
-    EXPECT_NE(conf.find("start 10.73.0.2"), std::string::npos);
-    EXPECT_NE(conf.find("interface usb0"), std::string::npos);
-    EXPECT_NE(conf.find("max_leases 1"), std::string::npos);
+    // udhcpd serves the one computer on the NCM function's own network device.
+    EXPECT_EQ(renderUdhcpdConf("usb1"),
+              "start 10.73.0.2\nend 10.73.0.2\ninterface usb1\noption subnet 255.255.255.252\nmax_leases 1\n"
+              "lease_file /run/thimsy/usb/udhcpd.leases\n");
+    EXPECT_NE(renderUdhcpdConf("").find("interface usb0\n"), std::string::npos);
 }
 
 TEST(UsbDebug, TogglingRestartsAConnectionThatIsUp) {

@@ -71,17 +71,26 @@ constexpr const char kDebugPeer[] = "10.73.0.2";
 constexpr const char kUdhcpdConf[] = "/run/thimsy/usb/udhcpd.conf";
 constexpr unsigned kCompositeProductId = 0x0104;     // Multifunction Composite Gadget, while NCM is linked
 
+constexpr const char kUdhcpdLeases[] = "/run/thimsy/usb/udhcpd.leases";
+
 // What the gadget holds, with debugging off or on (parity-14).
 struct GadgetPlan {
     std::vector<std::string> functions;   // configfs function names, in link order
     unsigned productId = 0x0100;   // kProductId (below)
     const char* configuration = "MTP";
+    // The device descriptor's class triple: 0/0/0 (each interface says its own) for MTP alone;
+    // Misc/IAD (0xEF/0x02/0x01) while composite, which Windows' composite driver needs to bind an
+    // interface-association function such as NCM beside MTP.
+    unsigned deviceClass = 0x00;
+    unsigned deviceSubClass = 0x00;
+    unsigned deviceProtocol = 0x00;
 };
 GadgetPlan gadgetPlan(bool debug);
 // sys.thimsy.usb.debug's value.
 const char* debugState(bool debug, bool configured);
-// BusyBox udhcpd's config: the one computer on the cable, nothing else.
-std::string renderUdhcpdConf();
+// BusyBox udhcpd's config: the one computer on the cable, nothing else, on ifname (the NCM
+// function's network device, which the kernel names usb%d: functions/ncm.usb0/ifname).
+std::string renderUdhcpdConf(const std::string& ifname);
 constexpr const char kSerialKey[] = "sys.thimsy.usb.serial";
 // Read: Nano's first frame, the drives, the device's name, the release.
 constexpr const char kFirstFrameKey[] = "sys.thimsy.nano.first_frame";
