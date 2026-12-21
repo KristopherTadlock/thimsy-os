@@ -595,6 +595,9 @@ TEST(LaunchSpec, TheDefinitionDecidesTheKindAndOnlyAPortGetsToBeOne) {
     sb.definition = "x";
     EXPECT_TRUE(launch::checkAgainstDefinition(&sb, "standalone", true, false, &err)) << err;
     EXPECT_FALSE(sb.browser);
+    // The game's info follows the definition too: launch.json's "browser" field is not copied.
+    EXPECT_EQ(launch::gameInfoOf(nb).extra.count("browser"), 0u);
+    EXPECT_EQ(launch::gameInfoOf(b).extra.at("browser"), "1");
     EXPECT_EQ(launch::definitionDirs(false).size(), 2u);
     EXPECT_EQ(launch::definitionDirs(false)[0], launch::kUserDefinitions);
     ASSERT_EQ(launch::definitionDirs(true).size(), 1u);

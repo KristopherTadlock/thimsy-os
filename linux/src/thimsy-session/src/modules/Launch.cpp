@@ -184,7 +184,7 @@ GameInfo gameInfoOf(const Spec& spec) {
     g.hook = spec.hook == "none" ? "off" : "on";
     g.display = spec.display;
     for (const auto& kv : spec.extra) {
-        if (!oneOf(kv.first, {"definition", "kind", "abi", "display"})) g.extra[kv.first] = kv.second;
+        if (!oneOf(kv.first, {"definition", "kind", "abi", "display", "browser"})) g.extra[kv.first] = kv.second;
     }
     // The defaults the spec filled in, as fields (the raw hook mode and sdl choice).
     g.extra["hook"] = spec.hook;
