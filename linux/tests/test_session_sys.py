@@ -351,8 +351,13 @@ class TestD15Swap(WorldCase):
         self.assertEqual(self.keys(), ("on", "128"))
 
     # A folder under the swap file's name and a FIFO under the size's, in root/ and at the
-    # old config-folder places: neither is read or kept, and both names are made again as
-    # root's own files (a blocked read or create on a FIFO would time the test out).
+    # old config-folder places: neither is read or kept, and both root/ names are made
+    # again as root's own files (a blocked read or create on a FIFO would time the test
+    # out). At the old places the removal is never recursive, since this runs again
+    # while Nano is up and a planted folder with a component swapped for a link could
+    # walk root's rm out of the config folder: the FIFO is unlinked, the folder with
+    # a file in it is left with a warning (S00base removes it before Nano at the next
+    # boot).
     def test_a_planted_folder_and_fifo_are_made_again(self) -> None:
         if not hasattr(os, "mkfifo"):
             self.skipTest("no FIFOs here")
@@ -368,6 +373,10 @@ class TestD15Swap(WorldCase):
         self.assertTrue((cfg / "root/swapfile.mb").is_file()
                         and not (cfg / "root/swapfile.mb").is_symlink())
         self.assertEqual(self.keys(), ("on", "128"))
+        self.assertTrue((cfg / "swapfile" / "inside").is_dir())
+        self.assertFalse((cfg / "swapfile.mb").exists())
+        self.assertIn("swapfile is a folder with files in it: left where it is",
+                      self.w.boot_log())
 
     def test_stop_turns_it_off_and_keeps_the_file(self) -> None:
         self.size_kb(4194304, 3000000)

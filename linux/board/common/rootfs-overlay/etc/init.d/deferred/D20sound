@@ -110,6 +110,9 @@ root_dir() {
 # make_state: the state file as root's own regular file, 0600, made again
 # when the name is not that already (see the header).
 make_state() {
+	# STATE is in root/, where nano can make no name, so the -rf below
+	# cannot be walked out of the folder by a planted link; a folder or
+	# FIFO under the name there is root's own leavings.
 	root_dir || return 1
 	thimsy_own_file "$STATE" && { chmod 600 "$STATE"; return; }
 	_i=0

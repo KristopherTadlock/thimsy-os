@@ -1989,8 +1989,11 @@ class TestD62(WorldCase):
     # CU-REVIEW-48: the result is in the config folder, which nano may write, where Nano reads
     # it; its temporary file and key are in root/ there, where nano can make no name. Planted
     # links at the old config-folder places (the key naming this pack) and in root/ do not skip
-    # or take the check, a folder under the result's name does not take the result into itself,
-    # and a link to a folder there leaves nothing inside that folder (ln -n).
+    # or take the check. A folder with a file in it under the result's name is not removed
+    # recursively (Nano is up; a component swapped for a link could walk root's rm out of the
+    # config folder): it is left with a warning, no result is published and no key written, so
+    # the next boot checks again after S00base has removed it before Nano. A link to a folder
+    # there is unlinked and leaves nothing inside that folder (ln -n).
     @needs_links
     def test_planted_names_are_not_followed(self) -> None:
         cfg = self.w.root / "storage/.config/thimsy"
@@ -2008,6 +2011,19 @@ class TestD62(WorldCase):
         self.assertEqual(self.hashes(), 3)            # the linked key did not skip the check
         self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
         self.assertEqual(key_victim.read_text(encoding="utf-8"), "0.1.0-alpha1 3\n")
+        # The planted folder is left, nothing is linked into it, and no key
+        # is written, so the pack is checked again at the next boot.
+        self.assertTrue((cfg / "firmware-check" / "inside").is_dir())
+        self.assertEqual(list((cfg / "firmware-check").iterdir()),
+                         [cfg / "firmware-check" / "inside"])
+        self.assertTrue((cfg / "root/firmware-check.key").is_symlink())   # not written
+        self.assertIn("firmware-check could not be taken: the result is not published",
+                      self.w.boot_log())
+        # S00base removes the planted folder before Nano at the next boot;
+        # the check then publishes and writes its key.
+        shutil.rmtree(str(cfg / "firmware-check"))
+        self.w.run(self.D62, "start")
+        self.assertEqual(self.hashes(), 6)            # checked again: no key was written
         self.assertTrue((cfg / "firmware-check").is_file()
                         and not (cfg / "firmware-check").is_symlink())
         self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
@@ -2041,7 +2057,7 @@ class TestD62(WorldCase):
         (cfg / "root/firmware-check.key").unlink()
         self.manifest(5)
         self.w.run(self.D62, "start")
-        self.assertEqual(self.hashes(), 9)            # pack 5 was checked again
+        self.assertEqual(self.hashes(), 12)           # pack 5 was checked again
         self.assertEqual((cfg / "firmware-check.key").read_text(encoding="utf-8"),
                          "0.1.0-alpha1 5\n")
         self.assertEqual((cfg / "persist.lock").stat().st_nlink, 2)

@@ -23,14 +23,21 @@
 # create, and a key of nano's, naming this pack, would skip the check
 # and leave nano's result standing. In root/ nano can make no name.
 # The key is still read only while it is root's own regular file, and
-# the result gets its name by a hard
-# link from the temporary file, "ln -n" after the old name is
-# removed, as D60firstboot publishes its index: a link to a folder
-# planted under the result's name makes ln -n fail rather than
-# create the link inside that folder (a plain ln, or mv, would), and
-# a folder planted there is removed and the link tried again, the
-# temporary file still in root/ for the retry. A key an earlier image
-# left in the config folder itself is not moved in: thimsy_own_file
+# the result gets its name by a hard link from the temporary file,
+# "ln -n" after the old name is removed, as D60firstboot publishes its
+# index: a link to a folder planted under the result's name makes
+# ln -n fail rather than create the link inside that folder (a plain
+# ln, or mv, would). The old name is never removed recursively: Nano
+# is up while this runs, and a folder nano planted in the config
+# folder, with a path component swapped for a link while a recursive
+# removal walks it, could take root's rm outside the folder. A plain
+# file, a link or a FIFO is unlinked, an empty folder is rmdir'd, and
+# a folder with anything in it is left with a warning and no result is
+# published (the key is not written, so the next boot checks again,
+# and S00base, which runs before Nano, removes the folder then). A
+# swap between the test and the removal can only turn the removal
+# into a failure, or leave the name standing for the retry. A key
+# an earlier image left in the config folder itself is not moved in: thimsy_own_file
 # cannot tell root's own file from a hard link nano planted to a root
 # file it may read and write (persist.lock, root:nano 0660 in the same
 # folder), and a planted key naming this pack would skip the check.
@@ -51,7 +58,9 @@ root_dir() {
 }
 
 # make_new FILE: FILE as a new empty file of root's, 0644, whatever was
-# under the name before (see the header).
+# under the name before (see the header). FILE is in root/ (the key and
+# the temporary file), where nano can make no name, so the -rf cannot
+# be walked out of the folder by a planted link.
 make_new() {
 	_i=0
 	while [ "$_i" -lt 3 ]; do
@@ -65,23 +74,36 @@ make_new() {
 	return 1
 }
 
+# remove_out: OUT's old name, removed without ever recursing (see the
+# header). True when the name is gone.
+remove_out() {
+	if [ -d "$OUT" ] && [ ! -L "$OUT" ]; then
+		rmdir "$OUT" 2>/dev/null
+	else
+		rm -f "$OUT"
+	fi
+	[ ! -e "$OUT" ] && [ ! -L "$OUT" ]
+}
+
 # publish: the result in TMP gets OUT's name (see the header), and TMP
 # goes. False when the name could not be taken.
 publish() {
 	_i=0
 	while [ "$_i" -lt 3 ]; do
-		rm -rf "$OUT" || return 1
-		if ln -n "$TMP" "$OUT" 2>/dev/null && thimsy_own_file "$OUT"; then
+		# Only link once the name is gone: ln into a folder left
+		# standing would create the link inside it.
+		if remove_out && ln -n "$TMP" "$OUT" 2>/dev/null && thimsy_own_file "$OUT"; then
 			chmod 644 "$OUT"
 			rm -f "$TMP"
 			return 0
 		fi
 		_i=$((_i + 1))
 	done
-	# Whatever was planted under the name last, and a link created
-	# inside a planted folder, go with it; the key is not written, so
-	# the next boot checks again.
-	rm -rf "$OUT"
+	# Whatever was planted under the name last stays (a folder with
+	# anything in it, a link created inside one in a race); the key is
+	# not written, so the next boot checks again, after S00base has
+	# removed the planted name before Nano runs.
+	thimsy_warn $TAG "${OUT#"$R"} could not be taken: the result is not published"
 	return 1
 }
 
