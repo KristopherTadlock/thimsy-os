@@ -341,7 +341,8 @@ factory_reset() {
 # with HOME=/storage (mods/emulators/*.json's Linux launches): /storage and
 # /storage/.config are root's, so nano can make nothing in them, and a game
 # makes only its own folder inside one that is there. The standalone
-# emulators' config homes (PPSSPP, ScummVM, DraStic, Flycast, Mupen64Plus);
+# emulators' config homes (PPSSPP, ScummVM, DraStic, Flycast, Mupen64Plus,
+# YabaSanshiro 2);
 # XDG's data and cache homes, .local/share (Flycast's BIOS and VMUs, ScummVM's
 # and Mupen64Plus's saves) and .cache (thimsy-shaderc's shaders/, the shares'
 # spool); and ports, PortMaster's folder (/roms/ports links to it).
@@ -387,7 +388,7 @@ first_boot_tree() {
 		"$R/storage/emulated/0" "$R/storage/self" \
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
 		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
-		"$R/storage/.config/mupen64plus" \
+		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
 		"$R/storage/.local/share" "$R/storage/.cache" "$R/storage/ports" || return 1
 	# Android: /data/user/0 is /data/data.
 	[ -z "$_user" ] || ln -sfn ../data "$d/user/0"
@@ -560,7 +561,7 @@ nano_owner() {
 		"$R/storage/emulated/0" "$R/storage/thimsy" \
 		"$R/storage/.config/ppsspp" "$R/storage/.config/scummvm" \
 		"$R/storage/.config/drastic" "$R/storage/.config/flycast" \
-		"$R/storage/.config/mupen64plus" \
+		"$R/storage/.config/mupen64plus" "$R/storage/.config/yabasanshiro2" \
 		"$R/storage/.local" "$R/storage/.cache" "$R/storage/ports"; do
 		[ -e "$_p" ] || [ -L "$_p" ] || continue
 		if [ -L "$_p" ]; then
