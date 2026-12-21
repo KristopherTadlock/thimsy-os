@@ -175,6 +175,31 @@ class CommittedTree(unittest.TestCase):
         for sym in bt:
             self.assertNotIn(sym, userland)
 
+    def test_qemu_kernel_is_buildroots_hashed_6_12(self):
+        # BUILD-5: BR2_DOWNLOAD_FORCE_CHECK_HASHES needs a hash for the kernel tarball, and it
+        # empties linux.mk's exemption for custom versions, so the QEMU kernel is the 6.12
+        # point release Buildroot 2026.08.2's linux.hash names (6.12.58 had none).
+        for name in ("thimsy_qemu_aarch64_hw",):
+            m = self.merges[name]
+            self.assertEqual(m.value("BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE"), '"6.12.117"')
+
+    def test_swrast_pack_is_softpipe(self):
+        # BUILD-6: Buildroot 2026.08.2's mesa3d has ..._SOFTPIPE and ..._LLVMPIPE, no
+        # ..._SWRAST; make defconfig dropped the old symbol and, with it, the swrast pack.
+        swrast = "BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST"
+        softpipe = "BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE"
+        for name, m in self.merges.items():
+            with self.subTest(target=name):
+                self.assertIsNone(m.value(swrast))
+                if m.is_y("BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST"):
+                    self.assertTrue(m.is_y(softpipe))
+                    self.assertIsNone(m.value("BR2_PACKAGE_MESA3D_LLVM"))
+        for name in ("thimsy_v8_0", "thimsy_v8_0_release"):
+            self.assertTrue(self.merges[name].is_y("BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST"), name)
+        refs = {(f, s) for f, _, s in self.tree.config_references()}
+        self.assertIn(("package/thimsy-gpu-pack/Config.in", softpipe), refs)
+        self.assertNotIn(swrast, {s for _, s in refs})
+
     def test_qemu_kernel_fragment_meets_kernel_critical(self):
         # The QEMU kernel is mainline's arm64 defconfig plus board/qemu-aarch64-virt/linux.d,
         # which thimsy-import's conformance check never sees: its fragments state every [all]
@@ -806,6 +831,119 @@ class Scratch(unittest.TestCase):
         empty = self.dir / "empty"
         empty.mkdir()
         self.assertIn("does not look like a Buildroot tree", self.check("--buildroot", str(empty))[2])
+
+    def test_buildroot_symbols_of_config_in_references(self):
+        # BUILD-6: thimsy-gpu-pack's option depended on a Mesa symbol Buildroot does not have,
+        # and the fragments' check never read Config.in files.
+        self.write("package/thimsy-foo/Config.in", textwrap.dedent("""\
+            config BR2_PACKAGE_THIMSY_FOO
+            \tbool "foo"
+            \tdepends on BR2_PACKAGE_MESA3D && !BR2_STATIC_LIBS # BR2_IN_A_COMMENT
+            \tselect BR2_PACKAGE_GONE
+            \thelp
+            \t  Names BR2_PACKAGE_IN_HELP, which is prose.
+
+            if BR2_PACKAGE_THIMSY_FOO
+            config BR2_PACKAGE_THIMSY_FOO_SOFT
+            \tbool "soft" if BR2_PACKAGE_PROMPT_GONE
+            \tdefault y if BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST
+            \tdepends on BR2_PACKAGE_THIMSY_FOO # ours
+            comment "needs BR2_PACKAGE_IN_A_STRING"
+            endif
+            """))
+        self.build()
+        refs = {s for _, _, s in defconfig.Tree(self.dir).config_references()}
+        self.assertEqual(refs, {"BR2_PACKAGE_MESA3D", "BR2_STATIC_LIBS", "BR2_PACKAGE_GONE",
+                                "BR2_PACKAGE_THIMSY_FOO", "BR2_PACKAGE_PROMPT_GONE",
+                                "BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST"})
+        br = self.dir / "buildroot"
+        upstream = ["BR2_aarch64", "BR2_GCC_VERSION_14_X", "BR2_KERNEL_HEADERS_6_12",
+                    "BR2_TARGET_ENABLE_ROOT_LOGIN", "BR2_ROOTFS_OVERLAY", "BR2_PACKAGE_MESA3D",
+                    "BR2_STATIC_LIBS", "BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE"]
+        br.mkdir()
+        (br / "Config.in").write_text("".join("config %s\n\tbool\n" % s for s in upstream))
+        (br / "Config.in.legacy").write_text("config BR2_PACKAGE_GONE\n\tbool\n")
+        code, _, err = self.check("--buildroot", str(br))
+        self.assertEqual(code, 1)
+        self.assertIn("package/thimsy-foo/Config.in:4: BR2_PACKAGE_GONE is a legacy symbol", err)
+        self.assertIn("package/thimsy-foo/Config.in:10: BR2_PACKAGE_PROMPT_GONE is not a symbol", err)
+        self.assertIn("package/thimsy-foo/Config.in:11: BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST is not a "
+                      "symbol of this Buildroot", err)
+        for fine in ("BR2_PACKAGE_MESA3D ", "BR2_STATIC_LIBS", "IN_HELP", "IN_A_COMMENT", "IN_A_STRING",
+                     "BR2_PACKAGE_THIMSY_FOO is"):
+            self.assertNotIn(fine, err)
+
+
+class VerifyConfig(unittest.TestCase):
+    """--verify-config: the values make defconfig dropped stop the build (BUILD-7)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="thimsy-verify-"))
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+
+    def files(self, defconfig_text, config_text):
+        d, c = self.dir / "defconfig", self.dir / ".config"
+        d.write_text(textwrap.dedent(defconfig_text), encoding="utf-8")
+        c.write_text(textwrap.dedent(config_text), encoding="utf-8")
+        return d, c
+
+    def verify(self, defconfig_text, config_text):
+        return run_main("--verify-config", *map(str, self.files(defconfig_text, config_text)))
+
+    DEFCONFIG = """\
+        BR2_aarch64=y
+        BR2_PACKAGE_MESA3D=y
+        BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST=y
+        BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST=y
+        BR2_JLEVEL=8
+        BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches"
+        # BR2_PACKAGE_MESA3D_LLVM is not set
+        BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches /dl/thimsy-src/hash"
+        """
+
+    def test_the_old_swrast_lines_are_caught(self):
+        code, _, err = self.verify(self.DEFCONFIG, """\
+            BR2_aarch64=y
+            BR2_PACKAGE_MESA3D=y
+            # BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE is not set
+            BR2_JLEVEL=17
+            BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THIMSY_PATH)/gpl/patches /dl/thimsy-src/hash"
+            BR2_PACKAGE_MESA3D_LLVM=y
+            """)
+        self.assertEqual(code, 1, err)
+        self.assertIn("defconfig:3: BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST=y was dropped: the .config has "
+                      "no BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST, so it is not a symbol of this Buildroot",
+                      err)
+        self.assertIn("defconfig:4: BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST=y was dropped", err)
+        self.assertIn("defconfig:5: BR2_JLEVEL=8 became BR2_JLEVEL=17 in the .config", err)
+        self.assertIn("warning: defconfig:7: BR2_PACKAGE_MESA3D_LLVM is not set there, but the .config "
+                      "has BR2_PACKAGE_MESA3D_LLVM=y", err)
+        # The last BR2_GLOBAL_PATCH_DIR wins, as in Kconfig: the first one is no error.
+        self.assertNotIn("GLOBAL_PATCH_DIR", err)
+        self.assertIn("3 value(s)", err)
+
+    def test_a_value_turned_off_by_a_dependency(self):
+        code, _, err = self.verify("BR2_PACKAGE_FOO=y\n", "# BR2_PACKAGE_FOO is not set\n")
+        self.assertEqual(code, 1)
+        self.assertIn("BR2_PACKAGE_FOO=y was dropped: the .config says it is not set", err)
+
+    def test_every_value_kept_passes(self):
+        config = self.DEFCONFIG.replace("SWRAST", "SOFTPIPE") + "BR2_EXTRA_DEFAULT=y\n"
+        code, _, err = self.verify(self.DEFCONFIG.replace("SWRAST", "SOFTPIPE"),
+                                   config.replace("# BR2_PACKAGE_MESA3D_LLVM is not set\n", ""))
+        self.assertEqual((code, err), (0, ""))
+
+    def test_missing_file_is_a_usage_error(self):
+        self.assertEqual(run_main("--verify-config", str(self.dir / "no"), str(self.dir / "none"))[0], 2)
+
+    def test_build_sh_runs_it_and_shows_the_warnings(self):
+        text = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertNotIn("defconfig >/dev/null", text)
+        self.assertIn('python3 /thimsy/tools/defconfig.py --verify-config /tmp/defconfig "$O/.config" || exit 1',
+                      text)
+        self.assertIn('grep -i "warning" /tmp/defconfig.log >&2', text)
+        # A real build keeps every download's hash check (G2d-7).
+        self.assertIn('grep -qx "BR2_DOWNLOAD_FORCE_CHECK_HASHES=y" "$O/.config" ||', text)
 
 
 if __name__ == "__main__":
