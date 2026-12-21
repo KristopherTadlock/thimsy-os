@@ -131,6 +131,16 @@ enum Cmd {
         #[arg(long)]
         install: bool,
     },
+    /// List a U-Boot FIT, or put a unit's own BL31 into it (decision 18):
+    /// --bl31 is an ELF, a FIT read from the unit, or an extract directory.
+    Bl31 {
+        /// The FIT (u-boot.itb or a uboot partition image).
+        fit: PathBuf,
+        #[arg(long)]
+        bl31: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Write thimsy/install.json (the preselected Linux profile) on a
     /// mounted data partition.
     Preseed {
@@ -381,6 +391,7 @@ fn main() {
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::Bl31 { fit, bl31, out } => cli::Command::Bl31 { fit, bl31, out },
         Cmd::Preseed {
             device,
             profile,

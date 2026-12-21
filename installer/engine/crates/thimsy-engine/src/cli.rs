@@ -4,9 +4,13 @@
 //! docs/protocol-samples) see the same lines the app does.
 
 use crate::catalog::{Catalog, InstallSupport};
+use crate::error::EngineError;
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, preseed, resolve, runlog, sdcard, storage, Reporter};
+use crate::Code;
+use crate::{
+    bl31, detect, drivers, flash, job, preseed, resolve, runlog, sdcard, storage, Reporter,
+};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -75,6 +79,12 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// Put a unit's own BL31 into a FIT (decision 18), or list a FIT.
+    Bl31 {
+        fit: PathBuf,
+        bl31: Option<PathBuf>,
+        out: Option<PathBuf>,
+    },
     /// Write the first-start preseed (thimsy/install.json) on a mounted
     /// data partition.
     Preseed {
@@ -122,7 +132,22 @@ impl Command {
                 | Command::SdcardWrite { .. }
                 | Command::Storage { .. }
                 | Command::Preseed { .. }
+                | Command::Bl31 { .. }
         )
+    }
+}
+
+/// Whether `out` would be written inside the folder `dir`: its folder (the
+/// current one for a bare file name, whose `parent()` is the empty path)
+/// is `dir` or below it.
+pub(crate) fn out_inside(out: &std::path::Path, dir: &std::path::Path) -> bool {
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    match (std::fs::canonicalize(parent), std::fs::canonicalize(dir)) {
+        (Ok(p), Ok(d)) => p.starts_with(&d),
+        _ => false,
     }
 }
 
@@ -351,6 +376,53 @@ fn dispatch(
         Command::Unlock { device } => {
             flash::unlock(&cat, &device, rep)?;
             out(json!({"type": "result", "ok": true}));
+        }
+        Command::Bl31 {
+            fit,
+            bl31: src,
+            out: out_path,
+        } => {
+            let blob = bl31::read_fit(&fit)?;
+            match (src, out_path) {
+                (Some(src), Some(out_path)) => {
+                    let same = |a: &std::path::Path, b: &std::path::Path| {
+                        std::fs::canonicalize(a)
+                            .ok()
+                            .is_some_and(|x| std::fs::canonicalize(b).ok().as_ref() == Some(&x))
+                    };
+                    let inside_src = src.is_dir() && out_inside(&out_path, &src);
+                    if same(&out_path, &fit) || same(&out_path, &src) || inside_src {
+                        return Err(EngineError::new(
+                            Code::BadInput,
+                            "--out must not overwrite the FIT or the BL31 source",
+                        )
+                        .into());
+                    }
+                    let segs = bl31::read_source(&src)?;
+                    let new = bl31::swap(&blob, &segs, Some(bl31::UBOOT_PARTITION_BYTES))?;
+                    crate::util::write_atomic(&out_path, &new)?;
+                    let sha = crate::util::sha256_file(&out_path, |_, _| {})?;
+                    if sha != crate::util::sha256_hex(&new) {
+                        return Err(EngineError::new(
+                            Code::VerifyFailed,
+                            "the written FIT did not read back as written",
+                        )
+                        .into());
+                    }
+                    out(json!({"type": "result", "ok": true, "out": out_path,
+                        "segments": segs.len(), "bytes": new.len(), "sha256": sha}));
+                }
+                (None, None) => {
+                    let bad = bl31::check_hashes(&blob)?;
+                    out(json!({"type": "result", "ok": bad.is_empty(),
+                        "images": bl31::describe(&blob)?, "hash_problems": bad}));
+                }
+                _ => {
+                    return Err(
+                        EngineError::new(Code::BadInput, "--bl31 and --out go together").into(),
+                    )
+                }
+            }
         }
         Command::Preseed {
             device,

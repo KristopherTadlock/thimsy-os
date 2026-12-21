@@ -25,9 +25,17 @@ Subcommands:
 
 SRC is one of: a BL31 ELF (rkbin's bin/rk35/rk3568_bl31_v*.elf); a FIT that
 holds BL31 images (a `uboot` partition read from a unit, or a u-boot.itb);
-or a directory written by `extract`. A Rockchip trust image ("BL3X", the
-legacy miniloader's trust.img) is refused with a message: whether a unit
-keeps its BL31 that way is a Phase 0 check (TODO.md, DEEPSLEEP).
+or a directory written by `extract`. A FIT source's BL31 images must each
+carry a hash node and every hash must verify, so a truncated or misread
+unit FIT is refused instead of being laundered into fresh hashes by
+`extract` or `swap`; `extract` records in bl31.json what its source was
+(`source_kind`) and whether those hashes were verified
+(`source_hashes_verified`), and an extract directory that does not record
+that (written by an older tool) is refused -- re-extract it. An ELF has no
+hashes to verify, and its extract records that honestly. A Rockchip trust
+image ("BL3X", the legacy miniloader's trust.img) is refused with a
+message: whether a unit keeps its BL31 that way is a Phase 0 check
+(TODO.md, DEEPSLEEP).
 
 The FIT's BL31 images are those with os = "arm-trusted-firmware" (binman's
 and Rockchip's make_fit_atf.py's atf-N). `swap` writes atf-1..atf-N from the
@@ -334,26 +342,58 @@ def default_config(configs: Node) -> Optional[Node]:
     return configs.children[0] if configs.children else None
 
 
+def image_hash_problems(blob: bytes, fdt_size: int, img: Node) -> List[str]:
+    """One image's hash nodes checked against its data; the problems found."""
+    data = image_data(blob, fdt_size, img)
+    bad: List[str] = []
+    for h in img.children:
+        if not h.name.startswith("hash"):
+            continue
+        algo = h.str("algo") or ""
+        want = h.get("value")
+        if want is None:
+            bad.append("%s/%s has no value" % (img.name, h.name))
+        else:
+            try:
+                got = hash_value(algo, data)
+            except InputError:
+                bad.append("%s/%s: hash algorithm %r is not supported" % (img.name, h.name, algo))
+            else:
+                if got != want:
+                    bad.append("%s/%s (%s) does not match" % (img.name, h.name, algo))
+    return bad
+
+
 def check_hashes(blob: bytes) -> List[str]:
     """Every image's hash nodes checked; the problems found (empty when all match)."""
     _root, size, _rsv, images, _configs = fit_parts(blob)
     bad: List[str] = []
     for img in images.children:
-        data = image_data(blob, size, img)
-        for h in img.children:
-            if not h.name.startswith("hash"):
-                continue
-            algo = h.str("algo") or ""
-            want = h.get("value")
-            if want is None:
-                bad.append("%s/%s has no value" % (img.name, h.name))
-            elif hash_value(algo, data) != want:
-                bad.append("%s/%s (%s) does not match" % (img.name, h.name, algo))
+        bad.extend(image_hash_problems(blob, size, img))
     return bad
 
 
 def fit_segments(blob: bytes) -> List[Segment]:
-    """The BL31 images of a FIT, the default configuration's firmware first."""
+    """The BL31 images of a FIT, the default configuration's firmware first.
+
+    Each BL31 image must carry at least one hash node and every hash must
+    verify: this is how a unit's BL31 is read back, and a bad read (wrong
+    offset, truncated pull, failing eMMC) must not be laundered into a
+    card or an extract directory whose fresh hashes bless corrupt
+    secure-world firmware. (The installer's Rust port checks the same.)"""
+    return _bl31_segments(blob, True)
+
+
+def fit_segments_raw(blob: bytes) -> List[Segment]:
+    """The BL31 images of a FIT `swap` just built, read back without the
+    hash rule: `swap` has already checked every hash node it wrote and
+    compares the segments byte for byte. A release FIT whose BL31 images
+    carry no hash node (the template's choice, which the new images follow)
+    must still swap; only a FIT read as a source must vouch for its BL31."""
+    return _bl31_segments(blob, False)
+
+
+def _bl31_segments(blob: bytes, verify: bool) -> List[Segment]:
     _root, size, _rsv, images, configs = fit_parts(blob)
     nodes = [n for n in images.children if is_bl31(n)]
     if not nodes:
@@ -363,6 +403,15 @@ def fit_segments(blob: bytes) -> List[Segment]:
     nodes.sort(key=lambda n: 0 if n.name == first else 1)
     out = []
     for n in nodes:
+        if verify:
+            if not any(h.name.startswith("hash") for h in n.children):
+                raise InputError("BL31 image %r has no hash node; refusing to trust it" % n.name)
+            bad = image_hash_problems(blob, size, n)
+            if bad:
+                raise InputError("the source FIT's BL31 does not verify: " + "; ".join(bad))
+        compression = n.str("compression")
+        if compression is not None and compression != "none":
+            raise InputError("BL31 image %r is compressed (%s); not handled" % (n.name, compression))
         load = n.num("load")
         if load is None:
             raise InputError("BL31 image %r has no load address" % n.name)
@@ -404,7 +453,10 @@ def elf_segments(blob: bytes) -> List[Segment]:
     return segs
 
 
-def read_extract(path: str) -> List[Segment]:
+def read_extract(path: str) -> Tuple[List[Segment], str]:
+    """Segments and the source kind the extract recorded ("fit",
+    "extract" or "elf"), so re-extracting preserves it: an ELF-sourced
+    extract re-extracted must not gain verified hashes it never had."""
     meta_path = os.path.join(path, EXTRACT_JSON)
     try:
         with open(meta_path, encoding="utf-8") as f:
@@ -413,6 +465,22 @@ def read_extract(path: str) -> List[Segment]:
         raise InputError("%s: %s" % (meta_path, e))
     if meta.get("format") != EXTRACT_FORMAT or not meta.get("segments"):
         raise InputError("%s: not a bl31_fit.py extract (format %d)" % (meta_path, EXTRACT_FORMAT))
+    # The segment sha256s below only prove the files match this index;
+    # they say nothing about the source the index was made from. That
+    # is what source_kind/source_hashes_verified record: a FIT (or an
+    # extract of one) whose BL31 hash nodes verified at extract time,
+    # or an ELF, which has no hashes to verify. An extract that does
+    # not record it was written before the extract step verified the
+    # source FIT, so its segments may be a bad read with fresh hashes:
+    # refused, re-extract from the source.
+    kind = meta.get("source_kind")
+    verified = meta.get("source_hashes_verified")
+    if not ((kind in ("fit", "extract") and verified is True)
+            or (kind == "elf" and verified is False)):
+        raise InputError(
+            "%s: this extract does not record a verified source "
+            "(source_kind/source_hashes_verified); re-extract it from "
+            "the unit's FIT or ELF with this tool" % meta_path)
     segs = []
     for s in meta["segments"]:
         name = str(s.get("file", ""))
@@ -423,22 +491,27 @@ def read_extract(path: str) -> List[Segment]:
         if hashlib.sha256(data).hexdigest() != s.get("sha256"):
             raise InputError("%s does not match the sha256 in %s" % (name, EXTRACT_JSON))
         segs.append(Segment(int(s["load"], 16), int(s["entry"], 16), data))
-    return segs
+    return segs, kind
 
 
-def read_source(path: str) -> List[Segment]:
-    """BL31 segments from an ELF, a FIT or an extract directory."""
+def read_source(path: str) -> Tuple[List[Segment], str]:
+    """BL31 segments from an ELF, a FIT or an extract directory, and
+    which of those it was ("elf", "fit" or "extract") -- what an
+    extract of this source records as its source_kind. A FIT's BL31
+    hashes and an extract's recorded verification are checked on the
+    way in (fit_segments, read_extract); an ELF has none to check."""
     if os.path.isdir(path):
-        return read_extract(path)
+        segs, kind = read_extract(path)
+        return segs, kind
     try:
         with open(path, "rb") as f:
             blob = f.read()
     except OSError as e:
         raise InputError(str(e))
     if blob[:4] == b"\x7fELF":
-        return elf_segments(blob)
+        return elf_segments(blob), "elf"
     if len(blob) >= 4 and struct.unpack(">I", blob[:4])[0] == FDT_MAGIC:
-        return fit_segments(blob)
+        return fit_segments(blob), "fit"
     if blob[:4] == b"BL3X":
         raise InputError("%s is a Rockchip trust image (BL3X); reading one is not written yet: "
                          "Phase 0 says whether a unit keeps its BL31 that way (TODO.md, DEEPSLEEP)"
@@ -446,7 +519,8 @@ def read_source(path: str) -> List[Segment]:
     raise InputError("%s is neither a BL31 ELF, a FIT nor an extract directory" % path)
 
 
-def write_extract(segs: Sequence[Segment], out: str, source_sha256: str) -> Dict[str, object]:
+def write_extract(segs: Sequence[Segment], out: str, source_sha256: str,
+                  source_kind: str) -> Dict[str, object]:
     os.makedirs(out, exist_ok=True)
     entries = []
     for i, s in enumerate(segs, 1):
@@ -458,7 +532,13 @@ def write_extract(segs: Sequence[Segment], out: str, source_sha256: str) -> Dict
                         "sha256": hashlib.sha256(s.data).hexdigest()})
     meta = {"format": EXTRACT_FORMAT,
             "comment": "A unit's own BL31 (decision 18): never commit or redistribute this directory.",
-            "source_sha256": source_sha256, "segments": entries}
+            "source_sha256": source_sha256, "source_kind": source_kind,
+            # fit_segments verified a FIT source's BL31 hash nodes and
+            # read_extract verified an extract source's record and
+            # segment hashes before this was written; an ELF has no
+            # hashes, recorded as not verified.
+            "source_hashes_verified": source_kind in ("fit", "extract"),
+            "segments": entries}
     with open(os.path.join(out, EXTRACT_JSON), "w", encoding="utf-8", newline="\n") as f:
         json.dump(meta, f, indent=2)
         f.write("\n")
@@ -569,7 +649,7 @@ def swap(blob: bytes, segs: Sequence[Segment], max_size: Optional[int] = UBOOT_P
     bad = check_hashes(out)
     if bad:
         raise CheckError("read-back: " + "; ".join(bad))
-    got = fit_segments(out)
+    got = fit_segments_raw(out)
     if [(s.load, s.entry, s.data) for s in got] != [(s.load, s.entry, s.data) for s in segs]:
         raise CheckError("read-back: the BL31 images are not the ones put in")
     return out
@@ -607,12 +687,12 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def cmd_extract(args: argparse.Namespace) -> int:
-    segs = read_source(args.src)
+    segs, source_kind = read_source(args.src)
     src_sha = ""
     if os.path.isfile(args.src):
         with open(args.src, "rb") as f:
             src_sha = hashlib.sha256(f.read()).hexdigest()
-    meta = write_extract(segs, args.out, src_sha)
+    meta = write_extract(segs, args.out, src_sha, source_kind)
     for s in meta["segments"]:  # type: ignore[union-attr]
         print("%s load %s entry %s %d bytes" % (s["name"], s["load"], s["entry"], s["size"]))
     return 0
@@ -621,7 +701,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
 def cmd_swap(args: argparse.Namespace) -> int:
     with open(args.fit, "rb") as f:
         blob = f.read()
-    segs = read_source(args.bl31)
+    segs, _source_kind = read_source(args.bl31)
     out = swap(blob, segs, None if args.max_size == 0 else args.max_size)
     tmp = args.out + ".tmp"
     with open(tmp, "wb") as f:
