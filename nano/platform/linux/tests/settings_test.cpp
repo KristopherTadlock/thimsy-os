@@ -205,8 +205,6 @@ TEST(LinuxSettingsRadios, UnsupportedWithoutTheSystemActions) {
     EXPECT_FALSE(settings->write(SettingSource::kGlobal, "wifi_on", "1"));
     EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "<unset>");
     EXPECT_TRUE(settings->supports(SettingSource::kProp, "persist.gammaos.nano.nav_sounds"));   // the rest stays
-    // The Default Browser pick (CU-BROWSER): Cog's emu:cog is stored here.
-    EXPECT_TRUE(settings->supports(SettingSource::kProp, "persist.gammaos.nano.browser_pkg"));
 }
 
 TEST_F(LinuxSettingsTest, UnknownKeysFailClosed) {

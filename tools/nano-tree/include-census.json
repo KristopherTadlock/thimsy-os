@@ -3512,6 +3512,7 @@
     "shim:compat/include/log/log.h"
    ],
    "conditional": [
+    "nano:platform/linux/settings.d/browser.inc",
     "nano:platform/linux/settings.d/colour.inc",
     "nano:platform/linux/settings.d/display.inc",
     "nano:platform/linux/settings.d/eq.inc",
@@ -4384,6 +4385,14 @@
     "gtest:gtest/gtest.h",
     "missing:display/SecondScreen.h",
     "missing:fake_kms.h"
+   ]
+  },
+  "platform/linux/tests/settings_browser_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/settings_colour_test.cpp": {

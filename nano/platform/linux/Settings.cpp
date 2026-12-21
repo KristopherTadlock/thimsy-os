@@ -63,6 +63,7 @@ constexpr const char kShownPanel[] = "panel";
 // screencal.* (the RK356x display controller,
 // baseparameter and the Rockchip composer), emu_sd (moves Android
 // emulators' files) and pspclock.freezeapp and pspclock.liveapp (the app under the clock).
+// browser_pkg (Default Browser) is settings.d/browser.inc's row, behind Cap::WebBrowser (CU-BROWSER).
 // rescue.always (System Settings > CPU Quick Menu) is in: thimsy-rescue, Linux's CPU Quick Menu
 // (docs/linux/overlay.md 8.1), reads it from the same store, as Android's nano-rescue does (D13c).
 constexpr const char* kNanoPreferences[] = {
@@ -70,7 +71,6 @@ constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.boot_sound",
     "persist.gammaos.nano.boot_to",
     "persist.gammaos.nano.brightness",
-    "persist.gammaos.nano.browser_pkg",   // Default Browser's pick (CU-BROWSER)
     "persist.gammaos.nano.cc.doubletapwake",
     "persist.gammaos.nano.cc.sleeptimeout",
     "persist.gammaos.nano.esde.settingstheme",
@@ -221,6 +221,9 @@ constexpr FragmentRow kFragmentRows[] = {
 #endif
 #if __has_include("settings.d/bfi.inc")
 #include "settings.d/bfi.inc"
+#endif
+#if __has_include("settings.d/browser.inc")
+#include "settings.d/browser.inc"
 #endif
 #if __has_include("settings.d/chords.inc")
 #include "settings.d/chords.inc"
