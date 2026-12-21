@@ -198,6 +198,31 @@ void main() {
     expect(engine.calls.last, contains('confirm-root-id=fake-root-1'));
   });
 
+  testWidgets('a failed re-preview spends the storage approval',
+      (tester) async {
+    // Like the card check: previewing again and failing must not
+    // leave the older preview preparable -- what is on the card now
+    // is not what that preview reported.
+    final engine = FakeEngine(step: Duration.zero);
+    final state = await toLinuxCard(tester, engine);
+    await tester.enterText(key('storage-root'), '/media/card');
+    await tester.pumpAndSettle();
+    await tap(tester, key('preview-storage'));
+    expect(state.storagePreviewed, isTrue);
+    expect(state.canPrepareStorage, isTrue);
+    engine.storageFailure = const ErrorEvent(
+      code: 'bad_input',
+      message: 'the card cannot be read',
+    );
+    await tap(tester, key('preview-storage'));
+    expect(state.storagePreviewed, isFalse);
+    expect(state.canPrepareStorage, isFalse);
+    expect(
+      tester.widget<FilledButton>(key('prepare-storage')).onPressed,
+      isNull,
+    );
+  });
+
   testWidgets('a same-size card swapped since the check is refused, '
       'and a swapped storage card too', (tester) async {
     final engine = FakeEngine(step: Duration.zero);

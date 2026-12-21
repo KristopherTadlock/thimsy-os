@@ -842,23 +842,30 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
     }
     // The preview binding: a real run repeats the identity the
     // preview reported, so a different card mounted at the same path
-    // in between is refused before anything is written to it.
-    let root_id = root_id(&opts.root);
-    if let Some(confirm) = &opts.confirm_root_id {
-        let ok = if confirm.is_empty() {
-            root_id.is_none()
-        } else {
-            root_id.as_deref() == Some(confirm.as_str())
-        };
-        if !ok {
-            return Err(EngineError::new(
-                Code::DriveChanged,
-                "that is not the card that was previewed; preview it again \
-                 before preparing storage",
-            )
-            .into());
+    // in between is refused before anything is written to it. Checked
+    // again after the inputs are walked (below), just before the
+    // first write: walking a large ROM folder is time enough to swap
+    // the card at the same path.
+    let check_root_id = |opts: &StorageOptions| -> Result<Option<String>> {
+        let id = root_id(&opts.root);
+        if let Some(confirm) = &opts.confirm_root_id {
+            let ok = if confirm.is_empty() {
+                id.is_none()
+            } else {
+                id.as_deref() == Some(confirm.as_str())
+            };
+            if !ok {
+                return Err(EngineError::new(
+                    Code::DriveChanged,
+                    "that is not the card that was previewed; preview it again \
+                     before preparing storage",
+                )
+                .into());
+            }
         }
-    }
+        Ok(id)
+    };
+    let root_id = check_root_id(opts)?;
     // Validate and walk every input before anything on the card changes:
     // a wrong folder must fail with the card untouched.
     let root_canon = std::fs::canonicalize(&opts.root)?;
@@ -906,6 +913,9 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         }
     }
     let mut record = load_record(&opts.root)?;
+    // The binding again, with the walk behind us and the first write
+    // ahead: the card at this path must still be the previewed one.
+    check_root_id(opts)?;
     let mut report = StorageReport {
         root_id,
         ..StorageReport::default()
@@ -1243,5 +1253,28 @@ mod tests {
         let err = prepare(&cat, &opts(&root), &rep).unwrap_err();
         assert!(err.to_string().contains("not a regular file"), "{err}");
         assert!(!root.join("ROMs").exists());
+    }
+
+    #[test]
+    fn a_different_card_than_previewed_is_refused() {
+        // The preview binding: repeating another card's root_id (or
+        // claiming the preview reported none when it reported one) is
+        // drive_changed before anything is written; repeating the
+        // preview's own id prepares.
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(&root).unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.dry_run = true;
+        let preview = prepare(&cat, &o, &rep).unwrap();
+        let mut o = opts(&root);
+        o.confirm_root_id = Some("some-other-card".to_string());
+        let err = prepare(&cat, &o, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged);
+        assert!(!root.join("ROMs").exists());
+        o.confirm_root_id = Some(preview.root_id.clone().unwrap_or_default());
+        prepare(&cat, &o, &rep).unwrap();
+        assert!(root.join("ROMs").is_dir());
     }
 }

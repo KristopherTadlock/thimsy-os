@@ -1331,12 +1331,11 @@ class AppState extends ChangeNotifier {
     // The real run repeats the previewed root's identity (empty when
     // the preview reported none); the preview itself binds to nothing.
     final confirmRootId = dryRun ? null : (_previewedStorageRootId ?? '');
-    // A real run spends the preview, like the card approval: preparing
+    // Every run spends the preview, like the card approval: a failed
+    // or cancelled re-preview leaves nothing preparable, and preparing
     // again needs a fresh preview of what is there now.
-    if (!dryRun) {
-      _previewedStorageKey = null;
-      _previewedStorageRootId = null;
-    }
+    _previewedStorageKey = null;
+    _previewedStorageRootId = null;
     String? orNull(String v) => v.trim().isEmpty ? null : v.trim();
     storageRun.reset();
     _linuxJobInvalidated();
