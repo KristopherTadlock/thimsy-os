@@ -12345,9 +12345,10 @@ void shaderApplyOverrides(const std::string& rawPreset) {
 // this preset's and the ones that differ from the preset's own (the meta on disk) are saved into
 // it. Named as another preset's, they are that preset's, however this one came to be current, and
 // nothing is migrated. Where the launch policy runs it does this itself with the meta the compile
-// just wrote (ShadeCompile.h); this is the menu's copy for the builds with no driver (Android,
-// whose SurfaceFlinger publishes the meta) and for a preset being picked away from, whose values
-// would otherwise be overwritten by the next preset's.
+// just wrote (ShadeCompile.h); the menu runs it for the builds with no driver (Android, whose
+// SurfaceFlinger publishes the meta) and for a preset being picked away from, whose values would
+// otherwise be overwritten by the next preset's. Both share overrideMigrateText, and both empty
+// .shader_params when nothing in it differs.
 void shaderMigrateOverrides(const std::string& rawPreset) {
     const std::string canonical = shaderCanonicalPreset(rawPreset);
     if (canonical.empty()) return;
@@ -12366,27 +12367,14 @@ void shaderMigrateOverrides(const std::string& rawPreset) {
     if (!shaderReadSmallFile(gsMetaPath(), &meta) || !shaderReadSmallFile(gsValsPath(), &values) ||
         values.empty())
         return;
-    std::vector<gs_override_entry> entries;
-    size_t s = 0;
-    while (s < meta.size()) {
-        size_t e = meta.find('\n', s);
-        if (e == std::string::npos) e = meta.size();
-        gs_param_meta m;
-        if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
-            gs_override_entry entry{};
-            memcpy(entry.id, m.id, sizeof(entry.id));
-            entry.initial = entry.value = m.initial;
-            entry.decimals = m.decimals;
-            entries.push_back(entry);
-        }
-        s = e + 1;
+    // The launch policy's own migration (ShadeCompile.h), with its rule for .shader_params: emptied
+    // when nothing in it differs, so it is not migrated again.
+    std::string out;
+    if (thimsy::shade::overrideMigrateText(meta, values, canonical, &out) == 0) {
+        shaderWriteValues("", canonical);
+        return;
     }
-    if (gs_override_migrate(values.data(), values.size(), entries.data(), (int)entries.size()) == 0) return;
-    const int need = gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), nullptr, 0);
-    if (need <= 0) return;
-    std::string out((size_t)need + 1, '\0');
-    gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
-    out.resize((size_t)need);
+    if (out.empty()) return;
     mkdir(gsDir(), 0775);
     mkdir(gsParamsDir(), 0775);
     shaderWriteAtomic(path, out);
@@ -12457,31 +12445,42 @@ void NanoMenu::shaderLoadParams() {
     }
 }
 
-// Read /data/media/0/GammaShader/.shader_param_meta (id|desc|initial|min|max|step),
-// then overlay any current overrides from .shader_params (id=value), both by the shared readers.
-// The values are overlaid only while they are the current preset's: the owner file
-// (.shader_params.preset) names whose they are, and a preset changed by another route
-// (the Settings tree's row) while a compile runs leaves the previous preset's values
-// there, which a slider confirm would otherwise save into the new preset's override
-// file. The meta's rows are still offered at the preset's own values: on Android
-// SurfaceFlinger publishes the meta and nothing rewrites the owner, so refusing the
-// rows too could hide them for good. No owner file is the legacy case (before it
-// existed): the values are this preset's, as the migration reads them. An owner
-// there but unreadable: whose is unknown, and
-// nothing is overlaid.
+// Read /data/media/0/GammaShader/.shader_param_meta (id|desc|initial|min|max|step), then
+// overlay this preset's saved values, both by the shared readers. Which values those are is the
+// shared rule's (gs_param_rows_source, GlobalShaderModel.h): .shader_params while its owner file
+// (.shader_params.preset) names this preset or is absent (the legacy case); otherwise, or with no
+// .shader_params to read whole, the preset's own override file, so the rows hold its whole set and
+// a slider confirm writes them all back, never the meta's defaults over its saved values. With an
+// override file there but unreadable or not this preset's valid file, no rows are offered (the
+// submenu shows them as still loading) until Reset deletes it, a pick of the preset rewrites
+// .shader_params from it (a bad file as none), or, where Nano launches the compile (Linux), the
+// launch policy's next publish names .shader_params as this preset's (applyOverrides writes them
+// empty for a bad file) and the rows come back at the defaults. The rows are otherwise still
+// offered: on Android SurfaceFlinger publishes the meta and nothing rewrites the owner, so
+// refusing them whenever the owner names another preset could hide them for good. The meta
+// itself is this preset's or absent: the menu's pick removes it, and where Nano launches the
+// compile the launch policy removes it on any change of preset and before each compile.
 void NanoMenu::loadShaderParamMeta() {
     mShaderParams.clear();
     const std::string canonical = shaderCanonicalPreset(
         readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", ""));
     mShaderParamsPreset = canonical;
-    bool overlay = !canonical.empty();
-    std::string owner;
-    if (shaderReadSmallFile(gsValsPresetPath(), &owner)) {
-        if (!gs_param_values_preset_is(owner.data(), owner.size(), canonical.c_str()))
-            overlay = false;   // the previous preset's values, not this one's
-    } else {
-        struct stat ost;
-        if (stat(gsValsPresetPath(), &ost) == 0) overlay = false;
+    // A file as the shared rule needs it: read whole, absent, or there but not readable whole.
+    auto readState = [](const std::string& path, std::string* text) {
+        if (shaderReadSmallFile(path, text)) return GS_ROWS_FILE_READ;
+        struct stat st;
+        return stat(path.c_str(), &st) == 0 ? GS_ROWS_FILE_BAD : GS_ROWS_FILE_ABSENT;
+    };
+    std::string owner, values, ovr;
+    const gs_rows_file ownerState = readState(gsValsPresetPath(), &owner);
+    const gs_rows_file valuesState = readState(gsValsPath(), &values);
+    const gs_rows_file ovrState = canonical.empty() ? GS_ROWS_FILE_ABSENT
+                                                    : readState(shaderOverridePath(canonical), &ovr);
+    const gs_rows_source source = gs_param_rows_source(canonical.c_str(), ownerState, owner.data(), owner.size(),
+                                                       valuesState, ovrState, ovr.data(), ovr.size());
+    if (source == GS_ROWS_HIDE) {
+        mShaderParamsPreset.clear();
+        return;
     }
     FILE* f = fopen(gsMetaPath(), "r");
     if (!f) return;
@@ -12497,19 +12496,19 @@ void NanoMenu::loadShaderParamMeta() {
         mShaderParams.push_back(sp);
     }
     fclose(f);
-    // Overlay current overrides: the value the chains use, unclamped, as they read it.
-    FILE* v = overlay ? fopen(gsValsPath(), "r") : nullptr;
-    if (v) {
-        std::string text;
-        size_t got;
-        while ((got = fread(line, 1, sizeof(line), v)) > 0) text.append(line, got);
-        fclose(v);
-        size_t pos = 0;
-        char id[GS_PARAM_ID_MAX];
-        float val = 0.0f;
-        while (gs_param_values_next(text.data(), text.size(), &pos, id, sizeof(id), &val))
-            for (auto& sp : mShaderParams) if (sp.id == id) { sp.cur = val; break; }
+    if (source == GS_ROWS_OVERRIDE) {
+        std::string text(ovr.size() + 1, '\0');
+        const int n = gs_override_values_text(ovr.data(), ovr.size(), canonical.c_str(), &text[0], text.size());
+        values.assign(text.data(), n > 0 ? (size_t)n : 0);
+    } else if (source != GS_ROWS_VALUES) {
+        return;   // the defaults
     }
+    // The id=value lines over the rows: the value the chains use, unclamped, as they read it.
+    size_t pos = 0;
+    char id[GS_PARAM_ID_MAX];
+    float val = 0.0f;
+    while (gs_param_values_next(values.data(), values.size(), &pos, id, sizeof(id), &val))
+        for (auto& sp : mShaderParams) if (sp.id == id) { sp.cur = val; break; }
 }
 
 // Rewrite .shader_params with EVERY custom param as id=value (native reloads on mtime).
@@ -12527,8 +12526,7 @@ void NanoMenu::writeShaderParams() {
         gs_param_values_line(p.id.c_str(), p.cur, p.dec, line, sizeof(line));
         text += line;
     }
-    shaderWriteValues(text, shaderCanonicalPreset(
-        readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "")));
+    shaderWriteValues(text, mShaderParamsPreset);   // the preset checked above, not a re-read
 }
 
 // Save the custom preset's values in its override file (9.6), on a slider's confirm: only the

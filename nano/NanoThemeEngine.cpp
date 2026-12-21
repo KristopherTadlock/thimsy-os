@@ -2352,6 +2352,11 @@ void NanoMenu::esdeEnsureGamelistLoaded(int sysIdx, int mode) {
         const std::string sysName = esdeCanonSystemName(sys.romDir, sys.shortname);
         if (!sysName.empty()) paths.push_back(esdeDataDir() + "/gamelists/" + sysName + "/gamelist.xml");
     }
+    // W40-D10: the platform's own gamelist for this folder (Linux's PortMaster ports, each port's
+    // gameinfo.xml merged in) first, so ES-DE's entries, read after it, win for a game both list.
+    // None on Android, where this adds only platformGamelistFor's empty-map check.
+    const std::string platformGl = platformGamelistFor(sysIdx);
+    if (!platformGl.empty()) paths = android::esdesys::gamelistsInReadOrder(paths, platformGl);
     if (paths.empty() || sys.roms.empty()) return;
     // Parse again when a file changes (or appears) or the system's games change, checked every
     // few seconds.
@@ -2394,6 +2399,19 @@ NanoMenu::EsdeGamelistInput NanoMenu::esdeGamelistInput(int sysIdx, const std::s
     const auto& sys = mXmbSystems[sysIdx];
     EsdeGamelistInput in;
     in.path = path;
+    // The platform's own gamelist (W40-D10) is for every game of the system, its <path>s relative
+    // to its own folder, not to an ES-DE folder.
+    if (path == platformGamelistFor(sysIdx)) {
+        for (const auto& r : sys.roms) {
+            const std::string rel = android::esdesys::gamelistRelPath(path, r);
+            if (!rel.empty()) in.byRel[rel] = r;
+            const size_t rs = r.find_last_of('/');
+            const std::string b = rs == std::string::npos ? r : r.substr(rs + 1);
+            in.byBase[b] = r;
+            in.baseCount[b]++;
+        }
+        return in;
+    }
     // In store mode one gamelist per ES-DE folder: a system with folders of two ES-DE names has two,
     // each for the games in its folders.
     std::vector<std::pair<std::string, bool>> roots;   // hiddenKey(root), its gamelist is this one
@@ -2423,6 +2441,16 @@ NanoMenu::EsdeGamelistInput NanoMenu::esdeGamelistInput(int sysIdx, const std::s
         in.baseCount[b]++;
     }
     return in;
+}
+
+// The platform's own gamelist.xml for the system's folder (W40-D10, NanoMenu::platformSystemsAdd),
+// or "" (always on Android).
+std::string NanoMenu::platformGamelistFor(int sysIdx) const {
+    if (mPlatformGamelists.empty() || sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return std::string();
+    std::string key = mXmbSystems[sysIdx].romDir;
+    for (char& c : key) c = (char)tolower((unsigned char)c);
+    auto it = mPlatformGamelists.find(key);
+    return it == mPlatformGamelists.end() ? std::string() : it->second;
 }
 
 // Finished gamelists into the metadata cache (render thread, once a frame and when waited for).

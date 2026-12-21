@@ -2387,10 +2387,10 @@ index 00000000000..0cdb64c7460
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
 new file mode 100644
-index 00000000000..aedca457de6
+index 00000000000..241d1177cc8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/ShadeCompile_test.cpp
-@@ -0,0 +1,1032 @@
+@@ -0,0 +1,1111 @@
 +// The shared launch policy of thimsy-shaderc (nano/shade/ShadeCompile.h; slang-global-shaders.md
 +// 4.9 to 4.11): the lookup that reuses a bundle without hashing, the mapping from how shaderc ended
 +// to what Nano and the runners are told, and the moments, one compile at a time. A fake ShadeIo
@@ -2849,6 +2849,24 @@ index 00000000000..aedca457de6
 +              std::string(kPreset) + "\n");
 +}
 +
++TEST(ShadeCompile, TheMigrationTextIsOneCopyForTheMenuAndTheLaunchPolicy) {
++    // overrideMigrateText: the menu's migration (Android, and a preset picked away from) and the
++    // launch policy's give the same file, and the same answer for .shader_params.
++    const std::string meta = "CURV|Curvature|0.5|0|1|0.05\nSCAN|Scanlines|1.0|0|2|0.1\n";
++    std::string out = "stale";
++    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.75\nSCAN=1.0\nGONE=3.0\n", kPreset, &out), 1);
++    EXPECT_EQ(out, overrideText(kPreset, "param CURV 0.75\n"));
++    // Nothing differs (at the meta's decimals): 0, no text, and the callers empty .shader_params.
++    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.501\nSCAN=1.0\n", kPreset, &out), 0);
++    EXPECT_TRUE(out.empty());
++    // No meta lines: nothing can differ.
++    EXPECT_EQ(overrideMigrateText("", "CURV=0.75\n", kPreset, &out), 0);
++    // A preset path a preset line cannot hold: the values differ but no file can be written, so
++    // the callers leave .shader_params as it is rather than lose them.
++    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.75\n", "/user/bad\npath.slangp", &out), 1);
++    EXPECT_TRUE(out.empty());
++}
++
 +TEST(ShadeCompile, AnotherPresetsValuesAreNeverMigratedIntoThisOne) {
 +    // The preset was changed by a route that does not write .shader_params (the Settings tree's
 +    // shader_custom_preset row, a restored backup): the values still hold the previous preset's
@@ -3072,6 +3090,67 @@ index 00000000000..aedca457de6
 +    ASSERT_EQ(io.spawned.size(), 2u);
 +    EXPECT_EQ(io.spawned[1].preset, other);
 +    EXPECT_EQ(io.props[kCompileKey], "compiling");
++}
++
++TEST(ShadeCompile, APresetPickedDuringACompileRemovesTheOldMeta) {
++    // The Settings tree's row changes the preset while the previous one compiles: its
++    // .shader_param_meta and .shader_target are not the new preset's, so they go at once, and the
++    // Parameters rows wait for the new preset's own rather than offer the old list under its name
++    // (a slider confirm would save the new preset's override file from the old ids). The old
++    // compile, still running, writes its meta again before it ends: removed again when the new
++    // preset's compile starts, and a new preset that fails to parse leaves none.
++    FakeIo io;
++    customOn(io);
++    io.put(kPreset, "shaders = 1\n");
++    const std::string other = "/user/GammaShader/lcd.slangp";
++    io.put(other, "shaders = 1\n");
++    const std::string meta = std::string(kUser) + "/" + GS_PARAM_META_FILE;
++    const std::string target = std::string(kUser) + "/" + GS_TARGET_FILE;
++    ShadeLauncher l(io, config());
++    l.moment(Moment::PresetPicked, true);
++    ASSERT_TRUE(l.running());
++    io.put(meta, "CURV|Curvature|0.5|0|1|0.05\n");  // shaderc parsed the first preset
++    io.put(target, "surface default\n");
++    io.props[kPresetKey] = other;
++    l.moment(Moment::PresetPicked, true);
++    EXPECT_FALSE(io.has(meta));
++    EXPECT_FALSE(io.has(target));
++    EXPECT_EQ(io.spawned.size(), 1u);  // waits for the first to end
++    io.put(meta, "CURV|Curvature|0.5|0|1|0.05\n");  // the first compile wrote it before it ended
++    cached(io, kKeyA);
++    io.put(kStatus, "ok\n");
++    l.ended(exited(0));
++    ASSERT_EQ(io.spawned.size(), 2u);
++    EXPECT_EQ(io.spawned[1].preset, other);
++    EXPECT_FALSE(io.has(meta));
++    io.put(kStatus, "parse_fail\nlcd.slangp:1: shader0 is missing\n");
++    l.ended(exited(1));
++    EXPECT_EQ(io.props[kCompileKey], "parse_fail");
++    EXPECT_FALSE(io.has(meta));
++    EXPECT_FALSE(io.has(target));
++}
++
++TEST(ShadeCompile, AReuseWithNoParameterListLeavesNoOtherPresetsList) {
++    // A cached bundle with no param_meta: the meta on disk was the previous preset's, so it goes
++    // rather than stand as this one's; the same for the target when the manifest cannot say it.
++    FakeIo io;
++    customOn(io);
++    cached(io, kKeyA);
++    io.removeFile(std::string(kCache) + "/" + kKeyA + "/param_meta");
++    io.put(std::string(kUser) + "/" + GS_PARAM_META_FILE, "OLD|Old|1|0|2|1\n");
++    io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
++    ShadeLauncher l(io, config());
++    l.moment(Moment::Boot, true);
++    EXPECT_TRUE(io.spawned.empty());
++    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
++    EXPECT_FALSE(io.has(std::string(kUser) + "/" + GS_PARAM_META_FILE));
++    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_TARGET_FILE), "surface default\n");
++    // A manifest with no target: no bundle, and no other preset's target file either.
++    io.put(std::string(kCache) + "/" + kKeyA + "/manifest", "thimsy-bundle 2\n", 110 * kSec);
++    io.put(std::string(kUser) + "/" + GS_TARGET_FILE, "composition preset\n");
++    l.moment(Moment::PresetPicked, true);
++    EXPECT_EQ(io.props[kCompileKey], "compile_fail");
++    EXPECT_FALSE(io.has(std::string(kUser) + "/" + GS_TARGET_FILE));
 +}
 +
 +TEST(ShadeCompile, TurningTheShaderOffClearsWhatWasPublished) {
@@ -6513,10 +6592,10 @@ index 00000000000..0afdc69124d
 +TEST(ShadeBundle, CompilesAsC11) { EXPECT_EQ(1, shade_bundle_c11_check()); }
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
 new file mode 100644
-index 00000000000..fbc50e1c6fc
+index 00000000000..0a33e9d10c3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShaderOverride_test.cpp
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,287 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -6759,6 +6838,50 @@ index 00000000000..fbc50e1c6fc
 +    EXPECT_TRUE(format(e).empty());
 +    strcpy(e[1].id, "_SCANLINE_WEIGHT2");
 +    EXPECT_NE(format(e).find("param _SCANLINE_WEIGHT2 2.0\n"), std::string::npos);
++}
++
++// Where the Parameters rows take their values from (gs_param_rows_source): the menu's rule, so a
++// slider confirm always writes back the preset's whole set of values, never the meta's defaults
++// over its saved ones or another preset's values into its file.
++TEST(ShaderOverride, TheRowsTakeThisPresetsValuesOrItsOwnFile) {
++    const std::string mine = std::string(kPreset) + "\n";
++    const std::string other = "/data/media/0/GammaShader/crt/other.slangp\n";
++    const std::string ovr = format(entries());
++    const std::string otherOvr = format(entries(), "/data/media/0/GammaShader/crt/other.slangp");
++    auto source = [](const char* canonical, gs_rows_file ownerState, const std::string& owner,
++                     gs_rows_file valuesState, gs_rows_file ovrState, const std::string& ovrText) {
++        return gs_param_rows_source(canonical, ownerState, owner.data(), owner.size(), valuesState, ovrState,
++                                    ovrText.data(), ovrText.size());
++    };
++    // The owner file names this preset: .shader_params is its set (the override file aside).
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_VALUES);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_VALUES);
++    // No owner file (from before it existed): the values are this preset's, as the migration reads them.
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_VALUES);
++    // The owner names another preset (the Settings tree's row changed it): never its values.
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_OVERRIDE);
++    // ... and a bad override file (another preset's copied over it, or unreadable) hides the rows.
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, otherOvr), GS_ROWS_HIDE);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, "garbage\n"),
++              GS_ROWS_HIDE);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, other, GS_ROWS_FILE_READ, GS_ROWS_FILE_BAD, ""), GS_ROWS_HIDE);
++    // An owner file there but unreadable says nothing: not the values, the override file instead.
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_BAD, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_BAD, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_OVERRIDE);
++    // This preset's, but no .shader_params to read whole (deleted, or over the limit): the
++    // override file too, the defaults alone not being the whole set.
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_ABSENT, GS_ROWS_FILE_READ, ovr), GS_ROWS_OVERRIDE);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, mine, GS_ROWS_FILE_BAD, GS_ROWS_FILE_BAD, ""), GS_ROWS_HIDE);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_ABSENT, GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
++    // A preset path with a trailing \r\n in the owner file is still this preset's; a prefix is not.
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, std::string(kPreset) + "\r\n", GS_ROWS_FILE_READ,
++                     GS_ROWS_FILE_ABSENT, ""), GS_ROWS_VALUES);
++    EXPECT_EQ(source(kPreset, GS_ROWS_FILE_READ, std::string(kPreset).substr(0, 20) + "\n", GS_ROWS_FILE_READ,
++                     GS_ROWS_FILE_ABSENT, ""), GS_ROWS_DEFAULTS);
++    // The preset is gone: the defaults, which no confirm saves (the menu names no preset then).
++    EXPECT_EQ(source("", GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_DEFAULTS);
++    EXPECT_EQ(source(nullptr, GS_ROWS_FILE_ABSENT, "", GS_ROWS_FILE_READ, GS_ROWS_FILE_READ, ovr), GS_ROWS_DEFAULTS);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercCorpus_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercCorpus_test.cpp
 new file mode 100644
