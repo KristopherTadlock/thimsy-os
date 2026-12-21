@@ -21,43 +21,84 @@ cd "$PM_CONTROL" || exit 1
 # died over (or that were copied in by hand) are listed even if this run
 # never gets to its own merge; after, because the GUI may have installed
 # or removed ports. A merge failure never hides the GUI's own result.
+#
+# A close (TERM/INT/HUP) is noted, not obeyed on the spot: while the GUI
+# runs it is forwarded to the GUI as TERM and the wait below resumes until
+# the GUI is really gone, so the after-GUI merge still runs. Before the
+# GUI, a noted close means the GUI is never started (see below).
 gui=
-forward_term() {
+pending_close=
+note_close() {
+	pending_close=$1
 	[ -n "$gui" ] && kill -TERM "$gui" 2>/dev/null
 	return 0
 }
-merge_gamelist() {
-	# The merge itself ignores TERM/INT/HUP: the stage's close sends TERM to
-	# the whole group, and its second group TERM (3 s after the first, on
-	# the hotkey/session close) would otherwise land while python is in the
-	# foreground after the GUI and kill the merge half-done. Python inherits
-	# the ignored dispositions. `close now`'s SIGKILL still cuts it; the
-	# next start's before-GUI merge covers that. The forwarding trap goes
-	# back up after, so a TERM while the GUI runs still reaches it.
-	trap '' TERM INT HUP
-	python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
-	trap forward_term TERM INT HUP
+arm_close_traps() {
+	trap 'note_close TERM' TERM
+	trap 'note_close INT' INT
+	trap 'note_close HUP' HUP
 }
-merge_gamelist
-# The GUI runs in the background under a trap, not in the foreground with
+merge_gamelist() {
+	if [ "$1" = after ]; then
+		# The after-GUI merge ignores TERM/INT/HUP: the stage's close
+		# sends TERM to the whole group, and its second group TERM
+		# (3 s after the first, on the hotkey/session close) would
+		# otherwise land while python is in the foreground after the
+		# GUI and kill the merge half-done. Python inherits the
+		# ignored dispositions. `close now` (cgroup.kill at once)
+		# kills this shell with the GUI, so the after-GUI merge never
+		# runs; the next start's before-GUI merge lists those ports.
+		trap '' TERM INT HUP
+		python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+		arm_close_traps
+	else
+		# The before-GUI merge does not ignore them: a close during
+		# start-up must not be swallowed and launch PortMaster
+		# anyway, to be killed by the stage seconds later. A group
+		# TERM kills python itself (its write is a rename, so the
+		# list is the old one or the new one, and the next start
+		# merges again); a TERM to this shell alone is noted once
+		# python finishes. Either way pending_close is set and the
+		# GUI below is not started.
+		python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+	fi
+}
+arm_close_traps
+merge_gamelist before
+if [ -n "$pending_close" ]; then
+	# Closed before the GUI ever started: die by the signal that
+	# closed us, as an untrapped shell would have.
+	trap - TERM INT HUP
+	kill -"$pending_close" $$
+	exit 1
+fi
+# The GUI runs in the background under the trap, not in the foreground with
 # this shell waiting on it untrapped: closing the app sends SIGTERM to the
 # whole process group (thimsy-stage), and an untrapped non-interactive
 # bash dies on it at once, so the merge after the GUI would never run and
 # ports installed in that session would stay unlisted. Trapped, the TERM
 # is forwarded to the GUI (it already has the group's; a TERM sent to this
 # shell alone still reaches it), the wait resumes until the GUI is really
-# gone, and the merge runs. Through the merge itself TERM is ignored
+# gone, and the merge runs. Through that merge itself TERM is ignored
 # (merge_gamelist above), so the stage's second group TERM cannot cut
-# python either; only the stage's SIGKILL escalation can, and the next
-# start's merge before the GUI covers that.
-trap forward_term TERM INT HUP
+# python either; only the stage's SIGKILL (the ladder's last step, or
+# close now, where this merge never starts) can stop it; the next start's
+# merge before the GUI covers that.
 /bin/bash ./PortMaster.sh &
 gui=$!
+# A close noted between the check above and the fork never reached the
+# GUI (gui was still empty, and the group's TERM came before it existed):
+# forward it now, or PortMaster would show until the stage's second TERM.
+[ -n "$pending_close" ] && kill -TERM "$gui" 2>/dev/null
+# Wait again only while a trapped close cut the wait short (status above
+# 128) and the GUI is still there. Once bash has reported the GUI's status
+# a further wait answers 127 at once, and kill -0 alone could then spin on
+# a reused PID for as long as that process lives.
 while :; do
 	wait "$gui"
 	rc=$?
-	kill -0 "$gui" 2>/dev/null || break
+	[ "$rc" -gt 128 ] && kill -0 "$gui" 2>/dev/null || break
 done
 gui=
-merge_gamelist
+merge_gamelist after
 exit $rc

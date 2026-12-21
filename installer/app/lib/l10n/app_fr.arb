@@ -214,5 +214,10 @@
   "connectNowTitle": "Branchez votre {device} maintenant",
   "waitingForDevice": "Le programme d'installation attend votre {device} jusqu'à 5 minutes. Rien n'a encore été écrit.",
   "macAccessoryTitle": "Sur un Mac, autorisez l'accessoire tout de suite",
-  "macAccessoryBody": "La première fois que votre {device} se connecte, macOS peut demander « Autoriser l'accessoire à se connecter ? ». Le mode téléchargement ne dure que quelques secondes : cliquez donc tout de suite sur « Autoriser ». Vous pouvez aussi le régler à l'avance : dans Réglages Système, Confidentialité et sécurité, réglez « Autoriser les accessoires à se connecter » sur « Automatiquement si déverrouillé »."
+  "macAccessoryBody": "La première fois que votre {device} se connecte, macOS peut demander « Autoriser l'accessoire à se connecter ? ». Le mode téléchargement ne dure que quelques secondes : cliquez donc tout de suite sur « Autoriser ». Vous pouvez aussi le régler à l'avance : dans Réglages Système, Confidentialité et sécurité, réglez « Autoriser les accessoires à se connecter » sur « Automatiquement si déverrouillé ».",
+  "errTitleDriveProtected": "Impossible d'écrire sur ce lecteur",
+  "errTitleDriveTooSmall": "Cette carte est trop petite",
+  "errTitleDriveChanged": "Le lecteur a changé",
+  "errTitleWriteFailed": "L'écriture de la carte a échoué",
+  "errTitleVerifyFailed": "La carte n'a pas réussi sa vérification"
 }

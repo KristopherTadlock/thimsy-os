@@ -39,7 +39,7 @@ class DockGhost(dual.Sections):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         work = tempfile.mkdtemp(prefix="thimsy-dockghost-")
         try:
-            patch = util.slurp(arrangement.PATCH, text=True)
+            patch = util.thimsy_patch(text=True)
             sources = []
             for rel in (REL_GHOST, REL_CHECK):
                 text = arrangement.new_file(patch, rel)
@@ -55,7 +55,7 @@ class DockGhost(dual.Sections):
             util.rmtree(work)
 
     def test_nano_and_system_server_agree_on_the_property(self):
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         ghost = arrangement.new_file(patch, REL_GHOST)
         self.assertIsNotNone(ghost)
         self.assertEqual(monaudio.java_constant(ghost, "ALT_PROP"), PROP)
@@ -107,7 +107,7 @@ class DockGhost(dual.Sections):
         self.assertEqual(re.findall(r"SystemProperties\.set\(([A-Za-z_.]+)", block),
                          ["GammaosDockGhost.GHOST_PROP", "GammaosDockGhost.GHOST_PROP"])
         self.assertNotRegex(block, r"persist\.gammaos\.display")
-        ghost = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), REL_GHOST)
+        ghost = arrangement.new_file(util.thimsy_patch(text=True), REL_GHOST)
         self.assertIsNotNone(ghost)
         self.assertNotIn("SystemProperties", ghost)
 

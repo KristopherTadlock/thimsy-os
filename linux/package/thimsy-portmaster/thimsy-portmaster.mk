@@ -15,7 +15,8 @@
 # image's builds from source stand in for the ones PortMaster needs:
 # - gptokeyb, gptokeyb2 and libinterpose (GPL-2.0): thimsy-gptokeyb and
 #   thimsy-gptokeyb2;
-# - 7zzs (7-Zip, LGPL-2.1 with the unRAR restriction): Buildroot's 7zip (7zz);
+# - 7zzs (7-Zip, LGPL-2.1 with the unRAR restriction): Buildroot's p7zip, its
+#   7za (Buildroot 2026.08.2 has no 7zip package; BUILD-10);
 # - oga_controls (no licence stated), and retrodeck/ and muos/ (other systems'
 #   GPL mount tools): not needed here.
 # Builds for other machines (.armhf, .x86_64, libs.x86_64) are left out too.

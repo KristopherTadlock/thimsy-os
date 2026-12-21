@@ -19,6 +19,7 @@
 #include <ctype.h>
 #include <string.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace android {
@@ -183,6 +184,23 @@ std::vector<std::string> esdeKeysForLabel(const std::string& esdeName, const std
     for (auto& c : esdeSystemCommands(esdeName))
         if (c.label == label) return std::move(c.keys);
     return {};
+}
+
+std::vector<std::string> gamelistsInReadOrder(const std::vector<std::string>& esdeGamelists,
+                                              const std::string& platformGamelist) {
+    std::vector<std::string> out;
+    if (!platformGamelist.empty()) out.push_back(platformGamelist);
+    for (const auto& p : esdeGamelists)
+        if (!p.empty() && std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+    return out;
+}
+
+std::string gamelistRelPath(const std::string& gamelistPath, const std::string& rom) {
+    const size_t sl = gamelistPath.find_last_of('/');
+    if (sl == std::string::npos) return std::string();
+    const std::string dir = gamelistPath.substr(0, sl + 1);
+    if (rom.size() <= dir.size() || rom.compare(0, dir.size(), dir) != 0) return std::string();
+    return rom.substr(dir.size());
 }
 
 }  // namespace esdesys

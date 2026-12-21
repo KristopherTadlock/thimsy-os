@@ -214,5 +214,10 @@
   "connectNowTitle": "Conecta ahora tu {device}",
   "waitingForDevice": "El instalador espera tu {device} hasta 5 minutos. Todavía no se ha escrito nada.",
   "macAccessoryTitle": "En un Mac, permite el accesorio enseguida",
-  "macAccessoryBody": "La primera vez que tu {device} se conecte, puede que macOS pregunte «¿Permitir que se conecte el accesorio?». El modo de descarga solo dura unos segundos, así que haz clic en «Permitir» enseguida. O configúralo antes: en Ajustes del Sistema, Privacidad y seguridad, ajusta «Permitir que se conecten los accesorios» en «Automáticamente si está desbloqueado»."
+  "macAccessoryBody": "La primera vez que tu {device} se conecte, puede que macOS pregunte «¿Permitir que se conecte el accesorio?». El modo de descarga solo dura unos segundos, así que haz clic en «Permitir» enseguida. O configúralo antes: en Ajustes del Sistema, Privacidad y seguridad, ajusta «Permitir que se conecten los accesorios» en «Automáticamente si está desbloqueado».",
+  "errTitleDriveProtected": "No se puede escribir en esa unidad",
+  "errTitleDriveTooSmall": "Esa tarjeta es demasiado pequeña",
+  "errTitleDriveChanged": "La unidad ha cambiado",
+  "errTitleWriteFailed": "La escritura de la tarjeta ha fallado",
+  "errTitleVerifyFailed": "La tarjeta no ha superado su comprobación"
 }

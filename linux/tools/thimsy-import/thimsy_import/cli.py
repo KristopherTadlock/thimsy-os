@@ -31,7 +31,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from . import (configxml, devicejson, dts, emit, firmware, guards, inputplumber, kconfig, leds,
-               linuxmk, patches, quirks)
+               linuxmk, patches, quirks, refresh)
 from .options import Options, words
 from .rocknix import GuardStop, ImportError_, RocknixTree
 
@@ -80,6 +80,38 @@ def _provenance_after_spdx(text: str, line: str) -> str:
     if lines and "SPDX-License-Identifier" in lines[0]:
         return "\n".join([lines[0], line] + lines[1:])
     return line + "\n" + text
+
+
+_SPDX = re.compile(r"SPDX-License-Identifier:\s*(.+?)\s*(\*/)?\s*$")
+
+
+def _spdx_of(text: str) -> str:
+    """The licence a device-tree file states on its first line, else ROCKNIX's GPL-2.0."""
+    first = text.split("\n", 1)[0]
+    m = _SPDX.search(first)
+    if m:
+        return m.group(1)
+    return "GPL-2.0 (no SPDX line; ROCKNIX's licence)"
+
+
+def _refresh_series(args, res, series, version, sha256):
+    """BUILD-12: rewrite the patches that need fuzz on the pinned kernel tarball."""
+    tarball = Path(args.kernel_tarball)
+    top = "linux-%s" % version
+    if not tarball.is_file():
+        raise ImportError_("--kernel-tarball %s is not a file" % tarball)
+    if not tarball.name.startswith(top + ".tar."):
+        raise ImportError_("--kernel-tarball %s is not %s.tar.* (ROCKNIX's version)" % (tarball.name, top))
+    got = refresh.sha256_of(tarball)
+    if sha256 and got != sha256:
+        raise ImportError_("--kernel-tarball %s: sha256 %s, ROCKNIX's PKG_SHA256 is %s" % (tarball.name, got, sha256))
+    rows = refresh.refresh_series([(p.dest_dir + "/" + p.name, p.data) for p in series], tarball, args.patch_cmd)
+    for p, (data, paths) in zip(series, rows):
+        if paths:
+            p.data = data
+            p.refreshed_on = top
+            p.refreshed_paths = paths
+            res.say("patches: %s/%s refreshed to zero fuzz on %s (%s)" % (p.dest_dir, p.name, top, ", ".join(paths)))
 
 
 def build(args) -> Result:
@@ -147,6 +179,17 @@ def build(args) -> Result:
 
     # -- patches ---------------------------------------------------------------------------
     series = patches.flatten(tree, family, version, pdirs, patch_arch, target_cpu)
+    recorded_rj = Path(args.out) / gen / "rocknix.json"
+    if getattr(args, "kernel_tarball", None):
+        _refresh_series(args, res, series, version, ver.get("sha256", ""))
+    elif recorded_rj.is_file():
+        try:
+            was = json.loads(recorded_rj.read_text(encoding="utf-8")).get("linux", {}).get("refreshed")
+        except ValueError:
+            was = None
+        if was:
+            raise ImportError_("%s's series was refreshed to zero fuzz on %s (BUILD-12): pass --kernel-tarball "
+                               "with that tarball" % (family, was.get("on", "the pinned kernel")))
     series_lines = []
     for p in series:
         rel = "%s/linux/patches/%s/%s" % (gpl, p.dest_dir, p.name)
@@ -169,7 +212,9 @@ def build(args) -> Result:
     res.add("%s/linux/config" % gpl, cfg_line + "\n" + base_text)
     prov.append("linux/config <- %s" % cfg_rel)
     for p in series:
-        prov.append("linux/patches/%s/%s <- %s" % (p.dest_dir, p.name, p.rel))
+        prov.append("linux/patches/%s/%s <- %s%s" % (p.dest_dir, p.name, p.rel,
+                                                     " (%s)" % patches.refreshed_note(p.refreshed_on)
+                                                     if p.refreshed_on else ""))
 
     # -- device trees ------------------------------------------------------------------------
     prefix = cfam.dtb_prefix
@@ -183,7 +228,7 @@ def build(args) -> Result:
             sub = p.relative_to(dts_dir).as_posix()
             text = tree.read_text(p)
             oot.add(p.name, text, tree.rel(p))
-            line = "// " + patches.PROVENANCE_PREFIX + tree.provenance(tree.rel(p)) + "; GPL-2.0"
+            line = "// " + patches.PROVENANCE_PREFIX + tree.provenance(tree.rel(p)) + "; " + _spdx_of(text)
             res.add("%s/dts/%s" % (gpl, sub), _provenance_after_spdx(text, line))
             prov.append("dts/%s <- %s" % (sub, tree.rel(p)))
             dts_written.append(sub)
@@ -395,6 +440,11 @@ def build(args) -> Result:
     rj["linux"]["config"] = cfg_rel
     rj["linux"]["patches"] = len(series)
     rj["linux"]["patches_without_from"] = len(bare)
+    fixed = [p for p in series if p.refreshed_on]
+    if fixed:
+        rj["linux"]["refreshed"] = OrderedDict([
+            ("on", fixed[0].refreshed_on),
+            ("patches", OrderedDict(("%s/%s" % (p.dest_dir, p.name), p.refreshed_paths) for p in fixed))])
     rj["dts"] = dts_written
     rj["handport"] = handport
     res.add("%s/rocknix.json" % gen, _jdump(rj))
@@ -408,8 +458,14 @@ def build(args) -> Result:
         df += ["BR2_LINUX_KERNEL_CUSTOM_VERSION=y", 'BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="%s"' % version]
     else:
         df += ["BR2_LINUX_KERNEL_CUSTOM_TARBALL=y", 'BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="%s"' % url]
-    df.append('BR2_LINUX_KERNEL_PATCH="%s"' % " ".join(
-        "%s/%s/linux/patches/%s" % (BR_EXT, gpl, d) for d in patch_dirs_out))
+    # ROCKNIX's series, then Thimsy's overlay for the family (FlipBase's generic patches and
+    # Thimsy's own, gpl/board/<family>/linux/patches/) when the tree has one: one value, so the
+    # hand-written hw-<family>.fragment need not set the option a second time (TODO, Phase 2a).
+    kpatches = ["%s/%s/linux/patches/%s" % (BR_EXT, gpl, d) for d in patch_dirs_out]
+    if (Path(args.out) / "gpl" / "board" / fam / "linux" / "patches").is_dir():
+        kpatches.append("%s/gpl/board/%s/linux/patches" % (BR_EXT, fam))
+        res.say("patches: Thimsy's gpl/board/%s/linux/patches applied after ROCKNIX's" % fam)
+    df.append('BR2_LINUX_KERNEL_PATCH="%s"' % " ".join(kpatches))
     df += ["BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y",
            'BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="%s/%s/linux/config"' % (BR_EXT, gpl),
            'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s/board/%s/linux.d %s/%s/linux-firmware.fragment"'
@@ -417,8 +473,12 @@ def build(args) -> Result:
     if (opts.get("KERNEL_TARGET") or "Image") == "Image":
         df.append("BR2_LINUX_KERNEL_IMAGE=y")
     df.append("BR2_LINUX_KERNEL_DTS_SUPPORT=y")
-    df.append('BR2_LINUX_KERNEL_INTREE_DTS_NAME="%s"' % " ".join(
-        ("%s/%s" % (prefix, d) if prefix else d) for d, _ in cfam.dtbs()))
+    # A device tree the custom DTS folder brings is built from there (Buildroot adds every
+    # .dts it finds there to the list itself), so the in-tree list leaves it out.
+    custom = {w[:-len(".dts")] for w in dts_written if w.endswith(".dts")}
+    intree = [n for n in (("%s/%s" % (prefix, d) if prefix else d) for d, _ in cfam.dtbs()) if n not in custom]
+    if intree:
+        df.append('BR2_LINUX_KERNEL_INTREE_DTS_NAME="%s"' % " ".join(intree))
     if dts_written:
         df.append('BR2_LINUX_KERNEL_CUSTOM_DTS_DIR="%s/%s/dts"' % (BR_EXT, gpl))
     res.add("%s/defconfig.fragment" % gen, "\n".join(df) + "\n")
@@ -513,6 +573,10 @@ def main(argv=None) -> int:
                                              "(its WHENCE replaces --whence)")
     ap.add_argument("--extra-firmware", help="a ROCKNIX/extra-firmware checkout at the package's commit")
     ap.add_argument("--kernel-src", help="a kernel tree at the family's version, for in-tree device-tree models")
+    ap.add_argument("--kernel-tarball", help="the kernel's pinned tarball (linux-<version>.tar.xz, ROCKNIX's "
+                                             "PKG_SHA256): patches that need fuzz on it are refreshed to zero "
+                                             "fuzz, as Buildroot applies them (BUILD-12)")
+    ap.add_argument("--patch-cmd", default="patch", help=argparse.SUPPRESS)
     ap.add_argument("--fragment", help="Thimsy's kernel fragments: a file or a linux.d directory "
                                        "(default <out>/board/<family>/linux.d; 'none' to skip)")
     ap.add_argument("--critical", help="Thimsy-critical kernel options (default: kernel-critical.conf beside the "

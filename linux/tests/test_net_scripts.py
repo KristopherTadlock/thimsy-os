@@ -136,19 +136,37 @@ class TestD30Net(NetCase):
         a = self.args_of("wpa_supplicant")[0]
         self.assertEqual(a[a.index("-c") + 1], "/" + WPA_CONF)
 
-    # The list the config folder itself held (before the review fix for #58 to #60) is moved into
-    # wifi/, and its GROUP=0 line rewritten there.
+    # A list seeded before OA-27 names GROUP=0: that line is rewritten in wifi/, the rest kept.
     def test_old_conf_group_0_becomes_nano(self) -> None:
         self.props(**{"persist.thimsy.wifi.enabled": "1"})
-        self.w.write(OLD_WPA_CONF, "ctrl_interface=DIR=/run/wpa_supplicant GROUP=0\nupdate_config=1\n"
-                                   "network={\n\tssid=\"home\"\n}\n")
-        (self.w.root / OLD_WPA_CONF).chmod(0o600)
+        self.w.write(WPA_CONF, "ctrl_interface=DIR=/run/wpa_supplicant GROUP=0\nupdate_config=1\n"
+                               "network={\n\tssid=\"home\"\n}\n")
+        (self.w.root / WPA_CONF).chmod(0o600)
         self.w.run(D30, "start")
         self.assertEqual(self.w.read(WPA_CONF), "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\n"
                                                 "update_config=1\nnetwork={\n\tssid=\"home\"\n}\n")
         self.assertEqual((self.w.root / WPA_CONF).stat().st_mode & 0o777, 0o600)
-        self.assertFalse((self.w.root / OLD_WPA_CONF).exists())
         self.assertFalse((self.w.root / (WPA_CONF + ".tmp")).exists())
+
+    # CU-REVIEW-48 (PR #107 review): the list the config folder itself held (before the review
+    # fix for #58 to #60) is not moved into wifi/, however root's it looks: a hard link nano
+    # planted there to persist.lock (root:nano 0660, the same folder) passes the owner test,
+    # and wpa_supplicant would run as root on a configuration nano still writes. A new list is
+    # seeded in wifi/; the old name and the file it names are left as they were.
+    def test_a_list_at_the_old_name_is_not_adopted(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        lock = self.w.root / "storage/.config/thimsy/persist.lock"
+        planted = "ctrl_interface=DIR=/tmp/nano GROUP=nano\nupdate_config=1\n"
+        write_lf(lock, planted)
+        os.link(str(lock), str(self.w.root / OLD_WPA_CONF))
+        self.w.run(D30, "start")
+        self.assertEqual(self.w.read(WPA_CONF),
+                         "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\nupdate_config=1\n")
+        self.assertEqual((self.w.root / WPA_CONF).stat().st_nlink, 1)
+        self.assertEqual(lock.read_text(encoding="utf-8"), planted)
+        self.assertEqual(lock.stat().st_nlink, 2)
+        a = self.args_of("wpa_supplicant")[0]
+        self.assertEqual(a[a.index("-c") + 1], "/" + WPA_CONF)
 
     # A list in wifi/ is kept: one at the old name (anyone in group nano may put one there) is not
     # read again.

@@ -865,6 +865,27 @@ class BootCmdTest(unittest.TestCase):
         self.assertNotIn("\n", joined)
         self.assertLess(len(joined), 4096)
 
+    def test_uboot_runs_this_script_as_its_bootcmd(self) -> None:
+        """uboot.fragment's CONFIG_BOOTCOMMAND is this script joined (tools/uboot_bootcmd.py)."""
+        sys.path.insert(0, str(LINUX / "tools"))
+        import uboot_bootcmd
+        frag = (LINUX / "board/rk3566/uboot/uboot.fragment").read_text(encoding="utf-8")
+        line = [x for x in frag.split("\n") if x.startswith("CONFIG_BOOTCOMMAND=")]
+        self.assertEqual(line, [uboot_bootcmd.kconfig_line("; ".join(self.lines))],
+                         "run: python3 linux/tools/uboot_bootcmd.py write rk3566")
+        self.assertEqual(uboot_bootcmd.main(["check", "rk3566"]), 0)
+        self.assertIn("CONFIG_USE_BOOTCOMMAND=y", frag.split("\n"))
+        # The commands the script runs, on whatever mainline's defconfig says.
+        for opt in ("CMD_MMC", "CMD_PART", "PARTITION_UUIDS", "CMD_SETEXPR", "CMD_FDT", "FIT",
+                    "CMD_POWEROFF", "CMD_MEMORY", "MMC_WRITE", "HUSH_PARSER"):
+            self.assertIn("CONFIG_%s=y" % opt, frag.split("\n"), opt)
+
+    def test_bootcmd_quotes_survive_the_kconfig_string(self) -> None:
+        sys.path.insert(0, str(LINUX / "tools"))
+        import uboot_bootcmd
+        line = uboot_bootcmd.kconfig_line('echo "a\\b"; x')
+        self.assertEqual(line, 'CONFIG_BOOTCOMMAND="echo \\"a\\\\b\\"; x"')
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,9 @@
 # Mesa's software rasteriser (softpipe, no LLVM) for QEMU's virtio-gpu without
-# virgl (decision I8), packed as gpu-swrast.erofs.
+# virgl (decision I8), packed as gpu-swrast.erofs. Buildroot 2026.08.2's mesa3d
+# names it ..._GALLIUM_DRIVER_SOFTPIPE (beside ..._LLVMPIPE, which needs target
+# LLVM); ..._SWRAST is no symbol there, and make defconfig dropped it (BUILD-6).
 BR2_PACKAGE_MESA3D=y
-BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST=y
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y
 BR2_PACKAGE_MESA3D_GBM=y
 BR2_PACKAGE_MESA3D_OPENGL_EGL=y
 BR2_PACKAGE_MESA3D_OPENGL_ES=y

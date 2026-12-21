@@ -361,14 +361,22 @@ TEST_F(GamePauseTest, ADroppedResumeKeepsTheHoldForARetry) {
     // A resume the stage never took (its backlog full) must not clear the
     // hold: the game is still frozen, and clearing would leave nothing
     // that thinks it holds it. The gate closes again, and a later resume
-    // (stage accepting again) thaws it.
+    // (stage accepting again) thaws it. The gate is recorded on its own and
+    // the stage is drained only here, never while the fillers are open: a
+    // drain inside the gate would accept a filler (a blocking socket that
+    // never sends) and wait for it, and would empty the backlog the dropped
+    // resume needs to find full.
     Stage stage(stagePath, 0);
     ASSERT_TRUE(stage.ok());
-    Wire wire(stage);
-    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    std::vector<std::string> gated;
+    std::unique_ptr<LinuxGamePause> p = make([&gated](bool on) {
+        gated.push_back(on ? "on" : "off");
+        return true;
+    });
     p->pause("retroarch", 42, kMenu);
     ASSERT_TRUE(p->paused());
-    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on"}));
+    // Empties the backlog before it is filled.
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"pause"}));
     const struct sockaddr_un addr = unixAddr(stagePath);
     std::vector<int> fillers;
     bool full = false;
@@ -386,14 +394,14 @@ TEST_F(GamePauseTest, ADroppedResumeKeepsTheHoldForARetry) {
     p->resume();
     EXPECT_TRUE(p->paused());
     EXPECT_TRUE(p->held("retroarch", 42));
-    EXPECT_EQ(wire.events(),
-              (std::vector<std::string>{"stage pause", "pause on", "pause off", "pause on"}));
+    EXPECT_EQ(gated, (std::vector<std::string>{"on", "off", "on"}));
     for (int fd : fillers) close(fd);
-    (void)stage.verbs();   // drain the filler connections
+    // The closed fillers: each recv reads the end of the stream, so nothing is recorded.
+    EXPECT_TRUE(stage.verbs().empty());
     p->resume();
     EXPECT_FALSE(p->paused());
-    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off",
-                                                       "pause on", "pause off", "stage resume"}));
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"resume"}));
+    EXPECT_EQ(gated, (std::vector<std::string>{"on", "off", "on", "off"}));
 }
 
 TEST_F(GamePauseTest, ATooLongPathIsRefused) {
