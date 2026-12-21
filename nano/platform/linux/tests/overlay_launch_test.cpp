@@ -140,6 +140,11 @@ class FakePause : public nanoplat::GamePause {
  public:
     void pause(const std::string&, int, unsigned) override { note("pause"); }
     void resume() override { note("resume"); }
+    // SYNC54's targeted resume, read-back and wait (CU-SYNC54-11): noted or answered as Linux's
+    // gate would (no retry queue: nothing waits).
+    void resumeTarget(const std::string&, int) override { note("resumeTarget"); }
+    bool held(const std::string&, int) override { return false; }
+    bool waitSent(int) override { return true; }
     void abandon(bool exitKey) override { note(exitKey ? "abandon exit-key" : "abandon"); }
     void stopping() override { note("stopping"); }
     void resumeKept() override { note("resumeKept"); }
