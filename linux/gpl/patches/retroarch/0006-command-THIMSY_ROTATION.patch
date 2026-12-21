@@ -1,52 +1,49 @@
 SPDX-License-Identifier: GPL-3.0-or-later
-Thimsy-Provenance: written for Thimsy (parity item 20, 2026-12-20) against RetroArch v1.22.2; not yet applied to a checkout (OA-36): the first build checks the hunk, as 0001-0005 were checked
+Thimsy-Provenance: written for Thimsy (parity item 20, 2026-12-20; review fixes 2026-12-21) against RetroArch v1.22.2, not yet applied to a checkout (OA-36): the first build checks the hunk, as 0001-0005 were checked; docs/linux/DECISIONS.md ORIENT-APP-3
 From: Thimsy <thimsy@users.noreply.github.com>
 Subject: [PATCH] command: THIMSY_ROTATION <0-3> turns the picture live
 
 Per-app Screen Orientation (parity item 20): the Quick Menu over a
 RetroArch game can change its orientation, and the game must turn as
 the menu closes, without a relaunch and with no per-frame cost.
-RetroArch 1.22.2 has no stdin command for video_rotation, so add one:
+RetroArch 1.22.2 has no command for video_rotation, so add one:
 THIMSY_ROTATION <0-3> sets video_rotation and re-applies
 retroarch_get_rotation() (the core's rotation composed with it, as
 video init and patch 0002 do) through video_driver_set_rotation().
-Nano sends it through thimsy-stage's `ra` verb. A value outside 0-3
-is ignored. It is handled at the head of command_parse_sub_msg,
-before the action table, since it carries an argument.
+Nano sends it through thimsy-stage's `ra` verb (stdin). A value
+outside 0-3 is ignored. It is handled at the head of
+command_parse_sub_msg, before the action table, since it carries an
+argument; the hunk stays inside the function so its context is the
+same at both ends.
 
 Upstream: not sent (Thimsy-specific)
 Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
 ---
- command.c | 21 ++++++++++++++++++++++++
- 1 file changed, 21 insertions(+)
+ command.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
 
 diff --git a/command.c b/command.c
 --- a/command.c
 +++ b/command.c
-@@ -1000,3 +1000,24 @@
-+/* Thimsy (parity item 20): THIMSY_ROTATION <0-3>. True when the line
-+ * was ours (even malformed, which is ignored), so the caller does not
-+ * also report it unrecognized. */
-+static bool command_thimsy_rotation(const char *tok)
-+{
-+   settings_t *settings;
-+   char *end = NULL;
-+   long rotation;
-+   if (strncmp(tok, "THIMSY_ROTATION", 15) != 0)
-+      return false;
-+   rotation = strtol(tok + 15, &end, 10);
-+   if (end == tok + 15 || rotation < 0 || rotation > 3)
-+      return true;
-+   settings = config_get_ptr();
-+   settings->uints.video_rotation = (unsigned)rotation;
-+   video_driver_set_rotation(retroarch_get_rotation());
-+   return true;
-+}
-+
+@@ -1001,4 +1001,19 @@
  static void command_parse_sub_msg(command_t *handle, const char *tok)
  {
-+   if (command_thimsy_rotation(tok))
++   /* Thimsy (parity item 20): THIMSY_ROTATION <0-3>. Ours even when
++    * malformed (then ignored), so it is never reported unrecognized. */
++   if (strncmp(tok, "THIMSY_ROTATION", 15) == 0)
++   {
++      char *end     = NULL;
++      long rotation = strtol(tok + 15, &end, 10);
++      if (end != tok + 15 && rotation >= 0 && rotation <= 3)
++      {
++         settings_t *settings           = config_get_ptr();
++         settings->uints.video_rotation = (unsigned)rotation;
++         video_driver_set_rotation(retroarch_get_rotation());
++      }
 +      return;
++   }
++
     const char *arg = NULL;
+    unsigned index  = 0;
 -- 
 2.43.0

@@ -50,6 +50,7 @@ EXPECTED_PATCHES = {
     "0005-drm-open-the-card-through-the-Dual-Screen-lease.patch": (
         ("gfx/common/drm_common.c", "gfx/common/drm_common.h", "gfx/drivers/drm_gfx.c",
          "gfx/drivers_context/drm_ctx.c"), "CU-DUAL-8"),
+    "0006-command-THIMSY_ROTATION.patch": ("command.c", "ORIENT-APP-3"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -134,6 +135,19 @@ class Patches(unittest.TestCase):
     def added(self, name: str) -> str:
         return "\n".join(ln[1:] for _, hunks in parse_patch(read(PATCHES / name))
                          for *_, body in hunks for ln in body if ln.startswith("+"))
+
+    def test_live_rotation_command(self):
+        # Parity item 20 (ORIENT-APP-3): THIMSY_ROTATION <0-3> sets video_rotation and re-applies
+        # it composed with the core's rotation, as patch 0002 does; Nano's turnLive sends it.
+        added = self.added("0006-command-THIMSY_ROTATION.patch")
+        self.assertIn('strncmp(tok, "THIMSY_ROTATION", 15) == 0', added)
+        self.assertIn("rotation >= 0 && rotation <= 3", added)
+        self.assertIn("settings->uints.video_rotation = (unsigned)rotation;", added)
+        self.assertIn("video_driver_set_rotation(retroarch_get_rotation());", added)
+        ((_, hunks),) = parse_patch(read(PATCHES / "0006-command-THIMSY_ROTATION.patch"))
+        self.assertEqual(hunks[0][4][0], " static void command_parse_sub_msg(command_t *handle, const char *tok)")
+        # The verb the stage passes on (thimsy-stage's validRaCommand: upper-case name, ASCII args).
+        self.assertRegex("THIMSY_ROTATION 3", r"^[A-Z0-9_]+ [ -~]*$")
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")

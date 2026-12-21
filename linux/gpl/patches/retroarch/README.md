@@ -12,9 +12,11 @@ the design is `docs/linux/overlay.md` 2A.2, 3.3 and 5.3, and the decisions are
 | `0003` | `gfx/common/drm_common.c` | `drm_get_connector()` takes the connector `THIMSY_OUTPUT` names (`HDMI-A-1` while docked, the kernel's spelling) when it is connected and has modes; otherwise the monitor index picks, as upstream. |
 | `0004` | `frontend/drivers/platform_unix.c` | The default shader folder is `$(ASSETS_DIR)/shaders` (`/usr/share/retroarch/shaders`) when it exists, as the assets and filters already are. The image's one shader set lives there (OA-75 Q7). |
 | `0005` | `gfx/common/drm_common.c`, `.h`; `gfx/drivers_context/drm_ctx.c`; `gfx/drivers/drm_gfx.c` | Dual Screen (DUAL-1b1, CU-DUAL-8): the KMS context and the DRM driver open the card with `drm_thimsy_open_card()`, which asks the linked hook's `thimsy_plane_open_card()` first. In Dual Screen that is a copy of the game's display lease, master of its own screen alone; otherwise, or without the hook, the card is opened as upstream. The hook's own `open()` answers only while patch `0001` keeps the hook ahead of libc in `DT_NEEDED`; the explicit call does not depend on the link order. |
+| `0006` | `command.c` | Per-app Screen Orientation's live turn (parity item 20, DECISIONS.md ORIENT-APP-3): `THIMSY_ROTATION <0-3>` on stdin sets `video_rotation` and re-applies `retroarch_get_rotation()` through `video_driver_set_rotation()`, so a Quick Menu orientation change turns a running game as the menu closes. Nano sends it through thimsy-stage's `ra` verb. Not yet applied to a v1.22.2 checkout (OA-36); the first build checks the hunk. |
 
 Nothing here is per frame: `0001` changes the link, `0002` runs when a core sets its rotation,
-`0003` and `0005` once at video init, `0004` once at start.
+`0003` and `0005` once at video init, `0004` once at start, and `0006` only when the overlay sends
+`THIMSY_ROTATION`.
 
 **Not compiled (OA-36).** Each hunk's context lines were read from RetroArch's `v1.22.2` tag
 through a web reader, line by line, not from a checkout, and the line numbers are estimates.
@@ -23,4 +25,3 @@ an offset is fine, a hunk that needs fuzz or fails is fixed then (TODO.md, "Catc
 On 2026-12-13 (step W40-later-dual) the series was applied to a `v1.22.2` checkout with no fuzz
 (offsets only), and `0005` was written there and its three files compile against it
 (`-fsyntax-only` with libdrm's headers); the whole program is still unbuilt.
-| `0006` | `command.c` | Per-app Screen Orientation's live turn (parity item 20): `THIMSY_ROTATION <0-3>` on stdin sets `video_rotation` and re-applies `retroarch_get_rotation()` through `video_driver_set_rotation()`, so a Quick Menu orientation change turns a running game as the menu closes, at no per-frame cost. Nano sends it through thimsy-stage's `ra` verb. Not yet applied to a v1.22.2 checkout (OA-36); the first build checks the hunk. |
