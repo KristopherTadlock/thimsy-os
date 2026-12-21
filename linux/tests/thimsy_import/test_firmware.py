@@ -298,6 +298,21 @@ class PackagesTest(unittest.TestCase):
         with self.assertRaises(firmware.ImportError_):
             firmware.extra_firmware_dirs(["makeinstall_target() {", "  rsync -a RK3566/ x", "}"], "blk")
 
+    def test_extra_firmware_one_line_branches(self):
+        """The shape at tag 20261202: each case branch on one line, its label quoted."""
+        lines = ["makeinstall_target() {", "  mkdir -p ${INSTALL}/$(get_full_firmware_dir)", "",
+                 '  case "${DEVICE}" in',
+                 '    "SM4450") cp -a SM4450/* ${INSTALL}/$(get_full_firmware_dir) ;;',
+                 '    "RK3566") cp -a RK3566/* ${INSTALL}/$(get_full_firmware_dir) ;;',
+                 "  esac", "}"]
+        self.assertEqual(firmware.extra_firmware_dirs(lines, "blk"),
+                         OrderedDict([("SM4450", "SM4450"), ("RK3566", "RK3566")]))
+
+    def test_extra_firmware_one_line_branch_with_another_command_stops(self):
+        with self.assertRaises(firmware.ImportError_):
+            firmware.extra_firmware_dirs(['  case "${DEVICE}" in',
+                                          '    "RK3566") rsync -a RK3566/ x ;;', "  esac"], "blk")
+
 
 class FixesTest(unittest.TestCase):
     def installed(self) -> "OrderedDict[str, firmware.Node]":
@@ -379,6 +394,24 @@ class FixesTest(unittest.TestCase):
                 code, _o, err = c.run(tmp / "out", "RK3566", src)
                 self.assertEqual(code, 3, err)
                 self.assertIn("cleanup.sh", err)
+
+    def test_the_real_copy_loop_lines_are_known(self):
+        """ROCKNIX's loop at tag 20261202 skips directories and stops on a missing file; the
+        rocknix-mini fixture cut those lines. They add no fix."""
+        lines = ["makeinstall_target() {",
+                 '      while read -r fwfile; do',
+                 '        [ -d "${PKG_FW_SOURCE}/${fwfile}" ] && continue',
+                 '        if [ -f "${PKG_FW_SOURCE}/${fwfile}" ]; then',
+                 '          mkdir -p "$(dirname "${FW_TARGET_DIR}/${fwfile}")"',
+                 '            cp -Lv "${PKG_FW_SOURCE}/${fwfile}" "${FW_TARGET_DIR}/${fwfile}"',
+                 "        else",
+                 '          echo "ERROR: Firmware file ${fwfile} does not exist - aborting"',
+                 "          exit 1",
+                 "        fi",
+                 '      done <<<"$(cd ${PKG_FW_SOURCE} && eval "find "${fwline}"")"',
+                 '    done <"${fwlist}"',
+                 "}"]
+        self.assertEqual(firmware.read_fixes(lines, "blk"), [])
 
     def test_unknown_post_processing_stops(self):
         with self.assertRaises(firmware.ImportError_) as cm:
