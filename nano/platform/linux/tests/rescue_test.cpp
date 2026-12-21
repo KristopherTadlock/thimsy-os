@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -517,6 +518,71 @@ TEST(RescueCore, ResumeDoesNotOpenTheMenuAgain) {
     nshm::unmap(hb);
 }
 
+// rescue_main's tap is leased only while the menu is up, so its decoder sees nothing between menus.
+// A button or direction still down when a lease ends (Function held while B closes the menu, the
+// hat held right) must not carry into the next menu: TapKeys forgets the tap at each lease start,
+// so the next menu's fresh Function press and release is Resume, and the next push is a key, as
+// on Android, whose decoder sees every release.
+TEST(RescueCore, ANewTapLeaseForgetsWhatTheLastLeftDown) {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    ASSERT_NE(hb, nullptr);
+    f.alivePids = {4000, 777};
+    f.props[kGamePidKey] = "777";
+    f.props[kForcedKey] = "1";
+    FakeClock clock;
+    FakeSurface surface;
+    LinuxEnv env(o);
+    LinuxActions actions(o);
+    android::nanoraster::BitmapText text;
+    nrc::Core core(clock, surface, env, actions, text, nullptr);
+    namespace nri = android::nanorescueinput;
+    using android::nanoconfirm::Key;
+    constexpr int kFnCode = 0x44;   // KEY_F10, a function code for the decoder
+    TapKeys tap([](int c) { return c == kFnCode; }, [](int) { return false; });
+    // As rescue_main reads the tap: the lease follows the menu (setDropInput), read only while held.
+    auto feed = [&](int type, int code, int value) -> std::optional<Key> {
+        tap.leased(core.shown());
+        if (!core.shown()) return std::nullopt;   // no lease: padd sends the tap nothing
+        const auto key = tap.key(type, code, value, clock.now, clock.now, core.shown(), core.openedAtMs());
+        if (key) core.key(*key);
+        return key;
+    };
+    auto is = [](std::optional<Key> k, Key want) { return k.has_value() && *k == want; };
+    auto summon = [&] {
+        f.props[kQsSummonKey] = "1";
+        f.props[kShowOverlayKey] = "1";
+        core.tick();
+    };
+    core.tick();
+    summon();
+    ASSERT_TRUE(core.shown());
+    clock.now += 200;
+    // Function and the hat pushed right, both held while B closes the menu.
+    EXPECT_FALSE(feed(nri::kEvKey, kFnCode, 1).has_value());
+    EXPECT_TRUE(is(feed(nri::kEvAbs, nri::kAbsHat0X, 1), Key::Right));
+    clock.now += 200;
+    EXPECT_TRUE(is(feed(nri::kEvKey, nri::kBtnB, 1), Key::B));   // Resume
+    ASSERT_FALSE(core.shown());
+    tap.leased(false);   // the lease given back; both releases go to the game
+    clock.now += 500;
+    core.tick();
+    summon();
+    ASSERT_TRUE(core.shown());
+    clock.now += 200;
+    // The hat pushed right again: a key, not the old push still held.
+    EXPECT_TRUE(is(feed(nri::kEvAbs, nri::kAbsHat0X, 1), Key::Right));
+    EXPECT_TRUE(core.shown());
+    // A fresh Function press and release in this menu is Resume, not the last menu's press.
+    EXPECT_FALSE(feed(nri::kEvKey, kFnCode, 1).has_value());
+    clock.now += 100;
+    EXPECT_TRUE(is(feed(nri::kEvKey, kFnCode, 0), Key::Function));
+    EXPECT_FALSE(core.shown());
+    nshm::unmap(hb);
+}
+
 // PLAN D5 on Linux (CU-W40-D13-4): the function button held 2 s with no summon opens the CPU menu
 // only when the overlay could not answer one. A healthy overlay answers the hold itself (the
 // Quick Menu on release, the hold to quit at 3 s, both padd's), so the hold alone opens nothing.
@@ -553,22 +619,30 @@ TEST(RescueCore, AHeldFunctionButtonOpensTheCpuMenuOnlyWhenTheOverlayCannotAnswe
 
     // The overlay is dead: the same hold opens the CPU menu at 2 s, with no summon at all.
     f.alivePids = {777};
-    // The tap decoders rescue_main feeds releases through, composed as it
-    // composes them. One saw this press; the other is the Linux path, whose
-    // tap is leased only while the menu is up, so it never saw the press.
+    // The release goes through the shared composition both loops use
+    // (nanorescueinput::menuKey): a decoder that saw this press, as
+    // Android's evdev loop always does, and rescue_main's TapKeys, whose tap
+    // is leased only from the open, so it never saw the press.
     namespace nri = android::nanorescueinput;
     constexpr int kFnCode = 0x44;   // KEY_F10, a function code for the decoder
     nri::Decoder seen([](int c) { return c == kFnCode; }, [](int) { return false; });
-    nri::Decoder unseen([](int c) { return c == kFnCode; }, [](int) { return false; });
-    auto feedRelease = [&](nri::Decoder& d) {
-        const auto key = d.feed(0, nri::kEvKey, kFnCode, 0, clock.now);
-        const int64_t pressMs =
-                key && *key == android::nanoconfirm::Key::Function ? d.releasedPressMs() : -1;
-        if (key && core.shown() && nri::forMenu(*key, clock.now, pressMs, core.openedAtMs()))
-            core.key(*key);
+    TapKeys unseen([](int c) { return c == kFnCode; }, [](int) { return false; });
+    // Each event stamped when it happened (evMs) and read a little later
+    // (nowMs), as a loop busy in a tick reads it.
+    auto feedSeen = [&](int value) {
+        const auto key = nri::menuKey(seen, 0, nri::kEvKey, kFnCode, value, clock.now + 5, clock.now,
+                                      core.shown(), core.openedAtMs());
+        if (key) core.key(*key);
         return key;
     };
-    EXPECT_FALSE(seen.feed(0, nri::kEvKey, kFnCode, 1, clock.now).has_value());
+    auto feedUnseen = [&](int value) {
+        unseen.leased(core.shown());
+        const auto key = unseen.key(nri::kEvKey, kFnCode, value, clock.now + 5, clock.now, core.shown(),
+                                    core.openedAtMs());
+        if (key) core.key(*key);
+        return key;
+    };
+    EXPECT_FALSE(feedSeen(1).has_value());
     f.props[kFnHoldKey] = std::to_string(clock.now);
     advance(1999);
     EXPECT_FALSE(core.shown());
@@ -584,15 +658,16 @@ TEST(RescueCore, AHeldFunctionButtonOpensTheCpuMenuOnlyWhenTheOverlayCannotAnswe
     // starts with the menu, so the release is a key for nobody).
     f.props[kFnHoldKey] = "0";
     advance(100);
-    ASSERT_TRUE(feedRelease(seen).has_value());
+    EXPECT_FALSE(feedSeen(0).has_value());   // refused: the press began before the open
+    EXPECT_GE(seen.releasedPressMs(), 0);
     EXPECT_TRUE(core.shown());
-    EXPECT_FALSE(feedRelease(unseen).has_value());
+    EXPECT_FALSE(feedUnseen(0).has_value());  // a key for nobody: the press was never seen
     EXPECT_TRUE(core.shown());
     // A fresh press and release after the open is Resume and closes it, so
     // the releases above were refused, not merely unheard.
-    EXPECT_FALSE(seen.feed(0, nri::kEvKey, kFnCode, 1, clock.now).has_value());
+    EXPECT_FALSE(feedSeen(1).has_value());
     advance(100);
-    ASSERT_TRUE(feedRelease(seen).has_value());
+    ASSERT_TRUE(feedSeen(0).has_value());
     EXPECT_FALSE(core.shown());
     nshm::unmap(hb);
 }

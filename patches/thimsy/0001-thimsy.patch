@@ -110630,10 +110630,10 @@ index 00000000000..ea7e36d6218
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h b/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h
 new file mode 100644
-index 00000000000..697d46ea132
+index 00000000000..a1c1a544c73
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueInput.h
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,226 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -110818,6 +110818,19 @@ index 00000000000..697d46ea132
 +inline bool forMenu(nanoconfirm::Key key, int64_t evMs, int64_t pressMs, int64_t openedMs) {
 +    if (evMs < openedMs) return false;
 +    return key != nanoconfirm::Key::Function || pressMs < 0 || pressMs >= openedMs;
++}
++
++// One event from fd, read at nowMs and stamped evMs, through the decoder and forMenu: the key for the
++// menu (shown, opened at openedMs), if any. The one composition both rescues' loops use (Android's
++// nano_rescue over evdev, Linux's thimsy-rescue over padd's tap); the decoder sees every event, a key
++// or not, so its hold and stick state follow the device whether or not the menu is up.
++inline std::optional<nanoconfirm::Key> menuKey(Decoder& d, int fd, int type, int code, int value,
++                                               int64_t nowMs, int64_t evMs, bool shown, int64_t openedMs) {
++    const std::optional<nanoconfirm::Key> key = d.feed(fd, type, code, value, nowMs);
++    if (!key || !shown) return std::nullopt;
++    const int64_t pressMs = *key == nanoconfirm::Key::Function ? d.releasedPressMs() : -1;
++    if (!forMenu(*key, evMs, pressMs, openedMs)) return std::nullopt;
++    return key;
 +}
 +
 +// Whether a summon (show_overlay 0 -> 1) came while the function button was held: system_server
@@ -230781,7 +230794,7 @@ index dfca5685285..911e0e9ddcb 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..bdf5cf87035
+index 00000000000..cfc676f1b71
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 @@ -0,0 +1,1041 @@
@@ -231789,18 +231802,18 @@ index 00000000000..bdf5cf87035
 +            for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
 +                input_event e = ie[k];
 +                nanoabxy::unswap(fd, e);
++                // Not an event from before the menu opened, nor the release of the press (or hold)
++                // that opened it (nanorescueinput::menuKey, forMenu).
++                const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
++                const bool shown = core.shown();
++                const int64_t openedMs = core.openedAtMs();
 +                std::optional<nanoconfirm::Key> key;
-+                int64_t pressMs = -1;
 +                {
 +                    std::lock_guard<std::mutex> lk(decoderLock);
-+                    key = decoder.feed(fd, e.type, e.code, e.value, now);
-+                    if (key && *key == nanoconfirm::Key::Function) pressMs = decoder.releasedPressMs();
++                    key = nanorescueinput::menuKey(decoder, fd, e.type, e.code, e.value, now, evMs, shown,
++                                                   openedMs);
 +                }
-+                // Not an event from before the menu opened, nor the release of the press (or hold)
-+                // that opened it (nanorescueinput::forMenu).
-+                const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
-+                if (key && core.shown() && nanorescueinput::forMenu(*key, evMs, pressMs, core.openedAtMs()))
-+                    core.key(*key);
++                if (key) core.key(*key);
 +            }
 +        }
 +        // The hold, for the no-summon take-over.
@@ -284700,10 +284713,10 @@ index 00000000000..9a2235a054d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..42e349ca094
+index 00000000000..4f0cbde279e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,223 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -284888,6 +284901,44 @@ index 00000000000..42e349ca094
 +    EXPECT_FALSE(d.functionHeld());
 +    EXPECT_EQ(d.functionHeldMs(5000), 0);
 +    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0X, 1, 30), Key::Right));
++}
++
++TEST(RescueInput, MenuKeyFeedsEveryEventAndPassesOnlyTheMenusKeys) {
++    // The composition both rescues' loops use: the decoder sees every event, shown or not, and only
++    // a key forMenu accepts comes out.
++    Decoder d = decoder();
++    const int64_t opened = 3000;
++    // Nothing is up: no key, but the press is still timed.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 1000, 1000, false, -1).has_value());
++    EXPECT_TRUE(d.functionHeld());
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 1100, 1100, false, -1).has_value());
++    // The menu opened at 3000 with the button down: its release is the opening hold's, refused.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3300, 3300, true, opened).has_value());
++    EXPECT_FALSE(d.functionHeld());
++    // Read after the open but stamped before it (the summon's own pass): refused.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 3010, 2990, true, opened).has_value());
++    // Stamped after the open: passed, whatever the read time.
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kBtnA, 1, 3400, 3350, true, opened), Key::A));
++    // A press and release made inside the menu: Resume by the function button.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 4000, 4000, true, opened).has_value());
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4100, true, opened), Key::Function));
++    // Releases and other events are never keys.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 0, 4200, 4200, true, opened).has_value());
++}
++
++TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
++    // A reader that stops reading (Linux's tap between leases) misses releases: forget(fd) at the
++    // next start drops the stale press and direction, so the next ones count afresh.
++    Decoder d = decoder();
++    d.feed(0, kEvKey, kFn, 1, 1000);
++    EXPECT_TRUE(is(d.feed(0, kEvAbs, kAbsHat0X, 1, 1000), Key::Right));
++    d.forget(0);
++    EXPECT_FALSE(d.functionHeld());
++    const int64_t opened = 5000;
++    EXPECT_TRUE(is(menuKey(d, 0, kEvAbs, kAbsHat0X, 1, 5100, 5100, true, opened), Key::Right));
++    EXPECT_FALSE(menuKey(d, 0, kEvKey, kFn, 1, 5200, 5200, true, opened).has_value());
++    EXPECT_TRUE(is(menuKey(d, 0, kEvKey, kFn, 0, 5300, 5300, true, opened), Key::Function));
++    EXPECT_EQ(d.releasedPressMs(), 5200);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueMenu_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueMenu_test.cpp
 new file mode 100644
