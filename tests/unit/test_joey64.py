@@ -623,16 +623,21 @@ public class PbCheck {
                 with open(f"{box.files}/datastore/launcher_settings.preferences_pb", "wb") as f:
                     f.write(b"\x0a\x00")
             box.run()
-            tree = {p.replace(box.root, "<root>"): data for p, data in box.tree().items()}
+            def norm(s):
+                # The run's own numbers: the root, the command's sequence, and a long card id's file token
+                # ("$(date +%s)$$$n", in the file's name and in the command's "<package>|@<token>").
+                s = s.replace(box.root, "<root>")
+                s = re.sub(r"net_cmd [0-9]+\|", "net_cmd N|", s)
+                s = re.sub(r"nano_uri_grant_[0-9]+", "nano_uri_grant_N", s)
+                return re.sub(r"\|@[0-9]+", "|@N", s)
+            tree = {norm(p): data for p, data in box.tree().items()}
             modes = {}
             for top, dirs, names in os.walk(box.root):
                 for n in dirs + names:
                     p = os.path.join(top, n)
                     if p != box.log:
-                        modes[p.replace(box.root, "<root>")] = os.lstat(p).st_mode
-            calls = [c.replace(box.root, "<root>") for c in box.calls()]
-            calls = [re.sub(r"nano_uri_grant_[0-9]+", "nano_uri_grant_N", re.sub(r"net_cmd [0-9]+\|", "net_cmd N|", c))
-                     for c in calls]
+                        modes[norm(p)] = os.lstat(p).st_mode
+            calls = [norm(c) for c in box.calls()]
             return tree, modes, calls
         for card in (None, "1234-ABCD", "00000000-0000-0000-0000-000000000003"):
             for grant in ("ok", "fail"):
