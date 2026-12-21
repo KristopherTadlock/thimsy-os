@@ -44663,10 +44663,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..eb71988cba7
+index 00000000000..70b27e89ff1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,2032 @@
+@@ -0,0 +1,2096 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -45205,9 +45205,20 @@ index 00000000000..eb71988cba7
 +        const njson::Value* players = rule.find("players");
 +        if (!players || !players->isArray() || players->arr.empty() || players->arr.size() > 16)
 +            return false;
-+        for (const auto& pl : players->arr)
++        for (const auto& pl : players->arr) {
 +            if (!pl.isObject() || pl.getString("descriptor").empty() || pl.getString("name").empty())
 +                return false;
++            for (const auto& kv : pl.obj)
++                if (kv.first != "descriptor" && kv.first != "name" && kv.first != "buttons" &&
++                    kv.first != "stick")
++                    return false;
++            if (const njson::Value* buttons = pl.find("buttons")) {
++                if (!buttons->isObject() || buttons->obj.empty()) return false;
++                for (const auto& kv : buttons->obj)
++                    if (!kv.second.isString() || kv.second.str.empty()) return false;
++            }
++            if (pl.find("stick") && pl.getString("stick").empty()) return false;
++        }
 +        // No template: a controls file Nano invented would lack Joey64's
 +        // button defaults (the first-run hook writes the complete file;
 +        // this rule only migrates a file Joey64 or the hook already made).
@@ -45631,12 +45642,15 @@ index 00000000000..eb71988cba7
 +
 +// A whole ini section ("format": "ini_section", mode "onceIfDefault":
 +// Dolphin's [GCPadN] / [WiimoteN], padmerge56 section 15.3). Written once,
-+// and only where the section is missing or holds nothing but Device/Source
-+// lines (or already equals the wanted section): a section with bind keys
-+// is the user's (or Dolphin's own default binds, whose byte-for-byte
-+// migration is deferred to the slots56 phase), so it is recorded and left
-+// exactly as it is -- in particular only its Device line is NOT migrated
-+// here, whatever earlier drafts claimed. Other sections are kept.
++// and only where the section is missing, already equals the wanted section,
++// or is Dolphin's own default section: nothing but Device/Source/Rumble
++// lines, with Source still None (0) or the wanted value and Rumble/Motor
++// still Dolphin's LoadDefaults value (the Device Sensors motor, as a used
++// install's [GCPad1] is saved) or the wanted value. Anything else -- bind
++// keys, a Real Wii Remote Source, a rumble the user chose -- is the user's:
++// recorded and left exactly as it is, in particular only its Device line
++// is NOT migrated here (that is the slots56 migration's job). Other
++// sections are kept.
 +bool applyIniSection(Target& t, const njson::Value& rule, const ProvisionState& st) {
 +    std::string text;
 +    if (!readTarget(t, &text)) return false;
@@ -45667,14 +45681,20 @@ index 00000000000..eb71988cba7
 +            have[trim(tr.substr(0, eq))] = trim(tr.substr(eq + 1));
 +        }
 +        if (write) {
-+            bool onlyDevice = true;
++            bool defaultSection = true;
 +            bool equals = have.size() == values->obj.size();
 +            for (const auto& kv : have) {
-+                if (kv.first != "Device" && kv.first != "Source") onlyDevice = false;
 +                const njson::Value* want = values->find(kv.first);
-+                if (!want || valueText(*want) != kv.second) equals = false;
++                const std::string wantText = want ? valueText(*want) : std::string();
++                if (!want || wantText != kv.second) equals = false;
++                if (kv.first == "Device") continue;
++                if (kv.first == "Source" && (kv.second == "0" || kv.second == wantText)) continue;
++                if (kv.first == "Rumble/Motor" &&
++                    (kv.second == "`Android/0/Device Sensors:Motor 0`" || kv.second == wantText))
++                    continue;
++                defaultSection = false;
 +            }
-+            write = onlyDevice && !equals;
++            write = defaultSection && !equals;
 +            if (equals) write = false;  // already ours: record, no rewrite
 +        }
 +    }
@@ -45708,9 +45728,15 @@ index 00000000000..eb71988cba7
 +// "onceIfDefault", padmerge56 section 15.7): each player still on the
 +// built-in pad (player 1) or on none (players 2-4), or missing from the
 +// list, is bound to its Thimsy Player slot by descriptor; a player the
-+// user set to another pad keeps it. Buttons, stick and unknown fields are
-+// preserved. Recorded per player either way. A missing or unparsable file
-+// is left alone and nothing recorded (no template: see validRule).
++// user set to another pad keeps it. A bound player also gets the rule's
++// full button map and stick for whatever it does not already name, so an
++// appended player is complete in the file itself and does not rest on
++// Joey64 filling its defaults in (it does today, ControlsModel.fromJson's
++// fallback, but the file should not need it; PR #145 review, thread 25).
++// Buttons the file names -- a cleared one ("") included -- the stick it
++// names and unknown fields are preserved. Recorded per player either
++// way. A missing or unparsable file is left alone and nothing recorded
++// (no template: see validRule).
 +bool applyJsonPlayers(Target& t, const njson::Value& rule, const ProvisionState& st) {
 +    std::string text;
 +    njson::Value root;
@@ -45753,6 +45779,21 @@ index 00000000000..eb71988cba7
 +        device.set("descriptor") = njson::Value::makeString(players->arr[i].getString("descriptor"));
 +        device.set("name") = njson::Value::makeString(players->arr[i].getString("name"));
 +        entry.set("device") = device;
++        if (const njson::Value* want = players->arr[i].find("buttons")) {
++            njson::Value* buttons = nullptr;
++            for (auto& kv : entry.obj)
++                if (kv.first == "buttons") buttons = &kv.second;
++            if (!buttons || !buttons->isObject()) {
++                entry.set("buttons") = njson::Value::makeObject();
++                for (auto& kv : entry.obj)
++                    if (kv.first == "buttons") buttons = &kv.second;
++            }
++            for (const auto& kv : want->obj)
++                if (!buttons->find(kv.first)) buttons->set(kv.first) = kv.second;
++        }
++        const std::string stick = players->arr[i].getString("stick");
++        if (!stick.empty() && !entry.find("stick"))
++            entry.set("stick") = njson::Value::makeString(stick);
 +        changed = true;
 +    }
 +    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
@@ -46623,6 +46664,22 @@ index 00000000000..eb71988cba7
 +
 +}  // namespace
 +
++// A player-binding rule (padmerge56 section 15): the onceIfDefault rules and
++// the section/player/slot formats, plus YabaSanshiro 2's player-1 descriptor
++// (mode "once": it overrides the app's arbitrary first-run pick once, then a
++// re-pick stands). scripts/check_player_provisioning.py's is_player_rule is
++// the same set; keep the two in step. With Controller Enable off these write
++// and record nothing (ProvisionState::controllerEnable).
++static bool playerRule(const njson::Value& rule) {
++    const std::string format = rule.getString("format", "ini");
++    if (rule.getString("mode", "add") == "onceIfDefault" || format == "ini_section" ||
++        format == "json_players" || format == "json_slots")
++        return true;
++    const njson::Value* values = rule.find("values");
++    return format == "xml_prefs" && values && values->isObject() &&
++           values->find("pref_player1_inputdevice") != nullptr;
++}
++
 +ProvisionState provisionState() {
 +    char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
 +    property_get(hkcombo::kProp, combo, "");
@@ -46632,6 +46689,10 @@ index 00000000000..eb71988cba7
 +    // is Start + Select), with Universal Hotkeys on.
 +    s.comboOnSticks = hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks),
 +                                             property_get_bool("persist.gammaos.hotkeys.enable", true));
++    char enable[PROPERTY_VALUE_MAX] = {};
++    property_get("persist.gammaos.gamepad.enable", enable, "");
++    // On where unset, a stored Off kept (nanoslots::enableOn, section 14).
++    s.controllerEnable = enable[0] == '\0' || std::string(enable) == "1";
 +    s.sidecar = nanoowned::kOwnedFile;
 +    return s;
 +}
@@ -46644,6 +46705,9 @@ index 00000000000..eb71988cba7
 +        ALOGW("hotkeys: %s: provision rule not understood; left alone", path.c_str());
 +        return;
 +    }
++    // No slot devices with Controller Enable off: a player rule neither
++    // writes nor records, so it provisions when the setting goes on.
++    if (!state.controllerEnable && playerRule(rule)) return;
 +    const bool onceRule = ruleRecordsOnce(rule);
 +    // Done already: not even its "requires" file is read again (shared storage, at every launch). The record is
 +    // never cleared by a missing file (review round 3: at boot app data and storage are not mounted yet, and a
@@ -46701,10 +46765,10 @@ index 00000000000..eb71988cba7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..a5ca3f66ab7
+index 00000000000..7c29707981e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,167 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -46758,13 +46822,19 @@ index 00000000000..a5ca3f66ab7
 +    // clicks at every combo chord, which would also swap and cycle the screens. They come back when the
 +    // combo changes or Universal Hotkeys goes off.
 +    bool comboOnSticks = false;
++    // Controller Enable (persist.gammaos.gamepad.enable; on where unset, a stored Off kept):
++    // with it off there are no Thimsy Player slot devices, so the player-binding rules
++    // (playerRule in NanoHotkeys.cpp) write and record nothing -- turning it on later
++    // provisions them then, instead of binding emulators to devices that do not exist
++    // (PR #145 review, thread 19). Hotkey and other rules run as usual.
++    bool controllerEnable = true;
 +    // The ownership sidecar (NanoOwnedFiles.h) where the binds a "stickClicks" rule made are recorded,
 +    // under "<file>#l3r3" (owner "l3r3-binds"): only those are ever taken off. Empty: none recorded,
 +    // none taken off.
 +    std::string sidecar;
 +};
 +// The state now: the combo and Universal Hotkeys' properties and the device's stick clicks, as
-+// raComboSync reads them; the sidecar at nanoowned::kOwnedFile.
++// raComboSync reads them, Controller Enable, and the sidecar at nanoowned::kOwnedFile.
 +ProvisionState provisionState();
 +
 +// What the launch-time run reads from the device, passed in so the host tests can run it.
@@ -79318,10 +79388,9 @@ index c6a8e9c9dc1..a7280218515 100644
     {nullptr,nullptr,nullptr,nullptr},0,nullptr,0},
    {"Add/Edit Term",1,"Add/Edit Term",
     "Add words to be displayed as options for predictive text entry when using the on-screen keyboard.\nSelect an option.",
-@@ -10090,1 +11631,1 @@
+@@ -10090,2 +11631,2 @@
 -     {"Controller Enable", SettingSource::kProp, "persist.gammaos.gamepad.enable", "0", "0:Off,1:On"},
 +     {"Controller Enable", SettingSource::kProp, "persist.gammaos.gamepad.enable", "1", "0:Off,1:On"},
-@@ -10091,1 +11632,1 @@
 -     {"Merge Controllers", SettingSource::kProp, "persist.gammaos.gamepad.merge", "1", "0:Off,1:On"},
 +     {"Merge Controllers", SettingSource::kProp, "persist.gammaos.gamepad.merge_external", "1", "0:Off,1:On"},
 @@ -10159,7 +11700,7 @@ void NanoMenu::ps3DlgText(const char* s, float cxDev, float baselineDev, float f
@@ -103049,7 +103118,7 @@ new file mode 100644
 index 00000000000..437a7cb2c6f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,833 @@
+@@ -0,0 +1,875 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -103758,14 +103827,53 @@ index 00000000000..437a7cb2c6f
 +    while (s.size() > 1 && s.back() == '/') s.pop_back();
 +    return s;
 +}
-+std::string multitapText(const njson::Value& kv) {
++// The game file's text: the adapter keys, merged over the keys the user
++// already has at core level (`inherited`, the <core>.opt/.rmp beside it).
++// RetroArch reads only the most specific file, so a game file holding
++// only the adapter key would shadow every core-level option/remap for
++// that game (review M5); copying those keys in (adapter wins on a clash,
++// every other line kept as written) keeps them in effect. A folder-level
++// file cannot be found from the table (its name is the content folder,
++// which the table does not know), so it is still shadowed: a known limit
++// (player_slots_plan.md 15.1.3).
++std::string multitapText(const njson::Value& kv, const std::string& inherited) {
 +    std::string out = "# Thimsy: this game supports 3+ players; the multitap adapter, written once\n"
 +                      "# (player_slots_plan.md 15.1.3). Edit or delete freely: it is not rewritten.\n";
++    std::set<std::string> adapterKeys;
++    for (const auto& e : kv.obj) adapterKeys.insert(e.first);
++    for (size_t pos = 0; pos < inherited.size();) {
++        size_t eol = inherited.find('\n', pos);
++        if (eol == std::string::npos) eol = inherited.size();
++        std::string l = inherited.substr(pos, eol - pos);
++        pos = eol + 1;
++        while (!l.empty() && l.back() == '\r') l.pop_back();
++        std::string key;
++        size_t q1 = 0, q2 = 0;
++        if (cfgLine(l, &key, &q1, &q2)) {
++            const size_t a = key.find_first_not_of(" \t");
++            key = a == std::string::npos ? "" : key.substr(a);
++            if (adapterKeys.count(key)) continue;   // the adapter value below wins
++        }
++        if (!l.empty()) out += l + "\n";
++    }
 +    std::vector<std::pair<std::string, std::string>> rows;
 +    for (const auto& e : kv.obj) rows.emplace_back(e.first, e.second.str);
 +    std::sort(rows.begin(), rows.end());
 +    for (const auto& e : rows) out += e.first + " = \"" + e.second + "\"\n";
 +    return out;
++}
++// The core-level file beside the game file ("" when there is none, or the
++// game file would be the core file itself).
++std::string multitapInherited(const std::string& folder, const std::string& core,
++                              const std::string& game, const char* ext) {
++    if (game == core) return "";
++    std::string text, name;
++    struct stat st;
++    const int dfd = openParent(folder + "/" + core + ext, &name);
++    if (dfd < 0) return "";
++    const int err = readAt(dfd, name, &text, &st);
++    close(dfd);
++    return err ? "" : text;
 +}
 +
 +}  // namespace
@@ -103853,8 +103961,11 @@ index 00000000000..437a7cb2c6f
 +            }
 +            const std::string path = folder + "/" + game + (kind ? ".opt" : ".rmp");
 +            if (!err)
-+                err = raReplaceFile(path, multitapText(*kv),
-+                                    [](bool exists, const std::string&) { return !exists; });
++                err = raReplaceFile(
++                        path,
++                        multitapText(*kv, multitapInherited(folder, core, game,
++                                                            kind ? ".opt" : ".rmp")),
++                        [](bool exists, const std::string&) { return !exists; });
 +            if (err == ECANCELED) continue;   // the user's file (or Thimsy's from an earlier run)
 +            if (err) {
 +                say(path + ": could not be written (" + std::to_string(err) + ")");
@@ -103888,7 +103999,7 @@ new file mode 100644
 index 00000000000..b0f6fde8d2c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,191 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -104052,8 +104163,10 @@ index 00000000000..b0f6fde8d2c
 +// The shipped table (mods/retroarch-multitap/games.json, generated from libretro-database's users
 +// field) names, per 3+ player game and core, the remap keys (input_libretro_device_pN) and/or core
 +// options that plug in the adapter. Nano writes each game's file once and only where no file
-+// exists yet: config/remaps/<core>/<game>.rmp and/or config/<core>/<game>.opt, holding only those
-+// keys. A user's own file is never touched or merged into, and a file the user deletes stays
++// exists yet: config/remaps/<core>/<game>.rmp and/or config/<core>/<game>.opt, holding those
++// keys merged over the user's core-level keys so the game file does not shadow them
++// (NanoRaConfig.cpp multitapText; a folder-level file is still shadowed, a known limit).
++// A user's own game file is never touched or merged into, and a file the user deletes stays
 +// deleted: one migration per table hash and config folder records the run, so nothing is written
 +// per launch or per connection, and a new table writes only its new games' files.
 +inline constexpr const char* kMultitapTable = "/system/etc/gammapad/retroarch-multitap.json";
@@ -254928,7 +255041,7 @@ new file mode 100644
 index 00000000000..a67367f6b5e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
-@@ -0,0 +1,743 @@
+@@ -0,0 +1,790 @@
 +// RetroArch's config rewrite when its folder moves to the microSD card (Move Emulator Files), and the
 +// file it leaves: RetroArch must still be able to read and save it.
 +
@@ -255671,6 +255784,53 @@ index 00000000000..a67367f6b5e
 +  // A link somewhere the move never points: nothing is written.
 +  ASSERT_EQ(0, symlink(t.path().c_str(), (files + "/Elsewhere").c_str()));
 +  EXPECT_EQ("", throughMoveLinks(files + "/Elsewhere/Hotkeys.ini", onCard));
++}
++
++TEST(RaConfig, MultitapGameFileMergesCoreLevelKeys) {
++  // Review M5: RetroArch reads only the most specific .opt/.rmp, so a game
++  // file holding only the adapter key would shadow the user's core-level
++  // options and remaps for that game. The written file carries those keys
++  // too (adapter wins on a clash); a user's own game file is untouched.
++  TempDir t("racfg");
++  const std::string cfg = t / "config";
++  const std::string core = cfg + "/Core";
++  const std::string remaps = cfg + "/remaps";
++  const std::string rcore = remaps + "/Core";
++  for (const std::string& d : {cfg, core, remaps, rcore}) ASSERT_EQ(0, mkdir(d.c_str(), 0755));
++  writeFile(core + "/Core.opt",
++            "user_opt = \"keep\"\nadapter_opt = \"user\"\n# a comment\n");
++  writeFile(rcore + "/Core.rmp",
++            "input_player1_joypad_index = \"3\"\ninput_libretro_device_p2 = \"1\"\n");
++  writeFile(core + "/Mine.opt", "mine = \"1\"\n");
++  const std::string table = t / "games.json";
++  writeFile(table,
++            "{\"games\":["
++            "{\"core\":\"Core\",\"game\":\"Party\",\"users\":4,"
++            "\"remap\":{\"input_libretro_device_p2\":\"257\"},"
++            "\"options\":{\"adapter_opt\":\"enabled\"}},"
++            "{\"core\":\"Core\",\"game\":\"Mine\",\"users\":4,"
++            "\"remap\":{},\"options\":{\"adapter_opt\":\"enabled\"}}]}");
++  Multitap m;
++  m.table = table;
++  m.defaultCfgDir = cfg;
++  m.sidecar = t / "sidecar.json";
++  int written = -1;
++  std::string why;
++  ASSERT_EQ(MultitapRan::kDone, writeMultitapOnce(m, &written, &why)) << why;
++  EXPECT_EQ(2, written);   // Party .opt + .rmp; Mine's own .opt kept, no .rmp row
++  std::map<std::string, int> optCount;
++  auto opt = parse(readFile(core + "/Party.opt"), &optCount);
++  EXPECT_EQ("keep", opt["user_opt"]);
++  EXPECT_EQ("enabled", opt["adapter_opt"]);   // adapter wins the clash, once
++  EXPECT_EQ(1, optCount["adapter_opt"]);
++  auto rmp = parse(readFile(rcore + "/Party.rmp"));
++  EXPECT_EQ("3", rmp["input_player1_joypad_index"]);
++  EXPECT_EQ("257", rmp["input_libretro_device_p2"]);
++  EXPECT_EQ("mine = \"1\"\n", readFile(core + "/Mine.opt"));
++  // Once only: a deleted game file stays deleted.
++  ASSERT_EQ(0, unlink((core + "/Party.opt").c_str()));
++  EXPECT_EQ(MultitapRan::kAlreadyDone, writeMultitapOnce(m, &written, &why));
++  EXPECT_EQ("", readFile(core + "/Party.opt"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
@@ -281233,7 +281393,23 @@ index 0d7e69d0a6b..148680ab3be 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5720,6 +6765,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5540,1 +6585,15 @@
+     public KeyEvent dispatchUnhandledKey(IBinder focusedToken, KeyEvent event, int policyFlags) {
++        // Thimsy padmerge56 (player_slots_plan.md section 11): no BACK, HOME or MENU fallback
++        // for a key that is not player 1's, so a player 2..16 B or Select an app leaves
++        // unhandled can never close the game or open its Back menu. Player 1's keys and every
++        // other fallback (DPAD_CENTER included) are unchanged; with Controller Enable off
++        // every device is player 1's (Q18).
++        if ((event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0 && !nanoPlayerOneKey(event)) {
++            final android.view.KeyCharacterMap.FallbackAction nanoFallback =
++                    event.getKeyCharacterMap().getFallbackAction(event.getKeyCode(),
++                            event.getMetaState());
++            if (nanoFallback != null
++                    && ThimsyDeviceKeys.fallbackBlocked(nanoFallback.keyCode, false)) {
++                return null;
++            }
++        }
+@@ -5720,6 +6779,91 @@
          mTopFocusedDisplayId = displayId;
      }
  
@@ -281325,22 +281501,6 @@ index 0d7e69d0a6b..148680ab3be 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -5900,1 +7030,15 @@
-     public KeyEvent dispatchUnhandledKey(WindowState win, KeyEvent event, int policyFlags) {
-+        // Thimsy padmerge56 (player_slots_plan.md section 11): no BACK, HOME or MENU fallback
-+        // for a key that is not player 1's, so a player 2..16 B or Select an app leaves
-+        // unhandled can never close the game or open its Back menu. Player 1's keys and every
-+        // other fallback (DPAD_CENTER included) are unchanged; with Controller Enable off
-+        // every device is player 1's (Q18).
-+        if ((event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0 && !nanoPlayerOneKey(event)) {
-+            final android.view.KeyCharacterMap.FallbackAction nanoFallback =
-+                    event.getKeyCharacterMap().getFallbackAction(event.getKeyCode(),
-+                            event.getMetaState());
-+            if (nanoFallback != null
-+                    && ThimsyDeviceKeys.fallbackBlocked(nanoFallback.keyCode, false)) {
-+                return null;
-+            }
-+        }
 @@ -6413,15 +7557,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
@@ -281461,7 +281621,7 @@ index 0d7e69d0a6b..148680ab3be 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6868,9 +8006,370 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8006,371 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -281471,6 +281631,7 @@ index 0d7e69d0a6b..148680ab3be 100644
 +        // neither starts nor cancels the hold.
 +        final NanoKeys nanoKeys = nanoKeys();
 +        if ((policyFlags & WindowManagerPolicy.FLAG_INJECTED) == 0
++                && nanoPlayerOneKey(event)
 +                && (keyCode == KeyEvent.KEYCODE_BACK
 +                        || keyCode == KeyEvent.KEYCODE_BUTTON_MODE
 +                        || NanoKeys.contains(nanoKeys.emergency, keyCode))) {
@@ -281503,7 +281664,7 @@ index 0d7e69d0a6b..148680ab3be 100644
 +        // the app's again only after the button's key-up, or a fresh press over the app. A press-time
 +        // chord never summons twice in one hold (anbernic-start, build 52: Nano closing Applications
 +        // on Anbernic + Start must not have the same press raise it again behind it).
-+        if (nanoReadKey && anbernicKey) {
++        if (nanoReadKey && anbernicKey && nanoPlayerOneKey(event)) {
 +            final boolean fresh = down && event.getEventTime() == event.getDownTime();
 +            mNanoFnHoldOwnedByNano = ThimsyDeviceKeys.functionHoldOwnedByNano(mNanoFnHoldOwnedByNano,
 +                    down, fresh,
@@ -281834,7 +281995,7 @@ index 0d7e69d0a6b..148680ab3be 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8555,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8556,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -281849,7 +282010,7 @@ index 0d7e69d0a6b..148680ab3be 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7085,18 +8576,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7085,18 +8577,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      final boolean drmOwnsPanel = android.os.SystemProperties
                              .getBoolean("sys.gammaos.nano.drm_active", false);
                      if (down && keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -281875,7 +282036,7 @@ index 0d7e69d0a6b..148680ab3be 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +8790,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +8791,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -281883,7 +282044,7 @@ index 0d7e69d0a6b..148680ab3be 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9031,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9032,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -281897,7 +282058,7 @@ index 0d7e69d0a6b..148680ab3be 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9401,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9402,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -281912,7 +282073,7 @@ index 0d7e69d0a6b..148680ab3be 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8797,6 +10299,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10300,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -281921,7 +282082,7 @@ index 0d7e69d0a6b..148680ab3be 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -9913,6 +11417,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11418,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -301102,10 +301263,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
      return true;
  }
  
-@@ -1922,2 +2405,1052 @@
-+    applyTriggerMode();
-     return true;
- }
+@@ -1718,0 +2202,1049 @@
 +
 +
 +// ---- padmerge56 player slots (§7) ----
@@ -315852,10 +316010,9 @@ index db0aebe99b1..62258c1e1f2 100644
          DEFAULTS.put("persist.gammaos.sec_force_on", "false");
          DEFAULTS.put("persist.gammaos.secondary_home", "");
          DEFAULTS.put("persist.gammaos.secondary_display.enabled", "false");
-@@ -210,1 +206,1 @@
+@@ -210,2 +206,2 @@
 -        DEFAULTS.put("persist.gammaos.gamepad.enable", "false");
 +        DEFAULTS.put("persist.gammaos.gamepad.enable", "1");   // padmerge56 Q1: on where unset, "1"/"0" only
-@@ -211,1 +207,1 @@
 -        DEFAULTS.put("persist.gammaos.gamepad.merge", "true");
 +        DEFAULTS.put("persist.gammaos.gamepad.merge_external", "1");   // padmerge56 section 14: the shared Merge key
 @@ -223,1 +219,1 @@

@@ -288,9 +288,11 @@ class TriggerWiring(dual.Sections):
         # createVirtualGamepadFromDiscovery reads them first.
         self.assertRegex(left, r"using android::base::GetIntProperty;\n\n    // digital_triggers and the identity, "
                                r"read at every virtual pad create\.\n    readTriggerMode\(\);\n\n    // Player 1's fixed identity")
-        # Every create path configures the gate and the Trigger Keys device afterwards.
-        # (the fourth is the slot-methods hunk context at the file end)
-        self.assertEqual(4, added.count("    applyTriggerMode();"))
+        # Every create path configures the gate and the Trigger Keys device afterwards:
+        # init, createVirtualGamepadFromDiscovery, recreateVirtualGamepad. (A fourth
+        # call once sat in the slot-methods hunk, anchored past the end of the BASE
+        # file; review thread 13. The slot methods append at the file end instead.)
+        self.assertEqual(3, added.count("    applyTriggerMode();"))
         # padaxes53: the one-time move of old stick calibrations sits between, also before loadConfig.
         self.assertRegex(left, r"readTriggerMode\(\);\n\s*migrateUserTriggerRules\(\);\n\s*//[^\n]*\n"
                                r"\s*migrateStickCalibrations\(\);\n\n\s*mTransformer->loadConfig\(\);")

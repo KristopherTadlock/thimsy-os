@@ -10,7 +10,25 @@ game with `users` of 3 or more. Nano ships the table and writes, once per
 game and only where no file exists yet (onceFile), a game remap holding
 only the `input_libretro_device_pN` keys the adapter needs, plus the core
 option in a game options file where the core sets the adapter that way.
-A user's own remap or options file is never touched or merged into.
+A user's own game remap or options file is never touched or merged
+into; the file Nano writes merges the user's core-level keys under the
+adapter keys, so it does not shadow them (NanoRaConfig writeMultitapOnce).
+
+Multitap is OFF by default for every game (owner, 2026-12-21: "it
+should only be Enabled when the game supports it"): a row exists only
+for a game audited as supporting simultaneous 3+ players with the
+adapter the row writes. `users` is the maximum player count and
+libretro-database has no field distinguishing simultaneous from
+alternating/hotseat play (Pinball Dreams at 8 is hotseat), so
+adapters.json carries a per-system "deny_alternating" audit (2026-12-21:
+every users>=3 base title classified; alternating, 2P-max, link-only,
+other-peripheral, adapter-mismatch and uncertain titles get no row)
+and per-title "overrides" where the supported adapter differs from
+the system default (EA 4-Way Play, Team Player in port 1, PlayStation
+multitap in port 2, NES expansion-port adapter).
+The output records the database checkout's HEAD commit
+("libretro_database_commit", null when DATABASE_DIR is not a git
+checkout) so the table can be regenerated reproducibly.
 
 usage: generate_multitap.py DATABASE_DIR ADAPTERS_JSON OUT_JSON
 
@@ -42,6 +60,7 @@ file lists things in (M8).
 import json
 import os
 import re
+import subprocess
 import sys
 
 # A .dat entry: game ( ... ) with name "..." (or comment "..." in
@@ -123,12 +142,43 @@ def variants_of(system, spec):
     return out
 
 
-def generate(database, adapters):
-    rows, _coverage = generate_with_coverage(database, adapters)
+def base_title(game):
+    """The title without region/revision parentheticals: "Pinball Dreams
+    (USA) (Beta 1)" -> "Pinball Dreams", for the deny list."""
+    return game.split(" (")[0].strip()
+
+
+def database_commit(database):
+    """DATABASE_DIR's HEAD commit, or None when it is not itself a git
+    checkout root (a tarball, or a folder inside some other repo whose
+    HEAD is not the database's): recorded in the table, never guessed."""
+    if not os.path.exists(os.path.join(database, ".git")):
+        return None
+    try:
+        out = subprocess.run(["git", "-C", database, "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = out.stdout.strip()
+    return commit if out.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", commit) else None
+
+
+def _deny_for(deny_alternating, system):
+    """Per-system deny set. A plain list is the legacy global form."""
+    if isinstance(deny_alternating, dict):
+        return {base_title(g) for g in deny_alternating.get(system, [])}
+    return {base_title(g) for g in deny_alternating}
+
+
+def generate(database, adapters, deny_alternating=(), overrides=None):
+    rows, _coverage = generate_with_coverage(
+        database, adapters, deny_alternating, overrides)
     return rows
 
 
-def generate_with_coverage(database, adapters):
+def generate_with_coverage(database, adapters, deny_alternating=(),
+                           overrides=None):
+    overrides = overrides or {}
     rows = []
     coverage = {}
     for system in sorted(adapters):
@@ -144,7 +194,12 @@ def generate_with_coverage(database, adapters):
                              % (system, spec["dat"], database))
         with open(path, encoding="utf-8", errors="replace") as f:
             games = dat_games(f.read())
+        denied = 0
+        deny = _deny_for(deny_alternating, system)
         for name, users in games:
+            if users >= 3 and base_title(name) in deny:
+                denied += 1
+                continue
             if users >= 3:
                 applicable = [v for v in variants if v[0] <= users]
                 if not applicable:
@@ -153,6 +208,11 @@ def generate_with_coverage(database, adapters):
                         "(lowest min_users %d); read the core first"
                         % (system, name, users, variants[0][0]))
                 _min, remap, options = max(applicable, key=lambda v: v[0])
+                override = (overrides.get(system) or {}).get(base_title(name))
+                if override:
+                    remap = dict(sorted((override.get("remap") or {}).items()))
+                    options = dict(sorted(
+                        (override.get("options") or {}).items()))
                 rows.append({
                     "system": system,
                     "core": spec["core"],
@@ -162,6 +222,7 @@ def generate_with_coverage(database, adapters):
                     "options": dict(options),
                 })
         coverage[system] = {"dat": spec["dat"],
+                            "denied_alternating": denied,
                             "entries_with_users": len(games),
                             "rows": 0}
     # One row per (system, core, game): duplicate database entries merge at
@@ -188,19 +249,33 @@ def main(argv):
         return 2
     database, adapters_path, out_path = argv[1:4]
     with open(adapters_path, encoding="utf-8") as f:
-        adapters = json.load(f)["systems"]
-    rows, coverage = generate_with_coverage(database, adapters)
+        adapters_doc = json.load(f)
+    adapters = adapters_doc["systems"]
+    deny = adapters_doc.get("deny_alternating", [])
+    overrides = adapters_doc.get("overrides", {})
+    rows, coverage = generate_with_coverage(database, adapters, deny,
+                                            overrides)
     table = {
         "version": 1,
         "about": "RetroArch multitap games (player_slots_plan.md section "
                  "15.1.3, Q12): generated from libretro-database's users "
                  "field by tools/retroarch-multitap/generate_multitap.py. "
                  "Nano writes each row's remap (and options) once, only "
-                 "where the game's file does not exist yet. Coverage "
-                 "records each system's database entries and emitted "
-                 "rows; a zero-row system has no users data upstream.",
+                 "where the game's file does not exist yet, merged over "
+                 "the user's core-level keys. Coverage records each "
+                 "system's database entries and emitted rows; a zero-row "
+                 "system has no users data upstream. deny_alternating "
+                 "titles (alternating/hotseat) get no row; "
+                 "libretro_database_commit pins the database checkout.",
         "coverage": coverage,
+        "deny_alternating": (
+            {system: sorted({base_title(g) for g in titles})
+             for system, titles in sorted(deny.items())}
+            if isinstance(deny, dict)
+            else sorted({base_title(g) for g in deny})),
+        "overrides": overrides,
         "games": rows,
+        "libretro_database_commit": database_commit(database),
     }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(table, f, indent=1, ensure_ascii=False, sort_keys=True)

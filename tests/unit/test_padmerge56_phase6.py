@@ -11,6 +11,7 @@ Nano rows, Control Center) whose context cannot be verified without the
 AOSP tree. No AOSP build or device run is verified here.
 """
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -81,6 +82,8 @@ class Phase6(util.TestCase):
         cls.live = live_patch(cls.patch)
 
     def test_nanoslots_host(self):
+        if not shutil.which("g++"):
+            self.skipTest("g++ isn't on PATH")
         header = new_file(self.patch, f"{NANO}/NanoSlots.h")
         self.assertIsNotNone(header)
         work = pathlib.Path(tempfile.mkdtemp(prefix="pad56-p6-"))
@@ -101,7 +104,7 @@ class Phase6(util.TestCase):
         # Product default on where unset (Q1); stored Off wins over build.prop (Q2).
         self.assertIn("persist.gammaos.gamepad.enable=1", patch)
         # No stored enable=0/false default written by the patch (section 24 check).
-        self.assertNotIn('DEFAULTS.put("persist.gammaos.gamepad.enable", "false")\n+', patch)
+        self.assertNotIn('DEFAULTS.put("persist.gammaos.gamepad.enable", "false")', patch)
         self.assertIn('DEFAULTS.put("persist.gammaos.gamepad.enable", "1")', patch)
         self.assertIn('DEFAULTS.put("persist.gammaos.gamepad.merge_external", "1")', patch)
         # Merge key everywhere it is written/read in the patch.

@@ -53,5 +53,15 @@ inline int raReplaceFile(const std::string& path, const std::string& text,
     const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     return fclose(f) == 0 && ok ? 0 : EIO;
 }
+// The per-game multitap writer (padmerge56 Q12) has its own host test; here it does nothing.
+struct Multitap {
+    std::string raConfig, sidecar;
+    bool retroarchRunning = false;
+};
+enum class MultitapRan : uint8_t { kDone, kFailed, kNoTable };
+inline MultitapRan writeMultitapOnce(const Multitap&, int* written, std::string*) {
+    if (written) *written = 0;
+    return MultitapRan::kDone;
+}
 }  // namespace nanora
 }  // namespace android

@@ -68,8 +68,11 @@ on Back or Guide opens only for player 1, since those are system keys.
 ## Per-emulator notes
 
 - **RetroArch multitap games** (SNES, NES, Genesis, 32X, PlayStation and
-  friends): for games that support 3 or more players, Thimsy writes the
-  multitap setting once, so players 3+ just work. Your own per-game
+  friends): multitap is off by default and only enabled for games that
+  support 3 or more players at the same time (the list was audited game
+  by game; turn-taking games like golf, pinball and board games don't
+  get one). For those games Thimsy writes the multitap setting once, so
+  players 3+ just work. Your own per-game
   remap or options file is never touched; edit or delete Thimsy's file
   and it stays as you left it. Saturn and Sega CD games are the
   exception: the games database has no player counts for them, so set

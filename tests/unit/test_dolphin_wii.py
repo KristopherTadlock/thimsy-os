@@ -241,13 +241,20 @@ class Data(util.TestCase):
         self.assertEqual(len(lines), 77)
         local, dev = lines[0].split("\t")
         self.assertEqual(dev, "/storage/1234-ABCD/emulator_config/dolphin/Config/Profiles/Wiimote/Thimsy Nunchuk.ini")
-        self.assertIn("Device = Android/1/Xbox Wireless Controller\n", util.slurp(os.path.join(out, local), text=True))
+        # Player 1's profile names the slot device by default (the
+        # pre-slots "Xbox Wireless Controller" no longer exists), and
+        # player 2's its own.
+        self.assertIn("Device = Android/1/Thimsy Player 1\n", util.slurp(os.path.join(out, local), text=True))
+        p2 = [l.split("\t")[0] for l in lines if l.startswith("Profiles/Wiimote/Thimsy Nunchuk P2.ini")][0]
+        self.assertIn("Device = Android/2/Thimsy Player 2\n", util.slurp(os.path.join(out, p2), text=True))
+        self.assertNotIn("Xbox Wireless Controller", util.slurp(os.path.join(out, local), text=True))
         games = [l for l in lines if "/GameSettings/" in l]
         self.assertEqual(len(games), 29)
         for id3 in ("RUU", "RHM", "RHO", "R4Q"):
             self.assertFalse(any("/%s.ini" % id3 in l for l in games), id3)
         rmc = [l.split("\t")[0] for l in games if l.endswith("/GameSettings/RMC.ini")][0]
-        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith("SIDevice3 = 0\n"))
+        self.assertTrue(util.slurp(os.path.join(out, rmc), text=True).endswith(
+            "[Core]\nSIDevice0 = 0\nSIDevice1 = 0\nSIDevice2 = 0\nSIDevice3 = 0\n"))
 
     def test_apply_fills_the_owners_wii_remote_1(self):
         """--wiimote: the owner's WiimoteNew.ini (2026-12-16, in the unit tests' fixtures) written back as
@@ -273,6 +280,10 @@ class Data(util.TestCase):
         self.assertIn("\nExtension = Nunchuk\n", other)
         self.assertNotIn("Extension = None", other)
         self.assertNotIn("Options/Sideways Wiimote", other)
+        # With no Device line of its own, Wii Remote 1 is filled on
+        # player 1's slot device by default.
+        nodev = tool.fill_wiimote1(owner.replace("Device = Android/1/Xbox Wireless Controller\n", "", 1))
+        self.assertIn("Device = Android/1/Thimsy Player 1\n", nodev)
         # A Wii Remote 1 with a bind of the user's is refused.
         self.assertIsNone(tool.fill_wiimote1(owner.replace("Extension = Nunchuk", "Buttons/A = `Button B`\nExtension = Nunchuk")))
 

@@ -18,7 +18,7 @@ struct Root {
 struct Places {
     std::vector<Root> roots;
     Data data;
-    std::string padName, sidecar;
+    std::string padName, oldPadName, sidecar;
     std::set<std::string> running;
     bool gameLayouts = true;
     std::string launchId3;
