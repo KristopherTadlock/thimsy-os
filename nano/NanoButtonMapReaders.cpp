@@ -1820,17 +1820,19 @@ ReadResult readFlycastLinux(const ReaderEnv& env, const Context& ctx) {
             used = name;
     }
     // A per-game or per-instance file for this pad may be the one Flycast uses; not resolved here.
-    if (!pad.empty()) {
+    // Noted after the mapping's or the defaults' note: the badge shows the first one.
+    auto notePerGame = [&]() {
+        if (pad.empty()) return;
         const std::string stem = "SDL_" + flycastSanitize(pad);
         for (const std::string& f : filesIn(env, mapDir, ".cfg")) {
             if (f == name || f == stem + "_arcade.cfg") continue;
             if (f.compare(0, stem.size() + 1, stem + "_") == 0 ||
                 f.compare(0, stem.size() + 1, stem + "-") == 0) {
                 res.notes.push_back("This game may use its own mapping");
-                break;
+                return;
             }
         }
-    }
+    };
     auto resolve = [&env](bool digital, int code, int dir) -> Input {
         if (!digital) {
             const int axis = padAxisCode(env.paths, code);
@@ -1852,11 +1854,13 @@ ReadResult readFlycastLinux(const ReaderEnv& env, const Context& ctx) {
     };
     if (!used.empty() && flycastMapping(text, used, resolve, &res)) {
         res.source = Source::kConfig;
+        notePerGame();
         return res;
     }
     res.source = Source::kDefaults;
     flycastSdlDefaults(env.paths, &res);
     res.notes.push_back("Flycast's defaults for this pad");
+    notePerGame();
     return res;
 }
 

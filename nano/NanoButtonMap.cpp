@@ -297,11 +297,13 @@ PadSpec standardPadSpec(const DeviceId& dev) {
         }
     };
     // The buttons by position (NanoPadStandard.h, which thimsy-padd shares on Linux): BTN_NORTH is
-    // BTN_X, and Android's layouts say BUTTON_Y for it.
+    // BTN_X, and Android's layouts say BUTTON_Y for it. L2 and R2 are keys as well as the trigger
+    // axes below: hid-playstation sends both, hid-nintendo's ZL/ZR and thimsy-padd's Thimsy Gamepad
+    // send keys, and a bind on BTN_TL2/BUTTON_L2 names the trigger.
     for (const StandardButton& sb : kStandardButtons) {
-        if (!sb.key) continue;   // L2 and R2: its triggers, below
         PadSpec::Button b;
-        b.phys = sb.phys; b.label = labelOf(sb.phys); b.evdev = sb.evdev; b.android = sb.keycode;
+        b.phys = sb.phys; b.evdev = sb.evdev; b.android = sb.keycode;
+        b.label = sb.key ? labelOf(sb.phys) : (sb.phys == Phys::L2 ? l2 : r2);
         s.buttons.push_back(b);
     }
     auto axis = [&](Phys neg, Phys pos, int evdev, int android, const std::string& posLabel = std::string()) {

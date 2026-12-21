@@ -2521,8 +2521,8 @@ TEST(ButtonMapLinux, FlycastSdlDefaultsWithoutTriggerAxes) {
     EXPECT_EQ("Right", m["btn-b"]);
     EXPECT_EQ("Left", m["btn-x"]);
     EXPECT_EQ("Top", m["btn-y"]);
-    EXPECT_EQ("Key 312", m["btn-l"]);   // BTN_TL2, which this pad model has no label for
-    EXPECT_EQ("Key 313", m["btn-r"]);   // BTN_TR2
+    EXPECT_EQ("L2", m["btn-l"]);   // BTN_TL2: the standard pad's L2 is a key too
+    EXPECT_EQ("R2", m["btn-r"]);   // BTN_TR2
     EXPECT_EQ("L1", m["Z"]);
     EXPECT_EQ("R1", m["C"]);
     EXPECT_EQ("D-pad", m["dpad"]);
@@ -2551,6 +2551,17 @@ TEST(ButtonMapLinux, FlycastSystemMappingsAfterUsers) {
     writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad-some_game.cfg", mapping(1));
     res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
     EXPECT_EQ("Bottom", rows(res, pad)["btn-a"]);
+    // The badge shows the first note: the mapping in use, then the per-game warning.
+    ASSERT_FALSE(res.notes.empty());
+    EXPECT_EQ("Mapping: SDL_Thimsy Gamepad.cfg", res.notes[0]);
+    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
+    // With no mapping of the user's or the system's, the defaults' note comes first.
+    unlink((r + user).c_str());
+    unlink((r + sys).c_str());
+    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
+    EXPECT_EQ(Source::kDefaults, res.source);
+    ASSERT_FALSE(res.notes.empty());
+    EXPECT_EQ("Flycast's defaults for this pad", res.notes[0]);
     EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
 }
 
@@ -2582,7 +2593,7 @@ TEST(ButtonMapLinux, Mupen64plusManual) {
     auto m = rows(r, pad);
     EXPECT_EQ("Bottom", m["btn-a"]);
     EXPECT_EQ("Left", m["btn-b"]);
-    EXPECT_EQ("Key 312", m["btn-z"]);   // BTN_TL2
+    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
     EXPECT_EQ("L1", m["btn-l"]);
     EXPECT_EQ("R1", m["btn-r"]);
     EXPECT_EQ("Start", m["btn-start"]);
@@ -2607,7 +2618,7 @@ TEST(ButtonMapLinux, Mupen64plusAutoFromInputAutoCfg) {
     auto m = rows(r, pad);
     EXPECT_EQ("Bottom", m["btn-a"]);
     EXPECT_EQ("Left", m["btn-b"]);
-    EXPECT_EQ("Key 312", m["btn-z"]);   // BTN_TL2
+    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
     EXPECT_EQ("Right stick Up", m["c-up"]);
 }
 

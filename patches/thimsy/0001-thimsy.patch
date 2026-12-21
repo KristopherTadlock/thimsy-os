@@ -19726,10 +19726,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..2e5ef58586b
+index 00000000000..98417294211
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1673 @@
+@@ -0,0 +1,1676 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20029,11 +20029,13 @@ index 00000000000..2e5ef58586b
 +        }
 +    };
 +    // The buttons by position (NanoPadStandard.h, which thimsy-padd shares on Linux): BTN_NORTH is
-+    // BTN_X, and Android's layouts say BUTTON_Y for it.
++    // BTN_X, and Android's layouts say BUTTON_Y for it. L2 and R2 are keys as well as the trigger
++    // axes below: hid-playstation sends both, hid-nintendo's ZL/ZR and thimsy-padd's Thimsy Gamepad
++    // send keys, and a bind on BTN_TL2/BUTTON_L2 names the trigger.
 +    for (const StandardButton& sb : kStandardButtons) {
-+        if (!sb.key) continue;   // L2 and R2: its triggers, below
 +        PadSpec::Button b;
-+        b.phys = sb.phys; b.label = labelOf(sb.phys); b.evdev = sb.evdev; b.android = sb.keycode;
++        b.phys = sb.phys; b.evdev = sb.evdev; b.android = sb.keycode;
++        b.label = sb.key ? labelOf(sb.phys) : (sb.phys == Phys::L2 ? l2 : r2);
 +        s.buttons.push_back(b);
 +    }
 +    auto axis = [&](Phys neg, Phys pos, int evdev, int android, const std::string& posLabel = std::string()) {
@@ -21340,13 +21342,14 @@ index 00000000000..2e5ef58586b
 +        "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
 +        "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
 +        "Settings file not readable by WatermelonDS, defaults shown", "Left stick: %s mode",
++        "Flycast's defaults for this pad", "This game may use its own mapping",
 +        "Right stick: %s mode", "This game may add its own keys", "Game remap: %s", "Folder remap: %s",
 +        "Core remap: %s", "Analog controller", "DualShock", "Buttons shifted clockwise (core option)", "Action",
 +        // the generic button names, and the readers' action and row names
 +        "Start", "Select", "Volume", "Hinge", "Another controller", "Move the pointer", "Left click", "Skip line",
 +        "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
 +        "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
-+        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
++        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu", "Screenshot",
 +        "Close game", "Close lid", "Swap screens", "Touch cursor",
 +        // retropad.json's console controls and notes (printed letters and symbols stay as they are)
 +        "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",
@@ -21405,10 +21408,10 @@ index 00000000000..2e5ef58586b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..70a3643a4fc
+index 00000000000..f54f36de7f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,537 @@
+@@ -0,0 +1,543 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21816,6 +21819,12 @@ index 00000000000..70a3643a4fc
 +    std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
 +    std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
 +    std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
++    std::string flycastHome;      // Flycast's config folder (emu.cfg, mappings/); "": the Android app's
++    // A second Flycast mappings folder read after the user's (the package's system mappings);
++    // "": none.
++    std::string flycastSystemMappings;
++    std::string m64Cfg;           // Mupen64Plus' mupen64plus.cfg ("": not this emulator's Linux build)
++    std::string m64DataDir;       // its shared data folder (InputAutoCfg.ini)
 +    // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
 +    std::string portsSystem;
 +};
@@ -24597,10 +24606,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..9ae713038e0
+index 00000000000..d273b282904
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,2824 @@
+@@ -0,0 +1,3176 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26304,7 +26313,8 @@ index 00000000000..9ae713038e0
 +        {"axis_right", "stick-l:right"}};
 +    static const std::pair<const char*, const char*> kHot[] = {
 +        {"btn_menu", "Flycast menu"}, {"btn_fforward", "Fast forward"}, {"btn_quick_save", "Save state"},
-+        {"btn_jump_state", "Load state"}, {"btn_pause", "Pause"}, {"btn_escape", "Quit Flycast"}};
++        {"btn_jump_state", "Load state"}, {"btn_pause", "Pause"}, {"btn_escape", "Quit Flycast"},
++        {"btn_screenshot", "Screenshot"}};
 +    *hotkey = false;
 +    for (const auto& k : kAct) if (a == k.first) return k.second;
 +    for (const auto& k : kHot) if (a == k.first) { *hotkey = true; return k.second; }
@@ -26316,9 +26326,160 @@ index 00000000000..9ae713038e0
 +    return n;
 +}
 +
++std::vector<std::string> filesIn(const ReaderEnv& env, const std::string& dir, const std::string& suffix);
++
++// Flycast's SDL defaults for a game controller (upstream DefaultInputMapping(SDL_GameController*),
++// the non-arcade branch), in SDL element form. A trigger axis is L/R where the pad has one, else
++// its L2/R2 key, else the shoulder; with a trigger of its own the shoulder is Z/C.
++void flycastSdlDefaults(const ReaderPaths& p, ReadResult* res) {
++    auto k = [&](const char* id, std::vector<Input> in) { bindFor(&res->binds, id)->in = std::move(in); };
++    auto has = [](const std::vector<int>& v, int code) {
++        return std::find(v.begin(), v.end(), code) != v.end();
++    };
++    k("btn-a", sdlInputs(Sdl::A));
++    k("btn-b", sdlInputs(Sdl::B));
++    k("btn-x", sdlInputs(Sdl::X));
++    k("btn-y", sdlInputs(Sdl::Y));
++    k("btn-start", sdlInputs(Sdl::Start));
++    k("dpad-up", sdlInputs(Sdl::DUp));
++    k("dpad-down", sdlInputs(Sdl::DDown));
++    k("dpad-left", sdlInputs(Sdl::DLeft));
++    k("dpad-right", sdlInputs(Sdl::DRight));
++    const bool lTrig = has(p.padAbs, kAbsZ) || has(p.padKeys, kBtnTl2);
++    const bool rTrig = has(p.padAbs, kAbsRz) || has(p.padKeys, kBtnTr2);
++    k("btn-l", has(p.padAbs, kAbsZ) ? std::vector<Input>{Input::evAbs(kAbsZ, 1)}
++             : has(p.padKeys, kBtnTl2) ? std::vector<Input>{Input::evKey(kBtnTl2)}
++                                       : sdlInputs(Sdl::LShoulder));
++    k("btn-r", has(p.padAbs, kAbsRz) ? std::vector<Input>{Input::evAbs(kAbsRz, 1)}
++             : has(p.padKeys, kBtnTr2) ? std::vector<Input>{Input::evKey(kBtnTr2)}
++                                       : sdlInputs(Sdl::RShoulder));
++    k("stick-l:up", {sdlStick(false, true, -1)});
++    k("stick-l:down", {sdlStick(false, true, 1)});
++    k("stick-l:left", {sdlStick(false, false, -1)});
++    k("stick-l:right", {sdlStick(false, false, 1)});
++    if (lTrig) bindFor(&res->binds, "", "Z")->in = sdlInputs(Sdl::LShoulder);
++    if (rTrig) bindFor(&res->binds, "", "C")->in = sdlInputs(Sdl::RShoulder);
++    res->hotkeys.push_back({"Flycast menu", sdlInputs(Sdl::Back)});
++    res->hotkeys.push_back({"Service", sdlInputs(Sdl::Guide)});
++}
++
++// The binds of a Flycast mapping file, with the file's codes resolved by `resolve` (digital:
++// the code before the colon; analog: the code and its sign). False: an older file, defaults shown.
++bool flycastMapping(const std::string& text, const std::string& used,
++                    const std::function<Input(bool, int, int)>& resolve, ReadResult* res) {
++    const Ini ini = parseIni(text);
++    int version = 1;
++    auto em = ini.find("emulator");
++    if (em != ini.end() && em->second.count("version")) parseInt(em->second.at("version"), &version);
++    if (version < 3) {
++        res->notes.push_back("Older mapping file (" + used + "), defaults shown");
++        return false;
++    }
++    for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "dpad-up", "dpad-down", "dpad-left",
++                           "dpad-right", "btn-l", "btn-r"})
++        bindFor(&res->binds, id);
++    for (const char* sec : {"digital", "analog"}) {
++        auto s = ini.find(sec);
++        if (s == ini.end()) continue;
++        for (int i = 0; i < 512; i++) {
++            auto it = s->second.find("bind" + std::to_string(i));
++            if (it == s->second.end() || it->second.empty()) break;
++            const std::string& v = it->second;
++            const size_t colon = v.find(':');
++            if (colon == std::string::npos || colon == 0) break;
++            std::string action = v.substr(colon + 1);
++            if (action.empty()) break;
++            if (action.back() >= '1' && action.back() <= '3') continue;   // ports 2-4
++            Input in;
++            int code;
++            if (sec[0] == 'd') {
++                if (!parseInt(v.substr(0, colon), &code)) continue;
++                in = resolve(true, code, 0);
++            } else {
++                if (colon < 2) break;
++                if (!parseInt(v.substr(0, colon - 1), &code)) continue;
++                in = resolve(false, code, v[colon - 1] == '+' ? 1 : -1);
++            }
++            bool hot;
++            const char* id = flycastAction(action, &hot);
++            if (!id) continue;
++            if (hot) res->hotkeys.push_back({id, {in}});
++            else addIn(&bindFor(&res->binds, id)->in, in);
++        }
++    }
++    res->notes.push_back("Mapping: " + used);
++    return true;
++}
++
++ReadResult readFlycastLinux(const ReaderEnv& env, const Context& ctx) {
++    ReadResult res;
++    res.emulatorName = "Flycast";
++    res.console = "dreamcast";
++    std::string mapDir = env.paths.flycastHome + "/mappings";
++    std::string emu;
++    if (readAppFile(env, env.paths.flycastHome + "/emu.cfg", &emu, 256u << 10)) {
++        const std::string mp = iniValue(emu, "config", "Dreamcast.MappingsPath");
++        if (!mp.empty() && mp[0] == '/') mapDir = mp;
++    }
++    const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
++    const bool arcade = ctx.systemId == "naomi" || ctx.systemId == "atomiswave";
++    const std::string name = "SDL_" + flycastSanitize(pad) + (arcade ? "_arcade" : "") + ".cfg";
++    std::string text, used;
++    if (!pad.empty() && safeName(name)) {
++        if (readAppFile(env, mapDir + "/" + name, &text, 256u << 10)) used = name;
++        else if (!env.paths.flycastSystemMappings.empty() &&
++                 readAppFile(env, env.paths.flycastSystemMappings + "/" + name, &text, 256u << 10))
++            used = name;
++    }
++    // A per-game or per-instance file for this pad may be the one Flycast uses; not resolved here.
++    // Noted after the mapping's or the defaults' note: the badge shows the first one.
++    auto notePerGame = [&]() {
++        if (pad.empty()) return;
++        const std::string stem = "SDL_" + flycastSanitize(pad);
++        for (const std::string& f : filesIn(env, mapDir, ".cfg")) {
++            if (f == name || f == stem + "_arcade.cfg") continue;
++            if (f.compare(0, stem.size() + 1, stem + "_") == 0 ||
++                f.compare(0, stem.size() + 1, stem + "-") == 0) {
++                res.notes.push_back("This game may use its own mapping");
++                return;
++            }
++        }
++    };
++    auto resolve = [&env](bool digital, int code, int dir) -> Input {
++        if (!digital) {
++            const int axis = padAxisCode(env.paths, code);
++            return axis < 0 ? Input() : Input::evAbs(axis, dir);
++        }
++        if (code >= 256) {   // ((hat + 1) << 8) | dir: 0 up, 1 down, 2 left, 3 right
++            const int hat = (code >> 8) - 1;
++            if (hat < 0 || hat > 3) return Input();
++            switch (code & 0xff) {
++                case 0: return Input::evAbs(kAbsHat0Y + 2 * hat, -1);
++                case 1: return Input::evAbs(kAbsHat0Y + 2 * hat, 1);
++                case 2: return Input::evAbs(kAbsHat0X + 2 * hat, -1);
++                case 3: return Input::evAbs(kAbsHat0X + 2 * hat, 1);
++                default: return Input();
++            }
++        }
++        const int key = padButtonCode(env.paths, code);
++        return key < 0 ? Input() : Input::evKey(key);
++    };
++    if (!used.empty() && flycastMapping(text, used, resolve, &res)) {
++        res.source = Source::kConfig;
++        notePerGame();
++        return res;
++    }
++    res.source = Source::kDefaults;
++    flycastSdlDefaults(env.paths, &res);
++    res.notes.push_back("Flycast's defaults for this pad");
++    notePerGame();
++    return res;
++}
++
 +}  // namespace
 +
-+ReadResult readFlycast(const ReaderEnv& env, const Context&) {
++ReadResult readFlycast(const ReaderEnv& env, const Context& ctx) {
++    if (!env.paths.flycastHome.empty() && env.paths.sdlPads) return readFlycastLinux(env, ctx);
 +    ReadResult res;
 +    res.emulatorName = "Flycast";
 +    res.console = "dreamcast";
@@ -26344,53 +26505,18 @@ index 00000000000..9ae713038e0
 +        flycastDefaults(&res);
 +        return res;
 +    }
-+    const Ini ini = parseIni(text);
-+    int version = 1;
-+    auto em = ini.find("emulator");
-+    if (em != ini.end() && em->second.count("version")) parseInt(em->second.at("version"), &version);
-+    if (version < 3) {
++    if (!flycastMapping(text, used,
++                        [](bool digital, int code, int dir) {
++                            return digital ? Input::key(code) : Input::axis(code, dir);
++                        },
++                        &res)) {
 +        res.source = Source::kDefaults;
-+        res.notes.push_back("Older mapping file (" + used + "), defaults shown");
 +        flycastDefaults(&res);
 +        return res;
 +    }
 +    res.source = Source::kConfig;
-+    for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "dpad-up", "dpad-down", "dpad-left",
-+                           "dpad-right", "btn-l", "btn-r"})
-+        bindFor(&res.binds, id);
-+    for (const char* sec : {"digital", "analog"}) {
-+        auto s = ini.find(sec);
-+        if (s == ini.end()) continue;
-+        for (int i = 0; i < 512; i++) {
-+            auto it = s->second.find("bind" + std::to_string(i));
-+            if (it == s->second.end() || it->second.empty()) break;
-+            const std::string& v = it->second;
-+            const size_t colon = v.find(':');
-+            if (colon == std::string::npos || colon == 0) break;
-+            std::string action = v.substr(colon + 1);
-+            if (action.empty()) break;
-+            if (action.back() >= '1' && action.back() <= '3') continue;   // ports 2-4
-+            Input in;
-+            int code;
-+            if (sec[0] == 'd') {
-+                if (!parseInt(v.substr(0, colon), &code)) continue;
-+                in = Input::key(code);
-+            } else {
-+                if (colon < 2) break;
-+                if (!parseInt(v.substr(0, colon - 1), &code)) continue;
-+                in = Input::axis(code, v[colon - 1] == '+' ? 1 : -1);
-+            }
-+            bool hot;
-+            const char* id = flycastAction(action, &hot);
-+            if (!id) continue;
-+            if (hot) res.hotkeys.push_back({id, {in}});
-+            else addIn(&bindFor(&res.binds, id)->in, in);
-+        }
-+    }
-+    res.notes.push_back("Mapping: " + used);
 +    return res;
 +}
-+
 +// ============================================================================================
 +// ARMSX2
 +// ============================================================================================
@@ -26971,8 +27097,8 @@ index 00000000000..9ae713038e0
 +    return s;
 +}
 +
-+// The .gptk files in a folder, by name.
-+std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& dir) {
++// The files with a suffix in a folder, by name.
++std::vector<std::string> filesIn(const ReaderEnv& env, const std::string& dir, const std::string& suffix) {
 +    std::vector<std::string> names;
 +    const std::string full = fullPath(env, dir);
 +    int pfd;
@@ -26986,12 +27112,18 @@ index 00000000000..9ae713038e0
 +    }
 +    while (dirent* e = readdir(d)) {
 +        const std::string n = e->d_name;
-+        if (n.size() > 5 && n.compare(n.size() - 5, 5, ".gptk") == 0 && safeName(n)) names.push_back(n);
++        if (n.size() > suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0 &&
++            safeName(n))
++            names.push_back(n);
 +        if (names.size() > 256) break;
 +    }
 +    closedir(d);
 +    std::sort(names.begin(), names.end());
 +    return names;
++}
++
++std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& dir) {
++    return filesIn(env, dir, ".gptk");
 +}
 +
 +}  // namespace
@@ -27124,9 +27256,238 @@ index 00000000000..9ae713038e0
 +    return nanodigest::toHex(c.finish());
 +}
 +
++// ---- Mupen64Plus on Linux (mupen64plus.cfg + InputAutoCfg.ini) ----
++
++// Sections in file order (parseIni loses it, and input-sdl's match keeps the first of a tie).
++struct IniSection {
++    std::string name;
++    std::map<std::string, std::string> values;
++};
++std::vector<IniSection> parseIniOrdered(const std::string& text) {
++    std::vector<IniSection> out;
++    size_t n = 0;
++    for (const std::string& raw : split(text, '\n', kMaxLines)) {
++        if (++n > kMaxLines) break;
++        const std::string line = trim(raw);
++        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
++        if (line[0] == '[') {
++            const size_t e = line.find(']');
++            out.push_back(IniSection());
++            out.back().name = trim(e == std::string::npos ? line.substr(1) : line.substr(1, e - 1));
++            continue;
++        }
++        const size_t eq = line.find('=');
++        if (eq == std::string::npos || out.empty()) continue;
++        std::string v = trim(line.substr(eq + 1));
++        if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
++        out.back().values[trim(line.substr(0, eq))] = v;
++    }
++    return out;
++}
++
++std::string lowerOf(std::string s) {
++    for (char& c : s) c = (char)tolower((unsigned char)c);
++    return s;
++}
++
++// input-sdl's auto_compare_name: an optional OS prefix (Unix:/Linux: here; another OS's section
++// never matches), then every word of the section name must occur in the pad's name, both
++// case-insensitively; the score is the words' lengths, a whole-name match scoring far more.
++// -1: no match.
++int m64NameScore(const std::string& section, const std::string& pad) {
++    std::string name = trim(section);
++    const size_t colon = name.find(':');
++    if (colon != std::string::npos) {
++        const std::string os = lowerOf(trim(name.substr(0, colon)));
++        if (os != "unix" && os != "linux") return -1;
++        name = trim(name.substr(colon + 1));
++    }
++    const std::string hay = lowerOf(pad);
++    if (lowerOf(name) == hay) return 10000 + (int)name.size();
++    int score = 0;
++    for (const std::string& w : split(name, ' ')) {
++        if (w.empty()) continue;
++        if (hay.find(lowerOf(w)) == std::string::npos) return -1;
++        score += (int)w.size();
++    }
++    return score > 0 ? score : -1;
++}
++
++// The inputs one control value names: key(<keysym>), button(<n>), axis(<n><+|->[,deadzone]) and
++// hat(<n> <dir>) parts in one string, in order. SDL numbers resolve through the pad in hand.
++std::vector<Input> m64Inputs(const ReaderPaths& p, const std::string& value) {
++    std::vector<Input> out;
++    for (size_t i = 0; i < value.size();) {
++        auto part = [&](const char* word) {
++            const size_t len = strlen(word);
++            if (value.compare(i, len, word) != 0) return std::string();
++            const size_t close = value.find(')', i + len);
++            if (close == std::string::npos) return std::string();
++            std::string arg = value.substr(i + len, close - i - len);
++            i = close + 1;
++            return arg;
++        };
++        std::string arg;
++        if (!(arg = part("button(")).empty()) {
++            int n;
++            if (parseInt(trim(arg), &n)) {
++                const int code = padButtonCode(p, n);
++                if (code >= 0) out.push_back(Input::evKey(code));
++            }
++        } else if (!(arg = part("axis(")).empty()) {
++            // "0-,0+" is two axes in one part; each is <n><+|-> with an optional ,deadzone.
++            for (const std::string& one : split(arg, ',')) {
++                const std::string t = trim(one);
++                if (t.size() < 2 || (t.back() != '+' && t.back() != '-')) continue;
++                int n;
++                if (!parseInt(t.substr(0, t.size() - 1), &n)) continue;
++                const int code = padAxisCode(p, n);
++                if (code >= 0) out.push_back(Input::evAbs(code, t.back() == '+' ? 1 : -1));
++            }
++        } else if (!(arg = part("hat(")).empty()) {
++            const std::vector<std::string> w = split(trim(arg), ' ');
++            int hat;
++            if (w.size() >= 2 && parseInt(w[0], &hat) && hat >= 0 && hat <= 3) {
++                const std::string d = lowerOf(w[1]);
++                if (d == "up") out.push_back(Input::evAbs(kAbsHat0Y + 2 * hat, -1));
++                else if (d == "down") out.push_back(Input::evAbs(kAbsHat0Y + 2 * hat, 1));
++                else if (d == "left") out.push_back(Input::evAbs(kAbsHat0X + 2 * hat, -1));
++                else if (d == "right") out.push_back(Input::evAbs(kAbsHat0X + 2 * hat, 1));
++            }
++        } else if (!(arg = part("key(")).empty()) {
++            int sym;
++            std::string name = trim(arg);
++            if (parseInt(name, &sym)) {
++                // SDL keysyms: printable ASCII is itself; the named ones a profile uses.
++                static const std::pair<int, const char*> kSym[] = {
++                    {27, "Escape"}, {9, "Tab"}, {13, "Return"}, {32, "Space"}, {127, "Delete"},
++                    {1073741906, "Up"}, {1073741905, "Down"}, {1073741904, "Left"}, {1073741903, "Right"},
++                    {1073741882, "F1"}, {1073741883, "F2"}, {1073741884, "F3"}, {1073741885, "F4"},
++                    {1073741886, "F5"}, {1073741887, "F6"}, {1073741888, "F7"}, {1073741889, "F8"},
++                    {1073741890, "F9"}, {1073741891, "F10"}, {1073741892, "F11"}, {1073741893, "F12"}};
++                name.clear();
++                for (const auto& k : kSym) if (sym == k.first) name = k.second;
++                if (name.empty() && sym > 32 && sym < 127) name = std::string(1, (char)toupper(sym));
++                if (name.empty()) name = std::to_string(sym);
++            }
++            out.push_back(Input::other("Keyboard " + name));
++        } else {
++            i++;
++        }
++    }
++    return out;
++}
++
++ReadResult readMupen64plusLinux(const ReaderEnv& env, const Context&) {
++    ReadResult res;
++    res.emulatorName = "Mupen64Plus";
++    res.console = "n64";
++    std::string cfgText;
++    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, 1u << 20);
++    const std::vector<IniSection> cfg = haveCfg ? parseIniOrdered(cfgText) : std::vector<IniSection>();
++    const IniSection* control = nullptr;
++    const IniSection* coreEvents = nullptr;
++    for (const auto& s : cfg) {
++        if (s.name == "Input-SDL-Control1" && !control) control = &s;
++        if (s.name == "CoreEvents" && !coreEvents) coreEvents = &s;
++    }
++    auto valueOf = [](const IniSection* s, const char* key) {
++        if (!s) return std::string();
++        auto it = s->values.find(key);
++        return it == s->values.end() ? std::string() : it->second;
++    };
++    int mode = 2;
++    parseInt(valueOf(control, "mode"), &mode);
++    const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
++    const IniSection* binds = control;
++    std::vector<IniSection> autoSections;   // binds may point into these
++    if (mode != 0) {
++        // Named auto (1) looks up the name the section carries; fully automatic (2), the pad's.
++        std::string want = pad;
++        if (mode == 1 && !valueOf(control, "name").empty()) want = valueOf(control, "name");
++        std::string autoText;
++        const IniSection* best = nullptr;
++        int bestScore = -1;
++        if (!env.paths.m64DataDir.empty() &&
++            readAppFile(env, env.paths.m64DataDir + "/InputAutoCfg.ini", &autoText, 1u << 20))
++            autoSections = parseIniOrdered(autoText);
++        for (const auto& s : autoSections) {
++            const int score = m64NameScore(s.name, want);
++            if (score > bestScore) { bestScore = score; best = &s; }
++        }
++        if (!best) {
++            res.source = Source::kNotMapped;
++            res.notMappedWhere = "Mupen64Plus uses the keyboard for this controller";
++            return res;
++        }
++        binds = best;
++        res.notes.push_back("Profile: " + best->name);
++    } else {
++        res.notes.push_back("Mapping: mupen64plus.cfg");
++    }
++    res.source = Source::kConfig;
++    static const std::pair<const char*, const char*> kNames[] = {
++        {"DPad R", "dpad-right"}, {"DPad L", "dpad-left"}, {"DPad D", "dpad-down"}, {"DPad U", "dpad-up"},
++        {"Start", "btn-start"}, {"Z Trig", "btn-z"}, {"B Button", "btn-b"}, {"A Button", "btn-a"},
++        {"C Button R", "c-right"}, {"C Button L", "c-left"}, {"C Button D", "c-down"}, {"C Button U", "c-up"},
++        {"R Trig", "btn-r"}, {"L Trig", "btn-l"}};
++    for (int i = 0; i < 20; i++) if (const char* id = m64Anchor(i)) bindFor(&res.binds, id);
++    for (const auto& n : kNames)
++        for (const Input& in : m64Inputs(env.paths, valueOf(binds, n.first)))
++            addIn(&bindFor(&res.binds, n.second)->in, in);
++    // The stick: "X Axis" is the left/right pair, "Y Axis" up/down; an axis part's sign says
++    // which way, anything else fills in order.
++    auto stick = [&](const char* key, const char* neg, const char* pos) {
++        std::vector<Input> ins = m64Inputs(env.paths, valueOf(binds, key));
++        size_t next = 0;
++        for (const Input& in : ins) {
++            const char* id = in.kind == Input::kEvAbs ? (in.dir < 0 ? neg : pos)
++                                                      : (next++ == 0 ? neg : pos);
++            addIn(&bindFor(&res.binds, id)->in, in);
++        }
++    };
++    stick("X Axis", "stick-l:left", "stick-l:right");
++    stick("Y Axis", "stick-l:up", "stick-l:down");
++    // CoreEvents' joystick hotkeys ("J0B9", "J0A2+", "J0H0Up"), numbers on the pad in hand.
++    if (coreEvents) {
++        static const std::pair<const char*, const char*> kHot[] = {
++            {"Joy Mapping Save State", "Save state"}, {"Joy Mapping Load State", "Load state"},
++            {"Joy Mapping Fast Forward", "Fast forward"}, {"Joy Mapping Stop", "Quit game"}};
++        for (const auto& h : kHot) {
++            const std::string v = trim(valueOf(coreEvents, h.first));
++            if (v.size() < 4 || v[0] != 'J') continue;
++            size_t i = 1;
++            while (i < v.size() && isdigit((unsigned char)v[i])) i++;
++            if (i >= v.size()) continue;
++            const char kind = v[i++];
++            int n;
++            size_t j = i;
++            while (j < v.size() && isdigit((unsigned char)v[j])) j++;
++            if (!parseInt(v.substr(i, j - i), &n)) continue;
++            Input in;
++            if (kind == 'B') {
++                const int code = padButtonCode(env.paths, n);
++                if (code >= 0) in = Input::evKey(code);
++            } else if (kind == 'A') {
++                const int code = padAxisCode(env.paths, n);
++                if (code >= 0) in = Input::evAbs(code, j < v.size() && v[j] == '-' ? -1 : 1);
++            } else if (kind == 'H' && n >= 0 && n <= 3) {
++                const std::string d = lowerOf(v.substr(j));
++                if (d == "up") in = Input::evAbs(kAbsHat0Y + 2 * n, -1);
++                else if (d == "down") in = Input::evAbs(kAbsHat0Y + 2 * n, 1);
++                else if (d == "left") in = Input::evAbs(kAbsHat0X + 2 * n, -1);
++                else if (d == "right") in = Input::evAbs(kAbsHat0X + 2 * n, 1);
++            }
++            if (!in.none()) res.hotkeys.push_back({h.second, {in}});
++        }
++    }
++    return res;
++}
++
 +}  // namespace
 +
 +ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
++    if (!env.paths.m64Cfg.empty()) return readMupen64plusLinux(env, ctx);
 +    ReadResult res;
 +    res.emulatorName = "M64Plus FZ";
 +    res.console = "n64";
@@ -253755,6 +254116,129 @@ index 00000000000..00be91d8a01
 +controls_b[CONTROL_INDEX_SAVE_STATE]     = 1035
 +controls_b[CONTROL_INDEX_TOUCH_CURSOR_UP] = 1155
 +controls_b[CONTROL_INDEX_SWAP_SCREENS]   = 9999
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast-none/storage/~2econfig/flycast/.keep b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast-none/storage/~2econfig/flycast/.keep
+new file mode 100644
+index 00000000000..e69de29bb2d
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg
+new file mode 100644
+index 00000000000..2f1c3023e45
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/flycast/storage/~2econfig/flycast/mappings/SDL_Thimsy~20Gamepad.cfg
+@@ -0,0 +1,18 @@
++[emulator]
++version = 4
++[digital]
++bind0 = 0:btn_a
++bind1 = 1:btn_b
++bind2 = 3:btn_x
++bind3 = 2:btn_y
++bind4 = 9:btn_start
++bind5 = 256:btn_dpad1_up
++bind6 = 10:btn_screenshot
++bind7 = 8:btn_menu
++[analog]
++bind0 = 2+:axis_trigger_left
++bind1 = 5+:axis_trigger_right
++bind2 = 0-:axis_left
++bind3 = 0+:axis_right
++bind4 = 1-:axis_up
++bind5 = 1+:axis_down
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..2bc0877305d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,4 @@
++[Input-SDL-Control1]
++mode = 2
++name = "Keyboard"
++A Button = "key(97)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini
+new file mode 100644
+index 00000000000..c8dac441a3c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-auto/usr/share/mupen64plus/InputAutoCfg.ini
+@@ -0,0 +1,32 @@
++; Thimsy Gamepad for Mupen64Plus (CU-PARITY-11): prepended to upstream's
++; InputAutoCfg.ini by mupen64plus.mk, so the standalone plays with the
++; built-in controls in its default fully automatic mode. The layout is
++; M64Plus FZ's "Android Gamepad" profile by position: A on the bottom face
++; button, B on the left, Z on L2, L and R on the shoulders, the C buttons
++; on the right stick. Numbers are Thimsy Gamepad's merge-room layout as
++; SDL numbers it (padd's mappings_test ties them to the evdev codes).
++[Thimsy Gamepad]
++plugged = True
++plugin = 2
++mouse = False
++AnalogDeadzone = "4096,4096"
++AnalogPeak = "32768,32768"
++DPad R = "hat(0 Right)"
++DPad L = "hat(0 Left)"
++DPad D = "hat(0 Down)"
++DPad U = "hat(0 Up)"
++Start = "button(9)"
++Z Trig = "button(6)"
++B Button = "button(3)"
++A Button = "button(0)"
++C Button R = "axis(2+)"
++C Button L = "axis(2-)"
++C Button D = "axis(3+)"
++C Button U = "axis(3-)"
++R Trig = "button(5)"
++L Trig = "button(4)"
++X Axis = "axis(0-,0+)"
++Y Axis = "axis(1-,1+)"
++
++[Some Other Pad]
++A Button = "button(1)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..e0000471e96
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-manual/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,22 @@
++[CoreEvents]
++Joy Mapping Save State = "J0B4"
++Joy Mapping Stop = "J0B10"
++[Input-SDL-Control1]
++mode = 0
++name = "Thimsy Gamepad"
++DPad R = "hat(0 Right)"
++DPad L = "hat(0 Left)"
++DPad D = "hat(0 Down)"
++DPad U = "hat(0 Up)"
++Start = "button(9)"
++Z Trig = "button(6)"
++B Button = "button(3)"
++A Button = "button(0) key(120)"
++C Button R = "axis(2+)"
++C Button L = "axis(2-)"
++C Button D = "axis(3+)"
++C Button U = "axis(3-)"
++R Trig = "button(5)"
++L Trig = "button(4)"
++X Axis = "axis(0-,0+)"
++Y Axis = "axis(1-,1+)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg
+new file mode 100644
+index 00000000000..2bc0877305d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/storage/~2econfig/mupen64plus/mupen64plus.cfg
+@@ -0,0 +1,4 @@
++[Input-SDL-Control1]
++mode = 2
++name = "Keyboard"
++A Button = "key(97)"
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini
+new file mode 100644
+index 00000000000..19fad23b7e0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/m64-nomatch/usr/share/mupen64plus/InputAutoCfg.ini
+@@ -0,0 +1,4 @@
++[Windows:Thimsy Gamepad]
++A Button = "button(1)"
++[Some Other Pad]
++A Button = "button(1)"
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/nopad.sh b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/nopad.sh
 new file mode 100644
 index 00000000000..23cd9582047
@@ -267271,10 +267755,10 @@ index 00000000000..a064121d604
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..3247e7e1fe3
+index 00000000000..03091ad4eac
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,2461 @@
+@@ -0,0 +1,2652 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -269381,6 +269865,10 @@ index 00000000000..3247e7e1fe3
 +    p.ppssppMemstick = "/storage/.config/ppsspp";
 +    p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
 +    p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
++    p.flycastHome = "/storage/.config/flycast";
++    p.flycastSystemMappings = "/etc/flycast/mappings";
++    p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
++    p.m64DataDir = "/usr/share/mupen64plus";
 +    p.portsSystem = "ports";
 +    return p;
 +}
@@ -269465,6 +269953,21 @@ index 00000000000..3247e7e1fe3
 +    a.paths = linuxPaths();
 +    a.raConfig = kLinuxRaCfg;
 +    EXPECT_EQ(Source::kDefaults, readRetroArch(a, game("retroarch", "snes", "snes9x"), cat()).source);
++    // Flycast and Mupen64Plus (CU-PARITY-11): Linux's files under Android's places, and the
++    // Android apps' files under Linux's, are not read.
++    ReaderEnv f = linuxEnv("flycast");
++    f.paths = ReaderPaths();
++    EXPECT_EQ(Source::kDefaults, readFlycast(f, game("flycast", "dreamcast")).source);
++    ReaderEnv fa = env("flycast/cube");
++    fa.paths = linuxPaths();
++    EXPECT_EQ(Source::kDefaults, readFlycast(fa, game("flycast", "dreamcast")).source);
++    ReaderEnv m = linuxEnv("m64-auto");
++    m.paths = ReaderPaths();
++    EXPECT_EQ("M64Plus FZ", readM64PlusFz(m, game("mupen64plus-fz", "n64")).emulatorName);
++    ReaderEnv ma = env("m64/user");
++    ma.paths = linuxPaths();
++    ma.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    EXPECT_EQ(Source::kNotMapped, readM64PlusFz(ma, game("mupen64plus-fz", "n64")).source);
 +}
 +
 +// A game remap in the "~/" remap folder, and a retroarch.cfg that names no joypad driver (the
@@ -269716,6 +270219,10 @@ index 00000000000..3247e7e1fe3
 +        {"ppsspp", game("ppsspp", "psp")},
 +        {"scummvm", game("scummvm", "scummvm")},
 +        {"drastic", game("drastic", "nds")},
++        {"flycast", game("flycast", "dreamcast")},
++        {"flycast-none", game("flycast", "dreamcast")},
++        {"m64-manual", game("mupen64plus-fz", "n64")},
++        {"m64-auto", game("mupen64plus-fz", "n64")},
 +        {"ports", game("portmaster", "ports", "", "/storage/ports/stardew.sh")},
 +        {"ports", game("portmaster", "ports", "", "/storage/ports/plain.sh")}};
 +    int checked = 0;
@@ -269736,12 +270243,180 @@ index 00000000000..3247e7e1fe3
 +    }
 +    EXPECT_GT(checked, 20);
 +}
++
++// Flycast on Linux (CU-PARITY-11): SDL_<pad>.cfg's joystick numbers through the pad in hand,
++// a hat bind, analog binds and the screenshot hotkey.
++TEST(ButtonMapLinux, FlycastSdlMapping) {
++    const ReaderEnv e = linuxEnv("flycast");
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ("Flycast", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: SDL_Thimsy Gamepad.cfg"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Right", m["btn-b"]);
++    EXPECT_EQ("Left", m["btn-x"]);
++    EXPECT_EQ("Top", m["btn-y"]);
++    EXPECT_EQ("Start", m["btn-start"]);
++    EXPECT_EQ("D-pad Up", m["dpad-up"]);
++    EXPECT_EQ("L2", m["btn-l"]);
++    EXPECT_EQ("R2", m["btn-r"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("Home", h["Screenshot"]);
++    EXPECT_EQ("Select", h["Flycast menu"]);
++}
++
++// No mapping file: Flycast's SDL defaults. Thimsy Gamepad has no trigger axes, so L and R are
++// the L2/R2 keys and the shoulders are Z and C; Back is the menu, Guide is service.
++TEST(ButtonMapLinux, FlycastSdlDefaultsWithoutTriggerAxes) {
++    ReaderEnv e = linuxEnv("flycast-none");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};   // merge room: no ABS_Z/ABS_RZ
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Flycast's defaults for this pad"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Right", m["btn-b"]);
++    EXPECT_EQ("Left", m["btn-x"]);
++    EXPECT_EQ("Top", m["btn-y"]);
++    EXPECT_EQ("L2", m["btn-l"]);   // BTN_TL2: the standard pad's L2 is a key too
++    EXPECT_EQ("R2", m["btn-r"]);   // BTN_TR2
++    EXPECT_EQ("L1", m["Z"]);
++    EXPECT_EQ("R1", m["C"]);
++    EXPECT_EQ("D-pad", m["dpad"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("Select", h["Flycast menu"]);
++    EXPECT_EQ("Home", h["Service"]);
++}
++
++// The user's mappings folder wins over the package's system mappings; the system one is read
++// when the user has none. A per-game file beside it is noted, not resolved.
++TEST(ButtonMapLinux, FlycastSystemMappingsAfterUsers) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    const std::string user = "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad.cfg";
++    const std::string sys = "/etc/flycast/mappings/SDL_Thimsy Gamepad.cfg";
++    auto mapping = [](int button) {
++        return "[emulator]\nversion = 4\n[digital]\nbind0 = " + std::to_string(button) + ":btn_a\n";
++    };
++    writeFile(r + sys, mapping(1));
++    const PadModel pad = thimsyPad();
++    MapResult res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kConfig, res.source);
++    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
++    writeFile(r + user, mapping(0));
++    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad-some_game.cfg", mapping(1));
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ("Bottom", rows(res, pad)["btn-a"]);
++    // The badge shows the first note: the mapping in use, then the per-game warning.
++    ASSERT_FALSE(res.notes.empty());
++    EXPECT_EQ("Mapping: SDL_Thimsy Gamepad.cfg", res.notes[0]);
++    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
++    // With no mapping of the user's or the system's, the defaults' note comes first.
++    unlink((r + user).c_str());
++    unlink((r + sys).c_str());
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, res.source);
++    ASSERT_FALSE(res.notes.empty());
++    EXPECT_EQ("Flycast's defaults for this pad", res.notes[0]);
++    EXPECT_TRUE(hasNoteIn(res.notes, "This game may use its own mapping"));
++}
++
++// NAOMI and Atomiswave read the _arcade mapping file.
++TEST(ButtonMapLinux, FlycastArcadeName) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/flycast/mappings/SDL_Thimsy Gamepad_arcade.cfg",
++              "[emulator]\nversion = 4\n[digital]\nbind0 = 1:btn_a\n");
++    const PadModel pad = thimsyPad();
++    MapResult res = build(linuxEnvAt(r), game("flycast", "naomi"), pad, cat());
++    EXPECT_EQ(Source::kConfig, res.source);
++    EXPECT_TRUE(hasNoteIn(res.notes, "Mapping: SDL_Thimsy Gamepad_arcade.cfg"));
++    EXPECT_EQ("Right", rows(res, pad)["btn-a"]);
++    res = build(linuxEnvAt(r), game("flycast", "dreamcast"), pad, cat());
++    EXPECT_EQ(Source::kDefaults, res.source);
++}
++
++// Mupen64Plus manual mode (CU-PARITY-11): the section's binds, a keyboard part beside a
++// button, and the CoreEvents joystick hotkeys.
++TEST(ButtonMapLinux, Mupen64plusManual) {
++    ReaderEnv e = linuxEnv("m64-manual");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
++    EXPECT_EQ("Mupen64Plus", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Mapping: mupen64plus.cfg"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Left", m["btn-b"]);
++    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
++    EXPECT_EQ("L1", m["btn-l"]);
++    EXPECT_EQ("R1", m["btn-r"]);
++    EXPECT_EQ("Start", m["btn-start"]);
++    EXPECT_EQ("D-pad", m["dpad"]);
++    EXPECT_EQ("Left stick", m["stick-l"]);
++    EXPECT_EQ("Right stick Right", m["c-right"]);
++    EXPECT_EQ("Right stick Left", m["c-left"]);
++    auto h = hotkeys(r);
++    EXPECT_EQ("L1", h["Save state"]);
++    EXPECT_EQ("Home", h["Quit game"]);
++}
++
++// Fully automatic: the Thimsy Gamepad section of InputAutoCfg.ini, not the cfg's stale section.
++TEST(ButtonMapLinux, Mupen64plusAutoFromInputAutoCfg) {
++    ReaderEnv e = linuxEnv("m64-auto");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const PadModel pad = thimsyPad();
++    const MapResult r = build(e, game("mupen64plus-fz", "n64"), pad, cat());
++    EXPECT_EQ("Mupen64Plus", r.emulatorName);
++    EXPECT_EQ(Source::kConfig, r.source);
++    EXPECT_TRUE(hasNoteIn(r.notes, "Profile: Thimsy Gamepad"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Bottom", m["btn-a"]);
++    EXPECT_EQ("Left", m["btn-b"]);
++    EXPECT_EQ("L2", m["btn-z"]);   // BTN_TL2
++    EXPECT_EQ("Right stick Up", m["c-up"]);
++}
++
++// No section matches (another OS's prefix does not): the keyboard has the controller.
++TEST(ButtonMapLinux, Mupen64plusNoProfileIsKeyboard) {
++    ReaderEnv e = linuxEnv("m64-nomatch");
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
++    EXPECT_EQ(Source::kNotMapped, rr.source);
++    EXPECT_EQ("Mupen64Plus uses the keyboard for this controller", rr.notMappedWhere);
++}
++
++// input-sdl's name rule: OS prefix, every word present in any order and case, best score wins.
++TEST(ButtonMapLinux, Mupen64plusNameMatchRule) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    writeFile(r + "/storage/.config/mupen64plus/mupen64plus.cfg",
++              "[Input-SDL-Control1]\nmode = 2\n");
++    writeFile(r + "/usr/share/mupen64plus/InputAutoCfg.ini",
++              "[Gamepad]\nA Button = \"button(1)\"\n"
++              "[Linux:gamepad THIMSY]\nA Button = \"button(0)\"\n"
++              "[Thimsy]\nA Button = \"button(2)\"\n"
++              "[Thimsy Gamepad Pro]\nA Button = \"button(3)\"\n");
++    ReaderEnv e = linuxEnvAt(r);
++    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
++    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
++    EXPECT_EQ(Source::kConfig, rr.source);
++    EXPECT_TRUE(hasNoteIn(rr.notes, "Profile: Linux:gamepad THIMSY"));
++    const PadModel pad = thimsyPad();
++    EXPECT_EQ("Bottom", rows(build(e, game("mupen64plus-fz", "n64"), pad, cat()), pad)["btn-a"]);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..7d880a79b3f
+index 00000000000..f31bd5fb528
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1052 @@
+@@ -0,0 +1,1057 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -269943,15 +270618,20 @@ index 00000000000..7d880a79b3f
 +            EXPECT_EQ(standardSettingButton(std::string("KEYCODE_") + b.name), b.phys);
 +            EXPECT_EQ(standardPhysOf(b.evdev), b.phys);
 +            EXPECT_EQ(standardEvdevOf(b.phys), b.evdev);
-+            if (!b.key) {
-+                // A standard pad's L2 and R2 are its triggers: no key sends BUTTON_L2 there.
-+                EXPECT_EQ(settingButton(b.name, m), Phys::kCount);
-+                continue;
-+            }
++            // L2 and R2 too: a standard pad's triggers are keys as well as axes (BTN_TL2/BUTTON_L2).
 +            EXPECT_EQ(settingButton(b.name, m), b.phys);
 +            const Input ev = m.input(b.phys, Input::kEvKey);
 +            EXPECT_EQ(ev.kind, Input::kEvKey);
 +            EXPECT_EQ(ev.code, b.evdev);
++            if (!b.key) {
++                // ... and still the trigger axis, labelled by the pad's print.
++                const Input ax = m.input(b.phys, Input::kEvAbs);
++                EXPECT_EQ(ax.kind, Input::kEvAbs);
++                EXPECT_EQ(ax.code, b.phys == Phys::L2 ? 2 : 5);   // ABS_Z, ABS_RZ
++                EXPECT_EQ(m.labelOf(b.phys), vendor == 0x045e   ? (b.phys == Phys::L2 ? "LT" : "RT")
++                                             : vendor == 0x057e ? (b.phys == Phys::L2 ? "ZL" : "ZR")
++                                                                : (b.phys == Phys::L2 ? "L2" : "R2"));
++            }
 +        }
 +        for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"}) {
 +            EXPECT_EQ(standardSettingButton(face), settingButton(face, m)) << face;
