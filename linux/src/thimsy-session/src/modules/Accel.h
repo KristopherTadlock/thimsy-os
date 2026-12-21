@@ -71,9 +71,9 @@ bool parseConfig(const json::Value& device, Config* out, std::string* err);
 // matches: the name, when given, and in_accel_{x,y,z}_raw all there.
 std::string findDevice(const Sysfs& sysfs, const Config& cfg);
 
-// One reading in the device's frame (the mount matrix applied). `scaled`: a scale file gave
-// the value in m/s^2, so its magnitude means something; without one the raw counts' ratios
-// are all that is known.
+// One reading in the device's frame (the mount matrix applied). `scaled`: every axis had a
+// scale file (shared or per-axis), so the value is in m/s^2 and its magnitude means
+// something; otherwise the ratios are all that is known.
 struct Sample {
     double x = 0, y = 0, z = 0;
     bool scaled = false;

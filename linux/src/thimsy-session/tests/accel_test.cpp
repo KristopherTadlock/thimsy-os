@@ -137,6 +137,17 @@ TEST(AccelRules, FindAndReadTheSensor) {
     s.write(std::string(kDir) + "/in_accel_scale", "0.00981\n");
     s.write(std::string(kDir) + "/in_accel_x_scale", "0\n");
     EXPECT_FALSE(accel::readSample(s.sysfs(), kDir, c, &v));
+
+    // One axis scaled and no shared scale: not a scaled reading (the other
+    // axes are raw counts), so the ratios decide, not the gravity check.
+    unlink((s.root() + kDir + "/in_accel_scale").c_str());
+    s.write(std::string(kDir) + "/in_accel_x_scale", "0.001\n");
+    ASSERT_TRUE(accel::readSample(s.sysfs(), kDir, c, &v));
+    EXPECT_FALSE(v.scaled);
+    s.write(std::string(kDir) + "/in_accel_y_scale", "0.001\n");
+    s.write(std::string(kDir) + "/in_accel_z_scale", "0.001\n");
+    ASSERT_TRUE(accel::readSample(s.sysfs(), kDir, c, &v));
+    EXPECT_TRUE(v.scaled);   // every axis scaled, per-axis
 }
 
 TEST(AccelRules, TheTurnForEachPose) {
