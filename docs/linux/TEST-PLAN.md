@@ -510,5 +510,9 @@ Round 2 (2026-12-14):
   touches, frame time within overlay.md 7.1. Pointer Location: two trails and the bar
   update, trails stay after lift; over a game the bar stays, frame time recorded;
   `cat /proc/bus/input/devices` and padd's log show the touchscreen is not grabbed.
+- [ ] Show Touches turned on at the home, then a game started: dots over the game at
+  once, with no Quick Menu opened first. Pointer Location over a game, Quick Menu opened
+  and closed: the bar comes back. With either on, the function button still raises the
+  Quick Menu at once while a finger moves.
 - [ ] Quick Menu over a game: dots show over the menu. ARC-S: Stay Awake only.
   Reboot: all three values kept. Cube: Stay Awake holds nano-144's own-timer home.

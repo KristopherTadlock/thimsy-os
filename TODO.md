@@ -2521,5 +2521,8 @@ Each emulator's own ROM folder list gets the folders of the systems it plays whe
 - [ ] 7. MTP friendly name (brand-8): connect to a Windows PC that cached "GammaOS Next" for this device; the name becomes Thimsy and the manufacturer in the device properties reads Thimsy (was "unknown") (reconnect once; if it still shows the old name, uninstall the device in Device Manager once).
 
 - [ ] nano-144 follow-up (parity-13, CU-PARITY-13-1): pull the shared Stay Awake idle
-  change (`NanoIdlePolicy.h`, `NanoMenuInput.cpp`, `NanoSettingRows.h`) into nano-144
-  after merge and Cube-check that Stay Awake holds the own-timer home.
+  change (`NanoIdlePolicy.h`, `NanoMenuInput.cpp`, `NanoSettingRows.h`) and the TouchViz
+  seam and model (`platform/seams/TouchViz.h`, `platform/firmware/TouchViz.cpp`,
+  `NanoTouchViz.h`; the parked loop's time-based throttles in `NanoMenu.cpp`) into nano-144
+  after merge and Cube-check that Stay Awake holds the own-timer home and that nothing
+  draws touches on Android.
