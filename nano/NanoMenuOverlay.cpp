@@ -1653,6 +1653,15 @@ void NanoMenu::overlayHide() {
         mTouchVizLayerShown = false;
         mTouchVizBannerGen = 0;
     }
+    // The shown overlay's touch dots (parity-13): pollInput stops reading the touchscreen while
+    // parked, so a finger still down at the hide would stay a disc over the game for good. Its
+    // contacts go; the parked reader reads what is down from the device when it opens. Empty where
+    // Nano does not draw them (Android).
+    if (!mTouchVizBatches.empty()) {
+        const int64_t hideMs = (int64_t)android::uptimeMillis();
+        for (auto& kv : mTouchVizBatches) kv.second.reset(mTouchViz, hideMs);
+        mTouchVizBatches.clear();
+    }
     mOverlayShown = false;
     mOverlayPendingShow = false;   // cancel any deferred show (hidden before 1st frame)
     mOverlayWallpaper = false;     // next in-game summon starts in scrim mode
