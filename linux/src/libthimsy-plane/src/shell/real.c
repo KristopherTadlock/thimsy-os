@@ -72,8 +72,8 @@ static void resolve(void) {
     LOAD(drmModeAddFB2);
     LOAD(drmModeAddFB2WithModifiers);
     LOAD(drmModeRmFB);
-    LOAD(drmModeCloseFB);
-    LOAD(drmHandleEvent); /* libdrm 2.4.117 and later; else NULL */
+    LOAD(drmModeCloseFB); /* libdrm 2.4.117 and later; else NULL */
+    LOAD(drmHandleEvent);
     LOAD(gbm_create_device);
     LOAD(gbm_device_destroy);
     LOAD(eglSwapBuffers);

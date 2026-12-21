@@ -170,6 +170,46 @@ typedef struct {
     uint64_t value;
 } tp_req_prop;
 
+/* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
+ * (plane 0 when the request sets none), the game's MODE_ID, and the primary plane's rectangle the
+ * request sets itself (bit i of req_rect: property i of plane_rect). */
+typedef struct {
+    uint32_t plane, fb_prop, game_fb;
+    uint32_t mode_crtc, mode_prop;
+    uint64_t mode_blob;
+    uint32_t req_rect_plane;
+    unsigned req_rect;
+} tp_atomic_scan;
+
+/* A game flip Black Frame Insertion holds for its next content refresh (bfi_kms.c). */
+typedef struct {
+    int kind;                /* 0 none, 1 a legacy page flip, 2 an atomic commit */
+    int fd;
+    uint32_t crtc_id;
+    uint32_t fb_id;          /* the game's framebuffer (an atomic commit's primary FB_ID) */
+    uint32_t flags;          /* as the game asked, less ASYNC, and less EVENT when its event is synthetic */
+    void* user_data;
+    int own_event;           /* the commit that shows it carries the game's own event */
+    int tries;               /* refused content commits so far */
+    uint64_t frame_id;       /* the cadence's id (core/bfi.h) */
+    drmModeAtomicReqPtr req; /* an atomic commit: the hook's copy of the game's request */
+    tp_atomic_scan scan;
+} tp_bfi_frame;
+
+/* A page-flip event BFI owes the game: synthetic ones are delivered by the interposed
+ * drmHandleEvent at the first vblank after after_ns; real ones ride on the hook's next commit. */
+typedef struct {
+    void* user_data;
+    int fd;
+    uint32_t crtc_id;
+    int64_t after_ns;
+    uint32_t queued_vbl; /* tp_g.bfi_vbl_count when queued: one left untaken for long is stale */
+    int real;
+    int tries;           /* a real one: commits that were to carry it and were refused */
+} tp_bfi_event;
+
+#define TP_BFI_EVENTS 32
+
 typedef struct {
     pthread_mutex_t lock;
     int forked; /* in a child after fork: everything passes through */
@@ -270,25 +310,40 @@ typedef struct {
     int thread_started;
     int wake_fd; /* eventfd: wakes the thread for a compile request, an attach or a summon */
 
-    /* Black Frame Insertion (parity item 15; shell/bfi_kms.c). */
-    tp_bfi bfi;
-    tp_bfi_settings bfi_settings;
-    uint32_t bfi_settings_used;
-    int bfi_started;
-    int bfi_black_on;
-    int bfi_fallback_hold;
-    int bfi_logged_fallback;
-    int64_t bfi_next_ns;
-    int64_t bfi_last_flip_ns;
-    uint32_t bfi_black_handle, bfi_black_fb, bfi_black_w, bfi_black_h, bfi_black_pitch;
+    /* Black Frame Insertion (parity item 15; shell/bfi_kms.c), tp_g.lock held unless said. */
+    tp_bfi bfi;                   /* the cadence (core/bfi.h) */
+    tp_bfi_settings bfi_settings; /* the three keys as the frame path last took them */
+    int bfi_started;              /* BFI held a frame this launch: the thread keeps up with it */
+    int bfi_active;               /* the last answer of refresh_locked */
+    int bfi_kind;                 /* the game's flips: 1 legacy, 2 atomic */
+    uint32_t bfi_crtc;            /* the CRTC BFI runs on, with what was read of it */
+    int bfi_crtc_index;
+    uint32_t bfi_mode_w, bfi_mode_h;
+    int64_t bfi_refresh_ns;
+    uint32_t bfi_plane, bfi_fb_prop; /* an atomic game's primary plane and its FB_ID property */
+    int bfi_black_on;             /* the CRTC shows black (layer: the black buffer; ctm, gamma: the colour) */
+    int bfi_black_mode;           /* the mode the black on screen was made in */
+    int bfi_restore_tries;
+    int bfi_vbl_failed;           /* drmWaitVBlank failed: the thread ticks by the clock */
+    int64_t bfi_tick_ns;          /* by the clock: when the next tick is due */
+    int64_t bfi_vbl_ns;           /* the last vblank seen (the thread's wait, or a wake-up event) */
+    unsigned bfi_vbl_seq;
+    uint32_t bfi_vbl_count;
+    int64_t bfi_last_flip_ns;     /* the game's last held flip, for its frame period */
+    int bfi_handle_seen;          /* the game calls drmHandleEvent: its events can be synthetic */
+    int bfi_fallback_hold;        /* an event went untaken: held frames keep their own events */
+    int bfi_logged_mode_fallback, bfi_logged_hold, bfi_logged_fallback, bfi_logged_vbl;
+    uint32_t bfi_black_handle, bfi_black_fb, bfi_black_w, bfi_black_h, bfi_black_format;
     double bfi_black_floor_made;
+    uint32_t bfi_black_blob;      /* ctm or gamma: the black CTM or GAMMA_LUT blob, kept */
+    int bfi_black_blob_mode;
+    double bfi_black_blob_floor;
+    uint32_t bfi_props_crtc;      /* the CRTC whose colour properties were read */
     uint32_t bfi_ctm_prop, bfi_gamma_prop;
     uint64_t bfi_gamma_size;
-    int bfi_props_crtc;
-    struct { void* user_data; uint32_t crtc_id; int64_t due_ns; unsigned sequence; } bfi_events[16];
-    int bfi_event_count;
-    unsigned bfi_sequence;
-    struct { int kind; int fd; uint32_t crtc_id, fb_id, flags; void* user_data; uint64_t frame_id; drmModeAtomicReqPtr req; uint32_t plane, fb_prop; } bfi_pending;
+    tp_bfi_event bfi_events[TP_BFI_EVENTS];
+    int bfi_event_count;          /* also read without the lock (atomic): drmHandleEvent's fast check */
+    tp_bfi_frame bfi_pending;
 
     /* The menu plane (overlay.md 2A.3 to 2A.6). */
     int attached;           /* the game showed its fd and CRTC: the thread connects to the overlay */
@@ -584,15 +639,53 @@ void tp_menu_quad_drop_locked(int idx);
 void tp_menu_quad_forget_locked(void);
 
 
-/* ---- Black Frame Insertion (shell/bfi_kms.c; parity item 15) ---- */
+/* ---- Black Frame Insertion (shell/bfi_kms.c; parity item 15) ---------------------------------- */
+
+/* tp_bfi_thread_locked's answer when the thread is to wait for the next vblank before its next
+ * tick. */
+#define TP_BFI_WAIT_VBLANK ((int64_t)-1)
+
+/* 1 while persist.gammaos.bfi.enable is on (atomic; the interposers' fast check while it is off). */
 int tp_bfi_on_fast(void);
+/* 1 while BFI has page-flip events queued for the game (atomic). */
+int tp_bfi_events_fast(void);
+/* The watch thread read the store: the three keys, published for the frame path. */
 void tp_bfi_publish_settings(const ts_store* store);
-int tp_bfi_refresh_locked(void);
+/* 1 while BFI runs: enabled, the hook's thread up, no menu, not stacked, not disabled. */
+int tp_bfi_active_locked(void);
+/* The interposers, tp_g.lock held, BFI on: 1 when the game's frame is held for a content refresh
+ * (the call returns 0 to the game at once), 0 to go on as without BFI. An atomic hold copies req. */
 int tp_bfi_hold_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data);
-int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data, uint32_t plane, uint32_t fb_prop, uint32_t game_fb);
-void tp_bfi_note_content_locked(int64_t now_ns);
-int64_t tp_bfi_thread_locked(int64_t now_ns);
+int tp_bfi_hold_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data,
+                              const tp_atomic_scan* scan);
+/* After a held blocking atomic commit, without the lock: waits one vblank, as the commit would. */
+void tp_bfi_wait_after_hold(int fd);
+/* A game frame went through without being held while BFI is on (modeset: it set a mode). */
+void tp_bfi_passed_locked(int modeset);
+/* The game removed a framebuffer: a held frame on it is dropped (its event still sent). */
+void tp_bfi_fb_removed_locked(uint32_t fb_id);
+/* The hook's thread, without the lock: waits for the next vblank on BFI's CRTC. Returns its time
+ * (monotonic ns) with *seq, or -1 when the wait failed. */
+int64_t tp_bfi_wait_vblank_unlocked(unsigned* seq);
+/* The hook's thread, tp_g.lock held, each wake-up: vbl_ns is the vblank just waited for (0 none,
+ * -1 the wait failed). Commits the refresh BFI decides; returns TP_BFI_WAIT_VBLANK, a time (ns) for
+ * the next tick, or 0 when BFI needs nothing (no thread wake). */
+int64_t tp_bfi_thread_locked(int64_t now_ns, int64_t vbl_ns, unsigned vbl_seq);
+/* The game's device is going: everything BFI made on it is freed, a held frame dropped. */
 void tp_bfi_teardown_locked(void);
+/* The drmHandleEvent interposer's work while BFI is on or has events queued. */
 int tp_bfi_handle_event(int fd, drmEventContextPtr evctx);
+
+/* interpose.c's frame paths, shared with the frames BFI holds (tp_g.lock held): a legacy flip and
+ * an atomic commit from the hold on. */
+int tp_flip_game_frame_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data);
+int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data,
+                              const tp_atomic_scan* scan);
+/* Adds the colour file's CTM and GAMMA_LUT for crtc to req (0, the identity, for a property the
+ * file does not set), from a plan kept until the file changes. 0 when added. */
+int tp_colour_add_locked(drmModeAtomicReqPtr req, uint32_t crtc);
+void tp_colour_bfi_forget_locked(void);
+/* 1 while Dual-Stack Display's stacked view is on (no BFI then). */
+int tp_stack_active_locked(void);
 
 #endif /* THIMSY_PLANE_HOOK_H */

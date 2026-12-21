@@ -213,8 +213,11 @@ static void* thread_main(void* arg) {
     int pending_reshade = 0; /* settings not yet on screen that a re-shade may still have to show */
     int64_t menu_next = 0;   /* when the menu's watchdog or solo commit is next due; 0: never */
     int64_t sample_next = 0; /* when Follow Screen's next sample is due; 0: not sampling */
-    int64_t stack_next = 0;
-    int64_t bfi_next = 0;  /* BFI solo commit due; 0 when off (no thread wake) */
+    int64_t stack_next = 0;  /* when a refused lower-panel flip is sent again (interpose.c); 0: none */
+    /* Black Frame Insertion (bfi_kms.c): TP_BFI_WAIT_VBLANK while it runs (the thread ticks at each
+     * vblank), a time while it ticks by the clock, 0 when off (no wake at all). */
+    int64_t bfi_next = 0;
+    unsigned bfi_seq = 0;
     watches w;
     const char* colour_file = tp_colour_path();
     (void)arg;
@@ -269,7 +272,7 @@ static void* thread_main(void* arg) {
         wake_by(&timeout_ms, menu_next, now);
         wake_by(&timeout_ms, sample_next, now);
         wake_by(&timeout_ms, stack_next, now);
-        wake_by(&timeout_ms, bfi_next, now);
+        wake_by(&timeout_ms, bfi_next > 0 ? bfi_next : 0, now);
         if (tp_g.attached && ofd < 0 && !tp_menu_live()) wake_by(&timeout_ms, tp_overlay_next_try(), now);
         rescue_connectable = 0;
         if (rfd < 0 && tp_g.attached && tp_rescue_wanted()) {
@@ -278,6 +281,7 @@ static void* thread_main(void* arg) {
             pthread_mutex_unlock(&tp_g.lock);
         }
         if (rescue_connectable) wake_by(&timeout_ms, tp_rescue_next_try(), now);
+        if (bfi_next == TP_BFI_WAIT_VBLANK) timeout_ms = 0; /* the vblank wait below is the sleep */
         n = poll(pfd, (nfds_t)npfd, timeout_ms);
         if (n < 0 && errno != EINTR) break;
         if (n > 0 && (pfd[0].revents & POLLIN)) {
@@ -326,9 +330,17 @@ static void* thread_main(void* arg) {
         pthread_mutex_unlock(&tp_g.lock);
         if (want[0]) tp_shade_compile_on_thread(want);
 
+        /* Black Frame Insertion: the next vblank, waited for without the lock; the refresh after
+         * it is committed first thing under the lock. */
+        {
+            int64_t bfi_vbl = 0;
+            if (bfi_next == TP_BFI_WAIT_VBLANK) bfi_vbl = tp_bfi_wait_vblank_unlocked(&bfi_seq);
+            pthread_mutex_lock(&tp_g.lock);
+            bfi_next = tp_bfi_thread_locked(tp_now_ns(), bfi_vbl, bfi_seq);
+        }
+
         /* Re-shade and free, under the commit mutex. */
         now = tp_now_ns();
-        pthread_mutex_lock(&tp_g.lock);
         {
             uint32_t gen;
             int on = tp_shade_on_fast();
@@ -353,7 +365,9 @@ static void* thread_main(void* arg) {
                     const uint32_t turned = tp_turn_frame_locked(tp_g.drm_fd, fb);
                     if (turned != 0) fb = turned;
                 }
-                if (tp_menu_reshade_locked(fb) ||
+                /* While Black Frame Insertion runs, its thread is the only one that commits: the
+                 * re-shaded frame is the one BFI shows again at its next repeat (a stalled game). */
+                if (tp_bfi_active_locked() || tp_menu_reshade_locked(fb) ||
                     (tp_g.have_setcrtc && tp_real.drmModeSetCrtc != NULL &&
                      tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn,
                                             tp_g.setcrtc_conn_count, &tp_g.setcrtc_mode) == 0)) {
@@ -375,7 +389,6 @@ static void* thread_main(void* arg) {
         sample_next = tp_sample_due_locked();
         /* Dual-Stack Display: a lower-panel frame the kernel refused, once the game has stopped. */
         stack_next = tp_stack_thread_locked(tp_now_ns());
-        bfi_next = tp_bfi_thread_locked(tp_now_ns());
         pthread_mutex_unlock(&tp_g.lock);
         tp_menu_gate_notify(); /* the gate listener, outside the lock (SDL-PATCH, CU-SDL-PATCH-9) */
         tp_menu_thread_unlocked(); /* path (b)'s vblank, without the lock */
