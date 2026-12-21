@@ -2823,8 +2823,8 @@ void NanoMenu::overlayPoll() {
     // a power hold taken during a shutdown, a launch or a kill is dropped, not saved to toggle
     // later (overlayAction below, and the early-return branches take and drop it).
     nanoplat::Power& power = *nanoplat::get().power;
-    const bool shutdown = power.shutdownStarted();
-    if (shutdown && mOverlayShown && !mOverlayWallpaper) {
+    const bool shuttingDown = power.shutdownStarted();
+    if (shuttingDown && mOverlayShown && !mOverlayWallpaper) {
         ALOGI("overlay: shutdown started, letting the game go so it can save");
         overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
         property_set("sys.gammaos.nano.show_overlay", "0");
@@ -2974,7 +2974,7 @@ void NanoMenu::overlayPoll() {
     // summon code, so overlayShow below lands on the Quick Menu's landing row and holds the game);
     // shown over a game, hide whatever overlay is up and resume it; shown as the home, Quick
     // Menu > Power, as at the home.
-    switch (powerhold::overlayAction(power.takePowerHold(), shutdown, mOverlayShown, mOverlayWallpaper,
+    switch (powerhold::overlayAction(power.takePowerHold(), shuttingDown, mOverlayShown, mOverlayWallpaper,
                                      mPromptUp, mPs3Xmb)) {
         case powerhold::OverlayAct::Raise:
             property_set("sys.gammaos.nano.qs_summon", "0");

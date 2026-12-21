@@ -81,7 +81,7 @@ class TestPowerHold(unittest.TestCase):
         self.assertNotIn('takePowerHold();\n    } else if (mOverlayLaunchPending || property_get_bool', poll)
         self.assertEqual(poll.count("(void)power.takePowerHold();"), 2)
         block = poll[poll.index("powerhold::overlayAction("):poll.index('property_get("sys.gammaos.nano.show_overlay"')]
-        self.assertIn("power.takePowerHold(), shutdown, mOverlayShown, mOverlayWallpaper", block)
+        self.assertIn("power.takePowerHold(), shuttingDown, mOverlayShown, mOverlayWallpaper", block)
         self.assertIn('property_set("sys.gammaos.nano.show_overlay", "1")', block)
         self.assertIn('property_set("sys.gammaos.nano.show_overlay", "0")', block)
         self.assertIn("openQuickPowerMenu()", block)
