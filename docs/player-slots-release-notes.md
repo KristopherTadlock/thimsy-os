@@ -2,9 +2,11 @@
 
 Design: `player_slots_plan.md` (§18 migration, phase 11). For the build
 that ships player slots; trim to the release's format. **Not shipped yet**
-(padmerge56, PR #145): gammapad does not create the slot devices yet, and
-the Dolphin/YabaSanshiro 2 device patches are deferred out of their build
-series. Do not publish until the phases in the design's status line land.
+(padmerge56, PR #145): the External Controllers screen is in Nano
+(host-tested) but gammapad does not create the slot devices or publish
+the controller list it reads yet, and the Dolphin/YabaSanshiro 2 device
+patches are deferred out of their build series. Do not publish until the
+phases in the design's status line land and a device pass verifies it.
 
 ## Controllers now have players
 
@@ -18,9 +20,17 @@ gets its old number back if it is free. A number you set by hand lasts
 until the handheld restarts.
 
 **Quick Menu → Controller → External Controllers** shows which controller
-is which player. Player 1 can change a controller's number there, press
-Vibrate (Y) to buzz just that controller, and a button pressed on any
-controller lights its row — handy for a controller with no motor.
+is which player. Player 1 can change a controller's number there (Left
+and Right step it, A opens the full list; **Automatic** hands it back to
+the lowest-free rule), press Vibrate (Y) to buzz just that controller,
+and a button pressed on any controller lights its row — handy for a
+controller with no motor. The built-in controls' row lights too, and
+always says player 1. Several controllers may share one player (the row
+says who with), and a 17th controller waits, silent, until a number
+frees up or player 1 gives it one. A number set by hand is kept until
+the handheld restarts, and the controller returns to it after a
+disconnect or sleep even if another controller has it then — they share
+it until one is moved.
 
 Only player 1 uses Thimsy's menus and hotkeys. Each emulator's own
 hotkeys and menu buttons work exactly as before, with one change: a menu
@@ -30,7 +40,10 @@ on Back or Guide opens only for player 1, since those are system keys.
 
 - **Controller Enable is on by default** where it was never set, so
   players work out of the box. If you turned it off, it stays off; turn
-  it on in Settings → Gamepad Settings to get players.
+  it on in Settings → Gamepad Settings to get players. With it off there
+  are no players and no Merge: controllers reach apps as they are, apps
+  number them in the order they see them, and every controller can use
+  the menus and Thimsy's hotkeys, as before.
 - **The virtual controller's identity is fixed** as "Thimsy Player N".
   The Virtual Device Name and VID/PID settings and the Xbox 360 preset
   are gone. Controller mappings you made under the old name (for example

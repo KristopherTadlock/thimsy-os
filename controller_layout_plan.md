@@ -258,8 +258,8 @@ Worked example (the brief's): RG Cube, setting On, external Xbox pad. Right (Xbo
 
 | Row | Property | Values | Default | Where |
 |---|---|---|---|---|
-| **ABXY Swap** (menus only, §16) | `persist.gammaos.nano.menu_abxy_swap` (new) | `0`, `1` | `0`: the handheld's own layout (§4.2) | Where ABXY Swap is today: Gamepad Settings → Buttons, Quick Menu → Controller, the Settings tree `gos_gamepad` |
-| **Merge Controllers** | `persist.gammaos.gamepad.merge` (reused, §3.3) | `1`, `0` | `1` | Gamepad Settings, a new first section **Menus & Players** (see §3.4) |
+| **ABXY Swap** (menus only, §16) | `persist.gammaos.nano.menu_abxy_swap` (new) | `0`, `1` | `0`: the handheld's own layout (§4.2) | Where ABXY Swap is today: Gamepad Settings → Buttons, Quick Menu → Controller, the Settings tree `gos_gamepad` | *Superseded by owner56-1: player 1 only, existing `persist.gammaos.gamepad.abxy_swap` key (`player_slots_plan.md` §7.3).* |
+| **Merge Controllers** | `persist.gammaos.gamepad.merge` (reused, §3.3) | `1`, `0` | `1` | Gamepad Settings, a new first section **Menus & Players** (see §3.4) | *Superseded by owner56-1: key is `persist.gammaos.gamepad.merge_external`, old key read as fallback while unset (`player_slots_plan.md` §14); the row also lives in Quick Menu → Controller → External Controllers (§10 there).* |
 
 - Accept is on the right when the handheld is Nintendo-layout and ABXY Swap is Off, or Xbox-layout and ABXY Swap is On. Because the swap is relative to the handheld, a card moved to another handheld follows that handheld.
 - The old `persist.gammaos.gamepad.abxy_swap` value is not carried over: users turned it on to fix game buttons, not to choose a menu layout (§11).
@@ -691,7 +691,7 @@ Defaults chosen pending objection:
 User: "The button assignments should be based on position and the abxy swap should really only control the menus." Today the Cube needs ABXY Swap On for games to be right by position, and a Bluetooth Xbox pad needs it Off.
 - **Game buttons by position for every pad, always.** gammapad drops its input swap and normalises each source by the layout table (§6.6). Nothing the user sets moves game buttons.
 - *Superseded for game buttons: the owner's controller position rule (2026-11-29, test 37) made ABXY Swap swap every pad; owner56-1 (2026-12-20) then limited it to player 1 only, players 2-16 always by position (`player_slots_plan.md` §7.3).*
-- **ABXY Swap controls menus only.** Same name and places, new property `persist.gammaos.nano.menu_abxy_swap`, relative to the handheld's layout (§3.1). It replaces the proposed "Accept with Right Button" row.
+- **ABXY Swap controls menus only.** Same name and places, new property `persist.gammaos.nano.menu_abxy_swap`, relative to the handheld's layout (§3.1). It replaces the proposed "Accept with Right Button" row. *Superseded by owner56-1 (`player_slots_plan.md` §7.3, §10.3): ABXY Swap swaps A/B and X/Y for player 1 only, in games and menus alike (Nano still takes the printed A to confirm); players 2-16 are always by position. There is no `menu_abxy_swap` property.*
 - The old gammapad `abxy_swap` value is cleared, not migrated (§11).
 
 ---
