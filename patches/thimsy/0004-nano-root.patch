@@ -12800,10 +12800,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..dd283e8e2ac
+index 00000000000..1ed6c6c050f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4411 @@
+@@ -0,0 +1,4410 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12840,7 +12840,6 @@ index 00000000000..dd283e8e2ac
 +
 +#include "NanoMenu.h"
 +#include "NanoAppFiles.h"
-+#include "NanoAppRefresh.h"
 +#include "NanoBiosUtil.h"
 +#include "NanoButtonLabels.h"
 +#include "NanoDsLayoutApply.h"
@@ -16290,7 +16289,7 @@ index 00000000000..dd283e8e2ac
 +void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
 +    if (pkg.empty()) return;
 +    // owner54-7: not while Nano is installing this app's image build (pm freezes it; the launch would fail).
-+    nanoapprefresh::waitWhileInstalling(pkg);
++    nanoseam::apps::waitWhileAppRefreshes(pkg);
 +    const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
 +    if (!card.empty()) {
 +        char v[PROPERTY_VALUE_MAX] = {};

@@ -24,7 +24,8 @@
     "Raised once at the SYNC54 merge of nano-144 (035bd163 to e71728c4) into linux-next (CU-SYNC54): nano-144's own new shared code (Button Map labels, Dolphin Wii layouts, DS layouts, M64 library, MaliSX2 upgrade, trigger pins/keys, dock state, overlay gate and the romseed/hotkey writers) added spawners[popen] 13 to 14, android_tool_literals[total] 80 to 84, android_includes[total] 105 to 108, android_paths[/config] 7 to 12, [/data] 316 to 368, [/mnt] 59 to 67, [/sdcard] 26 to 34, [/storage] 143 to 171, [/system] 74 to 89. Nothing the merge resolution wrote raised them beyond nano-144's literals (the Android-only hotkey steps are gated by Host::androidSteps); they shrink again as slices 2-11 move that code behind nanoplat/seams (OA-4).",
     "Lowered by SYNC54 slices 2-4 (CU-SYNC54-7): YabaSanshiro 2's version-note path and the plain-app intent file moved behind seams (EmulatorPaths, Apps), so android_paths[/data] 368 to 366.",
     "Raised once at the SYNC56 merge of nano-144 (e71728c4 to 1db06f9f) into linux-next (CU-SYNC56-1, CU-SYNC56-6): nano-144's own new shared code added android_tool_literals[total] 84 to 86 (NanoAppRefresh.cpp's two pm commands, owner54-7), android_paths[/data] 361 to 362 (NanoDsLayoutApply.cpp kAzaharDriverNote, owner54-2), [/storage] 171 to 172 (NanoHotkeys.cpp kShaderFolder, owner54-6) and [/system] 89 to 95 (NanoAppRefresh.cpp three and NanoAppRefresh.h one, owner54-7; NanoHotkeys.cpp kShaderImage, owner54-6; NanoDsLayoutApply.cpp's /system/etc/ driver zip, owner54-2). Nothing the merge resolution wrote raised them; the Apps and HotkeyPaths seams lower them in the same pull request.",
-    "Lowered by SYNC56's shader-copy seam (CU-SYNC56-4): owner54-6's two folders (the image's /system/etc/nano_shaders and GammaShader) come from the HotkeyPaths seam's hotkeyShaderCopy (Host::shaderImage/shaderFolder; Linux none), so android_paths[/storage] 172 to 171 and [/system] 95 to 94."
+    "Lowered by SYNC56's shader-copy seam (CU-SYNC56-4): owner54-6's two folders (the image's /system/etc/nano_shaders and GammaShader) come from the HotkeyPaths seam's hotkeyShaderCopy (Host::shaderImage/shaderFolder; Linux none), so android_paths[/storage] 172 to 171 and [/system] 95 to 94.",
+    "Lowered by SYNC56's Apps seam calls (CU-SYNC56-5): owner54-7's NanoAppRefresh.cpp and NanoMenuAppRefresh.cpp are [firmware] (NanoAppRefresh.cpp stays host-tested in [test-unit]); the shared menus call nanoseam::apps::refreshImageApps and waitWhileAppRefreshes, so android_tool_literals[total] 86 to 84 and android_paths[/system] 94 to 91. Left from SYNC56's raise: [/data] +1 and [/system] +1 from owner54-2's Azahar driver listing in NanoDsLayoutApply.cpp (Azahar-only launch code; lowered when Azahar's Linux port or a DS-layout seam takes it, FEATURE-GAPS Q-21) and [/system] +1 from NanoAppRefresh.h kAppsList (a top-level header, counted wherever it is used)."
   ],
   "spawners": {
     "execv": 1,
@@ -33,7 +34,7 @@
     "system": 31
   },
   "android_tool_literals": {
-    "total": 86
+    "total": 84
   },
   "android_includes": {
     "total": 108
@@ -44,7 +45,7 @@
     "/mnt": 67,
     "/sdcard": 34,
     "/storage": 171,
-    "/system": 94
+    "/system": 91
   },
   "device_literals": {
     "baseparameter": 7,

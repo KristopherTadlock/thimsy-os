@@ -84,7 +84,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "LibretroRunner.h"
 #include "NanoHotkeys.h"
 #include "NanoMaliSx2Upgrade.h"   // an earlier build's MaliSX2 moved to the image's, at home start
-#include "NanoAppRefresh.h"       // owner54-7: the image's YabaSanshiro 2 build, at home start
+#include "platform/seams/Apps.h"  // owner54-7: refreshImageApps, the image's YabaSanshiro 2 build (CU-SYNC56-5)
 #include "DrasticRunner.h"
 #include "NanoTriggerKeys.h"
 #include <aidl/android/hardware/light/HwLightState.h>
@@ -881,7 +881,7 @@ status_t NanoMenu::readyToRunSetup() {
         hakuxFoldersFollow();
         romSeedFollow();
         malisx2up::maliSx2UpgradeFollow();   // not at the overlay's start at a game launch (it checks)
-        nanoapprefresh::appRefreshFollow();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
+        nanoseam::apps::refreshImageApps();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
     }
     openInputDevices();
     if (!sDrasticQrFastPath) {
@@ -4789,7 +4789,7 @@ if (sRingPrimedCount >= 2) {
                 hakuxFoldersFollow();
                 romSeedFollow();
                 malisx2up::maliSx2UpgradeFollow();
-                nanoapprefresh::appRefreshFollow();
+                nanoseam::apps::refreshImageApps();
             }
             sAlPrev = sAlVal;
             if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");

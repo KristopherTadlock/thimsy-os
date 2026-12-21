@@ -612,8 +612,11 @@ class HostTests(util.TestCase):
         # Back at the home in the overlay (app_launched 1 -> 0): the same three.
         self.assertIn("            if (mOverlayMode && sAlPrev && !sAlVal) {\n                hakuxFoldersFollow();\n"
                       "                romSeedFollow();\n                malisx2up::maliSx2UpgradeFollow();\n"
-                      "                nanoapprefresh::appRefreshFollow();\n            }\n",
+                      "                nanoseam::apps::refreshImageApps();\n            }\n",
                       menu)
+        # owner54-7's refresh through the Apps seam (CU-SYNC56-5): the firmware's answer is NanoMenuAppRefresh's.
+        self.assertIn("        nanoseam::apps::refreshImageApps();  // owner54-7", menu)
+        self.assertNotIn("nanoapprefresh::", menu)
         glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuMaliSx2.cpp")
         self.assertIsNotNone(glue)
         for want in ("nanohakux::packageRunning(pkg)", "runArgv(args, out, timeoutMs)", "isPrimaryStorageReady()",
@@ -966,7 +969,12 @@ class HostTests(util.TestCase):
         patch = util.thimsy_patch(text=True)   # the series (CU-SYNC54-18)
         launch = arrangement.shipped_text(patch, f"{NANO}/NanoSdMove.cpp")
         self.assertIn("    if (pkg.empty()) return;\n    // owner54-7", launch)
-        self.assertIn("    nanoapprefresh::waitWhileInstalling(pkg);\n", launch)
+        # Through the Apps seam (CU-SYNC56-5): the firmware waits in NanoMenuAppRefresh, Linux never does.
+        self.assertIn("    nanoseam::apps::waitWhileAppRefreshes(pkg);\n", launch)
+        apps = arrangement.shipped_text(patch, f"{NANO}/platform/firmware/Apps.cpp")
+        self.assertIn("void refreshImageApps() { android::nanoapprefresh::appRefreshFollow(); }", apps)
+        self.assertIn("void waitWhileAppRefreshes(const std::string& package) "
+                      "{ android::nanoapprefresh::waitWhileInstalling(package); }", apps)
         glue = arrangement.shipped_text(patch, f"{NANO}/NanoMenuAppRefresh.cpp")
         self.assertIn("sInstalling = pkg;", glue)
 

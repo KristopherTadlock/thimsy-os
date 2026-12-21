@@ -34,7 +34,6 @@
 
 #include "NanoMenu.h"
 #include "NanoAppFiles.h"
-#include "NanoAppRefresh.h"
 #include "NanoBiosUtil.h"
 #include "NanoButtonLabels.h"
 #include "NanoDsLayoutApply.h"
@@ -3484,7 +3483,7 @@ std::string NanoMenu::emuSdSlotCard() {
 void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
     if (pkg.empty()) return;
     // owner54-7: not while Nano is installing this app's image build (pm freezes it; the launch would fail).
-    nanoapprefresh::waitWhileInstalling(pkg);
+    nanoseam::apps::waitWhileAppRefreshes(pkg);
     const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
     if (!card.empty()) {
         char v[PROPERTY_VALUE_MAX] = {};

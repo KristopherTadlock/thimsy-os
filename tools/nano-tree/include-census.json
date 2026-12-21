@@ -706,7 +706,6 @@
     "nano:DrasticRunner.h",
     "nano:LibretroRunner.h",
     "nano:NanoAbxy.h",
-    "nano:NanoAppRefresh.h",
     "nano:NanoBacklight.h",
     "nano:NanoBootChime.h",
     "nano:NanoBtStable.h",
@@ -729,6 +728,7 @@
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoTriggerKeys.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/MenuFeed.h",
@@ -2036,7 +2036,6 @@
    "includes": [
     "lib:tinyxml2:tinyxml2.h",
     "nano:NanoAppFiles.h",
-    "nano:NanoAppRefresh.h",
     "nano:NanoBiosUtil.h",
     "nano:NanoButtonLabels.h",
     "nano:NanoDsLayoutApply.h",
@@ -2419,6 +2418,7 @@
   },
   "platform/firmware/Apps.cpp": {
    "includes": [
+    "nano:NanoAppRefresh.h",
     "nano:NanoLaunch.h",
     "nano:NanoSdMove.h",
     "nano:platform/seams/Apps.h"
@@ -10558,8 +10558,6 @@
    "NanoHakuxSetup.cpp": "",
    "NanoMaliSx2Upgrade.cpp": "",
    "NanoMenuMaliSx2.cpp": "",
-   "NanoAppRefresh.cpp": "",
-   "NanoMenuAppRefresh.cpp": "",
    "NanoScummvmList.cpp": "",
    "NanoMenuHakux.cpp": "",
    "NanoRomSeed.cpp": "",
@@ -10668,6 +10666,8 @@
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",
    "NanoMenuDrasticPark.cpp": "parks drastic-nano, the DS player (not on Linux v1)",
    "NanoBtStable.cpp": "a workaround for Android's Bluetooth stack (its services and settings)",
+   "NanoAppRefresh.cpp": "owner54-7's logic (pure: apps.list, `pm path`, `pm install -r` through its Env), reached only by NanoMenuAppRefresh.cpp; host-tested in [test-unit], so its /system/bin/pm literals stay out of Linux's [core]",
+   "NanoMenuAppRefresh.cpp": "owner54-7's runner: `pm install -r` of the image's apps.list builds at the home (the firmware's Apps seam calls it); Linux updates every program with the A/B image",
    "NanoAppSuspendClient.cpp": "thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)",
    "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5",
    "FakeJNI.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",

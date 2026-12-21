@@ -50007,7 +50007,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..d5740cb9b15 100644
+index dcd7bbaf475..803899d1bdb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -50049,7 +50049,7 @@ index dcd7bbaf475..d5740cb9b15 100644
  #include "LibretroRunner.h"
 +#include "NanoHotkeys.h"
 +#include "NanoMaliSx2Upgrade.h"   // an earlier build's MaliSX2 moved to the image's, at home start
-+#include "NanoAppRefresh.h"       // owner54-7: the image's YabaSanshiro 2 build, at home start
++#include "platform/seams/Apps.h"  // owner54-7: refreshImageApps, the image's YabaSanshiro 2 build (CU-SYNC56-5)
  #include "DrasticRunner.h"
 +#include "NanoTriggerKeys.h"
  #include <aidl/android/hardware/light/HwLightState.h>
@@ -50521,7 +50521,7 @@ index dcd7bbaf475..d5740cb9b15 100644
 +        hakuxFoldersFollow();
 +        romSeedFollow();
 +        malisx2up::maliSx2UpgradeFollow();   // not at the overlay's start at a game launch (it checks)
-+        nanoapprefresh::appRefreshFollow();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
++        nanoseam::apps::refreshImageApps();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
      }
      openInputDevices();
      if (!sDrasticQrFastPath) {
@@ -51586,7 +51586,7 @@ index dcd7bbaf475..d5740cb9b15 100644
 +                hakuxFoldersFollow();
 +                romSeedFollow();
 +                malisx2up::maliSx2UpgradeFollow();
-+                nanoapprefresh::appRefreshFollow();
++                nanoseam::apps::refreshImageApps();
 +            }
 +            sAlPrev = sAlVal;
              if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");
