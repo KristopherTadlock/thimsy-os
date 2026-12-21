@@ -71,7 +71,7 @@ New pure header `nano/NanoLowMem.h`: `kLowMemKb = 1300000` (Android's `LOW_MEM_K
 
 - Capabilities: a new condition source `memAbove(kLowMemKb)` in `nano/platform/linux/Capabilities.cpp` (reads `/proc/meminfo` once; `THIMSY_MEMINFO` points elsewhere for tests, as the file already lets `THIMSY_PLANE_LIB` do). A new `Cap::BrowserTabs`: firmware true (both Android browsers have tabs); Linux `marker("web-browser")` and `memAbove(kLowMemKb)`, owner "BROWSER".
 - thimsy-padd's BrowserMode, through the same header.
-- Cog patch 0004 (C), which carries the same number; a host test checks that it matches `kLowMemKb` and `mods/15-update-apps.sh`.
+- Cog patch 0001 (C, `cog-browser.h`'s `COG_BROWSER_LOW_MEM_KB`), which carries the same number; a host test (`linux/tests/test_cog_patches.py`, `test_lowmem_constant_agrees`) checks that it matches `kLowMemKb` and `mods/15-update-apps.sh`.
 
 ### 3. The app definition and the launch
 
@@ -102,7 +102,7 @@ New `linux/src/thimsy-padd/src/core/BrowserMode.{h,cpp}` (MIT), written to gamma
 ### 6. The Cog patch set (`linux/gpl/patches/thimsy-cog/0.18.5/`, MIT)
 
 - **0001 keys.** `KEY_BACK`: go back, or, when the current tab has no page to go back to, close the tab, and quit when it was the last one (on a low-memory device: quit); `KEY_FORWARD`; Ctrl+R reload; Ctrl+L opens Nano's keyboard with the current address and loads what is typed (a host-like word gets `https://`, anything else is searched with `THIMSY_SEARCH_URL`, the rule of `openGoToUrl`).
-- **0002 keyboard.** A `WebKitInputMethodContext` that calls libthimsy-plane's `thimsy_plane_osk_open`, `_poll` and `_close` (found with `dlsym`, CU-KEYBOARD-2) when an editable field takes focus, masked for password fields (CU-KEYBOARD-3).
+- **0002 keyboard.** A `WebKitInputMethodContext` that calls libthimsy-plane's `thimsy_plane_osk_open_text` (prefilled with the field's text, never a password field's), `_poll` and `_close` (found with `dlsym`, CU-KEYBOARD-2) when an editable field takes focus, masked for password fields (CU-KEYBOARD-3).
 - **0003 process and memory.** `unsetenv("LD_PRELOAD")` once Cog has started, so WebKit's helper processes do not load the plane hook; WebKit's memory pressure settings for each web process (first guess 300 MB on the ARC-S, 450 MB on the ARC-D *(guess, set from device check 6)*); no back/forward page cache on low-memory devices.
 - **0004 tabs.** Several `CogView`s in Cog's `CogViewport`, one visible *(guess: the API names are read from 0.18.5's `cog-viewport.h` when the patch is written; if it holds one view only, the patch keeps its own list of `WebKitWebView`s and swaps the one the platform shows)*. All tabs share one `WebKitWebContext` and network session, so cookies and logins are shared, as in a desktop browser.
   - Ctrl+T opens a new tab at the default engine's home and makes it current; Ctrl+W closes the current tab (the last one quits Cog, which returns home); Ctrl+Tab and Ctrl+Shift+Tab switch, wrapping round. A page's `window.open` or a `target=_blank` link (the view's `create` signal) opens a new tab beside the current one.
@@ -148,7 +148,7 @@ The preloaded hook gives the Quick Menu and Button Map over Cog. Close App in th
 - `nano/test/unit/NanoButtonMap_test.cpp`: the browser context for `emu:cog`; tab rows greyed when `BrowserTabs` is false.
 - `linux/src/thimsy-padd/tests/browser_mode_test.cpp` (new): every row of Android's table gives the listed output, tab keys included; Select chords and cursor mode; tab outputs silent with a low-memory meminfo; off with Controller Bindings off or no browser in front; steps aside under the lease.
 - A Cog patch test run by the recipe against the headless platform (`linux/gpl/patches/thimsy-cog/tests/tabs_test.c`, through `tests/run.sh linux`): open, close, switch and wrap; the 8-tab and 3-loaded limits; a discarded tab keeps its address; restore from `tabs.json`; one view only with a low-memory meminfo.
-- `linux/tests/test_emulator_defs.py` (cog.json), `test_hotkey_profiles.py`, `test_defconfig.py` (`BR2_PACKAGE_FFMPEG` unset), `test_packages.py` and `lint_packages.py`; a new `test_lowmem_constants.py` checks that `NanoLowMem.h`, patch 0004 and `mods/15-update-apps.sh` agree on 1300000.
+- `linux/tests/test_emulator_defs.py` (cog.json), `test_hotkey_profiles.py`, `test_defconfig.py` (`BR2_PACKAGE_FFMPEG` unset), `test_packages.py` and `lint_packages.py`; `test_cog_patches.py` (`test_lowmem_constant_agrees`) checks that `NanoLowMem.h`, patch 0001 and `mods/15-update-apps.sh` agree on 1300000.
 
 ### Device (RG ARC-D / ARC-S)
 
@@ -167,7 +167,7 @@ The preloaded hook gives the Quick Menu and Button Map over Cog. Close App in th
 
 - [ ] The fragment and the three recipes exist; `BR2_PACKAGE_FFMPEG` stays off; `thimsy-cog` installs the marker.
 - [ ] `cog.json` validates; `{url}` and `browser` are in the schema and `NanoEmuDefs`.
-- [ ] `nano/NanoLowMem.h`, the `memAbove` condition and `Cap::BrowserTabs` exist with tests; `test_lowmem_constants.py` passes.
+- [ ] `nano/NanoLowMem.h`, the `memAbove` condition and `Cap::BrowserTabs` exist with tests; `test_cog_patches.py`'s `test_lowmem_constant_agrees` passes.
 - [ ] Linux writes `nano_browsers.txt`; the shared `launchUrl`, `ensureBrowserList` and `loadInstalledBrowsers` are unchanged; Android's build is unchanged.
 - [ ] padd's BrowserMode sends Android's tab keys above the cutoff and none at or below it.
 - [ ] Cog patches 0001-0004 carry SPDX lines and their host test passes.
