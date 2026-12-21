@@ -37,6 +37,20 @@ struct RowCaps {
     bool slideSwitch = true;     // nanoplat::Cap::SlideSwitch
 };
 
+// The platform's answers for these rows, from anything with has(Cap): nanoplat::Platform (the menu's
+// platformRowCaps) or a nanoplat::Capabilities (the host's fakes, the firmware's). Cap is
+// nanoplat::Cap, a template argument so this header needs no platform header.
+template <typename Cap, typename Caps>
+inline RowCaps rowCapsFrom(const Caps& caps) {
+    RowCaps r;
+    r.quickResume = caps.has(Cap::QuickResume);
+    r.keepRunning = caps.has(Cap::KeepRunning);
+    r.webBrowser = caps.has(Cap::WebBrowser);
+    r.appOrientation = caps.has(Cap::AppOrientation);
+    r.slideSwitch = caps.has(Cap::SlideSwitch);
+    return r;
+}
+
 // ---- The rows ----
 
 // A static settings row whose backend is a capability (ps3FeatureRowAvailable): Quick Resume (Game

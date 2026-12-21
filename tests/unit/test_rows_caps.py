@@ -52,27 +52,31 @@ class Rules(util.TestCase):
         self.assertIn("menu_rows_caps_test\t-\t-\n", closure)
 
     def test_platform_row_caps(self):
-        """platformRowCaps fills every RowCaps field from its Cap, and the menu caches the answers at
+        """platformRowCaps fills every RowCaps field from its Cap (rowCapsFrom, which the headless
+        fake_settings_test runs with each Cap false), and the menu caches the answers at
         construction (a drawn frame makes no capability call)."""
         menu = read(MENU)
         body = dual.function(menu, "menurows::RowCaps NanoMenu::platformRowCaps() {")
+        self.assertIn("return menurows::rowCapsFrom<nanoplat::Cap>(nanoplat::get());", body)
+        rules = dual.function(read(RULES), "inline RowCaps rowCapsFrom(const Caps& caps) {")
         for field, cap in (("quickResume", "QuickResume"), ("keepRunning", "KeepRunning"),
                            ("webBrowser", "WebBrowser"), ("appOrientation", "AppOrientation"),
                            ("slideSwitch", "SlideSwitch")):
-            self.assertIn("caps.%s = platform.has(nanoplat::Cap::%s);" % (field, cap), body)
+            self.assertIn("r.%s = caps.has(Cap::%s);" % (field, cap), rules)
+        headless = read(os.path.join(NANO, "test", "host", "headless", "tests", "fake_settings_test.cpp"))
+        self.assertIn("TEST(RowCapsFrom, EachCapClearsOnlyItsRow) {", headless)
+        self.assertIn("TEST(RowCapsFrom, FirmwareShowsEveryRow) {", headless)
         self.assertIn("menurows::RowCaps mRowCaps;", read(HEADER))
         core = read(CORE)
         self.assertLess(core.index("mRowCaps = platformRowCaps();"),
                         core.index("mQuickResumeEnabled = menurows::quickResumeOn("))
 
     def test_no_call_site_asks_the_caps_itself(self):
-        """Outside platformRowCaps no menu source asks the five capabilities directly: each goes
-        through NanoMenuRowRules.h, so the unit test covers what the menus decide."""
+        """No menu source asks the five capabilities directly (platformRowCaps reads them through
+        rowCapsFrom): each goes through NanoMenuRowRules.h, so the unit test covers what the menus
+        decide."""
         for path in (MENU, INPUT, CORE, RENDER, SYSTEM):
             text = read(path)
-            if path == MENU:
-                start = text.index("menurows::RowCaps NanoMenu::platformRowCaps() {")
-                text = text[:start] + text[text.index("\n}\n", start):]
             for cap in GATED:
                 self.assertNotIn("has(nanoplat::Cap::%s)" % cap, text, "%s asks Cap::%s" % (path, cap))
 

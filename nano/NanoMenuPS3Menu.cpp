@@ -993,14 +993,7 @@ static bool ps3FeatureRowAvailable(const char* name) {
 }
 
 menurows::RowCaps NanoMenu::platformRowCaps() {
-    const nanoplat::Platform& platform = nanoplat::get();
-    menurows::RowCaps caps;
-    caps.quickResume = platform.has(nanoplat::Cap::QuickResume);
-    caps.keepRunning = platform.has(nanoplat::Cap::KeepRunning);
-    caps.webBrowser = platform.has(nanoplat::Cap::WebBrowser);
-    caps.appOrientation = platform.has(nanoplat::Cap::AppOrientation);
-    caps.slideSwitch = platform.has(nanoplat::Cap::SlideSwitch);
-    return caps;
+    return menurows::rowCapsFrom<nanoplat::Cap>(nanoplat::get());
 }
 
 // Whether a DATA row naming a platform feature has it here (W6-caps).

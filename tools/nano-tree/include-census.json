@@ -5403,6 +5403,7 @@
   "test/host/headless/tests/fake_settings_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoMenuRowRules.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:platform/firmware/Capabilities.h",
