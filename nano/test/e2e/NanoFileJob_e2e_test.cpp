@@ -960,7 +960,7 @@ TEST_F(FileJob, CancelledPartWayMoveGivesEverythingBack) {
   EXPECT_FALSE(r.committed);
   // Writes are not files (the big ones write in chunks), so the gate's deadlock
   // guard can ask before 50 are done; only the count's own ask proves 50.
-  if (!gate.fallback) EXPECT_GE(r.counters.done, 50);
+  if (!gate.fallback) { EXPECT_GE(r.counters.done, 50); }
   EXPECT_LT(r.counters.done, r.counters.total);
   EXPECT_TRUE(listFiles(src) == before);
   const auto left = listFiles(root + "/card");
@@ -978,7 +978,7 @@ TEST_F(FileJob, CancelledPartWayCopyLeavesOnlyWholeFiles) {
   CancelGate gate{100, 200, 8};
   gate.install(h);
   const Result r = run({Pair{src, card}}, h);
-  if (!gate.fallback) EXPECT_GE(r.counters.done, 100);   // as the move case above
+  if (!gate.fallback) { EXPECT_GE(r.counters.done, 100); }   // as the move case above
   EXPECT_LT(r.counters.done, r.counters.total);
   EXPECT_EQ(0, r.counters.fail);
   const auto copied = listFiles(card);
