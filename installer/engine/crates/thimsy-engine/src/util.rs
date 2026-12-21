@@ -268,7 +268,9 @@ pub(crate) fn read_small_regular(path: &Path, cap: u64) -> std::io::Result<Small
     let mut text = String::new();
     // The cap is checked again by the read itself: the file may grow
     // between the metadata and the read.
-    std::io::Read::by_ref(&mut f).take(cap + 1).read_to_string(&mut text)?;
+    std::io::Read::by_ref(&mut f)
+        .take(cap + 1)
+        .read_to_string(&mut text)?;
     if text.len() as u64 > cap {
         return Ok(SmallRead::TooLarge);
     }
