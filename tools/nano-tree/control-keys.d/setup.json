@@ -1,0 +1,9 @@
+{
+  "comment": [
+    "parity-01's rows: the C++ rows are nano/platform/linux/controlkeys.d/setup.inc."
+  ],
+  "rows": [
+    {"match": "persist.gammaos.setupwizard_run=1", "disposition": "refused", "source": "manual",
+     "note": "Android's setup.sh trigger (the wizard's installing step). On Linux that step waits for root's deferred boot work through the SetupInstall seam (parity-01), so nothing starts here; a stray write is logged once."}
+  ]
+}

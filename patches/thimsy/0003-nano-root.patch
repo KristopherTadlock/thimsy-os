@@ -41458,7 +41458,7 @@ index 61c22621c2a..ae6f292cdf3 100644
  class SettingsTreeBuilder {
  public:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..fe3d71b6033 100644
+index b44ae98de35..b19f17ac59a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -41478,7 +41478,7 @@ index b44ae98de35..fe3d71b6033 100644
  #include <unistd.h>
  #include <vector>
  
-@@ -40,6 +43,10 @@
+@@ -40,6 +43,11 @@
  #include "NanoMenuPS3.h"   // ps3:: dialog layout for the PS3-styled language step
  #include "NanoI18n.h"      // trDyn() resource-file translations
  #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
@@ -41486,10 +41486,25 @@ index b44ae98de35..fe3d71b6033 100644
 +#include "NanoPlatform.h"
 +#include "NanoSetupTzLookup.h"   // the time zone lookup on the Http seam (W40-D9a)
 +#include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
++#include "platform/seams/SetupInstall.h"   // the installing step and provisioning marks (parity-01)
  
  namespace android {
  
-@@ -137,7 +144,8 @@ void NanoMenu::startSetupWizard() {
+@@ -121,13 +129,6 @@ static const TzDef kTimezones[] = {
+ };
+ static const int kNumTimezones = sizeof(kTimezones) / sizeof(kTimezones[0]);
+ 
+-// ---------------------------------------------------------------------------
+-// Setup script log file path
+-// ---------------------------------------------------------------------------
+-
+-static const char* kSetupLogPath =
+-        "/data/data/org.lineageos.setupwizard/files/gammaos_setup.log";
+-
+ // ---------------------------------------------------------------------------
+ // Lifecycle
+ // ---------------------------------------------------------------------------
+@@ -137,7 +138,8 @@ void NanoMenu::startSetupWizard() {
      // Keep the display forced on for the whole wizard. On a framework-owned home (the RG DS
      // never grabs input) PowerManager idles the panel off on the normal timeout, and the
      // "waiting for Android services" step takes no user input, so the device would sleep
@@ -41499,17 +41514,29 @@ index b44ae98de35..fe3d71b6033 100644
      property_set("sys.gammaos.nano.setup_active", "1");
      // Run the whole first-boot setup at the Max performance mode: the wizard shares the
      // SoC with system_server coming up, setup.sh extracting and installing the app
-@@ -201,7 +209,8 @@ void NanoMenu::finishSetupWizard() {
+@@ -194,16 +196,13 @@ void NanoMenu::finishSetupWizard() {
+     // settings after). The device is already fully installed by this point, so nothing
+     // on the UI path depends on these completing this frame.
+     std::thread([]() {
+-        system("settings put global device_provisioned 1 2>/dev/null");
+-        system("settings put secure user_setup_complete 1 2>/dev/null");
+-        system("settings put secure tv_user_setup_complete 1 2>/dev/null");
++        // The platform's provisioning marks (Android's settings/locksettings commands, in
++        // order; nothing on Linux, where setup_done below is the mark: parity-01).
++        nanoseam::setupinstall::markProvisioned();
+         // Re-apply the framework's default-enabled IME (stock SetupWizard would; nano
          // bypasses it, so normal Android would otherwise boot with no IME enabled).
-         // Also show the OSK even when a controller is misdetected as a hardware keyboard.
-         system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
+-        // Also show the OSK even when a controller is misdetected as a hardware keyboard.
+-        system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
 -        system("ime reset 2>/dev/null");
+-        // Disable lockscreen (no swipe to unlock).
+-        system("locksettings clear --old \"\" 2>/dev/null");
 +        nanoseam::keyboards::reset();
 +        selectDefaultIme();   // after the reset, which would undo it
-         // Disable lockscreen (no swipe to unlock).
-         system("locksettings clear --old \"\" 2>/dev/null");
      }).detach();
-@@ -233,6 +242,8 @@ void NanoMenu::finishSetupWizard() {
+ 
+     // Fast-path property for next boot
+@@ -233,6 +232,8 @@ void NanoMenu::finishSetupWizard() {
      mMenuState = MENU_MAIN;
      mXmbMode = true;
      property_set("persist.gammaos.nano.xmb_mode", "1");
@@ -41518,7 +41545,7 @@ index b44ae98de35..fe3d71b6033 100644
      mDisplayDirty = true;
  
      // Refresh the Applications + Games lists now that setup is complete: first-boot
-@@ -246,14 +257,6 @@ void NanoMenu::finishSetupWizard() {
+@@ -246,14 +247,6 @@ void NanoMenu::finishSetupWizard() {
      mPs3CatsStale = true;
      forceRescanAllSystems();
  
@@ -41533,7 +41560,7 @@ index b44ae98de35..fe3d71b6033 100644
      ALOGI("NanoMenu: setup wizard finished, device provisioned");
  }
  
-@@ -268,6 +271,15 @@ void NanoMenu::buildTimezoneList() {
+@@ -268,6 +261,15 @@ void NanoMenu::buildTimezoneList() {
      // Read current timezone to pre-select it
      char curTz[PROPERTY_VALUE_MAX] = {};
      property_get("persist.sys.timezone", curTz, "UTC");
@@ -41549,7 +41576,7 @@ index b44ae98de35..fe3d71b6033 100644
  
      mTzSelected = -1;
      for (int i = 0; i < kNumTimezones; i++) {
-@@ -282,6 +294,11 @@ void NanoMenu::buildTimezoneList() {
+@@ -282,6 +284,11 @@ void NanoMenu::buildTimezoneList() {
              mTzSelected = i;
          }
      }
@@ -41561,7 +41588,7 @@ index b44ae98de35..fe3d71b6033 100644
      // Fallback when the saved tz id is not in the list: prefer London (the web
      // default), then index 0, so the globe always opens on a sensible location.
      if (mTzSelected < 0 || mTzSelected >= (int)mTzEntries.size()) {
-@@ -291,6 +308,164 @@ void NanoMenu::buildTimezoneList() {
+@@ -291,6 +298,164 @@ void NanoMenu::buildTimezoneList() {
      }
  }
  
@@ -41726,7 +41753,114 @@ index b44ae98de35..fe3d71b6033 100644
  // ---------------------------------------------------------------------------
  // Setup script
  // ---------------------------------------------------------------------------
-@@ -428,46 +603,95 @@ void NanoMenu::setupLogTailThreadFunc() {
+@@ -298,14 +463,15 @@ void NanoMenu::buildTimezoneList() {
+ void NanoMenu::startSetupScript() {
+     if (mSetupScriptRunning) return;
+ 
+-    // The setup.sh init service needs sys.boot_completed=1 AND real external storage.
+-    // setup.sh does heavy /sdcard writes (tar of ROMs / RetroArch / emulator data). On some
+-    // platforms (Allwinner ceres) the emulated FUSE volume mounts several seconds after
+-    // boot_completed; firing setup.sh before that mount is served extracts into the empty
+-    // tmpfs placeholder vold leaves at /storage/emulated/0 and corrupts the install with
+-    // symlink / ENOENT errors. So the trigger (persist.gammaos.setupwizard_run=1) is deferred
+-    // to the log-tail thread until isQrRomStorageReady() passes; the UI shows the
+-    // "waiting for system" line until then.
++    // The platform's install step waits for the platform to be ready for it
++    // (setupinstall::ready, parity-01). On Android that is sys.boot_completed=1 AND real
++    // external storage: setup.sh does heavy /sdcard writes (tar of ROMs / RetroArch /
++    // emulator data), and on some platforms (Allwinner ceres) the emulated FUSE volume
++    // mounts several seconds after boot_completed; firing setup.sh before that mount is
++    // served extracts into the empty tmpfs placeholder vold leaves at /storage/emulated/0
++    // and corrupts the install with symlink / ENOENT errors. On Linux it is rcD having
++    // begun the deferred boot work (D60firstboot). The start is deferred to the log-tail
++    // thread; the UI shows the "waiting for system" line until then.
+     {
+         std::lock_guard<std::mutex> lk(mSetupLogMutex);
+         mSetupLogLines.clear();
+@@ -317,13 +483,11 @@ void NanoMenu::startSetupScript() {
+     mSetupScriptRunning = true;
+     mSetupLogExitRequested = false;
+ 
+-    // Clear previous run state. The actual trigger fires from the log-tail thread once boot
+-    // completion AND external-storage readiness are confirmed (see setupLogTailThreadFunc).
+-    property_set("persist.gammaos.setupwizard_done", "0");
+-    property_set("persist.gammaos.setupwizard_exit_code", "0");
+-    property_set("persist.gammaos.setupwizard_run", "0");
++    // Clear previous run state. The actual trigger fires from the log-tail thread once the
++    // platform is ready for it (see setupLogTailThreadFunc; parity-01).
++    nanoseam::setupinstall::reset();
+ 
+-    // Start log tail thread (waits for storage, triggers setup.sh, then tails the log)
++    // Start log tail thread (waits for readiness, starts the install step, tails its log)
+     mSetupLogThread = std::thread(&NanoMenu::setupLogTailThreadFunc, this);
+ }
+ 
+@@ -338,20 +502,19 @@ void NanoMenu::stopSetupLogThread() {
+ void NanoMenu::setupLogTailThreadFunc() {
+     long pos = 0;
+ 
+-    // Gate the setup.sh trigger on real external-storage readiness before firing it (see
+-    // startSetupScript). isPrimaryStorageReady() = the framework's ext_storage_ready signal +
+-    // a /storage/emulated/0/Android probe that tells the real FUSE mount apart from vold's
+-    // early tmpfs placeholder. (Deliberately not isQrRomStorageReady(): setup.sh only writes
+-    // primary /sdcard, so it must not couple to a stale Quick-Resume external-SD ROM path.)
+-    // Bounded so a storage failure still runs setup.sh (degraded) instead of hanging forever.
++    // Gate the install step on the platform's readiness (see startSetupScript). Android's
++    // ready() is boot_completed plus isPrimaryStorageReady(): the framework's
++    // ext_storage_ready signal + a /storage/emulated/0/Android probe that tells the real
++    // FUSE mount apart from vold's early tmpfs placeholder. (Deliberately not
++    // isQrRomStorageReady(): setup.sh only writes primary /sdcard, so it must not couple
++    // to a stale Quick-Resume external-SD ROM path.) Linux's is deferred-start. Bounded so
++    // a readiness failure still runs the step (degraded) instead of hanging forever.
+     {
+         const int kStorageWaitMaxMs = 120000;   // 2 minute ceiling
+         int waited = 0;
+         for (;;) {
+             if (mSetupLogExitRequested) { mSetupScriptRunning = false; return; }
+-            char bd[PROPERTY_VALUE_MAX] = {};
+-            property_get("sys.boot_completed", bd, "0");
+-            if (strcmp(bd, "1") == 0 && isPrimaryStorageReady()) break;
++            if (nanoseam::setupinstall::ready()) break;
+             if (waited >= kStorageWaitMaxMs) {
+                 ALOGW("NanoMenu: external storage not ready after %d ms, "
+                       "running setup.sh anyway", waited);
+@@ -365,19 +528,18 @@ void NanoMenu::setupLogTailThreadFunc() {
+             mSetupLogLines.clear();
+             mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_STARTING));
+         }
+-        // Storage is served: fire the init service now (0->1 edge matches the init trigger).
+-        property_set("persist.gammaos.setupwizard_run", "0");
+-        property_set("persist.gammaos.setupwizard_run", "1");
++        // Ready: start the platform's install step now (Android fires setup.sh; Linux's
++        // deferred boot work runs by itself, and done() waits for its end).
++        nanoseam::setupinstall::start();
+         ALOGI("NanoMenu: setup script triggered after storage-ready (waited %d ms)", waited);
+     }
+ 
+     while (!mSetupLogExitRequested) {
+         // Check if script is done
+-        char done[PROPERTY_VALUE_MAX] = {};
+-        property_get("persist.gammaos.setupwizard_done", done, "0");
+-        if (strcmp(done, "1") == 0) {
++        if (nanoseam::setupinstall::done()) {
+             // Read any remaining log lines
+-            FILE* f = fopen(kSetupLogPath, "r");
++            const std::string logPath = nanoseam::setupinstall::logPath();
++            FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "r");
+             if (f) {
+                 fseek(f, pos, SEEK_SET);
+                 char line[1024];
+@@ -398,7 +560,8 @@ void NanoMenu::setupLogTailThreadFunc() {
+         }
+ 
+         // Read new lines from log file
+-        FILE* f = fopen(kSetupLogPath, "r");
++        const std::string logPath = nanoseam::setupinstall::logPath();
++        FILE* f = logPath.empty() ? nullptr : fopen(logPath.c_str(), "r");
+         if (f) {
+             fseek(f, 0, SEEK_END);
+             long len = ftell(f);
+@@ -428,46 +591,95 @@ void NanoMenu::setupLogTailThreadFunc() {
  // Transitions
  // ---------------------------------------------------------------------------
  
@@ -41842,7 +41976,7 @@ index b44ae98de35..fe3d71b6033 100644
      float speed = 0.08f;
  
      mSetupTransitionAlpha -= speed;
-@@ -477,6 +701,7 @@ void NanoMenu::updateSetupTransition() {
+@@ -477,6 +689,7 @@ void NanoMenu::updateSetupTransition() {
      if (mSetupTransitionAlpha <= 0.0f) {
          // Switch step at midpoint, then fade in
          mSetupStep = mSetupTransitionTarget;
@@ -41850,7 +41984,7 @@ index b44ae98de35..fe3d71b6033 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +724,37 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,6 +712,37 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -41888,7 +42022,7 @@ index b44ae98de35..fe3d71b6033 100644
          } else {
              mMenuState = MENU_SETUP_WIZARD;
          }
-@@ -530,19 +786,30 @@ void NanoMenu::handleSetupSelect() {
+@@ -530,19 +774,30 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
@@ -41927,7 +42061,7 @@ index b44ae98de35..fe3d71b6033 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -573,12 +840,16 @@ void NanoMenu::handleSetupBack() {
+@@ -573,12 +828,16 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
          break;
@@ -41944,7 +42078,7 @@ index b44ae98de35..fe3d71b6033 100644
      case SETUP_FINISH:
          // No going back from finish
          break;
-@@ -595,6 +866,9 @@ void NanoMenu::handleSetupUp() {
+@@ -595,6 +854,9 @@ void NanoMenu::handleSetupUp() {
      case SETUP_WIFI:
          handleWifiScreenUp();
          break;
@@ -41954,7 +42088,7 @@ index b44ae98de35..fe3d71b6033 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -603,6 +877,12 @@ void NanoMenu::handleSetupUp() {
+@@ -603,6 +865,12 @@ void NanoMenu::handleSetupUp() {
          if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
          break;
      }
@@ -41967,7 +42101,7 @@ index b44ae98de35..fe3d71b6033 100644
      default:
          break;
      }
-@@ -616,6 +896,9 @@ void NanoMenu::handleSetupDown() {
+@@ -616,6 +884,9 @@ void NanoMenu::handleSetupDown() {
      case SETUP_WIFI:
          handleWifiScreenDown();
          break;
@@ -41977,7 +42111,7 @@ index b44ae98de35..fe3d71b6033 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -626,6 +909,12 @@ void NanoMenu::handleSetupDown() {
+@@ -626,6 +897,12 @@ void NanoMenu::handleSetupDown() {
          if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
          break;
      }
@@ -41990,7 +42124,7 @@ index b44ae98de35..fe3d71b6033 100644
      default:
          break;
      }
-@@ -658,19 +947,29 @@ void NanoMenu::handleSetupStart() {
+@@ -658,19 +935,29 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
@@ -42026,7 +42160,7 @@ index b44ae98de35..fe3d71b6033 100644
      case SETUP_FINISH:
          finishSetupWizard();
          break;
-@@ -756,23 +1055,7 @@ void NanoMenu::renderSetupWizard() {
+@@ -756,23 +1043,7 @@ void NanoMenu::renderSetupWizard() {
      // steps early-return through renderNetWizard() below, so this must run before them.
      if (mNdsTheme) renderSetupNdsBackdrop();
  
@@ -42051,7 +42185,7 @@ index b44ae98de35..fe3d71b6033 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -830,13 +1113,13 @@ void NanoMenu::renderSetupWizard() {
+@@ -830,13 +1101,13 @@ void NanoMenu::renderSetupWizard() {
  
      // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
      // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
@@ -42068,7 +42202,7 @@ index b44ae98de35..fe3d71b6033 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1146,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1134,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -42081,7 +42215,7 @@ index b44ae98de35..fe3d71b6033 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1220,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1208,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -42102,7 +42236,7 @@ index b44ae98de35..fe3d71b6033 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1341,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1329,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -42112,7 +42246,7 @@ index b44ae98de35..fe3d71b6033 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1103,11 +1405,113 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,11 +1393,113 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -42227,7 +42361,7 @@ index b44ae98de35..fe3d71b6033 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
        lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
-@@ -1204,13 +1608,12 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1204,13 +1596,12 @@ void NanoMenu::renderSetupInstalling() {
                     lfs, r, g, b, alpha * 0.92f, 0);
      }
  

@@ -273,14 +273,16 @@ SETTINGS_TOOL_CEILINGS = {
     # NanoControlCenter.cpp: 0 since DUAL-PANEL-b2 (CU-DUAL-PANEL-6: the Multi-Volume map and the
     # brightness record went to the ControlCenter seam and Power::mirrorBrightness; the Wi-Fi tile
     # reads wifi_on through the dispatcher since DEVINFO).
-    "NanoMenu.cpp": 1,
+    # NanoMenu.cpp: 0 since parity-01 (the early device_provisioned mark went to the SetupInstall
+    # seam's markProvisionedEarly).
     # NanoMenuOverlay.cpp: 5 since the C1 follow-up (CU-W40-C1-5: the RetroArch launch's
     # default_input_method read went to the Keyboards seam).
     "NanoMenuOverlay.cpp": 5,
     # NanoMenuPS3Menu.cpp: 0 since W40-C8 (Time Format through NanoMenu::applyTimeFormat; MENU-A moved
     # Date and Time's auto_time and auto_time_zone to the Clock seam).
     "NanoMenuRender.cpp": 1,
-    "NanoMenuSetupWizard.cpp": 4,
+    # NanoMenuSetupWizard.cpp: 0 since parity-01 (the provisioning commands went to the SetupInstall
+    # seam's markProvisioned, platform/firmware/SetupInstall.cpp).
 }
 
 

@@ -194,6 +194,15 @@ TEST_F(ControlKeysTest, AndroidOnlyKeysAreRefusedOnce) {
     EXPECT_TRUE(requests.empty() && launches.empty() && hooks.empty());
 }
 
+TEST_F(ControlKeysTest, TheSetupWizardTriggerIsRefusedOnce) {
+    // parity-01: Android's setup.sh trigger starts nothing on Linux; the store keeps the value.
+    property_set("persist.gammaos.setupwizard_run", "1");
+    property_set("persist.gammaos.setupwizard_run", "1");
+    EXPECT_EQ(refusedCount(), 1u);
+    EXPECT_EQ(get("persist.gammaos.setupwizard_run"), std::string("1"));
+    EXPECT_TRUE(requests.empty() && launches.empty() && hooks.empty());
+}
+
 TEST_F(ControlKeysTest, TheSummonKeysAreAccepted) {
     // OVERLAY-NANO (controlkeys.d/overlay.inc): padd mirrors them and nano --overlay reads them, so
     // they are neither refused nor acted on.
