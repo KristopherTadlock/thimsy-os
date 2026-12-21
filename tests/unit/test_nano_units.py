@@ -593,7 +593,7 @@ class HostTests(util.TestCase):
         reboot), beside hakuX's folders and the ROM-folder seeding, with Nano's restorecon and running-app check;
         it never starts while a game is starting (app_launched) and a run stops writing when one starts; Soong
         builds it into Nano and its unit tests."""
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
         self.assertIn('#include "NanoMaliSx2Upgrade.h"', menu)
         self.assertIn("        hakuxFoldersFollow();\n        romSeedFollow();\n        malisx2up::maliSx2UpgradeFollow();",
@@ -1103,7 +1103,7 @@ class HostTests(util.TestCase):
         for name in ("PadAxes.TheDefaultIdentitysRightStickIsZAndRz", "PadAxes.TheXbox360LayoutsRightStickIsRxAndRy",
                      "PadAxes.ABrokenValueIsTheDefault", "PadAxes.TheWizardsDeadZoneStartsAtZero"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
-        texts = sources_or_skip(self, ["NanoMenuPS3Menu.cpp"], util.slurp(PATCH, text=True))
+        texts = sources_or_skip(self, ["NanoMenuPS3Menu.cpp"], util.thimsy_patch(text=True))
         menu = texts[0]
         save = menu[menu.index("void NanoMenu::gpCalibSave() {"):menu.index("void NanoMenu::renderGamepadCalib()")]
         self.assertIn("save(mGpCalRsx, mGpCalCen[2], mGpCalMin[2], mGpCalMax[2]);", save)
@@ -2608,7 +2608,7 @@ class SearchEntryWiring(util.TestCase):
     the search (source pins; the rules are host-tested in test_return_place and test_search_home)."""
 
     def setUp(self):
-        self.patch = util.slurp(PATCH, text=True)
+        self.patch = util.thimsy_patch(text=True)
 
     def side(self, rel):
         return section_new_side(self.patch, f"{NANO}/{rel}")
@@ -2877,7 +2877,7 @@ class TriggerKeysWiring(util.TestCase):
     GAMMAPAD = "frameworks/native/services/gammapad"
 
     def setUp(self):
-        self.patch = util.slurp(PATCH, text=True)
+        self.patch = util.thimsy_patch(text=True)
 
     def side(self, rel):
         text = section_new_side(self.patch, rel)
@@ -3036,7 +3036,7 @@ class OverlayGateWiring(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def side(self, rel):
         text = section_new_side(self.patch, rel)
@@ -3072,13 +3072,16 @@ class OverlayGateWiring(util.TestCase):
         src = self.side(f"{NANO}/NanoMenuButtonMap.cpp")
         chord = self.body(src, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
         # The map's own chord still closes it first; the chord takes the press (its release too) before its
-        # body (bmapOpenHere, wiibmap53) asks the gate.
-        self.assertLess(chord.index('bmapClose(true, "the chord again");'), chord.index("mBmap->swallowUp.insert(code);\n    bmapOpenHere("))
+        # body (bmapOpenHere, wiibmap53) asks the gate. On the fork the take-and-open is bmapOpenForChord,
+        # shared with Linux's padd chord (NanoMenuInput.cpp).
+        self.assertLess(chord.index('bmapClose(true, "the chord again");'), chord.index("bmapOpenForChord(code, dev, notAnbernic);"))
+        for_chord = self.body(src, "void NanoMenu::bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic) {")
+        self.assertIn("mBmap->swallowUp.insert(code);\n    bmapOpenHere(", for_chord)
         bm = self.body(src, "bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic, bool overGame) {")
         gate = bm.index("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;")
         self.assertLess(gate, bm.index("bmapLoadAssets(ui);"))
         self.assertLess(gate, bm.index("ui->open = true;"))
-        for body in (chord, bm):
+        for body in (chord, for_chord, bm):
             self.assertNotIn("overlayPauseApp(", body)
             self.assertNotIn("overlayMenuRaised(", body)
             self.assertNotIn("bmapAsksSuspendAgain", body)
@@ -3086,7 +3089,8 @@ class OverlayGateWiring(util.TestCase):
         self.assertNotIn("mBmapOverTouchOnly", close)
         for rel in ("NanoMenu.h", "NanoMenuOverlay.cpp", "NanoMenuButtonMap.cpp"):
             self.assertNotIn("mBmapOverTouchOnly", self.side(f"{NANO}/{rel}"), rel)
-        self.assertNotIn("bmapAsksSuspendAgain", self.side(f"{NANO}/NanoSuspendPlan.h"))
+        # nano-144's NanoSuspendPlan.h is part of NanoOverlayPause.h on the fork (W39-SYNC035B).
+        self.assertNotIn("bmapAsksSuspendAgain", self.side(f"{NANO}/NanoOverlayPause.h"))
 
     def test_anbernic_start_asks_the_gate_over_a_game_only(self):
         inp = self.side(f"{NANO}/NanoMenuInput.cpp")

@@ -72,7 +72,7 @@ class M64PlusFz(util.TestCase):
     def test_map_matches_the_button_maps_copy(self):
         """The Button Map's embedded "Android Gamepad" (NanoButtonMapReaders.cpp kM64BuiltIn) is the
         same map, so the Thimsy profile shows the same pad controls."""
-        text, = units.nano_sources(["NanoButtonMapReaders.cpp"], util.slurp(units.PATCH, text=True))
+        text, = units.nano_sources(["NanoButtonMapReaders.cpp"], util.thimsy_patch(text=True))
         if text is None:
             self.skipTest("neither the AOSP tree nor the patch has NanoButtonMapReaders.cpp")
         m = re.search(r'\{"Android Gamepad",\s*((?:"[^"]*"\s*)+)\}', text)
@@ -169,7 +169,7 @@ class Engine(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
                 "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")
         work = self.path("src")
