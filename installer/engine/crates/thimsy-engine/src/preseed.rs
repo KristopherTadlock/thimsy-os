@@ -246,12 +246,28 @@ pub fn write_preseed(root: &Path, device: &Device, profile: &str, force: bool) -
     }
     std::fs::create_dir_all(&dir)?;
     // Exclusive temporary, renamed over: a pre-planted link at the
-    // temporary name is never followed.
-    let tmp = dir.join(format!("install.json.tmp.{}", std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)?;
+    // temporary name is never followed. A stale temporary from a cut
+    // run (or a planted one) does not wedge the write: the next name
+    // is tried, as write_record and write_atomic do.
+    let mut tmp = dir.join(format!("install.json.tmp.{}", std::process::id()));
+    let mut f = None;
+    for n in 0..16 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(file) => {
+                f = Some(file);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                tmp = dir.join(format!("install.json.tmp.{}-{n}", std::process::id()));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut f = f.context("no free temporary name on the data partition")?;
     use std::io::Write;
     let result = (|| -> Result<()> {
         f.write_all(text.as_bytes())?;
@@ -382,5 +398,23 @@ mod tests {
         std::fs::write(dir.join("install.json"), "x".repeat(64 * 1024 + 1)).unwrap();
         assert!(write_preseed(root.path(), d, "small", false).is_err());
         write_preseed(root.path(), d, "small", true).unwrap();
+    }
+
+    #[test]
+    fn a_stale_temporary_does_not_wedge_the_preseed() {
+        // A temporary left by a cut run at this pid's name: the write
+        // takes the next name instead of failing, and leaves the stale
+        // file alone.
+        let cat = Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-arc-s").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("thimsy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let stale = dir.join(format!("install.json.tmp.{}", std::process::id()));
+        std::fs::write(&stale, b"stale").unwrap();
+        let p = write_preseed(root.path(), d, "small", false).unwrap();
+        let map = check_install_json(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(map["profile"], "small");
+        assert_eq!(std::fs::read(&stale).unwrap(), b"stale");
     }
 }
