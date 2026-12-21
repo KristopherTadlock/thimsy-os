@@ -596,6 +596,13 @@ class ShadeLauncher {
             republish();
             return;
         }
+        // A new preset by any route (the menu's pick removes these itself; the Settings tree's
+        // row and a restored backup do not): the previous preset's parameters and target are not
+        // this one's, even while its compile still runs and this one waits, or this one fails
+        // before shaderc writes its own. The Parameters rows show
+        // "Loading parameters..." until the reuse or shaderc writes this preset's, so no slider
+        // confirm saves this preset's values from the previous one's list (9.6).
+        if (m == Moment::PresetPicked) forgetPresetFiles();
         if (running_) {  // acted on when the compile ends
             pending_ = true;
             return;
@@ -666,6 +673,13 @@ class ShadeLauncher {
         io_.setProperty(kCompileKey, "");
     }
 
+    // The files shaderc (or a reuse) writes for the preset it is given: removed before another
+    // writes them, so what is on disk is the preset's that is being looked up or none.
+    void forgetPresetFiles() {
+        io_.removeFile(userFile(GS_PARAM_META_FILE));
+        io_.removeFile(userFile(GS_TARGET_FILE));
+    }
+
     void start() {
         const std::string raw = io_.getProperty(kPresetKey);
         const std::string preset = io_.canonical(raw);
@@ -699,6 +713,10 @@ class ShadeLauncher {
         job_.panelH = cfg_.panelH;
         job_.memoryMb = memoryLimitMb(cfg_.ramBytes);
         if (!job_.statusPath.empty()) io_.removeFile(job_.statusPath);
+        // shaderc writes them again for this preset once it is parsed; one that fails first must
+        // not leave another preset's there (a preset changed while a compile ran, a type turned
+        // on after the preset changed while it was off).
+        forgetPresetFiles();
         io_.setProperty(kCompileKey, "compiling");
         running_ = true;
         if (!io_.spawn(job_)) {
@@ -713,12 +731,15 @@ class ShadeLauncher {
         const std::string dir = joinPath_(cfg_.cacheDir, key);
         std::string meta;
         if (io_.readFile(joinPath_(dir, "param_meta"), &meta)) io_.writeFile(userFile(GS_PARAM_META_FILE), meta);
+        else io_.removeFile(userFile(GS_PARAM_META_FILE));  // never another preset's list
         std::string manifest;
         gs_target_resolved own;
         if (io_.readFile(joinPath_(dir, "manifest"), &manifest) && manifestTarget(manifest, &own)) {
             char line[64];
             gs_shader_target_format(own, line, sizeof(line));
             io_.writeFile(userFile(GS_TARGET_FILE), line);
+        } else {
+            io_.removeFile(userFile(GS_TARGET_FILE));
         }
         applyOverrides(preset);  // the saved values, before the bundle is published (9.6)
         if (publishKey(key)) {
