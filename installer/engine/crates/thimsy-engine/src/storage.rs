@@ -1110,7 +1110,10 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(std::fs::read(root.join("ROMs/gb/game.gb")).unwrap(), b"mine");
+        assert_eq!(
+            std::fs::read(root.join("ROMs/gb/game.gb")).unwrap(),
+            b"mine"
+        );
     }
 
     #[test]
