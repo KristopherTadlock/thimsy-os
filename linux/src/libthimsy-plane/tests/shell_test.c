@@ -74,6 +74,13 @@
  *   target          a custom preset: `target composition`, and `target surface` after Apply To
  *                   changes, on overlay.sock
  *
+ * Keep Running in Background (parity item 19, DECISIONS.md KEEPRUN-3):
+ *   retarget        a kept game on its display lease (THIMSY_DRM_LEASE_FD, THIMSY_STAGE_SOCK): the
+ *                   lease revoked while it was parked, its first flip after the resume fails; the hook
+ *                   asks stage.sock for `lease`, puts the new lease at the game's descriptor, imports
+ *                   its framebuffers there, lights the screen once with its last mode and frame, and
+ *                   the flip is made again on the new ids; the next flip needs nothing more
+ *
  * Nano's keyboard (DECISIONS.md CU-KEYBOARD; the bridge itself is tests/osk_test.c's):
  *   osk_overlay_gone  the overlay goes away (overlay.sock closes) with its keyboard up for the game:
  *                   the next poll answers cancel, and the game can ask again
@@ -2236,6 +2243,148 @@ static void scenario_lease_open(void) {
     close(lease);
 }
 
+/* ---- Keep Running's re-target ---------------------------------------------------------------- */
+
+/* The stage's side of `lease` (thimsy-stage's stage.sock): one request, answered `lease` with the
+ * new lease's descriptor. */
+typedef struct {
+    int listen_fd;
+    int lease_fd;
+    char got[64];
+} stage_lease;
+
+static void* stage_lease_serve(void* arg) {
+    stage_lease* s = (stage_lease*)arg;
+    struct pollfd p;
+    struct msghdr msg;
+    struct iovec iov;
+    union {
+        char b[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } u;
+    struct cmsghdr* c;
+    char text[] = "lease";
+    ssize_t n;
+    int conn;
+    p.fd = s->listen_fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    if (poll(&p, 1, 5000) <= 0) return NULL;
+    conn = accept(s->listen_fd, NULL, NULL);
+    if (conn < 0) return NULL;
+    p.fd = conn;
+    p.events = POLLIN;
+    p.revents = 0;
+    if (poll(&p, 1, 5000) > 0 && (n = recv(conn, s->got, sizeof(s->got) - 1, 0)) > 0) {
+        s->got[n] = '\0';
+        memset(&msg, 0, sizeof(msg));
+        memset(&u, 0, sizeof(u));
+        iov.iov_base = text;
+        iov.iov_len = strlen(text);
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = u.b;
+        msg.msg_controllen = sizeof(u.b);
+        c = CMSG_FIRSTHDR(&msg);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(c), &s->lease_fd, sizeof(int));
+        if (sendmsg(conn, &msg, MSG_NOSIGNAL) < 0) fprintf(stderr, "stage.sock: %s\n", strerror(errno));
+    }
+    close(conn);
+    return NULL;
+}
+
+static int same_file(int a, int b) {
+    struct stat sa, sb;
+    return fstat(a, &sa) == 0 && fstat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
+static void scenario_retarget(void) {
+    char old_path[700], new_path[700], sock_path[700], var[16], want[128];
+    struct sockaddr_un addr;
+    stage_lease st;
+    pthread_t t;
+    drmModeModeInfo mode;
+    uint32_t conn = 70, fbs[2];
+    int old_lease, fd, i, r, imports, flip;
+    dev_h700();
+    add_outputs(0);
+    snprintf(old_path, sizeof(old_path), "%s/lease-old", s_dir);
+    snprintf(new_path, sizeof(new_path), "%s/lease-new", s_dir);
+    snprintf(sock_path, sizeof(sock_path), "%s/stage.sock", s_dir);
+    old_lease = open(old_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    memset(&st, 0, sizeof(st));
+    st.lease_fd = open(new_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    CHECK(old_lease >= 0 && st.lease_fd >= 0, "stand-ins for the two leases");
+    snprintf(var, sizeof(var), "%d", old_lease);
+    setenv("THIMSY_DRM_LEASE_FD", var, 1);
+    setenv("THIMSY_STAGE_SOCK", sock_path, 1);
+    st.listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
+    CHECK(st.listen_fd >= 0 && bind(st.listen_fd, (struct sockaddr*)&addr, sizeof(addr)) == 0 &&
+              listen(st.listen_fd, 4) == 0,
+          "the stage's stage.sock");
+
+    /* The game opens the card: the hook hands it a copy of its lease. */
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(fd >= 0 && same_file(fd, old_lease), "the game's card is its lease");
+    for (i = 0; i < 2; i++) {
+        struct drm_mode_create_dumb cd;
+        uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+        memset(&cd, 0, sizeof(cd));
+        cd.width = 640;
+        cd.height = 480;
+        cd.bpp = 32;
+        drmIoctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+        handles[0] = cd.handle;
+        pitches[0] = cd.pitch;
+        fbs[i] = 0;
+        drmModeAddFB2(fd, 640, 480, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &fbs[i], 0);
+    }
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = 60;
+    CHECK(drmModeSetCrtc(fd, CRTC, fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set");
+    CHECK(drmModePageFlip(fd, CRTC, fbs[1], EVENT, UD) == 0, "a flip on its lease");
+
+    /* Parked: the session revoked the lease. Resumed: the first flip fails, and is made again. */
+    fk_revoke_file(old_lease);
+    fk_log_clear();
+    pthread_create(&t, NULL, stage_lease_serve, &st);
+    r = drmModePageFlip(fd, CRTC, fbs[0], EVENT, UD);
+    pthread_join(t, NULL);
+    CHECK(strcmp(st.got, "lease") == 0, "the hook asked stage.sock for `lease`: '%s'", st.got);
+    CHECK(r == 0, "the flip works on the new lease (%d):\n%s", r, fk_log());
+    CHECK(same_file(fd, st.lease_fd) && !same_file(fd, old_lease), "the new lease is at the game's descriptor");
+    CHECK((fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0, "its close-on-exec kept");
+    imports = fk_log_count("import");
+    CHECK(imports >= 2, "the game's two framebuffers imported again (%d):\n%s", imports, fk_log());
+    {
+        const int failed = log_find("revoked", 0, "flip", NULL);
+        const int lit = log_find("setcrtc", failed < 0 ? 0 : failed, "640x480", NULL);
+        CHECK(failed >= 0 && lit > failed, "the failing flip, then the screen lit with the game's last mode:\n%s",
+              fk_log());
+    }
+    flip = log_find("flip", 0, NULL, NULL);
+    snprintf(want, sizeof(want), "flip crtc=%u fb=%u ", CRTC, fbs[0]);
+    CHECK(flip >= 0 && strncmp(fk_log_line(flip), want, strlen(want)) != 0,
+          "the flip made again names the framebuffer's new id: '%s'", flip >= 0 ? fk_log_line(flip) : "");
+    /* The next flip, with the game's old id, goes to the new one and asks nothing more. */
+    fk_log_clear();
+    CHECK(drmModePageFlip(fd, CRTC, fbs[1], EVENT, UD) == 0, "the next flip");
+    CHECK(fk_log_count("import") == 0 && fk_log_count("revoked") == 0, "no second re-target:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
 /* Nano's keyboard is up for the game when the overlay goes away (it exits, or the stage kills it to
  * start it again): the overlay started in its place knows nothing of the request, so the link's
  * close ends it with a cancel (core/osk.h, tp_osk_lost). */
@@ -2289,6 +2438,7 @@ static const scenario kScenarios[] = {
     {"rescue_overlay_modeset", scenario_rescue_overlay_modeset},
     {"rescue_overlay_modeset_hidden", scenario_rescue_overlay_modeset_hidden},
     {"lease_open", scenario_lease_open},       {"osk_overlay_gone", scenario_osk_overlay_gone},
+    {"retarget", scenario_retarget},
 };
 
 int main(int argc, char** argv) {
