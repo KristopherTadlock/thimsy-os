@@ -62,8 +62,12 @@ THIMSY_SDL2_POST_PATCH_HOOKS += THIMSY_SDL2_APPLY_THIMSY_PATCHES
 
 # As thimsy-sdl3: SDL_THIMSY turns the patches on, the hook stays a DT_NEEDED
 # entry, KMSDRM is loaded dynamically, OpenGL ES only (desktop GL would let
-# SDL_Renderer pick the unturned OpenGL renderer), no Vulkan, X11, Wayland or
-# HIDAPI, ALSA for sound.
+# SDL_Renderer pick the unturned OpenGL renderer), no X11, Wayland or HIDAPI,
+# ALSA for sound. Vulkan for a program that makes its own surface
+# (SDL_Vulkan_LoadLibrary, SDL_Vulkan_CreateSurface on KMSDRM through
+# VK_KHR_display: Joey64's parallel-RDP, D11's amendment CU-JOEY64-LINUX-9).
+# SDL 2 has no Vulkan SDL_Renderer, so SDL_Renderer still picks only the GLES
+# one the patches turn, and SDL opens the loader at run time: no DT_NEEDED.
 THIMSY_SDL2_THIMSY_CFLAGS = -DSDL_THIMSY=1
 THIMSY_SDL2_THIMSY_LDFLAGS = -Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,--pop-state
 THIMSY_SDL2_SDL_OPTS = \
@@ -76,7 +80,7 @@ THIMSY_SDL2_SDL_OPTS = \
 	-DSDL_KMSDRM_SHARED=ON \
 	-DSDL_OPENGLES=ON \
 	-DSDL_OPENGL=OFF \
-	-DSDL_VULKAN=OFF \
+	-DSDL_VULKAN=ON \
 	-DSDL_X11=OFF \
 	-DSDL_WAYLAND=OFF \
 	-DSDL_DIRECTFB=OFF \
