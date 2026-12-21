@@ -32,6 +32,8 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 2150 pad EV_KEY BTN_SOUTH 0
 2150 pad EV_SYN SYN_REPORT 0
 3000 set sys.thimsy.padd.fn="1"
+3000 set sys.thimsy.padd.fn_hold="3000"
+3100 set sys.thimsy.padd.fn_hold="0"
 3300 set sys.thimsy.padd.fn="0"
 4000 intercept on
 4000 set sys.thimsy.padd.intercept="1"

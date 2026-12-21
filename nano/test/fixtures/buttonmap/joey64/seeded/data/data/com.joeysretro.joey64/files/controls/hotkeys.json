@@ -1,0 +1,13 @@
+{
+ "version": 5,
+ "button": 109,
+ "ffMode": "Toggle",
+ "quitTo": "Exit",
+ "rewindOn": false,
+ "keys": {
+  "Save": 132, "Load": 134, "NextSlot": 22, "PrevSlot": 21, "VolumeUp": 19, "VolumeDown": 20,
+  "Mute": -1, "PauseMenu": 4, "Pause": -1, "FastForward": 136,
+  "Rewind": 104, "Stats": 99, "Reset": -1, "Quit": 138
+ },
+ "alone": ["Save", "Load", "PauseMenu", "FastForward", "Quit"]
+}

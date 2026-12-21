@@ -140,13 +140,20 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 // The boot's first drive scan (review round 2, S1). The session's list says nothing about the drives
 // until the deferred services have run: thimsy-session writes an empty list at its start, the drives
 // that were in at boot are announced to it only by D10cards, after Nano's first frame, and on a first
-// boot D60firstboot makes the games drive later still. rcD leaves two breadcrumbs in /run/thimsy/boot
-// (lib.sh's thimsy_mark, the seconds since boot as /proc/uptime gives them): deferred-start before the
-// first deferred script and deferred-done after the last. They stay for the boot, so a later Nano, and
-// a session started again (which scans by itself), find them there.
+// boot D60firstboot makes the games drive later still. The exact signal is the session's key
+// sys.thimsy.boot.deferred_done: the session sets it when it reaps rcD, after it has read the
+// uevents that were waiting -- D60firstboot's announcement of the new games drive among them -- so
+// the list already holds what they announced. rcD's own deferred-done breadcrumb (in
+// /run/thimsy/boot, with deferred-start before the first deferred script; lib.sh's thimsy_mark,
+// stamped with the seconds since boot) is written before the session's loop has read that event,
+// so it alone does not count; the breadcrumbs remain for the give-up below. They stay for the
+// boot, so a later Nano finds them there; a session started again scans by itself and sets the
+// key only once the breadcrumb is there (or an earlier session already set it), watching for it
+// while an earlier session's rcD may still be running.
 struct DeferredMarks {
     bool folder = false;     // the breadcrumbs' folder is there (S00base makes it at every boot)
-    bool done = false;       // deferred-done is there
+    bool done = false;       // deferred-done is there (rcD finished; the session may not have read yet)
+    bool sessionDone = false;  // sys.thimsy.boot.deferred_done is "1": rcD reaped, waiting events read
     double startedAt = -1;   // deferred-start's stamp; below 0 when it is not there or holds no number
     double now = 0;          // the seconds since boot now
 };
@@ -155,9 +162,10 @@ struct DeferredMarks {
 // hangs in a script, must not hold the seeding up for the whole boot.
 constexpr double kDeferredGiveUpSec = 300;
 
-// The first scan has happened: deferred-done is there. Also, so that nothing waits for a breadcrumb
-// that cannot come: when the folder is missing (no init of Thimsy's writes breadcrumbs here), and
-// when rcD started more than kDeferredGiveUpSec ago.
+// The first scan has happened: the session's key says so (sessionDone). Also, so that nothing
+// waits for a signal that cannot come: when the folder is missing (no init of Thimsy's writes
+// breadcrumbs here, and no session of Thimsy's sets the key), and when rcD started more than
+// kDeferredGiveUpSec ago (killed, or hung, or a session that died before it could reap it).
 bool firstScanDoneIn(const DeferredMarks& m);
 
 // The first scan has happened (firstScanDoneIn, from VolumesOptions' bootMarksDir), the session's
@@ -177,6 +185,10 @@ struct VolumesOptions {
     // default CLOCK_BOOTTIME, the clock /proc/uptime shows. Tests replace both.
     std::string bootMarksDir = "/run/thimsy/boot";
     std::function<double()> uptime;
+    // The session's deferred-done key (DeferredMarks' sessionDone), read through the property
+    // store by default. Tests replace it.
+    std::string deferredDoneKey = "sys.thimsy.boot.deferred_done";
+    std::function<bool()> sessionDeferredDone;
 };
 
 std::unique_ptr<nanoplat::Volumes> makeVolumes(VolumesOptions options = VolumesOptions());

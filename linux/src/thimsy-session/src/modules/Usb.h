@@ -8,8 +8,12 @@
 //
 //   - Supported (sys.thimsy.usb.supported=1, which shows Nano's File Transfer row through
 //     Cap::Mtp) when device.json has a usable usb.gadget block, its UDC exists and the gadget,
-//     FunctionFS and the slots' folder could be made at the session's start. Otherwise 0, with the
-//     reason in the log, and nothing else happens.
+//     FunctionFS and the slots' folder could be made. A block device.json does not give is final;
+//     a UDC that is not there yet (the port in host role at boot, a controller probing late) or a
+//     gadget that could not be made yet is looked at again on a udc/extcon uevent, on Nano's
+//     first frame, on the wake and every kSupportedRetryMs, so File Transfer appears when the
+//     hardware does, without a session restart. Until then 0, with the reason in the log (once
+//     per reason), and nothing else happens.
 //   - Always on, as nano-144 (CU-W40-D8-2): after Nano's first frame (sys.thimsy.nano.first_frame,
 //     latched), a computer on the cable (an extcon uevent, or the UDC's state for cable "udc") gets
 //     a connection: the slots' drives bound, umtprd.conf rendered, umtprd started, the UDC bound
@@ -71,6 +75,9 @@ class UsbModule : public Module {
     static constexpr int kTick = 1;
     static constexpr int kAdoptedExit = 1;   // watchFd id: the adopted umtprd's pidfd
 
+    // The supported decision (above): true when the gadget is usable now. Called at the start and
+    // again while it is not, for the reasons that can change under a running session.
+    bool ensureSupported(Context& ctx);
     void readCable(Context& ctx);
     void readDrives(Context& ctx);
     void applyDrives(Context& ctx);
@@ -94,6 +101,8 @@ class UsbModule : public Module {
     int exitFd_ = -1;                                  // the adopted responder's pidfd
     std::string kept_;                                 // what writeKept wrote last
     bool noExtconLogged_ = false;
+    bool retryable_ = false;      // unsupported for a reason that can change (no UDC yet, prepare)
+    std::string unsupportedWhy_;  // the last reason logged, so a retry does not repeat it
 };
 
 std::unique_ptr<Module> makeUsbModule();

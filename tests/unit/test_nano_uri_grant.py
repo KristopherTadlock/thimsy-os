@@ -29,7 +29,7 @@ class UriGrantArgs(util.TestCase):
         if not (cls.javac and cls.java):
             cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
-        text = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), f"{GAMMAOS}/NanoUriGrant.java")
+        text = arrangement.new_file(util.thimsy_patch(text=True), f"{GAMMAOS}/NanoUriGrant.java")
         assert text is not None, "the patch doesn't create NanoUriGrant.java"
         cls.work = tempfile.mkdtemp(prefix="thimsy-urigrant-")
         cls.classes = os.path.join(cls.work, "classes")
@@ -110,7 +110,7 @@ class UriGrantArgs(util.TestCase):
     def test_nano_sends_it_as_system_server_reads_it(self):
         """NanoSdMove.cpp's sdUriCommand writes the file NanoUriGrant.argFile names, holding the
         argument, with a digit token, and refuses one longer than ARG_FILE_MAX bytes."""
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         java = arrangement.new_file(patch, f"{GAMMAOS}/NanoUriGrant.java")
         nano = arrangement.new_file(patch, "frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp")
         prefix = re.search(r'ARG_FILE_PREFIX = "([^"]+)"', java).group(1)
@@ -157,6 +157,16 @@ class UriGrantArgs(util.TestCase):
                                     f"com.joeysretro.joey64|{CUBE}|DCIM"),
                          [("com.joeysretro.joey64", "primary:ROMs/n64"),
                           ("com.joeysretro.joey64", f"{CUBE}:emulator_config/joey64"), None])
+
+    def test_m64plus_fz_folders(self):
+        """romseed53-3: M64Plus FZ gets the N64 folders whose games Nano writes into its library (it opens each
+        game by a document URI under one of its grants), on internal storage and on the Cube's card."""
+        self.assertEqual(self.parse("org.mupen64plusae.v3.fzurita|primary|ROMs/n64",
+                                    f"org.mupen64plusae.v3.fzurita|{CUBE}|ROMs/n64",
+                                    "org.mupen64plusae.v3.fzurita|primary|DCIM",
+                                    "org.mupen64plusae.v3.fzurita.pro|primary|ROMs/n64"),
+                         [("org.mupen64plusae.v3.fzurita", "primary:ROMs/n64"),
+                          ("org.mupen64plusae.v3.fzurita", f"{CUBE}:ROMs/n64"), None, None])
 
     def test_drive_with_a_long_uuid(self):
         uuid = "0123456789abcdef0123456789ABCDEF"

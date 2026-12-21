@@ -16,7 +16,10 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
   * a /roms/ports that is a link to a folder not made yet gets the folder;
   * start sets harbourmaster's folders and runs PortMaster.sh in the control folder; --prepare
     stops after preparing;
-  * run-port runs the port's script with bash in its own folder, and refuses anything but one file.
+  * run-port runs the port's script with bash in its own folder, and refuses anything but one file;
+  * start merges each port's gameinfo.xml into the ports' gamelist.xml before and after the
+    GUI (gamelist-merge.py), keeping the user's edits and the GUI's own result, and the
+    after-merge still runs when the app is closed with SIGTERM to its process group.
 
     py -3.12 -I -m unittest discover -s linux/tests -t linux -p test_portmaster.py
 """
@@ -25,6 +28,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,7 +36,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PKG = HERE.parent / "package" / "thimsy-portmaster"
 BASH = shutil.which("bash")
-SCRIPTS = ("portmaster-prepare", "start", "run-port")
+SCRIPTS = ("portmaster-prepare", "start", "run-port", "gamelist-merge.py")
 
 
 @unittest.skipUnless(BASH, "needs bash")
@@ -320,6 +324,88 @@ class PortMasterScripts(unittest.TestCase):
         p = str(self.ports)
         self.assertEqual(lines[1], "tools=%s ports=%s scripts=%s" % (p, p, p))
 
+    def test_start_merges_the_gamelist_and_keeps_the_guis_result(self) -> None:
+        # A port already there is merged before the GUI (the GUI sees it in
+        # the list), one installed while the GUI was up is merged after it,
+        # and a GUI that fails still reports its own failure.
+        ports = self.storage / "ports"
+        (ports / "celeste").mkdir(parents=True)
+        (ports / "Celeste.sh").write_text("#!/bin/bash\n")
+        (ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste</name></game>")
+        (self.share / "PortMaster" / "PortMaster.sh").write_text(
+            'grep -q "<name>Celeste</name>" "$HM_PORTS_DIR/gamelist.xml" '
+            '&& echo listed-before-gui\n'
+            'mkdir -p "$HM_PORTS_DIR/bare"\n'
+            'printf "#!/bin/bash\\n" > "$HM_PORTS_DIR/Bare.sh"\n'
+            "exit 3\n")
+        r = self.run_script("start")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("listed-before-gui", r.stdout)
+        gamelist = (ports / "gamelist.xml").read_text()
+        self.assertIn("<name>Celeste</name>", gamelist)
+        self.assertIn("<name>Bare</name>", gamelist)
+
+    def test_start_merges_when_closed_with_sigterm_to_the_group(self) -> None:
+        # Closing the app sends SIGTERM to the whole process group
+        # (thimsy-stage): start must not die on it before the after-merge,
+        # or ports installed in that session stay unlisted.
+        import signal
+        import time
+        ports = self.storage / "ports"
+        (ports / "celeste").mkdir(parents=True)
+        (ports / "Celeste.sh").write_text("#!/bin/bash\n")
+        (ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste</name></game>")
+        ready = self.root / "gui-ready"
+        (self.share / "PortMaster" / "PortMaster.sh").write_text(
+            "trap 'exit 0' TERM\n"
+            # Installed in this session, after the before-merge.
+            'mkdir -p "$HM_PORTS_DIR/bare"\n'
+            'printf "#!/bin/bash\\n" > "$HM_PORTS_DIR/Bare.sh"\n'
+            'touch "%s"\n'
+            "while :; do sleep 1; done\n" % ready)
+        # The after-GUI merge is slow, and a second group TERM lands during
+        # it (the stage's, 3 s after the first on a hotkey/session close):
+        # python in the foreground must not be killed by it.
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        merging = self.root / "merging"
+        (fakebin / "python3").write_text(
+            "#!/bin/sh\n"
+            "n=$(cat \"%s/count\" 2>/dev/null || echo 0)\n"
+            "n=$((n + 1)); echo $n > \"%s/count\"\n"
+            "if [ $n -ge 2 ]; then touch \"%s\"; sleep 2; fi\n"
+            "exec \"%s\" \"$@\"\n" % (self.root, self.root, merging, sys.executable))
+        os.chmod(fakebin / "python3", 0o755)
+        env = self.env()
+        env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
+        proc = subprocess.Popen([BASH, str(self.share / "start")], env=env,
+                                cwd=str(self.root), stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True,
+                                start_new_session=True)
+        try:
+            for _ in range(200):
+                if ready.exists():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(ready.exists(), "the GUI never came up")
+            os.killpg(proc.pid, signal.SIGTERM)
+            for _ in range(200):
+                if merging.exists():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(merging.exists(), "the after-GUI merge never started")
+            os.killpg(proc.pid, signal.SIGTERM)
+            out, err = proc.communicate(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        gamelist = (ports / "gamelist.xml").read_text()
+        self.assertIn("<name>Celeste</name>", gamelist)
+        self.assertIn("<name>Bare</name>", gamelist)
+
     def test_run_port_runs_the_script_in_its_folder(self) -> None:
         game = self.storage / "ports" / "Cave Story"
         game.mkdir(parents=True)
@@ -335,6 +421,146 @@ class PortMasterScripts(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn("usage: run-port", r.stderr)
         self.assertFalse(self.control.exists())
+
+
+class GamelistMerge(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.ports = Path(self._tmp.name) / "ports"
+        (self.ports / "celeste").mkdir(parents=True)
+        (self.ports / "Celeste.sh").write_text("#!/bin/bash\n")
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<gameList><game><path>./Celeste.sh</path><name>Celeste</name>"
+            "<image>./celeste/cover.png</image><desc>Climb.</desc>"
+            "<players>1</players></game></gameList>")
+        (self.ports / "Bare.sh").write_text("#!/bin/bash\n")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def merge(self):
+        import subprocess as sp
+        return sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports)],
+                      capture_output=True, text=True)
+
+    def games(self):
+        import xml.etree.ElementTree as ET
+        root = ET.parse(self.ports / "gamelist.xml").getroot()
+        return {g.findtext("path"): g for g in root.findall("game")}
+
+    def test_merges_gameinfo_and_bare_ports(self) -> None:
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(games["./Celeste.sh"].findtext("name"), "Celeste")
+        self.assertEqual(games["./Celeste.sh"].findtext("image"), "./celeste/cover.png")
+        self.assertEqual(games["./Bare.sh"].findtext("name"), "Bare")
+
+    def test_user_edits_and_unknown_tags_kept(self) -> None:
+        self.merge()
+        text = (self.ports / "gamelist.xml").read_text()
+        text = text.replace("<players>1</players>",
+                            "<players>1</players><favorite>true</favorite>"
+                            "<playcount>7</playcount>")
+        (self.ports / "gamelist.xml").write_text(text)
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste Classic</name></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        game = self.games()["./Celeste.sh"]
+        self.assertEqual(game.findtext("name"), "Celeste Classic")
+        self.assertEqual(game.findtext("favorite"), "true")
+        self.assertEqual(game.findtext("playcount"), "7")
+
+    def test_a_broken_gameinfo_still_lists_its_port(self) -> None:
+        (self.ports / "celeste" / "gameinfo.xml").write_text("<game><name>Cel")
+        r = self.merge()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("listed without it", r.stderr)
+        self.assertEqual(self.games()["./Celeste.sh"].findtext("name"), "Celeste")
+        self.assertIn("./Bare.sh", self.games())   # the rest still merge
+
+    def test_a_document_type_is_refused(self) -> None:
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            '<!DOCTYPE game [<!ENTITY x "Celeste">]><game><name>&x;</name></game>')
+        self.assertEqual(self.merge().returncode, 1)
+        self.assertEqual(self.games()["./Celeste.sh"].findtext("name"), "Celeste")
+        # In UTF-16 the doctype's bytes match no ASCII pattern, but expat
+        # still expands its entities: the refusal is the parser's (review).
+        (self.ports / "celeste" / "gameinfo.xml").write_bytes(
+            ('<?xml version="1.0" encoding="UTF-16"?>'
+             '<!DOCTYPE game [<!ENTITY x "Expanded">]>'
+             '<game><name>&x;</name></game>').encode("utf-16"))
+        self.assertEqual(self.merge().returncode, 1)
+        self.assertNotIn("Expanded", (self.ports / "gamelist.xml").read_text())
+        # A comment merely mentioning a doctype is not one.
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<!-- no <!DOCTYPE here --><game><name>Celeste</name></game>")
+        self.assertEqual(self.merge().returncode, 0)
+
+    def test_spellings_of_one_entry_fold_together(self) -> None:
+        (self.ports / "gamelist.xml").write_text(
+            "<gameList><!-- mine -->"
+            "<game><path>/storage/ports/Celeste.sh</path>"
+            "<favorite>true</favorite></game>"
+            "<game><path>Celeste.sh</path><playcount>7</playcount></game>"
+            "</gameList>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(list(games), ["./Celeste.sh", "./Bare.sh"])
+        self.assertEqual(games["./Celeste.sh"].findtext("favorite"), "true")
+        self.assertEqual(games["./Celeste.sh"].findtext("playcount"), "7")
+        self.assertIn("<!-- mine -->", (self.ports / "gamelist.xml").read_text())
+
+    def test_a_folder_named_for_its_game_and_a_cover_beside_it(self) -> None:
+        (self.ports / "Stardew Valley.sh").write_text("#!/bin/bash\n")
+        folder = self.ports / "stardewvalley"
+        folder.mkdir()
+        (folder / "cover.png").write_text("png")
+        (folder / "gameinfo.xml").write_text(
+            "<game><name>Stardew Valley</name><image>./cover.png</image></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        game = self.games()["./Stardew Valley.sh"]
+        self.assertEqual(game.findtext("image"), "./stardewvalley/cover.png")
+
+    def test_an_outside_cover_and_an_empty_field_clear(self) -> None:
+        self.merge()
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste</name><image>/etc/cover.png</image>"
+            "<desc></desc></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        game = self.games()["./Celeste.sh"]
+        self.assertIsNone(game.find("image"))
+        self.assertIsNone(game.find("desc"))
+        self.assertEqual(game.findtext("players"), "1")   # unmentioned: kept
+        # Under the ports folder by prefix but climbing out of it, under
+        # either spelling: refused, not made ./../../etc/passwd (review).
+        for image in ("/storage/ports/../../etc/passwd",
+                       "/roms/ports/celeste/../../etc/passwd",
+                       "./celeste/../../etc/passwd"):
+            (self.ports / "celeste" / "gameinfo.xml").write_text(
+                "<game><name>Celeste</name><image>%s</image></game>" % image)
+            self.assertEqual(self.merge().returncode, 0, image)
+            self.assertIsNone(self.games()["./Celeste.sh"].find("image"), image)
+        # Spelled inside but reached through a link out of the ports folder.
+        outside = self.ports.parent / "outside"
+        outside.mkdir()
+        (outside / "cover.png").write_text("png")
+        os.symlink(outside, self.ports / "linked")
+        (self.ports / "celeste" / "gameinfo.xml").write_text(
+            "<game><name>Celeste</name><image>./linked/cover.png</image></game>")
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertIsNone(self.games()["./Celeste.sh"].find("image"))
+
+    def test_a_planted_link_at_the_old_tmp_name_is_not_followed(self) -> None:
+        victim = self.ports.parent / "victim"
+        victim.write_text("important")
+        os.symlink(victim, self.ports / ".gamelist.xml.tmp")
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertEqual(victim.read_text(), "important")
+
+    def test_unreadable_gamelist_left_alone(self) -> None:
+        (self.ports / "gamelist.xml").write_text("not xml")
+        self.assertEqual(self.merge().returncode, 1)
+        self.assertEqual((self.ports / "gamelist.xml").read_text(), "not xml")
 
 
 if __name__ == "__main__":

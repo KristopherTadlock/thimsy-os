@@ -15,7 +15,6 @@ import re
 
 from tests import util
 
-PATCH = os.path.join(util.ROOT, "patches", "thimsy", "0001-thimsy.patch")
 INSTALLER = os.path.join(util.ROOT, "installer")
 NANO = "frameworks/base/cmds/gammaos-nano/"
 
@@ -66,7 +65,7 @@ UPSTREAM_ARB_KEYS = ("journeyUpdateNote", "unlockGuidedSubtitle")
 def added_lines():
     """[(file in the patch, added line without the '+')] for every line the patch adds."""
     out, cur = [], None
-    for line in util.slurp(PATCH, text=True).split("\n"):
+    for line in util.thimsy_patch(text=True).split("\n"):
         if line.startswith("diff --git "):
             cur = line.split(" b/", 1)[1]
         elif line.startswith("+") and not line.startswith("+++"):
@@ -76,7 +75,7 @@ def added_lines():
 
 def removed_lines():
     out, cur = [], None
-    for line in util.slurp(PATCH, text=True).split("\n"):
+    for line in util.thimsy_patch(text=True).split("\n"):
         if line.startswith("diff --git "):
             cur = line.split(" b/", 1)[1]
         elif line.startswith("-") and not line.startswith("---"):
@@ -126,7 +125,7 @@ class Branding(util.TestCase):
                 if f.startswith(NANO + "ps3xmb/i18n/") and l.lstrip().startswith('"GammaOSNano":')}
         # Seven languages are whole files the patch adds: there the key is simply not in them.
         new = {os.path.basename(m) for m in re.findall(
-            r"^diff --git a/(\S+) b/\S+\nnew file mode", util.slurp(PATCH, text=True), re.M)
+            r"^diff --git a/(\S+) b/\S+\nnew file mode", util.thimsy_patch(text=True), re.M)
             if m.startswith(NANO + "ps3xmb/i18n/")}
         self.assertEqual(len(gone | new), 21, sorted(gone | new))
         self.assertEqual(gone & new, set())

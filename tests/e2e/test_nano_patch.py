@@ -62,8 +62,7 @@ class NanoPatch(util.TestCase):
         from nanotree.compose import composed_entries, worktree_entries
         from nanotree.importer import tree_with_block
         from nanotree.patchfile import Patch
-        with open(self.layout.patch, "rb") as f:
-            block = Patch.parse(f.read()).split_block(self.cfg.prefix)[1]
+        block = Patch.parse(self.layout.read_patch()).split_block(self.cfg.prefix)[1]
         self.cache.alternates = [self.fork.objects_dir()]
         applied = tree_with_block(self.cfg, self.cache, self.cfg.base, block)
         base_tree = self.cache.ls_tree("%s:%s" % (self.cfg.base, self.cfg.path))
@@ -94,8 +93,7 @@ class NanoPatch(util.TestCase):
                          "fetch", "--from-cache", CACHE], cwd=scratch)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         layout, fork, cache = Layout(scratch), Fork(scratch), Cache(os.path.join(scratch, "work", "nano-base"))
-        with open(layout.patch, "rb") as f:
-            committed = f.read()
+        committed = layout.read_patch()
         old_block = Patch.parse(committed).split_block(self.cfg.prefix)[1]
         # The nano-144 side: made in the scratch clone's working tree, then undone.
         edited = os.path.join(scratch, "nano", "NanoTypec.cpp")
@@ -115,8 +113,7 @@ class NanoPatch(util.TestCase):
         plan, _touched = import_blocks(layout, self.cfg, fork, cache, old_block, new_block, log=lambda m: None)
         self.assertEqual(plan.conflicts, [])
         self.assertEqual(regen(layout, self.cfg, fork, cache, force=True, log=lambda m: None), 0)
-        with open(layout.patch, "rb") as f:
-            self.assertEqual(Patch.parse(f.read()).split_block(self.cfg.prefix)[1], new_block)
+        self.assertEqual(Patch.parse(layout.read_patch()).split_block(self.cfg.prefix)[1], new_block)
         with open(edited, "rb") as f:
             self.assertEqual(f.read(), changed)
         self.assertFalse(os.path.exists(os.path.join(scratch, "nano", "NanoMonitorMode.h")))

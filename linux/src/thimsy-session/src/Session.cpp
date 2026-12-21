@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
@@ -86,6 +87,18 @@ constexpr const char* kGpuJson = "/usr/share/thimsy/gpu.json";
 constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
 
 constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
+// "1" once rcD has finished AND the session has read the uevents that were waiting when it did
+// (reap, Role::Deferred): D60firstboot's announcement of the games drive is among them, so a
+// reader that waits for this key (Nano's ROM seeding) never sees the empty list from before it.
+// rcD's own deferred-done breadcrumb cannot say that: it is written before the session's loop
+// has read the event. "0" from the session's start until then (linux/docs/session.md).
+constexpr const char* kKeyDeferredDone = "sys.thimsy.boot.deferred_done";
+// rcD's own breadcrumb, written after its last script (init/lib.sh's thimsy_mark): a session
+// respawned while an earlier session's rcD still runs watches for it (init, tick).
+constexpr const char* kDeferredDoneMark = "/run/thimsy/boot/deferred-done";
+// rcD's start breadcrumb, stamped with the seconds since boot (thimsy_mark's
+// uptime): Nano's give-up counts 300 s from it (Volumes.h's kDeferredGiveUpSec).
+constexpr const char* kDeferredStartMark = "/run/thimsy/boot/deferred-start";
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
@@ -242,6 +255,7 @@ class Session : public Services {
     void publishVolumes();
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
+    void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
     void handleRequest(const Request& r, bool wantsAnswer);
@@ -307,6 +321,12 @@ class Session : public Services {
     int gamePollPid_ = 0;
     int gameWatchPid_ = 0;   // the game Nano left running (WatchGame), until it ends
     Ms gamePollAt_ = kNever;
+    // A respawned session waiting for an earlier session's rcD to finish (kDeferredDoneMark):
+    // when to look again, and when to give up: 300 s after deferred-start, as Nano's own
+    // give-up counts it (Volumes.h's kDeferredGiveUpSec), so past that the key must not hold
+    // its seeding up either. From the respawn only when the breadcrumb holds no stamp.
+    Ms deferredWatchAt_ = kNever;
+    Ms deferredWatchUntil_ = kNever;
     int logFd_ = -1;
 
     std::map<pid_t, Child> children_;
@@ -702,17 +722,26 @@ void Session::ownRunDirs() {
 
 // The log files Nano's programs open themselves, as nano since OA-27's switch (W40-D14c):
 // thimsy-stage appends the game's output to game.log and starts the overlay and thimsy-rescue with
-// overlay.log and rescue.log, and Nano's log ring opens nano.log again to cut it back at 128 KiB.
+// overlay.log and rescue.log, and Nano's log ring renames nano.log at 128 KiB to keep its older half.
 // /run/thimsy/log stays root's, 0755: the session opens its own logs there by path with O_CREAT, so
 // nano must not be able to put a link in it, and so nano cannot make a file in it either. The
-// session makes these four and gives them to nano (io/RunPaths.h giveFileIn: no link, no second
-// name). Nano still cannot rename in the folder, so its ring keeps no older half (nano.log.1): the
-// file is cut to nothing instead. Not in a test root, whose user is not root.
+// session makes these four in Nano's own folder, log/nano (0700, nano's), and gives them to nano
+// (io/RunPaths.h giveFileIn: no link, no second name). Nano can rename there, so its ring keeps
+// the older half (nano.log.1) instead of cutting the file to nothing. Root opens these logs only
+// without following a link and without waiting on a FIFO (io/Proc.cpp), so a name a game plants
+// in nano's folder is never followed and never hangs a start. Not in a
+// test root, whose user is not root.
 void Session::ownNanoLogs() {
     if (!kNanoRunsAsNano || !opts_.root.empty()) return;
+    const std::string dir = std::string(kLogDir) + "/nano";
+    std::string err;
+    if (!ownDir(dir, launch::kNanoUid, launch::kNanoGid, 0700, &err)) {
+        log(err);
+        return;
+    }
     for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) {
-        std::string err;
-        if (!giveFileIn(kLogDir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
+        err.clear();
+        if (!giveFileIn(dir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
     }
 }
 
@@ -974,6 +1003,7 @@ bool Session::init() {
     }
     struct stat st;
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
+    if (!deferredRan) store_->set(kKeyDeferredDone, "0");   // rcD has not run this boot (above)
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
     bool paddAlive = padd > 1 && alive(padd);
     if (paddAlive) paddPid_ = padd;
@@ -1027,6 +1057,41 @@ bool Session::init() {
         // A respawned session: D10cards' coldplug has happened already, so look for drives here.
         log("deferred services ran before this session; scanning drives");
         coldplug();
+        struct stat markSt;
+        if (stat(P(kDeferredDoneMark).c_str(), &markSt) == 0 || store_->get(kKeyDeferredDone) == "1") {
+            // rcD finished before this session (its breadcrumb is there), or an earlier session
+            // already said so: it reaped rcD, or rcD could not be started at all and nothing was
+            // coming. The scan above is this session's own, and any announcement still queued
+            // is read before the key says the list holds it.
+            drainUevents();
+            store_->set(kKeyDeferredDone, "1");
+        } else {
+            // The marker says an earlier session started rcD, not that it finished: on a first
+            // boot D60firstboot may not have made the games drive yet, and this scan cannot see
+            // a drive that does not exist. The key stays "0" and tick watches for rcD's
+            // breadcrumb, then reads the waiting uevents before setting it, as reap does.
+            store_->set(kKeyDeferredDone, "0");
+            deferredWatchAt_ = monoNow() + 250;
+            // The give-up is Nano's: 300 s after deferred-start's stamp
+            // (seconds since boot, CLOCK_BOOTTIME as Nano reads it), not
+            // 300 s after this respawn, which could hold the key long past
+            // Nano's own seeding. No stamp, no clock to count from: the
+            // respawn's own 300 s, so the watch still ends.
+            deferredWatchUntil_ = monoNow() + 300000;
+            std::string stamp;
+            if (readFile(P(kDeferredStartMark), &stamp)) {
+                char* end = nullptr;
+                const double startedAt = strtod(stamp.c_str(), &end);
+                struct timespec boot;
+                if (end != stamp.c_str() && startedAt >= 0 &&
+                    clock_gettime(CLOCK_BOOTTIME, &boot) == 0) {
+                    const double left = startedAt + 300.0 -
+                                        (static_cast<double>(boot.tv_sec) + boot.tv_nsec / 1e9);
+                    deferredWatchUntil_ = monoNow() + (left > 0 ? static_cast<Ms>(left * 1000) : 0);
+                }
+            }
+            log("deferred services may still be running; waiting for rcD to finish");
+        }
     }
     if (opts_.fakeHw) {
         std::string replay;
@@ -1059,7 +1124,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // card, or the HDMI card by External Display > Audio Output), and the modules'
                 // contributions.
                 s.env = nanoEnvironment();
-                s.logFile = P(std::string(kLogDir) + "/nano.log");
+                s.logFile = P(std::string(kLogDir) + "/nano/nano.log");
                 std::vector<std::string> plan = jailPlan();
                 // A namespace of its own even with no eMMC, so /sys/class/typec is hidden
                 // (NanoJail.h), unless "/" could not be made shared (jailDirsFor).
@@ -1138,7 +1203,11 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 SpawnSpec s;
                 s.argv = {P("/etc/init.d/rcD"), "start"};
                 s.logFile = P(std::string(kLogDir) + "/deferred.log");
-                spawnChild(s, Role::Deferred);
+                if (spawnChild(s, Role::Deferred) <= 0) {
+                    // No rcD will finish: nothing is coming to announce the drives, so a reader
+                    // waiting for the first scan must not wait for a reap that never comes.
+                    store_->set(kKeyDeferredDone, "1");
+                }
                 kmsg("deferred services starting");
                 break;
             }
@@ -1977,6 +2046,13 @@ void Session::onPropChanged(const std::string& key) {
     if (key != kKeyRequest && key != kKeyDone) modules_.keyChanged(key);
 }
 
+void Session::drainUevents() {
+    if (!uevents_) return;
+    std::vector<Uevent> list;
+    if (!uevents_->read(&list)) log("reading uevents failed");
+    for (const Uevent& ev : list) handleUevent(ev);
+}
+
 void Session::reap() {
     for (;;) {
         int st = 0;
@@ -2027,6 +2103,11 @@ void Session::reap() {
             }
             case Role::Deferred:
                 log("deferred services: rcD finished (" + how + ")");
+                // The events rcD's scripts sent (D60firstboot's games drive above all) were
+                // queued before rcD exited; read them before saying the scan is done, so the
+                // key means the list already holds what they announced (kKeyDeferredDone).
+                drainUevents();
+                store_->set(kKeyDeferredDone, "1");
                 break;
             case Role::Tool:
                 break;
@@ -2058,6 +2139,22 @@ void Session::onSignal() {
 
 void Session::tick() {
     Ms now = monoNow();
+    if (deferredWatchAt_ != kNever && now >= deferredWatchAt_) {
+        struct stat st;
+        if (stat(P(kDeferredDoneMark).c_str(), &st) == 0) {
+            deferredWatchAt_ = kNever;
+            log("deferred services finished before this session; reading their announcements");
+            drainUevents();   // D60firstboot's games drive among them, as in reap
+            store_->set(kKeyDeferredDone, "1");
+        } else if (now >= deferredWatchUntil_) {
+            deferredWatchAt_ = kNever;
+            log("deferred services did not finish; not holding the first drive scan up");
+            drainUevents();
+            store_->set(kKeyDeferredDone, "1");
+        } else {
+            deferredWatchAt_ = now + 250;
+        }
+    }
     KeyContext ctx;
     ctx.nanoRunning = sup_.nanoRunning();
     ctx.gameRunning = gamePgid() > 0;
@@ -2100,6 +2197,7 @@ int Session::loop() {
         Ms deadline = earliest(earliest(keys_.nextDeadline(), sup_.nextDeadline()),
                                earliest(persistVolumeAt_, gamePollAt_));
         deadline = earliest(deadline, persistBrightnessAt_);
+        deadline = earliest(deadline, deferredWatchAt_);
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
         if (sleepAgain_) deadline = now;
@@ -2136,12 +2234,9 @@ int Session::loop() {
                     if (persist) modules_.persistChanged();
                     break;
                 }
-                case kTagUevent: {
-                    std::vector<Uevent> list;
-                    if (uevents_ && !uevents_->read(&list)) log("reading uevents failed");
-                    for (const Uevent& ev : list) handleUevent(ev);
+                case kTagUevent:
+                    drainUevents();
                     break;
-                }
                 case kTagEvdev: {
                     std::vector<KeyEvent> list;
                     if (!evdev_.read(fd, monoNow(), &list)) {

@@ -12,7 +12,7 @@ GammaosInputMode.current(), and InputDispatcher gets the same mode pushed throug
 InputManagerService.setGammaosInputMode (dispatcher/GammaosInputMode.h) before the pass's top
 focused display. The decisions run on the host: the Java class with a model of Android's focus
 paths (tests/fixtures/input_mode/InputModeCheck.java) and the header's gtest with g++. The rest
-reads the sections of patches/thimsy/0001-thimsy.patch.
+reads the sections of the Thimsy patch.
 """
 import os
 import re
@@ -59,7 +59,7 @@ class Sections(dual.Sections):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.patch = util.slurp(dual.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def new(self, rel):
         text = arrangement.new_file(self.patch, rel)
@@ -232,7 +232,7 @@ class EveryPathAsks(Sections):
         self.assertRegex(pwm, r"&& displayId != mTopFocusedDisplayId\n"
                               r"\s*&& GammaosInputMode\.current\(\)\.mayTakeTopFocus\(displayId\)\) \{\n"
                               r"\s*// An event is targeting a non-focused display\. Move the display to top")
-        self.assertEqual(util.slurp(dual.PATCH, text=True).count(
+        self.assertEqual(util.thimsy_patch(text=True).count(
             "+                && GammaosInputMode.current().mayTakeTopFocus(displayId)) {"), 1)
 
     def test_a_tap_elsewhere_never_takes_the_owners_focus(self):
@@ -286,7 +286,7 @@ class ProtoLogConfig(util.TestCase):
     def test_new_protolog_messages_come_with_the_viewer_config(self):
         """services/core's checked-protolog.json genrule fails the build on a ProtoLog message the
         checked-in services.core.protolog.json lacks: a patch adding one must update it."""
-        patch = util.slurp(dual.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         added = [l for l in patch.splitlines()
                  if l.startswith("+") and not l.startswith("+++") and re.search(r"\bProtoLog\.[vdiwe]\(", l)]
         if added:

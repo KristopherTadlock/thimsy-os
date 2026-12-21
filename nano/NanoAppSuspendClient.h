@@ -39,6 +39,8 @@
 
 #include <string>
 
+#include "NanoOverlayPause.h"   // overlaypause::status: the same values (CU-SYNC54)
+
 namespace android {
 namespace nanoappctl {
 
@@ -60,9 +62,17 @@ constexpr int kRefused = 3;
 constexpr int kNotRunning = 4;
 constexpr int kDenied = 5;
 constexpr int kSuperseded = 6;   // a later resume, suspend or close for the package was carried out
+constexpr int kNotFrozen = 7;    // a suspend froze nothing (the app's binder busy every try): ask again
 constexpr int kNoService = -1;   // not registered (Android mode, system_server restarting)
 constexpr int kTimedOut = -2;    // no answer in time (system_server stuck)
 constexpr int kTransport = -3;   // the binder call failed
+static_assert(kOk == overlaypause::status::kOk && kPartial == overlaypause::status::kPartial &&
+              kUnsupported == overlaypause::status::kUnsupported && kRefused == overlaypause::status::kRefused &&
+              kNotRunning == overlaypause::status::kNotRunning && kDenied == overlaypause::status::kDenied &&
+              kSuperseded == overlaypause::status::kSuperseded && kNotFrozen == overlaypause::status::kNotFrozen &&
+              kNoService == overlaypause::status::kNoService && kTimedOut == overlaypause::status::kTimedOut &&
+              kTransport == overlaypause::status::kTransport,
+              "NanoOverlayPause.h's statuses are the service's");
 
 const char* statusName(int status);
 

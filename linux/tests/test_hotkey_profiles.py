@@ -58,6 +58,49 @@ class ShippedProfiles(unittest.TestCase):
                 with self.subTest(profile=name, file=rule.get("file")):
                     self.assertTrue(rule.get("file", "").startswith("/storage/.config/"), rule.get("file"))
 
+    def test_no_shared_provision_state_leaks(self):
+        # SYNC54 slices 3-4: the shared rules' Android state must not reach Linux through an
+        # overlay merge -- no ${sdcard}/${azahar} paths, no "always" rule (PPSSPP's
+        # ExternalDisplay is Android's Dual Screen default; Linux routing is the session's),
+        # and no stickClicks/freeKey binds (the DS/3DS apps have no Linux profile; padd's
+        # L3 + R3 combo is Chords', and nothing on Linux binds the stick clicks in an emulator).
+        for name, p in self.profiles.items():
+            blob = json.dumps(p)
+            for bad in ("${sdcard}", "${azahar}", "ExternalDisplay", "stickClicks", "freeKey",
+                        "/data/data/", "/storage/emulated/"):
+                with self.subTest(profile=name, bad=bad):
+                    self.assertNotIn(bad, blob)
+            for rule in p.get("provision", []):
+                with self.subTest(profile=name, file=rule.get("file")):
+                    self.assertNotIn("always", rule)
+                    self.assertNotIn("requires", rule)
+
+    def test_ppsspp_provision_is_controls_only(self):
+        # Slice 4's non-leak pin: Linux PPSSPP gets the F-key binds in its own controls.ini,
+        # never the shared ppsspp.ini ExternalDisplay rule.
+        rules = self.profiles["ppsspp.json"]["provision"]
+        self.assertEqual([r["file"] for r in rules],
+                         ["/storage/.config/ppsspp/PSP/SYSTEM/controls.ini"])
+        self.assertNotIn("template", rules[0])   # PPSSPP's own defaults until it writes the file
+
+    def test_scummvm_quick_slot_9_reaches_linux(self):
+        # m64hk53's ScummVM half: Alt+9 saves, Ctrl+9 loads (quick slot 9), with the note.
+        # The Linux overlay only adds "menu", so these flow from the shared profile; padd's
+        # router delivering them is hotkey_router_test's.
+        p = self.profiles["scummvm.json"]
+        self.assertEqual(p["actions"]["save_state"], {"driver": "key", "key": "9", "mods": ["ALT"]})
+        self.assertEqual(p["actions"]["load_state"], {"driver": "key", "key": "9", "mods": ["CTRL"]})
+        self.assertIn("quick save slot 9", p["note"])
+        self.assertNotIn("provision", p)
+
+    def test_retroarch_cfg_is_made_before_the_first_game(self):
+        # Slice 3: the launch-time run (hotkeyLaunchRoot) can make retroarch.cfg with the
+        # binds; a partial cfg is RetroArch's normal override form. Flycast's and PPSSPP's
+        # files are deliberately not made (the shipped /etc mapping, PPSSPP's defaults).
+        rule, = self.profiles["retroarch.json"]["provision"]
+        self.assertIs(rule["mkdir"], True)
+        self.assertTrue(rule["template"].startswith("#"))
+
     def test_every_action_has_a_driver(self):
         for name, p in self.profiles.items():
             for action, a in p["actions"].items():

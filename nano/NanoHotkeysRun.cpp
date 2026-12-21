@@ -33,6 +33,7 @@ namespace {
 Host platformHost() {
     Host h = nanoHost();
     h.profileDirs = nanoseam::hotkeyProfileDirs();
+    h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
     h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
     h.files = [] {
         const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();

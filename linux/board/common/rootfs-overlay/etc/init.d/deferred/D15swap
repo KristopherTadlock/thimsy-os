@@ -6,7 +6,7 @@
 # start   (rcD at boot, and thimsy-session's Swap module when the key
 #         changes) makes the swap file the key asks for and turns it on, or
 #         turns it off and deletes it for 0. The file is
-#         /storage/.config/thimsy/swapfile, on ext4 (a swap file needs a
+#         /storage/.config/thimsy/root/swapfile, on ext4 (a swap file needs a
 #         filesystem the kernel can swap to without holes: fallocate on
 #         ext4). Its size is the key's, or what the data partition can spare:
 #         a quarter of the partition, at least THIMSY_SWAP_RESERVE_MIB (64),
@@ -20,11 +20,36 @@
 # time (flock on /run/thimsy/swap.lock), so rcD's and the session's runs do
 # not interleave. A kernel without swap (no /proc/swaps) is reported, not an
 # error of the boot. zram is not used: a device.json option could add it.
+#
+# The swap file and its size are in root/, root's own folder in the
+# config folder (0700; CU-REVIEW-48, what CU-REVIEW-2 left), which this
+# script deletes and makes them again in while Nano runs (the session
+# reruns it when the key changes), so S00base cannot make them before
+# Nano and keep them. In the config folder itself, which Nano's user
+# may write (1770), a name nano made first would be written through:
+# fallocate, chmod and mkswap on a link write a swap header over
+# whatever it names, a swap file of nano's own, turned on, is memory
+# nano can write, and a link to a FIFO planted between the removal and
+# a noclobber create blocks that create for good (ash stats through
+# the link; protected_fifos does not refuse root in root's own sticky
+# folder), holding swap.lock and, at boot, every deferred service
+# after this one. In root/ nano can make no name. The kept file is
+# still used again only while both names are root's own regular files
+# (thimsy_own_file), and a new one is made by removing the old name and
+# creating the file with noclobber, 0600.
+# A file an earlier image left in the config folder itself is not moved
+# in: thimsy_own_file cannot tell root's own file from a hard link nano
+# planted to a root file it may read and write (persist.lock, root:nano
+# 0660 in the same folder), and adopting that inode would hand root a
+# file nano still holds. The old name is left where it is, unused: a swap
+# file is made again in root/ instead.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D15swap
-SWAPFILE=$THIMSY_CONFIG/swapfile
-SIZEFILE=$THIMSY_CONFIG/swapfile.mb
+SWAPFILE=$THIMSY_CONFIG_ROOT/swapfile
+SIZEFILE=$THIMSY_CONFIG_ROOT/swapfile.mb
+OLD_SWAPFILE=$THIMSY_CONFIG/swapfile
+OLD_SIZEFILE=$THIMSY_CONFIG/swapfile.mb
 LOCK=$R/run/thimsy/swap.lock
 : "${THIMSY_SWAP_RESERVE_MIB:=64}"
 thimsy_tool MKSWAP mkswap
@@ -40,12 +65,14 @@ take_lock() {
 	"$FLOCK" 9 || thimsy_warn $TAG "flock $LOCK failed ($?); going on without it"
 }
 
-# set_run_key KEY VALUE: a key in the run directory, replaced atomically as
-# libthimsy's store does (its temporary names start with a dot).
+# set_run_key KEY VALUE: a run key, published by thimsy-prop, whose store
+# replaces it atomically. Not by a temporary name here: the props folder
+# is Nano's user may write (2770, no sticky bit), so a link planted at a
+# predictable temporary name would be truncated and moved over whatever
+# it names, with root's rights.
 set_run_key() {
-	_dir=$R/run/thimsy/props
-	[ -d "$_dir" ] || return 0
-	printf '%s' "$2" > "$_dir/.$1.tmp.$$" && mv -f "$_dir/.$1.tmp.$$" "$_dir/$1"
+	[ -d "$R/run/thimsy/props" ] || return 0
+	"$PROP" set "$1" "$2" > /dev/null 2>&1 || :
 }
 
 publish() {
@@ -53,22 +80,55 @@ publish() {
 	set_run_key sys.thimsy.swap.size_mb "$2"
 }
 
-# active: true while /proc/swaps lists the swap file.
+# active: true while /proc/swaps lists the swap file, at its place in
+# root/ or where an earlier image kept it; ACTIVE_SWAP is that name.
 active() {
+	ACTIVE_SWAP=
 	[ -r "$R/proc/swaps" ] || return 1
 	while read -r _name _rest; do
-		[ "$_name" = "$SWAPFILE" ] && return 0
+		case $_name in
+		"$SWAPFILE" | "$OLD_SWAPFILE")
+			ACTIVE_SWAP=$_name
+			return 0
+			;;
+		esac
 	done < "$R/proc/swaps"
 	return 1
 }
 
 swap_off() {
 	active || return 0
-	"$SWAPOFF" "$SWAPFILE"
+	"$SWAPOFF" "$ACTIVE_SWAP"
+}
+
+# root_dir: root/, root's own folder (see the header), made and checked.
+root_dir() {
+	mkdir -p "$THIMSY_CONFIG_ROOT" 2>/dev/null
+	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
+		chmod g-s "$THIMSY_CONFIG_ROOT"
 }
 
 remove() {
-	rm -f "$SWAPFILE" "$SIZEFILE"
+	# -rf: a folder planted under either name goes too. rm removes a link
+	# itself, never what it names, and nothing of root's is kept under a
+	# name that is not root's own file.
+	rm -rf "$SWAPFILE" "$SIZEFILE" "$OLD_SWAPFILE" "$OLD_SIZEFILE"
+}
+
+# make_new FILE: FILE as a new empty file of root's, 0600, whatever was
+# under the name before. In root/ nano can plant nothing between the
+# removal and the noclobber create; the retries are for a name another
+# root program left there.
+make_new() {
+	_i=0
+	while [ "$_i" -lt 3 ]; do
+		rm -rf "$1" || return 1
+		if (umask 077 && set -C && : > "$1") 2>/dev/null; then
+			thimsy_own_file "$1" && return 0
+		fi
+		_i=$((_i + 1))
+	done
+	return 1
 }
 
 # fail WHY: no swap, the reason published.
@@ -135,12 +195,13 @@ start() {
 	fi
 	storage_type
 	[ "$STORAGE_TYPE" = ext4 ] || fail "the data partition is not mounted"
+	root_dir || fail "the swap folder is not root's own"
 	for _t in "$MKSWAP" "$SWAPON" "$SWAPOFF" "$FALLOCATE" "$DF"; do
 		command -v "$_t" > /dev/null 2>&1 || fail "${_t##*/} is missing"
 	done
 
 	have=0
-	if [ -f "$SWAPFILE" ] && [ -r "$SIZEFILE" ]; then
+	if thimsy_own_file "$SWAPFILE" && thimsy_own_file "$SIZEFILE"; then
 		_h=
 		read -r _h < "$SIZEFILE" || :
 		number "$_h"
@@ -171,6 +232,10 @@ start() {
 	[ "$grant" -ge 64 ] || fail "not enough space"
 
 	if [ "$have" = "$grant" ]; then
+		# Root's own file (above), in root/, so nano cannot have put
+		# another under the name since; 0600 again, in case an earlier
+		# image left it readable or writable.
+		chmod 600 "$SWAPFILE" || fail "chmod failed"
 		if active; then
 			publish on "$grant"
 			return 0
@@ -189,9 +254,11 @@ start() {
 		return 0
 	fi
 	remove
+	make_new "$SWAPFILE" || fail "the swap file's name is taken"
 	"$FALLOCATE" -l $((grant * 1048576)) "$SWAPFILE" || fail "fallocate failed"
 	chmod 600 "$SWAPFILE" || fail "chmod failed"
 	"$MKSWAP" "$SWAPFILE" > /dev/null 2>&1 || fail "mkswap failed"
+	make_new "$SIZEFILE" || fail "the swap size's name is taken"
 	printf '%s\n' "$grant" > "$SIZEFILE" || fail "cannot write ${SIZEFILE#"$R"}"
 	"$SWAPON" "$SWAPFILE" || fail "swapon failed"
 	thimsy_log $TAG "swap on: $grant MB (a new file)"

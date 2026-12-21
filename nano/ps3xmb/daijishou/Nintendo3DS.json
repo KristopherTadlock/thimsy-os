@@ -26,8 +26,8 @@
     {
       "name": "3ds - azahar (Google Play)",
       "uniqueId": "3ds.azahar",
-      "description": "Supported extensions: cci, cxi, zcci, zcxi.",
-      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds)$",
+      "description": "Supported extensions: cci, cxi, zcci, zcxi, bcci, bcxi.",
+      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds|bcci|bcxi)$",
       "amStartArguments": "-n io.github.lime3ds.android/org.citra.citra_emu.activities.EmulationActivity\n -a android.intent.action.VIEW\n -d {file.uri}\n --activity-clear-task\n --activity-clear-top\n",
       "killPackageProcesses": false,
       "killPackageProcessesWarning": true,
@@ -36,8 +36,8 @@
     {
       "name": "3ds - azahar (vanilla)",
       "uniqueId": "3ds.azahar.vanilla",
-      "description": "Supported extensions: cci, cxi, zcci, zcxi.",
-      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds)$",
+      "description": "Supported extensions: cci, cxi, zcci, zcxi, bcci, bcxi.",
+      "acceptedFilenameRegex": "^(.*)\\.(?:cci|cxi|zcci|zcxi|3ds|bcci|bcxi)$",
       "amStartArguments": "-n org.azahar_emu.azahar/org.citra.citra_emu.activities.EmulationActivity\n -a android.intent.action.VIEW\n -d {file.uri}\n --activity-clear-task\n --activity-clear-top\n",
       "killPackageProcesses": false,
       "killPackageProcessesWarning": true,

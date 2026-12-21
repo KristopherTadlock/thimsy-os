@@ -84,6 +84,7 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Shader: return "shader";
         case ChordAction::Kind::Back: return "back";
         case ChordAction::Kind::Function: return "fn";
+        case ChordAction::Kind::FunctionHold: return "fn-hold";
         case ChordAction::Kind::Menu: return "menu";
         case ChordAction::Kind::GoHome: return "go-home";
     }
@@ -400,7 +401,9 @@ TEST(SharedCases, Chords) {
         }
         std::vector<std::string> got, want;
         for (const ChordAction& a : out) {
-            if (a.kind != ChordAction::Kind::Function) got.push_back(fmt(a));  // padd's own output
+            // padd's own output (the button's state and its clean hold) is no shared case.
+            if (a.kind != ChordAction::Kind::Function && a.kind != ChordAction::Kind::FunctionHold)
+                got.push_back(fmt(a));
         }
         for (const Value& w : c["want"].elements()) want.push_back(w.asString());
         EXPECT_EQ(got, want);
@@ -791,11 +794,15 @@ TEST(SharedCases, EveryDriversButtonsByPosition) {
                 continue;
             }
             chords.keys(kPad, {{BTN_MODE, true}}, 0, &out);
-            out.clear();  // the function button's own state (Kind::Function)
+            out.clear();  // the function button's own state and clean hold (padd's own output)
             EXPECT_TRUE(chords.keys(2, {{c.second, true}}, 10 * kMs, &out).count(c.second));
-            ASSERT_EQ(out.size(), 1u);
-            EXPECT_EQ(fmt(out[0]), "summon 3");
-            EXPECT_EQ(out[0].controller, 2);
+            // The chord ends the clean hold too; the summon is the shared case's action.
+            std::vector<ChordAction> shared;
+            for (const ChordAction& a : out)
+                if (a.kind != ChordAction::Kind::FunctionHold) shared.push_back(a);
+            ASSERT_EQ(shared.size(), 1u);
+            EXPECT_EQ(fmt(shared[0]), "summon 3");
+            EXPECT_EQ(shared[0].controller, 2);
         }
         // Its mirror under ABXY Swap.
         SourceCaps caps;

@@ -29,7 +29,7 @@ struct Options {
                                         // the overlay inherits as libthimsy's kms::kLeaseFdNumber
     std::string overlaySock = "/run/thimsy/overlay.sock";
     std::string sysfsRoot = "/sys";     // --sysfs
-    std::string logDir = "/run/thimsy/log";
+    std::string logDir = "/run/thimsy/log/nano";
     bool uevents = true;                // --no-uevents: no unplug watch (tests)
     bool verbose = false;
 };

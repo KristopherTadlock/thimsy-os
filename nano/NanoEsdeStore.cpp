@@ -48,6 +48,7 @@
 #include "NanoPlatform.h"
 #include "NanoSystemsHeal.h"
 #include "platform/seams/StorePaths.h"
+#include "NanoLaunch.h"
 
 #include <cutils/properties.h>
 #include <dirent.h>
@@ -1593,6 +1594,8 @@ void NanoMenu::esdeStoreSweepBuild() {
     add(dir + "/custom_systems/es_systems.xml", kSwSystems);
     add(dir + "/nano/systems.json", kSwSystems);
     add(dir + "/nano/names.json", kSwNames);
+    add(dir + "/nano/button_labels.json", kSwLabels);   // wiibmap53: Nano's, read at each Button Map open
+    add(dir + "/nano/emulators.json", kSwGamelist);
 }
 
 // A file Nano wrote: not a change made elsewhere. A new one in a folder looked at is looked at too.
@@ -1635,6 +1638,9 @@ void NanoMenu::esdeStoreSweep() {
         const long long st = esdeStamp(it.path);
         if (st == it.stamp) continue;
         it.stamp = st;
+        // The Button Map's labels file: the map reads it at every open, so a change made elsewhere
+        // (a PC, a card swap) needs no reload of anything (wiibmap53 review).
+        if (it.kind == kSwLabels) continue;
         if (it.kind == kSwRoms) {   // only games added or deleted count
             const long long g = esdeGamesSig(it.path, it.exts);
             if (g == it.games) continue;
@@ -1961,9 +1967,11 @@ void NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out, c
     loadEmuCatalog();
     for (const auto& it : items->arr) {
         if (!it.isObject()) continue;
-        const std::string game = it.getString("game"), am = it.getString("am");
+        const std::string game = it.getString("game");
+        std::string am = it.getString("am");
         const size_t sl = game.find('/');
         if (sl == std::string::npos || am.empty()) continue;
+        nanolaunch::migrateYaba2Intent(&am);   // a YabaSanshiro 2 choice saved before build 52: before the match
         const std::string folder = game.substr(0, sl);
         if (!nanosys::labelImportReads(pass, folder)
             || std::find(unreadable->begin(), unreadable->end(), folder) != unreadable->end())

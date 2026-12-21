@@ -89,32 +89,56 @@ void LinuxGamePause::setGate(Gate gate) {
     gate_ = std::move(gate);
 }
 
-void LinuxGamePause::pause(const std::string& package, int /*pid*/, unsigned /*reasons*/) {
+void LinuxGamePause::pause(const std::string& package, int pid, unsigned /*reasons*/) {
     std::lock_guard<std::mutex> lock(mu_);
     if (paused_) return;   // one pause for any set of reasons
     paused_ = send("pause");
     if (!paused_) return;
+    package_ = package;
+    pid_ = pid;
     gate(true);
     ALOGI("game pause: the stage holds %s (reason menu), gate closed", package.c_str());
 }
 
 void LinuxGamePause::resume() {
     std::lock_guard<std::mutex> lock(mu_);
+    resumeLocked();
+}
+
+void LinuxGamePause::resumeLocked() {
     if (!paused_) return;
     gate(false);       // first: a gated game would not read RetroArch's PAUSE_TOGGLE
     send("resume");
     paused_ = false;
+    package_.clear();
+    pid_ = 0;
+}
+
+void LinuxGamePause::resumeTarget(const std::string& package, int pid) {
+    // Check and resume under one lock: releasing it between them would let
+    // another thread resume this game and pause a different one, which
+    // this call would then thaw -- the thing resumeTarget exists to prevent.
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!paused_ || package_ != package || pid_ != pid) return;   // not this game: leave it
+    resumeLocked();
+}
+
+bool LinuxGamePause::held(const std::string& package, int pid) {
+    std::lock_guard<std::mutex> lock(mu_);
+    return paused_ && package_ == package && pid_ == pid;
 }
 
 void LinuxGamePause::abandon(bool) {
     std::lock_guard<std::mutex> lock(mu_);
     if (!paused_) return;
     gate(false);       // the exit key, QUIT or SIGTERM must reach the game; no `resume` (GamePause.h)
-    paused_ = false;   // the stage drops reason `menu` with the game's `close`; an abandon(false) after
+    paused_ = false;
+    package_.clear();
+    pid_ = 0;          // the stage drops reason `menu` with the game's `close`; an abandon(false) after
                        // stopping finds nothing left
 }
 
-void LinuxGamePause::closeGame(const std::string& package, int /*pid*/) {
+void LinuxGamePause::closeGame(const std::string& package, int pid) {
     // Close Game / Close App closes at once (OA-80): the stage's `close now` kills the game's cgroup
     // with no QUIT, Esc or SIGTERM, so it does not save, as nano-144's terminate does. Not the ladder
     // (`close`), which the other exits keep. The stage drops reason `menu` with the game.
@@ -123,6 +147,12 @@ void LinuxGamePause::closeGame(const std::string& package, int /*pid*/) {
         return;
     }
     ALOGI("game pause: the stage kills %s at once (close now)", package.c_str());
+    std::lock_guard<std::mutex> lock(mu_);
+    if (package_ == package && (pid <= 0 || pid_ == pid)) {
+        paused_ = false;
+        package_.clear();
+        pid_ = 0;
+    }
 }
 
 bool LinuxGamePause::paused() const {

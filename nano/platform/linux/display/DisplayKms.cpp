@@ -135,6 +135,9 @@ class DrmKms : public Kms {
         // Two built-in panels (DUAL-PANEL): device.json names the main one and a turned mount.
         android::sDrmPanelMainPortHook = panelMainPortHook;
         android::sDrmPanelMountTurnHook = panelMountTurnHook;
+        // A panel lit late in the boot window: panel_main follows it at once, not at the next
+        // take-back (Display.h's publishPanelMainNow).
+        android::sDrmDisplaysChangedHook = publishPanelMainNow;
     }
 
     void earlySplash(int fd) override {
@@ -205,6 +208,14 @@ class DrmKms : public Kms {
 
     void setRotationDeg(int deg) override { android::sDrmRotationDeg = deg; }
     void setHomeTurnDeg(int deg) override { android::sDrmHomeTurnDeg = deg; }
+    void readPanelFlips(bool onPanel) override {
+        // As drmEarlySplash: the flips correct the panel, never a monitor.
+        if (onPanel) {
+            android::drmReadFlipProps();
+        } else {
+            android::sDrmFlipH = android::sDrmFlipV = false;
+        }
+    }
 
     std::string panelOrientation() override {
         if (android::sDrmFd < 0 || android::sDrmDisplays.empty()) return "";

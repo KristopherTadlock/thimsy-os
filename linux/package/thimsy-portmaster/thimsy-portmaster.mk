@@ -48,7 +48,7 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 	oga_controls retrodeck muos *.armhf *.x86_64 libs.x86_64
 
 # /usr/share/thimsy/portmaster/PortMaster   the release, with .thimsy-pin
-# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port}
+# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py}
 # /usr/share/thimsy/portmaster/mod_Thimsy.txt
 #                                            Thimsy's platform file (MIT, this
 #                                            package's own): portmaster-prepare
@@ -67,7 +67,7 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 			-exec rm -rf {} + || exit 1; \
 	done
 	echo "$(THIMSY_PORTMASTER_VERSION)" > $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster/.thimsy-pin
-	for f in portmaster-prepare start run-port; do \
+	for f in portmaster-prepare start run-port gamelist-merge.py; do \
 		$(INSTALL) -D -m 0755 $(THIMSY_PORTMASTER_PKGDIR)/$$f \
 			$(TARGET_DIR)/usr/share/thimsy/portmaster/$$f || exit 1; \
 	done
