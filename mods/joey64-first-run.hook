@@ -145,8 +145,16 @@ joey64_card() {
     return 1
 }
 
+# Each controls file is written only when it is missing (M6): a partial
+# state (one file already there, from Nano or an interrupted run) must not
+# leave the others missing for ever, and an existing file is never
+# overwritten. toggleface.done goes only with an all.json this hook wrote:
+# it suppresses Joey64's face-swap fix for the position-only set below, and
+# must not suppress it for a set someone else wrote.
 joey64_controls() {
-    local dir=$1
+    local dir=$1 wrote_all=0
+    if [ ! -e "$dir/all.json" ]; then
+    wrote_all=1
     cat >"$dir/all.json" <<'CONTROLS'
 {
  "version": 1,
@@ -190,6 +198,8 @@ joey64_controls() {
  ]
 }
 CONTROLS
+    fi
+    if [ ! -e "$dir/hotkeys.json" ]; then
     cat >"$dir/hotkeys.json" <<'HOTKEYS'
 {
  "version": 5,
@@ -212,8 +222,13 @@ CONTROLS
  "alone": ["Save", "Load", "PauseMenu", "FastForward", "Quit"]
 }
 HOTKEYS
-    printf 1 >"$dir/toggleface.done"
-    printf '{\n "ask": "Never"\n}\n' >"$dir/connecting.json"
+    fi
+    if [ "$wrote_all" = 1 ] && [ ! -e "$dir/toggleface.done" ]; then
+        printf 1 >"$dir/toggleface.done"
+    fi
+    if [ ! -e "$dir/connecting.json" ]; then
+        printf '{\n "ask": "Never"\n}\n' >"$dir/connecting.json"
+    fi
 }
 
 joey64_first_run() {
@@ -234,9 +249,7 @@ joey64_first_run() {
     echo "Answering Joey64's first-run questions."
     [ -d "$files" ] || made_files=1
     mkdir -p "$files/controls" || return 1
-    if [ ! -e "$files/controls/all.json" ] && [ ! -e "$files/controls/hotkeys.json" ] && [ ! -e "$files/controls/connecting.json" ]; then
-        joey64_controls "$files/controls" || return 1
-    fi
+    joey64_controls "$files/controls" || return 1
     # Joey64 has no storage permission: it lists only folders it was given. Grant the N64 ROMs folder, and the
     # card's emulator_config/joey64 as its data folder when a card is in; keep the questions the grant did not answer.
     mkdir -p "/sdcard/ROMs/$JOEY64_ROMS"

@@ -156,13 +156,20 @@ class Rules(util.TestCase):
     def test_folders_only_inside_the_apps_own_folder(self):
         """A rule makes folders only with a file to put there, only inside /data/data/<its package>
         (never the app's own folder, never shared storage, which Android makes for the app), and at
-        most as deep as the file's folder is below that."""
+        most as deep as the file's folder is below that. One padmerge56 exception:
+        ${ra_autoconfig}/android/Thimsy Player.cfg, RetroArch's autoconfig folder in its app data
+        (/data/user/0/com.retroarch.aarch64/autoconfig), where NanoRaConfig points
+        joypad_autoconfig_dir; mkdir 2 makes autoconfig/android."""
         for name in sorted(os.listdir(HOTKEYS)):
             p = profile(name[:-5])
             for r in p.get("provision", []):
                 if "mkdir" not in r:
                     continue
                 self.assertIn("template", r, name)
+                if r["file"] == "${ra_autoconfig}/android/Thimsy Player.cfg":
+                    self.assertEqual(name, "retroarch.json")
+                    self.assertEqual(r["mkdir"], 2)
+                    continue
                 m = re.fullmatch(r"/data/data/([a-z0-9_.]+)/(.+)", r["file"])
                 self.assertTrue(m, f"{name}: {r['file']}")
                 self.assertIn(m[1], p["packages"], name)
@@ -171,7 +178,9 @@ class Rules(util.TestCase):
                 self.assertLessEqual(levels, m[2].count("/"), f"{name}: {r['file']}")
 
     def test_armsx2_preferences_made_when_missing(self):
-        (r,) = profile("armsx2")["provision"]
+        # The hotkey rule; padmerge56 adds two onceIfDefault player rules on
+        # the same file (checked by scripts/check_player_provisioning.py).
+        (r,) = [r for r in profile("armsx2")["provision"] if r.get("mode") == "add"]
         self.assertEqual(r["template"], EMPTY_PREFS)
         self.assertIs(r["mkdir"], True)
         self.assertEqual(r["mode"], "add")
@@ -233,7 +242,8 @@ class Wiring(util.TestCase):
         private = sorted(n[:-5] for n in os.listdir(HOTKEYS)
                          if any(r.get("file", "").startswith("/data/data/") for r in profile(n[:-5]).get("provision", [])))
         # joey64 and yabasanshiro2: their shader settings, set once (owner54-6).
-        self.assertEqual(private, ["armsx2", "joey64", "mupen64plus-fz", "seedlessds", "watermelonds", "yabasanshiro2"])
+        # hakux: padmerge56 json_slots controllers.json under /data/data/.
+        self.assertEqual(private, ["armsx2", "hakux", "joey64", "mupen64plus-fz", "seedlessds", "watermelonds", "yabasanshiro2"])
 
 
 class Docs(util.TestCase):

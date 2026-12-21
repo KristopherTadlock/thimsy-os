@@ -34,9 +34,10 @@ def profile(name):
         return json.load(f)
 
 
-def m64_rule(file):
-    rules = [r for r in profile("mupen64plus-fz").get("provision", []) if r.get("file") == file]
-    assert len(rules) == 1, file
+def m64_rule(file, mode=None):
+    rules = [r for r in profile("mupen64plus-fz").get("provision", [])
+             if r.get("file") == file and (mode is None or r.get("mode") == mode)]
+    assert len(rules) == 1, (file, mode)
     return rules[0]
 
 
@@ -82,7 +83,7 @@ class M64PlusFz(util.TestCase):
     def test_profile_choice_only_when_unset_and_there(self):
         """controllerProfile1 set only when missing ("" turns the controller off, and a profile the
         user picked stays), and only once the Thimsy section is in controller.cfg."""
-        r = m64_rule(M64_PREFS)
+        r = m64_rule(M64_PREFS, "ifUnset")
         self.assertEqual((r["format"], r["type"], r["mode"]), ("xml_prefs", "string", "ifUnset"))
         # hkfirst53: made when missing (a first launch after an install or a Clear Data), as Android
         # writes an empty preferences file; only once the profile is there (requires, checked first).
@@ -92,6 +93,17 @@ class M64PlusFz(util.TestCase):
         self.assertEqual(r["requires"], {"file": M64_CFG, "line": "[Thimsy]"})
         rules = profile("mupen64plus-fz")["provision"]
         self.assertLess(rules.index(m64_rule(M64_CFG)), rules.index(r))   # the profile first
+        # padmerge56: players 1-4 on the slot devices, no shared controller,
+        # injected hotkeys addressed to Thimsy Player 1.
+        player_rules = [r for r in rules if r.get("mode") == "onceIfDefault"]
+        self.assertTrue(all(r["always"] for r in player_rules))
+        values = {}
+        for r in player_rules:
+            values.update(r["values"])
+        self.assertIn("playerMap", values)
+        self.assertEqual(values["controllerProfile2"], "Thimsy")
+        self.assertEqual(values["inputShareController"], "false")
+        self.assertEqual(profile("mupen64plus-fz")["inject_device"], "player1")
 
     def test_note_names_the_profile(self):
         self.assertIn('"Thimsy"', profile("mupen64plus-fz")["note"])

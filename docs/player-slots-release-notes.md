@@ -1,7 +1,10 @@
 # Player slots: release notes (draft)
 
 Design: `player_slots_plan.md` (§18 migration, phase 11). For the build
-that ships player slots; trim to the release's format.
+that ships player slots; trim to the release's format. **Not shipped yet**
+(padmerge56, PR #145): gammapad does not create the slot devices yet, and
+the Dolphin/YabaSanshiro 2 device patches are deferred out of their build
+series. Do not publish until the phases in the design's status line land.
 
 ## Controllers now have players
 

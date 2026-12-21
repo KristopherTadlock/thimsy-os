@@ -63,7 +63,7 @@ DOLPHIN_VERSION=2609-382
 # build has its own file name. 2: the APK carries Dolphin's Sys folder. 3:
 # 2609-382, no state save before a game has started (patches/0002), VSync kept
 # on while the speed limit is off (patches/0003), mGBA fetched before the build.
-THIMSY_BUILD=4
+THIMSY_BUILD=3
 # Submodules only Windows builds use (Qt, FFmpeg binaries, WIL): not fetched.
 SKIP_SUBMODULES=(Externals/Qt Externals/FFmpeg-bin Externals/wil)
 

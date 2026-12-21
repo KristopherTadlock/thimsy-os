@@ -117,7 +117,13 @@ class YabaSanshiro2Image(util.TestCase):
 class YabaSanshiro2Patches(util.TestCase):
     def test_series_lists_every_patch_once(self):
         names = [name for name, _ in series()]
-        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES) if f != "series"))
+        # padmerge56 phase 9 deferred: 0012 stays in the folder, out of the
+        # series and the shipped build, until it is checked against the pin.
+        deferred = ["0012-players-follow-their-device.sh"]
+        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES)
+                                       if f != "series" and f not in deferred))
+        for name in deferred:
+            self.assertIn("DEFERRED", read("patches", name))
         self.assertEqual(len(names), len(set(names)))
         for i, name in enumerate(names, 1):
             self.assertTrue(name.startswith(f"{i:04d}-"), name)

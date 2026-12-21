@@ -228,6 +228,8 @@ on, A and B, and X and Y, trade places on player 1, in every app and
 emulator (hakuX too); players 2 and up are always by position. There is no
 per-emulator exception.
 
+> **In progress, not shipped yet (padmerge56, PR #145, 2026-12-20).** The player-slot behaviour below is the design in `player_slots_plan.md`. Landed so far: the planner and PadSlots core in the AOSP patch (host-tested), the per-emulator provisioning rules and Nano's engine for them, `players.txt`, and M64Plus FZ's injected keys addressed to Thimsy Player 1. Not yet: gammapad creating the slot devices or reading `players.txt`, the EventHub numbering, player-1 menu/hotkey filters, the External Controllers screen, Controller Enable's new default, and the Dolphin/YabaSanshiro 2 device patches (deferred, out of their build series; shipped builds stay Dolphin thimsy3, Yaba thimsy7). Until those phases land, controllers behave as before this section.
+
 gammapad gives every controller a player number. The built-in controls are
 always player 1 and can never be given another number. With **Merge
 Controllers** on (the default) the first external controller joins them as

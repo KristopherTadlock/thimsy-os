@@ -323,7 +323,9 @@ class FirstRun(util.TestCase):
         all_json = json.loads(text(f"{box.files}/controls/all.json"))
         self.assertEqual(all_json["version"], 1)
         p = all_json["players"][0]
-        self.assertEqual(p["device"], {"kind": "builtin"})
+        # padmerge56: players are the Thimsy Player slot devices, by position.
+        self.assertEqual(p["device"], {"kind": "pad", "descriptor": "13295b2d080291d8e751f037f844c0226cd17f35",
+                                       "name": "Thimsy Player 1"})
         self.assertEqual(sorted(p["buttons"]), sorted(N64_BUTTONS))
         b = p["buttons"]
         self.assertEqual(b["A"], f"k{KEYCODES['BUTTON_A']}")      # N64 A on the bottom button (BUTTON_A)
@@ -336,7 +338,12 @@ class FirstRun(util.TestCase):
             self.assertEqual(b["D" + d.title()], f"k{KEYCODES['DPAD_' + d]}")
         self.assertEqual((b["CUp"], b["CDown"]), (f"a{AXIS_RZ}-", f"a{AXIS_RZ}+"))      # the right stick
         self.assertEqual((b["CLeft"], b["CRight"]), (f"a{AXIS_Z}-", f"a{AXIS_Z}+"))
-        self.assertEqual(len(all_json["players"]), 1)         # the other three players keep Joey64's defaults
+        self.assertEqual(len(all_json["players"]), 4)
+        for i, player in enumerate(all_json["players"]):
+            self.assertEqual(player["device"]["descriptor"],
+                             ["13295b2d080291d8e751f037f844c0226cd17f35", "63a73400230e9f5a500c46059b938258c80a3140", "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "70f9eb3877ee4ad33378289473a93ebe27780933"][i])
+            self.assertEqual(player["device"]["name"], f"Thimsy Player {i + 1}")
+            self.assertEqual(sorted(player["buttons"]), sorted(N64_BUTTONS))
 
     def test_toggle_face_marker_is_written(self):
         box = self.box()
@@ -556,7 +563,12 @@ public class PbCheck {
                     f.write("{}")
                 box.run()
                 self.assertEqual(text(f"{box.files}/controls/{existing}"), "{}")
-                self.assertEqual(set(os.listdir(f"{box.files}/controls")), {existing})
+                # padmerge56 M6: per-file - the other files are still made;
+                # toggleface.done only when the hook itself wrote all.json.
+                want = {"all.json", "hotkeys.json", "connecting.json"}
+                if existing != "all.json":
+                    want.add("toggleface.done")
+                self.assertEqual(set(os.listdir(f"{box.files}/controls")), want)
 
     def test_second_run_changes_nothing(self):
         box = self.box("1234-ABCD")

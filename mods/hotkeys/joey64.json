@@ -48,8 +48,6 @@
       "format": "json_players",
       "mode": "onceIfDefault",
       "always": true,
-      "mkdir": 2,
-      "template": "{\"version\":1,\"players\":[]}\n",
       "players": [
         {
           "descriptor": "13295b2d080291d8e751f037f844c0226cd17f35",

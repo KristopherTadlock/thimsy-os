@@ -161,7 +161,13 @@ class DolphinPins(util.TestCase):
 class DolphinPatches(util.TestCase):
     def test_series_lists_every_patch_once(self):
         names = [name for name, _ in series()]
-        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES) if f.endswith(".patch")))
+        # padmerge56 phase 8 deferred: 0004 stays in the folder, out of the
+        # series and the shipped build, until it is checked against the pin.
+        deferred = ["0004-wii-remotes-follow-their-device.patch"]
+        self.assertEqual(names, sorted(f for f in os.listdir(PATCHES)
+                                       if f.endswith(".patch") and f not in deferred))
+        for name in deferred:
+            self.assertIn("DEFERRED", util.slurp(os.path.join(PATCHES, name), text=True))
         self.assertEqual(len(names), len(set(names)))
         for i, name in enumerate(names, 1):
             self.assertTrue(name.startswith(f"{i:04d}-"), name)

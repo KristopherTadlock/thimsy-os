@@ -312,7 +312,8 @@ PY
 python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PYEOF'
 import re, sys
 path = sys.argv[1]
-text = open(path).read()
+with open(path, newline="") as f:
+    lines = f.read().splitlines(keepends=True)
 want = {}
 for n in range(1, 9):
     want["input_player%d_reserved_device" % n] = "Thimsy Player %d" % n
@@ -321,14 +322,32 @@ for n in range(2, 9):
     want["input_player%d_analog_dpad_mode" % n] = "1"
 want["input_max_users"] = "8"
 want["android_input_disconnect_workaround"] = "true"
+# Tolerant line parsing (M7), as the trigger-pin block above: any spacing
+# around '=', quoted or unquoted values and trailing space/comment all
+# count as the key, so no duplicate is appended beside a stale spelling.
+# The first occurrence is rewritten in place (its line ending kept), later
+# duplicates of a wanted key are dropped, missing keys are appended.
+kv = re.compile(r'^\s*([^=#;\s][^=]*?)\s*=\s*"?([^"\r\n]*?)"?\s*(?:#.*)?$')
+seen = set()
+out = []
+for line in lines:
+    m = kv.match(line.rstrip("\r\n"))
+    key = m.group(1).strip() if m else None
+    if key in want:
+        if key in seen:
+            continue
+        seen.add(key)
+        eol = line[len(line.rstrip("\r\n")):] or "\n"
+        out.append('%s = "%s"%s' % (key, want[key], eol))
+    else:
+        out.append(line)
 for key, value in want.items():
-    line = '%s = "%s"' % (key, value)
-    text, count = re.subn(r'^%s = ".*"$' % re.escape(key), line, text, flags=re.M)
-    if count == 0:
-        if not text.endswith("\n"):
-            text += "\n"
-        text += line + "\n"
-open(path, "w").write(text)
+    if key not in seen:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        out.append('%s = "%s"\n' % (key, value))
+with open(path, "w", newline="") as f:
+    f.write("".join(out))
 print("retroarch.cfg: players 1-8 reserved for Thimsy Players 1-8")
 PYEOF
 

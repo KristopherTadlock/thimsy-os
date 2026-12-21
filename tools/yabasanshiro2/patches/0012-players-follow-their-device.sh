@@ -30,7 +30,7 @@
 # plus a cached descriptor lookup per key or motion event (the stored
 # descriptors are re-read at most once a second, and on every hotplug).
 #
-# UNVERIFIED: written without the YabaSanshiro source tree at hand; the
+# DEFERRED / UNVERIFIED (not in patches/series, not in shipped build 7; padmerge56 phase 9): written without the YabaSanshiro source tree at hand; the
 # design's citations (Yabause.kt:2613-2668 for the preference keys and
 # updateInputDevice, PadManagerV16.kt:540 for two players) were themselves
 # not re-verified against build 7. In particular: updateInputDevice is

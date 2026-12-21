@@ -24,8 +24,11 @@ whose adapter is not filled in yet is an error here, never a guess: fill
 adapters.json from the core's own device list first.
 
 Output rows: {"system", "core", "game", "users", "remap": {key: value},
-"options": {key: value}} sorted by system then game, so regenerating an
-unchanged database gives an unchanged table.
+"options": {key: value}} sorted by (system, game, core), keys sorted in
+the JSON, duplicate game entries merged at the highest users count, and an
+ambiguous .dat basename (the same file name in two folders) refused: the
+output is byte-identical whatever order the filesystem or the adapters
+file lists things in (M8).
 """
 
 import json
@@ -55,10 +58,17 @@ def dat_games(text):
 
 
 def find_dat(database, filename):
-    for root, _dirs, files in os.walk(database):
+    matches = []
+    for root, dirs, files in os.walk(database):
+        dirs.sort()
         if filename in files:
-            return os.path.join(root, filename)
-    return None
+            matches.append(os.path.join(root, filename))
+    matches.sort()
+    if len(matches) > 1:
+        raise SystemExit(
+            "%s: ambiguous, found in %s; name the folder in adapters.json"
+            % (filename, ", ".join(matches)))
+    return matches[0] if matches else None
 
 
 def generate(database, adapters):
@@ -85,11 +95,18 @@ def generate(database, adapters):
                     "core": spec["core"],
                     "game": name,
                     "users": users,
-                    "remap": dict(remap),
-                    "options": dict(options),
+                    "remap": dict(sorted(remap.items())),
+                    "options": dict(sorted(options.items())),
                 })
-    rows.sort(key=lambda r: (r["system"], r["game"]))
-    return rows
+    # One row per (system, core, game): duplicate database entries merge at
+    # the highest users count, never two rows in filesystem order.
+    merged = {}
+    for row in rows:
+        key = (row["system"], row["core"], row["game"])
+        if key not in merged or row["users"] > merged[key]["users"]:
+            merged[key] = row
+    return sorted(merged.values(),
+                  key=lambda r: (r["system"], r["game"], r["core"], r["users"]))
 
 
 def main(argv):
@@ -110,7 +127,7 @@ def main(argv):
         "games": rows,
     }
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(table, f, indent=1, ensure_ascii=False)
+        json.dump(table, f, indent=1, ensure_ascii=False, sort_keys=True)
         f.write("\n")
     print("%d multitap games -> %s" % (len(rows), out_path))
     return 0

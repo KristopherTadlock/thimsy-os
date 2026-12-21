@@ -4,17 +4,25 @@ player_slots_plan.md (sections 6.2, 15.0-15.9).
 
 usage: check_player_provisioning.py [REPO_ROOT]   (default: this repo)
 
-- mods/gammapad/players.txt parses: one limit (1-16) per package, options
-  only standby=N / menu, no duplicates, Joey64 standby=4, the menu rows.
-- Every descriptor in mods/hotkeys/*.json and mods/joey64-first-run.hook is
-  a slot descriptor D1-D16 (sha1 of ":045e:0b13:uniqueId:thimsy-player-N").
-- The RetroArch autoconfig template in mods/hotkeys/retroarch.json is
-  byte-identical to mods/retroarch/Thimsy Player.cfg, names players 1-8
-  (main + _alt1.._alt7, each alt with VID/PID), Select is 109, and it has
-  no menu or hotkey key (req 10: the stock profile has none).
-- No provisioning rule writes a hotkey or menu key (req 10): the keys each
-  emulator's player rules may write are listed per profile below.
-- onceIfDefault rules carry a defaults entry for every value key.
+Tightened in the padmerge56 review round: this is an exact-value checker,
+not a shape checker. It fails on:
+
+- players.txt rows that PadSlots.h parsePlayersLine would reject (the same
+  strict grammar, trailing comments included -- never stripped first),
+  wrong limits/options, duplicates, or a missing/extra row;
+- an unknown profile key, rule key, mode, format or ${variable}, an
+  inject_device anywhere but M64Plus FZ's "player1", a player rule without
+  "always": true, mkdir without a template (or past 3), or a template on
+  json_players (Joey64's complete file is the first-run hook's);
+- any player rule whose file, values or defaults differ from the exact
+  expected table below (descriptor order D1..DN, player counts matching
+  players.txt, Dolphin Device/Source/SIDevice, Flycast maple ports,
+  ARMSX2 pins, M64 playerMap/profiles/share, Joey64/hakuX slots,
+  RetroArch reservations, Yaba D1/D2) -- in particular no hotkey or menu
+  key (req 10);
+- a RetroArch autoconfig template that is not byte-identical to
+  mods/retroarch/Thimsy Player.cfg, or that names the wrong players/alts,
+  has Select other than 109, or carries a menu/hotkey key.
 """
 
 import hashlib
@@ -23,35 +31,251 @@ import os
 import re
 import sys
 
-DESCRIPTORS = {
-    hashlib.sha1((":045e:0b13:uniqueId:thimsy-player-%d" % n).encode())
-    .hexdigest(): n
-    for n in range(1, 17)
-}
+D = {n: hashlib.sha1((":045e:0b13:uniqueId:thimsy-player-%d" % n).encode()).hexdigest()
+     for n in range(1, 17)}
+DESCRIPTORS = {v: k for k, v in D.items()}
+EMPTY_PREFS = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n"
 
-# The only keys a player rule may write, per profile (design section 15).
-# Anything else in a onceIfDefault / ini_section / json_* rule is a failure:
-# in particular no hotkey or menu key (req 10).
-ALLOWED = {
-    "retroarch": re.compile(
-        r"input_player[1-8]_(reserved_device|device_reservation_type|"
-        r"analog_dpad_mode)|input_max_users|"
-        r"android_input_disconnect_workaround"),
-    "flycast": re.compile(r"maple_[0-9a-f]{40}|device[234]"),
-    "armsx2": re.compile(r"pad_router_(pinned|all_p1)"),
-    "mupen64plus-fz": re.compile(
-        r"playerMap|controllerProfile[234]|inputShareController"),
-    "joey64": re.compile(r"ask"),
-    "hakux": re.compile(r"$^"),          # json_slots: no key/value writes
-    "yabasanshiro2": re.compile(r"pref_player[12]_inputdevice"),
-    "dolphin": re.compile(
-        r"Device|Source|SIDevice[0-3]|Buttons/.*|Main Stick/.*|C-Stick/.*|"
-        r"Triggers/.*|D-Pad/.*|IR/.*|Shake/.*|Extension|Nunchuk/.*|"
-        r"Rumble/Motor"),
-}
+KNOWN_VARS = {"${sdcard}", "${azahar}", "${flycast}", "${ra_autoconfig}"}
+KNOWN_FORMATS = {"ini", "retroarch_cfg", "flycast_mapping", "xml_prefs",
+                 "melonds_mapper", "json_keys", "ini_section", "json_players",
+                 "json_slots"}
+KNOWN_MODES = {"add", "append", "ifUnset", "set", "once", "onceIfDefault"}
+RULE_KEYS = {"file", "format", "mode", "values", "defaults", "section",
+             "type", "template", "mkdir", "always", "onceFile", "requires",
+             "binds", "separator", "assign", "freeKey", "stickClicks",
+             "unique", "players", "slots"}
+PROFILE_KEYS = {"id", "name", "note", "packages", "actions", "provision",
+                "inject_device"}
 
-PLAYER_MODES = ("onceIfDefault",)
-PLAYER_FORMATS = ("ini_section", "json_players", "json_slots")
+# players.txt, exactly: package -> (limit, standby, menu).
+EXPECTED_PLAYERS = {}
+for _pkg, _lim in [
+        ("com.retroarch.aarch64", 8), ("com.retroarch", 8),
+        ("com.retroarch.ra32", 8), ("org.dolphinemu.dolphinemu", 4),
+        ("org.dolphinemu.mmjr", 4), ("com.flycast.emulator", 4),
+        ("com.armsx2", 8), ("org.mupen64plusae.v3.fzurita", 4),
+        ("com.rfandango.haku_x", 4), ("org.devmiyax.yabasanshioro2", 2),
+        ("org.ppsspp.ppsspp", 1), ("org.ppsspp.ppssppgold", 1),
+        ("org.azahar_emu.azahar", 1), ("me.magnum.melondualds", 1),
+        ("com.seedlessds.app", 1), ("org.scummvm.scummvm", 1),
+        ("org.vita3k.emulator", 1),
+        ("com.shatteredpixel.shatteredpixeldungeon", 1),
+        ("com.dsemu.drastic", 1), ("runner:libretro", 8),
+        ("runner:drastic", 1)]:
+    EXPECTED_PLAYERS[_pkg] = (_lim, 0, False)
+EXPECTED_PLAYERS["com.joeysretro.joey64"] = (4, 4, False)
+for _pkg in ["org.es_de.frontend", "org.es_de.frontend.galaxy",
+             "com.android.launcher3", "com.android.settings",
+             "com.android.tv.settings", "org.lineageos.lineageparts",
+             "org.lineageos.setupwizard", "com.android.systemui", "android",
+             "com.android.permissioncontroller",
+             "com.google.android.permissioncontroller",
+             "com.android.documentsui", "com.android.packageinstaller",
+             "org.thimsy.androidgames", "com.gammaos.shadercontrol"]:
+    EXPECTED_PLAYERS[_pkg] = (1, 0, True)
+
+# Dolphin's sections, exactly (both Config folders carry the same table).
+DOLPHIN_SECTIONS = {'GCPad1': {'Buttons/A': '`Button A`',
+            'Buttons/B': '`Button X`',
+            'Buttons/Start': 'Start',
+            'Buttons/X': '`Button B`',
+            'Buttons/Y': '`Button Y`',
+            'Buttons/Z': '`Button L1`',
+            'C-Stick/Down': '`Axis 14+`',
+            'C-Stick/Left': '`Axis 11-`',
+            'C-Stick/Right': '`Axis 11+`',
+            'C-Stick/Up': '`Axis 14-`',
+            'D-Pad/Down': '`Axis 16+`',
+            'D-Pad/Left': '`Axis 15-`',
+            'D-Pad/Right': '`Axis 15+`',
+            'D-Pad/Up': '`Axis 16-`',
+            'Device': 'Android/1/Thimsy Player 1',
+            'Main Stick/Down': '`Axis 1+`',
+            'Main Stick/Left': '`Axis 0-`',
+            'Main Stick/Right': '`Axis 0+`',
+            'Main Stick/Up': '`Axis 1-`',
+            'Triggers/L': '`Axis 17+`',
+            'Triggers/L-Analog': '`Axis 17+`&`Axis 23+`',
+            'Triggers/R': '`Axis 18+`',
+            'Triggers/R-Analog': '`Axis 18+`&`Axis 22+`'},
+ 'GCPad2': {'Buttons/A': '`Button A`',
+            'Buttons/B': '`Button X`',
+            'Buttons/Start': 'Start',
+            'Buttons/X': '`Button B`',
+            'Buttons/Y': '`Button Y`',
+            'Buttons/Z': '`Button L1`',
+            'C-Stick/Down': '`Axis 14+`',
+            'C-Stick/Left': '`Axis 11-`',
+            'C-Stick/Right': '`Axis 11+`',
+            'C-Stick/Up': '`Axis 14-`',
+            'D-Pad/Down': '`Axis 16+`',
+            'D-Pad/Left': '`Axis 15-`',
+            'D-Pad/Right': '`Axis 15+`',
+            'D-Pad/Up': '`Axis 16-`',
+            'Device': 'Android/2/Thimsy Player 2',
+            'Main Stick/Down': '`Axis 1+`',
+            'Main Stick/Left': '`Axis 0-`',
+            'Main Stick/Right': '`Axis 0+`',
+            'Main Stick/Up': '`Axis 1-`',
+            'Rumble/Motor': '`Motor 0`',
+            'Triggers/L': '`Axis 17+`',
+            'Triggers/L-Analog': '`Axis 17+`&`Axis 23+`',
+            'Triggers/R': '`Axis 18+`',
+            'Triggers/R-Analog': '`Axis 18+`&`Axis 22+`'},
+ 'GCPad3': {'Buttons/A': '`Button A`',
+            'Buttons/B': '`Button X`',
+            'Buttons/Start': 'Start',
+            'Buttons/X': '`Button B`',
+            'Buttons/Y': '`Button Y`',
+            'Buttons/Z': '`Button L1`',
+            'C-Stick/Down': '`Axis 14+`',
+            'C-Stick/Left': '`Axis 11-`',
+            'C-Stick/Right': '`Axis 11+`',
+            'C-Stick/Up': '`Axis 14-`',
+            'D-Pad/Down': '`Axis 16+`',
+            'D-Pad/Left': '`Axis 15-`',
+            'D-Pad/Right': '`Axis 15+`',
+            'D-Pad/Up': '`Axis 16-`',
+            'Device': 'Android/3/Thimsy Player 3',
+            'Main Stick/Down': '`Axis 1+`',
+            'Main Stick/Left': '`Axis 0-`',
+            'Main Stick/Right': '`Axis 0+`',
+            'Main Stick/Up': '`Axis 1-`',
+            'Rumble/Motor': '`Motor 0`',
+            'Triggers/L': '`Axis 17+`',
+            'Triggers/L-Analog': '`Axis 17+`&`Axis 23+`',
+            'Triggers/R': '`Axis 18+`',
+            'Triggers/R-Analog': '`Axis 18+`&`Axis 22+`'},
+ 'GCPad4': {'Buttons/A': '`Button A`',
+            'Buttons/B': '`Button X`',
+            'Buttons/Start': 'Start',
+            'Buttons/X': '`Button B`',
+            'Buttons/Y': '`Button Y`',
+            'Buttons/Z': '`Button L1`',
+            'C-Stick/Down': '`Axis 14+`',
+            'C-Stick/Left': '`Axis 11-`',
+            'C-Stick/Right': '`Axis 11+`',
+            'C-Stick/Up': '`Axis 14-`',
+            'D-Pad/Down': '`Axis 16+`',
+            'D-Pad/Left': '`Axis 15-`',
+            'D-Pad/Right': '`Axis 15+`',
+            'D-Pad/Up': '`Axis 16-`',
+            'Device': 'Android/4/Thimsy Player 4',
+            'Main Stick/Down': '`Axis 1+`',
+            'Main Stick/Left': '`Axis 0-`',
+            'Main Stick/Right': '`Axis 0+`',
+            'Main Stick/Up': '`Axis 1-`',
+            'Rumble/Motor': '`Motor 0`',
+            'Triggers/L': '`Axis 17+`',
+            'Triggers/L-Analog': '`Axis 17+`&`Axis 23+`',
+            'Triggers/R': '`Axis 18+`',
+            'Triggers/R-Analog': '`Axis 18+`&`Axis 22+`'},
+ 'Wiimote2': {'Buttons/+': 'Start',
+              'Buttons/-': 'Select',
+              'Buttons/1': '`Button X`',
+              'Buttons/2': '`Button Y`',
+              'Buttons/A': '`Button A`',
+              'Buttons/B': '`Axis 18+` | `Button B`',
+              'Buttons/Home': '@(Select+`Button R3`)',
+              'D-Pad/Down': '`Axis 16+`',
+              'D-Pad/Left': '`Axis 15-`',
+              'D-Pad/Right': '`Axis 15+`',
+              'D-Pad/Up': '`Axis 16-`',
+              'Device': 'Android/2/Thimsy Player 2',
+              'Extension': 'Nunchuk',
+              'IR/Auto-Hide': 'False',
+              'IR/Dead Zone': '15',
+              'IR/Down': '`Axis 14+`',
+              'IR/Left': '`Axis 11-`',
+              'IR/Recenter': '`Button R3`',
+              'IR/Relative Input': 'True',
+              'IR/Right': '`Axis 11+`',
+              'IR/Up': '`Axis 14-`',
+              'Nunchuk/Buttons/C': '`Button L1`',
+              'Nunchuk/Buttons/Z': '`Axis 17+`',
+              'Nunchuk/Shake/X': '`Button L3`',
+              'Nunchuk/Shake/Y': '`Button L3`',
+              'Nunchuk/Shake/Z': '`Button L3`',
+              'Nunchuk/Stick/Down': '`Axis 1+`',
+              'Nunchuk/Stick/Left': '`Axis 0-`',
+              'Nunchuk/Stick/Right': '`Axis 0+`',
+              'Nunchuk/Stick/Up': '`Axis 1-`',
+              'Rumble/Motor': '`Motor 0`',
+              'Shake/X': '`Button R1`',
+              'Shake/Y': '`Button R1`',
+              'Shake/Z': '`Button R1`',
+              'Source': '1'},
+ 'Wiimote3': {'Buttons/+': 'Start',
+              'Buttons/-': 'Select',
+              'Buttons/1': '`Button X`',
+              'Buttons/2': '`Button Y`',
+              'Buttons/A': '`Button A`',
+              'Buttons/B': '`Axis 18+` | `Button B`',
+              'Buttons/Home': '@(Select+`Button R3`)',
+              'D-Pad/Down': '`Axis 16+`',
+              'D-Pad/Left': '`Axis 15-`',
+              'D-Pad/Right': '`Axis 15+`',
+              'D-Pad/Up': '`Axis 16-`',
+              'Device': 'Android/3/Thimsy Player 3',
+              'Extension': 'Nunchuk',
+              'IR/Auto-Hide': 'False',
+              'IR/Dead Zone': '15',
+              'IR/Down': '`Axis 14+`',
+              'IR/Left': '`Axis 11-`',
+              'IR/Recenter': '`Button R3`',
+              'IR/Relative Input': 'True',
+              'IR/Right': '`Axis 11+`',
+              'IR/Up': '`Axis 14-`',
+              'Nunchuk/Buttons/C': '`Button L1`',
+              'Nunchuk/Buttons/Z': '`Axis 17+`',
+              'Nunchuk/Shake/X': '`Button L3`',
+              'Nunchuk/Shake/Y': '`Button L3`',
+              'Nunchuk/Shake/Z': '`Button L3`',
+              'Nunchuk/Stick/Down': '`Axis 1+`',
+              'Nunchuk/Stick/Left': '`Axis 0-`',
+              'Nunchuk/Stick/Right': '`Axis 0+`',
+              'Nunchuk/Stick/Up': '`Axis 1-`',
+              'Rumble/Motor': '`Motor 0`',
+              'Shake/X': '`Button R1`',
+              'Shake/Y': '`Button R1`',
+              'Shake/Z': '`Button R1`',
+              'Source': '1'},
+ 'Wiimote4': {'Buttons/+': 'Start',
+              'Buttons/-': 'Select',
+              'Buttons/1': '`Button X`',
+              'Buttons/2': '`Button Y`',
+              'Buttons/A': '`Button A`',
+              'Buttons/B': '`Axis 18+` | `Button B`',
+              'Buttons/Home': '@(Select+`Button R3`)',
+              'D-Pad/Down': '`Axis 16+`',
+              'D-Pad/Left': '`Axis 15-`',
+              'D-Pad/Right': '`Axis 15+`',
+              'D-Pad/Up': '`Axis 16-`',
+              'Device': 'Android/4/Thimsy Player 4',
+              'Extension': 'Nunchuk',
+              'IR/Auto-Hide': 'False',
+              'IR/Dead Zone': '15',
+              'IR/Down': '`Axis 14+`',
+              'IR/Left': '`Axis 11-`',
+              'IR/Recenter': '`Button R3`',
+              'IR/Relative Input': 'True',
+              'IR/Right': '`Axis 11+`',
+              'IR/Up': '`Axis 14-`',
+              'Nunchuk/Buttons/C': '`Button L1`',
+              'Nunchuk/Buttons/Z': '`Axis 17+`',
+              'Nunchuk/Shake/X': '`Button L3`',
+              'Nunchuk/Shake/Y': '`Button L3`',
+              'Nunchuk/Shake/Z': '`Button L3`',
+              'Nunchuk/Stick/Down': '`Axis 1+`',
+              'Nunchuk/Stick/Left': '`Axis 0-`',
+              'Nunchuk/Stick/Right': '`Axis 0+`',
+              'Nunchuk/Stick/Up': '`Axis 1-`',
+              'Rumble/Motor': '`Motor 0`',
+              'Shake/X': '`Button R1`',
+              'Shake/Y': '`Button R1`',
+              'Shake/Z': '`Button R1`',
+              'Source': '1'}}
 
 
 def fail(msg):
@@ -59,31 +283,76 @@ def fail(msg):
     return 1
 
 
+def parse_players_line(line):
+    """PadSlots.h parsePlayersLine, token for token. None: not a row."""
+    toks, i = [], 0
+    while i < len(line):
+        while i < len(line) and line[i] in " \t\r":
+            i += 1
+        if i >= len(line) or line[i] == "#":
+            break
+        j = i
+        while j < len(line) and line[j] not in " \t\r":
+            j += 1
+        toks.append(line[i:j])
+        i = j
+    if len(toks) < 2:
+        return None
+    name = toks[0]
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9]|[._-](?=[A-Za-z0-9])|"
+                        r":(?=[A-Za-z0-9]))*", name) or name.count(":") > 1:
+        return None
+
+    def decimal(t, lo, hi):
+        if not re.fullmatch(r"0|[1-9]\d?", t):
+            return None
+        n = int(t)
+        return n if lo <= n <= hi else None
+
+    limit = decimal(toks[1], 1, 16)
+    if limit is None:
+        return None
+    standby, menu, seen = 0, False, set()
+    for opt in toks[2:]:
+        if opt == "menu" and "menu" not in seen:
+            seen.add("menu")
+            menu = True
+        elif opt.startswith("standby=") and "standby" not in seen:
+            seen.add("standby")
+            standby = decimal(opt[8:], 1, limit)
+            if standby is None:
+                return None
+        else:
+            return None
+    if menu and (limit != 1 or "standby" in seen):
+        return None
+    return name, limit, standby, menu
+
+
 def check_players_txt(root):
-    path = os.path.join(root, "mods/gammapad/players.txt")
-    seen = {}
     bad = 0
+    seen = {}
+    path = os.path.join(root, "mods/gammapad/players.txt")
     with open(path) as f:
         for lineno, line in enumerate(f, 1):
-            line = line.split("#")[0].strip()
-            if not line:
+            line = line.rstrip("\n")
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
                 continue
-            parts = line.split()
-            if len(parts) < 2 or not parts[1].isdigit() \
-                    or not 1 <= int(parts[1]) <= 16:
-                bad += fail("players.txt:%d: %r" % (lineno, line))
+            row = parse_players_line(line)
+            if row is None:
+                bad += fail("players.txt:%d: %r is not a row PadSlots.h "
+                            "accepts" % (lineno, line))
                 continue
-            for opt in parts[2:]:
-                if opt != "menu" and not re.fullmatch(r"standby=\d+", opt):
-                    bad += fail("players.txt:%d: option %r" % (lineno, opt))
-            if parts[0] in seen:
-                bad += fail("players.txt:%d: duplicate %s" % (lineno, parts[0]))
-            seen[parts[0]] = parts[1:]
-    if seen.get("com.joeysretro.joey64") != ["4", "standby=4"]:
-        bad += fail("players.txt: Joey64 must be '4 standby=4' (Q9)")
-    for pkg in ("org.es_de.frontend", "com.android.settings", "android"):
-        if seen.get(pkg) != ["1", "menu"]:
-            bad += fail("players.txt: %s must be '1 menu'" % pkg)
+            pkg, limit, standby, menu = row
+            if pkg in seen:
+                bad += fail("players.txt:%d: duplicate %s" % (lineno, pkg))
+            seen[pkg] = (limit, standby, menu)
+    if seen != EXPECTED_PLAYERS:
+        for pkg in sorted(set(seen) | set(EXPECTED_PLAYERS)):
+            if seen.get(pkg) != EXPECTED_PLAYERS.get(pkg):
+                bad += fail("players.txt: %s is %r, expected %r"
+                            % (pkg, seen.get(pkg), EXPECTED_PLAYERS.get(pkg)))
     return bad
 
 
@@ -95,9 +364,90 @@ def check_descriptors(text, where):
     return bad
 
 
+def expected_player_rules():
+    """(profile id, file, format, section) -> (values, defaults) exactly,
+    plus the players/slots tables. Values are strings as Nano writes them."""
+    exp = []
+
+    def put(pid, file, fmt, section, values, defaults=None):
+        exp.append(((pid, file, fmt, section), (values, defaults)))
+
+    arms = "/data/data/com.armsx2/shared_prefs/ARMSX2.xml"
+    pins = "{" + ",".join('"%s":%d' % (D[n], n - 1) for n in range(1, 9)) + "}"
+    put("armsx2", arms, "xml_prefs", None,
+        {"pad_router_pinned": pins}, {"pad_router_pinned": ["", "{}"]})
+    put("armsx2", arms, "xml_prefs", None,
+        {"pad_router_all_p1": "false"}, {"pad_router_all_p1": []})
+
+    for base in ("${sdcard}/Android/data/org.dolphinemu.dolphinemu/files/Config",
+                 "${sdcard}/dolphin-emu/Config"):
+        for section, values in DOLPHIN_SECTIONS.items():
+            fname = "GCPadNew.ini" if section.startswith("GCPad") else "WiimoteNew.ini"
+            put("dolphin", base + "/" + fname, "ini_section", section, values)
+        put("dolphin", base + "/Dolphin.ini", "ini", "Core",
+            {"SIDevice%d" % i: "6" for i in range(4)},
+            {"SIDevice0": [], "SIDevice1": ["0"], "SIDevice2": ["0"],
+             "SIDevice3": ["0"]})
+
+    fly_values = {"maple_" + D[n]: (str(n - 1) if n <= 4 else "-1")
+                  for n in range(1, 17)}
+    fly_values.update({"device%d" % n: "0" for n in (2, 3, 4)})
+    put("flycast", "${flycast}/emu.cfg", "ini", "input", fly_values,
+        {k: [] for k in fly_values})
+
+    m64 = ("/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/"
+           "org.mupen64plusae.v3.fzurita_preferences.xml")
+    put("mupen64plus-fz", m64, "xml_prefs", None,
+        {"playerMap": "".join("%d$%s," % (n, D[n]) for n in range(1, 5)),
+         "controllerProfile2": "Thimsy", "controllerProfile3": "Thimsy",
+         "controllerProfile4": "Thimsy"},
+        {"playerMap": [""], "controllerProfile2": [""],
+         "controllerProfile3": [""], "controllerProfile4": [""]})
+    put("mupen64plus-fz", m64, "xml_prefs", None,
+        {"inputShareController": "false"}, {"inputShareController": []})
+
+    put("joey64", "/data/data/com.joeysretro.joey64/files/controls/connecting.json",
+        "json_keys", None, {"ask": "Never"}, {"ask": ["Every"]})
+
+    ra_values, ra_defaults = {}, {}
+    for n in range(1, 9):
+        ra_values["input_player%d_reserved_device" % n] = "Thimsy Player %d" % n
+        ra_defaults["input_player%d_reserved_device" % n] = [""]
+        ra_values["input_player%d_device_reservation_type" % n] = "1"
+        ra_defaults["input_player%d_device_reservation_type" % n] = ["0"]
+    for n in range(2, 9):
+        ra_values["input_player%d_analog_dpad_mode" % n] = "1"
+        ra_defaults["input_player%d_analog_dpad_mode" % n] = ["0"]
+    ra_values["input_max_users"] = "8"
+    ra_defaults["input_max_users"] = ["8", "5"]
+    ra_values["android_input_disconnect_workaround"] = "true"
+    ra_defaults["android_input_disconnect_workaround"] = ["false"]
+    put("retroarch",
+        "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+        "retroarch_cfg", None, ra_values, ra_defaults)
+
+    yaba = ("/data/data/org.devmiyax.yabasanshioro2/shared_prefs/"
+            "org.devmiyax.yabasanshioro2_preferences.xml")
+    put("yabasanshiro2", yaba, "xml_prefs", None,
+        {"pref_player1_inputdevice": D[1]})
+    put("yabasanshiro2", yaba, "xml_prefs", None,
+        {"pref_player2_inputdevice": D[2]},
+        {"pref_player2_inputdevice": [""]})
+    return exp
+
+
+def is_player_rule(pid, rule):
+    return (rule.get("mode") == "onceIfDefault"
+            or rule.get("format") in ("ini_section", "json_players", "json_slots")
+            or (pid == "yabasanshiro2" and rule.get("mode") == "set"
+                and "pref_player1_inputdevice" in rule.get("values", {})))
+
+
 def check_hotkeys(root):
     bad = 0
     hotkeys = os.path.join(root, "mods/hotkeys")
+    expected = expected_player_rules()
+    found = {}
     for name in sorted(os.listdir(hotkeys)):
         if not name.endswith(".json"):
             continue
@@ -105,28 +455,107 @@ def check_hotkeys(root):
         text = open(path).read()
         bad += check_descriptors(text, name)
         profile = json.loads(text)
-        allowed = ALLOWED.get(profile["id"])
+        pid = profile.get("id")
+        for key in profile:
+            if key not in PROFILE_KEYS:
+                bad += fail("%s: unknown profile key %r" % (name, key))
+        if "inject_device" in profile and not (
+                pid == "mupen64plus-fz" and profile["inject_device"] == "player1"):
+            bad += fail("%s: inject_device only M64Plus FZ player1" % name)
         for rule in profile.get("provision", []):
-            mode = rule.get("mode")
-            fmt = rule.get("format")
-            is_player = mode in PLAYER_MODES or fmt in PLAYER_FORMATS \
-                or (profile["id"] == "yabasanshiro2" and mode == "set")
-            if not is_player:
+            for key in rule:
+                if key not in RULE_KEYS:
+                    bad += fail("%s: unknown rule key %r" % (name, key))
+            fmt = rule.get("format", "ini")
+            mode = rule.get("mode", "add")
+            if fmt not in KNOWN_FORMATS:
+                bad += fail("%s: unknown format %r" % (name, fmt))
+            if mode not in KNOWN_MODES:
+                bad += fail("%s: unknown mode %r" % (name, mode))
+            for var in re.findall(r"\$\{[^}]*\}", rule.get("file", "")):
+                if var not in KNOWN_VARS:
+                    bad += fail("%s: unknown path variable %s" % (name, var))
+            if "mkdir" in rule:
+                if not rule.get("template"):
+                    bad += fail("%s: mkdir without template (%s)"
+                                % (name, rule.get("file")))
+                levels = 1 if rule["mkdir"] is True else rule["mkdir"]
+                if not isinstance(levels, int) or not 1 <= levels <= 3:
+                    bad += fail("%s: mkdir %r out of bounds" % (name, rule["mkdir"]))
+            if not is_player_rule(pid, rule):
                 continue
-            if allowed is None:
-                bad += fail("%s: player rule in a profile with none" % name)
-                continue
+            # Player rules: always, exact values/defaults, no hotkey keys.
+            if rule.get("always") is not True:
+                bad += fail("%s: player rule without always:true (%s)"
+                            % (name, rule.get("file")))
             for key in rule.get("values", {}):
-                if not allowed.fullmatch(key):
-                    bad += fail("%s: player rule writes %r" % (name, key))
-            if mode == "onceIfDefault" and fmt not in PLAYER_FORMATS:
-                defaults = rule.get("defaults")
-                if defaults is None:
-                    bad += fail("%s: onceIfDefault without defaults" % name)
-                else:
-                    for key in rule.get("values", {}):
-                        if key not in defaults:
-                            bad += fail("%s: no defaults for %r" % (name, key))
+                if "hotkey" in key or "menu" in key:
+                    bad += fail("%s: player rule writes hotkey/menu key %r"
+                                % (name, key))
+            if fmt == "json_players":
+                if rule.get("template") or "mkdir" in rule:
+                    bad += fail("%s: json_players must not create all.json "
+                                "(the hook writes the complete file)" % name)
+                want = [{"descriptor": D[n], "name": "Thimsy Player %d" % n}
+                        for n in range(1, 5)]
+                if rule.get("players") != want:
+                    bad += fail("%s: json_players players != D1-D4 in order" % name)
+                if rule.get("file") != ("/data/data/com.joeysretro.joey64/"
+                                        "files/controls/all.json"):
+                    bad += fail("%s: json_players file %r" % (name, rule.get("file")))
+                found[("joey64-players",)] = True
+                continue
+            if fmt == "json_slots":
+                want = [{"mode": "device", "key": "u:" + D[n],
+                         "name": "Thimsy Player %d" % n} for n in range(1, 5)]
+                if rule.get("slots") != want:
+                    bad += fail("%s: json_slots slots != D1-D4 in order" % name)
+                tmpl = json.loads(rule.get("template") or "{}")
+                if tmpl != {"slots": want}:
+                    bad += fail("%s: json_slots template != its slots" % name)
+                if rule.get("file") != ("/data/data/com.rfandango.haku_x/"
+                                        "files/controllers.json"):
+                    bad += fail("%s: json_slots file %r" % (name, rule.get("file")))
+                found[("hakux-slots",)] = True
+                continue
+            key = (pid, rule.get("file"), fmt, rule.get("section"))
+            if key in found:
+                # ARMSX2/M64/Yaba have two rules on one file/format: match by values.
+                key = key + (tuple(sorted(rule.get("values", {}))),)
+            found[key] = rule
+            # Exact match against one expected entry with this identity.
+            cands = [(k, v) for k, v in expected
+                     if k == (pid, rule.get("file"), fmt, rule.get("section"))]
+            values = {k: str(v).lower() if isinstance(v, bool) else str(v)
+                      for k, v in rule.get("values", {}).items()}
+            if not any(values == v[0] and rule.get("defaults") == v[1]
+                       for _k, v in cands):
+                bad += fail("%s: player rule %s %s values/defaults differ "
+                            "from the expected table: %r / %r"
+                            % (name, fmt, rule.get("section"), values,
+                               rule.get("defaults")))
+            if fmt == "xml_prefs" and rule.get("template") not in (None, EMPTY_PREFS):
+                bad += fail("%s: xml_prefs template is not the empty map" % name)
+    # Every expected player rule is present (counting the two-rule files).
+    counts = {}
+    for name in sorted(os.listdir(hotkeys)):
+        if not name.endswith(".json"):
+            continue
+        profile = json.load(open(os.path.join(hotkeys, name)))
+        for rule in profile.get("provision", []):
+            if is_player_rule(profile.get("id"), rule) and \
+                    rule.get("format") not in ("json_players", "json_slots"):
+                k = (profile.get("id"), rule.get("file"),
+                     rule.get("format", "ini"), rule.get("section"))
+                counts[k] = counts.get(k, 0) + 1
+    want_counts = {}
+    for k, _v in expected:
+        want_counts[k] = want_counts.get(k, 0) + 1
+    if counts != want_counts:
+        bad += fail("player rules present %r, expected %r" % (counts, want_counts))
+    for marker in ("joey64-players", "hakux-slots"):
+        if (marker,) not in found:
+            bad += fail("missing %s rule" % marker)
     return bad
 
 
@@ -135,25 +564,53 @@ def check_retroarch_autoconfig(root):
     cfg_path = os.path.join(root, "mods/retroarch/Thimsy Player.cfg")
     cfg = open(cfg_path).read()
     profile = json.load(open(os.path.join(root, "mods/hotkeys/retroarch.json")))
-    templates = [r["template"] for r in profile["provision"]
+    templates = [r for r in profile["provision"]
                  if r.get("onceFile") and "Thimsy Player" in r.get("file", "")]
-    if templates != [cfg]:
+    if len(templates) != 1 or templates[0].get("template") != cfg:
         bad += fail("retroarch.json autoconfig template != Thimsy Player.cfg")
-    for n in range(1, 9):
-        if 'Thimsy Player %d"' % n not in cfg:
-            bad += fail("Thimsy Player.cfg: player %d missing" % n)
-    for i in range(1, 8):
-        for key in ("input_device_alt%d" % i, "input_vendor_id_alt%d" % i,
-                    "input_product_id_alt%d" % i):
-            if key not in cfg:
-                bad += fail("Thimsy Player.cfg: %s missing" % key)
-    if re.search(r"^input_\w+_alt(?:[89]|\d\d+) =", cfg, re.M):
-        bad += fail("Thimsy Player.cfg: alt past _alt7 is never read")
-    if 'input_select_btn = "109"' not in cfg:
-        bad += fail("Thimsy Player.cfg: Select must be 109")
-    for key in re.findall(r"^(input_\w+) =", cfg, re.M):
+    elif templates[0].get("file") != "${ra_autoconfig}/android/Thimsy Player.cfg":
+        bad += fail("retroarch autoconfig file %r" % templates[0].get("file"))
+    kv = {}
+    for line in cfg.splitlines():
+        m = re.match(r'^\s*([A-Za-z0-9_]+)\s*=\s*"?([^"\n]*?)"?\s*$', line)
+        if m:
+            if m.group(1) in kv:
+                bad += fail("Thimsy Player.cfg: duplicate %s" % m.group(1))
+            kv[m.group(1)] = m.group(2)
+    if kv.get("input_device") != "Thimsy Player 1":
+        bad += fail("Thimsy Player.cfg: input_device %r" % kv.get("input_device"))
+    for n in range(2, 9):
+        i = n - 1
+        if kv.get("input_device_alt%d" % i) != "Thimsy Player %d" % n:
+            bad += fail("Thimsy Player.cfg: alt%d device %r"
+                        % (i, kv.get("input_device_alt%d" % i)))
+        if kv.get("input_vendor_id_alt%d" % i) not in ("1118", "0x045e", "045e"):
+            bad += fail("Thimsy Player.cfg: alt%d vendor %r"
+                        % (i, kv.get("input_vendor_id_alt%d" % i)))
+        if kv.get("input_product_id_alt%d" % i) not in ("2835", "0x0b13", "0b13"):
+            bad += fail("Thimsy Player.cfg: alt%d product %r"
+                        % (i, kv.get("input_product_id_alt%d" % i)))
+    for key in kv:
+        if re.fullmatch(r"input_\w+_alt(?:[89]|\d\d+)", key):
+            bad += fail("Thimsy Player.cfg: alt past _alt7 is never read: %s" % key)
         if "menu" in key or "hotkey" in key:
             bad += fail("Thimsy Player.cfg: menu/hotkey key %s (req 10)" % key)
+    if kv.get("input_select_btn") != "109":
+        bad += fail("Thimsy Player.cfg: Select must be 109, is %r"
+                    % kv.get("input_select_btn"))
+    return bad
+
+
+def check_hook(root):
+    hook = os.path.join(root, "mods/joey64-first-run.hook")
+    if not os.path.exists(hook):
+        return fail("joey64-first-run.hook missing")
+    text = open(hook).read()
+    bad = check_descriptors(text, "joey64-first-run.hook")
+    order = [DESCRIPTORS[d] for d in re.findall(r"\b[0-9a-f]{40}\b", text)
+             if d in DESCRIPTORS]
+    if order != [1, 2, 3, 4]:
+        bad += fail("joey64-first-run.hook: descriptors %r, expected D1-D4" % order)
     return bad
 
 
@@ -163,9 +620,7 @@ def main(argv):
     bad = check_players_txt(root)
     bad += check_hotkeys(root)
     bad += check_retroarch_autoconfig(root)
-    hook = os.path.join(root, "mods/joey64-first-run.hook")
-    if os.path.exists(hook):
-        bad += check_descriptors(open(hook).read(), "joey64-first-run.hook")
+    bad += check_hook(root)
     print("player provisioning: %s" % ("OK" if not bad else "%d failures" % bad))
     return 1 if bad else 0
 

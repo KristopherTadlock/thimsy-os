@@ -44190,10 +44190,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..f6c82e95e44
+index 00000000000..dd2b9a39f70
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1575 @@
+@@ -0,0 +1,2012 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -44224,6 +44224,7 @@ index 00000000000..f6c82e95e44
 +#include <algorithm>
 +#include <atomic>
 +#include <climits>
++#include <initializer_list>
 +#include <cmath>
 +#include <map>
 +#include <set>
@@ -44362,24 +44363,57 @@ index 00000000000..f6c82e95e44
 +    return s.substr(a, b - a + 1);
 +}
 +
-+// ${sdcard} is /storage/emulated/0. ${azahar} is Azahar's user folder (CITRA_DIRECTORY, a folder
-+// picked through Android, where 2127.0 on keeps config/config.ini with its button and hotkey binds);
-+// with none set (Azahar not set up yet) the path is "", and the rule waits.
-+std::string expandPath(std::string p) {
-+    const std::string var = "${sdcard}";
-+    size_t at = p.find(var);
-+    if (at != std::string::npos) p.replace(at, var.size(), "/storage/emulated/0");
-+    const std::string az = "${azahar}";
-+    at = p.find(az);
-+    if (at != std::string::npos) {
++// Path variables in a rule's "file" (and "requires" file): ${sdcard} is
++// /storage/emulated/0; ${azahar} is Azahar's user folder (CITRA_DIRECTORY, a
++// folder picked through Android, where 2127.0 on keeps config/config.ini);
++// ${flycast} is Flycast's default home, which relocatedFile() then moves to
++// its card home when Move Emulator Files put it there; ${ra_autoconfig} is
++// RetroArch's autoconfig folder in its app data
++// (/data/user/0/com.retroarch.aarch64/autoconfig), where NanoRaConfig always
++// points joypad_autoconfig_dir, moved config or not (padmerge56 review: the
++// card copy the docs once claimed is not a folder RetroArch reads, so it is
++// not written). An unknown ${...} variable, or ${azahar} with no user folder
++// yet, expands to "" and the rule waits: it never writes a literal ${...}
++// path (fail closed).
++}  // namespace
++
++namespace {
++bool knownPathVars(const std::string& p) {
++    for (size_t at = p.find("${"); at != std::string::npos; at = p.find("${", at + 2)) {
++        const size_t close = p.find('}', at + 2);
++        if (close == std::string::npos) return false;
++        const std::string var = p.substr(at, close - at + 1);
++        if (var != "${sdcard}" && var != "${azahar}" && var != "${flycast}" &&
++            var != "${ra_autoconfig}")
++            return false;
++    }
++    return true;
++}
++}  // namespace
++
++std::string expandProvisionPath(const std::string& path) {
++    std::string p = path;
++    if (!knownPathVars(p)) {
++        ALOGW("hotkeys: unknown path variable in %s; rule left alone", p.c_str());
++        return std::string();
++    }
++    auto sub = [&p](const char* var, const std::string& to) {
++        for (size_t at = p.find(var); at != std::string::npos; at = p.find(var, at + to.size()))
++            p.replace(at, strlen(var), to);
++    };
++    sub("${sdcard}", "/storage/emulated/0");
++    sub("${flycast}", appdef::kFlycastDefHome);
++    sub("${ra_autoconfig}", "/data/user/0/com.retroarch.aarch64/autoconfig");
++    if (p.find("${azahar}") != std::string::npos) {
 +        std::string prefs, uri;
 +        const std::string dir = readSettingsFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
 +        if (dir.empty()) return std::string();
-+        p.replace(at, az.size(), dir);
++        sub("${azahar}", dir);
 +    }
 +    return p;
 +}
 +
++namespace {
 +std::vector<std::string> split(const std::string& s, const std::string& sep) {
 +    std::vector<std::string> out;
 +    if (sep.empty()) { out.push_back(s); return out; }
@@ -44396,7 +44430,9 @@ index 00000000000..f6c82e95e44
 +// The value a rule wants for a key that has `cur` (present: the key exists). Returns false to
 +// leave it. Modes: "add" (default) sets a missing or empty key; "append" also adds the value to a
 +// key bound to something else, joined with `sep`; "ifUnset" only sets a missing key; "set"
-+// always sets it.
++// always sets it. "once" and "onceIfDefault" are decided by onceValue /
++// onceIfDefaultValue below, never here: an unknown mode leaves the key
++// (validRule refuses the whole rule first, so nothing is half-applied).
 +bool wantValue(const std::string& mode, const std::string& sep, bool present, const std::string& cur,
 +               const std::string& want, std::string* out) {
 +    if (present && cur == want) return false;
@@ -44521,15 +44557,207 @@ index 00000000000..f6c82e95e44
 +    else onceRecord(st, path, done);
 +}
 +
-+// Every key of a "once" rule (or the file of an "onceFile" one) set once already: the rule has nothing left to do.
-+bool onceSettled(const ProvisionState& st, const std::string& path, const njson::Value& rule) {
-+    if (st.sidecar.empty()) return false;
-+    const std::set<std::string> done = onceDone(st, path);
-+    if (rule.getBool("onceFile")) return done.count("@file") > 0;
++// The sidecar key a rule's value is recorded under. Plain "once" keeps its
++// historical bare key (XML-escaped for xml_prefs), so records already on a
++// device still count. "onceIfDefault" and the section/player/slot formats
++// namespace theirs by format and section: Dolphin's GCPad1..4 sections in
++// one file all write a "Device" key, and bare keys would collide and settle
++// each other (padmerge56 review).
++std::string recordKeyFor(const njson::Value& rule, const std::string& key) {
++    const std::string format = rule.getString("format", "ini");
++    const std::string mode = rule.getString("mode", "add");
++    if (mode != "onceIfDefault" && format != "ini_section" && format != "json_players" &&
++        format != "json_slots")
++        return format == "xml_prefs" ? xmlEscape(key) : key;
++    std::string out = format + "|";
++    if (format == "ini" || format == "ini_section") out += rule.getString("section") + "|";
++    return out + (format == "xml_prefs" ? xmlEscape(key) : key);
++}
++
++// Every record key a rule will settle, in rule order (empty when the rule
++// records nothing). onceSettled and the appliers share this, so they cannot
++// disagree about what "done" means.
++std::vector<std::string> ruleRecordKeys(const njson::Value& rule) {
++    std::vector<std::string> out;
++    const std::string format = rule.getString("format", "ini");
++    if (rule.getBool("onceFile")) {
++        out.push_back("@file");
++        return out;
++    }
++    if (format == "ini_section") {
++        out.push_back(recordKeyFor(rule, "@section"));
++        return out;
++    }
++    if (format == "json_players") {
++        const njson::Value* players = rule.find("players");
++        if (players && players->isArray())
++            for (size_t i = 0; i < players->arr.size(); ++i)
++                out.push_back(recordKeyFor(rule, "player" + std::to_string(i + 1)));
++        return out;
++    }
++    if (format == "json_slots") {
++        const njson::Value* slots = rule.find("slots");
++        if (slots && slots->isArray())
++            for (size_t i = 0; i < slots->arr.size(); ++i)
++                out.push_back(recordKeyFor(rule, "slot" + std::to_string(i + 1)));
++        return out;
++    }
 +    const njson::Value* values = rule.find("values");
-+    if (!values || !values->isObject() || values->obj.empty()) return false;
-+    for (const auto& kv : values->obj)
-+        if (!done.count(rule.getString("format") == "xml_prefs" ? xmlEscape(kv.first) : kv.first)) return false;
++    if (values && values->isObject())
++        for (const auto& kv : values->obj) out.push_back(recordKeyFor(rule, kv.first));
++    return out;
++}
++
++// Whether this rule records its work in the #once sidecar at all.
++bool ruleRecordsOnce(const njson::Value& rule) {
++    const std::string mode = rule.getString("mode", "add");
++    return mode == "once" || mode == "onceIfDefault" || rule.getBool("onceFile");
++}
++
++// Every key of a "once"/"onceIfDefault" rule (or the file of an "onceFile"
++// one) recorded already: the rule has nothing left to do.
++bool onceSettled(const ProvisionState& st, const std::string& path, const njson::Value& rule) {
++    if (st.sidecar.empty() || !ruleRecordsOnce(rule)) return false;
++    const std::set<std::string> done = onceDone(st, path);
++    const std::vector<std::string> keys = ruleRecordKeys(rule);
++    if (keys.empty()) return false;
++    for (const std::string& k : keys)
++        if (!done.count(k)) return false;
++    return true;
++}
++
++// The decision for one key of a "onceIfDefault" rule (player bindings,
++// padmerge56 section 15): recorded either way, written only where the key
++// is missing, empty, or still one of the rule's listed defaults for it, so
++// a value the user set is never replaced and a recorded key is never
++// written again. False to leave it (recorded before, no sidecar, or the
++// user's value stands); the key still joins *newly in the last case.
++bool onceIfDefaultValue(const ProvisionState& st, const std::set<std::string>& done,
++                        const njson::Value& rule, const std::string& key, bool present,
++                        const std::string& cur, const std::string& want,
++                        std::set<std::string>* newly, std::string* out) {
++    const std::string rec = recordKeyFor(rule, key);
++    if (st.sidecar.empty() || done.count(rec)) return false;
++    newly->insert(rec);
++    if (present && cur == want) return false;
++    if (!present || cur.empty()) {
++        *out = want;
++        return true;
++    }
++    const njson::Value* defaults = rule.find("defaults");
++    const njson::Value* listed = defaults && defaults->isObject() ? defaults->find(key) : nullptr;
++    if (listed && listed->isArray()) {
++        for (const auto& d : listed->arr) {
++            const std::string dv = valueText(d);
++            // XML values are compared as they sit in the file (escaped) and
++            // as the rule lists them (raw): either spelling is the default.
++            if (cur == dv || cur == xmlEscape(dv)) {
++                *out = want;
++                return true;
++            }
++        }
++    }
++    return false;
++}
++
++// Fail closed on a rule Nano does not understand (padmerge56 review): an
++// unknown mode, format or path variable, or a malformed values / defaults /
++// players / slots / template / mkdir, refuses the whole rule before any
++// folder or template file is made and before anything is recorded, instead
++// of falling through to add-mode behaviour in a literal ${...} folder.
++bool validRule(const njson::Value& rule) {
++    if (!rule.isObject()) return false;
++    static const char* const kKeys[] = {"file", "format", "mode", "values", "defaults",
++                                        "section", "type", "template", "mkdir", "always",
++                                        "onceFile", "requires", "binds", "separator", "assign",
++                                        "freeKey", "stickClicks", "unique", "players", "slots"};
++    for (const auto& kv : rule.obj) {
++        bool known = false;
++        for (const char* k : kKeys) known = known || kv.first == k;
++        if (!known) return false;
++    }
++    const std::string file = rule.getString("file");
++    if (file.empty() || (file[0] != '/' && file.compare(0, 2, "${") != 0) ||
++        !knownPathVars(file))
++        return false;
++    const std::string format = rule.getString("format", "ini");
++    const std::string mode = rule.getString("mode", "add");
++    auto oneOf = [](const std::string& v, std::initializer_list<const char*> list) {
++        for (const char* x : list)
++            if (v == x) return true;
++        return false;
++    };
++    if (!oneOf(format, {"ini", "retroarch_cfg", "flycast_mapping", "xml_prefs",
++                        "melonds_mapper", "json_keys", "ini_section", "json_players",
++                        "json_slots"}))
++        return false;
++    if (!oneOf(mode, {"add", "append", "ifUnset", "set", "once", "onceIfDefault"})) return false;
++    // Format/mode combinations that mean something; anything else is a
++    // profile bug and is refused rather than guessed at.
++    if (format == "ini_section" || format == "json_players" || format == "json_slots") {
++        if (mode != "onceIfDefault") return false;
++    } else if (format == "json_keys") {
++        if (mode != "once" && mode != "onceIfDefault") return false;
++    } else if (format == "flycast_mapping" || format == "melonds_mapper") {
++        if (mode != "add") return false;
++    }
++    if (const njson::Value* v = rule.find("values")) {
++        if (!v->isObject()) return false;
++        for (const auto& kv : v->obj)
++            if (!kv.second.isString() && !kv.second.isNumber() && !kv.second.isBool()) return false;
++    } else if (format != "flycast_mapping" && format != "melonds_mapper" &&
++               format != "json_players" && format != "json_slots" && !rule.getBool("onceFile")) {
++        return false;
++    }
++    if (mode == "onceIfDefault" && format != "ini_section" && format != "json_players" &&
++        format != "json_slots") {
++        const njson::Value* defaults = rule.find("defaults");
++        const njson::Value* values = rule.find("values");
++        if (!defaults || !defaults->isObject() || !values) return false;
++        for (const auto& kv : values->obj) {
++            const njson::Value* listed = defaults->find(kv.first);
++            if (!listed || !listed->isArray()) return false;
++            for (const auto& d : listed->arr)
++                if (!d.isString() && !d.isNumber() && !d.isBool()) return false;
++        }
++        for (const auto& kv : defaults->obj)
++            if (!values->find(kv.first)) return false;
++    }
++    if (format == "ini_section") {
++        if (rule.getString("section").empty()) return false;
++        const njson::Value* values = rule.find("values");
++        if (!values || !values->isObject() || values->obj.empty()) return false;
++    }
++    if (format == "json_players") {
++        const njson::Value* players = rule.find("players");
++        if (!players || !players->isArray() || players->arr.empty() || players->arr.size() > 16)
++            return false;
++        for (const auto& pl : players->arr)
++            if (!pl.isObject() || pl.getString("descriptor").empty() || pl.getString("name").empty())
++                return false;
++        // No template: a controls file Nano invented would lack Joey64's
++        // button defaults (the first-run hook writes the complete file;
++        // this rule only migrates a file Joey64 or the hook already made).
++        if (!rule.getString("template").empty() || rule.find("mkdir")) return false;
++    }
++    if (format == "json_slots") {
++        const njson::Value* slots = rule.find("slots");
++        if (!slots || !slots->isArray() || slots->arr.empty() || slots->arr.size() > 16)
++            return false;
++        for (const auto& sl : slots->arr)
++            if (!sl.isObject() || sl.getString("mode").empty() || sl.getString("key").empty() ||
++                sl.getString("name").empty())
++                return false;
++    }
++    if (const njson::Value* t = rule.find("template"))
++        if (!t->isString()) return false;
++    if (const njson::Value* m = rule.find("mkdir")) {
++        if (!m->isBool() && !m->isNumber()) return false;
++        if (rule.getString("template").empty()) return false;  // folders only for a file
++    }
++    if (const njson::Value* r = rule.find("requires")) {
++        if (!r->isObject() || !knownPathVars(r->getString("file"))) return false;
++    }
 +    return true;
 +}
 +
@@ -44635,7 +44863,7 @@ index 00000000000..f6c82e95e44
 +    if (!values || !values->isObject()) return false;
 +    const bool sticks = rule.getBool("stickClicks");
 +    const bool freeKey = rule.getBool("freeKey");
-+    const bool once = mode == "once";
++    const bool once = mode == "once" || mode == "onceIfDefault";
 +    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
 +    std::set<std::string> newly;
 +    std::map<std::string, std::string> owned = sticks ? stickOwned(st, t.path) : std::map<std::string, std::string>();
@@ -44718,9 +44946,13 @@ index 00000000000..f6c82e95e44
 +            }
 +        }
 +        std::string v;
-+        if (once ? !onceValue(st, done, kv.first, present, cur, want, &newly, &v)
-+                 : !wantValue(mode, sep, present, cur, want, &v))
-+            continue;
++        const bool decided =
++            mode == "onceIfDefault"
++                ? onceIfDefaultValue(st, done, rule, kv.first, present, cur, want, &newly, &v)
++                : once ? onceValue(st, done, recordKeyFor(rule, kv.first), present, cur, want,
++                                   &newly, &v)
++                       : wantValue(mode, sep, present, cur, want, &v);
++        if (!decided) continue;
 +        if (sticks) owned[kv.first] = v;
 +        const std::string line = kv.first + assign + (quoted ? "\"" + v + "\"" : v);
 +        if (present) {
@@ -44818,7 +45050,7 @@ index 00000000000..f6c82e95e44
 +    if (!readTarget(t, &text)) return false;
 +    const std::string type = rule.getString("type", "string");
 +    const std::string mode = rule.getString("mode", "add");
-+    const bool once = mode == "once" && type != "set";
++    const bool once = (mode == "once" || mode == "onceIfDefault") && type != "set";
 +    const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
 +    std::set<std::string> newly;
 +    const njson::Value* values = rule.find("values");
@@ -44851,13 +45083,18 @@ index 00000000000..f6c82e95e44
 +        if (type == "set") {
 +            if (present) continue;
 +            v = want;
-+        } else if (once ? !onceValue(st, done, xmlEscape(kv.first), present, cur, want, &newly, &v)
-+                        : !wantValue(mode, ",", present, cur, want, &v)) {
++        } else if (mode == "onceIfDefault"
++                       ? !onceIfDefaultValue(st, done, rule, kv.first, present, cur, want,
++                                             &newly, &v)
++                       : once ? !onceValue(st, done, recordKeyFor(rule, kv.first), present, cur,
++                                           want, &newly, &v)
++                              : !wantValue(mode, ",", present, cur, want, &v)) {
 +            continue;
 +        }
 +        if (valueTakenElsewhere(lines, unique, xmlEscape(kv.first), v)) {
 +            ALOGI("hotkeys: %s: %s left unset, its key %s is already bound to something else", t.path.c_str(),
 +                  kv.first.c_str(), v.c_str());
++            newly.erase(recordKeyFor(rule, kv.first));  // not written: not recorded, tried again
 +            continue;
 +        }
 +        const std::string line = type == "string" ? "    <string " + nameAttr + ">" + v + "</string>"
@@ -44879,12 +45116,18 @@ index 00000000000..f6c82e95e44
 +    return ok;
 +}
 +
-+// owner54-6: a JSON object's top-level string keys ("format": "json_keys"), only as "once" (Joey64's
-+// files/video/all.json "shader"). A file that is not a JSON object is left alone; the rest of it is kept.
++// A JSON object's top-level string keys ("format": "json_keys"): "once"
++// (Joey64's files/video/all.json "shader") or "onceIfDefault" (its
++// connecting.json "ask": Never only where it still says Every, or is
++// missing/empty). A file that is not a JSON object is left alone and
++// nothing is recorded, so a file the app later writes properly is still
++// done; the rest of it is kept. A non-string value is the user's: recorded,
++// never replaced.
 +bool applyJsonKeys(Target& t, const njson::Value& rule, const ProvisionState& st) {
 +    std::string text;
 +    njson::Value root;
-+    if (rule.getString("mode") != "once") return false;
++    const std::string mode = rule.getString("mode");
++    if (mode != "once" && mode != "onceIfDefault") return false;
 +    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
 +    const njson::Value* values = rule.find("values");
 +    if (!values || !values->isObject()) return false;
@@ -44896,8 +45139,192 @@ index 00000000000..f6c82e95e44
 +        const njson::Value* cur = root.find(kv.first);
 +        const bool present = cur && cur->isString();
 +        std::string v;
-+        if (!onceValue(st, done, kv.first, present, present ? cur->str : std::string(), want, &newly, &v)) continue;
++        const bool decided =
++            mode == "onceIfDefault"
++                ? onceIfDefaultValue(st, done, rule, kv.first, present,
++                                     present ? cur->str : std::string(), want, &newly, &v)
++                : onceValue(st, done, recordKeyFor(rule, kv.first), present,
++                            present ? cur->str : std::string(), want, &newly, &v);
++        if (!decided) continue;
++        if (cur && !cur->isString()) continue;  // recorded above, value stands
 +        root.set(kv.first) = njson::Value::makeString(v);
++        changed = true;
++    }
++    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
++    const bool ok = !changed || writeLines(t, {njson::serialize(root, true)});
++    if (!newly.empty() && !ok) onceRestore(st, t.path, done);
++    return ok;
++}
++
++// A whole ini section ("format": "ini_section", mode "onceIfDefault":
++// Dolphin's [GCPadN] / [WiimoteN], padmerge56 section 15.3). Written once,
++// and only where the section is missing or holds nothing but Device/Source
++// lines (or already equals the wanted section): a section with bind keys
++// is the user's (or Dolphin's own default binds, whose byte-for-byte
++// migration is deferred to the slots56 phase), so it is recorded and left
++// exactly as it is -- in particular only its Device line is NOT migrated
++// here, whatever earlier drafts claimed. Other sections are kept.
++bool applyIniSection(Target& t, const njson::Value& rule, const ProvisionState& st) {
++    std::string text;
++    if (!readTarget(t, &text)) return false;
++    const std::string section = rule.getString("section");
++    const njson::Value* values = rule.find("values");
++    if (section.empty() || !values || !values->isObject() || values->obj.empty()) return false;
++    const std::set<std::string> done = onceDone(st, t.path);
++    const std::string rec = recordKeyFor(rule, "@section");
++    if (st.sidecar.empty() || done.count(rec)) return false;
++    const bool bom = text.compare(0, 3, kBom) == 0;
++    std::vector<std::string> lines = toLines(bom ? text.substr(3) : text);
++    size_t begin = lines.size(), end = lines.size();
++    for (size_t i = 0; i < lines.size(); i++) {
++        const std::string tr = trim(lines[i]);
++        if (tr.size() < 2 || tr.front() != '[' || tr.back() != ']') continue;
++        if (begin != lines.size()) { end = i; break; }
++        if (tr.substr(1, tr.size() - 2) == section) begin = i;
++    }
++    bool write = begin == lines.size();  // missing section
++    if (!write) {
++        write = true;
++        std::map<std::string, std::string> have;
++        for (size_t i = begin + 1; i < end; i++) {
++            const std::string tr = trim(lines[i]);
++            if (tr.empty() || tr[0] == ';' || tr[0] == '#') continue;
++            const size_t eq = tr.find('=');
++            if (eq == std::string::npos) { write = false; break; }
++            have[trim(tr.substr(0, eq))] = trim(tr.substr(eq + 1));
++        }
++        if (write) {
++            bool onlyDevice = true;
++            bool equals = have.size() == values->obj.size();
++            for (const auto& kv : have) {
++                if (kv.first != "Device" && kv.first != "Source") onlyDevice = false;
++                const njson::Value* want = values->find(kv.first);
++                if (!want || valueText(*want) != kv.second) equals = false;
++            }
++            write = onlyDevice && !equals;
++            if (equals) write = false;  // already ours: record, no rewrite
++        }
++    }
++    std::set<std::string> newly{rec};
++    if (!onceRecordAll(st, t.path, done, newly)) return false;
++    if (!write) return true;
++    std::vector<std::string> sectionLines;
++    sectionLines.push_back("[" + section + "]");
++    for (const auto& kv : values->obj)
++        sectionLines.push_back(kv.first + " = " + valueText(kv.second));
++    std::vector<std::string> out;
++    if (begin == lines.size()) {
++        out = lines;
++        if (!out.empty() && !trim(out.back()).empty()) out.push_back("");
++        out.insert(out.end(), sectionLines.begin(), sectionLines.end());
++    } else {
++        out.insert(out.end(), lines.begin(), lines.begin() + begin);
++        out.insert(out.end(), sectionLines.begin(), sectionLines.end());
++        out.insert(out.end(), lines.begin() + end, lines.end());
++    }
++    if (bom) {
++        if (out.empty()) out.push_back("");
++        out[0] = kBom + out[0];
++    }
++    const bool ok = writeLines(t, out);
++    if (!ok) onceRestore(st, t.path, done);
++    return ok;
++}
++
++// Joey64's files/controls/all.json ("format": "json_players", mode
++// "onceIfDefault", padmerge56 section 15.7): each player still on the
++// built-in pad (player 1) or on none (players 2-4), or missing from the
++// list, is bound to its Thimsy Player slot by descriptor; a player the
++// user set to another pad keeps it. Buttons, stick and unknown fields are
++// preserved. Recorded per player either way. A missing or unparsable file
++// is left alone and nothing recorded (no template: see validRule).
++bool applyJsonPlayers(Target& t, const njson::Value& rule, const ProvisionState& st) {
++    std::string text;
++    njson::Value root;
++    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
++    const njson::Value* players = rule.find("players");
++    if (!players || !players->isArray()) return false;
++    njson::Value* list = nullptr;
++    for (auto& kv : root.obj)
++        if (kv.first == "players") list = &kv.second;
++    if (!list) {
++        root.set("players") = njson::Value::makeArray();
++        for (auto& kv : root.obj)
++            if (kv.first == "players") list = &kv.second;
++    }
++    if (!list || !list->isArray()) return false;
++    const std::set<std::string> done = onceDone(st, t.path);
++    std::set<std::string> newly;
++    bool changed = false;
++    for (size_t i = 0; i < players->arr.size(); ++i) {
++        const std::string rec = recordKeyFor(rule, "player" + std::to_string(i + 1));
++        if (st.sidecar.empty() || done.count(rec)) continue;
++        newly.insert(rec);
++        while (list->arr.size() <= i) list->arr.push_back(njson::Value::makeObject());
++        njson::Value& entry = list->arr[i];
++        if (!entry.isObject()) continue;  // recorded, left as the user/app made it
++        const njson::Value* dev = entry.find("device");
++        std::string kind, descriptor;
++        if (dev && dev->isObject()) {
++            kind = dev->getString("kind");
++            descriptor = dev->getString("descriptor");
++        } else if (dev && dev->isString()) {
++            kind = dev->str;
++        }
++        const bool fillable = !dev || dev->isNull() || kind == "none" ||
++                              (i == 0 && kind == "builtin") ||
++                              (kind == "pad" && descriptor.empty());
++        if (!fillable) continue;
++        njson::Value device = njson::Value::makeObject();
++        device.set("kind") = njson::Value::makeString("pad");
++        device.set("descriptor") = njson::Value::makeString(players->arr[i].getString("descriptor"));
++        device.set("name") = njson::Value::makeString(players->arr[i].getString("name"));
++        entry.set("device") = device;
++        changed = true;
++    }
++    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
++    const bool ok = !changed || writeLines(t, {njson::serialize(root, true)});
++    if (!newly.empty() && !ok) onceRestore(st, t.path, done);
++    return ok;
++}
++
++// hakuX's files/controllers.json ("format": "json_slots", mode
++// "onceIfDefault", padmerge56 section 15.8): each slot still in "auto"
++// mode (or missing) is bound to its Thimsy Player slot; "device" and
++// "off" slots, and unknown fields, stay. The rule's template is the
++// complete four-slot file, made by provisionFile when the file is missing;
++// an existing unparsable file is left alone and nothing recorded.
++// Recorded per slot either way.
++bool applyJsonSlots(Target& t, const njson::Value& rule, const ProvisionState& st) {
++    std::string text;
++    njson::Value root;
++    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
++    const njson::Value* slots = rule.find("slots");
++    if (!slots || !slots->isArray()) return false;
++    njson::Value* list = nullptr;
++    for (auto& kv : root.obj)
++        if (kv.first == "slots") list = &kv.second;
++    if (!list) {
++        root.set("slots") = njson::Value::makeArray();
++        for (auto& kv : root.obj)
++            if (kv.first == "slots") list = &kv.second;
++    }
++    if (!list || !list->isArray()) return false;
++    const std::set<std::string> done = onceDone(st, t.path);
++    std::set<std::string> newly;
++    bool changed = false;
++    for (size_t i = 0; i < slots->arr.size(); ++i) {
++        const std::string rec = recordKeyFor(rule, "slot" + std::to_string(i + 1));
++        if (st.sidecar.empty() || done.count(rec)) continue;
++        newly.insert(rec);
++        while (list->arr.size() <= i) list->arr.push_back(njson::Value::makeObject());
++        njson::Value& entry = list->arr[i];
++        if (!entry.isObject()) continue;
++        const std::string mode = entry.getString("mode");
++        if (!mode.empty() && mode != "auto") continue;  // device/off: the user's
++        entry.set("mode") = njson::Value::makeString(slots->arr[i].getString("mode"));
++        entry.set("key") = njson::Value::makeString(slots->arr[i].getString("key"));
++        entry.set("name") = njson::Value::makeString(slots->arr[i].getString("name"));
 +        changed = true;
 +    }
 +    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
@@ -45245,7 +45672,7 @@ index 00000000000..f6c82e95e44
 +    for (const auto& rule : rules->arr) {
 +        if (!hotkeysOn && !rule.getBool("always")) continue;
 +        if (!onlyUnder.empty() && rule.getString("file").compare(0, onlyUnder.size(), onlyUnder) != 0) continue;
-+        const std::string file = expandPath(rule.getString("file"));
++        const std::string file = expandProvisionPath(rule.getString("file"));
 +        if (file.empty()) continue;   // ${azahar} with no user folder yet
 +        for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig)) {
 +            // Dolphin's moved folders are links to the card: written there, by the card's own path.
@@ -45690,7 +46117,7 @@ index 00000000000..f6c82e95e44
 +    const njson::Value* req = rule.find("requires");
 +    if (!req) return true;
 +    // Raw, not through shared storage's FUSE (which may still be mounting at a launch).
-+    const std::string file = nanora::raRawPath(expandPath(req->getString("file")));
++    const std::string file = nanora::raRawPath(expandProvisionPath(req->getString("file")));
 +    const std::string want = trim(req->getString("line"));
 +    const std::string part = req->getString("contains");
 +    Target t;
@@ -45717,7 +46144,14 @@ index 00000000000..f6c82e95e44
 +}
 +
 +void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& state) {
-+    const bool onceRule = rule.getString("mode") == "once" || rule.getBool("onceFile");
++    // Fail closed before anything is made or recorded (padmerge56 review):
++    // a rule Nano does not understand creates no folder, no template file
++    // and no sidecar record.
++    if (!validRule(rule)) {
++        ALOGW("hotkeys: %s: provision rule not understood; left alone", path.c_str());
++        return;
++    }
++    const bool onceRule = ruleRecordsOnce(rule);
 +    // Done already: not even its "requires" file is read again (shared storage, at every launch). The record is
 +    // never cleared by a missing file (review round 3: at boot app data and storage are not mounted yet, and a
 +    // card can be out, so "missing" would re-force the setting over the user's pick): after a Clear Data or a
@@ -45760,10 +46194,13 @@ index 00000000000..f6c82e95e44
 +    if (onceFile) return;
 +    const std::string format = rule.getString("format", "ini");
 +    if (format == "ini" || format == "retroarch_cfg") applyLines(t, rule, state);
++    else if (format == "ini_section") applyIniSection(t, rule, state);
 +    else if (format == "flycast_mapping") applyFlycast(t, rule);
 +    else if (format == "xml_prefs") applyXmlPrefs(t, rule, state);
 +    else if (format == "melonds_mapper") applyMelonds(t, rule, state);
 +    else if (format == "json_keys") applyJsonKeys(t, rule, state);
++    else if (format == "json_players") applyJsonPlayers(t, rule, state);
++    else if (format == "json_slots") applyJsonSlots(t, rule, state);
 +    else ALOGW("hotkeys: %s: unknown provision format %s", path.c_str(), format.c_str());
 +}
 +
@@ -45771,10 +46208,10 @@ index 00000000000..f6c82e95e44
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..4ea9b28dac6
+index 00000000000..a5ca3f66ab7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,161 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -45923,7 +46360,15 @@ index 00000000000..4ea9b28dac6
 +// /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 +bool isCardEmulatorFolder(const std::string& path);
 +
-+// One provision rule on the settings file at `path`.
++// A rule file path with its variables expanded (${sdcard}, ${azahar},
++// ${flycast}, ${ra_autoconfig}); "" for an unknown variable or ${azahar}
++// with no user folder yet, so the rule waits and never writes a literal
++// ${...} path. Exposed for the host tests.
++std::string expandProvisionPath(const std::string& path);
++
++// One provision rule on the settings file at `path`. A rule Nano does not
++// understand (unknown mode/format/variable, malformed values/defaults/
++// players/slots) is refused whole: no folder, template or record is made.
 +void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& st = ProvisionState());
 +
 +}  // namespace nanohotkeys
@@ -279350,10 +279795,10 @@ index 00000000000..1aba9eeae54
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
 new file mode 100644
-index 00000000000..c5e5d401d9d
+index 00000000000..dad6fbccce9
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyHotkeyController.java
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,584 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -279450,6 +279895,17 @@ index 00000000000..c5e5d401d9d
 +    private final Map<String, Boolean> mToggles = new HashMap<>();
 +    private volatile int mHeldKey;   // a key_hold key that is down, or 0
 +    private String mHeldAction;
++    // "inject_device": "player1" (M64Plus FZ only, padmerge56 section 15.6):
++    // injected keys carry Thimsy Player 1's device id, because M64Plus FZ's
++    // player map drives a player only from a mapped device and the virtual
++    // keyboard is no player there. mInjectDevice is the device the current
++    // run() sends from; a tap/hold captures it at key-down so its key-up
++    // comes from the same device even if the app or profile changes.
++    // VIRTUAL_KEYBOARD when the profile does not ask, or the slot device is
++    // absent (logged; the key then does what it did before player slots).
++    private int mInjectDevice = KeyCharacterMap.VIRTUAL_KEYBOARD;
++    private int mHeldDevice = KeyCharacterMap.VIRTUAL_KEYBOARD;
++    static final String PLAYER1_DESCRIPTOR = "13295b2d080291d8e751f037f844c0226cd17f35";
 +
 +    // A tapped key is held this long before its key-up. An emulator that samples its key state once
 +    // a frame never sees a press whose down and up land in the same poll (RetroArch's
@@ -279506,7 +279962,8 @@ index 00000000000..c5e5d401d9d
 +        mHeldKey = 0;
 +        if (mHeldAction != null) mToggles.put(mHeldAction, false);
 +        mHeldAction = null;
-+        injectKey(key, 0, false);
++        injectKey(key, 0, false, 0, mHeldDevice);
++        mHeldDevice = KeyCharacterMap.VIRTUAL_KEYBOARD;
 +    }
 +
 +    void onAction(String action) {
@@ -279529,6 +279986,7 @@ index 00000000000..c5e5d401d9d
 +        }
 +        Slog.i(TAG, action + " -> " + pkg + " (" + (profile != null ? profile.optString("id") : "-")
 +                + ", " + spec.optString("driver", "exit") + ")");
++        mInjectDevice = injectDeviceFor(profile);
 +        run(spec, action, pkg);
 +    }
 +
@@ -279560,8 +280018,9 @@ index 00000000000..c5e5d401d9d
 +                if (!on) {
 +                    mHeldKey = key;
 +                    mHeldAction = action;
++                    mHeldDevice = mInjectDevice;
 +                    mToggles.put(action, true);
-+                    injectKey(key, 0, true);
++                    injectKey(key, 0, true, 0, mHeldDevice);
 +                }
 +                break;
 +            }
@@ -279672,17 +280131,20 @@ index 00000000000..c5e5d401d9d
 +    // modifiers' downs and every key-up keep 0.
 +    private void tap(int key, int meta, int repeat) {
 +        if (key == KeyEvent.KEYCODE_UNKNOWN) return;
++        final int device = mInjectDevice;
 +        releaseTap(key);
 +        final int[] mods = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SHIFT_LEFT,
 +                KeyEvent.KEYCODE_ALT_LEFT};
 +        final int[] bits = {KeyEvent.META_CTRL_ON, KeyEvent.META_SHIFT_ON, KeyEvent.META_ALT_ON};
-+        for (int i = 0; i < mods.length; i++) if ((meta & bits[i]) != 0) injectKey(mods[i], meta, true);
-+        injectKey(key, meta, true, repeat);
++        for (int i = 0; i < mods.length; i++) {
++            if ((meta & bits[i]) != 0) injectKey(mods[i], meta, true, 0, device);
++        }
++        injectKey(key, meta, true, repeat, device);
 +        final Runnable up = () -> {
 +            mTapUps.remove(key);
-+            injectKey(key, meta, false);
++            injectKey(key, meta, false, 0, device);
 +            for (int i = mods.length - 1; i >= 0; i--) {
-+                if ((meta & bits[i]) != 0) injectKey(mods[i], 0, false);
++                if ((meta & bits[i]) != 0) injectKey(mods[i], 0, false, 0, device);
 +            }
 +        };
 +        mTapUps.put(key, up);
@@ -279721,7 +280183,7 @@ index 00000000000..c5e5d401d9d
 +        final long gap = Math.max(0, Math.min(spec.optLong("gap_ms", SEQUENCE_GAP_MS), 5000));
 +        final boolean idle = mSeqSteps.isEmpty();
 +        for (int i = 0; i < codes.length; i++) {
-+            mSeqSteps.add(new long[] {codes[i], meta, i == 0 && idle ? 0 : gap});
++            mSeqSteps.add(new long[] {codes[i], meta, i == 0 && idle ? 0 : gap, mInjectDevice});
 +        }
 +        mSeqPkg = pkg;
 +        if (idle) {
@@ -279746,6 +280208,7 @@ index 00000000000..c5e5d401d9d
 +        }
 +        mSeqPaused = false;
 +        final long[] step = mSeqSteps.poll();
++        mInjectDevice = step.length > 3 ? (int) step[3] : KeyCharacterMap.VIRTUAL_KEYBOARD;
 +        tap((int) step[0], (int) step[1]);
 +        final long[] next = mSeqSteps.peek();
 +        if (next != null) mHandler.postDelayed(mSeqNext, next[2]);
@@ -279829,15 +280292,37 @@ index 00000000000..c5e5d401d9d
 +        up.run();
 +    }
 +
-+    private static void injectKey(int key, int meta, boolean down) {
-+        injectKey(key, meta, down, 0);
++    // The device a profile's injected keys come from: Thimsy Player 1's
++    // slot device for "inject_device": "player1" (matched by its fixed
++    // descriptor, else by name and 045e:0b13), the virtual keyboard for
++    // every other profile and when no slot device is present.
++    private int injectDeviceFor(JSONObject profile) {
++        if (profile == null || !"player1".equals(profile.optString("inject_device"))) {
++            return KeyCharacterMap.VIRTUAL_KEYBOARD;
++        }
++        final InputManager im = InputManager.getInstance();
++        if (im != null) {
++            for (int id : im.getInputDeviceIds()) {
++                final InputDevice dev = im.getInputDevice(id);
++                if (dev == null) continue;
++                if (PLAYER1_DESCRIPTOR.equals(dev.getDescriptor())
++                        || ("Thimsy Player 1".equals(dev.getName())
++                                && dev.getVendorId() == 0x045e && dev.getProductId() == 0x0b13)) {
++                    return id;
++                }
++            }
++        }
++        Slog.w(TAG, "inject_device player1: no Thimsy Player 1 device; virtual keyboard");
++        return KeyCharacterMap.VIRTUAL_KEYBOARD;
 +    }
 +
-+    private static void injectKey(int key, int meta, boolean down, int repeat) {
++    private static void injectKey(int key, int meta, boolean down, int repeat, int deviceId) {
 +        final long now = SystemClock.uptimeMillis();
 +        final KeyEvent ev = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP,
-+                key, down ? repeat : 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM,
-+                InputDevice.SOURCE_KEYBOARD);
++                key, down ? repeat : 0, meta, deviceId, 0, KeyEvent.FLAG_FROM_SYSTEM,
++                deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD
++                        ? InputDevice.SOURCE_KEYBOARD
++                        : InputDevice.SOURCE_GAMEPAD);
 +        InputManager.getInstance().injectInputEvent(ev, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC);
 +    }
 +
@@ -279884,6 +280369,20 @@ index 00000000000..c5e5d401d9d
 +        }
 +    }
 +}
++diff --git a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java b/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
++index 8f4da32a70c..cf01c7ec8f5 100644
++--- a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
++++ b/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
++@@ -763,6 +763,18 @@ public interface WindowManagerPolicy extends WindowManagerPolicyConstants {
++      */
++     void setTopFocusedDisplay(int displayId);
++ 
++    /**
++     * GammaOS: briefly marks the screen that just took the controller in dual screen mode
++     * (sys.gammaos.nano.focus.notice, set by Nano).
++     */
++    default void showNanoControllerNotice(int displayId) {}
++
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java b/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
 index 8f4da32a70c..cf01c7ec8f5 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
@@ -316957,9 +317456,10 @@ index 8613d216777..049d3ccebb4 100644
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
 new file mode 100644
+index 00000000000..1927e9fc305
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
-@@ -0,0 +1,590 @@
+@@ -0,0 +1,587 @@
 +// Merge Controllers and player numbers: which player every controller is.
 +// player_slots_plan.md §5 (owner56-1, req 6/7/8/13, Q6/Q7/Q8), extending the
 +// linux-next OA-76/OA-77 planner. Header only and plain C++, so Nano (the
@@ -317013,7 +317513,11 @@ new file mode 100644
 +//   - Defensive (§5.10, T-M5): if no built-in member is present, isFree(1)
 +//     counts slot 1 as free while it has no member at all, in both Merge
 +//     modes, so the first external takes slot 1 alone; the Merge toggle
-+//     then moves nobody into or out of slot 1. This is a fault state (a
++//     then moves nobody into or out of slot 1. When the built-in member
++//     does arrive under Merge Off, an automatic external in slot 1 is
++//     displaced to the lowest free number from 2 (or waits), as on
++//     Merge On -> Off; a hand-set Player 1 external stays, and under
++//     Merge On the automatic external simply becomes the merged pad. This is a fault state (a
 +//     profile that does not name its built-in pad), not a configuration.
 +//   - Boot (§5.8): arriveBoot() plans the built-in member first, then
 +//     externals sorted by (bus: USB before Bluetooth, phys, uniq), so the
@@ -317029,9 +317533,12 @@ new file mode 100644
 +//     is Part of the old player then Join of the new one (or Wait); a
 +//     departure is Part (player 0 for a waiting controller).
 +//
-+// The Merge Controllers setting is one key, kMergeKey, on unless set to 0
-+// (OA-77 F3). The older persist.gammaos.gamepad.merge stays retired:
-+// nothing reads it, so a value an older build left there does not count.
++// The Merge Controllers setting is kMergeKey, on unless set to 0 (OA-77 F3).
++// Until that key is stored (non-empty), readers fall back to the older
++// persist.gammaos.gamepad.merge (design section 14), so a stored Off from an
++// older build carries over; gammapad copies old to new at start (phase 6,
++// not in this header). A non-empty new key wins even when unrecognised
++// (then the default applies), because it has been stored.
 +#pragma once
 +
 +#include <algorithm>
@@ -317050,6 +317557,7 @@ new file mode 100644
 +// Merge Controllers ("1" on, "0" off; unset: on). Name proposed (OA-77 F3),
 +// after the External Controllers sub-section it lives in.
 +inline constexpr const char* kMergeKey = "persist.gammaos.gamepad.merge_external";
++inline constexpr const char* kMergeOldKey = "persist.gammaos.gamepad.merge";
 +inline constexpr bool kMergeDefault = true;
 +// Players 1..16 (owner56-1 req 6; was 8). A 17th controller waits (Q8).
 +inline constexpr int kMaxPlayers = 16;
@@ -317072,7 +317580,9 @@ new file mode 100644
 +// unset).
 +template <class Get>
 +bool mergeOn(Get&& get) {
-+    return boolValue(std::string(get(std::string(kMergeKey))), kMergeDefault);
++    std::string v(get(std::string(kMergeKey)));
++    if (v.empty()) v = std::string(get(std::string(kMergeOldKey)));
++    return boolValue(v, kMergeDefault);
 +}
 +
 +// The lowest number the External Controllers picker offers: Player 1 in
@@ -317114,38 +317624,6 @@ new file mode 100644
 +        return a.id < b.id;
 +    });
 +    return members;
-+}
-+
-+// A reassignment preview for the picker: players holds every connected
-+// external controller's number (id to number, 0 = waiting; the built-in
-+// member is not in the map). Returns the numbers after `id` takes `player`
-+// (1..16, overlap: nobody else moves; 0 = Automatic: the lowest free
-+// number, its own counting as free only if unshared, 0 if none). Nothing
-+// (no change) for an unknown id, a number outside 0..kMaxPlayers, or the
-+// number it already has. Pure: PlayerPlan::assign makes its changes from
-+// the same rule, and Nano shows this answer at once. The manual mark is
-+// not in the map, so assign() marking a same-number controller manual has
-+// no preview here.
-+inline std::optional<std::map<int, int>> reassigned(const std::map<int, int>& players, int id,
-+                                                     int player, bool merge) {
-+    auto self = players.find(id);
-+    if (self == players.end() || player < 0 || player > kMaxPlayers) return std::nullopt;
-+    int target = player;
-+    if (player == 0) {  // Automatic
-+        target = 0;
-+        for (int n = 1; n <= kMaxPlayers; ++n) {
-+            bool taken = false;
-+            for (const auto& p : players) taken = taken || (p.first != id && p.second == n);
-+            if (!taken && (n > 1 || merge)) {
-+                target = n;
-+                break;
-+            }
-+        }
-+    }
-+    if (target == self->second) return std::nullopt;
-+    std::map<int, int> out = players;
-+    out[id] = target;
-+    return out;
 +}
 +
 +// The players of the controllers, as they come, go, are reassigned and the
@@ -317262,6 +317740,24 @@ new file mode 100644
 +            m.manual = false;
 +            members_.push_back(std::move(m));
 +            out.push_back({Change::Kind::Join, members_.back().id, kBuiltIn});
++            if (!merge_) {
++                // Defensive return under Merge Off (M1): an automatic external
++                // that took slot 1 while no built-in member was present may
++                // not keep sharing it; only a hand-set Player 1 external may.
++                // Displace it exactly as Merge On -> Off does, and remember
++                // it as the merged pad so Merge On can bring it back.
++                auto it = std::find_if(members_.begin(), members_.end(), [](const Member& x) {
++                    return !x.builtIn && !x.manual && x.player == kBuiltIn;
++                });
++                if (it != members_.end()) {
++                    lastMerged_ = it->id;
++                    int target = 0;
++                    for (int n = kBuiltIn + 1; n <= kMaxPlayers; ++n) {
++                        if (isFree(n)) { target = n; break; }
++                    }
++                    move(it, target, out);
++                }
++            }
 +            promoteWaiting(out);
 +            return out;
 +        }
@@ -317534,9 +318030,10 @@ new file mode 100644
 +// The exact reassignment preview, from the connected members in arrival
 +// order (PlayerPlan::members()): the numbers after assign(id, player),
 +// waiting-pad promotion included, or nothing if the assignment changes no
-+// number. Prefer this over the map form above, which cannot see arrival
-+// order (which waiting pad is earliest) or the built-in member (slot 1's
-+// defensive rule).
++// number. There is deliberately no map-only form: a bare id-to-player map
++// cannot see arrival order (which waiting pad is earliest), manual marks,
++// or whether slot 1 holds the built-in member or is defensively empty, so
++// such a preview would be wrong in exactly those cases (M2).
 +inline std::optional<std::map<int, int>> reassigned(const std::vector<Member>& members, int id,
 +                                                     int player, bool merge) {
 +    PlayerPlan plan(merge);
@@ -317552,19 +318049,20 @@ new file mode 100644
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
 new file mode 100644
+index 00000000000..319b40bf736
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
-@@ -0,0 +1,656 @@
+@@ -0,0 +1,747 @@
 +// Merge Controllers and player numbers (NanoPadMerge.h, player_slots_plan.md
 +// §5) on the shared cases (cases.json, T-M1..T-M19 and T-M22 in §20.1) that
 +// gammapad's and thimsy-padd's suites run too, plus direct checks of the
 +// parts a table cannot say (boot-order and sleep/wake permutations, the
 +// reassignment preview, accessors, bounds).
 +//
-+// Standalone host test, no test framework: build and run with
-+//   g++ -std=c++17 -Wall -Wextra NanoPadMerge_test.cpp -o NanoPadMerge_test
-+//   ./NanoPadMerge_test [path/to/cases.json]   (default: cases.json)
-+// Exit status is non-zero if any check fails.
++// A gammaos_nano_unit_tests test (test/unit/*_test.cpp glob): GoogleTest
++// provides main; the shared cases are test/fixtures/players/cases.json,
++// found through nano_test_util.h. The repo's test_padmerge56.py also builds
++// it on the host with the nano_gtest stand-in.
 +
 +#include <algorithm>
 +#include <cstdio>
@@ -317575,7 +318073,10 @@ new file mode 100644
 +#include <utility>
 +#include <vector>
 +
++#include <gtest/gtest.h>
++
 +#include "NanoPadMerge.h"
++#include "nano_test_util.h"
 +
 +using namespace android::padmerge;
 +
@@ -317918,8 +318419,8 @@ new file mode 100644
 +    std::printf("shared cases: %zu cases, %d steps\n", list->arr.size(), steps);
 +}
 +
-+// One key, on unless set to 0; the retired persist.gammaos.gamepad.merge is
-+// never read.
++// Section 14: the new key wins when stored (non-empty, even garbage);
++// while it is unset, the older key is read as the fallback.
 +void mergeKeyCases(const Value& doc) {
 +    const Value* list = doc.find("merge_on");
 +    CHECK(list && list->type == Value::Type::Arr && !list->arr.empty());
@@ -317927,18 +318428,20 @@ new file mode 100644
 +    for (const Value& c : list->arr) {
 +        std::map<std::string, std::string> store;
 +        store[kMergeKey] = c.getString("value");
-+        // The retired key, made from the new one so that no literal names it.
-+        const std::string key = kMergeKey;
-+        store[key.substr(0, key.size() - std::string("_external").size())] =
-+            c.getString("old_value");
++        store[kMergeOldKey] = c.getString("old_value");
 +        std::vector<std::string> read;
 +        auto get = [&](const std::string& k) {
 +            read.push_back(k);
 +            return store[k];
 +        };
 +        CHECK_EQ(mergeOn(get), c.getBool("want"));
-+        CHECK_EQ(read.size(), std::size_t(1));
 +        CHECK_EQ(read.empty() ? std::string() : read[0], std::string(kMergeKey));
++        if (c.getString("value").empty()) {
++            CHECK_EQ(read.size(), std::size_t(2));
++            CHECK_EQ(read.size() > 1 ? read[1] : std::string(), std::string(kMergeOldKey));
++        } else {
++            CHECK_EQ(read.size(), std::size_t(1));  // stored: old key never read
++        }
 +    }
 +}
 +
@@ -318096,24 +318599,92 @@ new file mode 100644
 +        CHECK_EQ(plan.playerOf(1), 1);
 +    }
 +
-+    // The reassignment preview: overlap, Automatic, waiting, refusals.
++    // The reassignment preview (members in arrival order): overlap,
++    // Automatic, waiting promotion, refusals. No map-only form exists (M2):
++    // it could not tell the earliest waiting pad, or a defensive slot 1.
 +    {
-+        const std::map<int, int> players{{10, 1}, {11, 2}, {12, 3}};
-+        auto overlap = reassigned(players, 12, 2, true);
++        PlayerPlan plan;
++        plan.arrive(builtIn());
++        plan.arrive(ext(10));  // merged 1
++        plan.arrive(ext(11));  // 2
++        plan.arrive(ext(12));  // 3
++        auto overlap = reassigned(plan.members(), 12, 2, true);
 +        CHECK(overlap.has_value());
 +        CHECK_EQ(overlap->at(12), 2);
 +        CHECK_EQ(overlap->at(11), 2);  // holder unmoved, no swap
-+        auto p1off = reassigned(players, 11, 1, false);
++        auto p1off = reassigned(plan.members(), 11, 1, false);
 +        CHECK(p1off.has_value() && p1off->at(11) == 1);
-+        CHECK(!reassigned(players, 11, 17, true).has_value());
-+        CHECK(!reassigned(players, 99, 3, true).has_value());
-+        CHECK(!reassigned(players, 11, 2, true).has_value());  // already there
-+        const std::map<int, int> gap{{10, 1}, {11, 5}};
-+        auto automatic = reassigned(gap, 11, 0, true);
++        CHECK(!reassigned(plan.members(), 11, 17, true).has_value());
++        CHECK(!reassigned(plan.members(), 99, 3, true).has_value());
++        CHECK(!reassigned(plan.members(), 11, 2, true).has_value());  // already there
++        CHECK(!reassigned(plan.members(), 1, 3, true).has_value());   // built-in
++    }
++    {
++        // Automatic with a gap, and a waiting pad promoted into the freed
++        // sole-occupied number (earliest waiting first, by arrival order).
++        PlayerPlan plan;
++        plan.arrive(builtIn());
++        plan.arrive(ext(10));
++        plan.arrive(ext(11));
++        plan.assign(11, 5);
++        auto automatic = reassigned(plan.members(), 11, 0, true);
 +        CHECK(automatic.has_value() && automatic->at(11) == 2);
-+        const std::map<int, int> waiting{{10, 1}, {11, 0}};
-+        auto promoted = reassigned(waiting, 11, 0, true);
-+        CHECK(promoted.has_value() && promoted->at(11) == 2);
++        PlayerPlan full;
++        full.arrive(builtIn());
++        for (int id = 10; id < 26; ++id) full.arrive(ext(id));
++        full.arrive(ext(30));  // waits, earliest
++        full.arrive(ext(31));  // waits behind it
++        auto promoted = reassigned(full.members(), 11, 0, true);
++        // 11 was player 2 sole; Automatic keeps 2 (lowest free counting its
++        // own), so no move and nobody promoted.
++        CHECK(!promoted.has_value());
++        auto moved = reassigned(full.members(), 11, 3, true);
++        CHECK(moved.has_value() && moved->at(11) == 3 && moved->at(30) == 2 &&
++              moved->at(31) == 0);
++    }
++
++    // M1: the built-in member returns while Merge is Off and an automatic
++    // external holds defensive slot 1: it is displaced, a hand-set Player 1
++    // external stays, and Merge On brings the displaced pad back.
++    {
++        PlayerPlan plan(false);
++        plan.arrive(ext(10));  // defensive slot 1
++        plan.arrive(ext(11));  // 2
++        CHECK_EQ(plan.playerOf(10), 1);
++        plan.arrive(builtIn());
++        CHECK_EQ(plan.playerOf(1), 1);
++        CHECK_EQ(plan.playerOf(10), 3);  // lowest free from 2 (11 has 2)
++        CHECK_EQ(plan.playerOf(11), 2);
++        CHECK(!plan.merged().has_value());
++        plan.setMerge(true);
++        CHECK_EQ(plan.playerOf(10), 1);  // the displaced pad rejoins
++        CHECK_EQ(plan.merged().value_or(-1), 10);
++    }
++    {
++        PlayerPlan plan(false);
++        plan.arrive(ext(10));
++        plan.assign(10, 1);  // hand-set Player 1
++        plan.arrive(builtIn());
++        CHECK_EQ(plan.playerOf(10), 1);
++        CHECK(plan.manualOf(10));
++    }
++    {
++        // Merge On: the automatic external simply becomes the merged pad.
++        PlayerPlan plan(true);
++        plan.arrive(ext(10));
++        plan.arrive(builtIn());
++        CHECK_EQ(plan.playerOf(10), 1);
++        CHECK_EQ(plan.merged().value_or(-1), 10);
++    }
++    {
++        // Merge Off with 2..16 full: the displaced pad waits.
++        PlayerPlan plan(false);
++        for (int id = 10; id < 26; ++id) plan.arrive(ext(id));
++        CHECK_EQ(plan.playerOf(10), 1);
++        plan.arrive(builtIn());
++        CHECK_EQ(plan.playerOf(1), 1);
++        CHECK_EQ(plan.playerOf(10), 0);
++        CHECK(plan.isWaiting(10));
 +    }
 +}
 +
@@ -318187,37 +318758,56 @@ new file mode 100644
 +    CHECK_EQ(permutations, 6);
 +}
 +
-+}  // namespace
-+
-+int main(int argc, char** argv) {
-+    const std::string path = argc > 1 ? argv[1] : "cases.json";
++Value loadCases() {
++    const std::string path = nanotest::fixture("players/cases.json");
 +    std::ifstream f(path, std::ios::binary);
-+    if (!f) {
-+        std::printf("cannot open %s (pass the cases.json path)\n", path.c_str());
-+        return 2;
-+    }
++    EXPECT_TRUE(f.good()) << path;
 +    std::ostringstream ss;
 +    ss << f.rdbuf();
 +    Value doc;
-+    if (!parseJson(ss.str(), &doc)) {
-+        std::printf("%s: not valid JSON\n", path.c_str());
-+        return 2;
-+    }
-+    sharedCases(doc);
-+    mergeKeyCases(doc);
++    EXPECT_TRUE(parseJson(ss.str(), &doc)) << path;
++    return doc;
++}
++
++}  // namespace
++
++TEST(NanoPadMerge, SharedCases) {
++    const int before = gFailures;
++    sharedCases(loadCases());
++    EXPECT_EQ(gFailures, before);
++}
++
++TEST(NanoPadMerge, MergeKeyFallback) {
++    const int before = gFailures;
++    mergeKeyCases(loadCases());
++    EXPECT_EQ(gFailures, before);
++}
++
++TEST(NanoPadMerge, DirectChecks) {
++    const int before = gFailures;
 +    directChecks();
++    EXPECT_EQ(gFailures, before);
++}
++
++TEST(NanoPadMerge, BootOrderPermutations) {
++    const int before = gFailures;
 +    bootOrderPermutations();
++    EXPECT_EQ(gFailures, before);
++}
++
++TEST(NanoPadMerge, SleepWakePermutations) {
++    const int before = gFailures;
 +    sleepWakePermutations();
-+    std::printf("%d checks, %d failures\n", gChecks, gFailures);
-+    return gFailures == 0 ? 0 : 1;
++    EXPECT_EQ(gFailures, before);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json
 new file mode 100644
+index 00000000000..56fce3c1685
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json
-@@ -0,0 +1,719 @@
+@@ -0,0 +1,722 @@
 +{
-+  "note": "Player numbers and Merge Controllers (NanoPadMerge.h padmerge::PlayerPlan; player_slots_plan.md section 5, owner56-1, Q6/Q7/Q8): 16 players; the built-in controls are always player 1 (req 13); merge on (the default) one automatic external joins slot 1, merge off externals number from 2; an arrival takes its remembered number from this boot (hand-set: back even if taken, shared, still manual, Q6; automatic: back only if free, Q7; consumed either way, at most 64 keys, oldest forgotten), else the lowest free number, else it waits (player 0) until a number frees; a departure frees only its own number and renumbers nobody; reassignment is Player 1..16 in both merge modes with overlap (no swap) or 0 = Automatic (lowest free now, manual mark dropped); the merge toggle moves only the merged pad / the last merged or earliest automatic external; with no built-in member the first external takes slot 1 in both modes and the toggle moves nobody (defensive, 5.10); new_boot forgets every remembered number. NanoPadMerge_test runs this table on the header; gammapad and thimsy-padd suites run the same cases. A case starts with merge on unless \"merge\": false, and no controllers. Steps: arrive (id, key, built_in), arrive_boot (members with bus 0=USB 1=Bluetooth 2=other, phys, uniq), restore (id, key, built_in, player, manual: a gammapad restart), remember (key, player, manual: a seen line), promote (waiting pads take free numbers, after a bulk restore), leave (id), assign (id, player; 0 = Automatic), merge (on), new_boot. want: the changes in order, [kind, id, player] with kind join/part/wait. players: every connected member afterwards, earliest first, [id, player, manual]. merged: the automatic external in slot 1, or -1. merge_on: the Merge Controllers key value (and the retired key value) and whether the pads merge.",
++  "note": "Player numbers and Merge Controllers (NanoPadMerge.h padmerge::PlayerPlan; player_slots_plan.md section 5, owner56-1, Q6/Q7/Q8): 16 players; the built-in controls are always player 1 (req 13); merge on (the default) one automatic external joins slot 1, merge off externals number from 2; an arrival takes its remembered number from this boot (hand-set: back even if taken, shared, still manual, Q6; automatic: back only if free, Q7; consumed either way, at most 64 keys, oldest forgotten), else the lowest free number, else it waits (player 0) until a number frees; a departure frees only its own number and renumbers nobody; reassignment is Player 1..16 in both merge modes with overlap (no swap) or 0 = Automatic (lowest free now, manual mark dropped); the merge toggle moves only the merged pad / the last merged or earliest automatic external; with no built-in member the first external takes slot 1 in both modes and the toggle moves nobody (defensive, 5.10); new_boot forgets every remembered number. NanoPadMerge_test runs this table on the header; gammapad and thimsy-padd suites run the same cases. A case starts with merge on unless \"merge\": false, and no controllers. Steps: arrive (id, key, built_in), arrive_boot (members with bus 0=USB 1=Bluetooth 2=other, phys, uniq), restore (id, key, built_in, player, manual: a gammapad restart), remember (key, player, manual: a seen line), promote (waiting pads take free numbers, after a bulk restore), leave (id), assign (id, player; 0 = Automatic), merge (on), new_boot. want: the changes in order, [kind, id, player] with kind join/part/wait. players: every connected member afterwards, earliest first, [id, player, manual]. merged: the automatic external in slot 1, or -1. merge_on: the Merge Controllers key value and the older key value it falls back to while the new key is unset (section 14), and whether the pads merge.",
 +  "version": 2,
 +  "max_players": 16,
 +  "cases": [
@@ -318931,15 +319521,19 @@ new file mode 100644
 +    {"value": "0", "old_value": "1", "want": false},
 +    {"value": "off", "old_value": "", "want": false},
 +    {"value": "true", "old_value": "", "want": true},
-+    {"value": "garbage", "old_value": "", "want": true},
-+    {"value": "", "old_value": "0", "want": true}
++    {"value": "garbage", "old_value": "0", "want": true},
++    {"value": "", "old_value": "0", "want": false},
++    {"value": "", "old_value": "1", "want": true},
++    {"value": "", "old_value": "garbage", "want": true},
++    {"value": "", "old_value": "off", "want": false}
 +  ]
 +}
 diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
 new file mode 100644
+index 00000000000..31bf5853934
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,208 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -318947,7 +319541,6 @@ new file mode 100644
 +#include <cstdint>
 +#include <map>
 +#include <set>
-+#include <sstream>
 +#include <string>
 +#include <vector>
 +
@@ -319079,61 +319672,167 @@ new file mode 100644
 +    std::map<int, std::set<int>> mHeld;
 +};
 +
-+// §15.0 players.txt: "<package> <limit> [standby=<n>] [menu]"
++// §15.0 players.txt: "<package> <limit> [standby=<n>] [menu] [# comment]"
++// One strict grammar, shared with scripts/check_player_provisioning.py:
++// blank and full-comment lines are not rows; a trailing comment starts at a
++// '#' that begins a token (whitespace before it), never glued to a token.
++// Package/runner: [A-Za-z0-9] then [A-Za-z0-9_.:-]*, no empty dot segment,
++// no trailing '.'/'-'/'_'/':' and at most one ':'. Limit: decimal 1..16, no
++// sign, no leading zero. Options at most once each; standby is decimal
++// 1..limit; menu only with limit 1 and no standby. Anything else is not a
++// row (the caller keeps the default limit and logs the line).
 +struct PlayerLimit { int limit = kMaxPlayers; int standby = 0; bool menu = false; };
 +inline bool parsePlayersLine(const std::string& line, std::string& pkg, PlayerLimit& out) {
-+    std::istringstream in(line);
-+    if (!(in >> pkg)) return false;
-+    if (pkg[0] == '#') return false;
-+    int limit;
-+    if (!(in >> limit) || limit < 1 || limit > kMaxPlayers) return false;
-+    out = PlayerLimit{};
-+    out.limit = limit;
-+    std::string tok;
-+    while (in >> tok) {
-+        if (tok == "menu") out.menu = true;
-+        else if (tok.rfind("standby=", 0) == 0) {
-+            try { out.standby = std::stoi(tok.substr(8)); } catch (...) { return false; }
-+            if (out.standby < 0 || out.standby > kMaxPlayers) return false;
-+        } else return false;
++    std::vector<std::string> tok;
++    for (size_t i = 0; i < line.size();) {
++        while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r')) ++i;
++        if (i >= line.size()) break;
++        if (line[i] == '#') break;  // comment to end of line
++        size_t j = i;
++        while (j < line.size() && line[j] != ' ' && line[j] != '\t' && line[j] != '\r') ++j;
++        tok.push_back(line.substr(i, j - i));
++        i = j;
 +    }
++    if (tok.empty()) return false;
++    if (tok.size() < 2) return false;
++    const std::string& name = tok[0];
++    auto alnum = [](char c) {
++        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
++    };
++    if (!alnum(name[0])) return false;
++    int colons = 0;
++    for (size_t i = 0; i < name.size(); ++i) {
++        const char c = name[i];
++        if (alnum(c)) continue;
++        if (c == ':' && ++colons == 1 && i + 1 < name.size() && alnum(name[i + 1])) continue;
++        if ((c == '.' || c == '_' || c == '-') && i + 1 < name.size() && alnum(name[i + 1])) continue;
++        return false;
++    }
++    auto decimal = [](const std::string& t, int lo, int hi, int* v) {
++        if (t.empty() || t.size() > 2 || (t.size() > 1 && t[0] == '0')) return false;
++        int n = 0;
++        for (char c : t) {
++            if (c < '0' || c > '9') return false;
++            n = n * 10 + (c - '0');
++        }
++        if (n < lo || n > hi) return false;
++        *v = n;
++        return true;
++    };
++    PlayerLimit r;
++    if (!decimal(tok[1], 1, kMaxPlayers, &r.limit)) return false;
++    bool seenStandby = false, seenMenu = false;
++    for (size_t i = 2; i < tok.size(); ++i) {
++        if (tok[i] == "menu") {
++            if (seenMenu) return false;
++            seenMenu = true;
++            r.menu = true;
++        } else if (tok[i].rfind("standby=", 0) == 0) {
++            if (seenStandby) return false;
++            seenStandby = true;
++            if (!decimal(tok[i].substr(8), 1, r.limit, &r.standby)) return false;
++        } else {
++            return false;
++        }
++    }
++    if (r.menu && (r.limit != 1 || seenStandby)) return false;
++    pkg = name;
++    out = r;
 +    return true;
 +}
 +
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
 new file mode 100644
+index 00000000000..569470c2434
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,31 @@
-+#include "PadSlots.h"
-+#include <cassert>
-+#include <cstdio>
+@@ -0,0 +1,88 @@
++// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
++// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
++#include <gtest/gtest.h>
++
 +#include <cstring>
++#include <string>
++
++#include "../PadSlots.h"
++
 +using namespace android::padslots;
-+int main(){
-+ assert(slotFromPhys("gammapad-virtual:p1",0x045e,0x0b13)==1);
-+ assert(slotFromPhys("gammapad-virtual:p16",0x045e,0x0b13)==16);
-+ assert(slotFromPhys("gammapad-virtual:p17",0x045e,0x0b13)==0);
-+ assert(slotFromPhys("gammapad-virtual:p01",0x045e,0x0b13)==0);
-+ assert(slotFromPhys("gammapad-virtual:p2",0x045e,0x02fd)==0);
-+ assert(slotFromPhys("gammapad-virtual",0x045e,0x0b13)==0);
-+ assert(slotName(2)=="Thimsy Player 2");
-+ assert(std::strlen(slotDescriptor(1))==40 && std::strlen(slotDescriptor(16))==40);
-+ assert(playerOneOnlyKey(key::kBack)&&playerOneOnlyKey(key::kMode)&&!playerOneOnlyKey(0x130));
-+ assert(sourceKeyForSlot(key::kBack,2)==key::kSelect);
-+ assert(sourceKeyForSlot(key::kBack,1)==key::kBack);
-+ assert(abxySwapped(true,true,1)==false); assert(abxySwapped(true,true,2)==true);
-+ GateContext menu{true,16}; assert(slotPassesGate(1,menu)&&!slotPassesGate(2,menu));
-+ GateContext game{false,4}; assert(slotPassesGate(4,game)&&!slotPassesGate(5,game));
-+ assert(!keyPassesGate(2,key::kHome,game)); assert(keyPassesGate(2,0x130,game));
-+ SlotMerger m; assert(m.setHeld(1,0x130,true)); assert(!m.setHeld(2,0x130,true));
-+ assert(!m.setHeld(1,0x130,false)); assert(m.merged(0x130));
-+ auto fell=m.releaseMember(2); assert(fell.size()==1&&!m.merged(0x130));
-+ std::string pkg; PlayerLimit pl;
-+ assert(parsePlayersLine("org.example 4 standby=4",pkg,pl)&&pl.limit==4&&pl.standby==4);
-+ assert(parsePlayersLine("com.menu 1 menu",pkg,pl)&&pl.menu);
-+ assert(!parsePlayersLine("# comment",pkg,pl));
-+ assert(!parsePlayersLine("bad 99",pkg,pl));
-+ puts("PadSlots_test OK");
++
++TEST(PadSlots, Identity) {
++    EXPECT_EQ(slotFromPhys("gammapad-virtual:p1", 0x045e, 0x0b13), 1);
++    EXPECT_EQ(slotFromPhys("gammapad-virtual:p16", 0x045e, 0x0b13), 16);
++    EXPECT_EQ(slotFromPhys("gammapad-virtual:p17", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(slotFromPhys("gammapad-virtual:p01", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(slotFromPhys("gammapad-virtual:p2", 0x045e, 0x02fd), 0);
++    EXPECT_EQ(slotFromPhys("gammapad-virtual", 0x045e, 0x0b13), 0);
++    EXPECT_EQ(slotName(2), "Thimsy Player 2");
++    EXPECT_EQ(std::strlen(slotDescriptor(1)), 40u);
++    EXPECT_EQ(std::strlen(slotDescriptor(16)), 40u);
++    EXPECT_STREQ(slotDescriptor(1), "13295b2d080291d8e751f037f844c0226cd17f35");
++    EXPECT_STREQ(slotDescriptor(0), "");
++    EXPECT_STREQ(slotDescriptor(17), "");
++}
++
++TEST(PadSlots, GateAndMerger) {
++    EXPECT_TRUE(playerOneOnlyKey(key::kBack));
++    EXPECT_TRUE(playerOneOnlyKey(key::kMode));
++    EXPECT_FALSE(playerOneOnlyKey(0x130));
++    EXPECT_EQ(sourceKeyForSlot(key::kBack, 2), key::kSelect);
++    EXPECT_EQ(sourceKeyForSlot(key::kBack, 1), key::kBack);
++    EXPECT_FALSE(abxySwapped(true, true, 1));
++    EXPECT_TRUE(abxySwapped(true, true, 2));
++    GateContext menu{true, 16};
++    EXPECT_TRUE(slotPassesGate(1, menu));
++    EXPECT_FALSE(slotPassesGate(2, menu));
++    GateContext game{false, 4};
++    EXPECT_TRUE(slotPassesGate(4, game));
++    EXPECT_FALSE(slotPassesGate(5, game));
++    EXPECT_FALSE(keyPassesGate(2, key::kHome, game));
++    EXPECT_TRUE(keyPassesGate(2, 0x130, game));
++    SlotMerger m;
++    EXPECT_TRUE(m.setHeld(1, 0x130, true));
++    EXPECT_FALSE(m.setHeld(2, 0x130, true));
++    EXPECT_FALSE(m.setHeld(1, 0x130, false));
++    EXPECT_TRUE(m.merged(0x130));
++    auto fell = m.releaseMember(2);
++    ASSERT_EQ(fell.size(), 1u);
++    EXPECT_FALSE(m.merged(0x130));
++}
++
++TEST(PadSlots, PlayersLineGrammar) {
++    std::string pkg;
++    PlayerLimit pl;
++    EXPECT_TRUE(parsePlayersLine("org.example 4 standby=4", pkg, pl));
++    EXPECT_EQ(pkg, "org.example");
++    EXPECT_EQ(pl.limit, 4);
++    EXPECT_EQ(pl.standby, 4);
++    EXPECT_FALSE(pl.menu);
++    // Trailing comments (the shipped file has them) are part of the grammar.
++    EXPECT_TRUE(parsePlayersLine("com.joeysretro.joey64 4 standby=4  # Q9", pkg, pl));
++    EXPECT_EQ(pl.standby, 4);
++    EXPECT_TRUE(parsePlayersLine("com.retroarch 8                 # variants", pkg, pl));
++    EXPECT_EQ(pl.limit, 8);
++    EXPECT_TRUE(parsePlayersLine("com.menu 1 menu # launcher", pkg, pl));
++    EXPECT_TRUE(pl.menu);
++    EXPECT_TRUE(parsePlayersLine("runner:libretro 8", pkg, pl));
++    EXPECT_TRUE(parsePlayersLine("android 1 menu", pkg, pl));
++    EXPECT_TRUE(parsePlayersLine("  org.example\t2  ", pkg, pl));
++    // Not rows.
++    EXPECT_FALSE(parsePlayersLine("# comment", pkg, pl));
++    EXPECT_FALSE(parsePlayersLine("", pkg, pl));
++    EXPECT_FALSE(parsePlayersLine("   ", pkg, pl));
++    // Strictness (M5): junk, signs, leading zeros, duplicates, ranges.
++    for (const char* bad : {"bad 99", "bad 0", "bad 17", "bad +4", "bad 04", "bad 4junk",
++                            "bad", "bad 4 standby=4junk", "bad 4 standby=0", "bad 4 standby=5",
++                            "bad 4 standby=", "bad 4 menu", "bad 1 menu standby=1",
++                            "bad 1 menu menu", "bad 4 standby=2 standby=3", "bad 4 bogus",
++                            "bad 4 #comment glued? no: this is a comment", ".bad 4",
++                            "bad. 4", "bad..x 4", "bad: 4", "a:b:c 4", "-bad 4",
++                            "bad 4 standby=04", "bad 4 standby=-1", "bad 4 menu#x"}) {
++        // "bad 4 #comment..." is in fact a valid row with a comment.
++        if (std::string(bad).find("#comment") != std::string::npos) continue;
++        EXPECT_FALSE(parsePlayersLine(bad, pkg, pl)) << bad;
++    }
++    EXPECT_TRUE(parsePlayersLine("bad 4 # a comment", pkg, pl));
 +}

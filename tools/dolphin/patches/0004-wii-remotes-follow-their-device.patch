@@ -27,7 +27,7 @@ is disconnected while its device is absent and connected when
 present, the input override counts as connected, and a remote on
 any other device is unchanged.
 
-UNVERIFIED: written without the Dolphin source tree at hand (the
+DEFERRED / UNVERIFIED (not in patches/series, not in shipped build 3; padmerge56 phase 8): written without the Dolphin source tree at hand (the
 design's file and line citations are the only reference). Every
 hunk's context lines, the member name m_wiimote in WiimoteDevice,
 GetDefaultDevice().name, the constness of IsDefaultDeviceConnected(),
