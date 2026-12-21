@@ -313,9 +313,11 @@ class TestD15Swap(WorldCase):
     # the config folder would block a noclobber create there. Links planted under both names
     # in root/ and at the old config-folder places (the size one naming this size, so the kept
     # file would have been turned on as it was) are not followed: fallocate, mkswap and
-    # swapon get root's own new file, 0600, and the files the links named are untouched. A
-    # link planted at the old run-key temporary name in the props folder is not written
-    # through either: the keys are published by thimsy-prop.
+    # swapon get root's own new file, 0600, and the files the links named are untouched. The
+    # run keys go through thimsy-prop, whose store replaces them atomically, never through a
+    # temporary name of this script's in the props folder (2770, not sticky), where nano
+    # could plant a link: the fake thimsy-prop writes the key file directly, so the calls
+    # themselves are what is checked, and no temporary name is left in the folder.
     @needs_links
     def test_planted_links_are_not_followed(self) -> None:
         cfg = self.w.root / "storage/.config/thimsy"
@@ -328,9 +330,6 @@ class TestD15Swap(WorldCase):
         os.symlink(str(size_victim), str(cfg / "root/swapfile.mb"))
         os.symlink(str(victim), str(cfg / "swapfile"))
         os.symlink(str(size_victim), str(cfg / "swapfile.mb"))
-        for pid in range(1, 64):
-            os.symlink(str(victim),
-                       str(self.w.root / ("run/thimsy/props/.sys.thimsy.swap.state.tmp.%d" % pid)))
         self.want("512")        # room for 128, as in test_room_decides_the_size
         self.run_start()
         self.assertEqual(victim.read_text(encoding="utf-8"), "12345\n")
@@ -349,6 +348,11 @@ class TestD15Swap(WorldCase):
         self.assertEqual(calls_of(self.w, "mkswap"), [["/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(self.keys(), ("on", "128"))
+        sets = calls_of(self.w, "thimsy-prop")
+        self.assertIn(["set", "sys.thimsy.swap.state", "on"], sets)
+        self.assertIn(["set", "sys.thimsy.swap.size_mb", "128"], sets)
+        self.assertEqual([n for n in os.listdir(str(self.w.root / "run/thimsy/props"))
+                          if n.startswith(".")], [])
 
     # A folder under the swap file's name and a FIFO under the size's, in root/ and at the
     # old config-folder places: neither is read or kept, and both root/ names are made
@@ -356,8 +360,8 @@ class TestD15Swap(WorldCase):
     # out). At the old places the removal is never recursive, since this runs again
     # while Nano is up and a planted folder with a component swapped for a link could
     # walk root's rm out of the config folder: the FIFO is unlinked, the folder with
-    # a file in it is left with a warning (S00base removes it before Nano at the next
-    # boot).
+    # a file in it is left with a warning (S00base's old_names removes it before Nano at
+    # the next boot: test_rcs.TestS00Base.test_roots_config_names_are_made_before_nano_runs).
     def test_a_planted_folder_and_fifo_are_made_again(self) -> None:
         if not hasattr(os, "mkfifo"):
             self.skipTest("no FIFOs here")
@@ -377,6 +381,29 @@ class TestD15Swap(WorldCase):
         self.assertFalse((cfg / "swapfile.mb").exists())
         self.assertIn("swapfile is a folder with files in it: left where it is",
                       self.w.boot_log())
+
+    # root/ that is not root's own folder (a link here; only when S00base's config_names could
+    # not make it) is never walked: remove's rm -rf in root/ runs only while root/ is root's
+    # own, so neither a failure (the folder is refused) nor Virtual Memory off removes
+    # anything behind the link.
+    @needs_links
+    def test_a_root_folder_that_is_a_link_is_not_removed_through(self) -> None:
+        cfg = self.w.root / "storage/.config/thimsy"
+        elsewhere = self.w.root / "elsewhere"
+        (elsewhere / "swapfile" / "inside").mkdir(parents=True)
+        write_lf(elsewhere / "swapfile.mb", "128\n")
+        os.symlink(str(elsewhere), str(cfg / "root"))
+        self.want("512")
+        self.run_start()
+        self.assertEqual(self.keys(), ("error:the swap folder is not root's own", "0"))
+        self.assertEqual(calls_of(self.w, "fallocate"), [])
+        self.assertTrue((elsewhere / "swapfile" / "inside").is_dir())
+        self.assertEqual((elsewhere / "swapfile.mb").read_text(encoding="utf-8"), "128\n")
+        self.want("0")
+        self.run_start()
+        self.assertEqual(self.keys(), ("off", "0"))
+        self.assertTrue((elsewhere / "swapfile" / "inside").is_dir())
+        self.assertEqual((elsewhere / "swapfile.mb").read_text(encoding="utf-8"), "128\n")
 
     def test_stop_turns_it_off_and_keeps_the_file(self) -> None:
         self.size_kb(4194304, 3000000)

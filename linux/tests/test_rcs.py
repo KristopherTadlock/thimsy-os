@@ -232,6 +232,13 @@ dd)
 	[ -n "$skipped" ] || set -- "$@" "skip=$pstart"
 	exec dd "$@"
 	;;
+alsactl)
+	# store as the real one does: STATE.new beside the state, opened
+	# following links, then renamed over the state.
+	if [ "${1:-}" = -f ] && [ "${3:-}" = store ]; then
+		printf 'stored\n' > "$2.new" && mv -f "$2.new" "$2"
+	fi
+	;;
 dbus-daemon)
 	# The bus is up once its socket is (D35bluetooth waits for it).
 	case " ${THIMSY_FAKE_FAIL:-} " in
@@ -749,6 +756,34 @@ class TestS00Base(WorldCase):
         for name in ("wifi", "bluetooth", "root", "ssh", "firmware-check"):
             self.assertIn("/storage/.config/thimsy/%s is not root's own" % name,
                           self.w.read("dev/kmsg"), name)
+        # The names root's scripts used in the config folder before root/ (old_names) are
+        # removed before Nano runs, whatever is under them: a folder with a file in it (which
+        # D15swap, running beside Nano, only warns about), a hard link nano planted to the last
+        # boot's persist.lock (root:nano 0660; persist_files makes the lock new, so only the
+        # planted name and the victim's keep that inode) and a FIFO. The planted names go, the
+        # inode they named keeps its contents, and the new lock is untouched. The network list
+        # an earlier image kept there stays, unused (D30net seeds a new one in wifi/).
+        (cfg / "swapfile" / "inside").mkdir(parents=True)
+        write_lf(cfg / "swapfile" / "inside" / "file", "x\n")
+        old_lock = self.w.root / "old-lock"
+        write_lf(cfg / "persist.lock", "lock\n")
+        os.link(str(cfg / "persist.lock"), str(cfg / "firmware-check.key"))
+        os.link(str(cfg / "persist.lock"), str(old_lock))
+        os.mkfifo(str(cfg / "asound.state.new"), 0o600)
+        write_lf(cfg / "swapfile.mb", "128\n")
+        write_lf(cfg / "wpa_supplicant.conf", "network={}\n")
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        for name in ("swapfile", "swapfile.mb", "firmware-check.key", "asound.state.new"):
+            self.assertFalse(os.path.lexists(str(cfg / name)), name)
+            self.assertIn("/storage/.config/thimsy/%s: an earlier image's name, removed" % name,
+                          self.w.boot_log(), name)
+        self.assertEqual(old_lock.read_text(encoding="utf-8"), "lock\n")
+        self.assertEqual(old_lock.stat().st_nlink, 1)
+        self.assertTrue((cfg / "persist.lock").is_file())
+        self.assertEqual((cfg / "persist.lock").read_bytes(), b"")
+        self.assertEqual((cfg / "persist.lock").stat().st_nlink, 1)
+        self.assertEqual((cfg / "wpa_supplicant.conf").read_text(encoding="utf-8"), "network={}\n")
 
     def test_a_resolv_conf_that_is_a_file_is_left_alone(self) -> None:
         self.w.mounted_root("179:19")
@@ -2787,10 +2822,12 @@ class TestD20Sound(WorldCase):
 
 
     # CU-REVIEW-48: the state is in root/, root's folder in the config folder, because
-    # alsactl store writes STATE.new beside it following links: a link planted at
-    # asound.state.new in the config folder is never written through. A state an earlier
-    # image left in the config folder is moved in; a link there, or in root/, is not
-    # restored from, and the store makes root's own file first. An empty file is no state.
+    # alsactl store writes STATE.new beside it following links (the fake alsactl does too):
+    # a link planted at asound.state.new in the config folder is never written through. A
+    # state an earlier image left in the config folder is not adopted (a hard link nano
+    # planted to persist.lock would pass thimsy_own_file); it is left unused and the state is
+    # made again in root/. A link in root/ is not restored from, and the store makes root's
+    # own file first. An empty file is no state.
     @needs_links
     def test_a_planted_state_link_is_not_followed(self) -> None:
         self.device("0", None)
@@ -2802,7 +2839,7 @@ class TestD20Sound(WorldCase):
         self.w.run(self.D20, "start")
         self.assertEqual(self.alsactl(), [])          # empty: no state yet
         victim = self.w.root / "victim"
-        write_lf(victim, "state\n")
+        write_lf(victim, "victim\n")
         state.unlink()
         os.symlink(str(victim), str(state))
         os.symlink(str(victim), str(cfg / "asound.state.new"))
@@ -2815,11 +2852,17 @@ class TestD20Sound(WorldCase):
                          [["-f", "/storage/.config/thimsy/root/asound.state", "store"]])
         self.assertTrue(state.is_file() and not state.is_symlink())
         self.assertEqual(state.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(victim.read_text(encoding="utf-8"), "state\n")
+        self.assertEqual(state.read_text(encoding="utf-8"), "stored\n")
+        self.assertFalse(os.path.lexists(str(cfg / "root/asound.state.new")))
+        # Neither the link that was the state nor the one at the config folder's .new name
+        # was written through.
+        self.assertEqual(victim.read_text(encoding="utf-8"), "victim\n")
+        self.assertTrue(os.path.islink(str(cfg / "asound.state.new")))
         # A state in the config folder itself is not adopted, however
         # root's it looks: a hard link nano planted to a root:nano file
         # there passes thimsy_own_file. The defaults are used, the old
-        # name is left where it is, and no state appears in root/.
+        # name is left where it is (S00base's old_names removes it before
+        # Nano at the next boot), and no state appears in root/.
         state.unlink()
         write_lf(cfg / "persist.lock", "state\n")
         os.link(str(cfg / "persist.lock"), str(cfg / "asound.state"))
@@ -2829,6 +2872,25 @@ class TestD20Sound(WorldCase):
         self.assertEqual((cfg / "asound.state").read_text(encoding="utf-8"), "state\n")
         self.assertEqual((cfg / "persist.lock").stat().st_nlink, 2)
         self.assertFalse(state.exists())
+
+    # A root/ that is not root's own folder (only when S00base's config_names could not make
+    # it) is not read through: the defaults are used, with the warning, and the state behind
+    # the link is not restored from.
+    @needs_links
+    def test_a_root_folder_that_is_a_link_is_not_read(self) -> None:
+        self.device("0", None)
+        self.cards("rk817ext")
+        cfg = self.w.root / "storage/.config/thimsy"
+        elsewhere = self.w.root / "elsewhere"
+        elsewhere.mkdir()
+        write_lf(elsewhere / "asound.state", "state\n")
+        os.symlink(str(elsewhere), str(cfg / "root"))
+        self.w.run(self.D20, "start")
+        self.assertEqual(self.alsactl(), [])
+        self.assertIn("/storage/.config/thimsy/root is not root's own folder: the sound defaults "
+                      "are used", self.kmsg())
+        self.assertNotIn("asound.state is not root's own file", self.kmsg())
+        self.assertEqual((elsewhere / "asound.state").read_text(encoding="utf-8"), "state\n")
 
 
 class TestD35Bluetooth(WorldCase):

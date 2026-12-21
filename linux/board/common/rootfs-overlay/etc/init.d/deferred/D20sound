@@ -21,8 +21,10 @@
 # in: thimsy_own_file cannot tell root's own file from a hard link nano
 # planted to a root file it may read and write (persist.lock, root:nano
 # 0660 in the same folder), and adopting that inode would hand root a
-# file nano still holds. The old name is left where it is, unused: the
-# defaults are used until the next save in root/.
+# file nano still holds. The old name is left unused (S00base's old_names
+# removes it before Nano at every boot): the defaults are used until the
+# next save in root/. Nothing is restored through a root/ that is not
+# root's own folder.
 #
 # The card is device.json's audio.card_index (ro.thimsy.device.audio.card_index,
 # card 0 without one): the card thimsy-session gives Nano and its games as
@@ -101,8 +103,11 @@ check_card() {
 }
 
 # root_dir: root/, root's own folder (see the header), made and checked.
+# Made with umask 077: it inherits setgid and group nano from the config
+# folder, so under a group-writable umask nano could make a name in it
+# before the chmod (S00base's config_names makes it first, the same way).
 root_dir() {
-	mkdir -p "$THIMSY_CONFIG_ROOT" 2>/dev/null
+	(umask 077 && mkdir -p "$THIMSY_CONFIG_ROOT") 2>/dev/null
 	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
 		chmod g-s "$THIMSY_CONFIG_ROOT"
 }
@@ -135,8 +140,11 @@ start)
 		exit 0
 	fi
 	check_card
-	root_dir || thimsy_warn $TAG "${THIMSY_CONFIG_ROOT#"$R"} is not root's own folder: the sound defaults are used"
-	if thimsy_own_file "$STATE" && [ -s "$STATE" ]; then
+	if ! root_dir; then
+		# Nothing is read through a folder that is not root's own.
+		thimsy_warn $TAG "${THIMSY_CONFIG_ROOT#"$R"} is not root's own folder: the sound defaults are used"
+		thimsy_family_hook sound-defaults
+	elif thimsy_own_file "$STATE" && [ -s "$STATE" ]; then
 		"$ALSACTL" -f "$STATE" restore > /dev/null 2>&1 ||
 			thimsy_log $TAG "alsactl restore failed ($?)"
 	else

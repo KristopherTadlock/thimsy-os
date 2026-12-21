@@ -34,14 +34,15 @@
 # file, a link or a FIFO is unlinked, an empty folder is rmdir'd, and
 # a folder with anything in it is left with a warning and no result is
 # published (the key is not written, so the next boot checks again,
-# and S00base, which runs before Nano, removes the folder then). A
+# and S00base's config_names, before Nano, removes the folder then). A
 # swap between the test and the removal can only turn the removal
 # into a failure, or leave the name standing for the retry. A key
 # an earlier image left in the config folder itself is not moved in: thimsy_own_file
 # cannot tell root's own file from a hard link nano planted to a root
 # file it may read and write (persist.lock, root:nano 0660 in the same
 # folder), and a planted key naming this pack would skip the check.
-# The old name is left where it is, unused: the pack is checked again.
+# The old name is left unused (S00base's old_names removes it before Nano
+# at every boot): the pack is checked again.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D62fwcheck
@@ -51,8 +52,11 @@ KEY=$THIMSY_CONFIG_ROOT/firmware-check.key
 TMP=$THIMSY_CONFIG_ROOT/firmware-check.tmp
 
 # root_dir: root/, root's own folder (see the header), made and checked.
+# Made with umask 077: it inherits setgid and group nano from the config
+# folder, so under a group-writable umask nano could make a name in it
+# before the chmod (S00base's config_names makes it first, the same way).
 root_dir() {
-	mkdir -p "$THIMSY_CONFIG_ROOT" 2>/dev/null
+	(umask 077 && mkdir -p "$THIMSY_CONFIG_ROOT") 2>/dev/null
 	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
 		chmod g-s "$THIMSY_CONFIG_ROOT"
 }
