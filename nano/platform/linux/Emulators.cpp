@@ -266,9 +266,18 @@ bool parseImageDefaults(const std::string& text, emudefs::Kind kind, std::vector
 
 std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs::Definition>& defs,
                                                        const emudefs::DeviceFacts& facts, const std::string& root) {
+    // parity-03: a default counts only when its emulator is installed on this image. A core
+    // default needs the core file in its definition's core folder (and the core not hidden on
+    // this device); a standalone default needs its program installed. Among a system's
+    // installed candidates: a device-specific default before a plain one, then RetroArch's
+    // definition (the light defaults, CU-CORES-2) before another, then definition file order
+    // (the order `defs` is loaded in, by file name). A system with no installed candidate gets
+    // no default, so the first run disables it on this device instead of listing games that
+    // cannot start.
     struct Pick {
         nanoplat::SystemEmulator emulator;
-        bool specific = false;   // its default had a devices block
+        bool specific = false;    // its default had a devices block
+        bool retroarch = false;   // RetroArch's own definition, not a standalone's or a core's
     };
     std::vector<std::string> order;
     std::map<std::string, Pick> picks;
@@ -289,17 +298,24 @@ std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs
             Pick p;
             p.emulator.system = d.system;
             p.specific = d.hasDevices;
+            p.retroarch = def.id == "retroarch";
             if (!d.core.empty()) {
                 p.emulator.coreSo = d.core + "_libretro_android.so";
                 if (coreHiddenOn(defs, p.emulator.coreSo, facts)) continue;
+                if (def.coreDir.empty()) continue;   // no core folder: nowhere the core could be
+                struct stat st;
+                const std::string so = root + def.coreDir + "/" + d.core + "_libretro.so";
+                if (stat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) continue;
             } else {
+                if (!emudefs::installed(def, root)) continue;
                 p.emulator.package = def.packages.empty() ? "emu:" + def.id : def.packages[0];
             }
             auto it = picks.find(d.system);
             if (it == picks.end()) {
                 order.push_back(d.system);
                 picks.emplace(d.system, std::move(p));
-            } else if (p.specific && !it->second.specific) {
+            } else if (p.specific != it->second.specific ? p.specific
+                       : p.retroarch != it->second.retroarch ? p.retroarch : false) {
                 it->second = std::move(p);
             }
         }

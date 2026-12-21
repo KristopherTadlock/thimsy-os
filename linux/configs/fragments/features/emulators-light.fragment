@@ -1,0 +1,31 @@
+# The light profile's emulator set (parity-03; OA-67 as the owner settled it
+# 2026-12-20), in every tier: the cores and standalones for the systems
+# Android's home lists that Linux can run. This replaces apps-v1.fragment,
+# which no target named, minus what the owner left out: the full current MAME
+# (mamearcade; arcade is FBNeo and MAME 2003 Plus), and the libretro cores
+# that only duplicate a standalone already in the image (flycast and
+# mupen64plus_next; the Flycast and Mupen64Plus standalones are the
+# defaults, cores-extra.fragment). yabasanshiro is out too: Saturn comes
+# from the YabaSanshiro 2 standalone (#119). melondsds is the interim DS
+# default until SeedlessDS (plan item 17); DraStic is not shipped (no grant
+# to redistribute it).
+BR2_PACKAGE_LIBRETRO_FBNEO=y
+BR2_PACKAGE_LIBRETRO_MAME2003_PLUS=y
+BR2_PACKAGE_LIBRETRO_STELLA=y
+BR2_PACKAGE_LIBRETRO_PROSYSTEM=y
+BR2_PACKAGE_LIBRETRO_A5200=y
+BR2_PACKAGE_LIBRETRO_MEDNAFEN_LYNX=y
+BR2_PACKAGE_LIBRETRO_GEARCOLECO=y
+BR2_PACKAGE_LIBRETRO_BLUEMSX=y
+BR2_PACKAGE_LIBRETRO_MEDNAFEN_VB=y
+BR2_PACKAGE_LIBRETRO_MEDNAFEN_NGP=y
+BR2_PACKAGE_LIBRETRO_MEDNAFEN_PCE_FAST=y
+BR2_PACKAGE_LIBRETRO_MEDNAFEN_WSWAN=y
+BR2_PACKAGE_LIBRETRO_FAKE08=y
+BR2_PACKAGE_LIBRETRO_OPERA=y
+BR2_PACKAGE_LIBRETRO_MELONDSDS=y
+
+# Standalones on Thimsy's SDL2 (KMSDRM, OpenGL ES, the plane hook and the
+# rotation contract), which features/sdl.fragment selects in every tier.
+BR2_PACKAGE_PPSSPP=y
+BR2_PACKAGE_SCUMMVM=y

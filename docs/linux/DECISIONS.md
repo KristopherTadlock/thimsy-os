@@ -3006,3 +3006,54 @@ Ship the full systems list on Linux (design #123; merges after #124).
   35 kept systems plus Ports, pack-in systems show, GBA starts in mgba,
   an uninstalled system is off, Restore Default Settings returns the same
   list.
+
+## PARITY-03 (2026-12-20)
+
+Light-profile emulator set built in release images; defaults only to
+installed emulators (design #124, owner's decisions of 2026-12-20).
+
+- CU-PARITY03-1: `features/emulators-light.fragment` selects the light set in
+  every tier (FBNeo, MAME 2003 Plus, the Atari/Coleco/MSX/VB/NGP/PC
+  Engine/WonderSwan cores, fake08, opera, melondsds, PPSSPP, ScummVM);
+  `apps-v1.fragment`, which no target named, is removed — this supersedes
+  CU-CORES-12's note that it was no target's. Left out by the owner's
+  decision: the full current MAME (`mamearcade`; arcade is FBNeo + MAME 2003
+  Plus), the `flycast` and `mupen64plus_next` cores (the standalones are
+  already in the image; no libretro core that only duplicates a standalone
+  ships), and `yabasanshiro` (Saturn is the YabaSanshiro 2 standalone, #119).
+  Their packages stay in the tree, unselected. Medium/Large/Ultra profiles
+  are out of scope.
+- CU-PARITY03-2: image defaults name only installed emulators
+  (`imageDefaultsFor`): a core default needs its `_libretro.so` present,
+  non-empty and not hidden on the device; a standalone default needs its
+  program installed and executable. Ordering among installed candidates:
+  device-specific, then RetroArch's definition, then definition order — so
+  N64 and Dreamcast/Naomi/Atomiswave, which now carry standalone defaults
+  beside the unshipped cores' defaults, fall to Mupen64Plus and Flycast.
+  This replaces OA-67/CU-CORES-2's core defaults for those systems. A system
+  with no installed candidate gets no default and is off until the user
+  picks an emulator (parity-02). Stored defaults are not rewritten.
+- CU-PARITY03-3: DraStic is not shipped: package, fragment and definition
+  removed (no grant to redistribute it). The interim DS default is the
+  melonDS DS core in `retroarch.json` until SeedlessDS ships (plan item 17);
+  that PR removes the melondsds default in the same change that adds
+  `seedlessds.json`. The user-supplied DraStic route is documented in
+  `mods/emulators/README.md` (its definition starts DraStic in
+  `/storage/.config/drastic`, where it reads `config/` and `system/`). The
+  DraStic Data and Cheats Folder rows show only for an image definition of
+  DraStic (`drasticFolderRowsFor`, `origin` Image): with none shipped they
+  are hidden, a user-supplied DraStic included, since only the removed
+  `drastic-run` linked DraStic's folders to the rows' choices. This
+  supersedes CU-EMU-DEFS-7's "while DraStic's definition is installed".
+- CU-PARITY03-4: pin sources owed at G10, recorded here so they are not
+  rediscovered: `MUPEN64PLUS_GLIDEN64_VERSION` pins a GLideN64 release tag
+  chosen with the Mupen64Plus 2.6.0 parts (no `TODO` after G10), and
+  `libretro-melondsds` pins an upstream release tag — an exception to I10,
+  since Android does not build it, so it cannot come from the I10 lock.
+  Filling package pins/hashes generally stays G10 first-build work.
+- CU-PARITY03-5: the light set adds roughly 124 MB of known core sizes
+  before EROFS compression (FBNeo 65.8 MB, MAME 2003 Plus 39.5 MB, the rest
+  small), plus PPSSPP/ScummVM/melondsds unmeasured, against the 1 GiB RK3566
+  root slot. The first build measures the root and records it in
+  `docs/linux/firmware-sizes.md`; that and the design's device checks
+  (pack-ins start, DS frame rate, no `drastic` under `/usr/share`) are owed.

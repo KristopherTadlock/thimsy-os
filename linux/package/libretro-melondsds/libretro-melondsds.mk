@@ -13,10 +13,11 @@
 # (its GL renderer asks for desktop GL; plan 6.2). Not in the Android build
 # (DS is a standalone app there), so its commit is chosen for Linux alone.
 
-# The commit of mods/retroarch-cores.src.lock (decision I10): pending until
-# scripts/core_sources.py has read the Android build's core from the build
-# cache. tools/lint_packages.py reports it as pending until then, and checks
-# it against the lock afterwards (--sync-cores writes it).
+# Pinned at G10 to the commit of an upstream release tag, outside decision
+# I10 (CU-PARITY03-4): Android does not build this core, so
+# mods/retroarch-cores.src.lock has no line for it (scripts/core_sources.py's
+# LINUX_PINNED). tools/lint_packages.py reports it as pending while TODO and
+# then wants a full 40-digit commit; --sync-cores leaves it alone.
 LIBRETRO_MELONDSDS_VERSION = TODO
 LIBRETRO_MELONDSDS_SITE = https://github.com/JesseTG/melonds-ds.git
 LIBRETRO_MELONDSDS_SITE_METHOD = git

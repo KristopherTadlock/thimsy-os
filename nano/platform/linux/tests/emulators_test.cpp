@@ -152,8 +152,13 @@ class DefinitionsTest : public ::testing::Test {
         writeText(root + folder + "/" + name + ".json", text);
     }
     void install(const std::string& program) {
+        mkdirs(root + program.substr(0, program.rfind('/')));
         writeText(root + program, "#!/bin/sh\n");
         ASSERT_EQ(chmod((root + program).c_str(), 0755), 0);
+    }
+    void installCore(const std::string& core) {
+        mkdirs(root + "/usr/lib/libretro");
+        writeText(root + "/usr/lib/libretro/" + core + "_libretro.so", "\x7f" "ELF");
     }
     std::unique_ptr<nanoplat::Emulators> make(const emudefs::DeviceFacts& facts, bool safeMode = false) {
         nanolinux::EmulatorsOptions o;
@@ -319,6 +324,37 @@ TEST_F(DefinitionsTest, RomSeedInstalledIsARunnableDefinition) {
     for (const char* pkg : {"org.dolphinemu.dolphinemu", "com.armsx2", "org.azahar_emu.azahar",
                             "me.magnum.melondualds", "com.seedlessds.app"})
         EXPECT_FALSE(nanolinux::romSeedInstalledFor(defs.defs, {"rk3566", 1024}, root, pkg)) << pkg;
+}
+
+// parity-03 (CU-PARITY03-3): the DraStic Data and Cheats Folder rows show only for an image DraStic.
+// A user-supplied DraStic (mods/emulators/README.md) has nothing that links DraStic's folders to the
+// rows' choices, so the rows stay hidden for it.
+TEST_F(DefinitionsTest, DrasticFolderRowsOnlyForTheImagesDrastic) {
+    emudefs::LoadOptions lo;
+    lo.root = root;
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
+    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // none
+
+    const std::string userProgram = std::string(nanolinux::kUserDefinitionsDir) + "/drastic/drastic";
+    const std::string userDef = std::string(R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
+  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
+  "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
+  "launch": {"linux": [{"id": "drastic", "argv": [")") + userProgram + R"(", "{file.path}"],
+                        "cwd": "/storage/.config/drastic", "sdl": true}]}})";
+    define(nanolinux::kUserDefinitionsDir, "drastic", userDef.c_str());
+    install(userProgram);
+    emudefs::LoadResult defs = emudefs::load(lo);
+    ASSERT_NE(nanolinux::runnableDefinition(defs.defs, "com.dsemu.drastic", {"rk3566", 1024}, root), nullptr)
+        << "the user's DraStic runs";
+    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(defs.defs, {"rk3566", 1024}, root));
+
+    // An image definition (none ships since parity-03; a later image's) shows them once installed.
+    ASSERT_EQ(remove((root + nanolinux::kUserDefinitionsDir + "/drastic.json").c_str()), 0);
+    define(emudefs::kImageDir, "drastic", kDrasticDef);
+    EXPECT_FALSE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));   // not installed
+    install("/usr/share/drastic/drastic-run");
+    EXPECT_TRUE(nanolinux::drasticFolderRowsFor(emudefs::load(lo).defs, {"rk3566", 1024}, root));
 }
 
 TEST_F(DefinitionsTest, BiosLayoutWithNoCard) {
@@ -500,6 +536,12 @@ TEST_F(DefinitionsTest, ImageDefaultsComeFromTheDefinitions) {
     define(emudefs::kImageDir, "mednafen-saturn", kSaturnDef);
     define(emudefs::kImageDir, "ppsspp", kPpssppDefaults);
     define(emudefs::kImageDir, "portmaster", kPortsDefaults);
+    // parity-03: only installed emulators are defaults, so the image ships them all here.
+    for (const char* core : {"fceumm", "mgba", "gpsp", "mame2003_plus", "mamearcade",
+                             "mednafen_saturn", "pcsx_rearmed"})
+        installCore(core);
+    install("/usr/bin/ppsspp");
+    install("/bin/bash");
 
     // An RK3566 with 1 GB: the plain defaults; the standalones by their package, or emu:<id> with none.
     auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
@@ -538,8 +580,76 @@ TEST_F(DefinitionsTest, ImageDefaultsComeFromTheDefinitions) {
     EXPECT_EQ(d["arcade"].coreSo, "mame2003_plus_libretro_android.so");
 }
 
+
+// parity-03: a default names only an emulator installed on this image, with ordered fallbacks.
+const char kRetroarchN64Saturn[] = R"({"schema": 1, "id": "retroarch", "name": "RetroArch",
+  "kind": "retroarch", "packages": ["com.retroarch.aarch64"], "systems": ["n64", "saturn"],
+  "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "defaults": [
+    {"system": "n64", "core": "mupen64plus_next"},
+    {"system": "saturn", "core": "yabasanshiro"},
+    {"system": "saturn", "core": "mednafen_saturn", "devices": {"families": ["rk3588"]}}
+  ],
+  "launch": {"linux": [{"id": "retroarch", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core_file": "{core}_libretro.so", "frontend": "libretro", "hook": "linked"}]}})";
+const char kMupenDefaults[] = R"({"schema": 1, "id": "mupen64plus", "name": "Mupen64Plus",
+  "kind": "standalone", "packages": ["org.mupen64plusae.v3.fzurita"], "systems": ["n64"],
+  "extensions": [".z64"], "defaults": [{"system": "n64"}],
+  "launch": {"linux": [{"id": "mupen64plus", "argv": ["/usr/bin/mupen64plus", "{file.path}"], "sdl": true}]}})";
+
+TEST_F(DefinitionsTest, ImageDefaultsSkipAnEmulatorThatIsNotInstalled) {
+    define(emudefs::kImageDir, "ppsspp", kPpssppDefaults);   // visible, program missing
+    EXPECT_EQ(bySystem(make({"rk3566", 1024})->imageDefaults()).count("psp"), 0u);
+    install("/usr/bin/ppsspp");
+    EXPECT_EQ(bySystem(make({"rk3566", 1024})->imageDefaults())["psp"].package, "org.ppsspp.ppsspp");
+}
+
+TEST_F(DefinitionsTest, ImageDefaultsSkipACoreThatIsNotInstalled) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchN64Saturn);
+    auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    EXPECT_EQ(d.count("n64"), 0u);
+    EXPECT_EQ(d.count("saturn"), 0u);
+    installCore("yabasanshiro");
+    d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    EXPECT_EQ(d["saturn"].coreSo, "yabasanshiro_libretro_android.so");
+    EXPECT_EQ(d.count("n64"), 0u);
+}
+
+TEST_F(DefinitionsTest, ImageDefaultsFallToTheStandaloneWhenTheCoreIsMissing) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchN64Saturn);
+    define(emudefs::kImageDir, "mupen64plus", kMupenDefaults);
+    install("/usr/bin/mupen64plus");   // the mupen64plus_next core is not in the image
+    const auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    EXPECT_EQ(d.at("n64").package, "org.mupen64plusae.v3.fzurita");
+    EXPECT_TRUE(d.at("n64").coreSo.empty());
+}
+
+TEST_F(DefinitionsTest, ImageDefaultsPreferRetroArchWhenBothAreInstalled) {
+    define(emudefs::kImageDir, "mupen64plus", kMupenDefaults);
+    define(emudefs::kImageDir, "retroarch", kRetroarchN64Saturn);
+    install("/usr/bin/mupen64plus");
+    installCore("mupen64plus_next");
+    const auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    EXPECT_EQ(d.at("n64").coreSo, "mupen64plus_next_libretro_android.so");
+}
+
+TEST_F(DefinitionsTest, ADeviceSpecificDefaultStillWins) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchN64Saturn);
+    define(emudefs::kImageDir, "mednafen-saturn", kSaturnDef);
+    installCore("yabasanshiro");
+    installCore("mednafen_saturn");
+    EXPECT_EQ(bySystem(make({"rk3588", 8192})->imageDefaults()).at("saturn").coreSo,
+              "mednafen_saturn_libretro_android.so");
+    // The specific core not installed: the plain installed one is the default there too.
+    ASSERT_EQ(remove((root + "/usr/lib/libretro/mednafen_saturn_libretro.so").c_str()), 0);
+    EXPECT_EQ(bySystem(make({"rk3588", 8192})->imageDefaults()).at("saturn").coreSo,
+              "yabasanshiro_libretro_android.so");
+}
+
 TEST_F(DefinitionsTest, AUserDefinitionsDefaultsAreNotRead) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
+    installCore("fceumm");
     define(nanolinux::kUserDefinitionsDir, "ppsspp", kPpssppDefaults);
     auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
     EXPECT_EQ(d.count("psp"), 0u);
@@ -548,6 +658,7 @@ TEST_F(DefinitionsTest, AUserDefinitionsDefaultsAreNotRead) {
 
 TEST_F(DefinitionsTest, ImageDefaultsAreReadOnce) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
+    installCore("fceumm");
     auto emus = make({"rk3566", 1024});
     const size_t n = emus->imageDefaults().size();
     EXPECT_GT(n, 0u);

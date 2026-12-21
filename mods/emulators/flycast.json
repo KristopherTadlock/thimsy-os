@@ -11,6 +11,7 @@
     "naomi",
     "atomiswave"
   ],
+  "defaults": [{"system": "dreamcast"}, {"system": "naomi"}, {"system": "atomiswave"}],
   "extensions": [
     ".cdi",
     ".gdi",
@@ -57,7 +58,7 @@
     ]
   },
   "notes": [
-    "Flycast's SDL2 standalone (linux/package/flycast, 2.7 as the Android app), GLES 3 on Panfrost (CU-CORES-7). The flycast core (retroarch.json) stays the light default for dreamcast, naomi and atomiswave (OA-67); this is a pick, and a default on a family once Phase 0 measures it there (CU-CORES-3).",
+    "Flycast's SDL2 standalone (linux/package/flycast, 2.7 as the Android app), GLES 3 on Panfrost (CU-CORES-7). This is the dreamcast, naomi and atomiswave default (parity-03, the owner's 2026-12-20 decision): the flycast core is not shipped, so retroarch.json's core defaults are skipped as not installed and this standalone is the effective default.",
     "It stands for Android's Flycast app (com.flycast.emulator), so the BIOS installer's flycast slot and systems.json's launchPkg find it. Shown on every device: OA-67 puts Dreamcast in the light package.",
     "With HOME=/storage Flycast's XDG folders are /storage/.config/flycast (emu.cfg, mappings/) and /storage/.local/share/flycast (data/ with dc_boot.bin and dc_flash.bin, the VMUs). The data/ folder is Flycast's on Android; on Linux it is a guess, checked at the first run (TODO.md CORES).",
     "No .m3u: Flycast opens a disc image, so the multi-disc rule hands it the chosen disc (C-7d).",
