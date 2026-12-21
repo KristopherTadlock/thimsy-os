@@ -16,21 +16,33 @@
 
 // OverlayLaunch: launching another game/app from the Quick Menu over a running one (parity item 4).
 // The shared sequence (checks, Recently Played, commitLaunch, disc settle, arcade remap, emulator
-// settings sync, fade hold, start watch) stays in NanoMenuOverlay.cpp; only the old game's close and
-// the new one's start are the platform's.
+// settings sync, fade hold, start watch) stays in NanoMenuOverlay.cpp; only the old game's close,
+// the new one's start and the two facts the start watch judges it by are the platform's.
 //
 //   Android (platform/firmware/OverlayLaunch.cpp): closeForSwitch answers Shared, so the shared
 //     overlayCloseRunningApp runs as before; start is system(amCmd), moved unchanged; giveUp is the
-//     detached apps::forceStop thread overlayLaunchFailed ran.
-//   Linux (platform/linux/OverlayLaunch.cpp): closeForSwitch asks thimsy-stage `close keep` and
-//     polls `status` until state=between (Gone), Refused on an error/no stage, Ended when the stage
-//     finishes instead; start is launcher::switchFromHandshake (amCmd ignored); giveUp sends stage
-//     `close now`, so the launch ends and the home starts with the launch_failed notice.
+//     detached apps::forceStop thread overlayLaunchFailed ran; startedDrawn and startedInFront are
+//     the comparisons the shared code made (launchwatch::drawn(), system_server's win_drawn_pkg, and
+//     the resumed package against the target).
+//   Linux (platform/linux/OverlayLaunch.cpp): closeForSwitch asks thimsy-stage `close keep`; once
+//     the stage took it, the held game is let through to its QUIT or SIGTERM (GamePause::stopping:
+//     the hook's gate opens; a gated game reads neither), then `status` is polled until
+//     state=between (Gone). Refused on an error or no stage (nothing was sent to the game, which
+//     stays held); Ended when the stage finishes instead. start is launcher::switchFromHandshake
+//     (amCmd ignored); giveUp sends stage `close now`, so the launch ends and the home starts with
+//     the launch_failed notice. No package is ever drawn or in front on Linux, so the start watch
+//     reads the stage's keys: drawn when sys.thimsy.game.drawn names the running definition with a
+//     game pid set (the stage clears drawn between games), in front when a game pid is set for the
+//     definition the switch started.
 //   The host (platform/host/OverlayLaunch.cpp): scripted by sys.thimsy.host.overlay_launch_close
-//     (shared|gone|refused|ended, default gone) and records each call.
+//     (shared|gone|refused|ended, default gone) and sys.thimsy.host.overlay_launch_start (ok|fail),
+//     and records each call; startedDrawn and startedInFront answer as the firmware's, from the
+//     host's property store (win_drawn_pkg), with sys.thimsy.host.overlay_launch_front standing in
+//     for the resumed package, which the host's dumpsys never names.
 //
 // Threads: closeForSwitch and start on the launch worker (close blocks up to 8 s, start up to ~5 s);
-// giveUp on the poll thread and does not block.
+// giveUp on the poll thread and does not block; startedDrawn and startedInFront read a few
+// properties and never block (the poll thread while a start is watched, and the worker).
 #pragma once
 
 #include <string>
@@ -48,6 +60,12 @@ enum class Closed {
 Closed closeForSwitch(std::string* why);
 bool start(const std::string& pkg, const std::string& amCmd, std::string* why);
 void giveUp(const std::string& pkg);
+
+// The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's
+// launchReady and startFailed judge them; the rule stays shared): it has drawn its first frame, and
+// it is the one in front. resolvedForeground is the shared overlayResolveForegroundPkg().
+bool startedDrawn(const std::string& pkg);
+bool startedInFront(const std::string& pkg, const std::string& resolvedForeground);
 
 }  // namespace overlaylaunch
 }  // namespace nanoseam

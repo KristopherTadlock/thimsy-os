@@ -28,12 +28,17 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <mutex>
 #include <string>
 
+#include <android-base/properties.h>
 #include <log/log.h>
 
 #include "GamePause.h"
 #include "Launcher.h"
+#include "NanoPlatform.h"
+#include "platform/seams/LaunchWatch.h"
+#include "thimsy/padd_protocol.h"   // kGameDefinitionKey, kGamePidKey: the session's keys
 
 namespace nanoseam {
 namespace overlaylaunch {
@@ -70,6 +75,21 @@ bool stageRequest(const std::string& path, const char* verb, std::string* reply)
     return ok;
 }
 
+// The definition the last switch started (start(), from the session's key once it answered `next`
+// with ok): the game in front is that one once its pid is set. Cleared at each close.
+std::mutex gMu;
+std::string gStarted;
+
+std::string startedDefinition() {
+    std::lock_guard<std::mutex> lock(gMu);
+    return gStarted;
+}
+
+void setStartedDefinition(const std::string& definition) {
+    std::lock_guard<std::mutex> lock(gMu);
+    gStarted = definition;
+}
+
 long long nowMs() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -79,17 +99,24 @@ long long nowMs() {
 }  // namespace
 
 Closed closeForSwitch(std::string* why) {
+    setStartedDefinition("");
     const std::string path = nanolinux::gamepause::stagePath("");
     std::string reply;
     if (!stageRequest(path, "close keep", &reply)) {
         if (why) *why = "no stage";
         ALOGW("overlay launch: close keep not sent to %s", path.c_str());
-        return Closed::Refused;
+        return Closed::Refused;   // nothing was sent to the game: it stays held (the gate closed)
     }
     if (reply.compare(0, 5, "error") == 0) {
         if (why) *why = reply.size() > 6 ? reply.substr(6) : reply;
         return Closed::Refused;
     }
+    // The stage took it and has written QUIT (RetroArch) or sent SIGTERM: a game held for the menu is
+    // stopped at the hook's gate and would read neither, so the ladder would end in cgroup.kill with
+    // no save. Open the gate now, with no `resume` (GamePause.h's stopping: RetroArch quits paused),
+    // as Android's overlayCloseRunningApp lets the game through before its stop. The menu's hold
+    // record was already let go (overlayGameRelease); the Gone branch's abandon(false) finds nothing.
+    nanoplat::get().pause->stopping();
     const long long until = nowMs() + 8000;
     int failures = 0;
     while (nowMs() < until) {
@@ -108,11 +135,30 @@ Closed closeForSwitch(std::string* why) {
 }
 
 bool start(const std::string& /*pkg*/, const std::string& /*amCmd*/, std::string* why) {
-    return nanolinux::launcher::switchFromHandshake(why);
+    if (!nanolinux::launcher::switchFromHandshake(why)) return false;
+    // The session answered ok after the stage's spawn, with the new definition already written.
+    setStartedDefinition(android::base::GetProperty(::thimsy::padd::kGameDefinitionKey, ""));
+    return true;
 }
 
 void giveUp(const std::string& /*pkg*/) {
     nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close now");
+}
+
+// The package names Nano launches by are Android's; on Linux the stage writes the launch's
+// definition at the game's first frame (sys.thimsy.game.drawn, cleared between games) and the
+// session the game's pid at its spawn (cleared between games). `pkg` is never what either holds.
+bool startedDrawn(const std::string& /*pkg*/) {
+    const std::string pid = android::base::GetProperty(::thimsy::padd::kGamePidKey, "");
+    const std::string def = android::base::GetProperty(::thimsy::padd::kGameDefinitionKey, "");
+    return !pid.empty() && !def.empty() && nanoseam::launchwatch::drawn() == def;
+}
+
+bool startedInFront(const std::string& /*pkg*/, const std::string& /*resolvedForeground*/) {
+    const std::string started = startedDefinition();
+    if (started.empty()) return false;
+    return !android::base::GetProperty(::thimsy::padd::kGamePidKey, "").empty() &&
+           android::base::GetProperty(::thimsy::padd::kGameDefinitionKey, "") == started;
 }
 
 }  // namespace overlaylaunch

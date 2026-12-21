@@ -2257,9 +2257,14 @@ void NanoMenu::overlayLaunchFailed(const std::string& target) {
     mDisplayDirty = true;
 }
 
-void NanoMenu::overlaySwitchRefused(bool game) {
-    // Worker thread: post to the menu thread (overlayPoll consumes it). Nothing was released.
+void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old) {
+    // Worker thread: post to the menu thread (overlayPoll consumes it). Nothing was closed and the
+    // platform's pause still holds the game (Linux: the stage's reason menu and the hook's gate), but
+    // overlayLaunchCommand let go of the menu's hold record and of the app under the overlay: the poll
+    // takes both again. The flag is set last, so the poll that sees it sees the rest.
+    mSwitchRefusedOld = old;
     mSwitchRefusedGame = game;
+    mSwitchRefusedHeld = held;
     mSwitchRefused = true;
 }
 
@@ -2360,7 +2365,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                 case nanoseam::overlaylaunch::Closed::Refused:
                     ALOGW("overlay: switch to %s refused: %s", pkg.c_str(), closeWhy.c_str());
                     property_set("sys.gammaos.nano.killing", "0");
-                    overlaySwitchRefused(game);
+                    overlaySwitchRefused(game, held, old);
                     return;
                 case nanoseam::overlaylaunch::Closed::Ended:
                     if (mLaunchGen.load() == launchGen) {
@@ -2515,7 +2520,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // dying and the new one registering.
         for (int i = 0; i < 40; i++) {
             usleep(100000);
-            if (pkg.empty() || overlayResolveForegroundPkg() == pkg) break;
+            if (pkg.empty() || nanoseam::overlaylaunch::startedInFront(pkg, overlayResolveForegroundPkg())) break;
         }
         property_set("sys.gammaos.nano.killing", "0");
     }).detach();
@@ -2900,6 +2905,11 @@ void NanoMenu::overlayPoll() {
         mOverlayLaunchPending = false;
         mOverlayLaunchWatch = false;
         mOverlayLaunchTarget.clear();
+        // The game is still under the menu, as it was: the app under the overlay again, unless another
+        // launch has named one since, and the menu's hold again (the platform is still paused, so
+        // nothing is sent; Linux's pause returns early), so the menu's close resumes it.
+        if (mOverlayPausedPkg.empty()) mOverlayPausedPkg = mSwitchRefusedOld;
+        if (mSwitchRefusedHeld.exchange(false)) overlayGameHold(overlaypause::kReasonMenu, true);
         showXmbMessage(trDyn(mSwitchRefusedGame.load() ? "The game did not start" : "The app did not start"),
                        trDyn("It is still running."), 300);
         mDisplayDirty = true;
@@ -2944,13 +2954,16 @@ void NanoMenu::overlayPoll() {
             // resumed one from the moment it is created, drawn or not (a hung start sits there for good),
             // so the foreground package alone does not say it is up: it must have drawn its first window
             // (win_drawn_pkg, written by system_server; LaunchWatch.h's drawn). One property read, while watched.
+            // The two facts are the platform's (OverlayLaunch.h: Android's keys as before; Linux's stage
+            // and session keys, as no package is ever drawn or in front there); the rule stays shared.
             const bool watching = mOverlayLaunchWatch.load();
             bool drawn = !watching;
-            if (watching) drawn = nanoseam::launchwatch::drawn() == mOverlayLaunchTarget;
+            if (watching) drawn = nanoseam::overlaylaunch::startedDrawn(mOverlayLaunchTarget);
             if (!switchInProgress && el > 250 && (now - mOverlayLaunchLastCheckMs) > 300) {
                 mOverlayLaunchLastCheckMs = now;
-                ready = nanolaunchguard::launchReady(watching, drawn,
-                                                     overlayResolveForegroundPkg() == mOverlayLaunchTarget);
+                ready = nanolaunchguard::launchReady(
+                        watching, drawn,
+                        nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg()));
             }
             // No window 30 s (kStartWatchMs) after the start command: the start hung (bad content or core, a broken state).
             // The app is stopped, the menu says so and works again; nothing waits on it.

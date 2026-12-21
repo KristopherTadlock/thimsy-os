@@ -39,17 +39,17 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <thread>
-#include <vector>
 #include <set>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include <cutils/properties.h>
-#include <nanocompat/nanocompat.h>
 #include <log/log.h>
+#include <nanocompat/nanocompat.h>
 
-#include "Emulators.h"
-#include "GamePause.h"        // emulatorDefinitions, deviceFacts
+#include "Emulators.h"        // emulatorDefinitions, deviceFacts
+#include "GamePause.h"        // stagePath, sendStageVerb: a failed switch closes the launch
 #include "NanoJson.h"
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"

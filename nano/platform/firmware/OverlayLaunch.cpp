@@ -25,6 +25,7 @@
 
 #include "NanoLaunch.h"  // isValidPackageName
 #include "platform/seams/Apps.h"
+#include "platform/seams/LaunchWatch.h"
 
 namespace nanoseam {
 namespace overlaylaunch {
@@ -40,6 +41,14 @@ void giveUp(const std::string& pkg) {
     if (nanolaunch::isValidPackageName(pkg)) {
         std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();
     }
+}
+
+// The overlay poll's and the worker's comparisons, moved unchanged: system_server's win_drawn_pkg,
+// and the resumed package.
+bool startedDrawn(const std::string& pkg) { return nanoseam::launchwatch::drawn() == pkg; }
+
+bool startedInFront(const std::string& pkg, const std::string& resolvedForeground) {
+    return resolvedForeground == pkg;
 }
 
 }  // namespace overlaylaunch

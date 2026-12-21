@@ -1435,8 +1435,10 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertNotIn("nanohotkeys::arcadeRemap(coreSo, romPath)", overlay)
         # linux-next passes GamePause's hold to the close (W28): held joins the capture and the call
         # (W39-SYNC035B: after nano-144's oldFromProps).
-        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
-        close = worker.index("        overlayCloseRunningApp(old, pkg, oldFromProps, held);\n")
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
+        # Parity item 4: the close is the platform's choice (OverlayLaunch.h); Android's is Shared.
+        close = worker.index("                case nanoseam::overlaylaunch::Closed::Shared:\n"
+                             "                    overlayCloseRunningApp(old, pkg, oldFromProps, held);\n")
         remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n"
                              "        emuSettingsSyncLaunch(pkg);")
         self.assertLess(close, remap)
@@ -1459,12 +1461,13 @@ class ArcadeRemapWiring(util.TestCase):
         # The fork's linux-next passes GamePause's hold to the close (W28): held joins the capture and
         # the call (W39-SYNC035B: after nano-144's oldFromProps).
         held = "held, " if "oldFromProps, held, startsApp" in overlay else ""
-        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, %sstartsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, %sstartsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,"
                                        % held):]
-        close = worker.index("        overlayCloseRunningApp(old, pkg, oldFromProps%s);\n" % (", held" if held else ""))
+        close = worker.index("                    overlayCloseRunningApp(old, pkg, oldFromProps%s);\n" % (", held" if held else ""))
         write = worker.index("        if (!discIndex.path.empty()) {\n"
                              "            const int err = discSettle(discIndex, true);   // its resume point too (discSettle)\n")
-        start = worker.index("am start")
+        # Parity item 4: the start is the platform's (OverlayLaunch.h; Android's runs the am start).
+        start = worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)")
         self.assertLess(close, write)
         self.assertLess(write, start)
         added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
@@ -1499,7 +1502,7 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discSettle(w, false)"))
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discWriteIndex(w)"))
         overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
-        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         self.assertLess(worker.index("overlayCloseRunningApp(old, pkg, oldFromProps, held);"), worker.index("discSettle(discIndex, true)"))
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
         self.assertNotIn("discSettle", menu)   # Quick Resume
@@ -1872,21 +1875,25 @@ class LaunchHangWiring(util.TestCase):
         cls.overlay = section_new_side(cls.patch, f"{NANO}/NanoMenuOverlay.cpp")
         # The guard's facts, Android's side of platform/seams/LaunchWatch.h (CU-W40-C3-1).
         cls.watch = section_new_side(cls.patch, f"{NANO}/platform/firmware/LaunchWatch.cpp")
+        # Parity item 4: the close, the start, the give-up and the watch's facts, Android's side of
+        # platform/seams/OverlayLaunch.h.
+        cls.seam = section_new_side(cls.patch, f"{NANO}/platform/firmware/OverlayLaunch.cpp")
 
     def test_review50_a_back_hold_during_the_close_starts_nothing(self):
         """Back held 3 s while the worker closes the old app (an ESC save waits up to 10 s) ends the launch:
         the worker starts nothing behind Nano's menu, and moves no save state."""
         o = self.overlay
         self.assertIn("mGoHomeCount.fetch_add(1);", o)
-        worker = o[o.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
+        worker = o[o.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         close = worker.index("overlayCloseRunningApp(old, pkg, oldFromProps, held);")
         check = worker.index("if (mGoHomeCount.load() != goHomeAtStart) {")
         self.assertLess(close, check)
         self.assertLess(check, worker.index("discSettle(discIndex, true)"))
-        self.assertLess(check, worker.index("system(finalCmd.c_str());"))
+        # Parity item 4: the start is the platform's (OverlayLaunch.h; Android's is the am start).
+        self.assertLess(check, worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)"))
         self.assertIn('property_set("sys.gammaos.nano.killing", "0");\n            return;', worker[check:check + 1600])
         # Once more right before the start, and the launch is marked for the Back hold's 4 s repeat.
-        start = worker.index("system(finalCmd.c_str());")
+        start = worker.index("nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy)")
         self.assertGreater(worker.rindex("if (mGoHomeCount.load() != goHomeAtStart) {", 0, start), check)
         self.assertIn('property_set("sys.gammaos.nano.launch_begun", ', o)
         # A launch begun after the cancelled one owns the shared signals and killing: never cleared under it.
@@ -1904,7 +1911,7 @@ class LaunchHangWiring(util.TestCase):
         self.assertIn("old = la;\n            oldFromProps = true;", fallback)
         self.assertIn("la != \"com.gammaos.drasticsf\"", fallback)
         # The worker closes it (as the overlay's own old app) before anything starts.
-        self.assertIn("        overlayCloseRunningApp(old, pkg, oldFromProps, held);\n", o)
+        self.assertIn("                    overlayCloseRunningApp(old, pkg, oldFromProps, held);\n", o)
 
     def test_the_close_is_the_guards_decision(self):
         o = self.overlay
@@ -1952,9 +1959,15 @@ class LaunchHangWiring(util.TestCase):
         start = o.index("            // launchhang: a cold start is watched")
         ceiling = o.index("(startedAt > 0 ? sinceStart > ceiling : el > 45000)", start)
         poll = o[start:ceiling + 60]
-        self.assertIn("nanoseam::launchwatch::drawn() == mOverlayLaunchTarget", poll)
+        # Parity item 4: the watch's two facts are the platform's (OverlayLaunch.h); Android's are the
+        # comparisons the poll made, moved unchanged into its firmware file.
+        self.assertIn("drawn = nanoseam::overlaylaunch::startedDrawn(mOverlayLaunchTarget);", poll)
+        self.assertIn("nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg())", poll)
+        self.assertIn("bool startedDrawn(const std::string& pkg) { return nanoseam::launchwatch::drawn() == pkg; }",
+                      self.seam)
+        self.assertIn("    return resolvedForeground == pkg;\n", self.seam)
         self.assertIn('GetProperty("sys.gammaos.nano.win_drawn_pkg", "")', self.watch)   # Android's drawn()
-        self.assertIn("nanolaunchguard::launchReady(watching, drawn,", poll)
+        self.assertIn("nanolaunchguard::launchReady(\n", poll)
         self.assertLess(poll.index("nanolaunchguard::startFailed(watching, drawn, switchInProgress,"),
                         poll.index("overlayLaunchFailed(mOverlayLaunchTarget);"))
         # Not dismissed onto nothing at 12 s, and the 12 s / the give-up count from the start command,
@@ -1965,8 +1978,13 @@ class LaunchHangWiring(util.TestCase):
         at = o.index("void NanoMenu::overlayLaunchFailed(")
         failed = o[at:o.index("    mDisplayDirty = true;\n}\n", at)]
         # The signals clear before the stop (it cannot start the app again), then the menu is the launcher and says so.
-        self.assertLess(failed.index('"sys.gammaos.nano.app_launched", "0"'), failed.index("nanoseam::apps::forceStop("))
-        self.assertLess(failed.index("nanoseam::apps::forceStop("), failed.index('overlayStayAsLauncher("launch failed")'))
+        # Parity item 4: the stop is the platform's giveUp; Android's is the detached force-stop it was.
+        self.assertLess(failed.index('"sys.gammaos.nano.app_launched", "0"'), failed.index("nanoseam::overlaylaunch::giveUp(pkg)"))
+        self.assertLess(failed.index("nanoseam::overlaylaunch::giveUp(pkg)"), failed.index('overlayStayAsLauncher("launch failed")'))
+        give_up = self.seam[self.seam.index("void giveUp(const std::string& pkg) {"):]
+        give_up = give_up[:give_up.index("\n}\n")]
+        self.assertIn("    if (nanolaunch::isValidPackageName(pkg)) {\n"
+                      "        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();\n", give_up)
         self.assertLess(failed.index('overlayStayAsLauncher("launch failed")'), failed.index("showXmbMessage("))
         self.assertIn('trDyn(game ? "The game did not start" : "The app did not start")', failed)
         self.assertIn('trDyn("It was stopped. You can try again.")', failed)
@@ -1974,7 +1992,8 @@ class LaunchHangWiring(util.TestCase):
 
     def test_the_strings_are_translated(self):
         import json
-        for key in ("The game did not start", "The app did not start", "It was stopped. You can try again."):
+        for key in ("The game did not start", "The app did not start", "It was stopped. You can try again.",
+                    "It is still running."):
             for lang in ("ar", "da", "de", "el", "es", "fi", "fr", "he", "it", "ja", "ko", "nb", "nl", "pl", "pt",
                          "ru", "sv", "th", "tr", "zh-cn", "zh-tw"):
                 rel = f"{NANO}/ps3xmb/i18n/{lang}.json"

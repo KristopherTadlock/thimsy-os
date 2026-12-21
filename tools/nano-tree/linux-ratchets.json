@@ -25,7 +25,7 @@
     "execv": 1,
     "fork": 1,
     "popen": 13,
-    "system": 35
+    "system": 34
   },
   "android_tool_literals": {
     "total": 85

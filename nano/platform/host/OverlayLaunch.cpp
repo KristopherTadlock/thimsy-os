@@ -23,6 +23,7 @@
 #include <android-base/properties.h>
 
 #include "FakeSys.h"
+#include "platform/seams/LaunchWatch.h"
 
 namespace nanoseam {
 namespace overlaylaunch {
@@ -40,7 +41,9 @@ Closed closeForSwitch(std::string* why) {
 }
 
 bool start(const std::string& pkg, const std::string& amCmd, std::string* why) {
-    nanohost::recordSys("overlayLaunch start " + pkg + " " + amCmd);
+    // Two lines, so a scenario matches the start by its package alone (an event's fields match whole).
+    nanohost::recordSys("overlayLaunch start " + pkg);
+    nanohost::recordSys("overlayLaunch command " + amCmd);
     if (android::base::GetProperty("sys.thimsy.host.overlay_launch_start", "ok") == "fail") {
         if (why) *why = "scripted start failure";
         return false;
@@ -49,6 +52,16 @@ bool start(const std::string& pkg, const std::string& amCmd, std::string* why) {
 }
 
 void giveUp(const std::string& pkg) { nanohost::recordSys("overlayLaunch giveUp " + pkg); }
+
+// As the firmware's (the host's LaunchWatch reads Android's win_drawn_pkg from the property store).
+// The host's dumpsys names no resumed package, so a scenario says which one is in front with
+// sys.thimsy.host.overlay_launch_front.
+bool startedDrawn(const std::string& pkg) { return nanoseam::launchwatch::drawn() == pkg; }
+
+bool startedInFront(const std::string& pkg, const std::string& resolvedForeground) {
+    return resolvedForeground == pkg ||
+           (!pkg.empty() && android::base::GetProperty("sys.thimsy.host.overlay_launch_front", "") == pkg);
+}
 
 }  // namespace overlaylaunch
 }  // namespace nanoseam
