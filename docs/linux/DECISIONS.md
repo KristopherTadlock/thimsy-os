@@ -3057,3 +3057,25 @@ installed emulators (design #124, owner's decisions of 2026-12-20).
   root slot. The first build measures the root and records it in
   `docs/linux/firmware-sizes.md`; that and the design's device checks
   (pack-ins start, DS frame rate, no `drastic` under `/usr/share`) are owed.
+- CU-PARITY03-6, the light set's cores are pinned (batch parity-1, 2026-12-21;
+  amends BUILD-2 and CU-PARITY03-4). On linux-next BUILD-2 pinned the 14
+  cores a target built and let `apps-v1.fragment`'s stay pending; with the
+  light set in every tier, 29 cores are built, and `test_packages.py`'s
+  `test_every_core_a_target_selects_is_pinned` holds them all. The 13 new
+  ones with an Android nightly (a5200, bluemsx, fbneo, gearcoleco,
+  mame2003_plus, the Beetle Lynx/NGP/PCE Fast/VB/WonderSwan cores, opera,
+  prosystem, stella) are pinned by BUILD-2's rule (`core_sources.py --resolve
+  --at 2026-12-05T05:00:00Z`): FBNeo's master had 4 commits between 05:00 and
+  09:00 UTC that morning, so its pin (`72481e64`) may be behind Android's
+  binary, as BUILD-2 says of Beetle PSX HW; the others had none. fake08 is
+  bundled in Android's base image, so no binary names a commit: the same
+  rule's commit (`814991a2`) is written by hand with the source
+  `fake08_libretro_android.so.zip@bundled~at:2026-12-05T05:00:00Z`, which
+  `core_sources.py` keeps (`test_a_commit_chosen_by_hand_for_a_bundled_core_is_kept`).
+  melonDS DS is pinned outside the lock to its newest release, v1.4.0
+  (`f394adba`, 2026-09-27; CU-PARITY03-4). Each recipe has a hash file with
+  placeholder lines for its tarball and licence files (every licence file
+  was checked at its commit). Still owed for the first build: melonDS DS's
+  CMake FetchContent dependencies as pinned `_EXTRA_DOWNLOADS` (the recipe's
+  TODO(G10)), and the hashes (`pin_hashes.py`). GLideN64 is BUILD-2's
+  master-head pin (`a04081ad`), not the release tag CU-PARITY03-4 named.
