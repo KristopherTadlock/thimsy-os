@@ -51,7 +51,7 @@
         "required": ["slot", "dir"],
         "additionalProperties": false,
         "properties": {
-          "slot": {"enum": ["retroarch", "ppsspp_font", "drastic", "scummvm", "flycast"], "description": "The BIOS installer's slot (NanoBiosCatalog.h) this folder replaces on Linux; scummvm is the extrapath used while ScummVM's settings set none."},
+          "slot": {"enum": ["retroarch", "ppsspp_font", "drastic", "scummvm", "flycast", "seedlessds"], "description": "The BIOS installer's slot (NanoBiosCatalog.h) this folder replaces on Linux; scummvm is the extrapath used while ScummVM's settings set none."},
           "dir": {"$ref": "#/definitions/template_path", "description": "Where its files go; {card} is the card in use."},
           "no_card_dir": {"$ref": "#/definitions/template_path", "description": "Where they go with no card in use (dir when absent; a dir with {card} then has no folder)."}
         }

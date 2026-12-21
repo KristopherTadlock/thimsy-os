@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "seedlessds",
+  "name": "SeedlessDS",
+  "kind": "standalone",
+  "packages": ["com.seedlessds.app"],
+  "systems": ["nds"],
+  "defaults": [{"system": "nds"}],
+  "extensions": [".nds", ".zip"],
+  "config": {
+    "home": "/storage/.config/seedlessds",
+    "main": "/storage/.config/seedlessds/shared_prefs/seedless_config.xml"
+  },
+  "bios": [
+    {"slot": "seedlessds", "dir": "{home}/system"}
+  ],
+  "launch": {
+    "linux": [
+      {
+        "id": "seedlessds",
+        "argv": ["/usr/bin/seedlessds", "{file.path}"],
+        "env": {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"},
+        "hook": "linked",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "sdl"},
+        "first_frame_timeout_s": 20,
+        "close": {"step": "sigterm", "grace_ms": 5000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "SeedlessDS's Linux frontend (parity-17, DECISIONS.md CU-SEEDLESS-LINUX): the owner's app fork KristopherTadlock/SeedlessDS, linux/, on the core fork KristopherTadlock/SeedlessDS-Core with its Linux platform layer, packaged by linux/package/seedlessds. It follows SeedlessDS 1.0.1's settings model (prefs-version 111), so Nano's DS layout writer, hotkey rules and Button Map reader apply as on Android, under /storage/.config/seedlessds/shared_prefs.",
+    "hook linked: built against thimsy-sdl2, which links libthimsy-plane, so the session's preloaded copy stands down (overlay.md 2.2). close sigterm with 5 s: the frontend stops the core and waits for the backup writer before it exits, so Close Game keeps the .dsv.",
+    "Saves and states: _SaveLocation 0 (SeedlessDS's default) beside the game under 1.0.1's names; 1 in /storage/.config/seedlessds/user; 2 in _SaveFolder, a plain path or an Android tree URI decoded as Nano's storageTreeDir does. Whether states cross between Android and Linux is the owner's question in the design (OA-21, contract C7)."
+  ]
+}

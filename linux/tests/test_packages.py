@@ -319,6 +319,39 @@ class CommittedRecipes(unittest.TestCase):
             mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
             self.assertIn(tag + " tag's commit", mk, pkg)
 
+    def test_seedlessds_recipe(self):
+        # parity-17 (CU-SEEDLESS-LINUX): the app fork's linux/ frontend, its submodules (the core fork
+        # and Lua) in the git tarball, the core's third-party archives as pinned downloads with the
+        # core's own SHA-256 pins, the Linux platform layer and no PGO; pending until the fork commit.
+        r = lp.Recipe(LINUX / "package/seedlessds/seedlessds.mk").vars
+        self.assertEqual(r["SEEDLESSDS_SITE"], "https://github.com/KristopherTadlock/SeedlessDS.git")
+        self.assertEqual(r["SEEDLESSDS_SITE_METHOD"], "git")
+        self.assertEqual(r["SEEDLESSDS_GIT_SUBMODULES"], "YES")
+        self.assertEqual(r["SEEDLESSDS_SUBDIR"], "linux")
+        self.assertTrue(r["SEEDLESSDS_VERSION"] == "TODO" or re.fullmatch(r"[0-9a-f]{40}", r["SEEDLESSDS_VERSION"]))
+        for dep in ("thimsy-sdl2", "libegl", "libgles", "zlib"):
+            self.assertIn(dep, r["SEEDLESSDS_DEPENDENCIES"].split())
+        for opt in ("-DSEEDLESS_PLATFORM=linux", "-DSEEDLESS_THIRD_PARTY_DIR=$(@D)/third-party-dl", "-DSEEDLESS_PGO=OFF"):
+            self.assertIn(opt, r["SEEDLESSDS_CONF_OPTS"])
+        self.assertIn("GPL-3.0-or-later", r["SEEDLESSDS_LICENSE"])
+        hashes = (LINUX / "package/seedlessds/seedlessds.hash").read_text(encoding="utf-8")
+        for url, sha in (("https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz",
+                          "888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde"),
+                         ("https://github.com/selmf/unarr/releases/download/v1.1.1/unarr-1.1.1.tar.xz",
+                          "328efa04ea996dd38916b1247a8cf176ac29b85caf92174e34d31998de4174d2"),
+                         ("https://www.7-zip.org/a/lzma920.tar.bz2",
+                          "8ac221acdca8b6f6dd110120763af42b3707363752fc04e63c7bbff76774a445")):
+            self.assertIn(url, r["SEEDLESSDS_EXTRA_DOWNLOADS"])
+            self.assertRegex(hashes, r"(?m)^sha256  %s  %s$" % (sha, re.escape(url.rsplit("/", 1)[1])))
+        cfg = (LINUX / "package/Config.in").read_text(encoding="utf-8")
+        self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/package/seedlessds/Config.in"', cfg)
+        config = (LINUX / "package/seedlessds/Config.in").read_text(encoding="utf-8")
+        self.assertIn("depends on BR2_PACKAGE_THIMSY_SDL2", config)
+        frag = (LINUX / "configs/fragments/features/seedlessds.fragment").read_text(encoding="utf-8")
+        self.assertRegex(frag, r"(?m)^BR2_PACKAGE_SEEDLESSDS=y$")
+        self.assertNotRegex(frag, r"(?m)^# tiers:")
+        self.assertFalse((REPO / "tools" / "seedlessds").exists())   # no SeedlessDS source in thimsy-os
+
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
         # gptokeyb (v1) is pinned to the commit PortMaster's tree pointed
         # at (its recipe says which and when), not to a tag: the exact

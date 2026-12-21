@@ -72,7 +72,10 @@ class ShippedProfiles(unittest.TestCase):
                     self.assertNotIn(bad, blob)
             for rule in p.get("provision", []):
                 with self.subTest(profile=name, file=rule.get("file")):
-                    self.assertNotIn("always", rule)
+                    # SeedlessDS's _AnalogTriggers is the one "always" rule Linux keeps (parity-17): a
+                    # trigger setting both builds read, not a Dual Screen default.
+                    if name != "seedlessds.json" or rule.get("values") != {"_AnalogTriggers": "true"}:
+                        self.assertNotIn("always", rule)
                     self.assertNotIn("requires", rule)
 
     def test_ppsspp_provision_is_controls_only(self):
@@ -107,8 +110,29 @@ class ShippedProfiles(unittest.TestCase):
                 with self.subTest(profile=name, action=action):
                     self.assertIn("driver", a)
 
+    def test_seedlessds_keeps_the_shared_rules_in_its_config_home(self):
+        # parity-17 (CU-SEEDLESS-LINUX): the Linux frontend reads SeedlessDS 1.0.1's files, so the
+        # shared rules ship as they are, each moved from the app's folder to the definition's
+        # config.home; nothing but the path differs.
+        shared = json.loads((BASE / "seedlessds.json").read_text(encoding="utf-8"))["provision"]
+        linux = hp.build(str(BASE), str(OVERLAY), str(DEFS))["seedlessds.json"]
+        self.assertEqual(linux["definitions"], ["seedlessds"])
+        self.assertEqual(len(linux["provision"]), len(shared))
+        for a, b in zip(shared, linux["provision"]):
+            self.assertTrue(a["file"].startswith("/data/data/com.seedlessds.app/shared_prefs/"))
+            self.assertEqual(b["file"], "/storage/.config/seedlessds/" + a["file"][len("/data/data/com.seedlessds.app/"):])
+            self.assertEqual({k: v for k, v in a.items() if k != "file"}, {k: v for k, v in b.items() if k != "file"})
+        self.assertNotIn("provision_paths", linux)
+        home = json.loads((DEFS / "seedlessds.json").read_text(encoding="utf-8"))["config"]["home"]
+        for rule in linux["provision"]:
+            self.assertTrue(rule["file"].startswith(home + "/"), rule["file"])
+        own = json.loads((OVERLAY / "seedlessds.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(own), ["definitions", "id", "provision_paths"])   # no copied rule
+
     def test_the_tool_checks_the_shipped_files(self):
         self.assertEqual(hp.main(["--base", str(BASE), "--linux", str(OVERLAY), "--check"]), 0)
+        self.assertEqual(hp.main(["--base", str(BASE), "--linux", str(OVERLAY), "--emulators", str(DEFS),
+                                  "--check"]), 0)
         with tempfile.TemporaryDirectory() as out:
             self.assertEqual(hp.main(["--base", str(BASE), "--linux", str(OVERLAY), "--out", out]), 0)
             self.assertEqual(sorted(os.listdir(out)), sorted(self.profiles))
@@ -161,6 +185,51 @@ class MergeRules(unittest.TestCase):
                 _write(self.linux, "emu.json", bad)
                 with self.assertRaises(hp.Error):
                     hp.build(str(self.base), str(self.linux))
+
+    def test_provision_paths_move_the_shared_rules(self):
+        _write(self.base, "app.json", {
+            "id": "app", "name": "App", "packages": ["com.app"], "actions": {},
+            "provision": [{"file": "/data/data/com.app/shared_prefs/a.xml", "format": "xml_prefs", "always": True},
+                          {"file": "/data/data/com.app/files/b.ini", "format": "ini"}]})
+        move = {"/data/data/com.app/": "/storage/.config/app/"}
+        _write(self.linux, "app.json", {"id": "app", "definitions": ["app"], "provision_paths": move})
+        rules = hp.build(str(self.base), str(self.linux))["app.json"]["provision"]
+        self.assertEqual([r["file"] for r in rules],
+                         ["/storage/.config/app/shared_prefs/a.xml", "/storage/.config/app/files/b.ini"])
+        self.assertIs(rules[0]["always"], True)   # everything else as shared
+        # With the definitions: the folder must be under the served definition's config.home.
+        emus = Path(self.tmp.name) / "emulators"
+        emus.mkdir()
+        _write(emus, "app.json", {"id": "app", "config": {"home": "/storage/.config/app"}})
+        self.assertIn("app.json", hp.build(str(self.base), str(self.linux), str(emus)))
+        _write(emus, "app.json", {"id": "app", "config": {"home": "/storage/.config/other"}})
+        with self.assertRaises(hp.Error):
+            hp.build(str(self.base), str(self.linux), str(emus))
+
+    def test_provision_paths_refusals(self):
+        _write(self.base, "app.json", {
+            "id": "app", "name": "App", "packages": ["com.app"], "actions": {},
+            "provision": [{"file": "/data/data/com.app/a.xml", "format": "xml_prefs"},
+                          {"file": "/data/media/0/stray.ini", "format": "ini"}]})
+        for bad in ({"/data/data/com.app/": "/storage/.config/app/"},     # a rule matches no folder
+                    {"/data/data/com.app/": "/etc/app/"},                  # outside /storage/.config/
+                    {"/data/data/com.app/": "/storage/.config/app/../x/"},  # not a clean folder
+                    {"/data/data/com.app": "/storage/.config/app/"},       # not a folder ('/')
+                    {}):
+            with self.subTest(bad=bad):
+                _write(self.linux, "app.json", {"id": "app", "provision_paths": bad})
+                with self.assertRaises(hp.Error):
+                    hp.build(str(self.base), str(self.linux))
+        # Both members, or paths with no shared rules to move.
+        _write(self.linux, "app.json", {"id": "app", "provision": [],
+                                        "provision_paths": {"/data/": "/storage/.config/app/"}})
+        with self.assertRaises(hp.Error):
+            hp.build(str(self.base), str(self.linux))
+        _write(self.linux, "solo.json", {"id": "solo", "name": "Solo",
+                                         "provision_paths": {"/data/": "/storage/.config/solo/"}})
+        (self.linux / "app.json").unlink()
+        with self.assertRaises(hp.Error):
+            hp.build(str(self.base), str(self.linux))
 
     def test_a_definition_is_served_once(self):
         _write(self.linux, "emu.json", {"id": "emu", "definitions": ["emu"]})

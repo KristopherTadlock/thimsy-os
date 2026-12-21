@@ -1,0 +1,6 @@
+# SeedlessDS, the Nintendo DS default on Linux (parity-17, DECISIONS.md
+# CU-SEEDLESS-LINUX): its Linux SDL2 frontend from the owner's fork, started
+# from mods/emulators/seedlessds.json. Every tier: every Linux family runs
+# OpenGL ES 2, and a device that cannot run it would be hidden by the
+# definition (OA-22), not by the image.
+BR2_PACKAGE_SEEDLESSDS=y

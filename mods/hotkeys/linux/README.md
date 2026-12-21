@@ -16,6 +16,13 @@ an Android emulator's and is not installed on Linux.
   (`menu`, which thimsy-padd runs when no Nano menu reaches the game).
 - `provision`: the rules on Linux's settings files (the shared rules name
   Android's files and are dropped).
+- `provision_paths`: `{Android folder: Linux folder}`, for an emulator whose
+  Linux build reads the same settings files as its Android app (SeedlessDS,
+  parity-17): the shared rules are kept, each rule's file moved to the Linux
+  folder, so their values live in one file. Every shared rule must start with
+  one of the folders, and the Linux folder must be under `/storage/.config/`
+  (and, checked by the tests, under the served definitions' `config.home`).
+  Not together with `provision`.
 - `name`, `note`: replace the shared text.
 
 A user's own profile goes in `/storage/.config/thimsy/hotkeys/`, as a whole
