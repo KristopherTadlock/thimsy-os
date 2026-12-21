@@ -121,11 +121,28 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<android::nanoe
 // The manifest's folder on Linux.
 extern const char kBiosManifestDir[];
 // romseed's "installed" on Linux (the EmulatorPaths seam's romSeedInstalled, C2): the definition
-// `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses. Only
-// RetroArch has both a Linux definition and a romseed writer today.
+// `package` names can run here (runnableDefinition), the rule biosLayoutFor's installed uses.
+// RetroArch, Flycast and PPSSPP have both a Linux definition and a romseed writer (slice 2);
+// Mupen64Plus's definition stands for M64Plus FZ, whose library writer is Android-only.
 bool romSeedInstalledFor(const std::vector<android::nanoemudefs::Definition>& defs,
                          const android::nanoemudefs::DeviceFacts& facts, const std::string& root,
                          const std::string& package);
+// The settings file romseed edits on Linux (the EmulatorPaths seam's romSeedSettingsFile,
+// SYNC54 slice 2): the definition's config.main for Flycast (emu.cfg) and PPSSPP
+// (ppsspp.ini), whose writers' formats the Linux builds share; "" for every other package,
+// so the Android-only writers stay inert. The file must sit under /storage and under the
+// definition's config home, with the writer's own name and no ".." part: a user definition
+// cannot point the seeding at another program's file.
+std::string romSeedSettingsFileFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                   const std::string& package);
+// RetroArch's default save folder on Linux (the EmulatorPaths seam's retroarchDefaultSaveDir and
+// retroarchDefaultStateDir, CU-W40-C1-7): RetroArch's unix defaults sit beside its config
+// (frontend_unix.c: the config's folder is its base, as ButtonMapPaths.cpp's raSavesDir reads it),
+// so saves/ and states/ under the libretro frontend definition's config home
+// (/storage/.config/retroarch for the image's). "" when no definition is the frontend or it names
+// no config home: beside the content, RetroArch's rule without a frontend default.
+std::string retroarchDefaultDirFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                   bool state);
 
 // One entry of an image definition's "defaults" list (CU-CORES-1; the schema's `defaults`, a key
 // NanoEmuDefs does not read): the image's default emulator for `system`, which is the core `core`

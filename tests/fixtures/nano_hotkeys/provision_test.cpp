@@ -12,9 +12,11 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
+#include "NanoOwnedFiles.h"
 
 using namespace android;
 
@@ -46,16 +48,25 @@ std::string appFolder() {
     return d ? d : "";
 }
 
-// Every rule of profile `id` for the file at `device` (its path on the device), run on `local`.
-int provision(const std::string& id, const std::string& device, const std::string& local) {
+// Every rule of profile `id` for the file at `device` (its path on the device), run on `local`. A
+// rule's "requires" file (hkfirst53) is looked for beside `local`, under its own name.
+int provision(const std::string& id, const std::string& device, const std::string& local,
+              const nanohotkeys::ProvisionState& st = nanohotkeys::ProvisionState()) {
     const char* dir = getenv("THIMSY_HOTKEYS");
     njson::Value profile;
     if (!dir || !njson::parse(slurp(std::string(dir) + "/" + id + ".json"), &profile)) return -1;
     const njson::Value* rules = profile.find("provision");
     int n = 0;
-    for (const auto& rule : rules ? rules->arr : std::vector<njson::Value>())
-        if (rule.getString("file") == device) {
-            nanohotkeys::provisionFile(local, rule);
+    for (const auto& r : rules ? rules->arr : std::vector<njson::Value>())
+        if (r.getString("file") == device) {
+            njson::Value rule = r;
+            if (const njson::Value* req = r.find("requires")) {
+                const std::string f = req->getString("file");
+                njson::Value q = *req;
+                q.set("file") = njson::Value::makeString(local.substr(0, local.rfind('/') + 1) + f.substr(f.rfind('/') + 1));
+                rule.set("requires") = q;
+            }
+            nanohotkeys::provisionFile(local, rule, st);
             n++;
         }
     return n;
@@ -73,14 +84,16 @@ TEST(Provision, SeedlessDsGetsItsDisplayDefaults) {
     ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
     const std::string file = app + "/shared_prefs/seedless_config.xml";
     // SeedlessDS writes its settings only once they are saved: a new file, from the rule's start.
-    ASSERT_EQ(provision("seedlessds", kSeedless, file), 2);
+    ASSERT_EQ(provision("seedlessds", kSeedless, file), 3);
     const std::string want = std::string(kHead) +
                              "<map>\n"
                              "    <boolean name=\"_DsKeepRatio\" value=\"true\" />\n"
                              "    <boolean name=\"_DsSameSize\" value=\"false\" />\n"
-                             "    <int name=\"_DefaultLayout\" value=\"1\" />\n"
-                             "    <int name=\"_ScreenLayout2\" value=\"2\" />\n"
+                             // The layout itself (_DefaultLayout, the nudges) is the screen profile's,
+                             // written at each launch (NanoDsLayout.h, dslayout53): no default here.
                              "    <int name=\"_ExtDisplayDelay\" value=\"0\" />\n"
+                             // Xbox-style triggers: DS L/R from the trigger axes (its default, made sure of).
+                             "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n"
                              "</map>\n";
     EXPECT_EQ(slurp(file), want);
     // Again: nothing changes.
@@ -105,6 +118,7 @@ TEST(Provision, TheOwnersSeedlessDsChoicesStay) {
                               "    <int name=\"_DefaultLayout\" value=\"2\" />\n"
                               "    <int name=\"_ExtDisplayDelay\" value=\"1\" />\n"
                               "    <boolean name=\"_DsKeepRatio\" value=\"false\" />\n"
+                              "    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n"   // owner decision D7: kept
                               "</map>\n";
     spit(file, saved);
     provision("seedlessds", kSeedless, file);
@@ -118,44 +132,115 @@ TEST(Provision, TheOwnersSeedlessDsChoicesStay) {
                                "    <int name=\"_DefaultLayout\" value=\"0\" />\n"
                                "    <boolean name=\"_DsKeepRatio\" value=\"true\" />\n"
                                "    <boolean name=\"_DsSameSize\" value=\"false\" />\n"
-                               "    <int name=\"_ScreenLayout2\" value=\"2\" />\n"
                                "    <int name=\"_ExtDisplayDelay\" value=\"0\" />\n"
+                               "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n"
                                "</map>\n");
 }
 
 TEST(Provision, NoFolderNoSettingsFile) {
-    // SeedlessDS never started: no shared_prefs folder, so no file is made.
+    // The app is not installed (no folder of its own): no folder and no file is made. With its folder
+    // there, the rules make shared_prefs and the files (hkfirst53, first_game_test.cpp).
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
-    provision("seedlessds", kSeedless, app + "/shared_prefs/seedless_config.xml");
-    EXPECT_FALSE(exists(app + "/shared_prefs"));
-    // WatermelonDS's rule has no start: its own settings file must be there first.
-    ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
-    const std::string melon = app + "/shared_prefs/me.magnum.melondualds_preferences.xml";
+    const std::string gone = app + "/com.seedlessds.app";
+    provision("seedlessds", kSeedless, gone + "/shared_prefs/seedless_config.xml");
+    EXPECT_FALSE(exists(gone));
+    const std::string melon = app + "/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml";
+    // The update mark's rule only: the Dual screen preset is the screen profile's now (dslayout53).
     ASSERT_EQ(provision("watermelonds", kMelon, melon), 1);
-    EXPECT_FALSE(exists(melon));
+    EXPECT_FALSE(exists(app + "/me.magnum.melondualds"));
 }
 
-TEST(Provision, WatermelonDsGetsTheTopOnTheMonitorPreset) {
+// dslayout53: WatermelonDS's Dual screen preset is no longer provisioned (it forced the swap flag on
+// one display too, swapping Thimsy's layouts); the screen profile writes "off" at each launch
+// (NanoDsLayout.h). Provisioning leaves the preferences as they are; its one rule there is the update
+// mark (hkfirst53), which a WatermelonDS that has run already has.
+TEST(Provision, WatermelonDsPreferencesAreLeftToTheScreenProfiles) {
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
     ASSERT_EQ(mkdir((app + "/shared_prefs").c_str(), 0771), 0);
     const std::string file = app + "/shared_prefs/me.magnum.melondualds_preferences.xml";
-    const std::string entries =
+    const std::string entries = std::string(kHead) +
         "<map>\n"
         "    <string name=\"input_layout_id\">0b3f7c1e-6c1a-4a39-9d55-2f5a8e7c4d10</string>\n"
-        "    <boolean name=\"external_display_keep_aspect_ratio\" value=\"true\" />\n";
-    spit(file, kHead + entries + "</map>\n");
-    ASSERT_EQ(provision("watermelonds", kMelon, file), 1);
-    // The enum's name in lower case, as WatermelonDS's setDualScreenPreset writes it.
-    EXPECT_EQ(slurp(file), kHead + entries +
-                               "    <string name=\"dual_screen_preset\">internal_top_external_bottom</string>\n"
-                               "</map>\n");
-    // A preset the owner chose (Disabled is "off") stays.
-    const std::string off = std::string(kHead) + "<map>\n    <string name=\"dual_screen_preset\">off</string>\n</map>\n";
-    spit(file, off);
+        "    <long name=\"last_version\" value=\"41\" />\n"   // WatermelonDS has run: its own mark stays
+        "    <string name=\"dual_screen_preset\">internal_top_external_bottom</string>\n"
+        "</map>\n";
+    spit(file, entries);
+    EXPECT_EQ(provision("watermelonds", kMelon, file), 1);
+    EXPECT_EQ(slurp(file), entries);
+    // No preset at all: none is added.
+    const std::string none = std::string(kHead) + "<map>\n    <long name=\"last_version\" value=\"41\" />\n</map>\n";
+    spit(file, none);
     provision("watermelonds", kMelon, file);
-    EXPECT_EQ(slurp(file), off);
+    EXPECT_EQ(slurp(file), none);
+}
+
+// Azahar 2127.0 on: the F-key hotkeys go in [Controls] of config/config.ini in its user folder
+// (${azahar}), on its own empty "hotkey_... =" lines. THIMSY_AZAHAR_INI is 2127.1.1's own default
+// config.ini (default_ini.h, the patch's test/fixtures/azahar). A hotkey the user bound stays; no
+// file is made before Azahar made its own.
+TEST(Provision, AzaharHotkeysInItsConfig2127) {
+    const char* def = getenv("THIMSY_AZAHAR_INI");
+    ASSERT_TRUE(def && *def);
+    const std::string defaults = slurp(def);
+    ASSERT_NE(std::string::npos, defaults.find("\nhotkey_quicksave =\n"));
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/config").c_str(), 0771), 0);
+    const std::string file = app + "/config/config.ini";
+    const char kRule[] = "${azahar}/config/config.ini";
+    EXPECT_EQ(provision("azahar", kRule, file), 2);   // the F-keys, and L3/R3 (dslayout53-8)
+    EXPECT_FALSE(exists(file));
+    spit(file, defaults);
+    ASSERT_EQ(provision("azahar", kRule, file), 2);
+    std::string want = defaults;
+    for (const auto& kv : {std::make_pair("hotkey_close", "138"), std::make_pair("hotkey_quickload", "134"),
+                           std::make_pair("hotkey_quicksave", "132"), std::make_pair("hotkey_turbo_toggle", "136"),
+                           std::make_pair("hotkey_swap", "106"), std::make_pair("hotkey_cycle_layout", "107")}) {
+        const std::string from = std::string("\n") + kv.first + " =\n";
+        const size_t at = want.find(from);
+        ASSERT_NE(std::string::npos, at) << kv.first;
+        want.replace(at, from.size(), std::string("\n") + kv.first + " = engine:gamepad,code:" + kv.second + "\n");
+    }
+    EXPECT_EQ(slurp(file), want);
+    provision("azahar", kRule, file);
+    EXPECT_EQ(slurp(file), want);
+    // The user's own quick save button (Azahar wrote it, ini4j's way): kept.
+    std::string mine = defaults;
+    mine.replace(mine.find("\nhotkey_quicksave =\n"), 20, "\nhotkey_quicksave = engine:gamepad,code:99\n");
+    spit(file, mine);
+    provision("azahar", kRule, file);
+    EXPECT_NE(std::string::npos, slurp(file).find("\nhotkey_quicksave = engine:gamepad,code:99\n"));
+    EXPECT_NE(std::string::npos, slurp(file).find("\nhotkey_quickload = engine:gamepad,code:134\n"));
+}
+
+// The same file as Azahar re-saves it after Auto-map (ini4j: "key = value", an unset key "key = " with a
+// trailing space, no blank lines): the four empty hotkey lines get the F-keys, nothing else changes.
+TEST(Provision, AzaharHotkeysInItsResavedConfig2127) {
+    const char* path = getenv("THIMSY_AZAHAR_INI_RESAVED");
+    ASSERT_TRUE(path && *path);
+    const std::string resaved = slurp(path);
+    ASSERT_NE(std::string::npos, resaved.find("\nhotkey_quicksave = \n"));
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    ASSERT_EQ(mkdir((app + "/config").c_str(), 0771), 0);
+    const std::string file = app + "/config/config.ini";
+    const char kRule[] = "${azahar}/config/config.ini";
+    spit(file, resaved);
+    ASSERT_EQ(provision("azahar", kRule, file), 2);
+    std::string want = resaved;
+    for (const auto& kv : {std::make_pair("hotkey_close", "138"), std::make_pair("hotkey_quickload", "134"),
+                           std::make_pair("hotkey_quicksave", "132"), std::make_pair("hotkey_turbo_toggle", "136"),
+                           std::make_pair("hotkey_swap", "106"), std::make_pair("hotkey_cycle_layout", "107")}) {
+        const std::string from = std::string("\n") + kv.first + " = \n";
+        const size_t at = want.find(from);
+        ASSERT_NE(std::string::npos, at) << kv.first;
+        want.replace(at, from.size(), std::string("\n") + kv.first + " = engine:gamepad,code:" + kv.second + "\n");
+    }
+    EXPECT_EQ(slurp(file), want);
+    provision("azahar", kRule, file);
+    EXPECT_EQ(slurp(file), want);
 }
 
 TEST(Provision, SeedlessDsShortcutsStillBind) {
@@ -171,4 +256,313 @@ TEST(Provision, SeedlessDsShortcutsStillBind) {
                                "    <int name=\"s_2\" value=\"132\" />\n"
                                "    <int name=\"s_3\" value=\"134\" />\n"
                                "</map>\n");
+}
+
+// ---- dslayout53-8 (owner 2026-12-16): L3 swaps the screens and R3 goes to the next screen profile in
+// WatermelonDS and Azahar, bound in their own settings; never over a bind of the user's; taken off
+// while the hotkey combo is L3 + R3 (every chord would swap and cycle too) and back after.
+
+namespace {
+
+const char kMelonControls[] = "/data/data/me.magnum.melondualds/files/controller_config.json";
+const char kAzaharRule[] = "${azahar}/config/config.ini";
+
+nanohotkeys::ProvisionState state(const std::string& sidecar, bool comboOnSticks) {
+    nanohotkeys::ProvisionState st;
+    st.sidecar = sidecar;
+    st.comboOnSticks = comboOnSticks;
+    return st;
+}
+
+// The assignment of `input` in a controller_config.json: "key:<code>", "none", or "" when not there.
+std::string melonBind(const std::string& text, const std::string& input, const char* field = "assignment") {
+    njson::Value root;
+    if (!njson::parse(text, &root)) return "parse error";
+    const njson::Value* list = root.find("inputMapper");
+    for (const auto& e : list ? list->arr : std::vector<njson::Value>()) {
+        if (e.getString("input") != input) continue;
+        const njson::Value* a = e.find(field);
+        if (!a) return "";
+        const std::string type = a->getString("type");
+        return type == "key" ? "key:" + std::to_string(a->getInt("keyCode", -1)) : type;
+    }
+    return "";
+}
+
+// WatermelonDS's preferences with its update mark, beside the stand-in controls in `app`: its F-key
+// rule binds only once that mark is there (hkfirst53 "requires").
+void melonMarked(const std::string& app) {
+    spit(app + "/me.magnum.melondualds_preferences.xml",
+         std::string(kHead) + "<map>\n    <long name=\"last_version\" value=\"41\" />\n</map>\n");
+}
+
+std::string melonFile(const std::string& extra = "") {
+    return "{\"inputMapper\":[{\"input\":\"A\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":97},"
+           "\"altAssignment\":{\"type\":\"none\"}}" + extra + "]}";
+}
+
+std::string iniValue(const std::string& text, const std::string& key) {
+    const std::string from = "\n" + key + " =";
+    const size_t at = text.find(from);
+    if (at == std::string::npos) return "missing";
+    const size_t eol = text.find('\n', at + 1);
+    std::string v = text.substr(at + from.size(), eol - at - from.size());
+    while (!v.empty() && v.front() == ' ') v.erase(0, 1);
+    while (!v.empty() && v.back() == ' ') v.pop_back();
+    return v;
+}
+
+}  // namespace
+
+TEST(Provision, WatermelonDsL3SwapsR3Cycles) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/controller_config.json";
+    const std::string sc = app + "/owned";
+    melonMarked(app);
+    spit(file, melonFile());
+    EXPECT_EQ(provision("watermelonds", kMelonControls, file, state(sc, false)), 2);
+    std::string t = slurp(file);
+    EXPECT_EQ(melonBind(t, "SWAP_SCREENS"), "key:106");
+    EXPECT_EQ(melonBind(t, "CYCLE_LAYOUT"), "key:107");
+    EXPECT_EQ(melonBind(t, "SWAP_SCREENS", "altAssignment"), "none");
+    EXPECT_EQ(melonBind(t, "QUICK_SAVE"), "key:132");   // the F-key rule as before
+    nanoowned::FileRecord rec;
+    ASSERT_TRUE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    EXPECT_EQ(rec.owner, "l3r3-binds");
+    EXPECT_EQ(rec.values["SWAP_SCREENS"], "106");
+    EXPECT_EQ(rec.values["CYCLE_LAYOUT"], "107");
+    // Again: nothing changes.
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    EXPECT_EQ(slurp(file), t);
+    // The hotkey combo becomes L3 + R3: Nano's two come off, everything else stays.
+    provision("watermelonds", kMelonControls, file, state(sc, true));
+    t = slurp(file);
+    EXPECT_EQ(melonBind(t, "SWAP_SCREENS"), "none");
+    EXPECT_EQ(melonBind(t, "CYCLE_LAYOUT"), "none");
+    EXPECT_EQ(melonBind(t, "QUICK_SAVE"), "key:132");
+    EXPECT_FALSE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    provision("watermelonds", kMelonControls, file, state(sc, true));
+    EXPECT_EQ(slurp(file), t);
+    // And back to Start + Select: bound again.
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    EXPECT_EQ(melonBind(slurp(file), "SWAP_SCREENS"), "key:106");
+    EXPECT_EQ(melonBind(slurp(file), "CYCLE_LAYOUT"), "key:107");
+}
+
+TEST(Provision, WatermelonDsL3R3NeverOverTheUsersBinds) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/controller_config.json";
+    const std::string sc = app + "/owned";
+    // The user's own Swap Screens (on L2), and L3 on the DS's X as a second button.
+    spit(file, melonFile(",{\"input\":\"SWAP_SCREENS\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":104},"
+                         "\"altAssignment\":{\"type\":\"none\"}},"
+                         "{\"input\":\"X\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":99},"
+                         "\"altAssignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":107}}"));
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    std::string t = slurp(file);
+    EXPECT_EQ(melonBind(t, "SWAP_SCREENS"), "key:104");   // the user's
+    EXPECT_EQ(melonBind(t, "CYCLE_LAYOUT"), "");          // R3 is the user's X: no Cycle Layout
+    EXPECT_EQ(melonBind(t, "X", "altAssignment"), "key:107");
+    nanoowned::FileRecord rec;
+    EXPECT_FALSE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    // The user's own L3 Swap Screens, there before Nano: the combo never takes it off.
+    const std::string own = app + "/own.json";
+    spit(own, melonFile(",{\"input\":\"SWAP_SCREENS\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":106},"
+                        "\"altAssignment\":{\"type\":\"none\"}}"));
+    provision("watermelonds", kMelonControls, own, state(sc, false));
+    EXPECT_EQ(melonBind(slurp(own), "CYCLE_LAYOUT"), "key:107");
+    provision("watermelonds", kMelonControls, own, state(sc, true));
+    EXPECT_EQ(melonBind(slurp(own), "SWAP_SCREENS"), "key:106");   // the user's: stays
+    EXPECT_EQ(melonBind(slurp(own), "CYCLE_LAYOUT"), "none");      // Nano's: off
+    // Nano's bind the user moved to another controller (a deviceId): theirs now, kept.
+    const std::string moved = app + "/moved.json";
+    spit(moved, melonFile());
+    provision("watermelonds", kMelonControls, moved, state(sc, false));
+    std::string m = slurp(moved);
+    const std::string from = "{\"type\":\"key\",\"deviceId\":null,\"keyCode\":107}";
+    ASSERT_NE(m.find(from), std::string::npos);
+    m.replace(m.find(from), from.size(), "{\"type\":\"key\",\"deviceId\":7,\"keyCode\":107}");
+    spit(moved, m);
+    provision("watermelonds", kMelonControls, moved, state(sc, true));
+    EXPECT_EQ(melonBind(slurp(moved), "CYCLE_LAYOUT"), "key:107");
+    EXPECT_EQ(melonBind(slurp(moved), "SWAP_SCREENS"), "none");
+}
+
+// With the combo already L3 + R3 before Nano ever bound them: nothing bound.
+TEST(Provision, L3R3NotBoundWhileTheComboIsOnTheSticks) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/controller_config.json";
+    melonMarked(app);
+    spit(file, melonFile());
+    provision("watermelonds", kMelonControls, file, state(app + "/owned", true));
+    EXPECT_EQ(melonBind(slurp(file), "SWAP_SCREENS"), "");
+    EXPECT_EQ(melonBind(slurp(file), "QUICK_SAVE"), "key:132");
+    const char* def = getenv("THIMSY_AZAHAR_INI");
+    ASSERT_TRUE(def && *def);
+    const std::string ini = app + "/config.ini";
+    spit(ini, slurp(def));
+    provision("azahar", kAzaharRule, ini, state(app + "/owned", true));
+    EXPECT_EQ(iniValue(slurp(ini), "hotkey_swap"), "");
+    EXPECT_EQ(iniValue(slurp(ini), "hotkey_quicksave"), "engine:gamepad,code:132");
+}
+
+TEST(Provision, AzaharL3SwapsR3Cycles) {
+    const char* def = getenv("THIMSY_AZAHAR_INI");
+    ASSERT_TRUE(def && *def);
+    const std::string defaults = slurp(def);
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/config.ini";
+    const std::string sc = app + "/owned";
+    spit(file, defaults);
+    provision("azahar", kAzaharRule, file, state(sc, false));
+    std::string t = slurp(file);
+    EXPECT_EQ(iniValue(t, "hotkey_swap"), "engine:gamepad,code:106");
+    EXPECT_EQ(iniValue(t, "hotkey_cycle_layout"), "engine:gamepad,code:107");
+    // The combo becomes L3 + R3: Nano's two come off (left empty, as Azahar writes an unbound key).
+    provision("azahar", kAzaharRule, file, state(sc, true));
+    t = slurp(file);
+    EXPECT_EQ(iniValue(t, "hotkey_swap"), "");
+    EXPECT_EQ(iniValue(t, "hotkey_cycle_layout"), "");
+    EXPECT_EQ(iniValue(t, "hotkey_quicksave"), "engine:gamepad,code:132");
+    // Back: bound again.
+    provision("azahar", kAzaharRule, file, state(sc, false));
+    EXPECT_EQ(iniValue(slurp(file), "hotkey_swap"), "engine:gamepad,code:106");
+    // The user rebinds Cycle Layout to L2: theirs, the combo leaves it.
+    t = slurp(file);
+    t.replace(t.find("hotkey_cycle_layout = engine:gamepad,code:107"), 45, "hotkey_cycle_layout = engine:gamepad,code:104");
+    spit(file, t);
+    provision("azahar", kAzaharRule, file, state(sc, true));
+    EXPECT_EQ(iniValue(slurp(file), "hotkey_cycle_layout"), "engine:gamepad,code:104");
+    EXPECT_EQ(iniValue(slurp(file), "hotkey_swap"), "");
+}
+
+// "freeKey": L3 or R3 already on a 3DS button (or another hotkey) of the user's: that key stays unbound.
+TEST(Provision, AzaharL3R3OnlyOnFreeButtons) {
+    const char* def = getenv("THIMSY_AZAHAR_INI");
+    ASSERT_TRUE(def && *def);
+    std::string defaults = slurp(def);
+    const std::string from = "\nbutton_home =\n";
+    ASSERT_NE(defaults.find(from), std::string::npos);
+    defaults.replace(defaults.find(from), from.size(), "\nbutton_home = engine:gamepad,code:106\n");
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/config.ini";
+    spit(file, defaults);
+    provision("azahar", kAzaharRule, file, state(app + "/owned", false));
+    const std::string t = slurp(file);
+    EXPECT_EQ(iniValue(t, "hotkey_swap"), "");   // L3 is Home: left unbound
+    EXPECT_EQ(iniValue(t, "hotkey_cycle_layout"), "engine:gamepad,code:107");
+    EXPECT_EQ(iniValue(t, "button_home"), "engine:gamepad,code:106");
+}
+
+// A button the user later gives to one of their own controls (review53 dslayout53): Nano's L3/R3 bind on
+// it comes off at the next provisioning run, and comes back when the button is free again.
+TEST(Provision, WatermelonDsL3R3OffWhenTheUserLaterUsesTheKey) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/controller_config.json";
+    const std::string sc = app + "/owned";
+    spit(file, melonFile());
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    ASSERT_EQ(melonBind(slurp(file), "CYCLE_LAYOUT"), "key:107");
+    // The user puts R3 on the DS's X as its second button.
+    std::string t = slurp(file);
+    const size_t end = t.rfind("]}");
+    ASSERT_NE(end, std::string::npos);
+    t.insert(end, ",{\"input\":\"X\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":99},"
+                                    "\"altAssignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":107}}");
+    spit(file, t);
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    t = slurp(file);
+    EXPECT_EQ(melonBind(t, "CYCLE_LAYOUT"), "none");             // Nano's: off
+    EXPECT_EQ(melonBind(t, "X", "altAssignment"), "key:107");    // the user's: kept
+    EXPECT_EQ(melonBind(t, "SWAP_SCREENS"), "key:106");          // L3 still free: kept
+    nanoowned::FileRecord rec;
+    ASSERT_TRUE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    EXPECT_EQ(rec.values.count("CYCLE_LAYOUT"), 0u);
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    EXPECT_EQ(slurp(file), t);   // stays off
+    // The user's X goes back to one button: R3 is free, Cycle Layout bound again.
+    const std::string alt = "\"altAssignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":107}";
+    ASSERT_NE(t.find(alt), std::string::npos);
+    t.replace(t.find(alt), alt.size(), "\"altAssignment\":{\"type\":\"none\"}");
+    spit(file, t);
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    EXPECT_EQ(melonBind(slurp(file), "CYCLE_LAYOUT"), "key:107");
+}
+
+// A key in a chord of the user's, as the chord's key or the one held with it, is in use for L3/R3 too
+// (merged with hkfirst53's chord-aware check, OWNER_DECISIONS_45.md dslayout53-9): never bound first,
+// and Nano's bind comes off when the user later puts the key in a chord.
+TEST(Provision, WatermelonDsL3R3ChordCountsAsInUse) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string sc = app + "/owned";
+    // Before Nano: L3 held with another key on the DS's Y, R3 as the key of a chord on the DS's X.
+    const std::string file = app + "/controller_config.json";
+    spit(file, melonFile(",{\"input\":\"Y\",\"assignment\":{\"type\":\"chord\",\"deviceId\":null,\"keyCode\":100,"
+                         "\"modifierKeyCode\":106},\"altAssignment\":{\"type\":\"none\"}},"
+                         "{\"input\":\"X\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":99},"
+                         "\"altAssignment\":{\"type\":\"chord\",\"deviceId\":null,\"keyCode\":107,\"modifierKeyCode\":104}}"));
+    const std::string before = slurp(file);
+    provision("watermelonds", kMelonControls, file, state(sc, false));
+    EXPECT_EQ(slurp(file), before);   // both keys are the user's: nothing bound
+    nanoowned::FileRecord rec;
+    EXPECT_FALSE(nanoowned::fileRecord(sc, file + "#l3r3", &rec));
+    // After Nano bound both: the user puts R3 as the held key of a chord on another input.
+    const std::string later = app + "/later.json";
+    spit(later, melonFile());
+    provision("watermelonds", kMelonControls, later, state(sc, false));
+    std::string t = slurp(later);
+    ASSERT_EQ(melonBind(t, "CYCLE_LAYOUT"), "key:107");
+    ASSERT_EQ(melonBind(t, "SWAP_SCREENS"), "key:106");
+    const size_t end = t.rfind("]}");
+    ASSERT_NE(end, std::string::npos);
+    t.insert(end, ",{\"input\":\"X\",\"assignment\":{\"type\":\"chord\",\"deviceId\":null,\"keyCode\":108,"
+                  "\"modifierKeyCode\":107},\"altAssignment\":{\"type\":\"none\"}}");
+    spit(later, t);
+    provision("watermelonds", kMelonControls, later, state(sc, false));
+    t = slurp(later);
+    EXPECT_EQ(melonBind(t, "CYCLE_LAYOUT"), "none");    // Nano's: off
+    EXPECT_EQ(melonBind(t, "X"), "chord");              // the user's: kept
+    EXPECT_EQ(melonBind(t, "SWAP_SCREENS"), "key:106");   // L3 still free: kept
+    ASSERT_TRUE(nanoowned::fileRecord(sc, later + "#l3r3", &rec));
+    EXPECT_EQ(rec.values.count("CYCLE_LAYOUT"), 0u);
+    EXPECT_EQ(rec.values["SWAP_SCREENS"], "106");
+    provision("watermelonds", kMelonControls, later, state(sc, false));
+    EXPECT_EQ(slurp(later), t);   // stays off
+}
+
+TEST(Provision, AzaharL3R3OffWhenTheUserLaterUsesTheButton) {
+    const char* def = getenv("THIMSY_AZAHAR_INI");
+    ASSERT_TRUE(def && *def);
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string file = app + "/config.ini";
+    const std::string sc = app + "/owned";
+    spit(file, slurp(def));
+    provision("azahar", kAzaharRule, file, state(sc, false));
+    std::string t = slurp(file);
+    ASSERT_EQ(iniValue(t, "hotkey_swap"), "engine:gamepad,code:106");
+    // The user maps the 3DS Home button to L3 in Azahar.
+    const std::string from = "\nbutton_home =\n";
+    ASSERT_NE(t.find(from), std::string::npos);
+    t.replace(t.find(from), from.size(), "\nbutton_home = engine:gamepad,code:106\n");
+    spit(file, t);
+    provision("azahar", kAzaharRule, file, state(sc, false));
+    t = slurp(file);
+    EXPECT_EQ(iniValue(t, "hotkey_swap"), "");                                   // Nano's: off
+    EXPECT_EQ(iniValue(t, "button_home"), "engine:gamepad,code:106");            // the user's
+    EXPECT_EQ(iniValue(t, "hotkey_cycle_layout"), "engine:gamepad,code:107");    // R3 free: kept
+    provision("azahar", kAzaharRule, file, state(sc, false));
+    EXPECT_EQ(slurp(file), t);
+    // Home moves off L3: Swap Screens comes back.
+    t.replace(t.find("button_home = engine:gamepad,code:106"), 37, "button_home =");
+    spit(file, t);
+    provision("azahar", kAzaharRule, file, state(sc, false));
+    EXPECT_EQ(iniValue(slurp(file), "hotkey_swap"), "engine:gamepad,code:106");
 }

@@ -107,6 +107,53 @@ TEST_F(FirmwareAppsKbTest, CurrentAndEnabledReadDumpsysAndImeList) {
     EXPECT_TRUE(ran("ime list -s 2>/dev/null", "popen"));
 }
 
+TEST_F(FirmwareAppsKbTest, LaunchReplacingStopsTheOldAppThenMonkeysTheNewOne) {
+    // The Control Center's dual-stack launch (ccLaunchBottomApp), one compound command.
+    nanoseam::apps::launchReplacing("com.old.app", "com.new.app");
+    EXPECT_TRUE(ran("am force-stop 'com.old.app' 2>/dev/null; monkey -p 'com.new.app' "
+                    "-c android.intent.category.LAUNCHER 1 2>/dev/null")) << log();
+    // Nothing to stop, and the same app again: no force-stop.
+    nanoseam::apps::launchReplacing("", "com.new.app");
+    nanoseam::apps::launchReplacing("com.new.app", "com.new.app");
+    EXPECT_TRUE(ran("monkey -p 'com.new.app' -c android.intent.category.LAUNCHER 1 2>/dev/null"))
+        << log();
+}
+
+TEST_F(FirmwareAppsKbTest, LaunchOnDisplayStopsThenStartsOnThatDisplay) {
+    // The Control Center's one-panel launches (ccLaunchBottomApp), one compound command each.
+    nanoseam::apps::launchOnDisplay("com.old.app", "com.new.app", 2);
+    EXPECT_TRUE(ran("am force-stop 'com.old.app' 2>/dev/null; "
+                    "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                    "-c android.intent.category.LAUNCHER 'com.new.app' 2>/dev/null | tail -1); "
+                    "case \"$ACT\" in */*) am start --display 2 -n \"$ACT\" 2>/dev/null;; esac"))
+        << log();
+    nanoseam::apps::launchOnDisplay("", "com.new.app", 0);
+    EXPECT_TRUE(ran("ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                    "-c android.intent.category.LAUNCHER 'com.new.app' 2>/dev/null | tail -1); "
+                    "case \"$ACT\" in */*) am start --display 0 -n \"$ACT\" 2>/dev/null;; esac"))
+        << log();
+}
+
+TEST_F(FirmwareAppsKbTest, AppPresentIsTheBottomAppPollsDumpsys) {
+    EXPECT_TRUE(nanoseam::apps::appPresent("com.new.app"));
+    EXPECT_TRUE(ran("D=$(dumpsys activity activities 2>/dev/null); "
+                    "echo \"$D\" | grep -F ':com.new.app ' | grep -q 'visible=true' && exit 0; "
+                    "echo \"$D\" | grep -E 'ResumedActivity|topResumedActivity|Resumed:' | "
+                    "grep -qF ' com.new.app/' && exit 0; exit 1")) << log();
+    // A rule matches the command's start (ShellGateHost.h): the poll's starts with the dumpsys capture.
+    shell::setRules({{"D=$(dumpsys activity activities", false, 1, ""}}, 0);
+    EXPECT_FALSE(nanoseam::apps::appPresent("com.new.app"));
+}
+
+TEST_F(FirmwareAppsKbTest, DefaultIdReadsTheSecureSetting) {
+    shell::setRules({{"settings get secure default_input_method", false, 0, "com.a/.Ime\n"}}, 0);
+    EXPECT_EQ(nanoseam::keyboards::defaultId(), "com.a/.Ime");
+    EXPECT_TRUE(ran("settings get secure default_input_method 2>/dev/null", "popen")) << log();
+    // Unset reads "null", which the overlay took as no IME extra.
+    shell::setRules({{"settings get secure default_input_method", false, 0, "null\n"}}, 0);
+    EXPECT_EQ(nanoseam::keyboards::defaultId(), "");
+}
+
 TEST_F(FirmwareAppsKbTest, ResetIsImeReset) {
     nanoseam::keyboards::reset();
     EXPECT_TRUE(ran("ime reset 2>/dev/null")) << log();

@@ -5,6 +5,25 @@
 # The state lives on the data partition. Without one (first boot), the
 # family's hook sets its defaults (THIMSY_HOOK=sound-defaults).
 #
+# The state file is in root/, root's own folder in the config folder
+# (0700; CU-REVIEW-48, what CU-REVIEW-2 left). alsactl does not write
+# the file it is given in place: store writes STATE.new beside it
+# (fopen, following links) and renames it over STATE, so in the config
+# folder itself, which Nano's user may write (1770), a link planted at
+# asound.state.new would be truncated at every shutdown and then left
+# at asound.state by the rename; and a link to a FIFO planted between
+# a removal and a noclobber create of the state itself would block
+# that create. In root/ nano can make neither name. The state is
+# still trusted only while it is root's own regular file, and at stop
+# it is made again with noclobber when it is not. An empty file is no
+# state yet: the defaults.
+# A file an earlier image left in the config folder itself is not moved
+# in: thimsy_own_file cannot tell root's own file from a hard link nano
+# planted to a root file it may read and write (persist.lock, root:nano
+# 0660 in the same folder), and adopting that inode would hand root a
+# file nano still holds. The old name is left where it is, unused: the
+# defaults are used until the next save in root/.
+#
 # The card is device.json's audio.card_index (ro.thimsy.device.audio.card_index,
 # card 0 without one): the card thimsy-session gives Nano and its games as
 # ALSA_CARD, which /etc/asound.conf's default mixes on. When device.json also
@@ -14,7 +33,7 @@
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D20sound
-STATE=$THIMSY_CONFIG/asound.state
+STATE=$THIMSY_CONFIG_ROOT/asound.state
 
 thimsy_ro ro.thimsy.device.audio.card_index 0
 CARD=$RO_OUT
@@ -81,6 +100,30 @@ check_card() {
 	done
 }
 
+# root_dir: root/, root's own folder (see the header), made and checked.
+root_dir() {
+	mkdir -p "$THIMSY_CONFIG_ROOT" 2>/dev/null
+	thimsy_own_dir "$THIMSY_CONFIG_ROOT" && chmod 0700 "$THIMSY_CONFIG_ROOT" &&
+		chmod g-s "$THIMSY_CONFIG_ROOT"
+}
+
+# make_state: the state file as root's own regular file, 0600, made again
+# when the name is not that already (see the header).
+make_state() {
+	root_dir || return 1
+	thimsy_own_file "$STATE" && { chmod 600 "$STATE"; return; }
+	_i=0
+	while [ "$_i" -lt 3 ]; do
+		rm -rf "$STATE" || return 1
+		if (umask 077 && set -C && : > "$STATE") 2>/dev/null &&
+			thimsy_own_file "$STATE"; then
+			return 0
+		fi
+		_i=$((_i + 1))
+	done
+	return 1
+}
+
 case ${1:-start} in
 start)
 	if ! wait_for_card; then
@@ -89,16 +132,24 @@ start)
 		exit 0
 	fi
 	check_card
-	if [ -r "$STATE" ]; then
+	root_dir || thimsy_warn $TAG "${THIMSY_CONFIG_ROOT#"$R"} is not root's own folder: the sound defaults are used"
+	if thimsy_own_file "$STATE" && [ -s "$STATE" ]; then
 		"$ALSACTL" -f "$STATE" restore > /dev/null 2>&1 ||
 			thimsy_log $TAG "alsactl restore failed ($?)"
 	else
+		if { [ -e "$STATE" ] || [ -L "$STATE" ]; } && ! thimsy_own_file "$STATE"; then
+			thimsy_warn $TAG "${STATE#"$R"} is not root's own file: the sound defaults are used"
+		fi
 		thimsy_family_hook sound-defaults
 	fi
 	;;
 stop)
 	[ -e "$CARD_DIR" ] || exit 0
 	[ -d "$THIMSY_CONFIG" ] || exit 0
+	if ! make_state; then
+		thimsy_warn $TAG "${STATE#"$R"} could not be made root's own file: the mixer state is not saved"
+		exit 0
+	fi
 	"$ALSACTL" -f "$STATE" store > /dev/null 2>&1 ||
 		thimsy_log $TAG "alsactl store failed ($?)"
 	;;

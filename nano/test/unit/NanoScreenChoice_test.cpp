@@ -104,3 +104,190 @@ TEST(ScreenChoice, MainTrialDialogIsNotAskedOverTheQuickMenu) {
     EXPECT_FALSE(mainTrialDeferAsk(true, true, 9000));     // a dialog is up: not this case
     EXPECT_FALSE(mainTrialDeferAsk(false, true, 0));       // time is up: the trial is not kept
 }
+
+// dualcrash52: a running game is held still while the main screen changes under it.
+
+TEST(ScreenChoice, AGameIsHeldWhileTheScreensChangeAndOnlyThen) {
+    const long kHold = 100000;
+    EXPECT_TRUE(swapHeld(true, 99999, kHold));
+    EXPECT_FALSE(swapHeld(true, kHold, kHold));         // the hold has ended
+    EXPECT_FALSE(swapHeld(true, kHold + 1, kHold));
+    EXPECT_FALSE(swapHeld(false, 1, kHold));            // a game the swap never touched is resumed as always
+    EXPECT_FALSE(swapHeld(true, 5, 0));                 // no hold set: nothing waits
+}
+
+TEST(ScreenChoice, KeepWaitsOnlyForTheSwapsOwnSettlingAndARevertForTheLateSwapBack) {
+    // Swap answered at 10 000 ms. Keep at once (11 000): the game waits for 13 000, the end of the mode apply.
+    EXPECT_EQ(10000 + kSwapAfterTryMs, swapHoldAfterAnswer(11000, true, 10000, kSwapAfterTryMs));
+    // Keep after the countdown: the swap settled long ago, no wait beyond now.
+    EXPECT_EQ(40000, swapHoldAfterAnswer(40000, true, 10000, kSwapAfterTryMs));
+    // A revert at any time: the swap back can come up to a second after the gap, and the screens blank.
+    EXPECT_EQ(11000 + kSwapAfterRevertMs, swapHoldAfterAnswer(11000, false, 10000, kSwapAfterTryMs));
+    EXPECT_EQ(40000 + kSwapAfterRevertMs, swapHoldAfterAnswer(40000, false, 10000, kSwapAfterTryMs));
+    // The revert's wait outlasts the mode watch's look and the gap together.
+    EXPECT_GT(kSwapAfterRevertMs, kSwapAfterTryMs + 1000);
+    // Whatever happens a game is never held for good.
+    EXPECT_LE(kSwapAfterRevertMs + 3500 + 15000, kSwapHoldMaxMs);
+}
+
+TEST(ScreenChoice, TheHoldIsSetWhereTheSwapIsAnsweredNotWhereTheOverlayDraws) {
+    EXPECT_EQ(0, swapHoldAtTryResult(false, -1, 10000, 15, kSwapAfterTryMs));                 // refused: nothing is held
+    EXPECT_EQ(0, swapHoldAtTryResult(false, 15, 10000, 15, kSwapAfterTryMs));
+    EXPECT_EQ(10000 + kSwapAfterTryMs, swapHoldAtTryResult(true, -1, 10000, 15, kSwapAfterTryMs));   // no trial
+    // A trial of 15 s prompts for 14 s: the game is held only while the swap settles, then it runs (hold52).
+    EXPECT_EQ(10000 + kSwapAfterTryMs, swapHoldAtTryResult(true, 15, 10000, 15, kSwapAfterTryMs));
+    EXPECT_EQ(10000 + kSwapAfterTryMs, swapHoldAtTryResult(true, 99, 10000, 15, kSwapAfterTryMs));   // the longest prompt is capped
+    // A trial too short to run in is held through to the late swap back, as it was.
+    EXPECT_EQ(10000 + 1000 + kSwapAfterRevertMs, swapHoldAtTryResult(true, 1, 10000, 15, kSwapAfterTryMs));
+    EXPECT_EQ(10000 + 2000 + kSwapAfterRevertMs, swapHoldAtTryResult(true, 3, 10000, 15, kSwapAfterTryMs));
+    // Well below the longest hold counted from the swap's call.
+    EXPECT_LE(swapHoldAtTryResult(true, 15, 3500, 15, kSwapAfterTryMs), 3500 + kSwapHoldMaxMs);
+    EXPECT_LE(swapHoldAtTryResult(true, 1, 3500, 15, kSwapAfterTryMs), 3500 + kSwapHoldMaxMs);
+}
+
+TEST(ScreenChoice, TheGameIsHeldStillAgainBeforeThePromptEndsAndTheSwapBack) {
+    // A trial of 15 s: the prompt ends 14 s after the answer; the game is held again 1.5 s before that.
+    EXPECT_EQ(10000 + 14000, swapPromptEndMs(15, 10000, 15));
+    EXPECT_EQ(10000 + 14000 - kSwapRefreezeLeadMs, swapRefreezeAtTryResult(true, 15, 10000, 15, kSwapAfterTryMs));
+    // It is held through the swap back from there: the prompt's end and the late revert after it.
+    EXPECT_EQ(10000 + 14000 + kSwapAfterRevertMs, swapRevertHoldAtTryResult(true, 15, 10000, 15));
+    // The game runs from the settling to the refreeze: about 9.5 s of the 14.
+    EXPECT_GT(swapRefreezeAtTryResult(true, 15, 10000, 15, kSwapAfterTryMs), swapHoldAtTryResult(true, 15, 10000, 15, kSwapAfterTryMs) + kSwapMinRunMs);
+    // Nothing to refreeze for a refused swap, a swap with no trial (nothing swaps back) or a trial too short.
+    EXPECT_EQ(0, swapRefreezeAtTryResult(false, 15, 10000, 15, kSwapAfterTryMs));
+    EXPECT_EQ(0, swapRefreezeAtTryResult(true, -1, 10000, 15, kSwapAfterTryMs));
+    EXPECT_EQ(0, swapRefreezeAtTryResult(true, 1, 10000, 15, kSwapAfterTryMs));
+    EXPECT_EQ(0, swapRefreezeAtTryResult(true, 4, 10000, 15, kSwapAfterTryMs));   // 3 s prompt: refreezes at 1.5 s, before it settles
+    // The run window needs 2 s between the settling (3 s) and the refreeze (1.5 s before the prompt's end):
+    // a prompt of 6 s or less (a trial of 7 s or less) is held through, one of 7 s (a trial of 8 s) runs.
+    EXPECT_EQ(0, swapRefreezeAtTryResult(true, 7, 10000, 15, kSwapAfterTryMs));
+    EXPECT_NE(0, swapRefreezeAtTryResult(true, 8, 10000, 15, kSwapAfterTryMs));
+    EXPECT_EQ(10000 + 7000 - kSwapRefreezeLeadMs, swapRefreezeAtTryResult(true, 8, 10000, 15, kSwapAfterTryMs));
+    // The prompt's end is the formula mainScreenResult uses (a second under the trial, 1 s at least, capped).
+    EXPECT_EQ(10000 + 1000, swapPromptEndMs(1, 10000, 15));
+    EXPECT_EQ(10000 + 1000, swapPromptEndMs(2, 10000, 15));
+    EXPECT_EQ(10000 + 15000, swapPromptEndMs(99, 10000, 15));
+    EXPECT_EQ(0, swapRevertHoldAtTryResult(false, 15, 10000, 15));
+    EXPECT_EQ(0, swapRevertHoldAtTryResult(true, -1, 10000, 15));
+    // The run window is worth it only from kSwapMinRunMs; both ends of it are decided by the same rule.
+    EXPECT_TRUE(swapRunsInCountdown(13000, 13000 + kSwapMinRunMs));
+    EXPECT_FALSE(swapRunsInCountdown(13000, 13000 + kSwapMinRunMs - 1));
+    // The prompt of the longest trial is capped, and so is the refreeze with it.
+    EXPECT_EQ(10000 + 15000 - kSwapRefreezeLeadMs, swapRefreezeAtTryResult(true, 99, 10000, 15, kSwapAfterTryMs));
+    // Never held for good: the refreeze comes after the settling and its hold ends with the revert's wait.
+    EXPECT_GT(swapRefreezeAtTryResult(true, 15, 10000, 15, kSwapAfterTryMs), 10000 + kSwapAfterTryMs);
+    EXPECT_LE(swapRevertHoldAtTryResult(true, 99, 3500, 15), 3500 + kSwapHoldMaxMs);
+    // Nano's own revert is asked for at the prompt's end: the lead is long enough for the freeze to be
+    // carried out first, short enough to leave the game running through most of the countdown.
+    EXPECT_GE(kSwapRefreezeLeadMs, 1000);
+    EXPECT_LE(kSwapRefreezeLeadMs, 3000);
+    EXPECT_GE(kSwapFreezeWaitMs, 1000);
+}
+
+TEST(ScreenChoice, ARunningGameIsHeldAgainOnlyWhileASwapBackMayStillComeAndALeftOpenTrialIsClosed) {
+    const long hold = swapRevertHoldAtTryResult(true, 15, 10000, 15);   // the prompt's end + kSwapAfterRevertMs
+    // The genuine callers all run before it: the timer, Nano's revert, an unplug, a failed Keep, a revert
+    // sent just after the prompt's end.
+    EXPECT_TRUE(swapSuspendWanted(10000 + 14000 - kSwapRefreezeLeadMs, hold));
+    EXPECT_TRUE(swapSuspendWanted(10000 + 14000 + 500, hold));
+    EXPECT_TRUE(swapSuspendWanted(hold - 1, hold));
+    // A late answer finds the swap over: the game is left running.
+    EXPECT_FALSE(swapSuspendWanted(hold, hold));
+    EXPECT_FALSE(swapSuspendWanted(hold + 60000, hold));
+    // A refused swap and a swap with no trial have no swap back (hold 0): never held again.
+    EXPECT_FALSE(swapSuspendWanted(10500, swapRevertHoldAtTryResult(false, 15, 10000, 15)));
+    EXPECT_FALSE(swapSuspendWanted(10500, swapRevertHoldAtTryResult(true, -1, 10000, 15)));
+    // A trial still open well after the prompt's end was left while the overlay was down; one that is
+    // answered late by a draw (the tick at the prompt's end) is not.
+    const long end = swapPromptEndMs(15, 10000, 15);
+    EXPECT_FALSE(mainTrialOver(end, end));
+    EXPECT_FALSE(mainTrialOver(end + kMainTrialOverMs, end));
+    EXPECT_TRUE(mainTrialOver(end + kMainTrialOverMs + 1, end));
+    // It is over before the swap back's hold is (the stale flag is closed while that hold still runs),
+    // and after system_server's own trial end (a second after the prompt's).
+    EXPECT_GT(kMainTrialOverMs, 1000);
+    EXPECT_LT(kMainTrialOverMs, kSwapAfterRevertMs);
+}
+
+TEST(ScreenChoice, WhenTheHoldEndsAMenuThatPausesTheGameKeepsThePause) {
+    EXPECT_TRUE(resumeWhenHoldEnds(false, false));   // the overlay is down: the game runs
+    EXPECT_TRUE(resumeWhenHoldEnds(false, true));
+    EXPECT_TRUE(resumeWhenHoldEnds(true, true));     // a touch-only menu on the second screen leaves it running
+    EXPECT_FALSE(resumeWhenHoldEnds(true, false));   // the single screen menu owns the pause
+}
+
+// hold52: the settle wait is measured on the device (persist.gammaos.nano.swap_settle_ms), read once per swap.
+
+TEST(ScreenChoice, TheSettleWaitComesFromTheProperty) {
+    EXPECT_EQ(kSwapAfterTryMs, swapSettleMs(nullptr));   // unset
+    EXPECT_EQ(kSwapAfterTryMs, swapSettleMs(""));
+    EXPECT_EQ(kSwapAfterTryMs, swapSettleMs("fast"));    // not a number
+    EXPECT_EQ(kSwapAfterTryMs, swapSettleMs("1500ms"));
+    EXPECT_EQ(kSwapAfterTryMs, swapSettleMs(" "));
+    EXPECT_EQ(1500, swapSettleMs("1500"));
+    EXPECT_EQ(1000, swapSettleMs("1000"));
+    EXPECT_EQ(2000, swapSettleMs("2000"));
+    EXPECT_EQ(3000, swapSettleMs("3000"));
+    EXPECT_EQ(500, swapSettleMs("500"));
+    EXPECT_EQ(kSwapSettleMinMs, swapSettleMs("0"));      // out of range: clamped
+    EXPECT_EQ(kSwapSettleMinMs, swapSettleMs("499"));
+    EXPECT_EQ(kSwapSettleMinMs, swapSettleMs("-5"));
+    EXPECT_EQ(kSwapAfterTryMs, swapSettleMs("3001"));    // never longer than today's wait
+    EXPECT_EQ(kSwapAfterTryMs, swapSettleMs("99999999999999999999999"));
+    for (long v = -10; v < 20000; v += 7) {
+        const long got = swapSettleMs(std::to_string(v).c_str());
+        EXPECT_GE(got, kSwapSettleMinMs);
+        EXPECT_LE(got, kSwapAfterTryMs);
+    }
+}
+
+TEST(ScreenChoice, EveryHoldFollowsTheSettleWaitReadForThisSwap) {
+    // Swap answered at 10 000 ms with a settle wait of 1 500 ms.
+    EXPECT_EQ(10000 + 1500, swapHoldAfterAnswer(11000, true, 10000, 1500));
+    EXPECT_EQ(40000, swapHoldAfterAnswer(40000, true, 10000, 1500));
+    EXPECT_EQ(11000 + kSwapAfterRevertMs, swapHoldAfterAnswer(11000, false, 10000, 1500));   // the revert wait is not tuned
+    EXPECT_EQ(10000 + 1500, swapHoldAtTryResult(true, 15, 10000, 15, 1500));
+    EXPECT_EQ(10000 + 1500, swapHoldAtTryResult(true, -1, 10000, 15, 1500));
+    // A shorter settle leaves room to run in a shorter trial: a prompt of 4 s (trial 5 s) refreezes at 2.5 s,
+    // which runs from 1.5 s but not from 3 s.
+    EXPECT_EQ(0, swapRefreezeAtTryResult(true, 5, 10000, 15, 3000));
+    EXPECT_EQ(0, swapRefreezeAtTryResult(true, 5, 10000, 15, 1500));    // 1.0 s of running: below kSwapMinRunMs
+    EXPECT_NE(0, swapRefreezeAtTryResult(true, 6, 10000, 15, 1500));
+    EXPECT_EQ(0, swapRefreezeAtTryResult(true, 6, 10000, 15, 3000));
+    // A trial too short to run in is held through to the swap back, whatever the settle wait.
+    EXPECT_EQ(10000 + 1000 + kSwapAfterRevertMs, swapHoldAtTryResult(true, 1, 10000, 15, 500));
+    // Never held longer than today, whatever the property says.
+    EXPECT_LE(swapHoldAfterAnswer(10000, true, 10000, swapSettleMs("999999")), 10000 + kSwapAfterTryMs);
+}
+
+// review52b: a touch-only menu over a game waits a moment for the second screen while the screens swap.
+
+TEST(ScreenChoice, TheScreensAreSwappingFromTheAskToTheSettling) {
+    EXPECT_TRUE(screensSwapping(true, 5000, 0, false));        // asked, no answer yet
+    EXPECT_TRUE(screensSwapping(true, 50000, 10000, false));   // a call is out, whatever came before
+    EXPECT_TRUE(screensSwapping(false, 10000, 10000, false));  // answered now
+    EXPECT_TRUE(screensSwapping(false, 10000 + kSwapAfterTryMs + kSwapSecondGraceMs - 1, 10000, false));
+    EXPECT_FALSE(screensSwapping(false, 10000 + kSwapAfterTryMs + kSwapSecondGraceMs, 10000, false));
+    // A revert put off by system_server's gap is applied up to kSwapAfterRevertMs after its answer.
+    EXPECT_TRUE(screensSwapping(false, 10000 + kSwapAfterRevertMs + kSwapSecondGraceMs - 1, 10000, true));
+    EXPECT_FALSE(screensSwapping(false, 10000 + kSwapAfterRevertMs + kSwapSecondGraceMs, 10000, true));
+    EXPECT_GT(swapScreensChangeMs(true), swapScreensChangeMs(false));
+    EXPECT_FALSE(screensSwapping(false, 5000, 0, false));      // no swap yet
+    // Not the tunable settle wait: the try's modes take up to kSwapAfterTryMs whatever the owner sets.
+    EXPECT_EQ(kSwapAfterTryMs, swapScreensChangeMs(false));
+    EXPECT_GE(swapScreensChangeMs(false), swapSettleMs("3000"));
+}
+
+TEST(ScreenChoice, ATouchOnlyMenuWaitsForTheSecondScreenOnlyWhileTheScreensSwap) {
+    EXPECT_FALSE(touchOnlyWaitsForSecond(10000, 10000, false));   // missing outside a swap: it ends at once
+    EXPECT_FALSE(touchOnlyWaitsForSecond(10000, 0, true));        // not missing
+    EXPECT_TRUE(touchOnlyWaitsForSecond(10000, 10000, true));
+    // A long call (about 3.5 s) then the revert's put-off swap back: still waiting.
+    EXPECT_TRUE(touchOnlyWaitsForSecond(10000 + 3500 + kSwapAfterRevertMs, 10000, true));
+    // Bounded whatever a stuck call does.
+    EXPECT_FALSE(touchOnlyWaitsForSecond(10000 + kSwapSecondWaitMaxMs, 10000, true));
+    EXPECT_GT(kSwapSecondWaitMaxMs, 3500 + kSwapAfterRevertMs + kSwapSecondGraceMs);
+    // A monitor unplugged mid-swap: touch-only ends once the swap window is over (answer at 10 s).
+    const long end = 10000 + swapScreensChangeMs(true) + kSwapSecondGraceMs;
+    EXPECT_FALSE(touchOnlyWaitsForSecond(end, 9000, screensSwapping(false, end, 10000, true)));
+}

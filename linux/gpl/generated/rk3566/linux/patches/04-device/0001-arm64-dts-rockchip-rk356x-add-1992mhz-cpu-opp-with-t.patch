@@ -1,0 +1,30 @@
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/devices/RK3566/patches/linux/0001-arm64-dts-rockchip-rk356x-add-1992mhz-cpu-opp-with-t.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22)
+From 40703929c8e9453575b075fb4ab8c5d5762269fb Mon Sep 17 00:00:00 2001
+From: sydarn <sydarn@proton.me>
+Date: Fri, 19 Apr 2024 15:04:32 +0200
+Subject: [PATCH] arm64: dts: rockchip: rk356x: add 1992mhz cpu opp with
+ turbo-mode flag
+
+---
+ arch/arm64/boot/dts/rockchip/rk3566.dtsi | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3566.dtsi b/arch/arm64/boot/dts/rockchip/rk3566.dtsi
+index 6c4b17d27bdc..f4050ae1cbf4 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3566.dtsi
++++ b/arch/arm64/boot/dts/rockchip/rk3566.dtsi
+@@ -33,3 +33,11 @@ &usb_host0_xhci {
+ &vop {
+ 	compatible = "rockchip,rk3566-vop";
+ };
++
++&cpu0_opp_table {
++	opp-1992000000 {
++		opp-hz = /bits/ 64 <1992000000>;
++		opp-microvolt = <1150000 1150000 1150000>;
++		turbo-mode;
++	};
++};
+-- 
+2.34.1
+

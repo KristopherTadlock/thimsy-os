@@ -157,8 +157,7 @@ class SettingsIcon(util.TestCase):
 
     def test_patch_ships_the_thimsy_icon(self):
         """The Settings drawable in the patch is the generator's output, not the cube."""
-        patch = os.path.join(util.ROOT, "patches/thimsy/0001-thimsy.patch")
-        text = open(patch, encoding="utf-8", errors="replace").read()
+        text = util.thimsy_patch(text=True)
         marker = "b/packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml\n"
         self.assertIn(marker, text)
         section = text[text.index(marker):]

@@ -95,10 +95,13 @@ class LinuxGamePause : public nanoplat::GamePause {
 
     void pause(const std::string& package, int pid, unsigned reasons) override;
     void resume() override;
+    void resumeTarget(const std::string& package, int pid) override;
+    bool held(const std::string& package, int pid) override;
     void abandon(bool exitKey) override;
     void stopping() override { abandon(false); }   // the same `pause off`, before the stop rather than after
     void resumeKept() override { resume(); }
     bool letRun(int) override { return true; }
+    bool waitSent(int) override { return true; }   // pause sends at once (no worker queue)
     bool closeAsksFirst() const override { return true; }   // nano-144's No / Yes (OA-80)
     void closeGame(const std::string& package, int pid) override;
     void recover() override {}
@@ -112,11 +115,15 @@ class LinuxGamePause : public nanoplat::GamePause {
  private:
     bool send(const char* verb) { return sendStageVerb(stagePath_, verb); }
     void gate(bool on);            // mu_ held
+    void resumeLocked();           // mu_ held: resume() and resumeTarget() share it, so
+                                   // resumeTarget's check and the resume are one lock
 
     const std::string stagePath_;
     mutable std::mutex mu_;
     Gate gate_;             // guarded by mu_
     bool paused_ = false;   // guarded by mu_
+    std::string package_;   // guarded by mu_: the game paused_ holds (held/resumeTarget)
+    int pid_ = 0;           // guarded by mu_
 };
 
 std::unique_ptr<LinuxGamePause> create(Options options = Options());

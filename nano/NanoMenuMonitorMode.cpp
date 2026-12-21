@@ -46,6 +46,7 @@
 #include "NanoI18n.h"
 #include "NanoLaunch.h"
 #include "NanoMonitorMode.h"
+#include "NanoPlatform.h"     // GamePause::waitSent before a revert
 #include "NanoScreenChoice.h"
 #include "platform/seams/MonitorModes.h"
 
@@ -463,9 +464,10 @@ void NanoMenu::mainScreenOpen() {
     mDisplayDirty = true;
 }
 
-// A pick: nothing for the screen that is main already. A game Nano started is named, for
-// system_server to refuse one the new screen would restart: an emulator's, or an app Android Games
-// lists. The DS player is refused here, and so is a game Nano can't name.
+// A pick: nothing for the screen that is main already. The app with focus on the main screen is held
+// still through the swap; a game Nano started is also named, for system_server to refuse one the new
+// screen would restart: an emulator's, or an app Android Games lists. The DS player is refused here,
+// and so is a ROM game Nano can't name.
 void NanoMenu::mainScreenChosen(int sel) {
     if (sel < 0 || sel > 1 || !mainScreenRowsShown()) return;
     const bool panel = sel == 1;
@@ -481,7 +483,25 @@ void NanoMenu::mainScreenChosen(int sel) {
                          property_get_bool("sys.gammaos.nano.app_launched", false) &&
                          !androidGameFile(mOverlayPausedPkg, nullptr).empty();
     const std::string game = romGame || appGame ? mOverlayPausedPkg : std::string();
-    mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game));
+    // A running game does not see its display change: the app with focus on the main screen is
+    // suspended first and stays so until the screens have settled (dualcrash52;
+    // nanoscreen::swapHoldAfterAnswer). That is any app, also an emulator opened from Applications
+    // running a game picked in its own list, which Nano cannot name to system_server; swapFreezeGame
+    // does nothing at the home, with no focus, over the wallpaper or for drastic-nano.
+    // The settle wait is read here, once for this swap (not per frame): the holds set where the answer arrives
+    // and after it all take this value (persist.gammaos.nano.swap_settle_ms, clamped, 3000 when unset).
+    {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(nanoscreen::kSwapSettleProp, v, "");
+        mSwapSettleMs.store(nanoscreen::swapSettleMs(v));
+        mSwapAskedMs.store((long)android::uptimeMillis());
+        mSwapTryDoneMs.store(0);   // a previous swap's answer and size change must not show in this swap's timing
+        mDisplaySizeChangedMs.store(0);
+        ALOGI("main screen: settle wait %ld ms for this swap (%s=\"%s\")", mSwapSettleMs.load(), nanoscreen::kSwapSettleProp,
+              v);
+    }
+    swapFreezeGame();
+    if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();
 }
 
 bool NanoMenu::mainScreenCall(int call, const std::string& args) {
@@ -493,16 +513,45 @@ bool NanoMenu::mainScreenCall(int call, const std::string& args) {
         mMainOut.clear();
     }
     ALOGI("main screen: %s", args.c_str());
-    std::thread([this, args] {
+    std::thread([this, call, args] {
         nanoThreadNormalPriority();
+        // A revert swaps the screens under the game: it waits until the suspend of the game that was just
+        // asked for (swapRefreeze) has been carried out, so the game is frozen before its display changes.
+        if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);
         std::string out;
         const bool ok = nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);
+        const long doneMs = (long)android::uptimeMillis();
+        // A game held for the swap is let go on the answer's own time: mainScreenTick runs only while the
+        // overlay draws, and a Quick Menu closed at once would leave it held to the longest hold. It is
+        // held only while the swap settles; it is held still again before the prompt ends (the timer) and
+        // when Nano reverts, so it is not held over the countdown (hold52). Stored before the answer is
+        // published (mMainDone): the render thread takes the answer as soon as it is, and a revert it makes
+        // (no room for the prompt) must find the holds in place, not have them written over after it.
+        if (call == MSC_TRY && mSwapHoldUntilMs.load() > 0) {
+            const int secs = ok ? nanoscreen::mainTrialSeconds(out) : -1;
+            mSwapTryDoneMs = doneMs;
+            const long settleMs = mSwapSettleMs.load();
+            ALOGI("main screen: system_server answered the swap %ld ms after it was asked (ok %d), settle wait %ld ms",
+                  doneMs - mSwapAskedMs.load(), ok ? 1 : 0, settleMs);
+            mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
+            mSwapRevertHoldMs.store((int64_t)nanoscreen::swapRevertHoldAtTryResult(ok, secs, doneMs, kTrialSecs));
+            swapArmRefreeze(nanoscreen::swapRefreezeAtTryResult(ok, secs, doneMs, kTrialSecs, settleMs));
+        }
         {
             std::lock_guard<std::mutex> lk(mMainMutex);
             mMainOut = out;
             mMainOk = ok;
-            mMainDoneMs = (long)android::uptimeMillis();
+            mMainDoneMs = doneMs;
             mMainDone = true;
+        }
+        // Kept: nothing swaps back, so the game is not held again; a game held again meanwhile (the timer
+        // fired before this answer) runs once the swap has settled. Done here, where the answer arrives, so
+        // a Quick Menu closed after the Keep does not leave the timer armed.
+        if (call == MSC_KEEP && ok) {
+            swapDisarmRefreeze();
+            if (swapHoldInForce())
+                mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAfterAnswer((long)android::uptimeMillis(), true,
+                                                                                mSwapTryDoneMs, mSwapSettleMs.load()));
         }
         FrameFlag::wake();   // mainScreenTick takes it on the next frame
     }).detach();
@@ -510,6 +559,31 @@ bool NanoMenu::mainScreenCall(int call, const std::string& args) {
 }
 
 void NanoMenu::mainScreenTick() {
+    // The hold on a game ended with the Quick Menu still up (the overlay lowering resumes it through
+    // swapResumeLater instead): it runs again if that menu leaves it running; a menu that pauses a game
+    // keeps the pause (dualcrash52). The hold ends at the swap's settling, so also while the Keep This Main
+    // Screen? prompt is open: the game runs through the countdown (hold52).
+    // Not while a touch-only menu waits for the second screen over the swap (review52b): the game would run
+    // blind under a menu that is nowhere, and be paused again if the wait ends touch-only. The end is decided
+    // and the flag cleared under the mutex swapRefreeze (the timer's thread) moves the hold under.
+    bool holdEnded = false;
+    if (mSwapFroze && mMainCall == MSC_NONE && !touchOnlySecondPending()) {
+        std::lock_guard<std::mutex> lk(mSwapResumeMutex);
+        if (mSwapFroze && (long)android::uptimeMillis() >= (long)mSwapHoldUntilMs.load()) {
+            mSwapFroze = false;
+            holdEnded = true;
+        }
+    }
+    if (holdEnded) {
+        // The settle-limit test's timing (TODO.md check 17) here too: the prompt answered in place keeps the
+        // overlay up, so the hold ends here, not in the waiting resume.
+        if (mOverlayShown && nanoscreen::resumeWhenHoldEnds(true, mDualTouchOnly)) {
+            swapLogSettleTiming(mRaiseFocus.pkg, true);   // "main screen: %s runs again, N ms after the answer"
+            overlayPauseApp(false);
+        } else if (mOverlayShown) {
+            swapLogSettleTiming(mRaiseFocus.pkg, false);   // the pausing menu keeps it paused
+        }
+    }
     if (mMainCall != MSC_NONE) {
         bool done = false, ok = false;
         long doneMs = 0;
@@ -535,6 +609,16 @@ void NanoMenu::mainScreenTick() {
         mainScreenCall(MSC_REVERT, "revert");
     }
     const long now = (long)android::uptimeMillis();
+    // A trial left open while the overlay was down (this tick runs only while it draws): system_server's
+    // own trial has ended long since, so it is closed, not answered, and not taken for one that "ended
+    // elsewhere" (the game is not held for a swap back that already happened).
+    if (mMainTrialOpen && nanoscreen::mainTrialOver(now, mMainTrialEndMs)) {
+        ALOGI("main screen: the trial ended while the overlay was down, closed");
+        mMainTrialOpen = false;
+        swapDisarmRefreeze();
+        if (mPs3DlgActive && mPs3DlgThemeKey == kKeyMainTrial) closePs3Dialog(false);
+        return;
+    }
     if (now - mMainCheckMs >= 500 && !mLaunchPending) {   // a message would cancel a waiting launch
         mMainCheckMs = now;
         const std::string main = mainScreenNow();
@@ -544,9 +628,12 @@ void NanoMenu::mainScreenTick() {
             !mMainTrialOpen)
             showXmbMessage(trDyn("The built-in screen is the main screen"));
         mMainNowSeen = main;
-        // The trial ended elsewhere (unplugged, out of Dual Screen): nothing left to keep.
+        // The trial ended elsewhere (unplugged, out of Dual Screen): nothing left to keep. The screens
+        // are changing: the game is held while they do, as for a revert.
         if (mMainTrialOpen && main != "panel") {
             mMainTrialOpen = false;
+            swapDisarmRefreeze();
+            swapRefreeze(nanoscreen::swapHoldAfterAnswer(now, false, mSwapTryDoneMs, mSwapSettleMs.load()), "the trial ended elsewhere");
             if (mPs3DlgActive && mPs3DlgThemeKey == kKeyMainTrial) closePs3Dialog(false);
             return;
         }
@@ -585,13 +672,20 @@ void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long 
     mExtDisplaySig.clear();   // the rows show what is main now
     mDisplayDirty = true;
     if (!ok) ALOGW("main screen: call %d failed: %s", call, out.c_str());
+    // The screens changed then: a touch-only menu waits for the second screen until they settle (review52b,
+    // nanoscreen::screensSwapping in overlayTouchOnlyReconcile).
+    if (ok && call != MSC_KEEP) {
+        mScreensSwapDoneMs = doneMs;
+        mScreensSwapWasRevert = call == MSC_REVERT;   // its swap back may be put off (nanoscreen::swapScreensChangeMs)
+    }
     switch (call) {
         case MSC_TRY: {
             const int secs = ok ? nanoscreen::mainTrialSeconds(out) : -1;
+            if (ok) mSwapTryDoneMs = doneMs;   // the swap was made when system_server answered
             if (secs > 0) {
                 // Counted from when system_server answered, not from now: the result of a call
                 // made from the Quick Menu waits while the overlay is closed.
-                const long end = doneMs + 1000L * std::min(std::max(secs - 1, 1), kTrialSecs);
+                const long end = nanoscreen::swapPromptEndMs(secs, doneMs, kTrialSecs);
                 // Something else is up, or too little time is left to answer: the trial is not kept.
                 if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {
                     ALOGI("main screen: answer revert via no-room (dialog active %d, %ld ms left)",
@@ -603,13 +697,30 @@ void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long 
                 mainScreenAsk(end);
                 return;
             }
-            if (ok) photoShowBanner(trDyn("Setting changed"));
-            else showXmbMessage(trDyn(nanoscreen::mainRefusalMessage(out)), std::string(), 300);
+            if (ok) {
+                // The monitor is main again (or was, no trial): the game waits for the screens to settle.
+                if (mSwapFroze) mSwapHoldUntilMs.store((int64_t)(doneMs + mSwapSettleMs.load()));
+                photoShowBanner(trDyn("Setting changed"));
+            } else {
+                swapRefused();   // refused: nothing changed, the game runs again
+                showXmbMessage(trDyn(nanoscreen::mainRefusalMessage(out)), std::string(), 300);
+            }
             return;
         }
         case MSC_KEEP:
             if (ok) photoShowBanner(trDyn("Setting changed"));
-            else showXmbMessage(trDyn("The main screen could not be changed"), std::string(), 300);
+            else {
+                // Not kept: system_server's trial ends and swaps back, so the game is held again before
+                // that. The timer was taken back at the press (mainScreenAnswer), so it is now, until the
+                // swap back has settled (the hold runs to the end of the trial, mSwapRevertHoldMs).
+                if (mSwapRefreezeAtMs.load() == 0) {
+                    const long now = (long)android::uptimeMillis();
+                    swapRefreeze(std::max((long)mSwapRevertHoldMs.load(),
+                                          nanoscreen::swapHoldAfterAnswer(now, false, mSwapTryDoneMs, mSwapSettleMs.load())),
+                                 "the Keep failed");
+                }
+                showXmbMessage(trDyn("The main screen could not be changed"), std::string(), 300);
+            }
             return;
         default:   // MSC_REVERT: system_server reverts at the end of the trial anyway
             return;
@@ -637,6 +748,10 @@ void NanoMenu::mainScreenAsk(long endMs) {
     mMainTrialOpen = true;
     mMainTrialShownMs = now;
     mMainTrialEndMs = endMs;
+    // The game is not held for the countdown: it runs once the swap has settled (the hold set where the
+    // swap was answered), is held still again just before the countdown's end, and before a revert Nano
+    // sends sooner (mainScreenRevert) (hold52, owner decision 2026-12-14). Over the main screen the Quick
+    // Menu pauses it anyway.
     mainScreenBody(now);
     ALOGI("main screen: trial of the built-in screen, back to the monitor unless kept");
 }
@@ -662,11 +777,27 @@ void NanoMenu::mainScreenAnswer(bool keep) {
     ALOGI("main screen: answer %s via %s (sel %d, %ld ms after it opened, %ld ms left, last touch %ld ms ago)",
           keep ? "keep" : "revert", mMainAnswerWhy ? mMainAnswerWhy : "pad-touch-or-back", mPs3DlgSel,
           nowMs - mMainTrialShownMs, mMainTrialEndMs - nowMs, nowMs - (long)mTouchLastEvMs);
-    if (keep && nowMs < mMainTrialEndMs && mainScreenCall(MSC_KEEP, "keep")) return;
+    if (keep && nowMs < mMainTrialEndMs) {
+        // Kept: nothing more changes, the game waits only for the swap's own settling. The refreeze timer is
+        // taken back at the press, not when the call returns (up to 3.5 s later): a timer that fires in
+        // between would hold the running game for a swap that is not going to happen.
+        swapDisarmRefreeze();
+        if (swapHoldInForce())
+            mSwapHoldUntilMs.store((int64_t)nanoscreen::swapHoldAfterAnswer(nowMs, true, mSwapTryDoneMs, mSwapSettleMs.load()));
+        if (mainScreenCall(MSC_KEEP, "keep")) return;
+    }
     mainScreenRevert();
 }
 
 void NanoMenu::mainScreenRevert() {
+    // The game is held still again before the screens swap back under it (it has been running since the
+    // swap settled), and the swap back may be put off by system_server's gap and then applied by its mode
+    // watch, and the screens blank meanwhile: it stays held through all of it, kSwapAfterRevertMs from now.
+    // A game held already (its first hold, or a resume waiting since the Quick Menu closed) only has the
+    // hold moved, as for Keep. The call itself waits for the suspend to be carried out (mainScreenCall).
+    swapDisarmRefreeze();
+    swapRefreeze(nanoscreen::swapHoldAfterAnswer((long)android::uptimeMillis(), false, mSwapTryDoneMs, mSwapSettleMs.load()),
+                 "the screens are about to change back");
     if (!mainScreenCall(MSC_REVERT, "revert")) mMainRevertDue = true;   // sent once the running call ends
 }
 

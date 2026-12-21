@@ -139,12 +139,6 @@ EGLint EGLAPIENTRY hostClientWaitSync(EGLDisplay, EGLSyncKHR, EGLint, EGLTimeKHR
 }
 EGLint EGLAPIENTRY hostDupNativeFence(EGLDisplay, EGLSyncKHR) { return EGL_NO_NATIVE_FENCE_FD_ANDROID; }
 
-bool propBool(const char* key) {
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(key, v, "0");
-    return strcmp(v, "1") == 0 || strcmp(v, "true") == 0;
-}
-
 void freeTarget(AhbRenderTarget* t) {
     if (t->glFbo) glDeleteFramebuffers(1, &t->glFbo);
     if (t->glTexture) glDeleteTextures(1, &t->glTexture);
@@ -249,6 +243,21 @@ bool drmTryAddDisplay(int, uint32_t, uint32_t, const char*) { return false; }
 
 void drmRescanDisplays() {}
 
+// The panel's flip keys, as NanoMenuDrm.cpp reads them (the home's splash and the overlay's
+// startScanout alike).
+void drmReadFlipProps() {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.nano.drm_flip_h", v, "0");
+    sDrmFlipH = canvasturn::panelFlipOn(v);
+    v[0] = 0;
+    property_get("persist.gammaos.nano.drm_flip_v", v, "0");
+    sDrmFlipV = canvasturn::panelFlipOn(v);
+    if (sDrmFlipH || sDrmFlipV) {
+        ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
+              sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
+    }
+}
+
 void drmEarlySplash(int existingFd) {
     if (existingFd >= 0) close(existingFd);
     const nanohost::DisplayConfig cfg = nanohost::displayConfig();
@@ -271,8 +280,7 @@ void drmEarlySplash(int existingFd) {
     }
     sDrmPrimaryIdx = 0;
     sDrmRotationDeg = cfg.rotationDeg;
-    sDrmFlipH = propBool("persist.gammaos.nano.drm_flip_h");
-    sDrmFlipV = propBool("persist.gammaos.nano.drm_flip_v");
+    drmReadFlipProps();
     sDrmFd = -1;
     sDrmActive = !sDrmDisplays.empty();
     property_set("sys.gammaos.nano.drm_active", sDrmActive ? "1" : "0");
@@ -470,8 +478,7 @@ void drmBuildInstallMatrix(float out[4], int degrees) {
     default:  out[0] =  1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] =  1.0f; break;
     }
     if (deg == 0 && sDrmRotationDeg == 0) { out[1] = -out[1]; out[3] = -out[3]; }
-    if (sDrmFlipH) { out[0] = -out[0]; out[2] = -out[2]; }
-    if (sDrmFlipV) { out[1] = -out[1]; out[3] = -out[3]; }
+    canvasturn::applyPanelFlips(out, sDrmFlipH, sDrmFlipV);
 }
 
 void nanoSetOverlayRenderRotation(int rot) {
@@ -486,7 +493,8 @@ void nanoSetOverlayRenderRotation(int rot) {
 }
 
 // A turned canvas (NanoCanvasTurn.h): as NanoMenuDrm.cpp. The host's layer is never turned (its
-// overlay layer fake makes turnDeg 0), but the shared render paths call these.
+// overlay layer fake makes turnDeg 0; a panel flip alone still takes the matrix), but the shared
+// render paths call these.
 namespace {
 int sCanvasTurnDeg = 0;
 int sCanvasW = 0;
@@ -499,7 +507,7 @@ void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
     sCanvasTurnDeg = d;
     sCanvasW = canvasW;
     sCanvasH = canvasH;
-    if (d == 0) return;
+    if (d == 0 && !sDrmFlipH && !sDrmFlipV) return;   // as NanoMenuDrm.cpp: a flip alone still flips
     float install[4];
     drmBuildInstallMatrix(install, d);
     canvasturn::canvasMatrix(install, sDrmRotMat);

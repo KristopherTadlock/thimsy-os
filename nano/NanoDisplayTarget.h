@@ -42,6 +42,10 @@ struct Display {
     bool hasLayerStack = false; // SurfaceFlinger reported its state
     uint32_t layerStack = 0;
     bool internal = true;       // a built-in panel, not a monitor
+    // A monitor SurfaceFlinger still lists after it was unplugged: its connector reads disconnected.
+    // Unplugged while the device slept, SurfaceFlinger can hear of it only after the wake. It is
+    // neither a panel nor a monitor in use (isGhostMonitor), and nothing is drawn on it.
+    bool ghost = false;
 };
 
 struct Choice {
@@ -54,6 +58,9 @@ struct Choice {
     // it, the second screen. Nano draws nothing there (Android's apps do); also for a moment at a
     // plug-in, before the monitor takes display 0.
     int secondMonitor = -1;
+    // A monitor that is gone is still listed (Display::ghost). Dual screen is judged by the displays
+    // that are there; with the monitor gone and the panel not yet display 0, the panel is the target.
+    bool ghost = false;
 };
 
 Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode = false);
@@ -69,11 +76,34 @@ struct SecondScreen {
 };
 SecondScreen secondScreen(const Choice& c, bool panelIsMain);
 
+// The second screen's surface is made at the size its display has when it is made (WindowManager's
+// layer stack size). When the screens exchange roles the display's id passes to the other device, and
+// for a moment its size is still the old device's: the monitor beside the built-in screen was given a
+// square surface, drawn in a corner of it (dualcrash52). So the surface follows the display: it is
+// made again once the display shows a size other than the surface's, and shows the same one on two
+// looks in a row (the size settles after a change, and a look in the middle of it would make the
+// surface at a size that is gone again). All sizes are in pixels; a size of 0 or less is not known yet.
+bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH);
+
 // A display SurfaceFlinger reports is a monitor, as system_server decides it
 // (GammaosScreenArrangement.externalIsMonitor): one the composer calls external while a DisplayPort
 // or HDMI connector has a monitor, and, on a device with two panels (where the composer calls the
 // second panel external too), only one whose EDID names it.
 bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels);
+
+// A display SurfaceFlinger lists that is a monitor no longer there: external, and not a monitor in use
+// (isMonitor) nor, on a device with two panels, the second panel (an external one without an EDID).
+// Unplugging a monitor while the device sleeps leaves it listed until SurfaceFlinger processes the
+// hotplug after the wake; read as a built-in panel it would be a screen Nano draws on, with the real
+// panel its second screen.
+bool isGhostMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels);
+
+// sys.gammaos.dock.ghost: the physical display system_server removed as a monitor whose dock went while
+// the Cube slept (GammaosDockGhost.GHOST_PROP). SurfaceFlinger still lists it and its connector still
+// reads connected, so isGhostMonitor alone does not see it (review 52).
+constexpr const char* kDockGhostProp = "sys.gammaos.dock.ghost";
+// PROP names display ID (a decimal physical display id).
+bool ghostNamed(const char* prop, uint64_t id);
 
 // Where nano-rescue's layer (the CPU Quick Menu, PLAN.md section 4.4) goes: the target's layer stack
 // (the main screen: the monitor while it has display 0, docked or dual screen; the panel otherwise; in

@@ -14,7 +14,14 @@
 # - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
 #   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
 #   at every start: the copies in PortMaster.zip are not in the image, and a
-#   PortMaster the user updated from its own menu brings them back.
+#   PortMaster the user updated from its own menu brings them back;
+# - mod_Thimsy.txt, Thimsy's platform file, which a port sources after
+#   control.txt because CFW_NAME is Thimsy (/etc/os-release's NAME; research
+#   note 3.3), is copied from the image at every start for the same reason:
+#   the zip has no such file, a self-update may drop or stale the one on the
+#   card, and a control folder copied before Thimsy shipped one never gets
+#   it from the pin-gated copy above. An image without it only logs: ports
+#   run with funcs.txt's defaults, as they did before it existed.
 # The paths can be moved for the tests: THIMSY_PORTMASTER_SHARE,
 # THIMSY_PORTMASTER_TOOLS, THIMSY_PORTS_DIR, THIMSY_7ZZ, and THIMSY_SYNC (the
 # sync program).
@@ -22,7 +29,8 @@
 PM_SHARE="${THIMSY_PORTMASTER_SHARE:-/usr/share/thimsy/portmaster}"
 PM_TOOLS="${THIMSY_PORTMASTER_TOOLS:-/usr/lib/thimsy/portmaster}"
 PM_PORTS="${THIMSY_PORTS_DIR:-/roms/ports}"
-PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7zz}"
+# 7zzs.aarch64 links to Buildroot's p7zip 7za (BUILD-10: no 7zip package there).
+PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7za}"
 PM_SYNC="${THIMSY_SYNC:-sync}"
 PM_CONTROL="$PM_PORTS/PortMaster"
 
@@ -72,6 +80,13 @@ prepare() {
 		"7zzs.aarch64:$PM_7ZZ"; do
 		link="${pair%%:*}"
 		target="${pair#*:}"
+		# A folder under the link's name (a self-update's, a user's) would take
+		# the link inside it instead (ln -sfn into a real folder), and rm -f
+		# cannot shift it: it goes first, as mod_Thimsy.txt's folder does below.
+		if [ -d "$PM_CONTROL/$link" ] && [ ! -L "$PM_CONTROL/$link" ]; then
+			pm_log "removing the folder at $PM_CONTROL/$link: $link must be a link to the image's build"
+			rm -rf "$PM_CONTROL/$link" || { pm_log "cannot remove $PM_CONTROL/$link; PortMaster cannot start"; return 1; }
+		fi
 		if [ -e "$target" ]; then
 			ln -sfn "$target" "$PM_CONTROL/$link" || return 1
 		else
@@ -79,5 +94,28 @@ prepare() {
 			rm -f "$PM_CONTROL/$link"
 		fi
 	done
+	# After the copy above, so it cannot overwrite this with the zip's tree,
+	# and through a temporary name, so a cut copy leaves the old file whole
+	# (the next start copies again either way). The temporary name is this
+	# process's own (two prepares at once, the browser and a port, must not
+	# copy over each other) and is removed first, so the copy never writes
+	# through a link planted there; a folder left under the name, or a link
+	# to one, goes first, or the rename would put the file inside that folder
+	# and no port would source it (mv into a folder, real or linked).
+	if [ -f "$PM_SHARE/mod_Thimsy.txt" ]; then
+		local tmp="$PM_CONTROL/.mod_Thimsy.txt.tmp.$$"
+		rm -rf "$tmp" || return 1
+		cp "$PM_SHARE/mod_Thimsy.txt" "$tmp" || { rm -f "$tmp"; return 1; }
+		chmod 0644 "$tmp" || { rm -f "$tmp"; return 1; }
+		if [ -L "$PM_CONTROL/mod_Thimsy.txt" ]; then
+			rm -f "$PM_CONTROL/mod_Thimsy.txt" || { rm -f "$tmp"; return 1; }
+		elif [ -d "$PM_CONTROL/mod_Thimsy.txt" ]; then
+			pm_log "removing the folder at $PM_CONTROL/mod_Thimsy.txt: it must be Thimsy's platform file"
+			rm -rf "$PM_CONTROL/mod_Thimsy.txt" || { pm_log "cannot remove $PM_CONTROL/mod_Thimsy.txt; PortMaster cannot start"; rm -f "$tmp"; return 1; }
+		fi
+		mv "$tmp" "$PM_CONTROL/mod_Thimsy.txt" || { rm -f "$tmp"; return 1; }
+	else
+		pm_log "$PM_SHARE/mod_Thimsy.txt is not in the image; ports get no Thimsy platform file"
+	fi
 	return 0
 }

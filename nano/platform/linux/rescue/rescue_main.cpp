@@ -18,10 +18,14 @@
 // the stage beside `nano --overlay` for every launch. Android's nano-rescue loop (rescue/
 // nano_rescue.cpp) over Linux's Env, Actions and Clock (RescueLinux.h), the plane hook's buffers
 // (RescueSocket.h) and padd's tap (InputPolicy.h's lease, which is setDropInput). It links no EGL,
-// GLES or GBM, so a GPU the game wedged cannot stop it.
+// GLES or GBM, so a GPU the game wedged cannot stop it. Its text is nano-rescue's too
+// (NanoRescueText.h): FreeType and Nano's translations for persist.sys.locale, the bitmap font in
+// English when no font loads.
 //
 // The loop wakes on the tap and every kTickMs while the core wants ticks, else every kIdleMs, when it
-// reads the summon keys (Linux has no property watcher; padd mirrors the summon into them).
+// reads the summon keys and the function button's published hold (Linux has no property watcher;
+// padd mirrors the summon into them and publishes the hold, CU-W40-D13-4), so a 2 s hold is seen
+// within kIdleMs of its time even while nothing is up.
 
 #define LOG_TAG "ThimsyRescue"
 
@@ -40,6 +44,7 @@
 #include "NanoDeviceKeys.h"
 #include "NanoRescueAsyncSurface.h"
 #include "NanoRescueInput.h"
+#include "NanoRescueText.h"
 #include "rescue/RescueLinux.h"
 #include "rescue/RescueSocket.h"
 
@@ -74,9 +79,14 @@ int main() {
     LinuxEnv env(opt);
     LinuxActions actions(opt);
     MonoClock clock;
-    // The bitmap font in English (Android's FreeType text and translations live in its main file).
-    android::nanoraster::BitmapText text;
-    nrc::Core core(clock, surface, env, actions, text, nullptr);
+    // The user's language, as nano-rescue draws it; loaded before mlockall, so the fonts and
+    // translations are in locked memory while a game has the system stalled.
+    android::nanorescuetext::Text text;
+    std::string locale = opt.prop("persist.sys.locale");   // "" is Nano's default, en-US
+    const std::string lang = android::nanorescuetext::loadLocale(text, locale);
+    ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
+    nrc::Core core(clock, surface, env, actions, text,
+                   [&text](const char* key) { return text.translate(key); });
     // The tap's events are padd's, read by their print (NanoAbxy), so the shared device keys name the
     // function button and Back as Nano's menu reads them.
     nri::Decoder decoder([](int c) { return android::devkeys::isFunctionCode(c); },
@@ -101,6 +111,16 @@ int main() {
             if (key && core.shown() && nri::forMenu(*key, evMs, pressMs, core.openedAtMs())) core.key(*key);
         }
         core.tick();
+        if (!core.shown()) {
+            // A language change: its translations and fonts, while nothing is on screen (as
+            // nano-rescue; Linux has no property watcher, so the idle tick reads the key).
+            const std::string loc = opt.prop("persist.sys.locale");
+            if (loc != locale) {   // cleared is en-US again, as nano-rescue reads it
+                locale = loc;
+                const std::string lang = android::nanorescuetext::loadLocale(text, locale);
+                ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
+            }
+        }
     }
     return 0;
 }

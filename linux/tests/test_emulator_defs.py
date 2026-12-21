@@ -457,7 +457,12 @@ class StandalonesTest(unittest.TestCase):
 
     def test_the_packages_install_what_the_definitions_start(self):
         fly = (PACKAGES / "flycast" / "flycast.mk").read_text(encoding="utf-8")
-        self.assertIn("FLYCAST_VERSION = v2.7", fly)   # the Android app's (mods/10-update-emulators.sh)
+        # Pinned to the Android app's Flycast 2.7 tag's commit, not the movable
+        # tag: the exact commit `git ls-remote` recorded for v2.7 (read
+        # 2026-12-20), so a wrong 40-hex pin fails, and the recipe names the
+        # tag it came from.
+        self.assertRegex(fly, r"(?m)^FLYCAST_VERSION = 5aa091fde632fb332c8d8c34e280d62dc951954c$")
+        self.assertIn("v2.7 tag's commit", fly)
         self.assertIn("-DLIBRETRO=OFF", fly)
         self.assertIn("-DUSE_GLES=ON", fly)
         self.assertIn("-DUSE_VULKAN=OFF", fly)

@@ -826,14 +826,7 @@ void NanoMenu::initShaders() {
     // the installed orientation is 0°. Fragment-space wallpaper FX receive
     // the flip state via uXFlip / uYFlip (see renderEffect).
     if (sDrmActive && (sDrmFlipH || sDrmFlipV)) {
-        if (sDrmFlipH) {
-            sDrmRotMat[0] = -sDrmRotMat[0];
-            sDrmRotMat[2] = -sDrmRotMat[2];
-        }
-        if (sDrmFlipV) {
-            sDrmRotMat[1] = -sDrmRotMat[1];
-            sDrmRotMat[3] = -sDrmRotMat[3];
-        }
+        canvasturn::applyPanelFlips(sDrmRotMat, sDrmFlipH, sDrmFlipV);
         sDrmGlRotation = true;
         ALOGI("NanoMenu: DRM user flip applied (h=%d v=%d) rotMat=[%g %g %g %g]",
               sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0,

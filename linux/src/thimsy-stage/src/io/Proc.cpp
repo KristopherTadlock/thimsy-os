@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -28,6 +29,23 @@ namespace {
 void childWrite(int fd, const std::string& s) {
     ssize_t n = write(fd, s.data(), s.size());
     (void)n;
+}
+
+// The child's log, appended: never through a link (the overlay's and rescue's logs live in nano's
+// own folder, where a link can be planted), and never waiting on a FIFO planted there either
+// (O_NONBLOCK, then only a regular file or a device like /dev/null is kept, flag cleared).
+// -1 when it cannot be opened; the caller falls back to /dev/null.
+int openLog(const std::string& path) {
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISCHR(st.st_mode))) {
+        close(fd);
+        return -1;
+    }
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    return fd;
 }
 
 }  // namespace
@@ -73,7 +91,7 @@ pid_t spawnChild(const ChildSpec& spec, std::string* err) {
     for (int s : {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGPIPE}) signal(s, SIG_DFL);
     setsid();
     int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    int out = open(logFile.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int out = openLog(logFile);
     if (out < 0) out = open("/dev/null", O_WRONLY | O_CLOEXEC);
     if (in >= 0) dup2(in, 0);
     if (out >= 0) {

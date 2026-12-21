@@ -654,6 +654,41 @@ TEST(NanoSystemsSplitHeal, DrivesServed) {
     mkdirs(rw / "5678-EF01");
     EXPECT_FALSE(drivesServed(rw.path(), internal + "/dev/fuse /storage/1234-ABCD fuse rw 0 0\n"));
     EXPECT_TRUE(drivesServed(rw.path(), "/dev/fuse /storage/5678-EF01 fuse rw 0 0\n/dev/fuse /storage/1234-ABCD fuse rw 0 0\n"));
+    // The drive it waits for is named for the log.
+    EXPECT_EQ("1234-ABCD", driveNotServed(rw.path(), internal + "/dev/fuse /storage/5678-EF01 fuse rw 0 0\n"));
+    EXPECT_EQ("", driveNotServed(rw / "missing", ""));
+}
+
+// drives52: the RG Cube's vendor init makes /mnt/media_rw/usbdisk at every boot and never mounts it. A
+// bare folder not named like a volume is no drive: it held back every ROM-folder seed, hakuX folder
+// sync and split-folder repair on the Cube for good. One something is mounted on is still a drive.
+TEST(NanoSystemsSplitHeal, BareVendorMountPointIsNoDrive) {
+    nanotest::TempDir rw("usbrw");
+    const std::string card = "/dev/block/vold/public:179,1 /mnt/media_rw/00000000-0000-0000-0000-000000000001 exfat rw 0 0\n"
+                             "/dev/fuse /storage/00000000-0000-0000-0000-000000000001 fuse rw 0 0\n";
+    mkdirs(rw / "00000000-0000-0000-0000-000000000001");
+    mkdirs(rw / "usbdisk");
+    EXPECT_TRUE(drivesServed(rw.path(), card));
+    EXPECT_EQ("", driveNotServed(rw.path(), card));
+    // The card itself is still waited for until apps see it.
+    EXPECT_FALSE(drivesServed(rw.path(), "/dev/fuse /storage/emulated fuse rw 0 0\n"));
+    EXPECT_EQ("00000000-0000-0000-0000-000000000001", driveNotServed(rw.path(), "/dev/fuse /storage/emulated fuse rw 0 0\n"));
+    // A drive mounted on the vendor's folder is waited for like any other.
+    const std::string usb = card + "/dev/block/sda1 " + rw.path() + "/usbdisk vfat rw 0 0\n";
+    EXPECT_FALSE(drivesServed(rw.path(), usb));
+    EXPECT_EQ("usbdisk", driveNotServed(rw.path(), usb));
+    EXPECT_TRUE(drivesServed(rw.path(), usb + "/dev/fuse /storage/usbdisk fuse rw 0 0\n"));
+    // Volume names: FAT/exFAT, NTFS and ext4 UUIDs are drives even before their mount.
+    for (const char* v : {"ABCD-1234", "0123456789ABCDEF", "12345678-9abc-def0-1234-56789abcdef0", "public:179,1"}) {
+        mkdirs(rw / v);
+        EXPECT_EQ(v, driveNotServed(rw.path(), usb + "/dev/fuse /storage/usbdisk fuse rw 0 0\n")) << v;
+        rmdir((rw / v).c_str());
+    }
+    // A mount point with a space is written \040 in the mounts: still that folder.
+    mkdirs(rw / "my disk");
+    const std::string spaced = usb + "/dev/fuse /storage/usbdisk fuse rw 0 0\n/dev/block/sdb1 " + rw.path() + "/my\\040disk vfat rw 0 0\n";
+    EXPECT_EQ("my disk", driveNotServed(rw.path(), spaced));
+    EXPECT_TRUE(drivesServed(rw.path(), spaced + "/dev/fuse /storage/my\\040disk fuse rw 0 0\n"));
 }
 
 // OA-46: a system the card has keeps the card's launch fields as read; the rest is this device's.

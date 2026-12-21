@@ -21,10 +21,12 @@
 #include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <cctype>
@@ -37,6 +39,7 @@
 #include <set>
 
 #include "NanoAppFiles.h"
+#include "NanoButtonLabels.h"
 #include "NanoButtonMapArcade.h"
 #include "NanoBiosUtil.h"
 #include "NanoJson.h"
@@ -147,6 +150,15 @@ bool readAt(const ReaderEnv& env, const std::string& devicePath, uint64_t off, s
     }
     close(fd);
     return ok;
+}
+
+// A small whole file of the player's (an .m3u playlist), up to maxBytes, no link followed at the leaf.
+bool readSmallFile(const ReaderEnv& env, const std::string& devicePath, size_t maxBytes, std::string* out) {
+    const std::string full = fullPath(env, devicePath);
+    if (!nanobios::safePath(full)) return false;
+    struct stat st;
+    if (lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size > maxBytes) return false;
+    return st.st_size == 0 ? (out->clear(), true) : readAt(env, devicePath, 0, (size_t)st.st_size, out);
 }
 
 // ---- SharedPreferences XML ----
@@ -268,6 +280,42 @@ Input hatDir(const std::string& d) {
 void addIn(std::vector<Input>* v, const Input& in) {
     if (in.none()) return;
     if (std::find(v->begin(), v->end(), in) == v->end()) v->push_back(in);
+}
+
+// A key an emulator also presses from the trigger axis itself (ARMSX2's sendTrigger, Joey64's
+// PlayerInput.setTriggers): BUTTON_L2 with LTRIGGER and BRAKE, BUTTON_R2 with RTRIGGER and GAS, so a
+// bind on 104 / 105 still reaches a pad whose triggers are axes only (gammapad's virtual pad).
+std::vector<Input> withTriggerAxes(const Input& in) {
+    std::vector<Input> out{in};
+    if (in == Input::key(akey::kL2)) { out.push_back(Input::axis(aaxis::kLTrigger, 1)); out.push_back(Input::axis(aaxis::kBrake, 1)); }
+    if (in == Input::key(akey::kR2)) { out.push_back(Input::axis(aaxis::kRTrigger, 1)); out.push_back(Input::axis(aaxis::kGas, 1)); }
+    return out;
+}
+
+// A hotkey whose parts each have alternatives (a RetroPad button bound to a key and an axis, a key the
+// emulator also takes from the trigger axis): one chord per pick. build() shows the ones the pad can
+// press and joins them into the action's row.
+void addHotkeyAlts(ReadResult* res, const std::string& action, const std::vector<std::vector<Input>>& parts,
+                   bool hold = false) {
+    std::vector<std::vector<Input>> chords{{}};
+    for (const auto& alts : parts) {
+        if (alts.empty()) return;
+        std::vector<std::vector<Input>> next;
+        for (const auto& c : chords)
+            for (const auto& in : alts) {
+                if (next.size() >= 16) break;   // bounded: alternatives are 1-3 per part
+                next.push_back(c);
+                next.back().push_back(in);
+            }
+        chords.swap(next);
+    }
+    for (const auto& c : chords) {
+        EmuHotkey hk;
+        hk.action = action;
+        hk.chord = c;
+        hk.hold = hold;
+        res->hotkeys.push_back(hk);
+    }
 }
 
 EmuBind* bindFor(std::vector<EmuBind>* binds, const std::string& id, const std::string& name = std::string()) {
@@ -729,10 +777,19 @@ bool coreCommitDiffers(const ReaderEnv& env, const std::string& core, const std:
 // What the arcade layer found, beyond the map: the badge's source, the class's words, the game's
 // own names for the drawing's anchors, whether the table was made for another build of the core,
 // the header's notes and the MAME input settings that moved buttons.
+// A row's label id and Thimsy's label for it (wiibmap53): game button k is "button<k>" whatever pad
+// button and core press it, a macro or a pad extra "pad:<RetroPad id>", an analog extra "axis:<axis>",
+// the coin "coin", start "start", the stick or the class's control "stick". panel: the name a text row
+// (no anchor) shows in the console column ("Button 3", "Macro", "Extra button", "Analog control"); the
+// game's name for it is the label, in the "In game" column.
+struct ArcadeLabel {
+    std::string control, label, panel;
+};
 struct ArcadeFound {
     std::string badge = "Per-game layout";
     std::string words;                              // "Spinner", "Light gun"; "" for a stick
     std::map<std::string, std::string> anchorNames; // "btn-1" -> "Weak Punch"
+    std::map<std::string, ArcadeLabel> labels;      // map value (an anchor, or a text row's name) -> its label
     bool otherCore = false;
     bool found = false;                             // the game's line was read
     bool tableOnly = false;                         // mahjong, keypad, gambling: no drawing
@@ -880,16 +937,25 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
             if (neo && k >= 1 && k <= 4) anchor = std::string("btn-") + (char)('a' + k - 1);
             else if (*drawing == "driving") anchor = drivingAnchor(label);
             else if (!neo) anchor = "btn-" + std::to_string(k);
+            const std::string button = "button" + std::to_string(k), number = "Button " + std::to_string(k);
             if (!anchor.empty() && has(anchor)) {
                 (*map)[kv.first] = anchor;
                 if (!label.empty()) out->anchorNames[anchor] = label;
+                out->labels[anchor] = {button, label, std::string()};
             } else {
                 auto n = padNames.find(kv.first);
-                (*map)[kv.first] = n != padNames.end() ? n->second : "Button " + std::to_string(k);
+                const std::string text = n != padNames.end() ? n->second : number;
+                (*map)[kv.first] = text;
+                // A row named by its text: the first to take a text keeps it (a game button before a
+                // macro or an extra with the same words, which share its row), so the row's id stays
+                // the game button's and its user label follows that button (wiibmap53 review).
+                out->labels.emplace(text, ArcadeLabel{button, text == number ? std::string() : text, number});
             }
         }
         (*map)["select"] = neo ? "btn-select" : "btn-coin";
         (*map)["start"] = "btn-start";
+        out->labels[neo ? "btn-select" : "btn-coin"] = {"coin", std::string(), std::string()};
+        out->labels["btn-start"] = {"start", std::string(), std::string()};
         for (const auto& kv : lay.macro) {
             if (!isPad(kv.first)) continue;
             // The Neo Geo's own Select button (FinalBurn Neo puts it on L3): the panel's Select, and
@@ -897,15 +963,19 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
             if (neo && kv.second == "Select" && has("btn-select")) {
                 (*map)[kv.first] = "btn-select";
                 (*map)["select"] = "Coin";
+                out->labels["btn-select"] = {"pad:" + kv.first, std::string(), std::string()};
+                out->labels["Coin"] = {"coin", std::string(), "Coin"};
                 continue;
             }
             const std::string a = drivingAnchor(kv.second);
             if (!a.empty()) {
                 (*map)[kv.first] = a;
                 out->anchorNames[a] = kv.second;
+                out->labels[a] = {"pad:" + kv.first, kv.second, std::string()};
                 continue;
             }
             (*map)[kv.first] = kv.second;
+            out->labels.emplace(kv.second, ArcadeLabel{"pad:" + kv.first, kv.second, "Macro"});
         }
     }
     for (const auto& kv : lay.extra) {
@@ -915,18 +985,22 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
             if (!a.empty()) {
                 (*map)[kv.first] = a;
                 out->anchorNames[a] = kv.second;
+                out->labels[a] = {"pad:" + kv.first, kv.second, std::string()};
             } else if ((*map)[kv.first].empty()) {
                 (*map)[kv.first] = kv.second;
+                out->labels.emplace(kv.second, ArcadeLabel{"pad:" + kv.first, kv.second, "Extra button"});
             }
         } else if (kv.first == "l_x" || kv.first == "l_y" || kv.first == "r_x" || kv.first == "r_y") {
             std::string to = kv.second;
             if (*drawing == "flight" && hasWord(kv.second, {"throttle"}) && has("throttle")) to = "throttle";
             (*map)[kv.first + "+"] = to;
             (*map)[kv.first + "-"] = to;
+            out->labels[to] = {"axis:" + kv.first, kv.second, to == "throttle" ? std::string() : "Analog control"};
         }
     }
     // The stick and d-pad on the class's own control.
     auto aim = [&](const std::string& anchor, bool horizontal, bool vertical) {
+        out->labels[anchor] = {"stick", std::string(), std::string()};
         for (const char* d : {"left", "right"}) (*map)[d] = horizontal ? anchor : std::string();
         for (const char* d : {"up", "down"}) (*map)[d] = vertical ? anchor : std::string();
         for (const char* a : {"l_x+", "l_x-"}) (*map)[a] = horizontal ? anchor : std::string();
@@ -949,10 +1023,12 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
         for (const char* a : {"r_x+", "r_x-", "r_y+", "r_y-"}) map->erase(a);
         (*map)["rstick"] = "stick-r";
     }
-    // Anything the drawing lacks becomes words: a game button by its number, the coin by name.
+    // Anything the drawing lacks becomes words: a game button by its number, the coin by name (its
+    // label moves with it).
     for (auto& kv : *map) {
         const std::string base = kv.second.substr(0, kv.second.find(':'));
         if (base.empty() || has(base)) continue;
+        const std::string before = kv.second;
         if (base.compare(0, 4, "btn-") == 0 && base.size() > 4 && isdigit((unsigned char)base[4]))
             kv.second = "Button " + base.substr(4);
         else if (base.size() == 5 && base.compare(0, 4, "btn-") == 0 && base[4] >= 'a' && base[4] <= 'd')
@@ -961,6 +1037,14 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
             kv.second = "Coin";
         else if (base == "btn-start")
             kv.second = "Start";
+        if (kv.second != before) {
+            auto l = out->labels.find(before);
+            if (l != out->labels.end() && !out->labels.count(kv.second)) {
+                ArcadeLabel moved = l->second;
+                moved.panel = kv.second;
+                out->labels[kv.second] = moved;
+            }
+        }
     }
 }
 
@@ -1201,34 +1285,43 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         if (anchorLike(kv.second)) bindFor(&res.binds, kv.second);
         else bindFor(&res.binds, "", kv.second);
     }
-    // An arcade game's own names for the drawing's buttons ("Weak Punch" on btn-1), set once every
-    // bind exists (bindFor tells binds apart by name too).
+    // An arcade game's own names (wiibmap53, owner question Q3): Thimsy's labels of its rows ("Weak
+    // Punch" on game button 1, the "In game" column), the console column the panel's own name ("1" on
+    // the drawing, "Button 1", "Macro" in words), set once every bind exists (bindFor tells binds apart
+    // by name too).
     for (auto& b : res.binds) {
-        auto it = arcadeFound.anchorNames.find(b.id);
-        if (it != arcadeFound.anchorNames.end() && b.name.empty()) b.name = it->second;
+        auto it = arcadeFound.labels.find(b.id.empty() ? b.name : b.id);
+        if (it == arcadeFound.labels.end()) continue;
+        b.control = it->second.control;
+        b.label = it->second.label;
+        b.labelTranslatable = true;   // the arcade terms (uiStrings()) as the console column had them
+        if (b.id.empty() && !it->second.panel.empty()) b.name = it->second.panel;
     }
 
-    // RetroArch's own hotkeys, with the hotkey-enable button held first.
-    auto firstIn = [&](const std::string& v) {
-        const std::vector<Input> ins = raButtonIn(paths, driver, v);
-        return ins.empty() ? Input() : ins[0];
-    };
-    const Input enable = firstIn(get(cfg, "input_enable_hotkey_btn"));
+    // RetroArch's own hotkeys, with the hotkey-enable button held first: each a button (_btn) or an
+    // axis (_axis, a trigger: "+6" is LTRIGGER), either pressing it; in the joypad driver's numbers, as
+    // the binds are (raButtonIn, raAxisIn: Android's key codes, or udev's buttons of the pad it reads).
+    std::vector<Input> enable;
+    addAll(&enable, raButtonIn(paths, driver, get(cfg, "input_enable_hotkey_btn")));
+    addAll(&enable, raAxisIn(paths, driver, get(cfg, "input_enable_hotkey_axis")));
     static const std::pair<const char*, const char*> kHot[] = {
-        {"input_save_state_btn", "Save state"}, {"input_load_state_btn", "Load state"},
-        {"input_toggle_fast_forward_btn", "Fast forward"}, {"input_hold_fast_forward_btn", "Fast forward (hold)"},
-        {"input_rewind_btn", "Rewind"}, {"input_menu_toggle_btn", "RetroArch menu"},
-        {"input_exit_emulator_btn", "Quit RetroArch"}, {"input_pause_toggle_btn", "Pause"},
-        {"input_reset_btn", "Reset"}, {"input_state_slot_increase_btn", "Next state slot"},
-        {"input_state_slot_decrease_btn", "Previous state slot"}};
+        {"input_save_state", "Save state"}, {"input_load_state", "Load state"},
+        {"input_toggle_fast_forward", "Fast forward"}, {"input_hold_fast_forward", "Fast forward (hold)"},
+        {"input_rewind", "Rewind"}, {"input_menu_toggle", "RetroArch menu"},
+        {"input_exit_emulator", "Quit RetroArch"}, {"input_pause_toggle", "Pause"},
+        {"input_reset", "Reset"}, {"input_state_slot_increase", "Next state slot"},
+        {"input_state_slot_decrease", "Previous state slot"}};
     for (const auto& h : kHot) {
-        const Input in = firstIn(get(cfg, h.first));
-        if (in.none()) continue;
-        EmuHotkey hk;
-        hk.action = h.second;
-        if (!enable.none() && !(enable == in)) hk.chord.push_back(enable);
-        hk.chord.push_back(in);
-        res.hotkeys.push_back(hk);
+        const std::string base = h.first;
+        std::vector<Input> ins;
+        addAll(&ins, raButtonIn(paths, driver, get(cfg, base + "_btn")));
+        addAll(&ins, raAxisIn(paths, driver, get(cfg, base + "_axis")));
+        for (const Input& in : ins) {
+            if (enable.empty() || std::find(enable.begin(), enable.end(), in) != enable.end())
+                addHotkeyAlts(&res, h.second, {{in}});
+            else
+                addHotkeyAlts(&res, h.second, {enable, {in}});
+        }
     }
     int combo = 0;
     if (parseInt(get(cfg, "input_menu_toggle_gamepad_combo"), &combo) && combo > 0) {
@@ -1236,20 +1329,13 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         static const std::vector<std::vector<int>> kCombos = {
             {}, {5, 1, 10, 11}, {14, 15}, {10, 11, 3, 2}, {3, 2}, {14, 11}, {10, 11}, {}, {}, {5, 2}, {12, 13}};
         if (combo < (int)kCombos.size() && !kCombos[combo].empty()) {
-            EmuHotkey hk;
-            hk.action = "RetroArch menu";
-            for (int s : kCombos[combo]) {
-                if (phys[s].empty()) { hk.chord.clear(); break; }
-                hk.chord.push_back(phys[s][0]);
-            }
-            if (!hk.chord.empty()) res.hotkeys.push_back(hk);
+            // Each RetroPad button through any of its binds (L2 + R2: the key or the trigger axis).
+            std::vector<std::vector<Input>> parts;
+            for (int s : kCombos[combo]) parts.push_back(phys[s]);
+            addHotkeyAlts(&res, "RetroArch menu", parts);
         } else if (combo == 7 && !phys[3].empty()) {
             // Hold Start: what Nano sets while the hotkey combo is L3 + R3 (NanoHotkeys raComboSync).
-            EmuHotkey hk;
-            hk.action = "RetroArch menu";
-            hk.chord.push_back(phys[3][0]);
-            hk.hold = true;
-            res.hotkeys.push_back(hk);
+            addHotkeyAlts(&res, "RetroArch menu", {phys[3]}, true);
         }
     }
     if (!acName.empty() && haveCfg) res.notes.push_back("Pad profile: " + acName);
@@ -1424,8 +1510,11 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
         key("stick-l:down", {Input::axis(aaxis::kY, 1)});
         key("stick-l:left", {Input::axis(aaxis::kX, -1)});
         key("stick-l:right", {Input::axis(aaxis::kX, 1)});
-        res.hotkeys.push_back({"Fast forward (hold)", {Input::key(akey::kR2)}});
-        res.hotkeys.push_back({"Pause menu", {Input::key(akey::kL2)}});
+        // The triggers as axes (KeyMapDefaults' Xbox pad map, what the virtual pad gets): no key 104/105.
+        res.hotkeys.push_back({"Fast forward (hold)", {Input::axis(aaxis::kRTrigger, 1)}});
+        res.hotkeys.push_back({"Fast forward (hold)", {Input::axis(aaxis::kGas, 1)}});
+        res.hotkeys.push_back({"Pause menu", {Input::axis(aaxis::kLTrigger, 1)}});
+        res.hotkeys.push_back({"Pause menu", {Input::axis(aaxis::kBrake, 1)}});
         return res;
     }
     res.source = Source::kConfig;
@@ -1451,14 +1540,16 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
 }
 
 // ============================================================================================
-// Dolphin (partial)
+// Dolphin
 // ============================================================================================
 
 namespace {
 
-// Android.cpp's input names for the keycodes a pad sends.
+// Android.cpp's input names for the keycodes a pad sends. A device's motion sensors ("Android/0/Device
+// Sensors:Gyro Pitch Up") are the handheld's, which the panel shows as "Motion sensor".
 Input dolphinInput(std::string term) {
     term.erase(std::remove(term.begin(), term.end(), '`'), term.end());
+    if (term.find("Device Sensors:") != std::string::npos) return Input::other("Motion sensor");
     // A qualified input: "Android/0/Name:`Button A`" (the qualifier inside or outside the quotes).
     const size_t colon = term.rfind(':');
     if (colon != std::string::npos) term = term.substr(colon + 1);
@@ -1477,39 +1568,661 @@ Input dolphinInput(std::string term) {
     return Input();
 }
 
-void dolphinExpr(const std::string& expr, EmuBind* b) {
-    // Operators count only outside the quoted names ("`Axis 1+`"); '/' is left out because device
-    // qualifiers ("Android/0/Name:`Button A`") use it.
-    std::string bare;
-    bool quoted = false;
-    for (char c : expr) {
-        if (c == '`') quoted = !quoted;
-        else if (!quoted) bare += c;
+// ---- the expression language, as far as the shipped profiles and Dolphin's mapping screen use it ----
+
+struct DTok {
+    char kind;          // 'n' an input name, 't' toggle, '@' a hotkey's "@(", or one of | & ! ( ) +
+    std::string text;
+};
+
+bool dolphinTokens(const std::string& e, std::vector<DTok>* out) {
+    constexpr size_t kMaxTokens = 128;   // more is not a control the panel can show
+    size_t i = 0;
+    while (i < e.size()) {
+        const char c = e[i];
+        if (isspace((unsigned char)c)) { i++; continue; }
+        if (out->size() >= kMaxTokens) return false;
+        if (c == '`') {
+            const size_t end = e.find('`', i + 1);
+            if (end == std::string::npos) return false;
+            out->push_back({'n', e.substr(i + 1, end - i - 1)});
+            i = end + 1;
+            continue;
+        }
+        if (c == '@' && i + 1 < e.size() && e[i + 1] == '(') {
+            out->push_back({'@', ""});
+            i += 2;
+            continue;
+        }
+        if (strchr("|&!()+", c)) {
+            out->push_back({c, ""});
+            i++;
+            continue;
+        }
+        if (isalnum((unsigned char)c) || c == '_') {
+            // A bare name, or a device qualifier with the quoted name after it ("Android/0/x:`Button X`").
+            size_t j = i;
+            while (j < e.size() && (isalnum((unsigned char)e[j]) || strchr("_/:.", e[j]))) j++;
+            std::string word = e.substr(i, j - i);
+            if (word == "toggle" && j < e.size() && e[j] == '(') {
+                out->push_back({'t', ""});
+                i = j;
+                continue;
+            }
+            if (!word.empty() && word.back() == ':' && j < e.size() && e[j] == '`') {
+                const size_t end = e.find('`', j + 1);
+                if (end == std::string::npos) return false;
+                word += e.substr(j + 1, end - j - 1);
+                j = end + 1;
+            }
+            out->push_back({'n', word});
+            i = j;
+            continue;
+        }
+        return false;   // ^, *, a number, a function: shown as written
     }
-    if (bare.find_first_of("&!()+*^") != std::string::npos) {
-        b->in.push_back(Input::other(expr));
-        b->note = "advanced";
-        return;
-    }
-    for (const std::string& t : split(expr, '|')) addIn(&b->in, dolphinInput(t));
+    return true;
 }
 
-std::string discGameId(const ReaderEnv& env, const std::string& path) {
-    std::string h;
-    if (!readAt(env, path, 0, 0x60, &h)) return std::string();
-    size_t off = 0;
-    if (h.compare(0, 4, "RVZ\x01") == 0 || h.compare(0, 4, "WIA\x01") == 0) off = 0x58;   // the disc header copy
-    std::string id = h.substr(off, 6);
-    for (char c : id) if (!isalnum((unsigned char)c)) return std::string();
-    return id;
+struct DNode {
+    enum Kind : uint8_t { kIn, kNot, kToggle, kHotkey, kAnd, kOr } kind = kIn;
+    std::string name;
+    std::vector<DNode> kids;
+};
+
+struct DParser {
+    const std::vector<DTok>& t;
+    size_t at = 0;
+    int depth = 0;
+    bool more(char k) const { return at < t.size() && t[at].kind == k; }
+    bool orExpr(DNode* n) {
+        if (++depth > 16) return false;
+        DNode first;
+        if (!andExpr(&first)) return false;
+        if (!more('|')) { *n = first; depth--; return true; }
+        n->kind = DNode::kOr;
+        n->kids.push_back(first);
+        while (more('|')) {
+            at++;
+            DNode next;
+            if (!andExpr(&next)) return false;
+            n->kids.push_back(next);
+        }
+        depth--;
+        return true;
+    }
+    bool andExpr(DNode* n) {
+        DNode first;
+        if (!unary(&first)) return false;
+        if (!more('&')) { *n = first; return true; }
+        n->kind = DNode::kAnd;
+        n->kids.push_back(first);
+        while (more('&')) {
+            at++;
+            DNode next;
+            if (!unary(&next)) return false;
+            n->kids.push_back(next);
+        }
+        return true;
+    }
+    bool unary(DNode* n) {
+        if (at >= t.size()) return false;
+        const DTok& k = t[at];
+        if (k.kind == '!') {
+            at++;
+            n->kind = DNode::kNot;
+            n->kids.resize(1);
+            return unary(&n->kids[0]);
+        }
+        if (k.kind == 't') {   // toggle(name)
+            at++;
+            if (!more('(')) return false;
+            at++;
+            if (!more('n')) return false;
+            n->kind = DNode::kToggle;
+            n->name = t[at++].text;
+            if (!more(')')) return false;
+            at++;
+            return true;
+        }
+        if (k.kind == '@') {   // @(a+b+...)
+            at++;
+            n->kind = DNode::kHotkey;
+            for (;;) {
+                if (!more('n')) return false;
+                DNode in;
+                in.name = t[at++].text;
+                n->kids.push_back(in);
+                if (more(')')) { at++; return true; }
+                if (!more('+')) return false;
+                at++;
+            }
+        }
+        if (k.kind == '(') {
+            at++;
+            if (!orExpr(n) || !more(')')) return false;
+            at++;
+            return true;
+        }
+        if (k.kind == 'n') {
+            n->kind = DNode::kIn;
+            n->name = k.text;
+            at++;
+            return true;
+        }
+        return false;
+    }
+};
+
+// One alternative: what is pressed (in source order), toggles turned on, a hotkey chord, and the
+// guards (!x: left out of the panel, which shows how to press it, not when it is held back).
+struct DAlt {
+    std::vector<Input> plain, toggles, hotkey, guards;
+    bool guardsSimple = true;   // every guard is one input
+};
+
+bool dolphinAlts(const DNode& n, std::vector<DAlt>* alts) {
+    if (n.kind == DNode::kOr) {
+        for (const auto& k : n.kids)
+            if (!dolphinAlts(k, alts)) return false;
+        return true;
+    }
+    DAlt a;
+    std::vector<const DNode*> terms;
+    std::vector<const DNode*> todo{&n};
+    while (!todo.empty()) {   // the terms of nested ands, in order
+        const DNode* x = todo.front();
+        todo.erase(todo.begin());
+        if (x->kind == DNode::kAnd) {
+            std::vector<const DNode*> kids;
+            for (const auto& k : x->kids) kids.push_back(&k);
+            todo.insert(todo.begin(), kids.begin(), kids.end());
+        } else {
+            terms.push_back(x);
+        }
+    }
+    for (const DNode* x : terms) {
+        switch (x->kind) {
+            case DNode::kIn: a.plain.push_back(dolphinInput(x->name)); break;
+            case DNode::kToggle: a.toggles.push_back(dolphinInput(x->name)); break;
+            case DNode::kHotkey:
+                if (terms.size() != 1) return false;
+                for (const auto& k : x->kids) a.hotkey.push_back(dolphinInput(k.name));
+                break;
+            case DNode::kNot:
+                if (x->kids[0].kind == DNode::kIn) a.guards.push_back(dolphinInput(x->kids[0].name));
+                else a.guardsSimple = false;
+                break;
+            default: return false;   // an alternative inside a held combination
+        }
+    }
+    alts->push_back(a);
+    return true;
+}
+
+// LTRIGGER with BRAKE, RTRIGGER with GAS: one trigger (Dolphin's own Android pad profile writes the
+// analog triggers so).
+bool oneTrigger(const std::vector<Input>& ins, Input* out) {
+    Input first;
+    for (Input in : ins) {
+        if (in == Input::axis(aaxis::kBrake, 1)) in = Input::axis(aaxis::kLTrigger, 1);
+        if (in == Input::axis(aaxis::kGas, 1)) in = Input::axis(aaxis::kRTrigger, 1);
+        if (in.kind != Input::kAxis || in.dir != 1 || (in.code != aaxis::kLTrigger && in.code != aaxis::kRTrigger) ||
+            (!first.none() && !(first == in)))
+            return false;
+        first = in;
+    }
+    *out = first;
+    return !first.none();
 }
 
 }  // namespace
 
+void dolphinExpression(const std::string& expr, EmuBind* b) {
+    std::vector<DTok> toks;
+    DNode root;
+    std::vector<DAlt> alts;
+    DParser parser{toks};
+    if (!dolphinTokens(expr, &toks) || toks.empty() || !parser.orExpr(&root) || parser.at != toks.size() ||
+        !dolphinAlts(root, &alts)) {
+        b->in.push_back(Input::other(expr));
+        b->note = "advanced";
+        return;
+    }
+    for (const auto& a : alts) {
+        Input trig;
+        if (!a.hotkey.empty()) {
+            std::vector<ChordPart> c;
+            for (const auto& in : a.hotkey) c.push_back({{in}, false});
+            if (std::none_of(a.hotkey.begin(), a.hotkey.end(), [](const Input& i) { return i.none(); })) b->combos.push_back(c);
+        } else if (a.plain.empty() && a.toggles.empty()) {
+            // !x alone (a pointer hidden unless x is held): shown as "Shown while x held".
+            if (alts.size() != 1 || !a.guardsSimple || a.guards.size() != 1) {
+                b->in.push_back(Input::other(expr));
+                b->note = "advanced";
+                return;
+            }
+            addIn(&b->in, a.guards[0]);
+            b->keysFormat = "Shown while %s held";
+        } else if (a.toggles.empty() && a.plain.size() == 1) {
+            addIn(&b->in, a.plain[0]);
+        } else if (a.toggles.empty() && oneTrigger(a.plain, &trig)) {
+            addIn(&b->in, trig);
+        } else {
+            // Held together: the toggles, then the modifiers, then what the row is about (the first
+            // input written): `Axis 14-` & `Button R1` reads "R1 + Right stick Up".
+            std::vector<ChordPart> c;
+            for (const auto& in : a.toggles) c.push_back({{in}, true});
+            for (size_t i = 1; i < a.plain.size(); i++) c.push_back({{a.plain[i]}, false});
+            if (!a.plain.empty()) c.push_back({{a.plain[0]}, false});
+            if (std::none_of(c.begin(), c.end(), [](const ChordPart& p) { return p.any[0].none(); })) b->combos.push_back(c);
+        }
+    }
+}
+
+namespace {
+
+// The labels a Wii game's rows get (wiibmap53): the user's (NanoButtonLabels.h) and Thimsy's shipped
+// actions for the game (games.json), each by the Dolphin key, an alias, or the group.
+struct WiiLabels {
+    labels::LabelMap user, shipped;
+    std::string shippedOf(const std::string& control, const std::vector<std::string>& aliases = {}) const {
+        const std::string* v = labels::lookup(shipped, control, aliases);
+        return v ? *v : std::string();
+    }
+    // A key of a motion row whose label id is group: the user's label of the key, of the group, then
+    // Thimsy's of the key, of the group (NanoButtonLabels.h's order).
+    std::string shownOf(const std::string& key, const std::string& group) const {
+        for (const labels::LabelMap* m : {&user, &shipped})
+            for (const std::string& k : {key, group}) {
+                auto it = m->find(k);
+                if (it != m->end() && !it->second.empty()) return it->second;
+            }
+        return std::string();
+    }
+};
+
+// "Swing" + "Swing/Forward" -> "Swing forward"; "Nunchuk swing" + "Nunchuk/Tilt/Left" -> "Nunchuk tilt
+// left" (the group's English name and the direction's word).
+std::string splitRowName(const std::string& name, const std::string& key) {
+    const std::string dir = key.substr(key.find_last_of('/') + 1);
+    std::string w = dir;
+    if (dir == "Backward") w = "back";
+    for (char& c : w) c = (char)tolower((unsigned char)c);
+    return name + " " + w;
+}
+
+// Text rows for a motion group (the pointer's four directions, a shake's three axes): one row, any of
+// the group's inputs, its combinations with the same held parts folded into one ("R1 + Right stick").
+// Nothing when the group binds nothing. control: the row's label id (the group, "Swing", or the one key
+// of a one-key row). With labels, the bound keys are told apart by what they do (wiibmap53): keys with
+// another label than the group's get rows of their own ("Swing forward | R3 | Thrust").
+void dolphinMotionRow(ReadResult* res, const std::map<std::string, std::string>& sec, const char* name,
+                      std::initializer_list<const char*> keys, const std::string& control = std::string(),
+                      const WiiLabels* wl = nullptr) {
+    struct Part {
+        std::string label;              // shown (user, else shipped)
+        std::vector<std::string> keys;  // bound keys with that label, in order
+    };
+    std::vector<Part> parts;
+    const std::string groupLabel = wl ? wl->shownOf(control, control) : std::string();
+    for (const char* k : keys) {
+        auto it = sec.find(k);
+        if (it == sec.end() || trim(it->second).empty()) continue;
+        const std::string l = wl ? wl->shownOf(k, control) : std::string();
+        auto p = std::find_if(parts.begin(), parts.end(), [&](const Part& x) { return x.label == l; });
+        if (p == parts.end()) parts.push_back({l, {}}), p = parts.end() - 1;
+        p->keys.push_back(k);
+    }
+    for (const Part& part : parts) {
+        EmuBind row;
+        const bool own = parts.size() == 1 || part.label == groupLabel;
+        row.name = own ? std::string(name) : splitRowName(name, part.keys[0]);
+        row.control = own ? control : part.keys[0];
+        if (!own) row.aliases.assign(part.keys.begin() + 1, part.keys.end());
+        // Thimsy's label: the group's, or (one part) what its keys share ("Swing/Down" alone bound).
+        if (wl) {
+            row.label = wl->shippedOf(row.control, row.aliases);
+            if (row.label.empty() && own) {
+                std::string common = wl->shippedOf(part.keys[0]);
+                for (const auto& k : part.keys) if (wl->shippedOf(k) != common) common.clear();
+                row.label = common;
+            }
+        }
+        bool advanced = false;
+        for (const auto& k : part.keys) {
+            EmuBind one;
+            dolphinExpression(sec.at(k), &one);
+            if (one.note == "advanced") advanced = true;
+            for (const auto& in : one.in) addIn(&row.in, in);
+            if (!one.keysFormat.empty()) row.keysFormat = one.keysFormat;
+            for (const auto& c : one.combos) {
+                bool merged = false;
+                for (auto& have : row.combos) {
+                    if (have.size() != c.size()) continue;
+                    bool same = true;
+                    for (size_t i = 0; i + 1 < c.size() && same; i++)
+                        same = have[i].toggle == c[i].toggle && have[i].any == c[i].any;
+                    if (!same || have.back().toggle != c.back().toggle) continue;
+                    for (const auto& in : c.back().any) addIn(&have.back().any, in);
+                    merged = true;
+                    break;
+                }
+                if (!merged) row.combos.push_back(c);
+            }
+        }
+        if (advanced) row.note = "advanced";
+        if (!row.in.empty() || !row.combos.empty()) res->binds.push_back(row);
+    }
+}
+
+// An orientation switch: its hotkey, or the setting itself bound to an expression (Thimsy Mario
+// Galaxy: Options/Upright Wiimote = toggle(`Button L3`)), where toggle(x) reads as x, like the hotkey.
+// A plain True or False is no switch.
+void dolphinOptionRow(ReadResult* res, const std::map<std::string, std::string>& sec, const char* name,
+                      const char* hotkey, const char* option, const WiiLabels* wl = nullptr) {
+    dolphinMotionRow(res, sec, name, {hotkey}, option, wl);
+    for (auto& b : res->binds)
+        if (b.name == name && b.control == option) b.aliases = {hotkey};
+    auto it = sec.find(option);
+    if (it == sec.end()) return;
+    const std::string v = trim(it->second);
+    std::string l = v;
+    for (char& c : l) c = (char)tolower((unsigned char)c);
+    char* end = nullptr;
+    strtod(v.c_str(), &end);
+    if (v.empty() || l == "true" || l == "false" || (end && *end == '\0')) return;
+    EmuBind one;
+    dolphinExpression(v, &one);
+    std::vector<std::vector<ChordPart>> combos;
+    for (const auto& c : one.combos) {
+        if (c.size() == 1 && c[0].toggle) {
+            for (const auto& in : c[0].any) addIn(&one.in, in);
+        } else {
+            combos.push_back(c);
+        }
+    }
+    one.combos = combos;
+    if (one.in.empty() && one.combos.empty()) return;
+    EmuBind* row = nullptr;
+    for (auto& b : res->binds)
+        if (b.name == name) row = &b;
+    if (!row) {
+        res->binds.emplace_back();
+        row = &res->binds.back();
+        row->name = name;
+        row->control = option;
+        row->aliases = {hotkey};
+        if (wl) row->label = wl->shippedOf(option, row->aliases);
+    }
+    for (const auto& in : one.in) addIn(&row->in, in);
+    for (const auto& c : one.combos) row->combos.push_back(c);
+    if (one.note == "advanced") row->note = "advanced";
+}
+
+// The GameCube pad's binds (GCPadNew.ini [GCPad1] or a pad profile); true when any is bound. Their
+// label ids are "GCPad/" + the key, never a Wii Remote's (wiibmap53).
+bool gcBinds(const std::map<std::string, std::string>& section, std::vector<EmuBind>* binds) {
+    static const std::pair<const char*, const char*> kGc[] = {
+        {"Buttons/A", "btn-a"}, {"Buttons/B", "btn-b"}, {"Buttons/X", "btn-x"}, {"Buttons/Y", "btn-y"},
+        {"Buttons/Z", "btn-z"}, {"Buttons/Start", "btn-start"}, {"Triggers/L", "btn-l"}, {"Triggers/R", "btn-r"},
+        {"Triggers/L-Analog", "btn-l"}, {"Triggers/R-Analog", "btn-r"},
+        {"Main Stick/Up", "stick-l:up"}, {"Main Stick/Down", "stick-l:down"}, {"Main Stick/Left", "stick-l:left"},
+        {"Main Stick/Right", "stick-l:right"}, {"C-Stick/Up", "stick-r:up"}, {"C-Stick/Down", "stick-r:down"},
+        {"C-Stick/Left", "stick-r:left"}, {"C-Stick/Right", "stick-r:right"},
+        {"D-Pad/Up", "dpad-up"}, {"D-Pad/Down", "dpad-down"}, {"D-Pad/Left", "dpad-left"}, {"D-Pad/Right", "dpad-right"}};
+    bool any = false;
+    for (const auto& k : kGc) {
+        EmuBind* b = bindFor(binds, k.second);
+        const std::string id = std::string("GCPad/") + k.first;
+        if (b->control.empty()) b->control = id;
+        else if (b->control != id) b->aliases.push_back(id);
+        auto it = section.find(k.first);
+        if (it == section.end() || trim(it->second).empty()) continue;
+        dolphinExpression(it->second, b);
+        any = any || !b->in.empty() || !b->combos.empty();
+    }
+    return any;
+}
+
+// Anchored rows of a Wii section: key -> anchor.
+// Each row's label id is its Dolphin key (wiibmap53), a second key on the same anchor an alias
+// ("Classic/Triggers/L-Analog"); a bound row gets Thimsy's action for the game.
+bool wiiBinds(const std::map<std::string, std::string>& section, const std::pair<const char*, const char*>* table,
+              size_t n, std::vector<EmuBind>* binds, const WiiLabels* wl = nullptr) {
+    bool any = false;
+    for (size_t i = 0; i < n; i++) {
+        EmuBind* b = bindFor(binds, table[i].second);
+        if (b->control.empty()) b->control = table[i].first;
+        else if (b->control != table[i].first) b->aliases.push_back(table[i].first);
+        auto it = section.find(table[i].first);
+        if (it == section.end() || trim(it->second).empty()) continue;
+        dolphinExpression(it->second, b);
+        any = any || !b->in.empty() || !b->combos.empty();
+    }
+    if (wl)
+        for (auto& b : *binds)
+            if (!b.control.empty() && (!b.in.empty() || !b.combos.empty())) b.label = wl->shippedOf(b.control, b.aliases);
+    return any;
+}
+
+// Thimsy's Wii table (games.json in dataDir, wiictl53) for a game: its actions (wiibmap53: [{"control",
+// "action", "basis"}]) and the kind of layout they are for, from the table's profile ("default": Thimsy
+// Nunchuk): the extension and whether the remote is held sideways. False when the game is not in it.
+struct WiiTableGame {
+    labels::LabelMap actions;
+    std::string ext = "None";
+    bool sideways = false;
+};
+bool iniTrue(const std::map<std::string, std::string>& s, const char* key);
+bool readRealFile(const std::string& path, std::string* out, size_t max) {
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st;
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size <= max;
+    out->clear();
+    char buf[16384];
+    while (ok) {
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { ok = n == 0; break; }
+        out->append(buf, (size_t)n);
+        ok = out->size() <= max;
+    }
+    close(fd);
+    return ok;
+}
+bool wiiTableGame(const std::string& dataDir, const std::string& id3, WiiTableGame* out) {
+    std::string json;
+    njson::Value v;
+    if (dataDir.empty() || id3.size() != 3 || !readRealFile(dataDir + "/games.json", &json, 1u << 20) ||
+        !njson::parse(json, &v) || !v.isObject())
+        return false;
+    const njson::Value* games = v.find("games");
+    const njson::Value* game = nullptr;
+    if (games && games->isArray())
+        for (const auto& g : games->arr)
+            if (g.isObject() && g.getString("id3") == id3) game = &g;
+    if (!game) return false;
+    std::string profile = game->getString("profile");
+    if (profile == "default") profile = "Thimsy Nunchuk";
+    std::string file;
+    if (const njson::Value* ps = v.find("profiles"); ps && ps->isArray())
+        for (const auto& p : ps->arr)
+            if (p.isObject() && p.getString("name") == profile) file = p.getString("file");
+    std::string text;
+    if (file.empty() || file.find("..") != std::string::npos || !readRealFile(dataDir + "/" + file, &text, 256u << 10))
+        return false;
+    const Ini pi = parseIni(text);
+    auto sec = pi.find("Profile");
+    if (sec == pi.end()) return false;
+    auto e = sec->second.find("Extension");
+    out->ext = e == sec->second.end() || trim(e->second).empty() ? "None" : trim(e->second);
+    out->sideways = iniTrue(sec->second, "Options/Sideways Wiimote");
+    if (const njson::Value* acts = game->find("actions"); acts && acts->isArray())
+        for (const auto& a : acts->arr) {
+            if (!a.isObject()) continue;
+            // Owner question wiibmap53 Q7: the actions still to be checked on the Cube ("estimate") wait.
+            if (a.getString("basis") == "estimate") continue;
+            const std::string c = a.getString("control"), t = labels::cleanLabel(a.getString("action"));
+            if (!c.empty() && !t.empty() && !out->actions.count(c)) out->actions[c] = t;
+        }
+    return true;
+}
+
+bool iniTrue(const std::map<std::string, std::string>& s, const char* key) {
+    auto it = s.find(key);
+    if (it == s.end()) return false;
+    std::string v = trim(it->second);
+    for (char& c : v) c = (char)tolower((unsigned char)c);
+    return v == "true" || v == "1";
+}
+
+// "Device = Android/<id>/<name>": binds made for another pad don't apply to this one.
+void dolphinDevice(const ReaderEnv& env, const std::map<std::string, std::string>& section, ReadResult* res) {
+    auto dv = section.find("Device");
+    const std::string device = dv == section.end() ? std::string() : dv->second;
+    const size_t slash = device.find('/', device.find('/') + 1);
+    const std::string devName = slash == std::string::npos ? std::string() : device.substr(slash + 1);
+    if (devName.empty() || env.dev.name.empty() || devName == env.dev.name) return;
+    res->notes.push_back("Bound to " + devName);
+    for (auto& b : res->binds)
+        if (!b.in.empty() || !b.combos.empty()) {
+            b.in = {Input::other(devName)};
+            b.combos.clear();
+            b.keysFormat.clear();
+        }
+}
+
+}  // namespace
+
+DolphinDisc dolphinDisc(const ReaderEnv& env, const std::string& romPathIn, const std::string& systemId) {
+    DolphinDisc d;
+    std::string sys = systemId;
+    for (char& c : sys) c = (char)tolower((unsigned char)c);
+    auto extOf = [](const std::string& p) {
+        const size_t dot = p.find_last_of('.'), slash = p.find_last_of('/');
+        std::string e = dot == std::string::npos || (slash != std::string::npos && dot < slash) ? std::string() : p.substr(dot);
+        for (char& c : e) c = (char)tolower((unsigned char)c);
+        return e;
+    };
+    std::string romPath = romPathIn;
+    std::string ext = extOf(romPath);
+    if (ext == ".m3u") {   // a playlist (a menu's focus): its first disc, beside it unless the line is absolute
+        std::string list;
+        romPath.clear();
+        if (readSmallFile(env, romPathIn, 16u << 10, &list)) {
+            size_t from = 0;
+            while (from < list.size()) {
+                const size_t nl = list.find('\n', from);
+                std::string l = trim(list.substr(from, nl == std::string::npos ? std::string::npos : nl - from));
+                from = nl == std::string::npos ? list.size() : nl + 1;
+                if (l.size() >= 3 && (uint8_t)l[0] == 0xEF && (uint8_t)l[1] == 0xBB && (uint8_t)l[2] == 0xBF) l = l.substr(3);
+                if (l.empty() || l[0] == '#') continue;
+                romPath = l[0] == '/' ? l : romPathIn.substr(0, romPathIn.find_last_of('/') + 1) + l;
+                break;
+            }
+        }
+        ext = extOf(romPath);
+    }
+    auto u32 = [](const std::string& b, size_t o) {
+        return (uint32_t)(uint8_t)b[o] << 24 | (uint32_t)(uint8_t)b[o + 1] << 16 | (uint32_t)(uint8_t)b[o + 2] << 8 |
+               (uint32_t)(uint8_t)b[o + 3];
+    };
+    auto le = [](const std::string& b, size_t o, int n) {
+        uint64_t v = 0;
+        for (int i = n - 1; i >= 0; i--) v = v << 8 | (uint8_t)b[o + (size_t)i];
+        return v;
+    };
+    std::string head;
+    if (!romPath.empty() && ext != ".wad" && readAt(env, romPath, 0, 4, &head)) {
+        // Where the disc's own header is: RVZ and WIA keep a copy at 0x58, WBFS at 0x200, CISO at 0x8000;
+        // a GCZ has it in its first block (zlib, or stored when that did not shrink it).
+        uint64_t off = 0;
+        std::string h;
+        bool have = false;
+        if (head == std::string("RVZ\x01", 4) || head == std::string("WIA\x01", 4)) off = 0x58;
+        else if (head == "WBFS") off = 0x200;
+        else if (head == "CISO") off = 0x8000;
+        else if (head == std::string("\x01\xC0\x0B\xB1", 4)) {
+            // GCZ (Dolphin's CompressedBlob.h): magic, sub type, compressed size (u64), data size (u64),
+            // block size (u32), blocks (u32); then each block's offset (u64, the top bit: stored), each
+            // block's hash (u32), the blocks.
+            std::string gh, ptr;
+            if (readAt(env, romPath, 0, 0x20, &gh)) {
+                const uint64_t compressed = le(gh, 8, 8), blockSize = le(gh, 0x18, 4), blocks = le(gh, 0x1C, 4);
+                if (blocks > 0 && blocks < (1u << 26) && blockSize >= 0x80 &&
+                    readAt(env, romPath, 0x20, blocks > 1 ? 16 : 8, &ptr)) {
+                    const uint64_t first = le(ptr, 0, 8), stored = first >> 63, at = first & ~(1ull << 63);
+                    const uint64_t data = 0x20 + blocks * 12;
+                    const uint64_t end = blocks > 1 ? (le(ptr, 8, 8) & ~(1ull << 63)) : compressed;
+                    if (stored) {
+                        off = data + at;
+                    } else if (end > at && end - at <= (256u << 10)) {
+                        std::string z;
+                        if (readAt(env, romPath, data + at, (size_t)(end - at), &z)) {
+                            h.assign(0x80, '\0');
+                            z_stream zs{};
+                            zs.next_in = (Bytef*)z.data();
+                            zs.avail_in = (uInt)z.size();
+                            zs.next_out = (Bytef*)&h[0];
+                            zs.avail_out = (uInt)h.size();
+                            if (inflateInit(&zs) == Z_OK) {
+                                const int rc = inflate(&zs, Z_SYNC_FLUSH);
+                                have = (rc == Z_OK || rc == Z_STREAM_END) && zs.avail_out == 0;
+                                inflateEnd(&zs);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!have && off == 0) head.clear();   // not readable: by the system's name
+        }
+        if (have || (!head.empty() && (readAt(env, romPath, off, 0x80, &h) || readAt(env, romPath, off, 0x20, &h)))) {
+            const bool wii = u32(h, 0x18) == 0x5D1C9EA3u, gc = u32(h, 0x1C) == 0xC2339F3Du;
+            const std::string id = h.substr(0, 6);
+            if (std::all_of(id.begin(), id.end(), [](char c) { return isalnum((unsigned char)c); })) {
+                d.id6 = id;
+                d.rev = (uint8_t)h[7];
+                if (wii || gc) {
+                    d.isWii = wii;
+                    d.isGc = !wii;
+                    return d;
+                }
+            }
+        }
+    }
+    d.isWii = ext == ".wad" || sys.find("wii") != std::string::npos;
+    d.isGc = !d.isWii;
+    return d;
+}
+
+std::vector<std::string> dolphinGameInis(const DolphinDisc& d) {
+    std::vector<std::string> out;
+    if (d.id6.size() != 6) return out;
+    out.push_back(d.id6.substr(0, 1) + ".ini");
+    out.push_back(d.id6.substr(0, 3) + ".ini");
+    out.push_back(d.id6 + ".ini");
+    out.push_back(d.id6 + "r" + std::to_string(d.rev) + ".ini");
+    return out;
+}
+
 ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
     ReadResult res;
     res.emulatorName = "Dolphin";
-    const bool wii = ctx.systemId == "wii";
+    const DolphinDisc disc = dolphinDisc(env, ctx.romPath, ctx.systemId);
+    // Dolphin started outside Nano (its own game list), or after a launch with no record of the game:
+    // Wii Remote 1 first (nearly every Wii game reads it), the GameCube pad a view of its own.
+    const bool unknown = ctx.gameUnknown && ctx.romPath.empty();
+    // The game's labels (wiibmap53): its key ("dolphin:<id3>", every region of the game), the user's
+    // labels, which split the motion rows, and below Thimsy's actions for a Wii game in the table.
+    WiiLabels wl;
+    res.gameKey = !disc.id6.empty() && ctx.kind == Context::kGame && !unknown ? "dolphin:" + disc.id6.substr(0, 3)
+                                                                              : labels::gameKey(env, ctx, nullptr);
+    if (!res.gameKey.empty() && env.labelsFor) wl.user = env.labelsFor(res.gameKey);
+    res.userLabels = wl.user;
+    res.userLabelsRead = true;
+    const bool wii = disc.isWii || unknown;
     res.console = wii ? "wii" : "gc";
     std::string dir;
     std::string text;
@@ -1522,72 +2235,201 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
             break;
         }
     }
-    std::map<std::string, std::string> section;
+    std::map<std::string, std::string> section, gcSection, controls, core;
     if (!dir.empty()) {
         const Ini ini = parseIni(text);
         auto s = ini.find(wii ? "Wiimote1" : "GCPad1");
         if (s != ini.end()) section = s->second;
-        // A game's profile replaces the section.
-        const std::string id = ctx.romPath.empty() ? std::string() : discGameId(env, ctx.romPath);
-        std::string gs;
+        // The game's settings, layered as Dolphin layers them (the last wins). A user's <ID6>.ini
+        // comes after Thimsy's 3-letter file.
         const std::string base = dir.substr(0, dir.rfind('/'));   // safePath refuses ".."
-        if (!id.empty() && readMovedAppFile(env, base + "/GameSettings/" + id + ".ini", &gs, 256u << 10)) {
-            const std::string prof = iniValue(gs, "Controls", wii ? "WiimoteProfile1" : "PadProfile1");
-            std::string pt;
-            if (safeName(prof) &&
-                readMovedAppFile(env, dir + "/Profiles/" + (wii ? "Wiimote/" : "GCPad/") + prof + ".ini", &pt, 256u << 10)) {
-                const Ini pi = parseIni(pt);
-                auto p = pi.find("Profile");
-                if (p != pi.end()) {
-                    section = p->second;
-                    res.notes.push_back("Game profile: " + prof);
-                }
+        for (const auto& name : dolphinGameInis(disc)) {
+            std::string gs;
+            if (!readMovedAppFile(env, base + "/GameSettings/" + name, &gs, 256u << 10)) continue;
+            const Ini gi = parseIni(gs);
+            if (auto c = gi.find("Controls"); c != gi.end())
+                for (const auto& kv : c->second) controls[kv.first] = kv.second;
+            if (auto c = gi.find("Core"); c != gi.end())
+                for (const auto& kv : c->second) core[kv.first] = kv.second;
+        }
+        // A game's profile replaces the section.
+        const std::string prof = controls.count(wii ? "WiimoteProfile1" : "PadProfile1") ? controls[wii ? "WiimoteProfile1" : "PadProfile1"] : "";
+        std::string pt;
+        if (safeName(prof) &&
+            readMovedAppFile(env, dir + "/Profiles/" + (wii ? "Wiimote/" : "GCPad/") + prof + ".ini", &pt, 256u << 10)) {
+            const Ini pi = parseIni(pt);
+            auto p = pi.find("Profile");
+            if (p != pi.end()) {
+                section = p->second;
+                res.notes.push_back("Game profile: " + prof);
+            }
+        }
+        // The GameCube pad in a Wii game: only when the user plugged it in for the game (SIDevice0 6), or
+        // the game is not known (a GameCube game then reads it).
+        if (wii && (unknown || (core.count("SIDevice0") && trim(core["SIDevice0"]) == "6"))) {
+            std::string gt;
+            if (readMovedAppFile(env, dir + "/GCPadNew.ini", &gt, 512u << 10)) {
+                const Ini gi = parseIni(gt);
+                if (auto g = gi.find("GCPad1"); g != gi.end()) gcSection = g->second;
+            }
+            const std::string pp = controls.count("PadProfile1") ? controls["PadProfile1"] : "";
+            std::string ppt;
+            if (safeName(pp) && readMovedAppFile(env, dir + "/Profiles/GCPad/" + pp + ".ini", &ppt, 256u << 10)) {
+                const Ini pi = parseIni(ppt);
+                if (auto p = pi.find("Profile"); p != pi.end()) gcSection = p->second;
             }
         }
     }
-    static const std::pair<const char*, const char*> kGc[] = {
-        {"Buttons/A", "btn-a"}, {"Buttons/B", "btn-b"}, {"Buttons/X", "btn-x"}, {"Buttons/Y", "btn-y"},
-        {"Buttons/Z", "btn-z"}, {"Buttons/Start", "btn-start"}, {"Triggers/L", "btn-l"}, {"Triggers/R", "btn-r"},
-        {"Triggers/L-Analog", "btn-l"}, {"Triggers/R-Analog", "btn-r"},
-        {"Main Stick/Up", "stick-l:up"}, {"Main Stick/Down", "stick-l:down"}, {"Main Stick/Left", "stick-l:left"},
-        {"Main Stick/Right", "stick-l:right"}, {"C-Stick/Up", "stick-r:up"}, {"C-Stick/Down", "stick-r:down"},
-        {"C-Stick/Left", "stick-r:left"}, {"C-Stick/Right", "stick-r:right"},
-        {"D-Pad/Up", "dpad-up"}, {"D-Pad/Down", "dpad-down"}, {"D-Pad/Left", "dpad-left"}, {"D-Pad/Right", "dpad-right"}};
-    static const std::pair<const char*, const char*> kWii[] = {
+
+    if (!wii) {
+        if (!gcBinds(section, &res.binds)) {
+            // Dolphin on Android binds no pad buttons by default (GCPadEmu.cpp LoadDefaults).
+            res.source = Source::kNotMapped;
+            res.notMappedWhere = "Dolphin > Settings > GameCube Input";
+            return res;
+        }
+        res.source = Source::kConfig;
+        dolphinDevice(env, section, &res);
+        return res;
+    }
+
+    // ---- the Wii Remote ----
+    if (ctx.romPath.empty()) res.headerNotes.push_back("Game not known: Dolphin's global settings shown");
+    const std::string source = section.count("Source") ? trim(section["Source"]) : "1";
+    std::string ext = section.count("Extension") ? trim(section["Extension"]) : "None";
+    if (ext.empty()) ext = "None";
+    const bool sideways = iniTrue(section, "Options/Sideways Wiimote");
+    // Thimsy's actions for the game (games.json "actions", wiibmap53): what each Wii control does in it.
+    // They are for the kind of layout of Thimsy's profile for the game (its extension, the remote held
+    // sideways or not); in another kind (the user's own Classic layout for a Nunchuk game, Wii Layouts
+    // off for a sideways game) the controls do other things, so they are left out and the header says so.
+    WiiTableGame tg;
+    if (!unknown && disc.isWii && disc.id6.size() >= 3 && wiiTableGame(env.wiiDataDir, disc.id6.substr(0, 3), &tg) &&
+        !tg.actions.empty()) {
+        if (tg.ext == ext && tg.sideways == sideways) wl.shipped = tg.actions;
+        else res.headerNotes.push_back("In-game actions are for Thimsy's layout for this game");
+    }
+    if (ext == "Nunchuk") {
+        res.drawing = "wii";
+        res.headerNotes.push_back("Extension: Nunchuk");
+    } else if (ext == "Classic") {
+        res.drawing = "wii_classic";
+        res.headerNotes.push_back("Classic Controller");
+    } else if (ext == "None") {
+        res.drawing = sideways ? "wii_sideways" : "wii_remote";
+        if (sideways) res.headerNotes.push_back("Wii Remote held sideways");
+    } else {
+        res.tableOnly = true;   // a guitar, drums, a balance board ...: no drawing of it
+        res.headerNotes.push_back("Extension: " + ext);
+    }
+    if (source == "2") {   // a real Wii Remote over Bluetooth: nothing of the pad's
+        res.source = Source::kConfig;
+        res.drawing = "wii_remote";
+        res.tableOnly = false;
+        res.headerNotes.push_back("Real Wii Remote (Bluetooth)");
+        return res;
+    }
+    static const std::pair<const char*, const char*> kRemote[] = {
         {"Buttons/A", "btn-a"}, {"Buttons/B", "btn-b"}, {"Buttons/1", "btn-1"}, {"Buttons/2", "btn-2"},
         {"Buttons/-", "btn-minus"}, {"Buttons/+", "btn-plus"}, {"Buttons/Home", "btn-home"},
-        {"D-Pad/Up", "dpad-up"}, {"D-Pad/Down", "dpad-down"}, {"D-Pad/Left", "dpad-left"}, {"D-Pad/Right", "dpad-right"},
+        {"D-Pad/Up", "dpad-up"}, {"D-Pad/Down", "dpad-down"}, {"D-Pad/Left", "dpad-left"}, {"D-Pad/Right", "dpad-right"}};
+    static const std::pair<const char*, const char*> kNunchuk[] = {
         {"Nunchuk/Buttons/C", "btn-c"}, {"Nunchuk/Buttons/Z", "btn-z"}, {"Nunchuk/Stick/Up", "stick-l:up"},
         {"Nunchuk/Stick/Down", "stick-l:down"}, {"Nunchuk/Stick/Left", "stick-l:left"},
         {"Nunchuk/Stick/Right", "stick-l:right"}};
+    static const std::pair<const char*, const char*> kClassic[] = {
+        {"Classic/Buttons/A", "btn-a"}, {"Classic/Buttons/B", "btn-b"}, {"Classic/Buttons/X", "btn-x"},
+        {"Classic/Buttons/Y", "btn-y"}, {"Classic/Buttons/ZL", "btn-zl"}, {"Classic/Buttons/ZR", "btn-zr"},
+        {"Classic/Buttons/-", "btn-minus"}, {"Classic/Buttons/+", "btn-plus"}, {"Classic/Buttons/Home", "btn-home"},
+        {"Classic/Triggers/L", "btn-l"}, {"Classic/Triggers/L-Analog", "btn-l"}, {"Classic/Triggers/R", "btn-r"},
+        {"Classic/Triggers/R-Analog", "btn-r"},
+        {"Classic/Left Stick/Up", "stick-l:up"}, {"Classic/Left Stick/Down", "stick-l:down"},
+        {"Classic/Left Stick/Left", "stick-l:left"}, {"Classic/Left Stick/Right", "stick-l:right"},
+        {"Classic/Right Stick/Up", "stick-r:up"}, {"Classic/Right Stick/Down", "stick-r:down"},
+        {"Classic/Right Stick/Left", "stick-r:left"}, {"Classic/Right Stick/Right", "stick-r:right"},
+        {"Classic/D-Pad/Up", "dpad-up"}, {"Classic/D-Pad/Down", "dpad-down"}, {"Classic/D-Pad/Left", "dpad-left"},
+        {"Classic/D-Pad/Right", "dpad-right"}};
     bool any = false;
-    const auto* table = wii ? kWii : kGc;
-    const size_t n = wii ? sizeof(kWii) / sizeof(kWii[0]) : sizeof(kGc) / sizeof(kGc[0]);
-    for (size_t i = 0; i < n; i++) {
-        EmuBind* b = bindFor(&res.binds, table[i].second);
-        auto it = section.find(table[i].first);
-        if (it == section.end() || trim(it->second).empty()) continue;
-        dolphinExpr(it->second, b);
-        any = any || !b->in.empty();
+    if (ext == "Classic") {
+        any = wiiBinds(section, kClassic, sizeof(kClassic) / sizeof(kClassic[0]), &res.binds, &wl);
+    } else {
+        any = wiiBinds(section, kRemote, sizeof(kRemote) / sizeof(kRemote[0]), &res.binds, &wl);
+        if (ext == "Nunchuk") any = wiiBinds(section, kNunchuk, sizeof(kNunchuk) / sizeof(kNunchuk[0]), &res.binds, &wl) || any;
     }
-    if (!any) {
-        // Dolphin on Android binds no pad buttons by default (GCPadEmu.cpp LoadDefaults).
+    // The motions, as text rows (only the groups something binds).
+    const size_t anchored = res.binds.size();
+    if (ext != "Classic") {
+        // Each group's label id is the group ("IR" the pointer), a one-key row's its key (wiibmap53).
+        dolphinMotionRow(&res, section, "Pointer", {"IR/Up", "IR/Down", "IR/Left", "IR/Right"}, "IR", &wl);
+        dolphinMotionRow(&res, section, "Hide pointer", {"IR/Hide"}, "IR/Hide", &wl);
+        dolphinMotionRow(&res, section, "Recenter pointer", {"IR/Recenter"}, "IR/Recenter", &wl);
+        dolphinMotionRow(&res, section, "Shake", {"Shake/X", "Shake/Y", "Shake/Z"}, "Shake", &wl);
+        dolphinMotionRow(&res, section, "Swing", {"Swing/Up", "Swing/Down", "Swing/Left", "Swing/Right", "Swing/Forward",
+                                                  "Swing/Backward"}, "Swing", &wl);
+        dolphinMotionRow(&res, section, "Tilt", {"Tilt/Forward", "Tilt/Backward", "Tilt/Left", "Tilt/Right"}, "Tilt", &wl);
+        dolphinMotionRow(&res, section, "Tilt modifier", {"Tilt/Modifier"}, "Tilt/Modifier", &wl);
+        if (ext == "Nunchuk") {
+            dolphinMotionRow(&res, section, "Nunchuk shake", {"Nunchuk/Shake/X", "Nunchuk/Shake/Y", "Nunchuk/Shake/Z"},
+                             "Nunchuk/Shake", &wl);
+            dolphinMotionRow(&res, section, "Nunchuk swing", {"Nunchuk/Swing/Up", "Nunchuk/Swing/Down", "Nunchuk/Swing/Left",
+                                                              "Nunchuk/Swing/Right", "Nunchuk/Swing/Forward",
+                                                              "Nunchuk/Swing/Backward"}, "Nunchuk/Swing", &wl);
+            dolphinMotionRow(&res, section, "Nunchuk tilt", {"Nunchuk/Tilt/Forward", "Nunchuk/Tilt/Backward",
+                                                             "Nunchuk/Tilt/Left", "Nunchuk/Tilt/Right"}, "Nunchuk/Tilt", &wl);
+        }
+        dolphinOptionRow(&res, section, "Sideways on/off", "Hotkeys/Sideways Toggle", "Options/Sideways Wiimote", &wl);
+        dolphinOptionRow(&res, section, "Upright on/off", "Hotkeys/Upright Toggle", "Options/Upright Wiimote", &wl);
+        dolphinMotionRow(&res, section, "Sideways (hold)", {"Hotkeys/Sideways Hold"}, "Hotkeys/Sideways Hold", &wl);
+        dolphinMotionRow(&res, section, "Upright (hold)", {"Hotkeys/Upright Hold"}, "Hotkeys/Upright Hold", &wl);
+        // The Wii Remote's own motion read from the handheld's sensors (Dolphin's Android default).
+        EmuBind motion;
+        motion.name = "Motion";
+        motion.control = "IMU";
+        for (const auto& kv : section)
+            if ((kv.first.compare(0, 17, "IMUAccelerometer/") == 0 || kv.first.compare(0, 13, "IMUGyroscope/") == 0) &&
+                !trim(kv.second).empty()) {
+                EmuBind one;
+                dolphinExpression(kv.second, &one);
+                for (const auto& in : one.in) addIn(&motion.in, in);
+            }
+        if (!motion.in.empty()) res.binds.push_back(motion);
+    }
+    for (size_t i = anchored; i < res.binds.size(); i++)
+        // The motion sensor alone is not a mapping: a Wii Remote 1 with Dolphin's defaults is not mapped.
+        if (!(res.binds[i].name == "Motion")) any = true;
+    if (source == "0" || !any) {
+        // A game that is not known, with no Wii Remote but a bound GameCube pad: that pad.
+        if (unknown) {
+            ReadResult gc;
+            gc.emulatorName = res.emulatorName;
+            gc.console = "gc";
+            gc.headerNotes.push_back("Game not known: Dolphin's global settings shown");
+            if (gcBinds(gcSection, &gc.binds)) {
+                gc.source = Source::kConfig;
+                dolphinDevice(env, gcSection, &gc);
+                return gc;
+            }
+        }
         res.source = Source::kNotMapped;
-        res.notMappedWhere = wii ? "Dolphin > Settings > Wii Input" : "Dolphin > Settings > GameCube Input";
+        res.notMappedWhere = "Dolphin > Settings > Wii Input";
+        if (res.tableOnly) {   // not mapped: the Wii Remote's drawing, its controls dimmed
+            res.tableOnly = false;
+            res.drawing = "wii_remote";
+        }
         return res;
     }
     res.source = Source::kConfig;
-    // Device = Android/<id>/<name>: binds made for another pad don't apply to this one.
-    const std::string device = section.count("Device") ? section["Device"] : std::string();
-    const size_t slash = device.find('/', device.find('/') + 1);
-    const std::string devName = slash == std::string::npos ? std::string() : device.substr(slash + 1);
-    if (!devName.empty() && !env.dev.name.empty() && devName != env.dev.name) {
-        res.notes.push_back("Bound to " + devName);
-        for (auto& b : res.binds)
-            if (!b.in.empty()) b.in = {Input::other(devName)};
+    dolphinDevice(env, section, &res);
+    if (!gcSection.empty()) {
+        ReadView v;
+        v.title = "GameCube pad";
+        v.drawing = "gamecube";
+        v.console = "gc";
+        if (gcBinds(gcSection, &v.binds)) {
+            v.headerNotes.push_back("GameCube pad");
+            res.views.push_back(v);
+        }
     }
-    if (wii && section.count("Extension") && section["Extension"] == "Classic")
-        res.notes.push_back("Classic Controller binds not shown");
     return res;
 }
 
@@ -1595,12 +2437,89 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
 // Azahar
 // ============================================================================================
 
+namespace {
+
+// Azahar 2127.0 on: one host input for each 3DS button, in [Controls] of config/config.ini in its user
+// folder (InputMappingSetting.kt): "engine:gamepad,code:<keycode>" or "engine:gamepad,axis:<axis>,
+// threshold:<t>,direction:<1|-1>"; empty is unbound. An axis binding without direction 1 or -1 presses
+// nothing (InputMappingManager.register looks axes up by axis and direction), so it is not shown. Only
+// [Controls] is read; Azahar's own reader takes these keys from any section, but it always writes them
+// there, so this differs only for a hand-edited file. Whether the file has any such binding.
+bool readAzaharIni(const std::string& text, ReadResult* res) {
+    static const std::pair<const char*, const char*> kSettings[] = {
+        {"button_a", "btn-a"}, {"button_b", "btn-b"}, {"button_x", "btn-x"}, {"button_y", "btn-y"},
+        {"button_start", "btn-start"}, {"button_select", "btn-select"}, {"button_home", "btn-home"},
+        {"button_zl", "btn-zl"}, {"button_zr", "btn-zr"}, {"button_l", "btn-l"}, {"button_r", "btn-r"},
+        {"dpad_up", "dpad-up"}, {"dpad_down", "dpad-down"}, {"dpad_left", "dpad-left"}, {"dpad_right", "dpad-right"},
+        {"circlepad_up", "stick-l:up"}, {"circlepad_down", "stick-l:down"}, {"circlepad_left", "stick-l:left"},
+        {"circlepad_right", "stick-l:right"}, {"cstick_up", "stick-r:up"}, {"cstick_down", "stick-r:down"},
+        {"cstick_left", "stick-r:left"}, {"cstick_right", "stick-r:right"}};
+    const Ini ini = parseIni(text);
+    auto sec = ini.find("Controls");
+    if (sec == ini.end()) return false;
+    bool any = false;
+    for (const auto& s : kSettings) {
+        auto kv = sec->second.find(s.first);
+        if (kv == sec->second.end()) continue;
+        std::map<std::string, std::string> params;
+        size_t from = 0;
+        const std::string& v = kv->second;
+        for (;;) {   // valueFromString: parts split by ',', each key:value
+            const size_t comma = v.find(',', from);
+            const std::string part = v.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+            const size_t colon = part.find(':');
+            if (colon != std::string::npos) params[trim(part.substr(0, colon))] = trim(part.substr(colon + 1));
+            if (comma == std::string::npos) break;
+            from = comma + 1;
+        }
+        if (params["engine"] != "gamepad") continue;
+        // A hand-made binding with both a code and an axis presses on either (register adds both).
+        int code, axis, dir = 0;
+        if (parseInt(params["code"], &code)) {
+            addIn(&bindFor(&res->binds, s.second)->in, Input::key(code));
+            any = true;
+        }
+        if (parseInt(params["axis"], &axis) && parseInt(params["direction"], &dir) && (dir == 1 || dir == -1)) {
+            addIn(&bindFor(&res->binds, s.second)->in, Input::axis(axis, dir));
+            any = true;
+        }
+    }
+    return any;
+}
+
+}  // namespace
+
 ReadResult readAzahar(const ReaderEnv& env, const Context&) {
     ReadResult res;
     res.emulatorName = "Azahar";
     res.console = "n3ds";
     std::string xml;
     const Prefs p = readAppFile(env, appdef::kAzaharPrefs, &xml, 1u << 20) ? parsePrefs(xml) : Prefs();
+    // 2127.0 on: config.ini in the user folder. Its own binds once 2127 has run (it moved the
+    // SharedPreferences' ones there: InputMapping_Migrated); before that the SharedPreferences below.
+    {
+        std::string uri, ini;
+        const std::string dir = azaharDir(xml, &uri);
+        const bool haveIni = !dir.empty() && readAppFile(env, dir + "/config/config.ini", &ini, 1u << 20);
+        if (haveIni || p.get("InputMapping_Migrated") == "true") {
+            ReadResult r2127 = res;
+            static const char* const kIds[] = {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "btn-select",
+                                               "btn-home", "btn-zl", "btn-zr", "dpad-up", "dpad-down", "dpad-left",
+                                               "dpad-right", "btn-l", "btn-r"};
+            for (const char* id : kIds) bindFor(&r2127.binds, id);
+            for (const char* st : {"stick-l", "stick-r"})
+                for (const char* d : kDirs) bindFor(&r2127.binds, std::string(st) + ":" + d);
+            if (haveIni && readAzaharIni(ini, &r2127)) {
+                r2127.source = Source::kConfig;
+                return r2127;
+            }
+            if (p.get("InputMapping_Migrated") == "true") {   // moved, and nothing bound
+                r2127.source = Source::kNotMapped;
+                r2127.notMappedWhere = "Azahar > Settings > Controls > Auto-map";
+                return r2127;
+            }
+        }
+    }
     static const std::pair<int, const char*> kButtons[] = {
         {700, "btn-a"}, {701, "btn-b"}, {702, "btn-x"}, {703, "btn-y"}, {704, "btn-start"}, {705, "btn-select"},
         {706, "btn-home"}, {707, "btn-zl"}, {708, "btn-zr"}, {709, "dpad-up"}, {710, "dpad-down"},
@@ -1845,7 +2764,7 @@ ReadResult readArmsx2(const ReaderEnv& env, const Context& ctx) {
         {"pad.fastforwardtoggle.keycode", "Fast forward"}, {"pad.closegame.keycode", "Close game"}};
     for (const auto& h : kHot) {
         const int code = resolve(h.first, 0);
-        if (code > 0) res.hotkeys.push_back({h.second, {Input::key(code)}});
+        if (code > 0) addHotkeyAlts(&res, h.second, {withTriggerAxes(Input::key(code))});   // the trigger at half pull
     }
     for (const auto& kv : p.values)
         if (kv.first.find("pad.macro.") != std::string::npos) { res.notes.push_back("Macros not shown"); break; }
@@ -1936,7 +2855,7 @@ const std::pair<const char*, const char*> kMelonButtons[] = {
 const std::pair<const char*, const char*> kMelonHotkeys[] = {
     {"PAUSE", "Pause menu"}, {"FAST_FORWARD", "Fast forward"}, {"HOLD_FAST_FORWARD", "Fast forward (hold)"},
     {"QUICK_SAVE", "Save state"}, {"QUICK_LOAD", "Load state"}, {"REWIND", "Rewind"}, {"SWAP_SCREENS", "Swap screens"},
-    {"EXIT_GAME", "Quit game"}, {"RESET", "Reset"}};
+    {"CYCLE_LAYOUT", "Next screen layout"}, {"EXIT_GAME", "Quit game"}, {"RESET", "Reset"}};
 const char* const kMelonAll[] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L", "X", "Y", "DEBUG",
                                  "TOUCHSCREEN", "HINGE", "PAUSE", "FAST_FORWARD", "MICROPHONE", "RESET",
                                  "TOGGLE_SOFT_INPUT", "SWAP_SCREENS", "QUICK_SAVE", "QUICK_LOAD", "REWIND",
@@ -2794,6 +3713,418 @@ ReadResult readHakuX(const ReaderEnv& env, const Context&) {
 }
 
 // ============================================================================================
+// Joey64
+// ============================================================================================
+
+namespace {
+
+// Joey64's binding text (PadInput.encode): "k<keycode>" or "a<axis>+" / "a<axis>-"; anything else is none.
+bool joey64Input(const std::string& s, Input* out) {
+    int n;
+    if (s.size() >= 2 && s[0] == 'k' && parseInt(s.substr(1), &n)) { *out = Input::key(n); return true; }
+    if (s.size() >= 3 && s[0] == 'a' && (s.back() == '+' || s.back() == '-') &&
+        parseInt(s.substr(1, s.size() - 2), &n)) {
+        *out = Input::axis(n, s.back() == '+' ? 1 : -1);
+        return true;
+    }
+    return false;
+}
+
+// Joey64's file name for a save name (ControlsStore.safe): path separators and the other unsafe
+// characters become '_', at most 150 characters as Kotlin counts them (String.take: UTF-16 units, so a
+// character outside the BMP counts 2). Cut between whole UTF-8 sequences, never inside one.
+std::string joey64SafeName(const std::string& name) {
+    std::string out;
+    for (unsigned char c : name) out += (strchr("\\/:*?\"<>|", c) || c < 0x20) ? '_' : (char)c;
+    size_t units = 0, i = 0;
+    while (i < out.size()) {
+        const unsigned char lead = (unsigned char)out[i];
+        const int n = lead >= 0xF0 ? 2 : 1;   // a 4-byte sequence is a surrogate pair
+        if (units + n > 150) break;
+        units += n;
+        size_t len = lead < 0x80 ? 1 : lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        if (i + len > out.size()) len = out.size() - i;
+        i += len;
+    }
+    return out.substr(0, i);
+}
+
+const char* joey64Anchor(const std::string& button) {
+    static const std::pair<const char*, const char*> k[] = {
+        {"A", "btn-a"}, {"B", "btn-b"}, {"Z", "btn-z"}, {"Start", "btn-start"}, {"L", "btn-l"}, {"R", "btn-r"},
+        {"DUp", "dpad-up"}, {"DDown", "dpad-down"}, {"DLeft", "dpad-left"}, {"DRight", "dpad-right"},
+        {"CUp", "c-up"}, {"CDown", "c-down"}, {"CLeft", "c-left"}, {"CRight", "c-right"}};
+    for (const auto& x : k) if (button == x.first) return x.second;
+    return nullptr;
+}
+
+// The first setup of a Joey64 that was never configured (the position rule its Auto map gives a pad it does
+// not know, as mods/joey64-first-run.hook writes it): the bottom button is A, the left B, Z on L2. Not for
+// the Cube's own pad (484b:1101): Joey64 knows it as the RG477M and its first-run Auto map puts N64 A on
+// the right button (OWNER_DECISIONS_45 joey64def-4); that table (and its one-time face swap,
+// PadDevices.fixToggleFaceOnce) is not written down here, so with no all.json readJoey64 claims nothing
+// for that pad and names where to look (review52).
+const char* const kJoey64Default[][2] = {
+    {"A", "k96"}, {"B", "k99"}, {"Z", "k104"}, {"Start", "k108"}, {"L", "k102"}, {"R", "k103"},
+    {"DUp", "k19"}, {"DDown", "k20"}, {"DLeft", "k21"}, {"DRight", "k22"},
+    {"CUp", "a14-"}, {"CDown", "a14+"}, {"CLeft", "a11-"}, {"CRight", "a11+"}};
+
+// A hotkey's English name, for the ones the panel already has words for.
+const char* joey64Hotkey(const std::string& action) {
+    static const std::pair<const char*, const char*> k[] = {
+        {"Save", "Save state"}, {"Load", "Load state"}, {"NextSlot", "Next state slot"},
+        {"PrevSlot", "Previous state slot"}, {"FastForward", "Fast forward"}, {"Rewind", "Rewind"},
+        {"Reset", "Reset"}, {"PauseMenu", "Pause menu"}, {"Pause", "Pause"}, {"Quit", "Quit game"}};
+    for (const auto& x : k) if (action == x.first) return x.second;
+    return nullptr;
+}
+
+// Joey64's hotkeys when it has not written hotkeys.json (Hotkeys.kt defaults, as HOTKEYS.md lists them):
+// the hotkey button (Select) then R1 saves, L1 loads, the D-pad moves the slot, R2 fast-forwards, Start quits;
+// Back alone opens the pause menu.
+void joey64DefaultHotkeys(ReadResult* res) {
+    const Input sel = Input::key(akey::kSelect);
+    res->hotkeys.push_back({"Save state", {sel, Input::key(akey::kR1)}});
+    res->hotkeys.push_back({"Load state", {sel, Input::key(akey::kL1)}});
+    res->hotkeys.push_back({"Next state slot", {sel, Input::key(22)}});
+    res->hotkeys.push_back({"Previous state slot", {sel, Input::key(21)}});
+    addHotkeyAlts(res, "Fast forward", {{sel}, withTriggerAxes(Input::key(akey::kR2))});   // R2: the trigger too
+    res->hotkeys.push_back({"Quit game", {sel, Input::key(akey::kStart)}});
+    res->hotkeys.push_back({"Pause menu", {Input::key(4)}});
+}
+
+void joey64Hotkeys(const ReaderEnv& env, ReadResult* res) {
+    std::string text;
+    njson::Value v;
+    if (!readAppFile(env, "/data/data/com.joeysretro.joey64/files/controls/hotkeys.json", &text, 256u << 10) ||
+        !njson::parse(text, &v) || !v.isObject()) {
+        joey64DefaultHotkeys(res);
+        return;
+    }
+    const njson::Value* keys = v.find("keys");
+    if (!keys || !keys->isObject()) { joey64DefaultHotkeys(res); return; }
+    const int button = v.getInt("button", akey::kSelect);
+    const bool rewindOn = v.getBool("rewindOn", false);
+    std::set<std::string> alone;
+    const njson::Value* al = v.find("alone");
+    if (al && al->isArray()) {
+        for (const auto& a : al->arr) if (a.isString()) alone.insert(a.str);
+    } else {
+        alone.insert("PauseMenu");   // a file without the list keeps the default
+    }
+    for (const auto& kv : keys->obj) {
+        const char* name = joey64Hotkey(kv.first);
+        if (!name || !kv.second.isNumber()) continue;
+        const int code = kv.second.asInt(-1);
+        if (code < 0) continue;   // -1: not set
+        // A keyboard key (the F2, F4, F6 and F8 Thimsy's Universal Hotkeys press, setup's choice) is no pad button:
+        // those hotkeys are the chord rows of the hotkey profile.
+        const bool padKey = code == 4 || (code >= 19 && code <= 22) || (code >= 96 && code <= 110);
+        if (!padKey) continue;
+        if (kv.first == "Rewind" && !rewindOn) continue;   // Rewind is off until it is turned on
+        // 104 / 105: Joey64's TriggerKeys press them from an axis-only trigger.
+        if (alone.count(kv.first)) addHotkeyAlts(res, name, {withTriggerAxes(Input::key(code))});
+        else addHotkeyAlts(res, name, {withTriggerAxes(Input::key(button)), withTriggerAxes(Input::key(code))});
+    }
+}
+
+}  // namespace
+
+ReadResult readJoey64(const ReaderEnv& env, const Context& ctx) {
+    ReadResult res;
+    res.emulatorName = "Joey64";
+    res.console = "n64";
+    const std::string dir = "/data/data/com.joeysretro.joey64/files/controls/";
+    std::string text;
+    njson::Value all;
+    const bool haveAll = readAppFile(env, dir + "all.json", &text, 512u << 10) && njson::parse(text, &all) &&
+                         all.isObject();
+    const njson::Value* players = haveAll ? all.find("players") : nullptr;
+    const njson::Value* p1 = players && players->isArray() && !players->arr.empty() ? &players->arr[0] : nullptr;
+    if (p1 && !p1->isObject()) p1 = nullptr;
+
+    // An all.json that is there but cannot be read (caught mid-write, garbled, too big) is the player's map
+    // unread, not a Joey64 that was never set up: no first-run table is shown as theirs (review 52).
+    struct stat allSt;
+    if (!haveAll && lstat(fullPath(env, dir + "all.json").c_str(), &allSt) == 0) {
+        res.source = Source::kUnknown;
+        res.notes.push_back("Joey64's controls file could not be read");
+        joey64Hotkeys(env, &res);
+        return res;
+    }
+
+    // Player 1's controller: the built-in pad (any pad Nano shows), none, or one named pad.
+    if (p1) {
+        const njson::Value* device = p1->find("device");
+        const std::string kind = device ? device->getString("kind") : std::string("builtin");
+        if (kind == "none" || (kind == "pad" && device->getString("descriptor") != env.dev.descriptor)) {
+            res.source = Source::kNotMapped;
+            res.notMappedWhere = "Joey64 > Controls > Player 1";
+            joey64Hotkeys(env, &res);
+            return res;
+        }
+    }
+
+    // Never configured, on the Cube's own pad: Joey64's own Auto map for it, which the table above is not.
+    if (!p1 && env.dev.vendor == 0x484b && env.dev.product == 0x1101) {
+        res.source = Source::kNotMapped;
+        res.notMappedWhere = "Joey64 > Controls > Player 1";
+        joey64Hotkeys(env, &res);
+        return res;
+    }
+
+    for (const auto& b : kJoey64Default) bindFor(&res.binds, joey64Anchor(b[0]));
+    for (const char* s : kDirs) bindFor(&res.binds, std::string("stick-l:") + s);
+
+    std::map<std::string, std::vector<std::string>> bound;   // N64 button -> binding texts
+    std::string stick = "LeftStick";
+    if (!p1) {
+        res.source = Source::kDefaults;
+        for (const auto& b : kJoey64Default) bound[b[0]] = {b[1]};
+    } else {
+        res.source = Source::kConfig;
+        auto take = [&](const njson::Value& player, const std::set<std::string>* own) {
+            const njson::Value* buttons = player.find("buttons");
+            if (buttons && buttons->isObject())
+                for (const auto& kv : buttons->obj)
+                    if (kv.second.isString() && (!own || own->count(kv.first))) bound[kv.first] = {kv.second.str};
+            const njson::Value* extra = player.find("extra");
+            if (extra && extra->isObject())
+                for (const auto& kv : extra->obj)
+                    if (kv.second.isArray() && (!own || own->count(kv.first)))
+                        for (const auto& e : kv.second.arr) if (e.isString()) bound[kv.first].push_back(e.str);
+            if (!own || own->count("Stick")) {
+                const std::string st = player.getString("stick");
+                if (!st.empty()) stick = st;
+            }
+        };
+        take(*p1, nullptr);
+        // A game's own setup (games/<save name>.json): the rows its "own" list names replace All games'.
+        if (!ctx.romPath.empty()) {
+            std::string stem = ctx.romPath.substr(ctx.romPath.find_last_of('/') == std::string::npos ? 0 : ctx.romPath.find_last_of('/') + 1);
+            const size_t dot = stem.find_last_of('.');
+            if (dot != std::string::npos && dot > 0) stem.resize(dot);
+            std::string gtext;
+            njson::Value g;
+            if (!stem.empty() && readAppFile(env, dir + "games/" + joey64SafeName(stem) + ".json", &gtext, 512u << 10) &&
+                njson::parse(gtext, &g) && g.isObject()) {
+                const njson::Value* gp = g.find("players");
+                const njson::Value* g1 = gp && gp->isArray() && !gp->arr.empty() && gp->arr[0].isObject() ? &gp->arr[0] : nullptr;
+                if (g1) {
+                    std::set<std::string> own;
+                    const njson::Value* ow = g.find("own");
+                    const bool listed = ow && ow->isArray() && !ow->arr.empty() && ow->arr[0].isArray();
+                    if (listed) for (const auto& r : ow->arr[0].arr) if (r.isString()) own.insert(r.str);
+                    // The buttons the game owns start from nothing: its extra inputs replace All games'.
+                    for (const auto& r : own) bound.erase(r);
+                    take(*g1, listed ? &own : nullptr);
+                    res.notes.push_back("Game override: " + joey64SafeName(stem));
+                }
+            }
+        }
+    }
+
+    for (const auto& kv : bound) {
+        const char* id = joey64Anchor(kv.first);
+        if (!id) continue;
+        for (const auto& t : kv.second) {
+            Input in;
+            // "k104" / "k105" are the trigger axes too (PlayerInput.setTriggers, past Stick feel's threshold).
+            if (joey64Input(t, &in))
+                for (const Input& x : withTriggerAxes(in)) addIn(&bindFor(&res.binds, id)->in, x);
+        }
+    }
+    // The N64's analog stick: the left or right stick, or the D-pad (Joey64's Stick row).
+    const bool left = stick == "LeftStick" || stick == "LeftStickDPad";
+    const bool right = stick == "RightStick";
+    const bool dpad = stick == "DPad" || stick == "LeftStickDPad";
+    struct Dir { const char* name; int axis; int dir; int hat; int key; };
+    static const Dir kStick[] = {{"up", aaxis::kY, -1, aaxis::kHatY, 19}, {"down", aaxis::kY, 1, aaxis::kHatY, 20},
+                                 {"left", aaxis::kX, -1, aaxis::kHatX, 21}, {"right", aaxis::kX, 1, aaxis::kHatX, 22}};
+    for (const auto& d : kStick) {
+        std::vector<Input>* in = &bindFor(&res.binds, std::string("stick-l:") + d.name)->in;
+        if (left) addIn(in, Input::axis(d.axis, d.dir));
+        if (right) addIn(in, Input::axis(d.axis == aaxis::kX ? aaxis::kZ : aaxis::kRZ, d.dir));
+        if (dpad) { addIn(in, Input::key(d.key)); addIn(in, Input::axis(d.hat, d.dir)); }
+    }
+    joey64Hotkeys(env, &res);
+    return res;
+}
+
+// ============================================================================================
+// YabaSanshiro 2 (org.devmiyax.yabasanshioro2, Thimsy's build of 1.20.55)
+// ============================================================================================
+
+namespace {
+
+// keymap_v2.json's keys in the order PadManagerV16.kt loadSettings() puts them into its keymap
+// (input code -> Saturn button, a HashMap): a code two keys share presses only the later key's button.
+enum YabaSlot : int {
+    kYUp, kYDown, kYLeft, kYRight, kYLTrig, kYRTrig, kYStart, kYA, kYB, kYC, kYX, kYY, kYZ,
+    kYAnX, kYAnY, kYAnL, kYAnR, kYMenu, kYSlots
+};
+const char* const kYabaKeys[kYSlots] = {
+    "BUTTON_UP", "BUTTON_DOWN", "BUTTON_LEFT", "BUTTON_RIGHT", "BUTTON_LEFT_TRIGGER", "BUTTON_RIGHT_TRIGGER",
+    "BUTTON_START", "BUTTON_A", "BUTTON_B", "BUTTON_C", "BUTTON_X", "BUTTON_Y", "BUTTON_Z", "PERANALOG_AXIS_X",
+    "PERANALOG_AXIS_Y", "PERANALOG_AXIS_LTRIGGER", "PERANALOG_AXIS_RTRIGGER", "MENU"};
+// The Saturn pad's anchor each slot presses in the digital pad mode: a key on a 3D pad trigger slot is
+// the trigger (onKeyDown turns PERANALOG_AXIS_*TRIGGER into BUTTON_*_TRIGGER); the stick slots and
+// MENU press none.
+const char* const kYabaAnchor[kYSlots] = {
+    "dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-l", "btn-r", "btn-start", "btn-a", "btn-b", "btn-c",
+    "btn-x", "btn-y", "btn-z", "", "", "btn-l", "btn-r", ""};
+constexpr const char* kYabaKeymap =
+    "/storage/emulated/0/Android/data/org.devmiyax.yabasanshioro2/files/yabause/keymap_v2.json";
+
+// The file the app writes when there is none, by the player-1 pad's vendor and product
+// (PadManagerV16.kt loadSettings(); a keyboard's is left out: the map is opened from a pad).
+const char* yabaDeviceDefault(const DeviceId& dev) {
+    static const char kHead[] =
+        "{\"BUTTON_UP\":-2147450864,\"BUTTON_DOWN\":-2147483632,\"BUTTON_LEFT\":-2147450865,\"BUTTON_RIGHT\":-2147483633,";
+    static const std::string kRetroidPocketPro = std::string(kHead) +
+        "\"BUTTON_LEFT_TRIGGER\":-2147483625,\"BUTTON_RIGHT_TRIGGER\":-2147483626,\"BUTTON_START\":108,\"BUTTON_A\":96,"
+        "\"BUTTON_B\":97,\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
+        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048169,\"PERANALOG_AXIS_RTRIGGER\":-1879048170,"
+        "\"MENU\":109,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
+    static const std::string kOdin = std::string(kHead) +
+        "\"BUTTON_LEFT_TRIGGER\":65535,\"BUTTON_RIGHT_TRIGGER\":65535,\"BUTTON_START\":108,\"BUTTON_A\":96,\"BUTTON_B\":97,"
+        "\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
+        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":104,\"PERANALOG_AXIS_RTRIGGER\":105,\"MENU\":109,"
+        "\"IS_LTRIGGER_ANALOG\":false,\"IS_RTRIGGER_ANALOG\":false}";
+    static const std::string kPs4 = std::string(kHead) +
+        "\"BUTTON_LEFT_TRIGGER\":-2147483631,\"BUTTON_RIGHT_TRIGGER\":-2147483630,\"BUTTON_START\":108,\"BUTTON_A\":96,"
+        "\"BUTTON_B\":97,\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
+        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048175,\"PERANALOG_AXIS_RTRIGGER\":-1879048174,"
+        "\"MENU\":109,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
+    static const std::string kRg405v = std::string(kHead) +
+        "\"BUTTON_LEFT_TRIGGER\":-2147483625,\"BUTTON_RIGHT_TRIGGER\":-2147483626,\"BUTTON_START\":108,\"BUTTON_A\":97,"
+        "\"BUTTON_B\":96,\"BUTTON_C\":103,\"BUTTON_X\":100,\"BUTTON_Y\":99,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
+        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048169,\"PERANALOG_AXIS_RTRIGGER\":-1879048170,"
+        "\"MENU\":109,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
+    static const std::string kGenericXbox = std::string(kHead) +
+        "\"BUTTON_LEFT_TRIGGER\":-2147483625,\"BUTTON_RIGHT_TRIGGER\":-2147483626,\"BUTTON_START\":108,\"BUTTON_A\":96,"
+        "\"BUTTON_B\":97,\"BUTTON_C\":103,\"BUTTON_X\":99,\"BUTTON_Y\":100,\"BUTTON_Z\":102,\"PERANALOG_AXIS_X\":-1879048192,"
+        "\"PERANALOG_AXIS_Y\":-1879048191,\"PERANALOG_AXIS_LTRIGGER\":-1879048169,\"PERANALOG_AXIS_RTRIGGER\":-1879048170,"
+        "\"MENU\":4,\"IS_LTRIGGER_ANALOG\":true,\"IS_RTRIGGER_ANALOG\":true}";
+    if (dev.product == 12289 && dev.vendor == 8226) return kRetroidPocketPro.c_str();   // Retroid Pocket Pro
+    if (dev.product == 274 && dev.vendor == 8224) return kOdin.c_str();                  // AYN Odin
+    if (dev.product == 773 && dev.vendor == 12933) return kRetroidPocketPro.c_str();    // Nacon: the same text
+    if (dev.product == 2508 && dev.vendor == 1356) return kPs4.c_str();                 // PlayStation 4
+    if (dev.product == 4353 && dev.vendor == 18507) return kRg405v.c_str();             // Anbernic RG405V
+    return kGenericXbox.c_str();                                                        // anything else
+}
+
+// JSONObject.getInt as Android's org.json does it: an integer literal wraps to 32 bits (a Long's
+// intValue), a fraction or a numeric string is cut toward zero and clamped; anything else fails.
+bool yabaGetInt(const njson::Value& v, int* out) {
+    double d;
+    if (v.isNumber()) {
+        d = v.num;
+        if (d != d) return false;
+        // The range first: a cast of a double outside int64's is undefined (UBSan's float-cast-overflow).
+        if (d > -9.2e18 && d < 9.2e18 && d == (double)(int64_t)d) {
+            *out = (int)(int32_t)(uint32_t)(uint64_t)(int64_t)d;
+            return true;
+        }
+    } else if (v.isString()) {
+        const std::string s = trim(v.str);
+        if (s.empty()) return false;
+        char* end = nullptr;
+        d = strtod(s.c_str(), &end);
+        if (!end || *end || d != d) return false;
+    } else {
+        return false;
+    }
+    *out = d >= 2147483647.0 ? INT_MAX : d <= -2147483648.0 ? INT_MIN : (int)d;
+    return true;
+}
+
+// The keymap the app builds from the JSON text: code -> slot, later keys winning. False where
+// loadSettings() falls back to loadDefault(): text that does not parse or a key it lacks.
+bool yabaKeymap(const std::string& text, std::map<int, int>* map) {
+    njson::Value v;
+    if (!njson::parse(text, &v) || !v.isObject()) return false;
+    map->clear();
+    for (int s = 0; s < kYSlots; s++) {
+        const njson::Value* val = nullptr;
+        for (const auto& kv : v.obj)   // org.json keeps a repeated key's last value
+            if (kv.first == kYabaKeys[s]) val = &kv.second;
+        int code;
+        if (!val || !yabaGetInt(*val, &code)) return false;
+        (*map)[code] = s;
+    }
+    return true;
+}
+
+// loadDefault(): its stick and hat codes carry no axis flag, so they are key codes to the app.
+std::map<int, int> yabaLoadDefault() {
+    static const std::pair<int, int> kDefault[] = {
+        {aaxis::kHatY | 0x8000, kYUp}, {aaxis::kHatY, kYDown}, {aaxis::kHatX | 0x8000, kYLeft}, {aaxis::kHatX, kYRight},
+        {aaxis::kLTrigger, kYLTrig}, {aaxis::kRTrigger, kYRTrig}, {akey::kStart, kYStart}, {akey::kButtonA, kYA},
+        {akey::kButtonB, kYB}, {akey::kR1, kYC}, {akey::kButtonX, kYX}, {akey::kButtonY, kYY}, {akey::kL1, kYZ},
+        {aaxis::kX, kYAnX}, {aaxis::kY, kYAnY}, {aaxis::kLTrigger, kYAnL}, {aaxis::kRTrigger, kYAnR},
+        {akey::kSelect, kYMenu}};
+    std::map<int, int> m;
+    for (const auto& d : kDefault) m[d.first] = d.second;
+    return m;
+}
+
+}  // namespace
+
+ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
+    ReadResult res;
+    res.emulatorName = "YabaSanshiro 2";
+    res.console = "saturn";
+    std::map<int, int> map;
+    std::string text;
+    if (!readAppFile(env, kYabaKeymap, &text, 1u << 20)) {
+        res.source = Source::kDefaults;   // the app writes its pad's defaults on first use
+        if (!yabaKeymap(yabaDeviceDefault(env.dev), &map)) map = yabaLoadDefault();
+    } else if (yabaKeymap(text, &map)) {
+        res.source = Source::kConfig;
+    } else {
+        res.source = Source::kDefaults;
+        res.notes.push_back("Settings file not readable by YabaSanshiro 2, defaults shown");
+        map = yabaLoadDefault();
+    }
+    // The digital pad (the app's default): the 3D pad mode is a switch in its in-game menu, kept
+    // where Nano does not read it.
+    res.notes.push_back("3D pad mode not shown");
+    for (int s = 0; s < kYSlots; s++)
+        if (kYabaAnchor[s][0]) bindFor(&res.binds, kYabaAnchor[s]);
+    std::map<int, std::vector<int>> keysOf;   // slot -> the key codes on it, for the menu chord
+    for (const auto& kv : map) {
+        const int code = kv.first, slot = kv.second;
+        Input in;
+        if (code < 0) {
+            // An axis (the sign bit; 0x8000 the negative half). The digital pad skips the 3D pad's slots.
+            if (slot == kYAnX || slot == kYAnY || slot == kYAnL || slot == kYAnR || slot == kYMenu) continue;
+            in = Input::axis(code & 0x7FFF, (code & 0x8000) ? -1 : 1);
+        } else {
+            // A key code. Back never reaches the keymap; 65535 is the app's "not set".
+            if (code <= 0 || code >= 0x8000 || code == akey::kBack) continue;
+            if (slot == kYAnX || slot == kYAnY) continue;
+            in = Input::key(code);
+            keysOf[slot].push_back(code);
+        }
+        if (slot == kYMenu) {
+            res.hotkeys.push_back({"YabaSanshiro 2 menu", {in}});
+            continue;
+        }
+        addIn(&bindFor(&res.binds, kYabaAnchor[slot])->in, in);
+    }
+    // Start + X + Y + Z held together opens the menu too (BasicInputDevice.showMenuCode), keys only.
+    std::vector<Input> chord;
+    for (int s : {kYStart, kYX, kYY, kYZ}) {
+        auto it = keysOf.find(s);
+        if (it == keysOf.end()) { chord.clear(); break; }
+        chord.push_back(Input::key(it->second.front()));
+    }
+    if (chord.size() == 4) res.hotkeys.push_back({"YabaSanshiro 2 menu", chord});
+    return res;
+}
+
+// ============================================================================================
 
 ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog& cat) {
     const std::string& e = ctx.emulator;
@@ -2813,6 +4144,8 @@ ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog&
     if (e == "scummvm") return readScummvm(env, ctx);
     if (e == "seedlessds") return readSeedlessDs(env, ctx);
     if (e == "hakux") return readHakuX(env, ctx);
+    if (e == "joey64") return readJoey64(env, ctx);
+    if (e == "yabasanshiro2") return readYabaSanshiro2(env, ctx);
     ReadResult res;
     res.emulatorName = e.empty() ? ctx.package : e;
     res.source = Source::kUnknown;

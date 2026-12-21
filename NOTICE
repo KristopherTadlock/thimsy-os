@@ -87,6 +87,25 @@ Nano's copies of Akrobat (/system/etc/nano_xmb/fonts/akrobat-regular.ttf and
 akrobat-semibold.ttf, ES-DE's default face), with Barlow's OFL.txt beside
 them.
 
+The Linux build (linux/) uses ROCKNIX's hardware layer for its device
+families (https://github.com/ROCKNIX/distribution, GPL-2.0; Thimsy OS is not
+affiliated with ROCKNIX). For RK3566 (the RG ARC-D and ARC-S), thimsy-import
+wrote, from ROCKNIX tag 20261202 (commit 1f458414f03e):
+  - linux/gpl/generated/rk3566/: ROCKNIX's kernel patches (each kept under
+    its own file name, with a provenance line naming its ROCKNIX path; authors
+    are not recovered for patches without a From: line), its kernel config and
+    its out-of-tree device trees, under GPL-2.0 (linux/gpl/COPYING) or the
+    licence each file states; PROVENANCE lists every file's source;
+  - linux/generated/rk3566/: facts read from ROCKNIX as data (device lists,
+    model names, pad, audio and quirk facts, firmware lists with each file's
+    licence); no ROCKNIX script is copied.
+No firmware file is in this repository: the lists name linux-firmware files
+(their WHENCE licences recorded) and ROCKNIX's extra-firmware files
+(proprietary; listed, not redistributed here).
+The U-Boot options in linux/board/rk3566/uboot/uboot.fragment follow FlipBase
+(https://github.com/apommel/FlipBase, MIT, Copyright (c) 2026 Aurélien
+Pommel).
+
 GammaOS Nano, on the 1.4.4 base, ships:
   - the RetroArch "Monochrome" system icons from retroarch-assets
     (https://github.com/libretro/retroarch-assets), by the libretro project
@@ -124,6 +143,25 @@ manifest are in the same release. The APK also contains oboe (Apache License
 own licenses) and Google, Firebase and AndroidX libraries under their
 licenses. The cloud, ad and purchase keys are removed from the source and the
 APK is signed with a throwaway key, not Thimsy's.
+
+The build downloads Dolphin 2609-382 (GameCube and Wii emulator) from this
+project's mirror release (mods/added-apps.txt,
+dolphin-2609-382-a33da0457-thimsy3.apk): Thimsy built it from Dolphin's source
+(https://github.com/dolphin-emu/dolphin, commit
+a33da0457293a4eafff6f7f2aabd86c739f4b58c) with Thimsy's patches
+(tools/dolphin/patches), Copyright the Dolphin Emulator Project, under the GNU
+General Public License version 2 or, at your option, any later version (the
+source's COPYING and LICENSES). The corresponding source, with Thimsy's build
+files and patches, the licence texts and a build manifest, is in the same
+release (dolphin-2609-382-a33da0457-thimsy3-source.tar.xz and
+-build-manifest.json). The APK is signed with Thimsy's own Dolphin key.
+
+The Nano patch's test fixtures `test/fixtures/azahar/config-2127.1.1-*.ini` and
+`test/fixtures/buttonmap/azahar/v2127/.../config/config.ini` are Azahar
+2127.1.1's own generated config.ini (https://github.com/azahar-emu/azahar),
+whose text comes from Azahar's source, Copyright the Azahar and Citra
+Emulator Projects, GNU General Public License version 2 or any later version.
+They are test data only and are not in the image.
 
 The build downloads PanVK from Mesa 26.3.0-devel (git 795ca7ff3e), built and
 packaged by panvk-kbase-android 26.3.1

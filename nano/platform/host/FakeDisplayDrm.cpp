@@ -39,6 +39,13 @@ class DrmHostApi : public HostDrm {
     int width() const override { return primary() ? (int)primary()->w : 0; }
     int height() const override { return primary() ? (int)primary()->h : 0; }
     int rotationDeg() const override { return android::sDrmRotationDeg; }
+    void readPanelFlips(bool onPanel) override {
+        if (onPanel) {
+            android::drmReadFlipProps();
+        } else {
+            android::sDrmFlipH = android::sDrmFlipV = false;
+        }
+    }
     void waitForFlips() override { android::drmDrainPageFlipEvents(); }
     void rememberInstallMatrix() override { android::drmRememberInstallMatrix(); }
     void stop() override { android::drmStop(); }

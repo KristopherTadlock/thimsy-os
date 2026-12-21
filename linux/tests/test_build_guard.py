@@ -348,6 +348,62 @@ class BuildSh(unittest.TestCase):
         code, out, err = self.build("--dry-run", "thimsy_v8_2", "linux-rebuild", "all")
         self.assertIn("then make linux-rebuild all (log:", out)
 
+    def test_fetch_is_a_download_in_its_own_tree(self):
+        # BUILD-4: make source plus the extract steps, in output-<target>-fetch, with the forced
+        # hash checks off for that tree only; then pin_hashes.py --check; no creds, stamp or images.
+        for target, kind in (("thimsy_v8_0", "tier"), ("thimsy_qemu_aarch64_hw", "hw")):
+            with self.subTest(target=target):
+                code, out, err = self.build("--dry-run", "--fetch", target)
+                self.assertEqual(code, 0, err)
+                steps = [line.split(":", 1)[0] for line in out.splitlines()]
+                self.assertLess(steps.index("guard"), steps.index("docker"))
+                self.assertNotIn("creds", steps)
+                self.assertEqual(steps[-1], "pin")
+                self.assertIn("make O=/build/output-%s-fetch %s_defconfig with BR2_DOWNLOAD_FORCE_CHECK_HASHES "
+                              "off in this tree only" % (target, target), out)
+                self.assertIn("then make source and <package>-extract", out)
+                self.assertIn("log: images/%s/fetch.log" % target, out)
+                self.assertIn("tools/pin_hashes.py --check --dl dl --build $THIMSY_BUILD_DIR/output-%s-fetch/build"
+                              % target, out)
+                self.assertNotIn("then make all", out)
+                self.assertFalse(self.work.exists(), "a dry run must not write")
+        # A real build's tree and log stay as they were.
+        code, out, err = self.build("--dry-run", "thimsy_v8_0")
+        self.assertIn("make O=/build/output-thimsy_v8_0 thimsy_v8_0_defconfig, tools/defconfig.py "
+                      "--verify-config, then make all sdk (log: images/thimsy_v8_0/build.log;", out)
+        self.assertIn("creds", [line.split(":", 1)[0] for line in out.splitlines()])
+
+    def test_fetch_argument_errors(self):
+        for args, text in ((("--fetch", "thimsy_v8_0", "all"), "--fetch takes no make targets"),
+                           (("--fetch", "--publish", "thimsy_v8_0_release"), "a public build is a real build"),
+                           (("--fetch", "card", "qemu-virt"), "card re-runs")):
+            with self.subTest(args=args):
+                code, out, err = self.build("--dry-run", *args)
+                self.assertEqual(code, 2, err)
+                self.assertIn(text, err)
+                self.assertEqual(out, "")
+
+    def test_fetch_keeps_real_builds_fail_closed(self):
+        # The container turns the forced checks off only in a fetch run's defconfig, refuses a
+        # real build whose .config lacks them, and hands the waiting downloads to external.mk,
+        # which refuses them in a build that checks every hash.
+        text = BUILD.read_text(encoding="utf-8")
+        self.assertIn('O="/build/$OUT_NAME"', text)
+        self.assertIn('OUT_NAME="output-$TARGET-fetch"', text)
+        fetch_part = text[text.index('if [ "$FETCH" = 1 ]; then\n    # This run only'):]
+        self.assertIn('echo "# BR2_DOWNLOAD_FORCE_CHECK_HASHES is not set" >>/tmp/defconfig', fetch_part)
+        self.assertIn("pin_hashes.py --placeholders --config", text)
+        self.assertIn('THIMSY_FETCH_NO_CHECK_HASH_FOR="$nocheck" source $extract', text)
+        self.assertIn('[ -f "$sdk" ]', text)
+        self.assertIn('[ -z "${THIMSY_DEVICES:-}" ] && [ "$FETCH" = 0 ]; then', text)
+        ext = (LINUX / "external.mk").read_text(encoding="utf-8")
+        self.assertIn("BR_NO_CHECK_HASH_FOR += $(THIMSY_FETCH_NO_CHECK_HASH_FOR)", ext)
+        self.assertRegex(ext, r"ifeq \(\$\(BR2_DOWNLOAD_FORCE_CHECK_HASHES\),y\)\n\$\(error ")
+        # The container's script is one single-quoted sh -c argument: no quote may end it early.
+        body = text[text.index('"$DOCKER_IMAGE" sh -euc \'') + len('"$DOCKER_IMAGE" sh -euc \''):]
+        body = body[:body.index("\n' || die 1")]
+        self.assertNotIn("'", body)
+
     def test_dry_run_passes_force_to_the_guard(self):
         code, out, err = self.build("--dry-run", FORCE, "thimsy_v8_2")
         self.assertEqual(code, 0, err)

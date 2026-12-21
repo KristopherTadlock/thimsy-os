@@ -100,6 +100,7 @@ Where a plan left a decision open, build 43 uses the plan's recommended option. 
 - Plan: ds_layouts_plan.md, D6 (which buttons; the plan's only example is L3 and R3) and §2.2 (a free key code and new universal hotkeys).
 - Chosen: none shipped, because L3 and R3 are not free. L3 + R3 is a Hotkey Combo choice in build 43 (hotkey_combo_plan.md D1): with it, every combo press would also cycle or swap the layout. New universal hotkeys would also need new Settings rows and a key code.
 - To change: pick the buttons (D6). Then add SeedlessDS `s_5` (Swap layouts) and `s_8` (Cycle layouts) to its keymap rule, and WatermelonDS `CYCLE_LAYOUT` to its `melonds_mapper` binds, with the actions and keys in both profiles and HOTKEYS.md. Update `test_no_layout_hotkeys_yet` in tests/unit/test_ds_layouts.py.
+- Changed 2026-12-16 (owner): L3 swaps the screens and R3 cycles the profiles in WatermelonDS and Azahar, taken off while the combo is L3 + R3; SeedlessDS not bound (OWNER_DECISIONS_45.md dslayout53-8).
 
 ## dualscreen: controller always on the main screen, phase 1 (dual_screen_43_plan.md)
 

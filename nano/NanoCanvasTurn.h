@@ -18,8 +18,10 @@
 // the screen at a quarter turn, as the Linux overlay's do (the plane hook shows its buffers at the
 // game's mode, the panel's own, so a 480x640 portrait panel gets a 480x640 canvas). Nano lays the
 // Quick Menu out on the turned size, landscape, and draws it turned into the canvas, as the
-// DRM-direct home draws its panel (drmBuildInstallMatrix). The arithmetic is here, shared by the
-// render paths (NanoMenuDrm.cpp, the host's DrmHost.cpp) and the tests.
+// DRM-direct home draws its panel (drmBuildInstallMatrix), the panel's flip correction included
+// (persist.gammaos.nano.drm_flip_h/_v, read by the home's splash and by the overlay's startScanout).
+// The arithmetic is here, shared by the render paths (NanoMenuDrm.cpp, the host's DrmHost.cpp) and
+// the tests.
 
 #pragma once
 
@@ -54,11 +56,56 @@ inline void canvasMatrix(const float install[4], float out[4]) {
     out[3] = -install[3];
 }
 
+// A panel flip key's value (persist.gammaos.nano.drm_flip_h/_v): on when it starts with 1, t, T, y
+// or Y, as drmEarlySplash has always read it; anything else (unset included) is off.
+inline bool panelFlipOn(const std::string& value) {
+    return !value.empty() && (value[0] == '1' || value[0] == 't' || value[0] == 'T' ||
+                              value[0] == 'y' || value[0] == 'Y');
+}
+
+// The panel's flip correction on a column-major mat2, composed on the left as initShaders and
+// drmBuildInstallMatrix do: flip_h mirrors left and right (row 0 negated), flip_v top and bottom
+// (row 1 negated).
+inline void applyPanelFlips(float m[4], bool flipH, bool flipV) {
+    if (flipH) { m[0] = -m[0]; m[2] = -m[2]; }
+    if (flipV) { m[1] = -m[1]; m[3] = -m[3]; }
+}
+
 // The fragment-space turn the full-screen effects sample with on a turned canvas (NanoMenuEffects.cpp):
 // 90 and 270 swap X and Y, as on the DRM-direct home.
 inline bool swapsAxes(int deg) {
     const int d = normalized(deg);
     return d == 90 || d == 270;
+}
+
+// The other half of that fragment-space turn (NanoMenuEffects.cpp): coordSwap alone samples a
+// quarter turn the other way, so a 90-degree turn needs the half turn (both axis flips) on top of
+// the swap, and a 180-degree turn is the half turn alone; 0 and 270 need neither. This is the
+// force-SurfaceFlinger branch's table (its q == 1 and q == 2), device-verified there.
+inline bool effectHalfTurn(int deg) {
+    const int d = normalized(deg);
+    return d == 90 || d == 180;
+}
+
+// The half turn a turned DRM-direct home adds (CU-W40-D4-5), on top of the swap, which already
+// follows the content turn (install + home turn). With no home turn there is none: the install
+// angle's fragment turn stays nano-144's, swap alone, PRIME and user flips XORed in as before.
+// A home turn must leave the sampling at each logical point what the unturned home gave it, and
+// the panel matrix the home turn is composed with (turnedFirst) reverses the turn's sense
+// whenever it is a reflection or the swap already transposes the axes: a quarter-turned install
+// (the swap), an odd number of user panel flips, and the PRIME Y-flip, which the matrix carries
+// only at a 0-degree install (drmBuildInstallMatrix; at a turned install it is in the shader's
+// uYFlip alone, the same at every home turn, so it cancels). Each of those reverses which
+// quarter turn of the home needs the half turn; a half-turned home always does. So on a
+// landscape panel on the zero-copy path (install 0, PRIME flip) the half turn is at home turns
+// 180 and 270, not the force-SurfaceFlinger table's 90 and 180.
+inline bool effectHalfTurnForHomeTurn(int installDeg, int homeTurnDeg, bool primeYFlip,
+                                      bool flipH, bool flipV) {
+    const int install = normalized(installDeg);
+    const int home = normalized(homeTurnDeg);
+    if (home == 0) return false;
+    const bool reversed = swapsAxes(install) ^ flipH ^ flipV ^ (primeYFlip && install == 0);
+    return effectHalfTurn(reversed ? -home : home);
 }
 
 // The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the

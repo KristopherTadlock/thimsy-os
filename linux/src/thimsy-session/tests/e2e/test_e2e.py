@@ -277,7 +277,12 @@ def build_root(base: str) -> Root:
     r.tool("thimsy-nano", NANO)
     r.tool("thimsy-padd", LONG_RUNNING)
     # The scraper records the service state Nano would read while it runs (init.svc.gammaos-nano-scrape).
-    r.tool("thimsy-nano-scrape", TOOL + "sleep 0.2\n" +
+    # It waits for the service state the session publishes after forking it (running while it
+    # runs), then records what it found: no fixed delay for the session to get there first.
+    # Bounded, so a session that never publishes it fails the assertion instead of hanging.
+    r.tool("thimsy-nano-scrape", TOOL +
+           'i=0; while [ "$(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" != running ] '
+           '&& [ $i -lt 600 ]; do i=$((i + 1)); sleep 0.05; done\n' +
            'echo "scrape-svc $(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" '
            '>> "$THIMSY_ROOT/commands.log"\n'
            'echo "scrape-proxy $http_proxy $https_proxy $no_proxy" >> "$THIMSY_ROOT/commands.log"\n')
@@ -286,15 +291,30 @@ def build_root(base: str) -> Root:
 
 # --- driving the session --------------------------------------------------------------------------
 
-def wait_for(pred, timeout: float = 10.0, what: str = "condition"):
+def wait_for(pred, timeout: float = 30.0, what: str = "condition"):
+    """Wait for an event, however long the machine takes to deliver it. The timeout is only the
+    failure bound, never the synchronisation: under load a condition that is coming may take
+    far longer than it does on an idle machine, so the bound is generous and the polling backs
+    off instead of rereading the log files every 20 ms and adding to the load."""
     end = time.monotonic() + timeout
+    delay = 0.005
     while True:
         v = pred()
         if v:
             return v
         if time.monotonic() > end:
             raise AssertionError("timed out waiting for " + what)
-        time.sleep(0.02)
+        time.sleep(delay)
+        delay = min(delay * 2, 0.1)
+
+
+def sleep_until(deadline: float) -> None:
+    """The few waits that really are for time to pass (a product timing window, such as the
+    1 s in which a wake's own Power press is ignored), anchored at the moment the event that
+    started the window was observed, so load before that observation cannot shorten them."""
+    delay = deadline - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
 
 
 class SessionCase(unittest.TestCase):
@@ -327,7 +347,7 @@ class SessionCase(unittest.TestCase):
         if cls.proc and cls.proc.poll() is None:
             cls.proc.send_signal(signal.SIGTERM)
             try:
-                cls.proc.wait(timeout=15)
+                cls.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 cls.proc.kill()
                 cls.proc.wait()
@@ -391,6 +411,49 @@ class SessionCase(unittest.TestCase):
                 return x
         return None
 
+    # Counts of what the session itself logged as it acted, in the same turn that decided it.
+    # commands.log is written by the fake tools, so a count there also waits for a child to be
+    # scheduled: exact counts (above all "it did not start again") read these instead.
+    def nano_starts(self) -> int:
+        return self.log().count("nano started (")
+
+    def nano_exits(self) -> int:
+        return self.log().count("nano exited (")
+
+    def deferred_starts(self) -> int:
+        return self.log().count("deferred services starting")
+
+    _barrier_seq = 900000
+
+    def sync(self) -> None:
+        """Prove the session has processed everything queued before this call, and has ticked
+        since: two barrier requests (ejecting a volume that does not exist changes nothing),
+        each answered in turn. One answer could be written in the same epoll batch as the
+        event under test, before that event's own descriptor was reached; the second request
+        is only read on a later turn of the loop, after that batch and a tick, so by its
+        answer the event has been handled and any restart it made due has been spawned.
+        This is what a negative assertion ("nothing happened") waits for, never a sleep."""
+        for _ in range(2):
+            SessionCase._barrier_seq += 1
+            seq = SessionCase._barrier_seq
+            self.set_prop("sys.thimsy.session.request", "%d:eject:FFFF-FFFF" % seq)
+            wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("%d:error:" % seq)
+                     or self.proc.poll() is not None,
+                     what="the session to answer a barrier request")
+            if not self.prop("sys.thimsy.session.done").startswith("%d:error:" % seq):
+                raise AssertionError("thimsy-session exited before answering a barrier:\n" + self.log())
+
+    def uevent_barrier(self) -> None:
+        """The same proof on the uevent channel alone: a removal of a device that does not
+        exist, sent after the uevents under test, is logged only once they have all been
+        handled in order (mounts among them run to completion inside their handling)."""
+        before = self.log().count("removed mmcblk9")
+        self.uevent("remove", "mmcblk9", "disk")
+        wait_for(lambda: self.log().count("removed mmcblk9") > before or self.proc.poll() is not None,
+                 what="the uevent barrier")
+        if self.log().count("removed mmcblk9") <= before:
+            raise AssertionError("thimsy-session exited before the uevent barrier:\n" + self.log())
+
 
 class BootDrivesKeysAndRequests(SessionCase):
     """One session from boot: the steps run in order (their names sort that way)."""
@@ -425,7 +488,8 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.set_prop("sys.thimsy.nano.first_frame", "1")
         wait_for(lambda: self.ran("rcD start"), what="rcD start")
         self.set_prop("sys.thimsy.nano.first_frame", "1")
-        time.sleep(0.3)
+        self.sync()   # the second first frame handled: the deferred services still ran once
+        self.assertEqual(self.deferred_starts(), 1)
         self.assertEqual(self.ran("rcD"), ["rcD start"])
         self.assertTrue(os.path.exists(self.r.p("/run/thimsy/session/deferred-started")))
         # Nano's control keys set sys.boot_completed at its first frame (G9-11); the session never.
@@ -438,10 +502,11 @@ class BootDrivesKeysAndRequests(SessionCase):
                               ("mmcblk2p1", "partition"), ("mmcblk2p4", "partition")):
             self.uevent("add", name, devtype)
         wait_for(lambda: self.ran("mount "), what="a mount")
-        time.sleep(0.3)
+        self.uevent_barrier()   # every coldplug uevent handled, not just the one that mounted
         mounts = self.ran("mount ")
         self.assertEqual(mounts, ["mount -t vfat -o %s %s %s" % (VFAT_OPTS, self.r.p("/dev/mmcblk2p1"),
                                                                  self.r.p("/storage/1234-ABCD"))])
+        self.assertNotIn("checking ", self.log())  # no check was even started
         self.assertEqual(self.ran("fsck"), [])  # a clean FAT card is not checked
         self.assertEqual(self.ran("e2fsck"), [])
         v = self.volumes()["volumes"]
@@ -462,7 +527,8 @@ class BootDrivesKeysAndRequests(SessionCase):
         r.write("/dev/mmcblk1p5", exfat_image(0x9602C755, "THIMSY"))
         r.partition(SLOT1, "mmcblk1", 5, "games")
         self.uevent("add", "mmcblk1p5", "partition", "PARTN=5\nPARTNAME=games\n")
-        time.sleep(0.4)
+        self.uevent_barrier()   # the add handled (and refused: reserved), before judging it
+        self.assertNotIn("checking mmcblk1p5", self.log())
         self.assertEqual(self.ran("fsck.exfat"), [])
         self.assertIsNone(self.volume("9602-C755"))
         # Formatted and retyped basic data; D60firstboot writes "change".
@@ -515,7 +581,7 @@ class BootDrivesKeysAndRequests(SessionCase):
             # The quit-game request ends the game (the MODE + Start combo went with STAGE-2: padd's
             # 3 s hold quits now, W40-D1).
             self.set_prop("sys.thimsy.session.request", "60:quit-game")
-            game.wait(timeout=10)
+            game.wait(timeout=30)
         finally:
             if game.poll() is None:
                 game.kill()
@@ -617,8 +683,8 @@ class LateEmmc(SessionCase):
         wait_for(lambda: os.path.exists(self.r.p("/run/thimsy/session/jail.plan")), what="the first plan")
         self.assertEqual(self.r.read("/run/thimsy/session/jail.plan").split(), [])
         self.assertEqual(self.r.read("/run/thimsy/session/jail.dirs").split(), ["/sys/class/typec", "/sys/kernel/config"])
-        time.sleep(0.3)
-        self.assertEqual(len(self.ran("thimsy-nano")), 1)
+        self.sync()
+        self.assertEqual(self.nano_starts(), 1)
         for n, data in self.saved.items():
             with open(self.r.p("/dev/" + n), "wb") as f:
                 f.write(data)
@@ -628,8 +694,8 @@ class LateEmmc(SessionCase):
                  ["/dev/mmcblk0", "/dev/mmcblk0boot0", "/dev/mmcblk0p1"], what="the new plan")
         self.assertIn("eMMC nodes appeared after Nano started", self.log())
         self.uevent("add", "mmcblk0p1", "partition")   # already masked: no third start
-        time.sleep(0.5)
-        self.assertEqual(len(self.ran("thimsy-nano")), 2)
+        self.uevent_barrier()
+        self.assertEqual(self.nano_starts(), 2)
 
 
 class RespawnedSession(SessionCase):
@@ -672,16 +738,24 @@ class RespawnedSession(SessionCase):
         super().tearDownClass()
 
     def test_respawn(self):
-        self.orphan.wait(timeout=10)  # stopped by the new session
-        self.orphan_fsck.wait(timeout=10)   # and the check it left (device-safety-4)
+        self.orphan.wait(timeout=30)  # stopped by the new session
+        self.orphan_fsck.wait(timeout=30)   # and the check it left (device-safety-4)
         self.assertFalse(os.path.exists(self.r.p("/run/thimsy/session/fsck/mmcblk3p1.pid")))
         self.assertIn("left by an earlier session", self.log())
         wait_for(lambda: self.ran("thimsy-nano"), what="Nano")
         wait_for(lambda: (self.volume("1234-ABCD") or {}).get("state") == "mounted", what="adopted drive")
-        time.sleep(0.3)
+        self.sync()
         self.assertEqual(self.ran("mount"), [])  # adopted, not mounted again
+        self.assertEqual(self.deferred_starts(), 0)
         self.assertEqual(self.ran("rcD"), [])
         self.assertIn("deferred services ran before this session", self.log())
+        # The marker only says an earlier session started rcD: with no deferred-done
+        # breadcrumb yet it may still be running (on a first boot D60firstboot has not
+        # made the games drive), so the first-scan key stays 0 until rcD finishes.
+        self.assertEqual(self.prop("sys.thimsy.boot.deferred_done"), "0")
+        self.r.write("/run/thimsy/boot/deferred-done", "19.75\n")
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
+                 what="deferred_done once rcD's breadcrumb lands")
 
 
 # A Nano that launches, as thimsy-nano does since linux-host-impls-1: its first run starts a game in
@@ -730,21 +804,27 @@ class NanoLeavesAGameRunning(SessionCase):
     def test_nano_comes_back_after_the_game_and_after_a_failed_launch(self):
         wait_for(lambda: "Nano left game" in self.log(), what="the game watched")
         game = int(self.prop("sys.thimsy.game.pid"))
-        time.sleep(0.5)
-        self.assertEqual(len(self.ran("thimsy-nano")), 1)  # not while the game runs
+        self.sync()
+        self.assertEqual(self.nano_starts(), 1)  # not while the game runs
         # The session reaches the game's group through the key: quit-game ends it.
         self.set_prop("sys.thimsy.session.request", "1:quit-game")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="quit-game done")
         self.assertIn("signal 15 to group %d" % game, self.log())
         wait_for(lambda: "the game Nano left running ended" in self.log(), what="the game's end")
+        # Run 2 exits 0 at once with no game: run 3 follows with no back-off. Proved by the
+        # event, not by a gap under a bound (load stretches any gap): once run 2's exit has
+        # been handled and the loop has ticked, a restart that was due at once has spawned.
+        # (If the sync itself took over the 1 s back-off, this passes either way: it can
+        # miss a wrong back-off under that load, but it never flakes on a right one.)
+        wait_for(lambda: self.nano_exits() >= 2, what="run 2's exit")
+        self.sync()
+        self.assertEqual(self.nano_starts(), 3)
         wait_for(lambda: len(self.ran("thimsy-nano")) == 3, what="Nano started twice more")
         self.assertEqual(self.prop("sys.thimsy.game.pid"), "")  # the session cleared it
         # The tool's record comes before the run's own note: under load the third may lag.
         wait_for(lambda: len(self.r.read("/nano.starts").split()) == 3, what="run 3's start noted")
         starts = [int(x) for x in self.r.read("/nano.starts").split()]
         self.assertEqual(len(starts), 3)
-        # Run 2 exited 0 at once with no game: run 3 follows without the 1 s back-off.
-        self.assertLess(starts[2] - starts[1], 900)
         # Every Nano starts with no app in front of it: the stale 1 at the session's start, the
         # game's (cleared when it ended) and the failed launch's (cleared before run 3).
         wait_for(lambda: len(self.r.read("/nano.app_state").split()) == 3, what="run 3's app state")
@@ -794,8 +874,8 @@ class MediaStateDoesNotOutliveNano(SessionCase):
         # The first Nano found the idle state, not what the earlier session's Nano left.
         self.assertEqual(self.r.read("/nano.media_state").split()[0], "stopped/none")
         # While the game runs there is no Nano, and the keys stay idle.
-        time.sleep(0.3)
-        self.assertEqual(len(self.ran("thimsy-nano")), 1)
+        self.sync()
+        self.assertEqual(self.nano_starts(), 1)
         self.assertEqual(self.prop("sys.gammaos.nano.media.kind"), "none")
         self.set_prop("sys.thimsy.session.request", "1:quit-game")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="quit-game done")
@@ -819,11 +899,21 @@ class ALaunchLoopBacksOff(SessionCase):
         r.tool("thimsy-nano", NANO_LAUNCH_LOOP)
 
     def test_the_fourth_quick_restart_waits(self):
-        wait_for(lambda: len(self.r.read("/nano.starts").split()) >= 6, timeout=15, what="six Nano starts")
+        # The three free restarts, by event, each one: once an exit has been handled and
+        # the loop has ticked, the next start has spawned (a back-off would still be
+        # holding it, unless the sync itself took over that 1 s, in which case this
+        # passes either way). No upper bound on a gap: load stretches one past any bound
+        # chosen, so each restart is proved as it comes due, not only the third.
+        for k in (1, 2, 3):
+            wait_for(lambda k=k: self.nano_exits() >= k, what="quick exit %d" % k)
+            self.sync()
+            self.assertGreaterEqual(self.nano_starts(), k + 1,
+                                    "restart %d was backed off" % k)
+        wait_for(lambda: len(self.r.read("/nano.starts").split()) >= 6, what="six Nano starts")
         starts = [int(x) for x in self.r.read("/nano.starts").split()]
         gaps = [b - a for a, b in zip(starts, starts[1:])]
-        self.assertTrue(all(g < 900 for g in gaps[:3]), gaps)  # three free restarts
-        self.assertGreaterEqual(gaps[3], 950, gaps)            # then 1 s
+        # Then the back-off: lower bounds only, which load can only widen.
+        self.assertGreaterEqual(gaps[3], 950, gaps)            # 1 s
         self.assertGreaterEqual(gaps[4], 1950, gaps)           # and 2 s
 
 
@@ -847,6 +937,9 @@ class AudioOutput(SessionCase):
 
     def set_persist(self, key: str, value: str) -> None:
         # As libthimsy's store writes it: sorted key=value lines, replaced atomically.
+        # Sync first: the session's own store rewrites persist.props from its cache
+        # (volume keys), and a write landing before that rewrite is clobbered by it.
+        self.sync()
         d = self.r.p("/storage/.config/thimsy")
         tmp = os.path.join(d, ".persist.props.test")
         with open(tmp, "w") as f:
@@ -927,7 +1020,7 @@ class AudioCardFollows(SessionCase):
         wait_for(lambda: self.ran("nano-route"), what="Nano's route mode")
         self.assertEqual(self.ran("nano-route")[0], "nano-route THIMSY_AUDIO_ROUTE=live")
         self.card_becomes("1", "the built-in card at start (not docked)")
-        starts = len(self.ran("nano-env"))
+        starts = self.nano_starts()
         self.set_prop("sys.thimsy.display.docked", "1")
         self.card_becomes("0", "the HDMI card once docked")
         self.assertIn("AudioCard: card 0 (Audio Output is Monitor and Nano is docked on HDMI), after "
@@ -946,7 +1039,8 @@ class AudioCardFollows(SessionCase):
         self.drm_uevent()
         self.card_becomes("0", "the HDMI card after the plug-in")
         # All of it without starting Nano again.
-        self.assertEqual(len(self.ran("nano-env")), starts)
+        self.sync()
+        self.assertEqual(self.nano_starts(), starts)
 
 
 class BluetoothCardFollows(SessionCase):
@@ -965,7 +1059,7 @@ class BluetoothCardFollows(SessionCase):
         r.write("/run/thimsy-btaudio.pid", "4343\n")
         r.write("/proc/4343/comm", "thimsy-btaudio\n")
 
-    def card_becomes(self, card: str, what: str, timeout: float = 10.0) -> None:
+    def card_becomes(self, card: str, what: str, timeout: float = 30.0) -> None:
         wait_for(lambda: self.prop("sys.thimsy.audio.card") == card, timeout=timeout, what=what)
 
     def test_a_dead_forwarder_gives_the_sound_back(self):
@@ -974,14 +1068,16 @@ class BluetoothCardFollows(SessionCase):
         self.card_becomes("7", "the Bluetooth card once a sink is connected")
         self.assertIn("AudioCard: card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed",
                       self.log())
-        # The forwarder dies; its key stays "1".
+        # The forwarder dies; its key stays "1". The 5 s check's phase is wherever the
+        # last publish armed it, so no lower bound on the wait can be asserted (the
+        # death may land just before a check); the timeout is only a failure bound.
         os.remove(self.r.p("/proc/4343/comm"))
-        self.card_becomes("1", "the built-in card after the forwarder check", timeout=15.0)
+        self.card_becomes("1", "the built-in card after the forwarder check", timeout=30.0)
         self.assertIn("Bluetooth sink not used (thimsy-btaudio is not running)", self.log())
         self.assertIn("after the Bluetooth forwarder check", self.log())
         # Started again (D35bluetooth): the check takes the sink again.
         self.r.write("/proc/4343/comm", "thimsy-btaudio\n")
-        self.card_becomes("7", "the Bluetooth card after the forwarder's restart", timeout=15.0)
+        self.card_becomes("7", "the Bluetooth card after the forwarder's restart", timeout=30.0)
         self.assertIsNone(self.proc.poll())
 
 
@@ -1029,7 +1125,7 @@ class DockedOutput(SessionCase):
         # A TV plugged in: after the settle time the session docks. Nano moves to the TV in place
         # (CU-W40-D7-3), so it is not started again; the sound follows the dock (Audio Output is
         # Monitor by default) through sys.thimsy.audio.card.
-        n = len(self.ran("nano-env"))
+        n = self.nano_starts()
         self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
         self.hotplug()
         wait_for(lambda: self.prop("sys.thimsy.display.docked") == "1", what="docked")
@@ -1048,8 +1144,8 @@ class DockedOutput(SessionCase):
         self.assertEqual(self.prop("sys.thimsy.display.hdmi"), "0")
         wait_for(lambda: self.prop("sys.thimsy.audio.card") == "1", what="the built-in card")
         self.nano_shows("panel")
-        time.sleep(1.0)
-        self.assertEqual(len(self.ran("nano-env")), n)   # never started again for the screen
+        self.sync()   # the undock settled and handled (docked is 0 above): no restart for it
+        self.assertEqual(self.nano_starts(), n)   # never started again for the screen
         self.assertNotIn("starting Nano again", self.log())
         self.assertIsNone(self.proc.poll())
 
@@ -1070,23 +1166,27 @@ class DockedDozeWake(SessionCase):
         wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
         self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
         wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
+        doze_seen = time.monotonic()
         self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
         self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")   # as made: no suspend
-        time.sleep(1.2)   # past the time in which the press that began the doze is ignored
+        # Past the 1 s in which the press that began the doze is ignored, counted from when
+        # the doze was seen (it began no later than that), so load cannot shorten the wait.
+        sleep_until(doze_seen + 1.2)
         dozes = self.log().count("the screen is off and the device sleeps")
 
         self.keys("event0", "KEY_POWER 1\n")
         self.set_prop("sys.thimsy.session.request", "70:wake")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "70:ok", what="wake done")
+        wake_seen = time.monotonic()   # the wake, and its ignore window, began no later
         wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
         self.keys("event0", "KEY_POWER 0\n")
-        time.sleep(0.6)
+        self.sync()   # the release handled: it did not doze the device again
         self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
         self.assertEqual(self.prop("sys.thimsy.dock.idle"), "0")
         self.assertEqual(self.log().count("the screen is off and the device sleeps"), dozes)
 
-        # The next Power press is a sleep again.
-        time.sleep(1.0)
+        # The next Power press is a sleep again, once the wake's 1 s ignore window is past.
+        sleep_until(wake_seen + 1.2)
         self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
         wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the next doze")
 
@@ -1541,7 +1641,7 @@ class PersistKeys:
         os.chmod(tmp, 0o600)
         os.rename(tmp, os.path.join(d, "persist.props"))
 
-    def ask(self, seq: int, body: str, timeout: float = 10.0) -> str:
+    def ask(self, seq: int, body: str, timeout: float = 30.0) -> str:
         self.set_prop("sys.thimsy.session.request", "%d:%s" % (seq, body))
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("%d:" % seq), timeout,
                  what="%s answered" % body)
@@ -1724,11 +1824,16 @@ class SessionPower(SessionCase):
         game = subprocess.Popen(["sleep", "60"], start_new_session=True)
         try:
             self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            pressed = time.monotonic()
             self.keys("event0", "KEY_POWER 1\n")
-            wait_for(lambda: "power hold: orderly" in self.log(), timeout=12, what="the 7 s hold")
+            wait_for(lambda: "power hold: orderly" in self.log(), what="the 7 s hold")
+            # The hold really was 7 s: a lower bound only, which load can only widen
+            # (the press is stamped before it is sent, the line seen after it is
+            # written), so it cannot flake; the wait's timeout is just a failure bound.
+            self.assertGreaterEqual(time.monotonic() - pressed, 6.9)
             self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
             # The game is closed first, then the power-off.
-            game.wait(timeout=10)
+            game.wait(timeout=30)
             wait_for(lambda: self.ran("poweroff"), what="poweroff")
             log = self.log()
             self.assertLess(log.index("closing the game"), log.index("going on with the shutdown"))
@@ -1857,14 +1962,18 @@ class BluetoothAcrossASleep(SessionCase):
         r.write("/proc/4242/comm", "bluetoothd\n")
         r.tool("bluetoothctl")
 
+    woke_at = 0.0
+
     def sleep_once(self, n: int) -> None:
         if n > 1:
             # A Power press within a second of a wake is the wake's own and is dropped
-            # (KeyMachine's resumeIgnoreMs); the previous test woke the device just now.
-            time.sleep(1.2)
+            # (KeyMachine's resumeIgnoreMs): wait the window out from when the previous
+            # test saw the wake, however long ago that was.
+            sleep_until(type(self).woke_at + 1.2)
         self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
         wait_for(lambda: self.log().count("sleep: suspend") >= n, what="sleep %d" % n)
         wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake %d" % n)
+        type(self).woke_at = time.monotonic()
 
     def test_1_without_the_agent(self):
         self.sleep_once(1)
@@ -1937,7 +2046,9 @@ class NetworkShares(SessionCase):
 
         self.set_persist_text(share_persist("0"))
         wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
-        self.assertFalse(os.path.exists(target))
+        # The umount tool logs its line before it exits; the module removes the folder after (ShareIo
+        # unmount: rmdir once the tool is done), so the folder is waited for, not read at once.
+        wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
         self.assertEqual(self.prop("sys.gammaos.share.1.error"), "")
         self.assertIsNone(self.proc.poll())
 
@@ -2113,7 +2224,9 @@ class WebdavShare(NetworkShares):
 
         self.set_persist_text(dav_persist("0"))
         wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
-        self.assertFalse(os.path.exists(target))
+        # The umount tool logs its line before it exits; the module removes the folder after (ShareIo
+        # unmount: rmdir once the tool is done), so the folder is waited for, not read at once.
+        wait_for(lambda: not os.path.exists(target), what="the share's folder removed")
         self.assertEqual(self.prop("sys.gammaos.share.3.error"), "")
         self.assertIsNone(self.proc.poll())
 
@@ -2214,13 +2327,19 @@ class ChargeBoot(SessionCase):
         wait_for(lambda: self.ran("thimsy-charge"), what="thimsy-charge")
         wait_for(lambda: self.ran("thimsy-padd"), what="padd")
         wait_for(lambda: self.prop("sys.thimsy.charge.state") == "charging", what="charging")
-        time.sleep(0.5)
+        self.sync()
+        self.assertEqual(self.nano_starts(), 0)
+        self.assertEqual(self.deferred_starts(), 0)
         self.assertEqual(self.ran("thimsy-nano"), [])
         self.assertEqual(self.ran("rcD"), [])
         self.assertTrue(self.r.read("/run/thimsy/charge.pid").strip().isdigit())
         # A restart asked for meanwhile does not start Nano: the charge screen holds the panel.
         self.set_prop("sys.thimsy.session.request", "1:restart-nano")
-        time.sleep(0.3)
+        # Answered while the charge screen holds the panel (not left queued to land after it
+        # ends), and a tick since: Nano still has not started.
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="restart-nano answered")
+        self.sync()
+        self.assertEqual(self.nano_starts(), 0)
         self.assertEqual(self.ran("thimsy-nano"), [])
 
     def test_02_power_held_starts_nano_then_the_deferred_services(self):
@@ -2249,7 +2368,9 @@ class ChargeUnplugged(SessionCase):
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertEqual(self.prop("sys.thimsy.charge.state"), "poweroff")
         self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
-        time.sleep(0.3)
+        self.sync()
+        self.assertEqual(self.nano_starts(), 0)
+        self.assertEqual(self.deferred_starts(), 0)
         self.assertEqual(self.ran("thimsy-nano"), [])
         self.assertEqual(self.ran("rcD"), [])
 

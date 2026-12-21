@@ -4,6 +4,9 @@ the files whose contents differ (scripts/aosp/system.sh).
 
     sync_patch.py TREE BASE PATCH
 
+PATCH is a patch file or the patches/thimsy/ series directory (its parts,
+concatenated in series order, are the patch).
+
 TREE is a git checkout of BASE (the patch is applied to the working tree only).
 The patch is first applied to a scratch index, so a patch that doesn't apply
 leaves the tree as it was. Then every path that may differ is compared by
@@ -146,16 +149,39 @@ def plan_index(tree, base, patch, index):
     return index, write, remove, staged
 
 
+def materialize_patch(patch):
+    """(path, cleanup): PATCH itself when it is a file; when it is the
+    patches/thimsy/ series directory, a temporary file holding the parts
+    concatenated (the logical patch), to be removed by the caller."""
+    if not os.path.isdir(patch):
+        return patch, None
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    sys.path.insert(0, os.path.join(root, "tools", "nano-tree"))
+    from nanotree.series import read_series_dir
+    data = read_series_dir(patch)
+    if data is None:
+        raise RuntimeError("no Thimsy patch in %s (neither series nor 0001-thimsy.patch)" % patch)
+    fd, path = tempfile.mkstemp(prefix="thimsy-patch-", suffix=".patch")
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return path, path
+
+
 def main(argv):
     if len(argv) != 4:
         print(__doc__.strip().splitlines()[3].strip(), file=sys.stderr)
         return 2
     tree, base, patch = argv[1:]
+    cleanup = None
     try:
+        patch, cleanup = materialize_patch(patch)
         index, write, remove, staged = plan(tree, base, patch)
     except RuntimeError as e:
         print(e, file=sys.stderr)
         return 1
+    finally:
+        if cleanup:
+            os.unlink(cleanup)
     try:
         for p in remove:
             os.unlink(os.path.join(tree, p))

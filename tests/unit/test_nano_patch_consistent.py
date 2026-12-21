@@ -1,4 +1,4 @@
-"""patches/thimsy/0001-thimsy.patch's Nano block agrees with nano/, without the base cache
+"""The Thimsy patch series' Nano block agrees with nano/, without the base cache
 (docs/linux/IMPLEMENTATION.md A.6): every section's post-image id is the blob of nano/'s file and
 its mode the index's; every file the block adds or modifies is in nano/, and every nano/ file
 outside the fork-only globs has a section (or, checked only with the cache, equals the base);
@@ -16,7 +16,6 @@ from tests import util
 
 NANO_FILES = os.path.join(util.ROOT, "nano")
 TOOL_DIR = os.path.join(util.ROOT, "tools", "nano-tree")
-PATCH = os.path.join(util.ROOT, "patches", "thimsy", "0001-thimsy.patch")
 HAVE = os.path.isdir(NANO_FILES) and os.path.isfile(os.path.join(TOOL_DIR, "upstream.json"))
 if HAVE and TOOL_DIR not in sys.path:
     sys.path.insert(0, TOOL_DIR)
@@ -39,8 +38,7 @@ class NanoPatchConsistent(util.TestCase):
         cls.Patch = Patch
         cls.cfg = Upstream.load(util.ROOT)
         cls.layout = Layout(util.ROOT)
-        with open(PATCH, "rb") as f:
-            cls.data = f.read()
+        cls.data = cls.layout.read_patch()
         cls.patch = Patch.parse(cls.data)
         cls.before, cls.block, cls.after = cls.patch.split_block(cls.cfg.prefix)
         cls.sections = cls.patch.block_sections(cls.cfg.prefix)
@@ -100,6 +98,12 @@ class NanoPatchConsistent(util.TestCase):
                          "tools/nano-tree/block.sha256 is not the Nano block's hash: the block was "
                          "changed outside nano_tree.py regen (import it with nano_tree.py import-patch)")
 
+    def test_series_is_canonical(self):
+        """The parts are the canonical split of the logical patch, each under
+        the size cap, and concatenating them is the logical patch."""
+        self.assertEqual(self.layout.patch_problems(self.cfg.prefix), [])
+        self.assertEqual(util.thimsy_patch(), self.data)
+
     def test_block_contiguous_and_sorted(self):
         self.assertEqual(self.patch.unsorted(), [])
         self.assertTrue(self.sections)
@@ -112,8 +116,10 @@ class NanoPatchConsistent(util.TestCase):
             self.skipTest("no local nano-144 branch")
         rc, mb = git("merge-base", "HEAD", "nano-144")
         self.assertEqual(rc, 0)
-        rc, old = git("cat-file", "blob", "%s:patches/thimsy/0001-thimsy.patch" % mb.decode().strip())
-        self.assertEqual(rc, 0)
+        from nanotree.gitcache import Fork
+        from nanotree.series import patch_at_rev
+        old = patch_at_rev(Fork(util.ROOT), mb.decode().strip())
+        self.assertIsNotNone(old, "the merge base has no Thimsy patch")
         before, _block, after = self.Patch.parse(old).split_block(self.cfg.prefix)
         self.assertTrue(before == self.before, "the patch before the Nano block differs from nano-144's")
         self.assertTrue(after == self.after, "the patch after the Nano block differs from nano-144's")
