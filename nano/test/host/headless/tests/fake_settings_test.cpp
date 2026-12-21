@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 #include <nanocompat/nanocompat.h>
 
+#include "NanoMenuRowRules.h"
 #include "NanoPlatform.h"
 #include "NanoScreenCal.h"
 #include "headless_test_util.h"
@@ -223,6 +224,43 @@ TEST(PlatformHas, AsksTheCapabilities) {
     p.caps = createFakeCapabilities({{Cap::Mtp, false}});
     EXPECT_FALSE(p.has(Cap::Mtp));
     EXPECT_TRUE(p.has(Cap::Dnd));
+}
+
+// The menu's row capabilities (CU-ROWS, parity plan item 6) from the platform's answers: each of
+// the five Caps false clears only its own field, and the firmware's answers (Android) show every row.
+TEST(RowCapsFrom, EachCapClearsOnlyItsRow) {
+    const Cap gated[] = {Cap::QuickResume, Cap::KeepRunning, Cap::WebBrowser, Cap::AppOrientation,
+                         Cap::SlideSwitch};
+    for (Cap off : gated) {
+        std::unique_ptr<nanoplat::Capabilities> caps = createFakeCapabilities({{off, false}});
+        const android::menurows::RowCaps r = android::menurows::rowCapsFrom<Cap>(*caps);
+        EXPECT_EQ(r.quickResume, off != Cap::QuickResume) << capName(off);
+        EXPECT_EQ(r.keepRunning, off != Cap::KeepRunning) << capName(off);
+        EXPECT_EQ(r.webBrowser, off != Cap::WebBrowser) << capName(off);
+        EXPECT_EQ(r.appOrientation, off != Cap::AppOrientation) << capName(off);
+        EXPECT_EQ(r.slideSwitch, off != Cap::SlideSwitch) << capName(off);
+        // Through the gates: the stored Quick Resume switch and the Network rows.
+        EXPECT_EQ(android::menurows::quickResumeOn(true, r), off != Cap::QuickResume) << capName(off);
+        EXPECT_EQ(android::menurows::featureRowShown("Internet Browser", r), off != Cap::WebBrowser)
+                << capName(off);
+        EXPECT_EQ(android::menurows::backgroundKept(true, r), off != Cap::KeepRunning) << capName(off);
+    }
+    // A Platform answers through its capabilities, as platformRowCaps reads nanoplat::get().
+    nanoplat::Platform p;
+    p.caps = createFakeCapabilities({{Cap::WebBrowser, false}});
+    const android::menurows::RowCaps fromPlatform = android::menurows::rowCapsFrom<Cap>(p);
+    EXPECT_FALSE(fromPlatform.webBrowser);
+    EXPECT_TRUE(fromPlatform.quickResume);
+}
+
+TEST(RowCapsFrom, FirmwareShowsEveryRow) {
+    std::unique_ptr<nanoplat::Capabilities> firmware = nanofirmware::createCapabilities();
+    const android::menurows::RowCaps r = android::menurows::rowCapsFrom<Cap>(*firmware);
+    EXPECT_TRUE(r.quickResume);
+    EXPECT_TRUE(r.keepRunning);
+    EXPECT_TRUE(r.webBrowser);
+    EXPECT_TRUE(r.appOrientation);
+    EXPECT_TRUE(r.slideSwitch);
 }
 
 // --- The firmware's moved code ------------------------------------------------------------------

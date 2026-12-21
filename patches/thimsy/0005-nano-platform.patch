@@ -10492,10 +10492,10 @@ index 00000000000..f1bd184cf13
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..dbf20ed3dce
+index 00000000000..07aad5f74ed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,127 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10607,6 +10607,7 @@ index 00000000000..dbf20ed3dce
 +        case Cap::PerAppPadActions:    // the app in front's rules
 +        case Cap::SecondScreenApps:    // system_server's task move (NanoMoveApp.h)
 +        case Cap::ControlCenter:       // the overlay on the second panel's surface
++        case Cap::AppOrientation:      // WindowManagerService reads force_orientation
 +            return true;
 +        case Cap::Count:
 +            return false;

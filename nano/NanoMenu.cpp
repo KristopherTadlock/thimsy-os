@@ -239,9 +239,13 @@ NanoMenu::NanoMenu()
         sActiveEffectIdx = kNumActiveEffects - 1; // XMB
         mCurrentEffect = kActiveEffects[sActiveEffectIdx];
     }
+    // The platform's row capabilities (CU-ROWS), read once: the menus and a drawn frame use the copy.
+    mRowCaps = platformRowCaps();
     // Load Quick Resume toggle from persistent property
-    mQuickResumeEnabled = android::base::GetBoolProperty(
-            "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
+    // Game Settings > Quick Resume, only where the platform can do it (CU-ROWS-2: without
+    // Cap::QuickResume the stored switch is ignored, not rewritten; the firmware always can).
+    mQuickResumeEnabled = menurows::quickResumeOn(android::base::GetBoolProperty(
+            "persist.gammaos.nano.quick_resume", true), mRowCaps);
     // A boot card on a device it was not made for (Linux's enforced board check, CU-W40-D16-2):
     // nothing starts, Nano says so and powers off (boardStopTick). "" on Android and the host.
     mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
@@ -1549,8 +1553,9 @@ bool NanoMenu::threadLoop() {
     }
 
     // The constructor runs before persist props are loaded, so its read may be stale.
-    mQuickResumeEnabled = android::base::GetBoolProperty(
-            "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
+    // Game Settings > Quick Resume, only where the platform can do it (CU-ROWS-2).
+    mQuickResumeEnabled = menurows::quickResumeOn(android::base::GetBoolProperty(
+            "persist.gammaos.nano.quick_resume", true), mRowCaps);
     mXmbMode = android::base::GetBoolProperty(
             "persist.gammaos.nano.xmb_mode", false);
     // PS3 XMB layout (NanoMenuPS3Menu.cpp). Dev-gated during build-up; takes

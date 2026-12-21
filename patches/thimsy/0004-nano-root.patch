@@ -1,3 +1,600 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadLights.h b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
+new file mode 100644
+index 00000000000..7233ae2b7e1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadLights.h
+@@ -0,0 +1,329 @@
++// Player LEDs and lightbars (docs/linux/controls.md 4.12; the owner's OA-76 Q7): each external pad's
++// LEDs show its player number, the number nano/NanoPadMerge.h's PlayerPlan gives it, so the pad merged
++// into player 1 shows 1 and every other pad its own 2 to N. Header only, plain C++ with POSIX file
++// reads and writes, so thimsy-padd on Linux and gammapad on Android (the one owner of the numbers on
++// each build) light pads by one rule (OA-72, OA-73), held to the same cases
++// (test/fixtures/padlights/cases.json).
++//
++// The kernel drivers expose a pad's lights as LED class devices (<device>/leds/<name>/brightness), and
++// each driver sets them from its own counter when the pad is probed, which knows nothing of Thimsy's
++// numbers. These are the drivers and names this header knows (from the drivers' sources, torvalds/linux
++// master, 2026-11-30):
++//   xpad (Xbox 360 wired and wireless only; CONFIG_JOYSTICK_XPAD_LEDS): one LED "xpad<N>" on the USB
++//     device, whose brightness is a ring command: 6 to 9 light quadrant 1 to 4 steadily.
++//   hid-playstation DualSense: five "<input dev>:white:player-1..5" (0 or 1) and a multicolor lightbar
++//     "<input dev>:rgb:indicator" (multi_intensity "r g b", brightness 0-255), on the HID device. The
++//     driver centres the number across the five, as the PS5 does.
++//   hid-playstation DualShock 4 (and hid-sony's before 5.12, and hid-sony's Move): a lightbar as
++//     "<dev>:red", ":green", ":blue" (0-255) and ":global" (the bar on or off).
++//   hid-nintendo (Switch Pro, Joy-Con, the Online pads; Switch 2 pads on the input device): four
++//     "<dev>:green:player-1..4" (0 or 1); a Pro Controller or right Joy-Con also has its home LED named
++//     "<dev>:blue:player-5", which is not a player LED (its colour is not player-1's).
++//   hid-sony Sixaxis (DualShock 3): four "<dev>::sony1..4" (0 or 1).
++// Xbox One and Series pads (xpad, hid-microsoft over Bluetooth) have no LED the kernel exposes.
++//
++// Android 14 does none of this by itself: EventHub's controller LEDs need key layout "led" lines no
++// pad's layout has, and a PlayerIdLight is composed only from names like "sony1", never "player-1",
++// and only an app's LightsManager call drives it (controls.md 4.12). So on Android gammapad writes
++// the same sysfs files with this header (TODO.md, AOSP job).
++#pragma once
++
++#include <dirent.h>
++#include <limits.h>
++#include <stdlib.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace android {
++namespace padlights {
++
++// ---- the patterns (each driver's own table, so a pad looks as its console shows that number) ----
++
++// xpad's ring: player n is brightness 6 + (n - 1) % 4 (the "1/top-left on" to "4/bottom-right on"
++// commands; xpad_send_led_command).
++inline constexpr int kXpadRingFirst = 6;
++// The DualSense's five LEDs, left to right, for players 1 to 5 (hid-playstation's player_ids, centred
++// like the PS5); player n uses row (n - 1) % 5.
++inline constexpr unsigned char kPs5Bar[5][5] = {
++    {0, 0, 1, 0, 0},
++    {0, 1, 0, 1, 0},
++    {1, 0, 1, 0, 1},
++    {1, 1, 0, 1, 1},
++    {1, 1, 1, 1, 1},
++};
++// Nintendo's four LEDs (hid-nintendo's joycon_player_led_patterns, the Switch's own table); player n
++// uses row (n - 1) % 8.
++inline constexpr unsigned char kNintendoBar[8][4] = {
++    {1, 0, 0, 0}, {1, 1, 0, 0}, {1, 1, 1, 0}, {1, 1, 1, 1},
++    {1, 0, 0, 1}, {1, 0, 1, 0}, {1, 0, 1, 1}, {0, 1, 1, 0},
++};
++// The DualShock 3's four LEDs (hid-sony's sixaxis_leds, the PS3's own); player n uses row (n - 1) % 10.
++inline constexpr unsigned char kPs3Bar[10][4] = {
++    {1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {1, 0, 0, 1},
++    {0, 1, 0, 1}, {0, 0, 1, 1}, {1, 0, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 1},
++};
++// A lightbar's colour, red green blue (hid-playstation's player_colors, the PS4's own: blue, red,
++// green, pink); player n uses row (n - 1) % 4. The DualSense's bar takes the same colours.
++inline constexpr unsigned char kLightbar[4][3] = {
++    {0x00, 0x00, 0x40},
++    {0x40, 0x00, 0x00},
++    {0x00, 0x40, 0x00},
++    {0x20, 0x00, 0x20},
++};
++// A multicolor lightbar's brightness while it shows a colour (hid-playstation's max_brightness).
++inline constexpr int kRgbBrightness = 255;
++
++// ---- one pad's LEDs ----
++
++enum class Bar { None, Ps5, Nintendo, Ps3 };
++
++struct LedSet {
++    std::string ring;                       // xpad's "xpad<N>"
++    int rings = 0;                          // xpad LEDs seen; more than one cannot be told apart
++    Bar bar = Bar::None;
++    std::vector<std::string> barLeds;       // the player LEDs, first (left) to last
++    std::string red, green, blue, global;   // a lightbar as three LEDs and its switch
++    std::string rgb;                        // a multicolor lightbar
++    bool empty() const { return ring.empty() && barLeds.empty() && red.empty() && rgb.empty(); }
++};
++
++// One file to write: <leds dir>/<led>/<file>.
++struct LedWrite {
++    std::string led;
++    std::string file;  // "brightness" or "multi_intensity"
++    std::string value;
++    bool operator==(const LedWrite& o) const { return led == o.led && file == o.file && value == o.value; }
++};
++
++// An LED class name's last two ':' fields: "input8:white:player-1" is colour "white", function
++// "player-1"; "input8:red" is colour "input8", function "red"; "0005:054C:0268.0001::sony1" is colour
++// "", function "sony1". A name without ':' has both empty.
++inline void splitLedName(std::string_view name, std::string_view* colour, std::string_view* function) {
++    *colour = {};
++    *function = {};
++    const size_t last = name.rfind(':');
++    if (last == std::string_view::npos) return;
++    *function = name.substr(last + 1);
++    const size_t prev = last == 0 ? std::string_view::npos : name.rfind(':', last - 1);
++    *colour = prev == std::string_view::npos ? name.substr(0, last) : name.substr(prev + 1, last - prev - 1);
++}
++
++// "<word><digits>" with the digits' value, or -1: ("player-", "player-3") gives 3.
++inline int numberAfter(std::string_view prefix, std::string_view s) {
++    if (s.size() <= prefix.size() || s.compare(0, prefix.size(), prefix) != 0) return -1;
++    int n = 0;
++    for (size_t i = prefix.size(); i < s.size(); ++i) {
++        if (s[i] < '0' || s[i] > '9' || n > 1000) return -1;
++        n = n * 10 + (s[i] - '0');
++    }
++    return n;
++}
++
++// Sorts one leds directory's names into the lights it knows; anything else (a keyboard's capslock,
++// a mute LED, another driver's) is left out. A bar needs every one of its LEDs, all one colour.
++inline LedSet classifyLeds(const std::vector<std::string>& names) {
++    LedSet s;
++    std::string barColour;
++    bool barColourSet = false;
++    std::vector<std::string> player(6), sony(5);
++    for (const std::string& name : names) {
++        if (numberAfter("xpad", name) >= 0) {
++            ++s.rings;
++            s.ring = name;
++            continue;
++        }
++        std::string_view colour, function;
++        splitLedName(name, &colour, &function);
++        if (function == "player-1") {
++            barColour = std::string(colour);
++            barColourSet = true;
++        }
++        const int k = numberAfter("player-", function);
++        if (k >= 1 && k <= 5) player[k] = name;
++        const int j = numberAfter("sony", function);
++        if (j >= 1 && j <= 4 && colour.empty()) sony[j] = name;
++        if (function == "red") s.red = name;
++        else if (function == "green") s.green = name;
++        else if (function == "blue") s.blue = name;
++        else if (function == "global") s.global = name;
++        else if (function == "indicator" && colour == "rgb") s.rgb = name;
++    }
++    if (s.rings != 1) s.ring.clear();  // a wireless receiver's several pads: which is which is not known
++    // Player LEDs of player-1's colour: five is the DualSense's bar, four Nintendo's (a blue player-5
++    // beside four green ones is a home LED).
++    auto sameColour = [&](int k) {
++        if (player[k].empty()) return false;
++        std::string_view c, f;
++        splitLedName(player[k], &c, &f);
++        return c == barColour;
++    };
++    if (barColourSet && sameColour(1) && sameColour(2) && sameColour(3) && sameColour(4)) {
++        s.bar = sameColour(5) ? Bar::Ps5 : Bar::Nintendo;
++        for (int k = 1; k <= (s.bar == Bar::Ps5 ? 5 : 4); ++k) s.barLeds.push_back(player[k]);
++    } else if (!sony[1].empty() && !sony[2].empty() && !sony[3].empty() && !sony[4].empty()) {
++        s.bar = Bar::Ps3;
++        for (int k = 1; k <= 4; ++k) s.barLeds.push_back(sony[k]);
++    }
++    if (s.red.empty() || s.green.empty() || s.blue.empty()) {  // a lightbar needs all three colours
++        s.red.clear();
++        s.green.clear();
++        s.blue.clear();
++        s.global.clear();
++    }
++    return s;
++}
++
++// What to write so the pad shows player (1 or more; anything less writes nothing). In order: the ring,
++// the player LEDs left to right, a three-LED lightbar's colours and then its switch, a multicolor
++// lightbar's colour and then its brightness.
++inline std::vector<LedWrite> ledWrites(const LedSet& s, int player) {
++    std::vector<LedWrite> out;
++    if (player < 1) return out;
++    const int i = player - 1;
++    if (!s.ring.empty()) out.push_back({s.ring, "brightness", std::to_string(kXpadRingFirst + i % 4)});
++    for (size_t k = 0; k < s.barLeds.size(); ++k) {
++        int on = 0;
++        if (s.bar == Bar::Ps5) on = kPs5Bar[i % 5][k];
++        else if (s.bar == Bar::Nintendo) on = kNintendoBar[i % 8][k];
++        else if (s.bar == Bar::Ps3) on = kPs3Bar[i % 10][k];
++        out.push_back({s.barLeds[k], "brightness", on ? "1" : "0"});
++    }
++    const unsigned char* c = kLightbar[i % 4];
++    if (!s.red.empty()) {
++        out.push_back({s.red, "brightness", std::to_string(c[0])});
++        out.push_back({s.green, "brightness", std::to_string(c[1])});
++        out.push_back({s.blue, "brightness", std::to_string(c[2])});
++        if (!s.global.empty()) out.push_back({s.global, "brightness", "1"});
++    }
++    if (!s.rgb.empty()) {
++        out.push_back({s.rgb, "multi_intensity",
++                       std::to_string(c[0]) + " " + std::to_string(c[1]) + " " + std::to_string(c[2])});
++        out.push_back({s.rgb, "brightness", std::to_string(kRgbBrightness)});
++    }
++    return out;
++}
++
++// ---- where a pad's LEDs are ----
++
++inline bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'); }
++
++// A HID device's sysfs name: "0005:054C:0CE6.0003" (bus:vendor:product.instance, hex).
++inline bool isHidDeviceName(std::string_view n) {
++    if (n.size() != 19 || n[4] != ':' || n[9] != ':' || n[14] != '.') return false;
++    for (size_t i = 0; i < n.size(); ++i) {
++        if (i == 4 || i == 9 || i == 14) continue;
++        if (!isHex(n[i])) return false;
++    }
++    return true;
++}
++
++// A USB device's sysfs name: "1-1", "3-1.4.2" (bus-port[.port...]); not an interface ("1-1:1.0"), not
++// a root hub ("usb1").
++inline bool isUsbDeviceName(std::string_view n) {
++    const size_t dash = n.find('-');
++    if (n.empty() || dash == 0 || dash == std::string_view::npos || dash + 1 >= n.size()) return false;
++    for (char c : n) {
++        if (!((c >= '0' && c <= '9') || c == '-' || c == '.')) return false;
++    }
++    return true;
++}
++
++// The directories whose leds/ may hold a pad's LEDs, nearest first, from its event node's real sysfs
++// path (/sys/devices/.../inputN/eventM): the input device, then each parent up to and including the
++// pad's own HID device or USB device, never past /sys/devices and never more than six. The first
++// leds/ with names classifyLeds knows is the pad's (as EventHub looks for the first leds/ going up),
++// so a hub's or another device's LEDs are never reached.
++inline std::vector<std::string> ledSearchDirs(std::string_view eventSysPath) {
++    std::vector<std::string> out;
++    std::string p(eventSysPath);
++    while (p.size() > 1 && p.back() == '/') p.pop_back();
++    size_t cut = p.rfind('/');
++    if (cut == std::string::npos || cut == 0) return out;
++    p.resize(cut);  // the input device
++    while (out.size() < 6 && p.size() > 1 && p != "/sys/devices" && p != "/sys") {
++        out.push_back(p);
++        cut = p.rfind('/');
++        const std::string_view base = std::string_view(p).substr(cut == std::string::npos ? 0 : cut + 1);
++        if (isHidDeviceName(base) || isUsbDeviceName(base)) break;
++        if (cut == std::string::npos || cut == 0) break;
++        p.resize(cut);
++    }
++    return out;
++}
++
++// ---- the sysfs side (root on both builds: padd, gammapad) ----
++
++// The names in dir, sorted; empty when it cannot be read.
++inline std::vector<std::string> listNames(const std::string& dir) {
++    std::vector<std::string> out;
++    DIR* d = opendir(dir.c_str());
++    if (!d) return out;
++    while (struct dirent* e = readdir(d)) {
++        const std::string n = e->d_name;
++        if (n != "." && n != "..") out.push_back(n);
++    }
++    closedir(d);
++    std::sort(out.begin(), out.end());
++    return out;
++}
++
++// The real sysfs path of an event node ("event8") under sysDir (normally /sys): its
++// class/input/eventN link resolved; "" when it cannot be.
++inline std::string eventSysPath(const std::string& sysDir, const std::string& event) {
++    char real[PATH_MAX];
++    if (!realpath((sysDir + "/class/input/" + event).c_str(), real)) return "";
++    return real;
++}
++
++// The pad's LEDs, from its event node's real sysfs path; *ledsDir: the leds/ directory they are in.
++// Empty when it has none (an Xbox One pad, a pad whose driver registers none, a kernel built without
++// them).
++inline LedSet findLeds(const std::string& eventSysPathText, std::string* ledsDir) {
++    for (const std::string& dir : ledSearchDirs(eventSysPathText)) {
++        const std::string leds = dir + "/leds";
++        LedSet s = classifyLeds(listNames(leds));
++        if (s.empty()) continue;
++        if (ledsDir) *ledsDir = leds;
++        return s;
++    }
++    if (ledsDir) ledsDir->clear();
++    return LedSet{};
++}
++
++// Writes the files; returns how many writes failed (0: all done). *firstError: the first failure's
++// path. A pad gone midway fails its writes, which does no harm.
++inline int writeLeds(const std::string& ledsDir, const std::vector<LedWrite>& writes, std::string* firstError) {
++    int failed = 0;
++    for (const LedWrite& w : writes) {
++        const std::string path = ledsDir + "/" + w.led + "/" + w.file;
++        bool ok = false;
++        if (FILE* f = fopen(path.c_str(), "w")) {
++            ok = fputs(w.value.c_str(), f) >= 0;
++            ok = (fclose(f) == 0) && ok;
++        }
++        if (!ok) {
++            if (failed == 0 && firstError) *firstError = path;
++            ++failed;
++        }
++    }
++    return failed;
++}
++
++// Lights a pad as player: finds its LEDs and writes them. Returns the writes made (empty: the pad has
++// no LEDs this header knows); *failed: how many of them failed.
++inline std::vector<LedWrite> showPlayer(const std::string& eventSysPathText, int player, int* failed,
++                                        std::string* firstError) {
++    std::string dir;
++    const LedSet s = findLeds(eventSysPathText, &dir);
++    std::vector<LedWrite> w = ledWrites(s, player);
++    const int f = w.empty() ? 0 : writeLeds(dir, w, firstError);
++    if (failed) *failed = f;
++    return w;
++}
++
++}  // namespace padlights
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
+new file mode 100644
+index 00000000000..2534a8fad15
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
+@@ -0,0 +1,256 @@
++// Merge Controllers and player numbers (docs/linux/controls.md 4.7 and 4.11; the owner's OA-76 Q1 and
++// OA-77): which pads are player 1, and which player every other pad is. Header only and plain C++, so
++// Nano (the External Controllers sub-section, the legacy Settings tree's Gamepad > External
++// Controllers page (OA-77; the owner's 2026-12-06 answer) and their Merge Controllers row),
++// thimsy-padd on Linux and gammapad on Android share one rule (OA-72, OA-73), held to the same cases
++// (test/fixtures/players/cases.json).
++//
++// The owner (OA-76 Q1): "only the first controller is player 1 along with the built in controls. The
++// rest are players 2 - N." And (OA-77): "The numbers should be assigned once", "Merging happens any
++// time a controller is attached", and the numbers can be reassigned in an External Controllers
++// sub-section of the Quick Menu's controller section. So:
++//   - Merge Controllers on (the default, in every display mode: handheld, Docked, Dual Screen and
++//     Mirror alike): the built-in controls and one external controller together are player 1 (both
++//     drive player 1's one pad); every other external controller is its own player, 2 and up.
++//   - Merge Controllers off: the built-in controls are player 1 alone, and every external controller
++//     is its own player from 2.
++//   - Numbers are assigned once: a controller takes its number when it connects and keeps it until it
++//     disconnects. Nothing renumbers on its own: unplugging player 1's controller promotes nobody, and
++//     unplugging any other leaves a gap. A freed number stays free until a controller connects, which
++//     takes the lowest free number: 1 too, with merge on and no external controller holding it (so a
++//     pad plugged back in returns to player 1), else the lowest of 2 or more.
++//   - Reassignment (the External Controllers sub-section; reassigned and PlayerPlan::assign): the
++//     player gives a controller any number from 1 (merge on) or 2 (merge off) to kMaxPlayers. A
++//     number another controller holds is swapped: that one takes the chosen controller's old number.
++//     It lasts while the controller stays connected; a controller that reconnects is a new arrival.
++//   - Merge turned off: the controller that was player 1 takes the lowest free number of 2 or more;
++//     nobody else moves. Merge turned on: the controller that was player 1 when it was turned off, if
++//     it is still connected, else the earliest connected one, joins player 1, and its own number is
++//     freed; nobody else moves.
++//   - A moved controller is an Unmirror (or Unmerge) of its old place then a Mirror (or Merge) of its
++//     new one, so the caller recreates its own device (padd: its mirror, with the number in its phys;
++//     gammapad, after the AOSP job: its virtual device). Every place is given up before any is taken,
++//     so a Mirror's number is always free when it comes.
++// The Merge Controllers setting is one key, kMergeKey, on unless set to 0 (OA-77 F3). OA-76's
++// persist.gammaos.gamepad.merge.docked and .handheld were never shipped and are gone; the older
++// persist.gammaos.gamepad.merge (the row gammapad only logged) stays retired: nothing reads it, so a
++// value an older build left there does not count.
++#pragma once
++
++#include <algorithm>
++#include <map>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace android {
++namespace padmerge {
++
++// Merge Controllers ("1" on, "0" off; unset: on). Name proposed (OA-77 F3), after the External
++// Controllers sub-section it lives in.
++inline constexpr const char* kMergeKey = "persist.gammaos.gamepad.merge_external";
++inline constexpr bool kMergeDefault = true;
++// The highest number the External Controllers sub-section offers: thimsy-padd publishes this many
++// players' keys (thimsy/padd_protocol.h's kMaxPublishedPlayers, which padd checks it against). A
++// controller that arrives past it still takes the next number.
++inline constexpr int kMaxPlayers = 8;
++
++// A stored switch: 1/0, true/false, on/off, yes/no, y/n; anything else (unset) is def.
++inline bool boolValue(std::string_view v, bool def) {
++    if (v == "0" || v == "n" || v == "no" || v == "false" || v == "off") return false;
++    if (v == "1" || v == "y" || v == "yes" || v == "true" || v == "on") return true;
++    return def;
++}
++
++// Whether the pads merge now. get: a store read (the key's value, "" when unset).
++template <class Get>
++bool mergeOn(Get&& get) {
++    return boolValue(std::string(get(std::string(kMergeKey))), kMergeDefault);
++}
++
++// The lowest number the External Controllers sub-section offers: 1 with merge on (joined with the
++// built-in controls), 2 with it off (the built-in controls are player 1 alone).
++inline int firstChoice(bool merge) { return merge ? 1 : 2; }
++
++// A reassignment: players holds every connected external controller's number (its id, the caller's
++// handle, to its number; 1 for the one joined with the built-in controls). Returns the numbers after
++// `id` takes `player`, the controller that held `player` (if any) taking id's old number. Nothing
++// (no change) for an unknown id, a number outside firstChoice(merge) to kMaxPlayers, or the number
++// it has. Pure: PlayerPlan::assign makes its changes from it, and Nano shows its answer at once.
++inline std::optional<std::map<int, int>> reassigned(const std::map<int, int>& players, int id, int player,
++                                                     bool merge) {
++    auto self = players.find(id);
++    if (self == players.end() || player < firstChoice(merge) || player > kMaxPlayers) return std::nullopt;
++    const int old = self->second;
++    if (old == player) return std::nullopt;
++    std::map<int, int> out = players;
++    for (auto& p : out) {
++        if (p.second == player) p.second = old;
++    }
++    out[id] = player;
++    return out;
++}
++
++// The players of the external pads, as pads come, go, are reassigned and the switch changes. An
++// external pad is known by the caller's id (any int; padd: its slot, gammapad: its fd). Pure.
++class PlayerPlan {
++ public:
++    static constexpr int kBuiltIn = 1;  // the built-in pad's number, and the merged pad's
++
++    // What the caller does, in the order given: Mirror gives the pad its own player (padd: its mirror,
++    // with the number in its phys); Unmirror takes it away; Merge feeds the pad into player 1's pad
++    // (padd: Thimsy Gamepad; gammapad: its virtual pad); Unmerge takes it out again.
++    struct Change {
++        enum class Kind { Mirror, Unmirror, Merge, Unmerge };
++        Kind kind = Kind::Mirror;
++        int id = -1;
++        int player = 0;  // Mirror, Unmirror: the pad's own number; Merge, Unmerge: kBuiltIn
++        bool operator==(const Change& o) const { return kind == o.kind && id == o.id && player == o.player; }
++    };
++
++    bool merge() const { return merge_; }
++    // The merged pad, if any.
++    std::optional<int> merged() const { return merged_; }
++    // A pad's player: kBuiltIn for the merged pad, its own number otherwise, 0 for an unknown id.
++    int playerOf(int id) const {
++        if (merged_ && *merged_ == id) return kBuiltIn;
++        auto it = number_.find(id);
++        return it == number_.end() ? 0 : it->second;
++    }
++    // The pads connected, earliest first.
++    const std::vector<int>& order() const { return order_; }
++    bool has(int id) const { return std::find(order_.begin(), order_.end(), id) != order_.end(); }
++    // Every connected pad's player (id to number), as reassigned takes them.
++    std::map<int, int> players() const {
++        std::map<int, int> out = number_;
++        if (merged_) out[*merged_] = kBuiltIn;
++        return out;
++    }
++
++    // A pad connected: the lowest free number, player 1 included while merge is on and no pad is
++    // merged. An id already known changes nothing.
++    std::vector<Change> arrive(int id) {
++        std::vector<Change> out;
++        if (has(id)) return out;
++        order_.push_back(id);
++        if (merge_ && !merged_) {
++            merged_ = id;
++            out.push_back({Change::Kind::Merge, id, kBuiltIn});
++        } else {
++            const int n = lowestFree();
++            number_[id] = n;
++            out.push_back({Change::Kind::Mirror, id, n});
++        }
++        return out;
++    }
++
++    // A pad went away (unplugged, or its node failed): its place is free. Nobody else moves.
++    std::vector<Change> leave(int id) {
++        std::vector<Change> out;
++        auto at = std::find(order_.begin(), order_.end(), id);
++        if (at == order_.end()) return out;
++        order_.erase(at);
++        if (lastMerged_ && *lastMerged_ == id) lastMerged_.reset();
++        if (merged_ && *merged_ == id) {
++            merged_.reset();
++            out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
++            return out;
++        }
++        auto it = number_.find(id);
++        if (it != number_.end()) {
++            out.push_back({Change::Kind::Unmirror, id, it->second});
++            number_.erase(it);
++        }
++        return out;
++    }
++
++    // Merge Controllers turned on or off (the player's row). Off: the merged pad takes the lowest free
++    // number of 2 or more. On: the pad that was merged when it was turned off, if still connected,
++    // else the earliest connected pad, is merged and frees its number. Nobody else moves.
++    std::vector<Change> setMerge(bool on) {
++        std::vector<Change> out;
++        if (on == merge_) return out;
++        merge_ = on;
++        if (on) {
++            if (order_.empty()) return out;
++            const int id = lastMerged_ && has(*lastMerged_) ? *lastMerged_ : order_.front();
++            lastMerged_.reset();
++            auto it = number_.find(id);
++            if (it != number_.end()) {
++                out.push_back({Change::Kind::Unmirror, id, it->second});
++                number_.erase(it);
++            }
++            merged_ = id;
++            out.push_back({Change::Kind::Merge, id, kBuiltIn});
++        } else if (merged_) {
++            const int id = *merged_;
++            merged_.reset();
++            lastMerged_ = id;
++            out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
++            const int n = lowestFree();
++            number_[id] = n;
++            out.push_back({Change::Kind::Mirror, id, n});
++        }
++        return out;
++    }
++
++    // The player gives pad `id` the number `player` (reassigned's rule): the pad that held it takes
++    // id's old number. Both give up their places first (id's first), then take their new ones (id's
++    // first). Nothing for a reassignment the rule refuses.
++    std::vector<Change> assign(int id, int player) {
++        std::vector<Change> out;
++        const std::map<int, int> before = players();
++        if (!reassigned(before, id, player, merge_)) return out;
++        const int old = before.at(id);
++        std::optional<int> other;  // the pad that held `player`
++        for (const auto& p : before) {
++            if (p.first != id && p.second == player) other = p.first;
++        }
++        auto giveUp = [&](int pad, int number) {
++            if (number == kBuiltIn) {
++                merged_.reset();
++                out.push_back({Change::Kind::Unmerge, pad, kBuiltIn});
++            } else {
++                number_.erase(pad);
++                out.push_back({Change::Kind::Unmirror, pad, number});
++            }
++        };
++        auto take = [&](int pad, int number) {
++            if (number == kBuiltIn) {
++                merged_ = pad;
++                out.push_back({Change::Kind::Merge, pad, kBuiltIn});
++            } else {
++                number_[pad] = number;
++                out.push_back({Change::Kind::Mirror, pad, number});
++            }
++        };
++        giveUp(id, old);
++        if (other) giveUp(*other, player);
++        take(id, player);
++        if (other) take(*other, old);
++        return out;
++    }
++
++    // The lowest number of 2 or more no pad has.
++    int lowestFree() const {
++        int n = kBuiltIn + 1;
++        for (;;) {
++            bool taken = false;
++            for (const auto& p : number_) taken = taken || p.second == n;
++            if (!taken) return n;
++            ++n;
++        }
++    }
++
++ private:
++    bool merge_ = kMergeDefault;
++    std::vector<int> order_;         // connected pads, earliest first
++    std::map<int, int> number_;      // an unmerged pad's own number (2 or more)
++    std::optional<int> merged_;      // the pad merged into player 1, while merge_ is on
++    std::optional<int> lastMerged_;  // the pad merged when merge was last turned off, while connected
++};
++
++}  // namespace padmerge
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 new file mode 100644
 index 00000000000..59f26f5e6cb
@@ -1392,10 +1989,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..976de4e4454
+index 00000000000..fe9dff5d82f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1077 @@
+@@ -0,0 +1,1083 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2162,6 +2759,12 @@ index 00000000000..976de4e4454
 +    // it needs the overlay on the bottom panel's lease while a game holds the top (DUAL-PANEL-b;
 +    // DECISIONS.md CU-DUAL-PANEL-3).
 +    ControlCenter,
++    // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
++    // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
++    // sys.gammaos.nano.force_orientation). The firmware: WindowManagerService reads the key.
++    // Linux: the app-orientation marker, installed by the package that turns the output (parity
++    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
++    AppOrientation,
 +    Count                // not a capability: how many there are
 +};
 +

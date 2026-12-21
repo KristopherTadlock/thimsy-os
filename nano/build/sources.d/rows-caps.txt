@@ -1,0 +1,5 @@
+# ROWS (parity plan item 6, CU-ROWS): rows shown only where their backend is in the image. The rules
+# are NanoMenuRowRules.h (header only); the test holds the five row gates and the Home Categories
+# rules for a category the platform leaves no row.
+[test-unit]
+test/unit/menu_rows_caps_test.cpp

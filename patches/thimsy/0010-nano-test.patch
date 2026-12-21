@@ -5896,6 +5896,192 @@ index 00000000000..8e87dfe26d6
 +    EXPECT_EQ(f.follow(false), nullptr);
 +    EXPECT_STREQ(f.follow(true), "1");     // opened again
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp
+new file mode 100644
+index 00000000000..8406d06540d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp
+@@ -0,0 +1,180 @@
++// Rows show only where their backend is in the image (Linux parity plan item 6; NanoMenuRowRules.h;
++// docs/linux/DECISIONS.md CU-ROWS-1 to 3): the five row gates with each capability false and with
++// all true (the firmware's answers: Android unchanged), Quick Resume's stored switch, and the Home
++// Categories rules for a category the platform leaves no row. Plain C++: also built and run on the host.
++
++#include <gtest/gtest.h>
++
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "NanoMenuRowRules.h"
++
++using namespace android::menurows;
++
++namespace {
++
++// RowCaps with every capability true but the one named false ("" for all true).
++RowCaps capsWithout(const std::string& off) {
++    RowCaps c;
++    if (off == "QuickResume") c.quickResume = false;
++    if (off == "KeepRunning") c.keepRunning = false;
++    if (off == "WebBrowser") c.webBrowser = false;
++    if (off == "AppOrientation") c.appOrientation = false;
++    if (off == "SlideSwitch") c.slideSwitch = false;
++    return c;
++}
++
++const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch"};
++
++// The Home Categories order as mCatOrder holds it: id, Shown.
++using Order = std::vector<std::pair<std::string, bool>>;
++
++// Whether the entry at i is platform-empty, for a set of ids.
++struct EmptyIds {
++    const Order& order;
++    std::vector<std::string> ids;
++    bool operator()(int i) const {
++        for (const std::string& id : ids)
++            if (order[i].first == id) return true;
++        return false;
++    }
++};
++
++}  // namespace
++
++// ---- The row gates ----
++
++// The firmware answers true for every capability: every gated row shows, as before.
++TEST(MenuRowsCaps, AllCapsShowEveryRow) {
++    const RowCaps all;
++    for (const char* row : {"Quick Resume", "Internet Browser", "Internet Search", "Default Browser"})
++        EXPECT_TRUE(featureRowShown(row, all)) << row;
++    EXPECT_TRUE(quickResumeSwitchShown(all));
++    EXPECT_TRUE(keepRunningOffered(all));
++    EXPECT_TRUE(backgroundKept(true, all));
++    EXPECT_TRUE(appOrientationRowShown(true, all));
++    EXPECT_TRUE(slideBehaviourShown(false, all));
++    EXPECT_TRUE(browserActions(all));
++    EXPECT_TRUE(quickResumeOn(true, all));
++}
++
++// Without Cap::QuickResume: Game Settings' row, Quick Menu > Device's row, R1 and the indicator go.
++TEST(MenuRowsCaps, QuickResumeRowsNeedTheCap) {
++    const RowCaps c = capsWithout("QuickResume");
++    EXPECT_FALSE(featureRowShown("Quick Resume", c));
++    EXPECT_FALSE(quickResumeSwitchShown(c));
++    // Only its rows: the browser rows stay.
++    EXPECT_TRUE(featureRowShown("Internet Browser", c));
++}
++
++// Without Cap::QuickResume the stored switch is ignored: on (the default) reads off, so no launch
++// primes a resume and the boot resume does not run; the stored value is not rewritten here.
++TEST(MenuRowsCaps, QuickResumeStoredSwitchIgnoredWithoutTheCap) {
++    EXPECT_FALSE(quickResumeOn(true, capsWithout("QuickResume")));
++    EXPECT_FALSE(quickResumeOn(false, capsWithout("QuickResume")));
++    EXPECT_TRUE(quickResumeOn(true, RowCaps{}));
++    EXPECT_FALSE(quickResumeOn(false, RowCaps{}));   // the user's Off still wins with the Cap
++}
++
++// Without Cap::KeepRunning: the option is not offered and a listed app is not kept.
++TEST(MenuRowsCaps, KeepRunningNeedsTheCap) {
++    const RowCaps c = capsWithout("KeepRunning");
++    EXPECT_FALSE(keepRunningOffered(c));
++    EXPECT_FALSE(backgroundKept(true, c));   // a stale background_pkgs from an Android card
++    EXPECT_FALSE(backgroundKept(false, RowCaps{}));   // not listed: closed, as before
++}
++
++// Without Cap::WebBrowser: the three Network rows go and launchUrl / the chooser do nothing.
++TEST(MenuRowsCaps, BrowserRowsNeedTheCap) {
++    const RowCaps c = capsWithout("WebBrowser");
++    for (const char* row : {"Internet Browser", "Internet Search", "Default Browser"})
++        EXPECT_FALSE(featureRowShown(row, c)) << row;
++    EXPECT_FALSE(browserActions(c));
++    EXPECT_TRUE(featureRowShown("Quick Resume", c));
++}
++
++// Without Cap::AppOrientation: neither Screen Orientation row; with it, only over an app.
++TEST(MenuRowsCaps, AppOrientationNeedsTheCapAndAnApp) {
++    EXPECT_FALSE(appOrientationRowShown(true, capsWithout("AppOrientation")));
++    EXPECT_FALSE(appOrientationRowShown(false, RowCaps{}));
++}
++
++// Slide Behaviour needs both: no_slide unset and Cap::SlideSwitch.
++TEST(MenuRowsCaps, SlideBehaviourNeedsNoSlideUnsetAndTheCap) {
++    EXPECT_FALSE(slideBehaviourShown(false, capsWithout("SlideSwitch")));
++    EXPECT_FALSE(slideBehaviourShown(true, RowCaps{}));
++    EXPECT_FALSE(slideBehaviourShown(true, capsWithout("SlideSwitch")));
++}
++
++// Each capability false hides only its own rows.
++TEST(MenuRowsCaps, EachCapHidesOnlyItsRows) {
++    for (const char* off : kCaps) {
++        const RowCaps c = capsWithout(off);
++        const std::string o = off;
++        EXPECT_EQ(featureRowShown("Quick Resume", c), o != "QuickResume") << off;
++        EXPECT_EQ(quickResumeSwitchShown(c), o != "QuickResume") << off;
++        EXPECT_EQ(featureRowShown("Internet Search", c), o != "WebBrowser") << off;
++        EXPECT_EQ(keepRunningOffered(c), o != "KeepRunning") << off;
++        EXPECT_EQ(appOrientationRowShown(true, c), o != "AppOrientation") << off;
++        EXPECT_EQ(slideBehaviourShown(false, c), o != "SlideSwitch") << off;
++        // A row no capability gates always shows.
++        EXPECT_TRUE(featureRowShown("System Information", c)) << off;
++    }
++    EXPECT_TRUE(featureRowShown(nullptr, capsWithout("WebBrowser")));
++}
++
++// ---- Home Categories ----
++
++// Network is platform-empty only when every row is gone; one row left keeps it.
++TEST(MenuRowsCaps, NetworkEmptyOnlyWhenEveryRowIsGone) {
++    EXPECT_TRUE(catPlatformEmpty("network", 3, [](int) { return false; }));
++    EXPECT_FALSE(catPlatformEmpty("network", 3, [](int i) { return i == 2; }));
++    EXPECT_FALSE(catPlatformEmpty("network", 3, [](int i) { return i == 0; }));
++    // A category with no static rows is never platform-empty.
++    EXPECT_FALSE(catPlatformEmpty("network", 0, [](int) { return false; }));
++    EXPECT_FALSE(catPlatformEmpty(nullptr, 3, [](int) { return false; }));
++}
++
++// Game, music, photo and video get runtime rows: never platform-empty, even with no static row left.
++TEST(MenuRowsCaps, RuntimeRowCategoriesNeverEmpty) {
++    for (const char* id : {"game", "music", "photo", "video"})
++        EXPECT_FALSE(catPlatformEmpty(id, 4, [](int) { return false; })) << id;
++    EXPECT_TRUE(catPlatformEmpty("settings", 4, [](int) { return false; }));
++}
++
++// An unlisted (platform-empty) category does not count as a visible column, Shown or not.
++TEST(MenuRowsCaps, UnlistedCategoryIsNotAVisibleColumn) {
++    const Order order = {{"game", false}, {"network", true}, {"settings", true}};
++    const auto shown = [&](int i) { return order[i].second; };
++    EXPECT_EQ(visibleColumns((int)order.size(), shown, EmptyIds{order, {}}), 2);
++    EXPECT_EQ(visibleColumns((int)order.size(), shown, EmptyIds{order, {"network"}}), 1);
++    // Only Network Shown and it unlisted: no column (buildPs3Cats' anti-lockout forces Game).
++    const Order lone = {{"game", false}, {"network", true}};
++    EXPECT_EQ(visibleColumns((int)lone.size(), [&](int i) { return lone[i].second; },
++                             EmptyIds{lone, {"network"}}), 0);
++}
++
++// Reorder steps over an unlisted category both ways and stops at either end.
++TEST(MenuRowsCaps, ReorderStepsOverAnUnlistedCategory) {
++    const Order order = {{"game", true}, {"network", true}, {"settings", true}, {"video", true}};
++    const EmptyIds net{order, {"network"}};
++    const int n = (int)order.size();
++    EXPECT_EQ(reorderTarget(n, 0, +1, net), 2);    // Game down: past Network to Settings
++    EXPECT_EQ(reorderTarget(n, 2, -1, net), 0);    // Settings up: past Network to Game
++    EXPECT_EQ(reorderTarget(n, 2, +1, net), 3);    // a listed neighbour: the next index
++    EXPECT_EQ(reorderTarget(n, 0, -1, net), -1);   // the top: no move
++    EXPECT_EQ(reorderTarget(n, 3, +1, net), -1);   // the bottom: no move
++    // Nothing unlisted: the neighbour, as before.
++    const EmptyIds none{order, {}};
++    EXPECT_EQ(reorderTarget(n, 0, +1, none), 1);
++    EXPECT_EQ(reorderTarget(n, 2, -1, none), 1);
++    // Only unlisted entries beyond: no move.
++    const Order tail = {{"game", true}, {"network", true}};
++    EXPECT_EQ(reorderTarget((int)tail.size(), 0, +1, EmptyIds{tail, {"network"}}), -1);
++    // Out of range and a zero step: no move.
++    EXPECT_EQ(reorderTarget(n, -1, +1, none), -1);
++    EXPECT_EQ(reorderTarget(n, n, -1, none), -1);
++    EXPECT_EQ(reorderTarget(n, 1, 0, none), -1);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_fs.h b/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_fs.h
 new file mode 100644
 index 00000000000..b6040fd9fda

@@ -774,6 +774,7 @@
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
+    "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMonitorMode.h",
     "nano:NanoMoveGate.h",
@@ -5686,6 +5687,7 @@
   "test/host/headless/tests/fake_settings_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoMenuRowRules.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:platform/firmware/Capabilities.h",
@@ -6623,6 +6625,12 @@
     "nano:NanoMenuSysRules.h",
     "nano:NanoPadTransform.h",
     "nano:platform/seams/PerfMode.h"
+   ]
+  },
+  "test/unit/menu_rows_caps_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuRowRules.h"
    ]
   },
   "test/unit/nano_test_fs.h": {
@@ -10512,6 +10520,12 @@
    "needs": {}
   },
   "test/unit/menu_a_sys_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/menu_rows_caps_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
