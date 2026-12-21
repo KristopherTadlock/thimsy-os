@@ -6,6 +6,7 @@
 
 #include "shade/ShadeCompile.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -32,6 +33,8 @@ class FakeIo : public ShadeIo {
     std::map<std::string, std::string> props;
     std::map<std::string, std::string> links;  // canonical() of a path that is not itself canonical
     std::vector<CompileJob> spawned;
+    std::vector<std::string> dirs;  // makeDir's folders; a write into .params needs its folder made
+    std::vector<std::string> nonRegular;  // exists(), but readFile/statFile say no (a folder)
     bool spawnWorks = true;
 
     void put(const std::string& path, const std::string& data, long long mtimeNs = 100 * kSec) {
@@ -61,10 +64,18 @@ class FakeIo : public ShadeIo {
         return true;
     }
     bool writeFile(const std::string& path, const std::string& data) override {
+        const size_t slash = path.rfind('/');
+        if (slash != std::string::npos && path.compare(0, slash, std::string(kUser) + "/" + GS_OVERRIDE_DIR) == 0 &&
+            std::find(dirs.begin(), dirs.end(), path.substr(0, slash)) == dirs.end())
+            return false;  // the folder was never made, as on a real file system
         put(path, data, 200 * kSec);
         return true;
     }
+    bool exists(const std::string& path) override {
+        return has(path) || std::find(nonRegular.begin(), nonRegular.end(), path) != nonRegular.end();
+    }
     void removeFile(const std::string& path) override { files.erase(path); }
+    void makeDir(const std::string& path) override { dirs.push_back(path); }
     std::string canonical(const std::string& path) override {
         auto l = links.find(path);
         if (l != links.end()) return l->second;
@@ -95,6 +106,17 @@ std::string indexPath(const std::string& preset) {
     char name[SB_KEY_HEX + 1];
     sb_path_name(preset.c_str(), name);
     return std::string(kCache) + "/index/" + name;
+}
+
+// The preset's override file (9.6): GammaShader/.params/<the index's name>.ovr.
+std::string overridePath(const std::string& preset) {
+    char name[SB_KEY_HEX + 1];
+    sb_path_name(preset.c_str(), name);
+    return std::string(kUser) + "/" + GS_OVERRIDE_DIR + "/" + name + GS_OVERRIDE_EXT;
+}
+
+std::string overrideText(const std::string& preset, const std::string& params) {
+    return "thimsy-overrides 1\npreset " + preset + "\n" + params;
 }
 
 std::string manifest(const char* target = "surface", const char* from = "default") {
@@ -362,6 +384,109 @@ TEST(ShadeCompile, ACachedBundleIsPublishedWithoutACompile) {
     EXPECT_FALSE(io.has(std::string(kUser) + "/" + kErrorFile));
 }
 
+TEST(ShadeCompile, TheSavedValuesAreInPlaceBeforeTheBundleIsPublished) {
+    // Boot with a custom preset on (9.6): its override file's values replace whatever
+    // .shader_params held (another preset's, an unconfirmed slider's), before the key is published.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.75\n"));
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.10\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\n");
+}
+
+TEST(ShadeCompile, ABadOverrideFileMeansThePresetsOwnValues) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    // Another preset's file copied over this one's name: no overrides, never a part of them.
+    io.put(overridePath(kPreset), overrideText("/user/GammaShader/crt/other.slangp", "param CURV 0.75\n"));
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.10\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+}
+
+TEST(ShadeCompile, AnOverridePathsFolderIsABadFileNotAMigration) {
+    // A folder where the override file would be: there but not a file, so no overrides and
+    // .shader_params is emptied, never migrated into a place that cannot hold the file.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.nonRegular.push_back(overridePath(kPreset));
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+    EXPECT_TRUE(io.dirs.empty());
+}
+
+TEST(ShadeCompile, TheFirstStartMigratesShaderParamsIntoTheOverrideFile) {
+    // No override file yet: .shader_params holds this preset's values from before it existed.
+    // The one that differs from the preset's own (the meta the reuse just wrote: CURV 0.5) is
+    // saved; .shader_params is left as it is, and the next start reads the override file back.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\nGONE=3.0\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_EQ(io.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
+    EXPECT_EQ(io.dirs, std::vector<std::string>{std::string(kUser) + "/" + GS_OVERRIDE_DIR});
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\nGONE=3.0\n");
+    // And the values are named as this preset's, so a later change of preset cannot migrate them.
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE),
+              std::string(kPreset) + "\n");
+    // Nothing differs: no file is written and .shader_params is emptied, so it is not retried.
+    FakeIo io2;
+    customOn(io2);
+    cached(io2, kKeyA);
+    io2.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.50\n");
+    ShadeLauncher l2(io2, config());
+    l2.moment(Moment::Boot, true);
+    EXPECT_FALSE(io2.has(overridePath(kPreset)));
+    EXPECT_EQ(io2.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+    EXPECT_EQ(io2.text(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE),
+              std::string(kPreset) + "\n");
+}
+
+TEST(ShadeCompile, AnotherPresetsValuesAreNeverMigratedIntoThisOne) {
+    // The preset was changed by a route that does not write .shader_params (the Settings tree's
+    // shader_custom_preset row, a restored backup): the values still hold the previous preset's
+    // CURV, named as its, and this preset has no override file. That is not the migration's
+    // first start: nothing is saved into this preset's file, and its own values stand.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\n");
+    io.put(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE,
+           "/user/GammaShader/crt/other.slangp\n");
+    ShadeLauncher l(io, config());
+    l.moment(Moment::PresetPicked, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_FALSE(io.has(overridePath(kPreset)));
+    EXPECT_TRUE(io.dirs.empty());
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "");
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE),
+              std::string(kPreset) + "\n");
+    // Named as this preset's, the same values are its to migrate (set before its override file
+    // existed, or left by a slider whose confirm never saved them).
+    FakeIo io2;
+    customOn(io2);
+    cached(io2, kKeyA);
+    io2.put(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE, "CURV=0.75\n");
+    io2.put(std::string(kUser) + "/" + GS_PARAM_VALUES_PRESET_FILE, std::string(kPreset) + "\n");
+    ShadeLauncher l2(io2, config());
+    l2.moment(Moment::Boot, true);
+    EXPECT_EQ(io2.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
+}
+
 TEST(ShadeCompile, AnUncachedPresetCompilesThenPublishes) {
     FakeIo io;
     customOn(io);
@@ -388,6 +513,21 @@ TEST(ShadeCompile, AnUncachedPresetCompilesThenPublishes) {
     EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
     EXPECT_EQ(io.props[kCompileKey], "ok");
     EXPECT_EQ(io.props[kTargetNowKey], "surface");
+}
+
+TEST(ShadeCompile, ACompileThatEndsPutsTheSavedValuesInPlaceToo) {
+    FakeIo io;
+    customOn(io);
+    io.put(kPreset, "shaders = 1\n");
+    io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.75\n"));
+    ShadeLauncher l(io, config());
+    l.moment(Moment::PresetPicked, true);
+    ASSERT_EQ(io.spawned.size(), 1u);
+    cached(io, kKeyB);  // shaderc's bundle and index, as in AnUncachedPresetCompilesThenPublishes
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
+    EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\n");
 }
 
 TEST(ShadeCompile, ANewCompilerCompilesTheCachedPresetAtBootOnce) {

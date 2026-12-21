@@ -67,13 +67,14 @@ enum SlotKind {
     SLOT_SEEDLESSDS,      // /data/data/com.seedlessds.app/files/SeedlessDS/system
     SLOT_MAME4DROID,      // Android/data/com.seleuco.mame4d2024/files/roms (in Nano's -rompath for it)
     SLOT_HAKUX_C,         // /data/data/com.rfandango.haku_x/files/native/hdd/Partition2 (the emulated C: drive)
+    SLOT_YABA2,           // /data/data/org.devmiyax.yabasanshioro2/files/bios (YabaSanshiro 2's own BIOS folder)
     SLOT_KIND_COUNT
 };
 
 // Slot flags.
 enum {
     SLOTF_SATURN_SEL = 1,   // the saturn_bios.bin spare name: only for Japan, or when no other Saturn BIOS is there
-    SLOTF_SELECT = 2,       // the emulator has one selection (ARMSX2 bios pref): recommended region first
+    SLOTF_SELECT = 2,       // the emulator has one selection (ARMSX2's and YabaSanshiro 2's BIOS setting): recommended region first
     SLOTF_IF_ABSENT = 4,    // name-matched: install only when the target does not exist
     SLOTF_PREF_64DD = 8,    // M64Plus FZ: set japanIdlPath64dd when empty
     SLOTF_PAL = 16,         // MATCH_GCIPL: only for an IPL whose header says PAL

@@ -125,6 +125,12 @@ bool appPrefsRead(const std::string& path, std::string* out, const std::string& 
 // Owned like its folder, the old file's mode; the .bak SharedPreferences would
 // restore removed; restorecon through run (when set).
 bool appFileWrite(const std::string& path, const std::string& text, const RunFn& run, const std::string& root = std::string());
+// romseed53-7: makes it as appFileWrite does, only where neither it nor its .bak is there; the temp file is moved
+// into place only while the name is still free (moveIntoPlaceIfFree), so a file the app saves meanwhile is kept.
+bool appFileCreate(const std::string& path, const std::string& text, const RunFn& run, const std::string& root = std::string());
+// Renames from to to in the folder dfd only while to does not exist (RENAME_NOREPLACE, or a hard link where the
+// file system has no such rename); false and nothing moved when it does.
+bool moveIntoPlaceIfFree(int dfd, const std::string& from, const std::string& to);
 
 }  // namespace nanobios
 }  // namespace android

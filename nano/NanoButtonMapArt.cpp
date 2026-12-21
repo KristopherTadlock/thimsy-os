@@ -76,6 +76,19 @@ Palette paletteMinima() {
     return p;
 }
 
+std::string chipLabel(const std::string& label, size_t chars) {
+    size_t i = 0, n = 0;
+    while (i < label.size() && n < chars) {
+        const unsigned char c = (unsigned char)label[i];
+        i += c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+        n++;
+    }
+    if (i >= label.size()) return label;
+    std::string out = label.substr(0, i);
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out + "\xE2\x80\xA6";
+}
+
 // ---- scenes ----
 
 Scene sceneFor(const MapResult& r, const PadModel& pad) {
@@ -97,42 +110,68 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
         case bmap::Source::kNotMapped:
             snprintf(buf, sizeof(buf), "Not mapped in %s", r.emulatorName.c_str());
             s.badge = buf;
-            s.hint = r.notMappedWhere;
+            if (!r.notMappedWhere.empty()) {
+                snprintf(buf, sizeof(buf), "Map it in %s", r.notMappedWhere.c_str());
+                s.hint = buf;
+            }
             break;
         case bmap::Source::kUnknown: break;
     }
     if (!r.notes.empty() && r.source != bmap::Source::kNotMapped)
         s.badge += (s.badge.empty() ? "" : " \xC2\xB7 ") + r.notes[0];
     if (r.source != bmap::Source::kNotMapped) s.notes = r.headerNotes;
+    // A known game whose labels can't be changed now (the card with the library is out): why, in the
+    // header, as there is no Edit key in the footer to ask (wiibmap53 review).
+    if (!r.gameKey.empty() && !r.labelsEditable && !r.labelsWhyNot.empty()) s.notes.push_back(r.labelsWhyNot);
     if (r.ctx.kind == bmap::Context::kBrowser) s.consoleHeader = "Action";
     if (r.browserGreyed) {
         s.greyed = true;
         s.hint = r.browserHint;
     }
-    if (r.source != bmap::Source::kNotMapped)
-        for (const auto& row : r.rows) {
-            SceneRow sr;
-            sr.anchor = row.consoleId;
-            sr.console = row.consoleName;
-            sr.keys = bmap::rowKeys(row, pad);
-            sr.dim = row.unbound() && row.keys.empty();
-            s.rows.push_back(sr);
-        }
+    // Not mapped too: the drawing's controls, each dimmed with "—" (build() gives them unbound).
+    for (const auto& row : r.rows) {
+        SceneRow sr;
+        sr.anchor = row.consoleId;
+        sr.console = row.consoleName;
+        sr.keys = bmap::rowKeys(row, pad);
+        sr.dim = (row.unbound() && row.keys.empty()) || row.dim;
+        sr.label = row.label();
+        sr.labelUser = !row.labelUser.empty();
+        sr.labelDefault = row.labelDefault;
+        sr.control = row.control;
+        sr.aliases = row.aliases;
+        sr.labelTranslatable = row.labelTranslatable;
+        s.rows.push_back(sr);
+    }
     for (const auto& h : r.hotkeys) s.hotkeys.push_back({h.keys, h.action});
     const bmap::NavConfig nc = bmap::navConfigFor(pad);
     if (nc.back != bmap::Phys::kCount) s.footer.push_back(pad.labelOf(nc.back) + " Close");
     if (nc.toggle != bmap::Phys::kCount && !s.drawing.empty()) s.footer.push_back(pad.labelOf(nc.toggle) + " Table");
+    if (nc.edit != bmap::Phys::kCount && r.labelsEditable) s.footer.push_back(pad.labelOf(nc.edit) + " Edit labels");
     s.pageHint = pad.labelOf(bmap::Phys::L1) + "/" + pad.labelOf(bmap::Phys::R1) + " Page";
     return s;
 }
 
 void translateScene(Scene* s, const bmap::Translator& tr) {
     auto t = [&](std::string& x) { x = bmap::translate(x, tr); };
-    for (std::string* x : {&s->title, &s->subtitle, &s->badge, &s->hint, &s->controlsTitle, &s->hotkeysTitle,
-                           &s->consoleHeader, &s->padHeader})
+    for (std::string* x : {&s->title, &s->badge, &s->hint, &s->controlsTitle, &s->hotkeysTitle,
+                           &s->consoleHeader, &s->padHeader, &s->labelHeader, &s->defaultFormat, &s->defaultNone,
+                           &s->confirmText, &s->noText, &s->yesText})
         t(*x);
+    // In edit mode the subtitle is the game's title, never looked up (a game called "Reset" stays so).
+    if (!s->editing) t(s->subtitle);
+    // A row's label (wiibmap53) is looked up only when it is an arcade game's own name (below).
     for (auto& n : s->notes) t(n);
-    for (auto& r : s->rows) { t(r.console); t(r.keys); }
+    for (auto& r : s->rows) {
+        t(r.console);
+        t(r.keys);
+        // Thimsy's arcade names, as the console column translated them before wiibmap53; the user's own
+        // labels and the Wii actions (games.json, owner question Q6) are never looked up.
+        if (r.labelTranslatable) {
+            if (!r.labelUser) t(r.label);
+            t(r.labelDefault);
+        }
+    }
     for (auto& h : s->hotkeys) { t(h.keys); t(h.action); }
     auto hint = [&](std::string& x) {
         const size_t sp = x.find(' ');
@@ -185,6 +224,11 @@ bool sceneFromJson(const std::string& json, Scene* out) {
             sr.console = r.getString("console");
             sr.keys = r.getString("keys");
             sr.dim = r.getBool("dim");
+            sr.label = r.getString("label");
+            sr.labelUser = r.getBool("labelUser");
+            sr.labelDefault = r.getString("labelDefault");
+            sr.control = r.getString("control");
+            sr.labelTranslatable = r.getBool("labelTranslatable");
             s.rows.push_back(sr);
         }
     if (const njson::Value* hk = v.find("hotkeys"); hk && hk->isArray())
@@ -193,6 +237,11 @@ bool sceneFromJson(const std::string& json, Scene* out) {
     if (const njson::Value* f = v.find("footer"); f && f->isArray())
         for (const auto& x : f->arr) if (x.isString()) s.footer.push_back(x.str);
     s.pageHint = v.getString("pageHint", s.pageHint);
+    s.labelHeader = v.getString("labelHeader", s.labelHeader);
+    s.editing = v.getBool("editing");
+    s.selRow = v.getInt("selRow", -1);
+    s.confirm = v.getBool("confirm");
+    s.confirmYes = v.getBool("confirmYes");
     if (const njson::Value* c = v.find("colors"); c && c->isObject()) {
         s.pal.panel = jsonColor(c->find("panel"), s.pal.panel);
         s.pal.accent = jsonColor(c->find("accent"), s.pal.accent);
@@ -458,6 +507,84 @@ void addGrid(Font& f, const Metrics& m, std::vector<Item>* items, const std::vec
     }
 }
 
+// The table with the "In game" column (wiibmap53): one row a line, console | your controller | in
+// game at 34 / 30 / 36 % of the width, each wrapping; in portrait the label goes under the console name.
+// The edit mode's selected row is marked, with "Default: ..." under its label when the user's differs.
+// rowItem gets each row's item; rows: the scene rows shown, in order.
+void addTable3(Font& f, const Metrics& m, std::vector<Item>* items, const Scene& sc, const std::vector<int>& rows,
+               int x0, int bodyW, int section, bool portrait, bool* wrapped, int* y, bool header,
+               std::vector<int>* rowItem) {
+    if (rows.empty()) return;
+    const int px = m.body, gap = m.pad;
+    const bool rtl = sc.rtl;
+    int w0, w1, w2;
+    if (portrait) {
+        w0 = (bodyW - gap) * 55 / 100;
+        w1 = bodyW - gap - w0;
+        w2 = w0;
+    } else {
+        w0 = (bodyW - 2 * gap) * 34 / 100;
+        w1 = (bodyW - 2 * gap) * 30 / 100;
+        w2 = bodyW - 2 * gap - w0 - w1;
+    }
+    // Column x by its place (0 console, 1 keys, 2 label), mirrored right to left.
+    auto colX = [&](int c) {
+        int x = c == 0 ? 0 : c == 1 ? w0 + gap : portrait ? 0 : w0 + gap + w1 + gap;
+        int w = c == 0 ? w0 : c == 1 ? w1 : w2;
+        return rtl ? x0 + bodyW - x - w : x0 + x;
+    };
+    const int align = rtl ? 2 : 0;
+    const int lh = lineH(f, px);
+    if (header) {
+        Item it;
+        it.section = section;
+        it.y = *y;
+        it.h = m.rowH;
+        const int ty = it.y + (m.rowH - lineH(f, m.small)) / 2;
+        addWrapped(f, &it.texts, sc.consoleHeader, m.small, Role::kHeader, colX(0), ty, w0, align, true, wrapped);
+        addWrapped(f, &it.texts, sc.padHeader, m.small, Role::kHeader, colX(1), ty, w1, align, true, wrapped);
+        if (!portrait) addWrapped(f, &it.texts, sc.labelHeader, m.small, Role::kHeader, colX(2), ty, w2, align, true, wrapped);
+        *y += it.h;
+        items->push_back(std::move(it));
+    }
+    for (int i : rows) {
+        const SceneRow& r = sc.rows[i];
+        Item it;
+        it.section = section;
+        it.y = *y;
+        const bool sel = sc.editing && i == sc.selRow;
+        it.selected = sel;
+        const int pad = (m.rowH - lh) / 2;
+        int h0 = addWrapped(f, &it.texts, r.console, px, Role::kBody, colX(0), it.y + pad, w0, align, sc.greyed, wrapped);
+        const int h1 = addWrapped(f, &it.texts, r.keys, px, Role::kKeys, colX(1), it.y + pad, w1, align, r.dim || sc.greyed,
+                                  wrapped);
+        // The label: the user's in the accent colour, Thimsy's as text, none a dim dash.
+        const std::string shown = r.label.empty() ? std::string("\xE2\x80\x94") : r.label;
+        const int ly = portrait ? it.y + pad + h0 : it.y + pad;
+        int h2 = addWrapped(f, &it.texts, shown, px, r.labelUser ? Role::kLabelUser : Role::kBody, colX(2), ly, w2, align,
+                            r.label.empty(), wrapped);
+        if (sel && r.labelUser && r.labelDefault != r.label) {
+            // Built whole (a translated format and a long arcade default can pass any fixed buffer,
+            // which would cut a character's bytes), and the format's "%s" replaced, never printf'd.
+            std::string line;
+            if (r.labelDefault.empty()) {
+                line = sc.defaultNone;
+            } else {
+                line = sc.defaultFormat;
+                const size_t at = line.find("%s");
+                if (at != std::string::npos) line.replace(at, 2, r.labelDefault);
+                else line = r.labelDefault;
+            }
+            h2 += addWrapped(f, &it.texts, line, m.small, Role::kHint, colX(2), ly + h2, w2, align, true, nullptr);
+        }
+        if (portrait) { h0 += h2; h2 = 0; }
+        it.h = std::max(m.rowH, std::max(h0, std::max(h1, h2)) + 2 * pad);
+        *y += it.h;
+        if (rowItem) (*rowItem)[i] = (int)items->size();
+        items->push_back(std::move(it));
+    }
+}
+
 struct Lab {
     int row;
     const bmap::Anchor* a;
@@ -474,7 +601,10 @@ int prioOf(const bmap::Anchor* a) {
         id == "btn-plus" || id == "btn-minus" || id == "btn-capture")
         return 0;
     if (id == "btn-l3" || id == "btn-r3") return 1;
-    return 2;
+    // Shoulders and triggers before the face buttons, sticks and D-pad (review 2026-12-16: on a tie the
+    // first in the list left, so the Switch's B went before its shoulders).
+    if (a->kind == "shoulder" || a->kind == "trigger") return 2;
+    return 3;
 }
 
 // Chips pushed apart along one axis, keeping their mean (the art's own label layout).
@@ -499,8 +629,204 @@ void spread(std::vector<Lab*>& g, bool vertical, int gap) {
 
 struct Placed { float minX, minY, maxX, maxY; };
 
-// Chips around the drawing at scale s; drawing-local px (the viewBox's origin at 0,0).
-Placed place(std::vector<Lab>& labs, const bmap::Drawing& dr, float s, int gap) {
+// Where a chip's leader leaves it: the middle of the side that faces its control.
+void attachOf(const Lab& l, float* x, float* y) {
+    switch (l.side) {
+        case 'w': *x = l.x + l.cw; *y = l.y + l.ch / 2.0f; break;
+        case 'e': *x = l.x; *y = l.y + l.ch / 2.0f; break;
+        case 'n': *x = l.x + l.cw / 2.0f; *y = l.y + l.ch; break;
+        default: *x = l.x + l.cw / 2.0f; *y = l.y; break;
+    }
+}
+
+// A chip's leader as drawn: from the chip to its control's edge.
+void leaderOf(const Lab& l, const bmap::Drawing& dr, float s, float* sx, float* sy, float* ex, float* ey) {
+    attachOf(l, sx, sy);
+    const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
+    const float dx = *sx - ax, dy = *sy - ay, d = sqrtf(dx * dx + dy * dy);
+    const float rr = std::min(l.a->r * s, d);
+    *ex = d > 0 ? ax + dx / d * rr : ax;
+    *ey = d > 0 ? ay + dy / d * rr : ay;
+}
+
+// Whether segments p0p1 and q0q1 cross; touching at an end does not count.
+bool segsCross(float p0x, float p0y, float p1x, float p1y, float q0x, float q0y, float q1x, float q1y) {
+    auto orient = [](float ax, float ay, float bx, float by, float cx, float cy) {
+        const float v = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        return fabsf(v) < 1e-4f ? 0 : v > 0 ? 1 : -1;
+    };
+    if (std::max(p0x, p1x) < std::min(q0x, q1x) || std::max(q0x, q1x) < std::min(p0x, p1x)) return false;
+    if (std::max(p0y, p1y) < std::min(q0y, q1y) || std::max(q0y, q1y) < std::min(p0y, p1y)) return false;
+    return orient(p0x, p0y, p1x, p1y, q0x, q0y) * orient(p0x, p0y, p1x, p1y, q1x, q1y) < 0 &&
+           orient(q0x, q0y, q1x, q1y, p0x, p0y) * orient(q0x, q0y, q1x, q1y, p1x, p1y) < 0;
+}
+
+// The chips of one side trade places while two of their leaders cross (the owner's 3DS map, 2026-12-16:
+// the face buttons' lines crossed). A swap shortens the two leaders together, so it ends; the cap is
+// a guard. Once at layout, never per frame.
+void uncross(std::vector<Lab*>& g, bool vertical, const bmap::Drawing& dr, float s, int gap) {
+    const size_t n = g.size();
+    for (size_t pass = 0; pass <= n * n; pass++) {
+        bool swapped = false;
+        for (size_t i = 0; i < n; i++)
+            for (size_t j = i + 1; j < n; j++) {
+                Lab* a = g[i];
+                Lab* b = g[j];
+                const float ax = (a->a->x - dr.vb[0]) * s, ay = (a->a->y - dr.vb[1]) * s;
+                const float bx = (b->a->x - dr.vb[0]) * s, by = (b->a->y - dr.vb[1]) * s;
+                if (ax == bx && ay == by) continue;   // two chips of one control (a stick's directions)
+                float sax, say, sbx, sby;
+                attachOf(*a, &sax, &say);
+                attachOf(*b, &sbx, &sby);
+                if (!segsCross(sax, say, ax, ay, sbx, sby, bx, by)) continue;
+                if (vertical) {
+                    std::swap(a->y, b->y);
+                } else {
+                    const float ma = a->x + a->cw / 2.0f, mb = b->x + b->cw / 2.0f;
+                    a->x = mb - a->cw / 2.0f;
+                    b->x = ma - b->cw / 2.0f;
+                }
+                swapped = true;
+            }
+        if (!swapped) return;
+        spread(g, vertical, gap);
+    }
+}
+
+// How many other controls a chip's leader runs over (its line touches their circle, a pixel of line
+// width included: the line cuts through them and reads as pointing at them; review 2026-12-16, half
+// the radius let a face button's line cut its neighbour). A control that overlaps the chip's own is
+// part of it (a D-pad's arrows) and a touch screen is a surface. A number keypad's middle keys are
+// reached only over a neighbour: the checks allow one key under a key's line, but it still counts here
+// so the layout keeps to the fewest.
+// Two arrows of one D-pad or stick (dpad-up, dpad-left): one control, its chips' lines may cross it.
+bool sameControl(const bmap::Anchor& a, const bmap::Anchor& b) {
+    if (a.kind != "dpad-dir" || b.kind != "dpad-dir") return false;
+    return a.id.substr(0, a.id.find('-')) == b.id.substr(0, b.id.find('-'));
+}
+
+int oversOf(const Lab& l, const bmap::Drawing& dr, float s) {
+    float sx, sy, ex, ey;
+    leaderOf(l, dr, s, &sx, &sy, &ex, &ey);
+    const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
+    const float vx = sx - ex, vy = sy - ey, vv = vx * vx + vy * vy;
+    int n = 0;
+    for (const auto& b : dr.anchors) {
+        if (&b == l.a || b.kind == "touch" || sameControl(*l.a, b)) continue;
+        const float bx = (b.x - dr.vb[0]) * s, by = (b.y - dr.vb[1]) * s, br = b.r * s;
+        if (hypotf(bx - ax, by - ay) < br + l.a->r * s) continue;
+        const float t = vv > 0 ? std::clamp(((bx - ex) * vx + (by - ey) * vy) / vv, 0.0f, 1.0f) : 0.0f;
+        if (hypotf(ex + t * vx - bx, ey + t * vy - by) < br + kLeaderOverPx) n++;
+    }
+    return n;
+}
+
+// How many pairs of these leaders cross (as drawn; two chips of one control never count).
+int crossingsOf(const std::vector<Lab*>& g, const bmap::Drawing& dr, float s) {
+    int n = 0;
+    for (size_t i = 0; i < g.size(); i++)
+        for (size_t j = i + 1; j < g.size(); j++) {
+            const Lab* a = g[i];
+            const Lab* b = g[j];
+            if (a->a->x == b->a->x && a->a->y == b->a->y) continue;
+            float sax, say, eax, eay, sbx, sby, ebx, eby;
+            leaderOf(*a, dr, s, &sax, &say, &eax, &eay);
+            leaderOf(*b, dr, s, &sbx, &sby, &ebx, &eby);
+            n += segsCross(sax, say, eax, eay, sbx, sby, ebx, eby);
+        }
+    return n;
+}
+
+// How many other leaders a chip's leader crosses.
+int crossingsWith(Lab* l, const std::vector<Lab*>& all, const bmap::Drawing& dr, float s) {
+    int n = 0;
+    for (Lab* o : all)
+        if (o != l) n += crossingsOf({l, o}, dr, s);
+    return n;
+}
+
+// Leaders kept off each other and off the other controls (the owner's 3DS map: a face button's line
+// ran across its neighbour): two neighbouring chips of a column trade places when that helps, then
+// each chip slides within the room its neighbours leave it (at most two chip heights) to where its
+// leader crosses the fewest leaders of any side, then runs over the fewest controls. Once at layout,
+// never per frame.
+void unobstruct(std::vector<Lab*>& g, const std::vector<Lab*>& all, bool vertical, const bmap::Drawing& dr, float s,
+                int gap) {
+    const size_t n = g.size();
+    if (n == 0) return;
+    auto pos = [&](Lab* l) -> float& { return vertical ? l->y : l->x; };
+    auto size = [&](const Lab* l) { return (float)(vertical ? l->ch : l->cw); };
+    // Crossings first, then controls run over (the other chips' leaders do not change).
+    auto cost = [&](Lab* l) { return crossingsWith(l, all, dr, s) * 1000 + oversOf(*l, dr, s); };
+    std::sort(g.begin(), g.end(), [&](Lab* a, Lab* b) { return pos(a) < pos(b); });
+    if (vertical)
+        for (size_t i = 0; i + 1 < n; i++) {
+            Lab* a = g[i];
+            Lab* b = g[i + 1];
+            const int before = cost(a) + cost(b);
+            std::swap(a->y, b->y);
+            if (cost(a) + cost(b) < before) std::swap(g[i], g[i + 1]);
+            else std::swap(a->y, b->y);
+        }
+    const float extent = (vertical ? dr.vb[3] : dr.vb[2]) * s;
+    for (size_t i = 0; i < n; i++) {
+        Lab* l = g[i];
+        const float cur = pos(l);
+        int best = cost(l);
+        if (best == 0) continue;   // nothing of its own to mend
+        const float reach = 2 * size(l);
+        float lo = i > 0 ? pos(g[i - 1]) + size(g[i - 1]) + gap : std::min(cur, 0.0f);
+        float hi = i + 1 < n ? pos(g[i + 1]) - gap - size(l) : std::max(cur, extent - size(l));
+        lo = std::max(lo, cur - reach);
+        hi = std::min(hi, cur + reach);
+        float bestPos = cur;
+        const int steps = 16;
+        for (int k = 0; k <= steps && lo <= hi; k++) {
+            const float p = lo + (hi - lo) * k / steps;
+            pos(l) = p;
+            const int c = cost(l);
+            if (c < best || (c == best && fabsf(p - cur) < fabsf(bestPos - cur))) {
+                best = c;
+                bestPos = p;
+            }
+        }
+        pos(l) = bestPos;
+    }
+}
+
+// A column's places given to its chips in their controls' order from the top (the art's label points
+// break a tie): the chips read down the side as the controls do. The chips are all one height.
+void inControlOrder(std::vector<Lab*>& g) {
+    std::vector<float> ys;
+    for (const Lab* l : g) ys.push_back(l->y);
+    std::sort(ys.begin(), ys.end());
+    std::stable_sort(g.begin(), g.end(), [](const Lab* a, const Lab* b) {
+        return a->a->y != b->a->y ? a->a->y < b->a->y : a->a->ly < b->a->ly;
+    });
+    for (size_t i = 0; i < g.size(); i++) g[i]->y = ys[i];
+}
+
+// A side's chips kept beside the drawing: a column within its height (a row within its width) when it
+// fits, else centred on it; never past its bottom when there is room (the owner's 3DS map, 2026-12-16:
+// the last chips hung below the drawing).
+void clampToDrawing(std::vector<Lab*>& g, bool vertical, float lo, float hi) {
+    if (g.empty()) return;
+    float a = 1e9f, b = -1e9f;
+    for (const Lab* l : g) {
+        a = std::min(a, vertical ? l->y : l->x);
+        b = std::max(b, vertical ? l->y + l->ch : l->x + l->cw);
+    }
+    float shift = 0;
+    if (b - a > hi - lo) shift = (lo + hi) / 2 - (a + b) / 2;
+    else if (a < lo) shift = lo - a;
+    else if (b > hi) shift = hi - b;
+    for (Lab* l : g) (vertical ? l->y : l->x) += shift;
+}
+
+// Chips around the drawing at scale s; drawing-local px (the viewBox's origin at 0,0). polish: the
+// leaders kept off each other and the controls (unobstruct; only at the scale chosen, as the chips
+// it slides stay within their room).
+Placed place(std::vector<Lab>& labs, const bmap::Drawing& dr, float s, int gap, bool polish = false) {
     for (Lab& l : labs) {
         const float lx = (l.a->lx - dr.vb[0]) * s, ly = (l.a->ly - dr.vb[1]) * s;
         switch (l.side) {
@@ -513,7 +839,19 @@ Placed place(std::vector<Lab>& labs, const bmap::Drawing& dr, float s, int gap) 
     for (char side : {'w', 'e', 'n', 's'}) {
         std::vector<Lab*> g;
         for (Lab& l : labs) if (l.side == side) g.push_back(&l);
-        spread(g, side == 'w' || side == 'e', gap);
+        const bool vertical = side == 'w' || side == 'e';
+        spread(g, vertical, gap);
+        clampToDrawing(g, vertical, 0, (vertical ? dr.vb[3] : dr.vb[2]) * s);
+        if (vertical) inControlOrder(g);
+        uncross(g, vertical, dr, s, gap);
+    }
+    std::vector<Lab*> all;
+    for (Lab& l : labs) all.push_back(&l);
+    for (char side : {'w', 'e', 'n', 's'}) {
+        if (!polish) break;
+        std::vector<Lab*> g;
+        for (Lab& l : labs) if (l.side == side) g.push_back(&l);
+        unobstruct(g, all, side == 'w' || side == 'e', dr, s, gap);
     }
     Placed p{0, 0, dr.vb[2] * s, dr.vb[3] * s};
     for (const Lab& l : labs) {
@@ -524,8 +862,9 @@ Placed place(std::vector<Lab>& labs, const bmap::Drawing& dr, float s, int gap) 
 }
 
 bool segHitsRect(float x0, float y0, float x1, float y1, const Rect& r) {
-    // Liang-Barsky against the rect shrunk by a pixel (a line may touch its neighbour's edge).
-    const float rx0 = r.x + 1.0f, ry0 = r.y + 1.0f, rx1 = r.r() - 1.0f, ry1 = r.b() - 1.0f;
+    // Liang-Barsky against the whole rect: the chips are placed in whole pixels after this check, so
+    // a pixel's margin keeps a line that grazes a chip here out of it when drawn.
+    const float rx0 = r.x, ry0 = r.y, rx1 = r.r(), ry1 = r.b();
     if (rx1 <= rx0 || ry1 <= ry0) return false;
     float t0 = 0, t1 = 1;
     const float dx = x1 - x0, dy = y1 - y0;
@@ -544,34 +883,30 @@ std::string dirWord(const std::string& console) {
     return sp == std::string::npos ? console : console.substr(sp + 1);
 }
 
-bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawing& dr, int x0, int availW, int availH,
-                  int y, Item* it, std::vector<int>* strip, int* labelledOut) {
-    const int px = m.body, cpad = std::max(4, (int)lroundf(px * 0.45f)), ch = (int)lroundf(px * 1.5f), gap = 3;
+// The chips around the drawing at the largest scale at which they and the drawing fit in availW x
+// availH; a chip that still collides, or whose leader crosses another leader or chip, goes to the strip
+// (least important first). Once at layout, never per frame.
+struct Fitted {
     std::vector<Lab> labs;
-    for (size_t i = 0; i < sc.rows.size(); i++) {
-        const SceneRow& r = sc.rows[i];
-        if (r.anchor.empty()) continue;
-        const size_t colon = r.anchor.find(':');
-        const bmap::Anchor* a = dr.find(r.anchor.substr(0, colon));
-        if (!a) { strip->push_back((int)i); continue; }
-        Lab l{(int)i, a, r.keys, 0, ch, a->side.empty() ? 'e' : a->side[0], prioOf(a)};
-        if (colon != std::string::npos || a->kind == "dpad-dir") l.text = dirWord(r.console) + ": " + r.keys;
-        l.cw = measure(f, l.text, px) + 2 * cpad;
-        labs.push_back(l);
-    }
-    // The largest scale at which the drawing and its chips fit; a chip that still collides, or
-    // whose leader crosses another chip, goes to the strip under the drawing (least important first).
+    std::vector<int> strip;
+    float s = 0;
+    Placed p{};
+};
+Fitted fitChips(std::vector<Lab> labs, const bmap::Drawing& dr, int availW, int availH, int gap) {
+    Fitted out;
     float s = 0;
     Placed p{};
     for (int round = 0; round < 64; round++) {
         float lo = 0.01f, hi = std::min(availW / dr.vb[2], availH / dr.vb[3]);
-        for (int k = 0; k < 24; k++) {
+        // To a quarter pixel of the drawing's longer side (more steps move nothing on screen).
+        const float extent = std::max(dr.vb[2], dr.vb[3]);
+        for (int k = 0; k < 24 && (hi - lo) * extent > 0.25f; k++) {
             const float mid = (lo + hi) / 2;
             const Placed q = place(labs, dr, mid, gap);
             if (q.maxX - q.minX <= availW && q.maxY - q.minY <= availH) lo = mid; else hi = mid;
         }
         s = lo;
-        p = place(labs, dr, s, gap);
+        p = place(labs, dr, s, gap, true);
         int worst = -1;
         auto consider = [&](int i) {
             if (worst < 0 || labs[i].prio < labs[worst].prio) worst = i;
@@ -587,24 +922,109 @@ bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawin
                 const Lab& l = labs[i];
                 const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
                 float sx, sy;
-                switch (l.side) {
-                    case 'w': sx = l.x + l.cw; sy = l.y + l.ch / 2.0f; break;
-                    case 'e': sx = l.x; sy = l.y + l.ch / 2.0f; break;
-                    case 'n': sx = l.x + l.cw / 2.0f; sy = l.y + l.ch; break;
-                    default: sx = l.x + l.cw / 2.0f; sy = l.y; break;
-                }
+                attachOf(l, &sx, &sy);
                 for (size_t j = 0; j < labs.size(); j++)
                     if (j != i && segHitsRect(sx, sy, ax, ay, rectOf(labs[j]))) { consider(labs[i].prio <= labs[j].prio ? (int)i : (int)j); break; }
             }
         }
+        // Two leaders that still cross (chips of two sides the layout could not part): one leaves.
+        for (size_t i = 0; i < labs.size() && worst < 0; i++)
+            for (size_t j = i + 1; j < labs.size() && worst < 0; j++)
+                if (crossingsOf({&labs[i], &labs[j]}, dr, s)) consider(labs[i].prio <= labs[j].prio ? (int)i : (int)j);
         // A drawing squeezed below a fifth of its room: the chips leave first.
         if (worst < 0 && !labs.empty() && s < 0.2f * std::min(availW / dr.vb[2], availH / dr.vb[3])) {
             for (size_t i = 0; i < labs.size(); i++) consider((int)i);
         }
         if (worst < 0) break;
-        strip->push_back(labs[worst].row);
+        out.strip.push_back(labs[worst].row);
         labs.erase(labs.begin() + worst);
     }
+    out.labs = std::move(labs);
+    out.s = s;
+    out.p = p;
+    return out;
+}
+
+// The chips' text is px (the panel's own size before the hotkeys' wrapping shrank it: readable on the
+// 720x720 screen, owner 2026-12-16). In-game labels are shortened only as far as the drawing needs,
+// the widest chips first (review 2026-12-16: a fixed share of the width cut every stick label to 4
+// letters): the chips' width is capped at falling steps of the widest, each chip keeping the longest
+// label (kChipLabelChars down to kChipLabelMinChars) within the cap, until the drawing keeps as many
+// chips as with the shortest labels and kChipLabelKeepScale of that size. At most a few fits, once at
+// layout, never per frame.
+bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawing& dr, int x0, int availW, int availH,
+                  int y, Item* it, std::vector<int>* strip, int* labelledOut, int px) {
+    (void)m;
+    const int cpad = std::max(4, (int)lroundf(px * 0.45f)), ch = (int)lroundf(px * 1.35f), gap = 3;
+    bool anyLabel = false;
+    // Each row's chip text without and with its label at each length (kChipLabelChars down).
+    struct Texts { const bmap::Anchor* a; char side; std::vector<std::pair<std::string, int>> byLen; };
+    std::vector<std::pair<int, Texts>> rows;
+    for (size_t i = 0; i < sc.rows.size(); i++) {
+        const SceneRow& r = sc.rows[i];
+        if (r.anchor.empty()) continue;
+        const size_t colon = r.anchor.find(':');
+        const bmap::Anchor* a = dr.find(r.anchor.substr(0, colon));
+        if (!a) { strip->push_back((int)i); continue; }
+        std::string keys = r.keys;
+        const bool dir = colon != std::string::npos || a->kind == "dpad-dir";
+        if (dir) keys = dirWord(r.console) + ": " + r.keys;
+        // Not mapped: the control's name with the dash, not a dash alone ("ZL: —").
+        else if (r.keys == "\xE2\x80\x94" && !r.console.empty()) keys = r.console + ": " + r.keys;
+        Texts t{a, a->side.empty() ? 'e' : a->side[0], {}};
+        if (r.label.empty()) {
+            t.byLen.push_back({keys, measure(f, keys, px) + 2 * cpad});
+        } else {
+            anyLabel = true;
+            std::string last;
+            for (size_t n = kChipLabelChars; n >= kChipLabelMinChars; n--) {
+                const std::string text = keys + " \xC2\xB7 " + chipLabel(r.label, n);   // "B · Jump"
+                if (text == last) continue;
+                last = text;
+                t.byLen.push_back({text, measure(f, text, px) + 2 * cpad});
+            }
+        }
+        rows.push_back({(int)i, std::move(t)});
+    }
+    // The chips with each one's longest text within cap px (its shortest when none is).
+    auto labsFor = [&](int cap) {
+        std::vector<Lab> labs;
+        for (const auto& rt : rows) {
+            const Texts& t = rt.second;
+            size_t k = 0;
+            while (k + 1 < t.byLen.size() && t.byLen[k].second > cap) k++;
+            Lab l{rt.first, t.a, t.byLen[k].first, t.byLen[k].second, ch, t.side, prioOf(t.a)};
+            labs.push_back(l);
+        }
+        return labs;
+    };
+    Fitted fit = fitChips(labsFor(INT32_MAX), dr, availW, availH, gap);
+    // Full labels with every chip on the drawing at kChipLabelKeepScale of the most it could have: no
+    // shorter label could do better by the rule below, so no more fits.
+    const float most = std::min(availW / dr.vb[2], availH / dr.vb[3]);
+    if (anyLabel && !(fit.strip.empty() && fit.s >= kChipLabelKeepScale * most)) {
+        int widest = 0;
+        for (const Lab& l : fit.labs) widest = std::max(widest, l.cw);
+        for (int i : fit.strip)
+            for (const auto& rt : rows)
+                if (rt.first == i) widest = std::max(widest, rt.second.byLen[0].second);
+        Fitted shortest = fitChips(labsFor(0), dr, availW, availH, gap);
+        auto good = [&](const Fitted& c) {
+            return c.strip.size() <= shortest.strip.size() && c.s >= kChipLabelKeepScale * shortest.s;
+        };
+        if (!good(fit)) {
+            bool found = false;
+            for (const float step : kChipCapSteps) {
+                Fitted c = fitChips(labsFor((int)(widest * step)), dr, availW, availH, gap);
+                if (good(c)) { fit = std::move(c); found = true; break; }
+            }
+            if (!found) fit = std::move(shortest);
+        }
+    }
+    strip->insert(strip->end(), fit.strip.begin(), fit.strip.end());
+    std::vector<Lab>& labs = fit.labs;
+    const float s = fit.s;
+    const Placed p = fit.p;
     const float bw = p.maxX - p.minX, bh = p.maxY - p.minY;
     const float ox = x0 + (availW - bw) / 2.0f - p.minX;
     const float oy = y - p.minY;
@@ -633,13 +1053,14 @@ bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawin
         const float rr = std::min(l.a->r * s, d);
         const float ex = d > 0 ? ax + dx / d * rr : ax, ey = d > 0 ? ay + dy / d * rr : ay;
         it->lines.push_back({sx, sy, ex, ey});
+        it->anchors.push_back(l.a->id);
         if (!sc.rows[l.row].dim) it->lit.push_back(l.a->id);
     }
     *labelledOut = (int)labs.size();
     return true;
 }
 
-bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, Layout* out) {
+bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, int chipPx, Layout* out) {
     Layout L;
     L.w = w; L.h = h;
     Metrics m;
@@ -711,6 +1132,9 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
 
     sections.push_back(0);
     if (titled) sectionTitle(sc.controlsTitle, 0);
+    bool labelled = false;
+    for (const auto& r : sc.rows) labelled = labelled || !r.label.empty();
+    L.rowItem.assign(sc.rows.size(), -1);
     const bmap::Drawing* dr = as.catalog && !sc.drawing.empty() && !sc.table ? as.catalog->drawing(sc.drawing) : nullptr;
     std::vector<int> stripRows;
     if (dr) {
@@ -736,7 +1160,7 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
         }
         Item it;
         std::vector<int> extra;
-        buildDrawing(f, m, sc, *dr, bodyX, iw, std::max(availH, m.rowH * 3), y, &it, &extra, &L.labelled);
+        buildDrawing(f, m, sc, *dr, bodyX, iw, std::max(availH, m.rowH * 3), y, &it, &extra, &L.labelled, chipPx);
         y += it.h + m.pad / 2;
         it.h += m.pad / 2;
         items.push_back(std::move(it));
@@ -744,12 +1168,26 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
         stripRows.insert(stripRows.end(), extra.begin(), extra.end());
         std::sort(stripRows.begin(), stripRows.end());
         L.rowsPlaced = L.labelled + (int)stripRows.size();
-        std::vector<Cell> cells;
-        for (int i : stripRows) {
-            const SceneRow& r = sc.rows[i];
-            cells.push_back({r.console, r.keys, false, r.dim || sc.greyed, Role::kBody, Role::kKeys});
+        bool stripLabels = false;
+        for (int i : stripRows) stripLabels = stripLabels || !sc.rows[i].label.empty();
+        if (stripLabels) {   // the strip's rows with their labels (wiibmap53)
+            L.labelColumn = true;
+            addTable3(f, m, &items, sc, stripRows, bodyX, iw, 0, portrait, &wrapped, &y, false, &L.rowItem);
+        } else {
+            std::vector<Cell> cells;
+            for (int i : stripRows) {
+                const SceneRow& r = sc.rows[i];
+                cells.push_back({r.console, r.keys, false, r.dim || sc.greyed, Role::kBody, Role::kKeys});
+            }
+            addGrid(f, m, &items, cells, bodyX, iw, viewH, 0, sc.rtl, &wrapped, &y);
         }
-        addGrid(f, m, &items, cells, bodyX, iw, viewH, 0, sc.rtl, &wrapped, &y);
+    } else if (!sc.rows.empty() && (labelled || sc.editing)) {
+        // The table with the "In game" column (wiibmap53), one row a line.
+        std::vector<int> all;
+        for (size_t i = 0; i < sc.rows.size(); i++) all.push_back((int)i);
+        L.rowsPlaced = (int)all.size();
+        L.labelColumn = true;
+        addTable3(f, m, &items, sc, all, bodyX, iw, 0, portrait, &wrapped, &y, true, &L.rowItem);
     } else if (!sc.rows.empty()) {
         std::vector<Cell> cells;
         for (const auto& r : sc.rows)
@@ -802,6 +1240,29 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
         for (auto& l : it.lines) { l.x0 += px0; l.x1 += px0; }
         if (it.drawing) it.drawBox.x += px0;
     }
+    // The "Reset all" box (wiibmap53): centred over the body, the question, then No and Yes.
+    if (sc.confirm) {
+        const int bw = std::min(iw, std::max(measure(f, sc.confirmText, m.body) + 4 * m.pad, iw * 2 / 3));
+        std::vector<TextBox> q;
+        const int qh = addWrapped(f, &q, sc.confirmText, m.body, Role::kBody, 0, 0, bw - 2 * m.pad, 1, false, nullptr);
+        const int bh = m.pad + qh + m.pad + m.rowH + m.pad;
+        L.confirmBox = {px0 + (pw - bw) / 2, L.body.y + std::max(0, (L.body.h - bh) / 2), bw, bh};
+        for (auto& t : q) {
+            t.r.x += L.confirmBox.x + m.pad;
+            t.r.y += L.confirmBox.y + m.pad;
+            L.confirmTexts.push_back(t);
+        }
+        const int cw = (bw - 3 * m.pad) / 2, cy = L.confirmBox.y + m.pad + qh + m.pad;
+        // No first in reading order (left, or right in a right-to-left language).
+        const Rect left{L.confirmBox.x + m.pad, cy, cw, m.rowH}, right{L.confirmBox.x + 2 * m.pad + cw, cy, cw, m.rowH};
+        L.noBox = sc.rtl ? right : left;
+        L.yesBox = sc.rtl ? left : right;
+        for (const auto& b : {std::make_pair(&L.noBox, &sc.noText), std::make_pair(&L.yesBox, &sc.yesText)}) {
+            TextBox t = textBox(f, *b.second, m.body, Role::kBody, b.first->x, b.first->y + (m.rowH - lineH(f, m.body)) / 2,
+                                b.first->w, 1);
+            L.confirmTexts.push_back(t);
+        }
+    }
     L.items = std::move(items);
     L.sections = sections;
     L.contentH = contentH;
@@ -821,7 +1282,7 @@ bool layout(const Scene& sc, const Assets& as, int w, int h, Layout* out) {
     // and footer may wrap: a long game or file name should not shrink the whole panel.
     for (float scale = 1.0f;; scale *= 0.92f) {
         const int px = std::max(14, (int)lroundf(base * scale));
-        if (!doLayout(f, sc, as, w, h, px, out)) return false;
+        if (!doLayout(f, sc, as, w, h, px, std::max(px, base), out)) return false;
         if (!out->wrapped || px == 14) return true;
     }
 }
@@ -910,7 +1371,7 @@ Rgba roleColor(const Scene& sc, const TextBox& t) {
     Rgba c = p.text;
     switch (t.role) {
         case Role::kSubtitle: case Role::kHeader: case Role::kFooter: case Role::kPage: c = p.textDim; break;
-        case Role::kBadge: case Role::kSection: case Role::kKeys: c = p.accent; break;
+        case Role::kBadge: case Role::kSection: case Role::kKeys: case Role::kLabelUser: c = p.accent; break;
         case Role::kChip: c = p.chipText; break;
         default: break;
     }
@@ -958,6 +1419,11 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
         if (it.y + it.h <= scroll || it.y >= scroll + L.body.h) continue;
         // At rest only whole items show; while the content moves the body's edge cuts them.
         if (!moving && (it.y < scroll - 0.5f || it.y + it.h > scroll + L.body.h + 0.5f)) continue;
+        if (it.selected) {   // the edit mode's row: a bar of the accent colour behind it
+            Rgba bar = sc.pal.accent;
+            bar.a = 70;
+            cv.roundRect({L.body.x - L.pad / 2, it.y + dy, L.body.w + L.pad, it.h}, rad, bar);
+        }
         if (it.drawing && as.catalog) {
             const bmap::Drawing* dr = as.catalog->drawing(sc.drawing);
             std::string svg;
@@ -1019,6 +1485,14 @@ bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, 
     }
     // More above or below: small arrows at the body's edge.
     cv.clip = {0, 0, L.w, L.h};
+    if (sc.confirm && L.confirmBox.w > 0) {
+        cv.roundRect(L.confirmBox, rad, sc.pal.accent);
+        cv.roundRect({L.confirmBox.x + 2, L.confirmBox.y + 2, L.confirmBox.w - 4, L.confirmBox.h - 4}, rad, sc.pal.panel);
+        Rgba off = sc.pal.chip;
+        cv.roundRect(sc.confirmYes ? L.noBox : L.yesBox, L.noBox.h / 2, off);
+        cv.roundRect(sc.confirmYes ? L.yesBox : L.noBox, L.noBox.h / 2, sc.pal.accent);
+        for (const auto& t : L.confirmTexts) cv.text(f, t, 0, sc.pal.text);
+    }
     const float ts = std::max(6.0f, L.smallPx * 0.6f);
     const float ax = sc.rtl ? L.body.x + ts : L.body.r() - ts;
     if (nav.canUp()) cv.triangle(ax, L.body.y + ts * 0.6f, ts, true, sc.pal.accent);

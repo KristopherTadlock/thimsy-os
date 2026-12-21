@@ -21,6 +21,7 @@
 // stage_core_test.
 
 #include <string>
+#include <unistd.h>
 
 #include <gtest/gtest.h>
 
@@ -106,4 +107,25 @@ TEST_F(LinuxLaunchWatch, ABadTimeIsUnknown) {
         const watch::Signals s = watch::current();
         EXPECT_EQ(guard::drewFrom("retroarch", s.app, s.drawn, s.startMs, 600000), guard::Drew::Unknown) << bad;
     }
+}
+
+// SYNC54 slice 5: the Close row's facts on Linux are the session's game pid.
+TEST_F(LinuxLaunchWatch, LiveFactsFollowTheSessionsGamePid) {
+    // No game: the focus is gone (a focus exists only over a launch).
+    watch::LiveFacts f = watch::liveFacts("com.game", 0);
+    EXPECT_TRUE(f.published);
+    EXPECT_EQ(f.front, "");
+    EXPECT_TRUE(f.frontGone);
+    // This test process as the running game.
+    ASSERT_EQ(property_set("sys.thimsy.game.pid", std::to_string(getpid()).c_str()), 0);
+    f = watch::liveFacts("com.game", 0);
+    EXPECT_EQ(f.front, "com.game");
+    EXPECT_FALSE(f.frontGone);
+    // A dead pid, and a garbled one, are gone.
+    ASSERT_EQ(property_set("sys.thimsy.game.pid", "999999"), 0);
+    EXPECT_TRUE(watch::liveFacts("com.game", 0).frontGone);
+    ASSERT_EQ(property_set("sys.thimsy.game.pid", "12x"), 0);
+    EXPECT_TRUE(watch::liveFacts("com.game", 0).frontGone);
+    EXPECT_TRUE(watch::liveFacts("", getpid()).pidRunning);
+    EXPECT_FALSE(watch::liveFacts("", 999999).pidRunning);
 }

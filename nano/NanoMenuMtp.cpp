@@ -1389,6 +1389,23 @@ void NanoMenu::mtpShowUse(bool inUse, bool writing) {
     if (off[0] == '1') nanoScreenOffClock();
 }
 
+// What the write buffer thread (nano-wbuf) shares with the USB-C thread: each storage device's last busy
+// look. nano-wbuf is detached and loops for the life of the process, so it is still running while exit()
+// runs the static destructors on another thread (__cxa_finalize); a mutex that is a NanoMenu member or a
+// static object is destroyed under it and the thread's next lock aborts ("pthread_mutex_lock called on a
+// destroyed mutex", the build 51 tombstone). So this is made once on the heap and never freed: the thread
+// holds no lock of any other lifetime, and no lock is added to a path that had none.
+namespace {
+struct WbufShared {
+    std::mutex lock;                             // guards busy
+    std::vector<writebuf::BusyMark> busy;
+};
+WbufShared& wbufShared() {
+    static WbufShared* const shared = new WbufShared;   // leaked on purpose
+    return *shared;
+}
+}  // namespace
+
 // The storage a stopped copy goes to is busy (writebuf::storageBusy, from the write buffer's looks):
 // the devices of the files the stall watches, or of those it would watch (usbguard::Stall::copyDevs),
 // else any storage device. The last only with no file known: a create in flight has no file open
@@ -1396,8 +1413,9 @@ void NanoMenu::mtpShowUse(bool inUse, bool writing) {
 // nothing is reset either way.
 bool NanoMenu::mtpStorageBusy(const std::vector<usbguard::OpenFile>& files, int64_t nowMs) {
     const std::vector<uint64_t> devs = mMtpStall.copyDevs(files);
-    std::lock_guard<std::mutex> g(mWbufLock);
-    return writebuf::storageBusy(mWbufBusy, devs, nowMs);
+    WbufShared& shared = wbufShared();
+    std::lock_guard<std::mutex> g(shared.lock);
+    return writebuf::storageBusy(shared.busy, devs, nowMs);
 }
 
 // The kernel's write buffer (NanoWriteBuffer.h): started once by the process that takes the USB-C
@@ -1417,6 +1435,7 @@ void NanoMenu::writeBufferStart() {
 
 void NanoMenu::writeBufferLoop() {
     pthread_setname_np(pthread_self(), "nano-wbuf");
+    WbufShared& shared = wbufShared();   // never destroyed: this thread outlives the process's static teardown
     // Normal priority (the USB-C thread it comes from runs at nice 10): a look that comes late lets
     // a slow card's buffer stay too big under a copy. A look is a few small reads; it sleeps between.
     setpriority(PRIO_PROCESS, gettid(), 0);
@@ -1506,8 +1525,8 @@ void NanoMenu::writeBufferLoop() {
                           (long long)(d->rate() / writebuf::kMiB), d->utilPct());
         }
         {
-            std::lock_guard<std::mutex> g(mWbufLock);
-            mWbufBusy = ctl.busyMarks();
+            std::lock_guard<std::mutex> g(shared.lock);
+            shared.busy = ctl.busyMarks();
         }
         const int64_t wait = now + step.nextMs - mtpNowMs();
         if (wait > 0) usleep((useconds_t)(wait * 1000));
@@ -1556,6 +1575,22 @@ void NanoMenu::dockTick() {
     mDockLookMs = now;
     bool dpLink = false, dpAltMode = false;
     const bool isDocked = dockedNow(&dpLink, &dpAltMode);
+    // system_server's word on a monitor whose dock went while the Cube slept (dockghost52): the alternate
+    // mode flag, not the DRM connector, which reads connected after such an unplug.
+    {
+        struct timespec bt;
+        clock_gettime(CLOCK_BOOTTIME, &bt);
+        // With the alternate mode, whether a monitor is on it (the connector; DpAltFlag::look decides when
+        // that counts): system_server adds a monitor it removed back only for one (review 52), not for
+        // the dock alone. Read at every look, so a disconnected reading while the dock is away is seen.
+        const bool connected = dpConnected();
+        const std::string alt = mDpAlt.look(dpAltMode, (int64_t)bt.tv_sec * 1000 + bt.tv_nsec / 1000000, connected);
+        if (!alt.empty()) {
+            property_set(usbguard::kDpAltProp, alt.c_str());
+            ALOGI("dock: DisplayPort alternate mode %s%s (%s=%s)", dpAltMode ? "present" : "gone",
+                  alt[0] == '2' ? ", a monitor on it" : "", usbguard::kDpAltProp, alt.c_str());
+        }
+    }
     // The screens move in the seconds after a dock or monitor connects or leaves: nano-rescue is told
     // the display is changing meanwhile (usbguard::DockSettle).
     if (mDockSettle.look(isDocked, dpLink, dpAltMode)) {

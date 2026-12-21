@@ -108,8 +108,7 @@ def fork_only_sections(cfg: Upstream, blocks: List[bytes]) -> List[str]:
 
 
 def read_patch(layout: Layout) -> bytes:
-    with open(layout.patch, "rb") as f:
-        return f.read()
+    return layout.read_patch()
 
 
 def _stderr(msg: str) -> None:
@@ -143,6 +142,9 @@ def regen(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, check: bool =
     recorded = layout.read_block_sha()
     if check:
         status = 0
+        for problem in layout.patch_problems(cfg.prefix):
+            log("regen --check: %s" % problem)
+            status = 1
         diff = first_difference(data, new_data)
         if diff is not None:
             n, a, b = diff
@@ -164,10 +166,11 @@ def regen(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, check: bool =
             "`nano_tree.py import-patch` (see --help), or pass --force to overwrite them")
     if recorded is None and new_block != block and not force:
         raise NanoTreeError("no tools/nano-tree/block.sha256 and the block would change: pass --force")
-    if new_data != data:
-        with open(layout.patch, "wb") as f:
-            f.write(new_data)
-        log("regen: wrote %s (%d bytes)" % (layout.patch, len(new_data)))
+    problems = layout.patch_problems(cfg.prefix)
+    if new_data != data or problems:
+        names = layout.write_patch(new_data, cfg.prefix)
+        log("regen: wrote patches/thimsy/series and %d part(s) (%d bytes)"
+            % (len(names), len(new_data)))
     else:
         log("regen: the patch is already up to date")
     layout.write_block_sha(sha256(new_block))

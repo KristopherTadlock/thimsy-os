@@ -14,7 +14,9 @@ setup pad ff FF_RUMBLE FF_GAIN effects=16
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 200 game on
 300 set sys.thimsy.padd.fn="1"
+300 set sys.thimsy.padd.fn_hold="300"
 400 chord hotkey save_state player 1
+400 set sys.thimsy.padd.fn_hold="0"
 400 route save_state retroarch: key
 400 keys EV_KEY KEY_F2 1
 400 keys EV_SYN SYN_REPORT 0
@@ -36,12 +38,14 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 800 set sys.thimsy.padd.fn="0"
 900 tap 1 connect
 1000 set sys.thimsy.padd.fn="1"
+1000 set sys.thimsy.padd.fn_hold="1000"
 1100 chord summon 1 player 1
 1100 set sys.thimsy.padd.intercept="1"
 1100 set sys.gammaos.nano.qs_summon="1"
 1100 set sys.gammaos.nano.show_overlay="1"
 1100 tap summon 1 player 1 seq 1
 1100 set sys.thimsy.padd.fn="0"
+1100 set sys.thimsy.padd.fn_hold="0"
 1100 keys EV_KEY KEY_R 0
 1100 keys EV_SYN SYN_REPORT 0
 1200 tap 1 key 63
@@ -61,12 +65,16 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1390 tap 2 close
 1390 set sys.thimsy.padd.intercept="0"
 1400 set sys.thimsy.padd.fn="1"
+1400 set sys.thimsy.padd.fn_hold="1400"
 4400 chord quit player 1
+4400 set sys.thimsy.padd.fn_hold="0"
 4400 route quit retroarch: exit
 4400 stage close
 4500 set sys.thimsy.padd.fn="0"
 5100 set sys.thimsy.padd.fn="1"
+5100 set sys.thimsy.padd.fn_hold="5100"
 8100 chord quit player 1
+8100 set sys.thimsy.padd.fn_hold="0"
 8100 route quit scummvm: key
 8100 keys EV_KEY KEY_LEFTCTRL 1
 8100 keys EV_KEY KEY_Q 1

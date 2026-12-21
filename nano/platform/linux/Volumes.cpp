@@ -34,6 +34,7 @@
 #include <mutex>
 #include <utility>
 
+#include <cutils/properties.h>
 #include <log/log.h>
 #include <nanocompat/nanocompat.h>
 #include <thimsy/json.h>
@@ -90,10 +91,11 @@ double bootSeconds() {
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
-// rcD's breadcrumbs in `dir` as they are now (Volumes.h's DeferredMarks).
-DeferredMarks readDeferredMarks(const std::string& dir, double now) {
+// rcD's breadcrumbs in `dir` as they are now (Volumes.h's DeferredMarks), and the session's key.
+DeferredMarks readDeferredMarks(const std::string& dir, double now, bool sessionDone) {
     DeferredMarks m;
     m.now = now;
+    m.sessionDone = sessionDone;
     struct stat st;
     m.folder = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
     if (!m.folder) return m;
@@ -121,6 +123,14 @@ class LinuxVolumes : public nanoplat::Volumes {
             opt_.isMount = [dir](const std::string& path) { return stDevDiffers(dir, path); };
         }
         if (!opt_.uptime) opt_.uptime = bootSeconds;
+        if (!opt_.sessionDeferredDone) {
+            const std::string key = opt_.deferredDoneKey;
+            opt_.sessionDeferredDone = [key] {
+                char v[PROPERTY_VALUE_MAX] = {};
+                property_get(key.c_str(), v, "0");
+                return v[0] == '1' && v[1] == '\0';
+            };
+        }
         // The session bumps the key after each write of the file: read it again on the next call.
         std::shared_ptr<std::atomic<bool>> dirty = dirty_;
         observer_ = nanocompat::addPropertyObserver(
@@ -237,11 +247,12 @@ class LinuxVolumes : public nanoplat::Volumes {
     bool firstScanDone() {
         std::lock_guard<std::mutex> lock(mu_);
         if (scanned_) return true;
-        const DeferredMarks m = readDeferredMarks(opt_.bootMarksDir, opt_.uptime());
+        const DeferredMarks m =
+            readDeferredMarks(opt_.bootMarksDir, opt_.uptime(), opt_.sessionDeferredDone());
         if (!firstScanDoneIn(m)) return false;
-        if (!m.folder) {
+        if (!m.folder && !m.sessionDone) {
             ALOGI("volumes: no %s: the drive list is not held back for the first scan", opt_.bootMarksDir.c_str());
-        } else if (!m.done) {
+        } else if (!m.sessionDone) {
             ALOGW("volumes: the deferred services started %.0f s ago and have not finished; the drive list "
                   "is taken as it is", m.now - m.startedAt);
         }
@@ -424,7 +435,7 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 }
 
 bool firstScanDoneIn(const DeferredMarks& m) {
-    if (!m.folder || m.done) return true;
+    if (m.sessionDone || !m.folder) return true;
     return m.startedAt >= 0 && m.now - m.startedAt > kDeferredGiveUpSec;
 }
 

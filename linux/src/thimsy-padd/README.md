@@ -26,7 +26,9 @@ What it does for every pad, the built-in one and each mirror alike:
   `bmap_dev` and sent on the tap; with no Nano menu over the game (`sys.thimsy.overlay.path` unset
   or `none`) the tap runs the profile's `menu` action instead. Function + Select flips the global shader
   (`persist.gammaos.shader.enable`, on a worker thread). The function button's state goes to
-  `sys.thimsy.padd.fn` for the session's function + Volume. Toolbox's "%s Button Opens Quick Menu"
+  `sys.thimsy.padd.fn` for the session's function + Volume, and a clean hold of it (on its own
+  over a game with a Nano menu over it) to `sys.thimsy.padd.fn_hold`, its CLOCK_MONOTONIC start,
+  for thimsy-rescue's 2 s no-summon take-over (CU-W40-D13-4). Toolbox's "%s Button Opens Quick Menu"
   off gives the button to games. Back (`pad.hotkey.back`) acts on release, and doubles as the
   function button on devices with none (`pad.hotkey.fallback`). PADD-CHORDS
   (`docs/linux/DECISIONS.md`).

@@ -200,6 +200,55 @@ TEST(UsbModule, NoUdcOrNoConfigfsNoTransfer) {
     }
 }
 
+// File Transfer's "supported" is not decided once (TODO.md U2): a UDC that probes late, or a
+// gadget that cannot be made at the start, is looked at again -- on its uevent and on a timer --
+// and the row appears without a session restart. No gadget block in device.json stays final.
+TEST(UsbModule, ALateUdcBecomesSupportedOnItsUevent) {
+    UsbRig r;
+    r.svc.setDevice(kArc);
+    std::unique_ptr<FakeUsbIo> owned(new FakeUsbIo(&r.svc));
+    owned->udcPresent = false;
+    r.io = owned.get();
+    r.start(std::unique_ptr<Module>(new UsbModule(std::move(owned))));
+    EXPECT_EQ(r.key(usb::kSupportedKey), "0");
+    EXPECT_EQ(r.ask("1:usb:transfer:on"), "error:unsupported");
+    r.io->udcPresent = true;   // the controller probes, in its device role
+    Uevent ev;
+    ev.action = "add";
+    ev.subsystem = "udc";
+    r.host->uevent(ev);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+    EXPECT_TRUE(r.svc.logged("file transfer is supported now"));
+    EXPECT_EQ(r.ask("2:usb:transfer:on"), "ok");
+}
+
+TEST(UsbModule, ALateUdcBecomesSupportedOnTheRetryTimer) {
+    UsbRig r;
+    r.svc.setDevice(kArc);
+    std::unique_ptr<FakeUsbIo> owned(new FakeUsbIo(&r.svc));
+    owned->prepareOk = false;   // configfs not ready at the start
+    r.io = owned.get();
+    r.start(std::unique_ptr<Module>(new UsbModule(std::move(owned))));
+    EXPECT_EQ(r.key(usb::kSupportedKey), "0");
+    r.io->prepareOk = true;
+    r.advance(usb::kSupportedRetryMs - 1);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "0");   // not yet: no busy retry
+    r.advance(1);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "1");
+}
+
+TEST(UsbModule, NoGadgetBlockIsNotRetried) {
+    UsbRig r;
+    r.startModule("{}");
+    r.advance(usb::kSupportedRetryMs * 2);
+    Uevent ev;
+    ev.action = "add";
+    ev.subsystem = "udc";
+    r.host->uevent(ev);
+    EXPECT_EQ(r.key(usb::kSupportedKey), "0");
+    EXPECT_TRUE(r.io->prepared.empty());
+}
+
 TEST(UsbModule, TheGadgetIsMadeAtStartAndNothingRunsUntilNanoHasDrawn) {
     UsbRig r;
     r.startModule();

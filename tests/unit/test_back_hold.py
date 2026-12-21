@@ -34,7 +34,7 @@ class BackHoldPlan(util.TestCase):
         if not (cls.javac and cls.java):
             cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         cls.helper = arrangement.new_file(patch, HELPER_REL)
         if cls.helper is None:
             raise AssertionError("the patch does not create ThimsyBackHold.java")
@@ -161,7 +161,7 @@ class BackHoldPlan(util.TestCase):
     def test_timing_is_three_seconds_and_follows_the_function_hold_where_back_is_shared(self):
         self.assertEqual(self.run_check("delay", "0"), "3000")
         self.assertGreater(int(self.run_check("delay", "1")), 3000)
-        keys = arrangement.shipped_text(util.slurp(arrangement.PATCH, text=True), POLICY_REL + "ThimsyDeviceKeys.java")
+        keys = arrangement.shipped_text(util.thimsy_patch(text=True), POLICY_REL + "ThimsyDeviceKeys.java")
         self.assertIn("static final long FUNCTION_HOLD_MS = 3000;", keys)
         self.assertIn("static final long HOLD_MS = 3000;", self.helper)
 
@@ -206,7 +206,7 @@ class BackHoldPlan(util.TestCase):
 class BackHoldWiring(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def post(self, rel):
         text = arrangement.section_post(self.patch, rel)
@@ -331,7 +331,7 @@ class BackHoldWiring(util.TestCase):
     def test_nano_closes_everything_then_stays_as_the_launcher(self):
         overlay = self.post(NANO_REL + "NanoMenuOverlay.cpp")
         go = arrangement.block(overlay, "void NanoMenu::overlayGoToLauncher() {", "\n}\n")
-        order = ["promptOnOverlayHidden()", "overlayCancelAppOsk()", "mCloseConfirm.cancel", "bmapClose(false)",
+        order = ["promptOnOverlayHidden()", "overlayCancelAppOsk()", "mCloseConfirm.cancel", "bmapClose(false, ",
                  "closeOsk()", "closeXmbOpt()", "closePs3Dialog(false)", "gsearchClose()", "closeWifiScreen()",
                  "esdeOverlayCloseAll()", 'overlayStayAsLauncher("Back held")', "toggleQuickMenu()",
                  "closeApplicationsView()", "mBackHeld = false"]
@@ -390,7 +390,7 @@ class BackHoldSharedHeader(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.helper = arrangement.new_file(cls.patch, HELPER_REL)
         cls.header = util.slurp(cls.HEADER, text=True)
 

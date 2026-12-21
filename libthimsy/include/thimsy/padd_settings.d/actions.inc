@@ -15,10 +15,17 @@ THIMSY_PADD_KEY(kPadShellKey, "sys.thimsy.padd.shell")
 // Dock wake (CU-W40-D7-4, nano-144's DockWake): "1" while the session's Doze module holds a docked
 // doze (docked to a TV on outside power and asleep: the screen off, no suspend), so a controller's
 // button can wake it; "0" or unset otherwise (linux/docs/session.md, the shared runtime keys). padd
-// arms its dock wake on it while a game is in front; Nano's home loop reads the buttons itself
-// (platform/seams/Dock.h). Not a setting.
+// arms its dock wake on it while a game is in front, and at the home too unless Nano is in its
+// own sleep loop, which reads the buttons itself (platform/seams/Dock.h; kNanoScreenOffKey
+// below). Not a setting.
 THIMSY_PADD_KEY(kDockIdleKey, "sys.thimsy.dock.idle")
 THIMSY_PADD_WATCH(kDockIdleKey)
+// Nano's own screen-off: "1" while its home sleep loop (enterDrmSleep) holds the screen off, set
+// before it asks the session to sleep and cleared when it wakes. A session sleep at the home
+// (the Power key) leaves it "0": Nano is awake behind the blanked screen and no loop of its
+// reads a pad button as a wake, so padd's dock wake arms there instead. Not a setting.
+THIMSY_PADD_KEY(kNanoScreenOffKey, "sys.gammaos.nano.screenoff")
+THIMSY_PADD_WATCH(kNanoScreenOffKey)
 // The session's request that ends a doze with the screen on (its Doze module): padd's dock wake
 // asks it, and so does Nano's sys.gammaos.nano.dowake (controlkeys.d/dock-wake.inc).
 THIMSY_PADD_KEY(kDockWakeVerb, "wake")

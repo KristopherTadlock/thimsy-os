@@ -51,11 +51,32 @@ Palette paletteXmb();
 Palette paletteDsi();      // the DSi theme's light message box
 Palette paletteMinima();
 
+// A chip's label after its keys: at most kChipLabelChars characters, then "…" (the table has it whole).
+// Shorter only as far as the drawing needs, the widest chips first: their width capped at
+// kChipCapSteps of the widest chip until the drawing keeps as many chips as with the shortest labels
+// and at least kChipLabelKeepScale of that size; never below kChipLabelMinChars.
+constexpr size_t kChipLabelChars = 14;
+constexpr size_t kChipLabelMinChars = 4;
+constexpr float kChipCapSteps[] = {0.85f, 0.7f, 0.55f};
+constexpr float kChipLabelKeepScale = 0.75f;
+std::string chipLabel(const std::string& label, size_t chars = kChipLabelChars);
+// A leader runs over a control when it passes within the control's radius plus this (the line's width).
+constexpr float kLeaderOverPx = 1.0f;
+
 struct SceneRow {
     std::string anchor;    // the drawing's anchor ("btn-a", "stick-l:up"), "" for a text row
     std::string console;   // "A", "Turbo B"
     std::string keys;      // "B", "D-pad / Left stick", "—"
     bool dim = false;      // unbound
+    // Per-game labels (wiibmap53): what the control does in the game, shown in the "In game" column
+    // and after the keys on a chip ("" none); whether it is the user's (the accent colour), Thimsy's
+    // label under it (the edit mode's "Default:" line), and the row's label id (edit mode).
+    std::string label;
+    bool labelUser = false;
+    std::string labelDefault;
+    std::string control;
+    bool labelTranslatable = false;   // Thimsy's label is a word translateScene looks up (an arcade name)
+    std::vector<std::string> aliases;   // the row's other ids (Row.aliases: the edit mode's resets)
 };
 struct SceneHotkey { std::string keys, action; };
 
@@ -71,6 +92,15 @@ struct Scene {
     bool greyed = false;
     std::string controlsTitle = "Controls", hotkeysTitle = "Hotkeys";
     std::string consoleHeader = "Console button", padHeader = "Your controller";
+    // Per-game labels (wiibmap53): the third column, shown when a row has a label or while editing.
+    std::string labelHeader = "In game";
+    // Edit mode: the table, one row per line, selRow highlighted, with "Default: <Thimsy's label>" under
+    // it when the user's differs; the "Reset all" No / Yes box over it when confirm is set.
+    bool editing = false;
+    int selRow = -1;
+    std::string defaultFormat = "Default: %s", defaultNone = "Default: none";
+    bool confirm = false, confirmYes = false;
+    std::string confirmText = "Reset all labels for this game?", noText = "No", yesText = "Yes";
     std::vector<SceneRow> rows;
     std::vector<SceneHotkey> hotkeys;
     std::vector<std::string> footer;   // "B Close", "Y Table"
@@ -100,7 +130,8 @@ struct Rect {
     bool inside(const Rect& o) const { return x >= o.x && y >= o.y && r() <= o.r() && b() <= o.b(); }
     bool intersects(const Rect& o) const { return x < o.r() && o.x < r() && y < o.b() && o.y < b(); }
 };
-enum class Role : uint8_t { kTitle, kSubtitle, kBadge, kHint, kSection, kHeader, kBody, kKeys, kChip, kFooter, kPage };
+enum class Role : uint8_t { kTitle, kSubtitle, kBadge, kHint, kSection, kHeader, kBody, kKeys, kChip, kFooter, kPage,
+                            kLabelUser };
 struct TextBox {
     Rect r;                // the box the text is drawn in; never narrower than textW
     std::string text;      // logical order (bidi is applied when drawn)
@@ -117,10 +148,12 @@ struct Item {              // one body entry; y from the content's top
     std::vector<TextBox> texts;
     std::vector<Rect> chips;
     std::vector<Leader> lines;
+    std::vector<std::string> anchors;   // each chip's control (the drawing's anchor id), as chips
     bool drawing = false;
     Rect drawBox;          // the SVG's viewBox drawn here
     float drawScale = 0;
     std::vector<std::string> lit;   // anchors with a label (drawn in the accent colour)
+    bool selected = false;  // the edit mode's selected row (a highlight bar behind it)
 };
 struct Layout {
     int w = 0, h = 0;
@@ -136,6 +169,13 @@ struct Layout {
     int rowsPlaced = 0;                // scene rows shown somewhere (labelled, strip or table)
     int hotkeysPlaced = 0;
     bool wrapped = false;              // some text needed a second line at the floor size
+    // The table's item for each scene row (-1: not a table row: on the drawing); filled for the table
+    // and the strip. The edit mode scrolls the selected row's item into view and maps a tap to a row.
+    std::vector<int> rowItem;
+    bool labelColumn = false;          // the "In game" column is shown
+    // The "Reset all" box (Scene.confirm), drawn over the body.
+    Rect confirmBox, noBox, yesBox;
+    std::vector<TextBox> confirmTexts;
     bmap::NavModel nav() const;
 };
 

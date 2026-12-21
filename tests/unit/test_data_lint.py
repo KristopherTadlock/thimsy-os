@@ -11,6 +11,8 @@ br = util.load_script("bundled_roms")
 esde = util.load_script("esde_config")
 ns = util.load_script("nano_systems")
 M = util.MODS
+# What a line of added-apps.txt prepared before its build carries until it is filled in.
+PLACEHOLDER = "TO-FILL-AFTER-BUILD"
 SHA = re.compile(r"[0-9a-f]{64}")
 CATALOG = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou")
 HOTKEY_ACTIONS = {"save_state", "load_state", "fast_forward", "rewind", "quit", "disc_next"}
@@ -27,6 +29,20 @@ def added_apps():
         kind, file, *pairs = re.split(r" {2,}", line)
         out.append((n, kind, file, dict(p.split("=", 1) for p in pairs)))
     return out
+
+
+def dolphin_commit(file, fields):
+    """The Dolphin commit an added-apps.txt line installs: upstream's APK names it in its source
+    (github.com/dolphin-emu/dolphin/tree/<commit>); tools/dolphin's build names its first 9
+    characters in the file name, and tools/dolphin/build.sh pins it in full."""
+    m = re.fullmatch(r"https://github\.com/dolphin-emu/dolphin/tree/([0-9a-f]{40})", fields["source"])
+    if m:
+        return m.group(1)
+    pinned = re.search(r"^DOLPHIN_COMMIT=([0-9a-f]{40})$",
+                       util.slurp(os.path.join(util.ROOT, "tools", "dolphin", "build.sh"), text=True), re.M).group(1)
+    m = re.fullmatch(r"dolphin-[\d-]+-([0-9a-f]{9})-thimsy\d+\.apk", file)
+    assert m and pinned.startswith(m.group(1)), (file, pinned)
+    return pinned
 
 
 def wanted_cores_awk(path):
@@ -82,7 +98,9 @@ class Lists(util.TestCase):
         for n, kind, file, f in apps:
             where = f"added-apps.txt:{n}"
             self.assertIn(kind, ("apk", "file"), where)
-            self.assertRegex(f.get("sha256", ""), SHA, where)
+            if PLACEHOLDER not in f.get("sha256", ""):
+                # A line prepared before its build fails its own test until filled (test_dolphin).
+                self.assertRegex(f.get("sha256", ""), SHA, where)
             self.assertRegex(f.get("url", ""), r"^https://", where)
             self.assertIn("source", f, where)
             self.assertNotIn("/", file, where)
@@ -99,6 +117,56 @@ class Lists(util.TestCase):
                    if re.match(r"^apk .*  game=1( |$)", m)]
         self.assertEqual(len(pattern), len(games))
 
+    # Azahar 2127.1.1's vanilla APK (azahar53): the release's own sha256 (GitHub's asset digest), checked
+    # with the download; signed with the certificate 2126.2 was (APK v2 signer SHA-256 5ba2563e...0af1).
+    AZAHAR = ("2127.1.1", "c344402fd9e512fd2100676cfc758198d9391b418f49020d7ba2c74e64d74c83")
+    # Azahar 2127's hotkey settings ([Controls] of config.ini, InputMappingSetting.kt / default_ini.h).
+    AZAHAR_HOTKEYS = {"hotkey_close", "hotkey_cycle_layout", "hotkey_enable", "hotkey_pause_resume", "hotkey_quickload",
+                      "hotkey_quicksave", "hotkey_swap", "hotkey_turbo_toggle", "hotkey_turbo_hold", "hotkey_combo_button"}
+
+    def test_azahar_pin(self):
+        """The Azahar line: the vanilla APK of one release tag, named after it, its source at that tag, the
+        sha256 checked, and the README's table naming the same version (licence GPL-3.0+ since 2127.0)."""
+        ((file, f),) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.azahar_emu.azahar"]
+        m = re.fullmatch(r"https://github\.com/azahar-emu/azahar/releases/download/([^/]+)/azahar-android-vanilla-\1\.apk",
+                         f["url"])
+        self.assertTrue(m, f["url"])
+        tag = m.group(1)
+        self.assertEqual((tag, f["sha256"]), self.AZAHAR)
+        self.assertEqual(file, f"azahar-{tag}.apk")
+        self.assertEqual(f["source"], f"https://github.com/azahar-emu/azahar/tree/{tag}")
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        self.assertIn(f"| Azahar | Nintendo 3DS | {tag} | GPL-3.0+ | {f['source']} |", readme)
+
+    def test_azahar_hotkeys_in_its_config(self):
+        """Azahar 2127 reads its binds only from config/config.ini in its user folder (it moves 2126's
+        preference binds there once, and not Thimsy's InputMapping_HostAxis sets): every provision rule of
+        the Azahar profile writes that file's [Controls], with its own hotkey names and gamepad keycodes, and
+        only while empty (mode add), so an owner's own hotkey stays."""
+        with open(f"{M}/hotkeys/azahar.json", encoding="utf-8") as fh:
+            profile = json.load(fh)
+        rules = profile.get("provision", [])
+        self.assertTrue(rules)
+        for rule in rules:
+            self.assertEqual(rule["file"], "${azahar}/config/config.ini")
+            self.assertEqual((rule.get("format"), rule.get("section"), rule.get("mode", "add")), ("ini", "Controls", "add"))
+            self.assertLessEqual(set(rule["values"]), self.AZAHAR_HOTKEYS)
+            for value in rule["values"].values():
+                self.assertRegex(value, r"^engine:gamepad,code:\d+$")
+        # The profile's keys are the ones bound: F2 save, F4 load, F6 fast forward, F8 quit; and
+        # (dslayout53-8, not a universal hotkey) L3 Swap Screens and R3 Cycle Layout, in a rule of
+        # their own that follows the hotkey combo and leaves a button in use alone.
+        sticks = [r for r in rules if r.get("stickClicks")]
+        self.assertEqual(len(sticks), 1)
+        self.assertEqual((sticks[0].get("always"), sticks[0].get("freeKey")), (True, True))
+        self.assertEqual({k: int(v.rsplit(":", 1)[1]) for k, v in sticks[0]["values"].items()},
+                         {"hotkey_swap": 106, "hotkey_cycle_layout": 107})
+        bound = {k: int(v.rsplit(":", 1)[1]) for r in rules if not r.get("stickClicks") for k, v in r["values"].items()}
+        self.assertEqual(bound, {"hotkey_quicksave": 132, "hotkey_quickload": 134, "hotkey_turbo_toggle": 136,
+                                 "hotkey_close": 138})
+        self.assertEqual([profile["actions"][a]["key"] for a in ("save_state", "load_state", "fast_forward", "quit")],
+                         ["F2", "F4", "F6", "F8"])
+
     def test_malisx2_driver_id(self):
         """45-armsx2-malisx2.sh pre-installs MaliSX2 under the folder name ARMSX2 gives the release it
         downloads (CustomDriver.makeId: "armsx2libmali-" + tag + "-" + asset name less ".zip",
@@ -113,6 +181,27 @@ class Lists(util.TestCase):
         self.assertEqual(driver_id, re.sub(r"[^A-Za-z0-9._-]", "_", f"armsx2libmali-{tag}-{asset}").lower())
         self.assertEqual(entry["source"], f"https://github.com/bmdhacks/malisx2/tree/{tag}")
 
+    def test_malisx2_earlier_releases(self):
+        """Owner 2026-12-16 (malisx2up53): Nano moves the MaliSX2 an earlier build unpacked to the image's release
+        (NanoMaliSx2Upgrade.cpp). Its table of earlier releases has the ones Thimsy shipped before (0.4.0 and
+        0.6.1), each with the zip name, packageVersion and ARMSX2 folder that build used (makeId, as above), and
+        never the release added-apps.txt ships now (that would move a driver onto itself). When the MaliSX2 line
+        of added-apps.txt changes, the release it replaces goes into that table."""
+        from tests.unit import test_screen_arrangement as arrangement
+        src = arrangement.new_file(util.thimsy_patch(text=True),
+                                   "frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp")
+        self.assertIsNotNone(src)
+        rows = re.findall(r'\{"([0-9.]+)\+([0-9a-f]{10})", "(malisx2-[0-9.]+\.zip)", "([^"]+)", 0x([0-9a-f]{8})u,\s*'
+                          r'0x([0-9a-f]{8})u\}', src)
+        self.assertEqual([r[0] for r in rows], ["0.4.0", "0.6.1"])
+        for version, commit, zip_name, armsx2_id, _, _ in rows:
+            self.assertEqual(zip_name, f"malisx2-{version}.zip")
+            tag, asset = f"v{version}", f"malisx2-{version}-{commit}"
+            self.assertEqual(armsx2_id, re.sub(r"[^A-Za-z0-9._-]", "_", f"armsx2libmali-{tag}-{asset}").lower())
+        (shipped,) = [file for _, kind, file, f in added_apps() if file.startswith("malisx2-")]
+        self.assertNotIn(shipped, [r[2] for r in rows])
+        self.assertEqual(shipped, "malisx2-0.7.1.zip")
+
     def test_dolphin_malisx2_mod(self):
         """45-dolphin-malisx2.sh selects the MaliSX2 zip 45-armsx2-malisx2.sh does, finds Dolphin by the file
         added-apps.txt installs, and writes the setting names of the Dolphin checked for them (DriverLibName in
@@ -123,7 +212,7 @@ class Lists(util.TestCase):
         self.assertEqual(zip_of(mod), zip_of(armsx2))
         (entry,) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
         self.assertRegex(entry[0], r"^dolphin-.*\.apk$")
-        self.assertIn(entry[1]["source"].rsplit("/", 1)[1], self.DOLPHIN_MALI_DRIVERS)
+        self.assertIn(dolphin_commit(entry[0], entry[1]), self.DOLPHIN_MALI_DRIVERS)
         for text in ('drv="/$app/files/GPUDrivers/Extracted"', "dolphin_ini_add $cfg/GFX.ini Settings DriverLibName $lib",
                      "dolphin_ini_add $cfg/Dolphin.ini Core GFXBackend Vulkan",
                      'cfg="/sdcard/Android/data/$PKG/files/Config"'):
@@ -133,20 +222,25 @@ class Lists(util.TestCase):
     # devices", 2026-10-28): SupportsCustomDriver() is true with /dev/mali0 as well as kgsl.
     # 2609-197 is 69 commits after it. The stable 2609a and 2609b releases don't have it. Each build here
     # is also checked for the driver folder and settings 45-dolphin-malisx2.sh writes.
-    DOLPHIN_MALI_DRIVERS = {"41799046d68b2e5ea7cfde91f122320a472b7a61": "2609-197"}
+    # 2609-382 (a33da0457, tools/dolphin's build, checked 2026-12-16) also has 847ac88a9f ("Android:
+    # Allow custom drivers regardless of GPU vendor": SupportsCustomDriver() is API 28+ on arm64), the
+    # driver folder files/GPUDrivers/Extracted (DirectoryInitialization.kt), GFX.ini [Settings]
+    # DriverLibName (GraphicsSettings.cpp) and Dolphin.ini [Core] GFXBackend (MainSettings.cpp).
+    DOLPHIN_MALI_DRIVERS = {"41799046d68b2e5ea7cfde91f122320a472b7a61": "2609-197",
+                            "a33da0457293a4eafff6f7f2aabd86c739f4b58c": "2609-382"}
 
     def test_dolphin_loads_custom_drivers_on_mali(self):
         """The README says Dolphin can load MaliSX2 and PanVK from /sdcard/GPU Drivers. That holds only
         for a Dolphin with a8fc326a6; a new Dolphin pin must be checked and added above. No doc or mod
         comment may say Dolphin loads custom drivers on Adreno only."""
-        (entry,) = [f for _, kind, _, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
-        commit = entry["source"].rsplit("/", 1)[1]
+        ((file, entry),) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
+        commit = dolphin_commit(file, entry)
         self.assertIn(commit, self.DOLPHIN_MALI_DRIVERS,
                       "a new Dolphin: check that it has upstream a8fc326a6 (custom drivers on Mali), "
                       "else fix the README's GPU driver text")
         version = self.DOLPHIN_MALI_DRIVERS[commit]
         readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
-        self.assertIn(f"| {version} (development build) |", readme)
+        self.assertRegex(readme, rf"\n\| Dolphin \| GameCube, Wii \| {re.escape(version)} \(development build\)[^|\n]*\|")
         self.assertIn("a8fc326a6", readme)
         self.assertRegex(readme, rf"The {re.escape(version)}\s+build Thimsy ships has it")
         stale = re.compile(r"Dolphin only loads\s+custom\s+drivers|can't use (it|MaliSX2) on (the RG Cube|this device)")
@@ -258,6 +352,11 @@ class Assets(util.TestCase):
                 self.assertIn(spec.get("driver"), HOTKEY_DRIVERS, where)
                 if spec["driver"] in ("key", "key_toggle", "key_hold"):
                     self.assertRegex(spec.get("key", ""), r"^[A-Z0-9_]+$", where)
+                # The key-down's repeat count (m64hk53): the key driver's only.
+                if "repeat" in spec:
+                    self.assertEqual(spec["driver"], "key", where)
+                    self.assertIsInstance(spec["repeat"], int, where)
+                    self.assertGreaterEqual(spec["repeat"], 0, where)
                 if spec["driver"] == "key_sequence":
                     keys = spec.get("keys")
                     self.assertTrue(isinstance(keys, list) and keys, where)

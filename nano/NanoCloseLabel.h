@@ -83,6 +83,33 @@ inline std::string translatedName(const std::string& name, Tr tr) {
     return name == kDsGame ? std::string(tr(kDsGame)) : name;
 }
 
+// Whether the app or game with focus is gone, from the platform's facts (LaunchWatch's
+// LiveFacts, spelled here so this header stays pure: the caller copies them across). The
+// Close row shows only for a live app in front (closeapp52/closerow52): gone once the
+// platform says it finished behind another, or it is the app in front and that app is
+// gone, or nothing is in front at all. Another app in front (a dialog, a picker) does not
+// hide it. A native session is gone once its pid does not run. Unknown facts (not
+// published) never hide it: the row is not taken away on a guess.
+struct LiveFacts {
+    bool published = false;
+    std::string front;
+    bool frontGone = false;
+    std::string prevGone;
+    bool pidRunning = false;
+};
+inline bool focusGone(const nanofocus::Focus& f, const LiveFacts& live) {
+    if (!f.any()) return true;
+    if (f.kind == nanofocus::FocusKind::NativeGame) return !live.pidRunning;
+    if (!live.prevGone.empty() && live.prevGone == f.pkg) return true;
+    if (!live.published) return false;
+    if (live.front.empty()) return true;
+    return live.front == f.pkg && live.frontGone;
+}
+// The row itself: the overlay up over a live app or game, never at Nano's home.
+inline bool rowShown(bool overlayMode, bool wallpaper, const nanofocus::Focus& f, const LiveFacts& live) {
+    return overlayMode && !wallpaper && f.any() && !focusGone(f, live);
+}
+
 // Where the cursor lands when the Quick Menu is raised (D11): on the first row after Close Game /
 // Close App while that row is shown, so a reflex A never opens it; otherwise on the first row.
 inline int landingRow(bool closeShown, int rowCount) {

@@ -69,7 +69,8 @@
 // PADD-CHORDS' actions stay: function + Select flips the global shader's switch
 // (RouterHost::toggleShader); a Back let go on its own over a game is sent to the game then, a press
 // and release on Thimsy Gamepad; the function button's state is written to sys.thimsy.padd.fn on each
-// change, for the session's function + Volume. Every runActions first moves the hotkey layer to the
+// change, for the session's function + Volume, and its clean hold to sys.thimsy.padd.fn_hold, for
+// thimsy-rescue's no-summon take-over (CU-W40-D13-4). Every runActions first moves the hotkey layer to the
 // call's time (Chords::tick), so a state change no key brought (a game starting, the menu opening, a
 // pad going) goes out with that call. The overlay's key requests ("key <code>" on its connection) are
 // taps on Thimsy Keys, whether or not intercept is on (overlay.md 5.5).
@@ -88,9 +89,10 @@
 // it on, write it "0", as gammapad does.
 //
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
-// and a launch is in front, each pad's event is asked of the dock wake before the merger or a mirror
-// sees it; a button asks the session's "wake" (sys.thimsy.session.request), at most once per 2 s, and
-// the game does not get it.
+// and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each
+// pad's event is asked of the dock wake before the merger or a mirror sees it; a button asks the
+// session's "wake" (sys.thimsy.session.request), at most once per 2 s, and the game (or Nano's
+// menu) does not get it.
 //
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
 // whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands;

@@ -28,6 +28,7 @@ namespace android {
 bool sdReadFile(const std::string& path, std::string* out);             // a regular file, never through a link at its end
 bool sdReadPrefs(const std::string& path, std::string* out);            // its backup when there is one (nanobios::appPrefsRead)
 bool sdWriteAppFile(const std::string& path, const std::string& text);  // owned like its folder, app label (nanobios::appFileWrite)
+bool sdCreateAppFile(const std::string& path, const std::string& text);  // the same, only where no file is (nanobios::appFileCreate)
 std::string ppssppMemstick();                                           // "" = a folder picked through Android
 std::string flycastHome(std::string* prefs);                            // "" = not a plain folder
 std::string drasticSystemDir();                                         // "" = not a plain folder

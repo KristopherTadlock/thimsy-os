@@ -35,10 +35,16 @@ bool trustedDir(const std::string& path, bool make, std::string* err);
 bool readRegularIn(const std::string& dir, const std::string& name, size_t max, std::string* text,
                    std::string* err);
 
-// A regular file `name`, owned by uid:gid with this mode, in a folder only the session may change
-// (trustedDir's test, on the descriptor): made when missing, never a link, never a file with a
-// second name (a hard link). For the log files Nano's programs append to in /run/thimsy/log: the
-// folder stays root's, so nano can write its own files there and cannot replace root's.
+// A regular file `name`, owned by uid:gid with this mode, in a folder only its owner may write
+// (the session's own, or uid's own as Nano's log folder log/nano is nano's 0700; on the
+// descriptor): made when missing, never a link, never a file with a second name (a hard link).
+// A planted name (link, FIFO, folder, hard link, another owner's file renamed in) is dropped
+// and the file remade once, so the log is repaired rather than left unmade; what a hard link
+// or a rename named keeps its owner and mode. Ownership changes only on a file this call
+// created or one already uid's.
+// For the log files Nano's programs append to in /run/thimsy/log/nano, where Nano's ring can
+// rename; root opens them there only without following a link (io/Proc.cpp). S00base makes
+// only the folder: a shell chown by name there could hand a planted hard link's file to nano.
 bool giveFileIn(const std::string& dir, const std::string& name, uid_t uid, gid_t gid, mode_t mode,
                 std::string* err);
 
