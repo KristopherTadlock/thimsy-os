@@ -670,6 +670,7 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
     std::string t = text;
     while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ' || t.back() == '\0')) t.pop_back();
     const size_t keyLen = std::strlen(pp::kTapKeyRequest);
+    const size_t actionLen = std::strlen(pp::kTapActionRequest);
     bool ok = true;
     if (t == pp::kTapLeaseOn) {
         leases_.insert(client);
@@ -684,6 +685,18 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
         ok = end && *end == 0 && code > 0 && code <= KEY_MAX && hot_.tapKey(static_cast<uint16_t>(code), now_, &hotOut_);
         host_->route(ok ? "tap asked for key " + std::to_string(code) + ", sent on Thimsy Keys"
                         : "key request refused: \"" + t + "\"");
+    } else if (t.size() > actionLen && t.compare(0, actionLen, pp::kTapActionRequest) == 0) {
+        // The Quick Menu's "<Emulator> Menu" row (parity item 21): the game's own menu action, run
+        // once the game can take keys (HotkeyRouter::runAfterThaw). Only "menu": an overlay never
+        // runs quit or a save through here.
+        const std::string action = t.substr(actionLen);
+        ok = action == "menu";
+        if (ok) {
+            host_->route("tap asked for the game's menu action");
+            hot_.runAfterThaw(action, now_, &hotOut_);
+        } else {
+            host_->route("action request refused: \"" + t + "\"");
+        }
     } else {
         ok = false;
     }
