@@ -222,6 +222,7 @@ class LauncherTest : public compat_test::StoreTest {
         options.shippedAutoconfigDir = dir_ / "shipped";
         options.cardRoot = [] { return std::string(); };
         options.sessionRequest = [this](const std::string& verb) { requests.push_back(verb); };
+        options.quickResumeCap = [this] { return quickResumeCap; };
         append = options.runDir + "/ra-append.cfg";
     }
     // What a RetroArch launch of `rom` on snes9x passes, after the program.
@@ -281,6 +282,7 @@ class LauncherTest : public compat_test::StoreTest {
     std::vector<emudefs::Definition> defs;
     std::vector<std::string> requests;  // the session requests sent
     std::string append;                 // the append config's path
+    bool quickResumeCap = true;         // Cap::QuickResume as the launcher reads it (parity-07)
 };
 
 std::string get(const char* key) {
@@ -1537,13 +1539,71 @@ TEST(LauncherPads, TheAppendConfigQuickResume) {
     auto has = [&](const std::string& line) {
         return nanolinux::launcher::retroarchAppend(plan, facts, "/x").find(line) != std::string::npos;
     };
-    EXPECT_FALSE(has("savestate_auto_save"));
-    EXPECT_FALSE(has("savestate_auto_load"));
+    // Both keys at every launch, "false" too: config_save_on_exit may have kept a "true" in
+    // retroarch.cfg (LIBRARY-FORMAT.md 4.17), and a kept auto load would load an older state.
+    EXPECT_TRUE(has("savestate_auto_save = \"false\""));
+    EXPECT_TRUE(has("savestate_auto_load = \"false\""));
     plan.quickResume = true;
     EXPECT_TRUE(has("savestate_auto_save = \"true\""));
-    EXPECT_FALSE(has("savestate_auto_load"));
+    EXPECT_TRUE(has("savestate_auto_load = \"false\""));
     plan.resumeLoad = true;
     EXPECT_TRUE(has("savestate_auto_load = \"true\""));
+}
+
+// parity-07: what a launch reads and writes of Quick Resume. The boot resume's one-shot flag gives
+// that launch alone the auto load and is cleared; the session's record of a saved close is cleared
+// at every launch, a refused one too; the auto save follows Game Settings > Quick Resume and the
+// Cap, and the launch tells the session whether it auto-saves.
+TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
+    using nanolinux::launcher::kLaunchAutosaveKey;
+    using nanolinux::launcher::kLaunchResumeKey;
+    using nanolinux::launcher::kQrClosedKey;
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    auto launchOnce = [&]() {
+        ASSERT_TRUE(launchNow(*l, core(), &err)) << err;
+        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    };
+    auto appendHas = [&](const std::string& line) {
+        return compat_test::readFile(append).find(line) != std::string::npos;
+    };
+
+    // The resume launch.
+    property_set(kQrClosedKey, "graceful");
+    property_set(kLaunchResumeKey, "1");
+    launchOnce();
+    EXPECT_TRUE(appendHas("savestate_auto_load = \"true\""));
+    EXPECT_TRUE(appendHas("savestate_auto_save = \"true\""));
+    EXPECT_EQ(get(kLaunchResumeKey), "");
+    EXPECT_EQ(get(kQrClosedKey), "");
+    EXPECT_EQ(get(kLaunchAutosaveKey), "1");
+
+    // The next launch: no auto load.
+    property_set(kQrClosedKey, "graceful");
+    launchOnce();
+    EXPECT_TRUE(appendHas("savestate_auto_load = \"false\""));
+    EXPECT_TRUE(appendHas("savestate_auto_save = \"true\""));
+    EXPECT_EQ(get(kQrClosedKey), "");
+
+    // Quick Resume off: no auto save, and the session is told.
+    property_set("persist.gammaos.nano.quick_resume", "0");
+    launchOnce();
+    EXPECT_TRUE(appendHas("savestate_auto_save = \"false\""));
+    EXPECT_EQ(get(kLaunchAutosaveKey), "0");
+
+    // On, but the platform cannot (no RetroArch marker): the same.
+    property_set("persist.gammaos.nano.quick_resume", "1");
+    quickResumeCap = false;
+    launchOnce();
+    EXPECT_TRUE(appendHas("savestate_auto_save = \"false\""));
+    EXPECT_EQ(get(kLaunchAutosaveKey), "0");
+    quickResumeCap = true;
+
+    // A refused launch still clears the record.
+    property_set(kQrClosedKey, "graceful");
+    EXPECT_FALSE(l->launch(packageRequest("org.ppsspp.ppsspp", "/r/a.iso"), &err));
+    EXPECT_EQ(get(kQrClosedKey), "");
 }
 
 TEST(LauncherPads, TheAutoconfigFolder) {

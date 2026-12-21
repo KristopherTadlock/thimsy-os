@@ -72,6 +72,10 @@ const char kLaunchJsonFile[] = "launch.json";
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
 const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
+const char kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";
+const char kLaunchResumeKey[] = "sys.thimsy.launch.resume";
+const char kQrClosedKey[] = "persist.thimsy.qr.closed";
+const char kLaunchAutosaveKey[] = "sys.thimsy.launch.autosave";
 // padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
 const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 
@@ -619,11 +623,12 @@ class LinuxLauncherImpl : public LinuxLauncher {
         // Quick Resume (parity-07): the toggle and the Cap, as NanoMenu's mQuickResumeEnabled;
         // the one-shot resume flag, read and cleared so only this launch auto-loads; and the
         // graceful-close record cleared at every launch, so it always belongs to the last game.
-        c.quickResume = property_get_bool("persist.gammaos.nano.quick_resume", true) &&
-                        nanoplat::get().has(nanoplat::Cap::QuickResume);
-        c.resumeLoad = getProp("sys.thimsy.launch.resume") == "1";
-        if (c.resumeLoad) property_set("sys.thimsy.launch.resume", "");
-        property_set("persist.thimsy.qr.closed", "");
+        const bool cap = options_.quickResumeCap ? options_.quickResumeCap()
+                                                 : nanoplat::get().has(nanoplat::Cap::QuickResume);
+        c.quickResume = property_get_bool(kQuickResumeKey, true) && cap;
+        c.resumeLoad = getProp(kLaunchResumeKey) == "1";
+        if (c.resumeLoad) property_set(kLaunchResumeKey, "");
+        property_set(kQrClosedKey, "");
         return c;
     }
 
@@ -633,6 +638,8 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // and for RetroArch the append config and its autoconfig folder (RA-PADS, P-56).
     bool prepareRun(const Queued& q, GameFacts* facts, std::string* error) {
         *facts = gameFactsNow();
+        // parity-07: whether this launch auto-saves, for the session's Quick Resume record.
+        property_set(kLaunchAutosaveKey, q.plan.retroarch && q.plan.quickResume ? "1" : "0");
         if (q.plan.rotationMode == "config") {
             std::string why;
             const std::string lock = options_.provisionLock.empty() ? std::string(android::nanora::kRaConfigLock)
@@ -1113,8 +1120,11 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
         cfgLine(&out, p + "_reserved_device", dev);
     }
     // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
-    if (plan.quickResume) cfgLine(&out, "savestate_auto_save", "true");
-    if (plan.resumeLoad) cfgLine(&out, "savestate_auto_load", "true");
+    // Quick Resume (parity-07, CU-QUICK-RESUME-2): both keys at every launch, "false" too, since
+    // config_save_on_exit may keep a value in retroarch.cfg; a kept auto load would load an older
+    // state at a normal launch (LIBRARY-FORMAT.md 4.17).
+    cfgLine(&out, "savestate_auto_save", plan.quickResume ? "true" : "false");
+    cfgLine(&out, "savestate_auto_load", plan.resumeLoad ? "true" : "false");
     cfgLine(&out, "stdin_cmd_enable", "true");
     cfgLine(&out, "video_driver", "gl");
     const int rotation = launchRotation(facts);
