@@ -108,7 +108,14 @@ void LinuxGamePause::resume() {
 void LinuxGamePause::resumeLocked() {
     if (!paused_) return;
     gate(false);       // first: a gated game would not read RetroArch's PAUSE_TOGGLE
-    send("resume");
+    if (!send("resume")) {
+        // The stage never took it (busy, gone): the game is still held, so
+        // keep the hold -- and the gate closed -- for a later retry, as a
+        // dropped `pause` keeps the game unheld. Clearing here would leave
+        // a frozen game nothing thinks it holds.
+        gate(true);
+        return;
+    }
     paused_ = false;
     package_.clear();
     pid_ = 0;
