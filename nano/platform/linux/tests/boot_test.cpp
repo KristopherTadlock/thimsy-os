@@ -19,6 +19,7 @@
 // ro.persistent_properties.ready. Nano still owns the screen, at once, and nothing waits.
 
 #include "Boot.h"
+#include "NanoPlatform.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -81,6 +82,25 @@ TEST_F(LinuxBootTest, SettingsAreLoadedAndNothingWaits) {
 
 TEST_F(LinuxBootTest, SoundSystemNeedsNoService) {
     EXPECT_TRUE(boot->soundSystemReady());
+}
+
+TEST_F(LinuxBootTest, QuickResumeAnswers) {
+    // parity-07: no preview; allowed only with the graceful-close record; ready only after
+    // boot_completed, and for a ROM on a removable volume only while that drive is present.
+    EXPECT_FALSE(boot->quickResumePreview());
+    EXPECT_FALSE(boot->quickResumeAllowed());
+    property_set("persist.thimsy.qr.closed", "term");
+    EXPECT_FALSE(boot->quickResumeAllowed());
+    property_set("persist.thimsy.qr.closed", "graceful");
+    EXPECT_TRUE(boot->quickResumeAllowed());
+    EXPECT_FALSE(boot->quickResumeReady("/storage/emulated/0/ROMs/snes/a.smc"));
+    property_set("sys.boot_completed", "1");
+    EXPECT_TRUE(boot->quickResumeReady("/storage/emulated/0/ROMs/snes/a.smc"));
+    EXPECT_TRUE(boot->quickResumeReady("/data/roms/a.smc"));
+    // No Volumes installed in this test: a removable volume is not ready.
+    std::unique_ptr<nanoplat::Platform> owned(new nanoplat::Platform());
+    nanoplat::install(std::move(owned));
+    EXPECT_FALSE(boot->quickResumeReady("/storage/AAAA-0001/ROMs/snes/a.smc"));
 }
 
 TEST_F(LinuxBootTest, HandOverTouchesNothingAndReturns) {

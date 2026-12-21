@@ -33,6 +33,11 @@
 //                                                   without stdout its stdout is the stderr fd
 //                     "frozen sleep" | "freeze-failed sleep <why>"   the answer to freeze sleep
 //                     "thawed sleep" | "thaw-failed sleep <why>"     the answer to thaw sleep
+//                     "closed graceful" | "closed term" | "closed killed"
+//                                                   how a `close` from the session ended (the ladder
+//                                                   step the game ended in; parity-07 Quick Resume:
+//                                                   only graceful saved), sent before the stage exits;
+//                                                   `close now` sends none
 //   session -> stage  "spawned <pid>"               (+ the game's pidfd, or no fd: the stage opens one)
 //                     "spawn-failed <why>"
 //                     "exited <pid> code <n>" | "exited <pid> signal <n>"
@@ -121,6 +126,9 @@ constexpr const char* kHello = "hello 1";
 
 // "spawn stdin stdout stderr", naming the fds that follow in order.
 std::string spawnMessage(bool stdinPipe, bool stdoutPipe, bool stderrPipe);
+
+// "closed <how>" for how "graceful", "term" or "killed"; "" for anything else.
+std::string closedMessage(std::string_view how);
 
 }  // namespace stage
 }  // namespace thimsy

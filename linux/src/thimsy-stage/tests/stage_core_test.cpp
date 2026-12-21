@@ -125,6 +125,82 @@ TEST(StageCore, CloseRunsTheLadderAndThawsASleepingGameFirst) {
     EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
 }
 
+// parity-07: a `close` from the session reports how it ended, before the stage exits.
+TEST(StageCore, SessionCloseReportsClosedGracefulTermKilled) {
+    {   // ended in the Graceful step
+        Running r(true);
+        r.channel(0, "close");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    }
+    {   // ended after SIGTERM
+        Running r(true);
+        r.channel(0, "close");
+        r.core.onTick(3100);
+        Acts a = r.core.cgroupEmptied(3200);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    }
+    {   // ended after the kill
+        Running r(true);
+        r.channel(0, "close");
+        r.core.onTick(3100);
+        r.core.onTick(6200);
+        Acts a = r.core.cgroupEmptied(6300);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed killed"), 1);
+    }
+    {   // close now sends none, from the session or not
+        Running r(true);
+        r.channel(0, "close now");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend), 0);
+    }
+    {   // a close not from the session sends none
+        Running r(true);
+        r.verb(0, "close");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend), 0);
+    }
+}
+
+// parity-07: RetroArch quits on QUIT. Its main process's exit (the pidfd) comes before the cgroup
+// empties, and the ladder then kills what is left of the cgroup: the report is still the step the
+// game ended in, not that sweep-up kill.
+TEST(StageCore, SessionCloseReportsTheStepTheMainProcessEndedIn) {
+    {   // ended on QUIT
+        Running r(true);
+        r.channel(0, "close");
+        Acts k = r.core.gameExited(100);
+        EXPECT_EQ(count(k, ActKind::CgroupKill), 1);   // the sweep-up
+        EXPECT_EQ(count(k, ActKind::ChannelSend), 0);   // nothing until the cgroup is empty
+        Acts a = r.core.cgroupEmptied(150);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed killed"), 0);
+    }
+    {   // ended on the SIGTERM
+        Running r(true);
+        r.channel(0, "close");
+        r.core.onTick(3100);
+        r.core.gameExited(3200);
+        Acts a = r.core.cgroupEmptied(3250);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    }
+    {   // no cgroup: the main process's exit ends the launch at once
+        StageSetup setup = setupFor(true);
+        setup.haveCgroup = false;
+        Running r(true, setup, true);
+        r.channel(0, "close");
+        Acts a = r.core.gameExited(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    }
+    {   // the game had ended before the session's close: nothing to report
+        Running r(true);
+        r.core.gameExited(50);
+        r.channel(60, "close");
+        Acts a = r.core.cgroupEmptied(100);
+        EXPECT_EQ(count(a, ActKind::ChannelSend), 0);
+    }
+}
+
 TEST(StageCore, ACloseBeforeTheSpawnWaitsForIt) {
     StageCore c(StageConfig(), setupFor(false));
     c.start(0);

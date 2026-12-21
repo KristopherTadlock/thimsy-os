@@ -56,11 +56,16 @@ SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING
                      "runtime error:", "SUMMARY: AddressSanitizer", "SUMMARY: UndefinedBehaviorSanitizer")
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
-         "expect_no_event", "expect_shader", "expect_order",
+         "expect_no_event", "expect_shader", "expect_order", "expect_no_launch",
          "press", "feed", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
-               "emulators", "caps", "http", "overlay")
+               "emulators", "caps", "http", "overlay", "quick_resume")
+# boot.quick_resume: whose answers the fake boot gives for Quick Resume at boot (FakeBoot.h, parity-07):
+# "firmware" (the default: a preview, always allowed, always ready) or "linux" (no preview, allowed
+# only with persist.thimsy.qr.closed=graceful, ready at once), so a scenario runs the Linux branch of
+# the shared boot resume.
+QUICK_RESUME_BOOTS = ("firmware", "linux")
 # boot.overlay: nano-headless runs as `--overlay`, the instance Linux's stage starts over a game
 # (main_headless.cpp, W40-D3c, CU-W40-D3-6): the fake display leaves the panel to the game and the menu
 # goes through the overlay layer (FakeOverlayLayer.h). Its input comes through the "feed" step, as
@@ -78,7 +83,7 @@ HTTP_FIXTURE_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(o
 # NanoPlatform.h's Caps as a scenario sets them (HostConfig.h "caps", by their enumerator names): the
 # firmware's unless given (FakeCapabilities.h). The shader Caps (W26-shaders) are the ones a scenario
 # sets today.
-CAP_FIELDS = ("GlobalShaders", "ShaderStatusEveryCustomType", "CustomShaders")
+CAP_FIELDS = ("GlobalShaders", "ShaderStatusEveryCustomType", "CustomShaders", "QuickResume")
 # Linux's shader answers today (platform/linux/Capabilities.cpp, with the shader hook and bundles
 # shipped); the other Caps keep the host's defaults.
 LINUX_CAPS = {"GlobalShaders": True, "ShaderStatusEveryCustomType": True, "CustomShaders": False}
@@ -260,6 +265,8 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         _check_http(v.get("http", {}), where)
         if not isinstance(v.get("overlay", False), bool):
             raise ScenarioError("%s: boot.overlay is true or false" % where)
+        if v.get("quick_resume", "firmware") not in QUICK_RESUME_BOOTS:
+            raise ScenarioError("%s: boot.quick_resume is %s" % (where, " or ".join(QUICK_RESUME_BOOTS)))
     elif kind == "expect":
         if not isinstance(v, dict) or not v or set(v) - set(EXPECT_FIELDS):
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
@@ -295,6 +302,9 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
             _check_event_match(x, where, "expect_order")
     elif kind == "expect_no_event":
         _check_event_match(v, where, "expect_no_event")
+    elif kind == "expect_no_launch":
+        if v is not True:
+            raise ScenarioError("%s: expect_no_launch is true" % where)
     elif kind == "press":
         key_code(v)
         if "hold_ms" in step and (not isinstance(step["hold_ms"], int) or step["hold_ms"] < 0):
@@ -453,6 +463,8 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
         caps = LINUX_CAPS
     if caps:
         cfg["caps"] = dict(caps)
+    if boot.get("quick_resume", "firmware") != "firmware":
+        cfg["quick_resume_boot"] = boot["quick_resume"]
     return cfg
 
 
@@ -709,6 +721,12 @@ class HeadlessRun:
                               where, json.dumps(v), json.dumps([e for _, e in self.launches()]),
                               json.dumps(self.handshake())))
             self.launch_from = self.launch_matched + 1   # this launch is used up
+        elif kind == "expect_no_launch":
+            # No launch since this process started or since the last one an expect_launch matched.
+            self.events.poll()
+            got = [e for _, e in self.launches()]
+            if got:
+                raise ScenarioFailure("%s: launches that must not happen: %s" % (where, json.dumps(got)))
         elif kind == "expect_no_shell":
             self.events.poll()
             bad = [e["cmd"] for e in self.events.all if e.get("ev") == "shell"

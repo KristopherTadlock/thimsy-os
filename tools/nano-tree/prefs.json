@@ -48,6 +48,7 @@
     {"match": "debug.*", "class": "R", "note": "Android tracing."},
     {"match": "vendor.*", "class": "R", "note": "Vendor HAL state."},
     {"match": "persist.gammaos.nano.qr_*", "class": "R", "note": "Quick Resume state: the suspended game, its core and preview (plan §1.9)."},
+    {"match": "persist.thimsy.qr.closed", "class": "R", "owner": "thimsy-session", "note": "Linux's Quick Resume record (parity-07, DECISIONS.md CU-QUICK-RESUME-4): \"graceful\" when a power-off or reboot closed the RetroArch game on the stage's graceful step with its auto save on, so the boot resume is allowed (platform/linux/Boot.cpp quickResumeAllowed). The session's Launch module writes it at the launch's end; Nano's Launcher clears it at every launch. Runtime state, never exported."},
     {"match": "persist.gammaos.nano.screencal.*", "class": "D", "note": "Screen calibration of this unit's panels (RG DS); a measurement (plan §1.4)."},
     {"match": "persist.gammaos.nano.globe.*", "class": "D", "note": "Music globe renderer tuning; developer knobs with no settings row."},
     {"match": "persist.gammaos.nano.perf.*", "class": "D", "note": "Performance-HAL developer knobs."},

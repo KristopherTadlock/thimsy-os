@@ -27,6 +27,8 @@
 //                "pace": true},
 //    "barrier": false,                                   start with the frame barrier on
 //    "nano_owns_boot_screen": true,                      false: Nano hands the boot over (FakeBoot.h)
+//    "quick_resume_boot": "firmware",                    "linux": Linux's Quick Resume answers at
+//                                                        boot (FakeBoot.h, parity-07)
 //    "devices": [{"path": "/dev/input/event0", "name": "Thimsy Gamepad", "phys": "", "uniq": "",
 //                 "bus": 6, "vendor": 21576, "product": 1, "version": 1,
 //                 "keys": [304, 305], "abs": [{"code": 16, "min": -1, "max": 1}], "rel": [],
@@ -82,6 +84,7 @@ struct HostConfig {
     DisplayConfig display;
     bool barrier = false;
     bool nanoOwnsBootScreen = true;  // W6-boot (FakeBoot.h)
+    bool linuxQuickResume = false;   // parity-07: "quick_resume_boot": "linux" (FakeBoot.h)
     std::vector<evdev::Device> devices;
     std::vector<shell::Rule> shellRules;
     int shellDefaultStatus = 127;

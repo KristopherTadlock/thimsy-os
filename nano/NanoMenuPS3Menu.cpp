@@ -13438,7 +13438,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             break;
         }
         case 33: {  // Quick Resume On/Off (sel 0 = On). Mirrors the old in-place QA_QUICK_RESUME_TOGGLE.
-            mQuickResumeEnabled = (sel == 0);
+            mQuickResumeEnabled = menurows::quickResumeOn(sel == 0, mRowCaps);   // the row shows only with the Cap
             property_set("persist.gammaos.nano.quick_resume", mQuickResumeEnabled ? "1" : "0");
             mDisplayDirty = true;
             break;

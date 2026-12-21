@@ -191,6 +191,10 @@ class StageCore {
     bool keepOverlay_ = false;      // close keep: enter Between when the game is gone, not finish()
     bool switched_ = false;         // a switch's next game: its spawn failure is status 4
     Ms betweenUntil_ = kNever;      // Between's deadline
+    bool sessionClose_ = false;     // a `close` from the session: finish() reports `closed <how>`
+    // The ladder step the game ended in: at its main process's exit (gameExited, before the sweep-up
+    // kill), else when the cgroup emptied (finish).
+    Ladder::Step closedStep_ = Ladder::Step::Idle;
     bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
     Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM
     Ms exitAt_ = kNever;            // exit even if a child's exit never shows

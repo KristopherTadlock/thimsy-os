@@ -1060,6 +1060,7 @@ sys.powerctl
 sys.screen.state
 sys.shutdown.requested
 sys.system_server.start_count
+sys.thimsy.launch.resume
 sys.thimsy.safe_mode
 sys.thimsy.shader.bundle
 sys.thimsy.shader.compile

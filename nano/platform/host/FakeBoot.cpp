@@ -26,6 +26,7 @@
 #include <mutex>
 #include <string>
 
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include "HostControl.h"
@@ -39,7 +40,8 @@ BootRecord gRecord;  // guarded by gRecordMu
 
 class FakeBoot : public nanoplat::Boot {
  public:
-    explicit FakeBoot(bool nanoOwnsBootScreen) : nanoOwns_(nanoOwnsBootScreen) {
+    FakeBoot(bool nanoOwnsBootScreen, bool linuxQuickResume)
+        : nanoOwns_(nanoOwnsBootScreen), linuxQr_(linuxQuickResume) {
         std::lock_guard<std::mutex> lock(gRecordMu);
         gRecord = BootRecord();
     }
@@ -85,14 +87,37 @@ class FakeBoot : public nanoplat::Boot {
         return true;
     }
 
+    // The firmware's answers (parity-07), so a scenario runs Android's boot resume; or Linux's.
+    bool quickResumePreview() override {
+        std::lock_guard<std::mutex> lock(gRecordMu);
+        gRecord.qrPreviewChecks++;
+        return !linuxQr_;
+    }
+    bool quickResumeAllowed() override {
+        {
+            std::lock_guard<std::mutex> lock(gRecordMu);
+            gRecord.qrAllowedChecks++;
+        }
+        if (!linuxQr_) return true;
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get("persist.thimsy.qr.closed", v, "");
+        return std::string(v) == "graceful";
+    }
+    bool quickResumeReady(const std::string&) override {
+        std::lock_guard<std::mutex> lock(gRecordMu);
+        gRecord.qrReadyChecks++;
+        return true;
+    }
+
  private:
     const bool nanoOwns_;
+    const bool linuxQr_;
 };
 
 }  // namespace
 
-std::unique_ptr<nanoplat::Boot> createFakeBoot(bool nanoOwnsBootScreen) {
-    return std::unique_ptr<nanoplat::Boot>(new FakeBoot(nanoOwnsBootScreen));
+std::unique_ptr<nanoplat::Boot> createFakeBoot(bool nanoOwnsBootScreen, bool linuxQuickResume) {
+    return std::unique_ptr<nanoplat::Boot>(new FakeBoot(nanoOwnsBootScreen, linuxQuickResume));
 }
 
 BootRecord bootRecord() {

@@ -3236,6 +3236,15 @@ if (sRingPrimedCount >= 2) {
             std::string qrCore = android::base::GetProperty(
                     "persist.gammaos.nano.qr_core", "");
 
+            // parity-07: a prime the platform does not allow (Linux: no graceful-close record,
+            // so its state may be older than the player left) is cleared and the home shows.
+            if (!nanoplat::get().boot->quickResumeAllowed()) {
+                ALOGW("Quick Resume: not allowed (no saved close), clearing qr_prepared");
+                property_set("persist.gammaos.nano.qr_prepared", "0");
+                qrRom.clear();
+                qrCore.clear();
+            }
+
             // If a prior NanoMenu instance already fired the handoff
             // (exited after setting do_launch=1), skip QR entirely.
             // Re-running QR after handoff confuses the relaunch
@@ -3335,8 +3344,10 @@ if (sRingPrimedCount >= 2) {
                     std::string cachedRom = cacheDir + "/rom/";
                     std::string romFile, coreFile;
 
-                    // Find cached ROM and core (match core from QR property)
-                    {
+                    // Find cached ROM and core (match core from QR property). No preview where
+                    // the platform has none (parity-07, Linux): romFile/coreFile stay empty and
+                    // the fallback splash below launches RetroArch.
+                    if (nanoplat::get().boot->quickResumePreview()) {
                         // Extract expected ROM basename from qrRom so we
                         // don't accidentally load a stale ROM left by a
                         // previous session (e.g. drastic nano caching an
@@ -3971,7 +3982,7 @@ if (sRingPrimedCount >= 2) {
                                     // conditions already true at entry) does not present
                                     // an undefined (black) SF window buffer.
                                     if (frame > 0 && bc[0] == '1'
-                                            && isQrRomStorageReady() && isRaConfigVolumeReady())
+                                            && nanoplat::get().boot->quickResumeReady(qrRom))
                                         break;
                                 }
                                 // Drain input; the splash is inert.
@@ -4021,6 +4032,12 @@ if (sRingPrimedCount >= 2) {
                                 usleep(16666);
                             }
                         }
+
+                        // parity-07 one-shot: the Linux Launcher reads and clears this, adding
+                        // savestate_auto_load to this launch only. Not handoff_fired, which
+                        // stays set for the whole boot.
+                        if (!nanoplat::get().boot->quickResumePreview())
+                            property_set("sys.thimsy.launch.resume", "1");
 
                         // Fire the DIRECT handoff exactly like the native
                         // path: handoff_fired stops a respawned nano from

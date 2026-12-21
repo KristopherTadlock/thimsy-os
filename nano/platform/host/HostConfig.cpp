@@ -227,7 +227,7 @@ bool parseHostConfig(std::string_view text, HostConfig* out, std::string* err) {
     const std::string top = "host config";
     if (!r.object(root, top, {"events", "control", "persist_file", "run_dir", "log_file", "display", "barrier",
                               "devices", "shell", "record_props", "volumes", "network", "nano_owns_boot_screen",
-                              "caps", "settings", "emulators"}))
+                              "quick_resume_boot", "caps", "settings", "emulators"}))
         return false;
     HostConfig c = *out;
     if (!r.str(root, "events", top, &c.events) || !r.str(root, "control", top, &c.control) ||
@@ -235,6 +235,12 @@ bool parseHostConfig(std::string_view text, HostConfig* out, std::string* err) {
         !r.str(root, "log_file", top, &c.logFile) || !r.boolean(root, "barrier", top, &c.barrier) ||
         !r.boolean(root, "nano_owns_boot_screen", top, &c.nanoOwnsBootScreen))
         return false;
+    {   // parity-07: whose Quick Resume answers the fake boot gives (FakeBoot.h)
+        std::string qr = c.linuxQuickResume ? "linux" : "firmware";
+        if (!r.str(root, "quick_resume_boot", top, &qr)) return false;
+        if (qr != "firmware" && qr != "linux") return r.fail(top + ".quick_resume_boot", "not firmware or linux");
+        c.linuxQuickResume = qr == "linux";
+    }
     if (const Value* d = root.find("display")) {
         const std::string w = top + ".display";
         if (!r.object(*d, w, {"width", "height", "refresh_hz", "count", "rotation", "pace"}) ||

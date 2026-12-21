@@ -264,6 +264,11 @@ ChanMsg parseChannel(std::string_view packet) {
     }
 }
 
+std::string closedMessage(std::string_view how) {
+    if (how != "graceful" && how != "term" && how != "killed") return std::string();
+    return "closed " + std::string(how);
+}
+
 std::string spawnMessage(bool stdinPipe, bool stdoutPipe, bool stderrPipe) {
     std::string out = "spawn";
     if (stdinPipe) out += " stdin";

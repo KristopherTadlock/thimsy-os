@@ -303,6 +303,12 @@ ChanIn parseChannel(std::string_view packet) {
         m.kind = ChanKind::Spawn;
         return m;
     }
+    if (w.size() == 2 && w[0] == "closed" &&
+        (w[1] == "graceful" || w[1] == "term" || w[1] == "killed")) {
+        m.kind = ChanKind::Closed;
+        m.why = w[1];
+        return m;
+    }
     if (w.size() >= 2 && w[1] == "sleep") {
         if (w[0] == "frozen" && w.size() == 2) m.kind = ChanKind::Frozen;
         if (w[0] == "thawed" && w.size() == 2) m.kind = ChanKind::Thawed;
@@ -558,6 +564,7 @@ class LaunchModule : public Module {
         int channel = -1;
         Ms endingSince = 0;
         bool warnedSlow = false;
+        std::string closedHow;   // the stage's `closed <how>` for this launch (parity-07), "" if none
         bool frozenBySession = false;
         bool stageSilentAtFreeze = false;
         // What the modules gave this launch's children (Module::launchFds); theirs to close.
@@ -589,6 +596,8 @@ class LaunchModule : public Module {
     // messages are handled as they come.
     Answer waitSleepAnswer(Context& ctx, ChanKind ok, ChanKind failed);
     void closeChannel(Context& ctx);
+    // Reads and handles every packet still queued on the channel, without waiting.
+    void drainChannel(Context& ctx);
     void stageExited(Context& ctx, pid_t pid, int st);
     void gameExited(Context& ctx, pid_t pid, int st);
     // Kills everything in the launch (cgroup.kill, else the groups by SIGKILL).
@@ -597,6 +606,7 @@ class LaunchModule : public Module {
     void checkEnded(Context& ctx);
     void finishLaunch(Context& ctx);
     void clearKeys(Context& ctx);
+    void recordQuickResume(Context& ctx);
     void cleanLeftovers(Context& ctx);
 
     CgroupTree tree_{"", true};
@@ -996,6 +1006,10 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
             if (phase_ == Phase::StartingNext) phase_ = Phase::Between;
             refuseNext(ctx, m.why.empty() ? "next failed" : m.why);
             return;
+        case ChanKind::Closed:
+            a_.closedHow = m.why;
+            ctx.log("the stage closed the game: " + m.why);
+            return;
         case ChanKind::Frozen:
         case ChanKind::FreezeFailed:
         case ChanKind::Thawed:
@@ -1151,6 +1165,18 @@ void LaunchModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string
     }
 }
 
+void LaunchModule::drainChannel(Context& ctx) {
+    while (a_.channel >= 0) {
+        std::string text;
+        std::vector<int> fds;
+        if (recvPacket(a_.channel, &text, &fds) <= 0) return;   // empty, closed or an error
+        handlePacket(ctx, text, fds);
+        for (int f : fds) {
+            if (f >= 0) close(f);
+        }
+    }
+}
+
 void LaunchModule::closeChannel(Context& ctx) {
     if (a_.channel < 0) return;
     ctx.unwatchFd(a_.channel);
@@ -1162,6 +1188,9 @@ void LaunchModule::stageExited(Context& ctx, pid_t pid, int st) {
     a_.stagePid = 0;
     if (ctx.store().get(kKeyStagePid) == std::to_string(pid)) ctx.store().set(kKeyStagePid, "");
     ctx.log("thimsy-stage " + std::to_string(pid) + " ended (" + howEnded(st) + ")");
+    // What the stage sent before it exited and is still queued (its `closed <how>`, parity-07): the
+    // channel's readiness and the stage's SIGCHLD come from one epoll_wait in no set order.
+    drainChannel(ctx);
     if (WIFEXITED(st) && WEXITSTATUS(st) == 4) a_.switchFailed = true;
     answerNext(ctx, "error:the stage ended");
     a_.nextPending = false;
@@ -1270,12 +1299,31 @@ void LaunchModule::finishLaunch(Context& ctx) {
         if (!tree_.removeLaunch(a_.n, &err)) ctx.log("launch-" + std::to_string(a_.n) + " stays: " + err);
     }
     clearKeys(ctx);
+    recordQuickResume(ctx);
     ctx.kmsg("launch " + std::to_string(a_.n) + " ended");
     const bool notice = a_.switchFailed;
     phase_ = Phase::Idle;
     a_ = Active();
     if (notice) writeNanoNotice(ctx, "launch_failed", "");
     ctx.launchEnded();   // Nano comes back
+}
+
+// Quick Resume (parity-07): Android's RootWindowContainer rule. A normal exit disarms the prime; a
+// shutdown close that did not save disarms it too, so no older state is resumed. A shutdown close
+// saved only when the game ended in the ladder's graceful step (the stage's `closed graceful`) and
+// Nano's Launcher gave this launch RetroArch's auto save (kKeyLaunchAutosave "1"): then the prime
+// stays armed and the record says its state was saved. Before launchEnded(), so the home that
+// starts next never sees a stale prime.
+void LaunchModule::recordQuickResume(Context& ctx) {
+    ConfigStore& s = ctx.store();
+    const bool saved = a_.closedHow == "graceful" && s.get(kKeyLaunchAutosave) == "1";
+    if (s.get(kKeyShutdownStarted) == "1" && saved) {
+        s.set(kKeyQrClosed, "graceful");
+        ctx.log("Quick Resume: the close saved the game; the prime stays armed");
+    } else {
+        s.set(kKeyQrPrepared, "0");
+    }
+    if (!s.get(kKeyLaunchAutosave).empty()) s.set(kKeyLaunchAutosave, "");
 }
 
 void LaunchModule::clearKeys(Context& ctx) {

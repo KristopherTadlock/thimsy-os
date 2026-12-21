@@ -10134,10 +10134,10 @@ index 00000000000..ef347bf5f20
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
 new file mode 100644
-index 00000000000..337db7f0d8c
+index 00000000000..178f3f81baf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,234 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + * Copyright (C) 2026 The Thimsy OS Project
@@ -10180,6 +10180,7 @@ index 00000000000..337db7f0d8c
 +#include <utils/String16.h>
 +
 +#include "Boot.h"
++#include "NanoMenuUtils.h"   // isQrRomStorageReady, isRaConfigVolumeReady (quickResumeReady)
 +#include "NanoPlatform.h"
 +
 +namespace android {
@@ -10356,6 +10357,12 @@ index 00000000000..337db7f0d8c
 +    bool soundSystemReady() override {
 +        auto audioUp = []() { return defaultServiceManager()->checkService(String16("audio")) != nullptr; };
 +        return audioUp();
++    }
++
++    bool quickResumePreview() override { return true; }
++    bool quickResumeAllowed() override { return true; }
++    bool quickResumeReady(const std::string&) override {
++        return isQrRomStorageReady() && isRaConfigVolumeReady();
 +    }
 +};
 +

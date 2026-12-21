@@ -266,6 +266,9 @@ Acts StageCore::gameExited(Ms now) {
     if (done_ || mainExited_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
     if (state_ == GameState::Between) return {};
     mainExited_ = true;
+    // parity-07: the step the game's main process ended in, before mainExited() moves the ladder on
+    // to sweep up what is left of the cgroup (that kill is not how the game ended).
+    closedStep_ = ladder_.step();
     if (!setup_.haveCgroup) {
         Acts out = ladder_.mainExited(now);
         if (keepOverlay_) {
@@ -392,12 +395,28 @@ Acts StageCore::finish(Ms now, int status) {
     keepOverlay_ = false;
     state_ = GameState::Gone;
     stopping_ = true;
+    if (!mainExited_) closedStep_ = ladder_.step();   // else gameExited() kept it
     if (status != kExitUnkillable) ladder_.finished();
     runState_.dropHolds(false);
     watchdog_.disarm();
     overlay_.stop();
     rescue_.stop();
     Acts out;
+    if (sessionClose_) {
+        // parity-07: report how the session's close ended (the ladder step the game's main process
+        // ended in, read before the sweep-up kill and before finished() resets it): Graceful ->
+        // graceful, Term -> term, Killed/GaveUp -> killed; Idle/Done send nothing.
+        const char* how = nullptr;
+        switch (closedStep_) {
+            case Ladder::Step::Graceful: how = "graceful"; break;
+            case Ladder::Step::Term: how = "term"; break;
+            case Ladder::Step::Killed:
+            case Ladder::Step::GaveUp: how = "killed"; break;
+            default: break;
+        }
+        if (how) out.push_back(Act::channel(closedMessage(how)));
+        sessionClose_ = false;
+    }
     if (stopChildren(now, &out)) return out;
     if (!childrenGone()) {   // a fork's result is still to come (overlayStarted, rescueStarted)
         exitAt_ = now + config_.overlayStopMs;
@@ -445,9 +464,11 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = runState_.remove(now, v.reason);
             break;
         case VerbKind::Close:
+            if (fromChannel) sessionClose_ = true;   // parity-07: report how it ended
             a.acts = close(now);
             break;
         case VerbKind::CloseNow:
+            sessionClose_ = false;   // `close now` sends no `closed` (it does not save)
             a.acts = closeNow(now);
             break;
         case VerbKind::CloseKeep:

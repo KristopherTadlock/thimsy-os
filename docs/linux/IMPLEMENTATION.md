@@ -628,7 +628,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `PadTransforms` | marker `pad-transforms` | PADD-XFORM |
 | `PadActions` | marker `pad-actions` | PADD-ACTIONS |
 | `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, when display leases work here, `device.json` lists an output and Nano draws on two screens (DUAL-1b2 and the overlay's DUAL-1b3, CU-DUAL-6, -13) |
-| `QuickResume` | marker `quick-resume` | STAGE-2: thimsy-stage's record and relaunch |
+| `QuickResume` | marker `quick-resume` | QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7) |
 | `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack (the marker moves into it with `bt_pack.py`'s `EXTRA`; CU-AUDIO-BT-10) |
 | `KeepRunning` | marker `keep-running` | KEEPRUN |
 | `AppButtonMappings` | never | LineageParts is an Android app (Nano's Button and Axis Remap instead) |

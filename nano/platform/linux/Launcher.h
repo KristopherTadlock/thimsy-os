@@ -117,6 +117,15 @@ extern const char kAppendFile[];
 // rotation, whose emulator turns its own picture (W40-D2e).
 extern const char kSdlRotateVar[];
 extern const char kAutoconfigDir[];
+// Quick Resume (parity-07; docs/linux/DECISIONS.md CU-QUICK-RESUME): Game Settings > Quick Resume;
+// the one-shot flag the boot resume writes before its hand-off (read and cleared by the launch it
+// starts, which alone gets savestate_auto_load); the session's record that the last close saved the
+// game (cleared at every launch, refused ones included); and whether this launch auto-saves ("1" or
+// "0", written as it starts, read by the session's record; linux/docs/session.md).
+extern const char kQuickResumeKey[];
+extern const char kLaunchResumeKey[];
+extern const char kQrClosedKey[];
+extern const char kLaunchAutosaveKey[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
 // Defined here, not in Launcher.cpp: Options' default constructor names it, and code that builds an
 // Options without linking the launcher (ButtonMapPaths.cpp and its test) must still link.
@@ -164,6 +173,9 @@ struct Options {
     // The lock every provisioning run takes before it writes an emulator's settings ("": the
     // hotkeys' and RetroArch's, nanora::kRaConfigLock), held while a config rotation is written.
     std::string provisionLock;
+    // Whether the platform can Quick Resume (parity-07); empty: the installed platform's
+    // Cap::QuickResume.
+    std::function<bool()> quickResumeCap;
 };
 
 // RetroArch's Android package: a package launch of it, or of no package (launch_app "", which Nano
@@ -273,6 +285,8 @@ struct LaunchPlan {
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
     bool retroarch = false;           // RetroArch: the append config is written
+    bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
+    bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
     std::string rom;                  // the content ("" for none)
     std::string system;               // the ROM folder's system id
     std::string core;                 // RetroArch's core name ("snes9x"), else ""
@@ -285,6 +299,8 @@ struct PlanContext {
     std::string appendPath;           // {append}: <runDir>/ra-append.cfg
     std::string cardRoot;             // {card}: the card in use, "" for none
     android::nanoemudefs::DeviceFacts facts;
+    bool quickResume = false;         // parity-07: mQuickResumeEnabled, as the Launcher read it
+    bool resumeLoad = false;          // parity-07: sys.thimsy.launch.resume was 1 (one-shot)
 };
 
 // The launch for `request`:

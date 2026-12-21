@@ -162,7 +162,7 @@ constexpr Rule kRules[] = {
     {Cap::PadTransforms, marker("pad-transforms"), kNone, "PADD-XFORM"},
     {Cap::PadActions, marker("pad-actions"), kNone, "PADD-ACTIONS"},
     {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the session's DualScreen module (leases work, an output, Nano on two screens)"},
-    {Cap::QuickResume, marker("quick-resume"), kNone, "STAGE-2: thimsy-stage's record and relaunch"},
+    {Cap::QuickResume, marker("quick-resume"), kNone, "QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7)"},
     {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
     {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},
     {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
