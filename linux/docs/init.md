@@ -345,8 +345,8 @@ After the tree, `S00base` gives Nano's trees to `nano` (uid and gid 1000,
 `/storage/.config/retroarch`, the store's `persist.props`,
 `/storage/emulated/0` and `/storage/thimsy`, the config folders Nano
 writes (`net/`, `nano_bios/`, `hotkeys/`, `display/`, `syncthing/`, where they
-exist; W40-D14b), and the game folders of the tree above (the five config
-homes, `/storage/.local`, `/storage/.cache`, `/storage/ports`; version 3),
+exist; W40-D14b), and the game folders of the tree above (the six config
+homes, YabaSanshiro 2's since CU-YABA2-LINUX-1, `/storage/.local`, `/storage/.cache`, `/storage/ports`; version 3),
 with `chown -Rh`; a path that is a link is skipped and
 logged. The boot that finishes the first-boot tree removes `.owner` before its
 own stamp, so a folder made late (after a boot that left the tree incomplete)
