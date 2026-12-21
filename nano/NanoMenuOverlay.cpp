@@ -517,6 +517,8 @@ void NanoMenu::overlayPauseRelease(overlaypause::Release r) {
     case overlaypause::Release::kAbandonAfterGone:
         gp.abandon(false);
         break;
+    }
+}
 
 // nano-144's overlayPauseApp, through the GamePause hold (CU-SYNC54): pause asks for the menu's
 // hold (overlayGameHold), again only when the first ask did not take (needsSuspend: the suspend
@@ -1098,6 +1100,7 @@ void NanoMenu::overlayTouchOnlyReconcile() {
         overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, overlaypause::kSettingDefault),
                                  mOverlayWallpaper, mRaiseKind, mRaiseFocus.kind))
         overlayGameHold(overlaypause::kReasonMenu, true);
+}
 
 // A touch-only menu over a game that belongs on the second screen but is off it while the screens swap
 // (review52b): uiToPanel(false) put it on the main screen's layer for the moment. Nothing of it shows there
