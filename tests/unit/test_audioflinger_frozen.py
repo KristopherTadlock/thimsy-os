@@ -23,7 +23,6 @@ from tests.unit import test_nano_app_control as appcontrol
 from tests.unit import test_nano_units as nano
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 AF = "frameworks/av/services/audioflinger/"
 HEADER = AF + "ThimsyFrozenUids.h"
 TEST = os.path.join(util.TESTS, "fixtures", "audioflinger", "ThimsyFrozenUids_test.cpp")
@@ -38,7 +37,7 @@ def removed(patch, path):
 class FrozenUids(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def test_host_test(self):
         """Freeze, thaw, rapid toggles, other apps untouched, other parameters left for the HAL, malformed

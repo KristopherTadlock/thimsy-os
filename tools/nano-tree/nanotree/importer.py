@@ -334,11 +334,19 @@ def import_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, ref: O
     else:
         # The working patch as the new side: the single file a merge from
         # nano-144 left in the tree (modify/delete against the series)
-        # when there is one, else the series itself.
+        # when there is one; else, during a merge whose incoming side holds
+        # the single file, that side's patch (git's rename detection can pair
+        # nano-144's 0001-thimsy.patch with a series part, merge its change
+        # into that part through the driver, which keeps this side's, and
+        # leave no single file); else the series itself.
         single = os.path.join(layout.patch_dir, os.path.basename(PATCH_REL))
+        incoming = fork.rev_parse("MERGE_HEAD")
         if os.path.isfile(single):
             with open(single, "rb") as f:
                 new_data = f.read()
+        elif (incoming and fork.show(incoming, SERIES_REL) is None
+              and fork.show(incoming, PATCH_REL) is not None):
+            new_data = fork.show(incoming, PATCH_REL)
         else:
             new_data = layout.read_patch()
         # This form finishes a merge: the regenerated block goes into the
@@ -699,8 +707,11 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
     if name != PATCH_REL:
         # The incoming side is not the fork (nano-144, whose patch is the
         # single file): git leaves that file in the tree as a modify/delete
-        # conflict, and import-patch is the way in. A series file here means
-        # the sides disagree about the patch's form; keep this side's.
+        # conflict, or, when its rename detection pairs the file with a
+        # series part, runs this driver on that part; either way
+        # import-patch (which then reads MERGE_HEAD's patch) is the way in.
+        # A series file here means the sides disagree about the patch's
+        # form; keep this side's.
         log("nanopatch: %s was left as this side's. To take the incoming patch, resolve "
             "the merge, then run `nano_tree.py import-patch --old <the previous merge "
             "base>` and `git add -A nano patches/thimsy tools/nano-tree`." % name)

@@ -49,7 +49,9 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "NanoRescueCore.h"
 #include "NanoRescueInput.h"
@@ -169,6 +171,35 @@ private:
 class MonoClock : public nrc::Clock {
 public:
     int64_t nowMs() override;
+};
+
+// padd's tap to the menu's keys, as the main loop reads it: one device (fd 0) through the shared
+// decoder and menuKey (NanoRescueInput.h), read only while the intercept lease is held. Android's
+// nano_rescue reads evdev all the time, so its decoder follows every press and release; this one
+// sees nothing between leases, and a button or stick direction held when a lease ended (Function
+// held while A or B closed the menu) would stay down in it: the next menu's fresh Function press
+// would keep that old start, and its release, dated before the open, would be refused as the
+// opening hold's. So each lease starts from a forgotten device, as Android's decoder would be after
+// the release it saw.
+class TapKeys {
+public:
+    TapKeys(std::function<bool(int)> isFunction, std::function<bool(int)> isBack)
+        : mDecoder(std::move(isFunction), std::move(isBack)) {}
+
+    // Whether the lease is held now (LinuxInputPolicy::silenced()), before the tap is read.
+    void leased(bool on) {
+        if (on && !mLeased) mDecoder.forget(0);
+        mLeased = on;
+    }
+    // One tap event read at nowMs, stamped evMs: the key for the menu, if any.
+    std::optional<android::nanoconfirm::Key> key(int type, int code, int value, int64_t nowMs, int64_t evMs,
+                                                 bool shown, int64_t openedMs) {
+        return android::nanorescueinput::menuKey(mDecoder, 0, type, code, value, nowMs, evMs, shown, openedMs);
+    }
+
+private:
+    android::nanorescueinput::Decoder mDecoder;
+    bool mLeased = false;
 };
 
 }  // namespace rescue

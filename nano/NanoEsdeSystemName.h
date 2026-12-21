@@ -40,6 +40,15 @@ std::string esdeCanonSystemName(const std::string& romDir, const std::string& sh
 // platform id as its folder ("coleco", "3ds", "tgcd").
 std::string esdePlatformSystemName(const std::string& romDir, const std::string& shortname);
 
+// The emulator catalog's platform id (ps3xmb uniqueId) for a system name the catalog calls
+// otherwise: "wonderswan" -> "ws", "mastersystem" and "sms" -> "master", "pcengine" -> "tg16", ...
+// Case is ignored; "" when the name has no such alias (it may still be a platform id itself).
+std::string emuCatalogAlias(const std::string& name);
+
+// Whether a system name (a ROM folder or short name, as the image's emulator defaults are keyed)
+// plays the catalog platform uid: the same name, case aside, or its emuCatalogAlias.
+bool emuCatalogPlatformOf(const std::string& name, const std::string& uid);
+
 // The system a theme draws a Nano system as (${system.theme}): esdePlatformSystemName, or, for a
 // catalog platform of games for another console (WiiWare, MSU-MD), that console's.
 std::string esdeThemeSystemName(const std::string& romDir, const std::string& shortname);
@@ -71,6 +80,16 @@ std::string esdeDefaultLabel(const std::string& esdeName);
 
 // The keys of the system's command with that label; empty when it has none.
 std::vector<std::string> esdeKeysForLabel(const std::string& esdeName, const std::string& label);
+
+// W40-D10: the gamelist.xml files read for one system, in reading order: the platform's own
+// (platformGamelist: Linux's PortMaster ports, each port's gameinfo.xml merged in; "" for none, always
+// on Android) first, so ES-DE's, read after it, win for a game both list; then ES-DE's, each once.
+std::vector<std::string> gamelistsInReadOrder(const std::vector<std::string>& esdeGamelists,
+                                              const std::string& platformGamelist);
+
+// W40-D10: a game's <path> in a gamelist that keeps its paths relative to its own folder (the
+// platform's): the part of rom below gamelistPath's folder, "" when rom is not below it.
+std::string gamelistRelPath(const std::string& gamelistPath, const std::string& rom);
 
 }  // namespace esdesys
 }  // namespace android

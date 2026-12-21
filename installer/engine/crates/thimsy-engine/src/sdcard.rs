@@ -124,6 +124,21 @@ pub fn read_gpt(disk: &mut (impl Read + Seek)) -> Result<Gpt> {
     parse_gpt(&hdr, disk, true)
 }
 
+/// `e` under `code`, unless something in its chain already carries a
+/// code: a coded refusal keeps its own.
+fn or_code(e: anyhow::Error, code: Code) -> anyhow::Error {
+    if e.chain().any(|c| c.downcast_ref::<EngineError>().is_some()) {
+        return e;
+    }
+    EngineError::new(code, format!("{e:#}")).into()
+}
+
+/// [`read_gpt`] for the image the user chose: a file that is not a GPT
+/// disk image is the wrong file (`bad_package`), not an engine failure.
+pub fn read_image_gpt(image: &mut (impl Read + Seek)) -> Result<Gpt> {
+    read_gpt(image).map_err(|e| or_code(e, Code::BadPackage))
+}
+
 fn parse_gpt(hdr: &[u8; 512], disk: &mut (impl Read + Seek), primary: bool) -> Result<Gpt> {
     if &hdr[0..8] != b"EFI PART" {
         bail!("not a GPT disk image (bad header signature)");
@@ -575,9 +590,11 @@ pub struct CardWritten {
 /// Every check that can fail before a byte is written, shared by the
 /// write and the CLI's dry run so the two cannot disagree. Returns the
 /// games span.
+/// A file that is not a Thimsy Linux image is `bad_package`; a card too
+/// small for it is `drive_too_small`.
 pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u64)> {
-    check_linux_image(gpt)?;
-    let span = games_span(gpt, card_bytes)?;
+    check_linux_image(gpt).map_err(|e| or_code(e, Code::BadPackage))?;
+    let span = games_span(gpt, card_bytes).map_err(|e| or_code(e, Code::BadPackage))?;
     if image_bytes == 0 || !image_bytes.is_multiple_of(SECTOR) {
         return Err(EngineError::new(
             Code::BadInput,
@@ -592,10 +609,18 @@ pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u
         .iter()
         .any(|e| e.last_lba >= image_bytes / SECTOR)
     {
-        bail!("not a Thimsy Linux image: an entry runs past the end of the image");
+        return Err(EngineError::new(
+            Code::BadPackage,
+            "not a Thimsy Linux image: an entry runs past the end of the image",
+        )
+        .into());
     }
     if image_bytes > span.0 * SECTOR {
-        bail!("not a Thimsy Linux image: the image runs into where the games drive goes");
+        return Err(EngineError::new(
+            Code::BadPackage,
+            "not a Thimsy Linux image: the image runs into where the games drive goes",
+        )
+        .into());
     }
     if image_bytes > card_bytes {
         return Err(EngineError::new(
@@ -746,34 +771,14 @@ pub fn write_linux_card(
 ) -> Result<CardWritten> {
     let image_bytes = image.metadata()?.len();
     // Validate the image before touching the card.
-    let gpt = read_gpt(image)?;
+    let gpt = read_image_gpt(image)?;
     preflight(&gpt, image_bytes, card_bytes)?;
     if let Some(expected) = expected_sha256 {
         check_image_sha256(image, expected, rep)?;
     }
 
     rep.stage("write_card", "Writing the card");
-    image.seek(SeekFrom::Start(0))?;
-    disk.seek(SeekFrom::Start(0))?;
-    let mut hasher = Sha256::new();
-    let mut done = 0u64;
-    let mut buf = vec![0u8; MIB as usize];
-    while done < image_bytes {
-        let want = ((image_bytes - done).min(MIB)) as usize;
-        image.read_exact(&mut buf[..want])?;
-        hasher.update(&buf[..want]);
-        disk.write_all(&buf[..want])
-            .map_err(|e| EngineError::new(Code::WriteFailed, format!("writing the card: {e}")))?;
-        done += want as u64;
-        rep.progress("Writing the card", done, image_bytes);
-    }
-    disk.sync_all()
-        .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
-    let image_sha256 = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let image_sha256 = stream_image(image, disk, image_bytes, card_bytes, rep)?;
     if let Some(expected) = expected_sha256 {
         // Already checked before the write; a mismatch now means the
         // image file changed while it was being written.
@@ -786,19 +791,127 @@ pub fn write_linux_card(
         }
     }
 
-    let (first, last, adopted) = finalize_linux_card(disk, card_bytes)?;
+    let (first, last, adopted) =
+        finalize_linux_card(disk, card_bytes).map_err(|e| or_code(e, Code::WriteFailed))?;
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
     // Read the card back, not the page cache the writes just filled.
     invalidate_card_cache(disk)?;
 
     rep.stage("verify_card", "Checking the card");
-    // The GPT sectors changed by design; verify everything else of the
-    // image region, and the finished GPT by parsing it.
-    let gpt = read_gpt(disk)?;
+    let span = (first, last, adopted);
+    verify_linux_card(image, disk, image_bytes, card_bytes, span, rep)?;
+    Ok(CardWritten {
+        image_bytes,
+        image_sha256,
+        games_first_lba: first,
+        games_last_lba: last,
+        games_bytes: (last - first + 1) * SECTOR,
+        games_adopted: adopted,
+    })
+}
+
+/// The sectors of a partition table: the protective MBR and the primary
+/// GPT at the start (34), the backup GPT at the end (33).
+const PRIMARY_GPT_SECTORS: u64 = 34;
+const BACKUP_GPT_SECTORS: u64 = 33;
+
+/// Writes the image onto the card so that a write cut short at any point
+/// leaves no partition table, never a half-written bootable one
+/// (linux_handheld_plan.md 8.5): the card's old tables are zeroed first
+/// (its MBR and primary GPT, and its backup GPT at the end, so the kernel
+/// finds neither), the image goes on from its second MiB, and the first
+/// MiB -- the image's MBR and primary GPT -- is written last, after the
+/// rest is flushed. The old backup GPT's 33 sectors are outside every
+/// partition, so an old library the finalize step re-adopts is untouched.
+/// Returns the image's sha256. Any failure here is `write_failed`: the
+/// card's old tables are already gone.
+fn stream_image(
+    image: &mut (impl Read + Seek),
+    disk: &mut File,
+    image_bytes: u64,
+    card_bytes: u64,
+    rep: &Reporter,
+) -> Result<String> {
+    let failed = |what: &str, e: std::io::Error| -> anyhow::Error {
+        EngineError::new(Code::WriteFailed, format!("{what}: {e}")).into()
+    };
+    let zeros = vec![0u8; (PRIMARY_GPT_SECTORS * SECTOR) as usize];
+    disk.seek(SeekFrom::Start(0))
+        .and_then(|_| disk.write_all(&zeros))
+        .map_err(|e| failed("clearing the card's partition table", e))?;
+    let backup_at = card_bytes - BACKUP_GPT_SECTORS * SECTOR;
+    disk.seek(SeekFrom::Start(backup_at))
+        .and_then(|_| disk.write_all(&zeros[..(BACKUP_GPT_SECTORS * SECTOR) as usize]))
+        .map_err(|e| failed("clearing the card's backup partition table", e))?;
+    disk.sync_all()
+        .map_err(|e| failed("flushing the card", e))?;
+
+    let hold = image_bytes.min(MIB);
+    let mut head = vec![0u8; hold as usize];
+    image
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| image.read_exact(&mut head))
+        .map_err(|e| failed("reading the image", e))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&head);
+    image
+        .seek(SeekFrom::Start(hold))
+        .and_then(|_| disk.seek(SeekFrom::Start(hold)))
+        .map_err(|e| failed("writing the card", e))?;
+    let mut done = hold;
+    let mut buf = vec![0u8; MIB as usize];
+    while done < image_bytes {
+        let want = ((image_bytes - done).min(MIB)) as usize;
+        image
+            .read_exact(&mut buf[..want])
+            .map_err(|e| failed("reading the image", e))?;
+        hasher.update(&buf[..want]);
+        disk.write_all(&buf[..want])
+            .map_err(|e| failed("writing the card", e))?;
+        done += want as u64;
+        rep.progress("Writing the card", done - hold, image_bytes);
+    }
+    disk.sync_all()
+        .map_err(|e| failed("flushing the card", e))?;
+    // The partition table last: until here the card has none.
+    disk.seek(SeekFrom::Start(0))
+        .and_then(|_| disk.write_all(&head))
+        .map_err(|e| failed("writing the card", e))?;
+    disk.sync_all()
+        .map_err(|e| failed("flushing the card", e))?;
+    rep.progress("Writing the card", image_bytes, image_bytes);
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>())
+}
+
+/// Reads the written card back: the finished GPT (entry 6 as finalized,
+/// the backup agreeing with the primary) and the image region byte for
+/// byte, except what finalize rewrote by design. `span` is finalize's
+/// (first, last, adopted). Every failure, a read error included, is
+/// `verify_failed`: the card did not read back as written.
+fn verify_linux_card(
+    image: &mut (impl Read + Seek),
+    disk: &mut (impl Read + Seek),
+    image_bytes: u64,
+    card_bytes: u64,
+    span: (u64, u64, bool),
+    rep: &Reporter,
+) -> Result<()> {
+    let (first, last, adopted) = span;
+    let failed =
+        |message: String| -> anyhow::Error { EngineError::new(Code::VerifyFailed, message).into() };
+    let gpt =
+        read_gpt(disk).map_err(|e| failed(format!("the card's GPT did not read back: {e:#}")))?;
     // Not check_linux_image: an adopted games drive is basic data, which
     // that check rightly refuses in an image.
-    let e6 = &gpt.entries[5];
+    let e6 = gpt
+        .entries
+        .get(5)
+        .ok_or_else(|| failed("the card's GPT has no games entry".into()))?;
     let want_type = if adopted {
         TYPE_BASIC_DATA
     } else {
@@ -809,34 +922,33 @@ pub fn write_linux_card(
         || e6.type_guid != want_type
         || e6.name != "games"
     {
-        return Err(EngineError::new(
-            Code::VerifyFailed,
-            "the games entry did not read back as written",
-        )
-        .into());
+        return Err(failed(
+            "the games entry did not read back as written".into(),
+        ));
     }
     // The backup GPT at the card's end must parse and agree.
     let total = card_bytes / SECTOR;
     let mut tail = [0u8; 512];
-    disk.seek(SeekFrom::Start((total - 1) * SECTOR))?;
-    disk.read_exact(&mut tail)?;
-    let backup = parse_gpt(&tail, disk, false)?;
+    let backup = disk
+        .seek(SeekFrom::Start((total - 1) * SECTOR))
+        .and_then(|_| disk.read_exact(&mut tail))
+        .map_err(anyhow::Error::from)
+        .and_then(|_| parse_gpt(&tail, disk, false))
+        .map_err(|e| failed(format!("the card's backup GPT did not read back: {e:#}")))?;
     if backup.entries != gpt.entries || backup.disk_guid != gpt.disk_guid {
-        return Err(EngineError::new(
-            Code::VerifyFailed,
-            "the backup GPT does not match the primary",
-        )
-        .into());
+        return Err(failed("the backup GPT does not match the primary".into()));
     }
     image.seek(SeekFrom::Start(0))?;
-    disk.seek(SeekFrom::Start(0))?;
+    disk.seek(SeekFrom::Start(0))
+        .map_err(|e| failed(format!("reading the card back: {e}")))?;
     let mut checked = 0u64;
     while checked < image_bytes {
         let want = ((image_bytes - checked).min(MIB)) as usize;
         let mut a = vec![0u8; want];
         let mut b = vec![0u8; want];
         image.read_exact(&mut a)?;
-        disk.read_exact(&mut b)?;
+        disk.read_exact(&mut b)
+            .map_err(|e| failed(format!("reading the card back: {e}")))?;
         // Sectors 1..34 hold the primary GPT we rewrote; the backup GPT
         // sits past the image. Sector 0's partition area (bytes
         // 446..510) is rewritten too: finalize_linux_card zeroes it and
@@ -845,7 +957,7 @@ pub fn write_linux_card(
         // code and signature included -- must match byte for byte.
         let start_sector = checked / SECTOR;
         for s in 0..(want as u64 / SECTOR) {
-            if (1..34).contains(&(start_sector + s)) {
+            if (1..PRIMARY_GPT_SECTORS).contains(&(start_sector + s)) {
                 continue;
             }
             let at = (s * SECTOR) as usize;
@@ -856,27 +968,16 @@ pub fn write_linux_card(
                 a == b
             };
             if !same {
-                return Err(EngineError::new(
-                    Code::VerifyFailed,
-                    format!(
-                        "the card does not match the image at sector {}",
-                        start_sector + s
-                    ),
-                )
-                .into());
+                return Err(failed(format!(
+                    "the card does not match the image at sector {}",
+                    start_sector + s
+                )));
             }
         }
         checked += want as u64;
         rep.progress("Checking the card", checked, image_bytes);
     }
-    Ok(CardWritten {
-        image_bytes,
-        image_sha256,
-        games_first_lba: first,
-        games_last_lba: last,
-        games_bytes: (last - first + 1) * SECTOR,
-        games_adopted: adopted,
-    })
+    Ok(())
 }
 
 /// A target the caller may write: its size, confirmed against the size the
@@ -1175,7 +1276,7 @@ mod linux {
         })
     }
 
-    fn is_whole_disk(name: &str) -> bool {
+    pub(super) fn is_whole_disk(name: &str) -> bool {
         if let Some(rest) = name.strip_prefix("mmcblk") {
             return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
         }
@@ -1208,12 +1309,21 @@ mod linux {
             .any(|d| std::fs::read_dir(d).is_ok_and(|mut it| it.next().is_some()))
     }
 
-    fn same_disk(mount_dev: &str, name: &str) -> bool {
+    /// Whether `mount_dev` is the disk `name` or one of its partitions:
+    /// sda's are sda1.., a name ending in a digit (mmcblk0, nvme0n1) has
+    /// mmcblk0p1.. -- so mmcblk10p1 is not mmcblk1's.
+    pub(super) fn same_disk(mount_dev: &str, name: &str) -> bool {
         let base = mount_dev.rsplit('/').next().unwrap_or(mount_dev);
-        base == name
-            || base
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit() || b == b'p'))
+        let Some(rest) = base.strip_prefix(name) else {
+            return false;
+        };
+        let number = if name.ends_with(|c: char| c.is_ascii_digit()) {
+            rest.strip_prefix('p')
+        } else {
+            Some(rest)
+        };
+        rest.is_empty()
+            || number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     }
 
     fn block_size(path: &Path, _meta: &std::fs::Metadata) -> Result<u64> {
@@ -1232,7 +1342,7 @@ mod linux {
 // item.
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Cursor;
 
@@ -1597,5 +1707,182 @@ mod tests {
         let code = err.downcast_ref::<EngineError>().map(|e| e.code);
         assert_eq!(code, Some(Code::DriveProtected), "{err}");
         assert!(err.to_string().contains("not a card or USB drive"), "{err}");
+    }
+
+    /// A card file of `bytes` holding `image`, opened read/write.
+    fn card_with(d: &Path, image: &[u8], bytes: u64) -> File {
+        let path = d.join("card.img");
+        std::fs::write(&path, image).unwrap();
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        f.set_len(bytes).unwrap();
+        f
+    }
+
+    /// A card that does not read back as written is verify_failed, not
+    /// internal: here its backup GPT (the card's last sector) is gone,
+    /// as on a fake-capacity card that drops writes at its end.
+    #[test]
+    fn a_card_that_lost_its_backup_gpt_fails_verify() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        let mut disk = card_with(d.path(), &img, 128 * MIB);
+        let span = finalize_linux_card(&mut disk, 128 * MIB).unwrap();
+        let mut image = Cursor::new(img);
+        verify_linux_card(&mut image, &mut disk, 12 * MIB, 128 * MIB, span, &rep()).unwrap();
+        // A card that ends early (a read error) is verify_failed too.
+        let mut head = vec![0u8; 6 * MIB as usize];
+        disk.seek(SeekFrom::Start(0)).unwrap();
+        disk.read_exact(&mut head).unwrap();
+        let mut short = Cursor::new(head);
+        let err = verify_linux_card(&mut image, &mut short, 12 * MIB, 128 * MIB, span, &rep())
+            .unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::VerifyFailed, "{err:#}");
+        disk.seek(SeekFrom::Start(128 * MIB - SECTOR)).unwrap();
+        disk.write_all(&[0u8; SECTOR as usize]).unwrap();
+        let err = verify_linux_card(&mut image, &mut disk, 12 * MIB, 128 * MIB, span, &rep())
+            .unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::VerifyFailed, "{err:#}");
+    }
+
+    /// A write cut short leaves no partition table: the card's old one is
+    /// cleared first and the image's is written last.
+    #[test]
+    fn a_write_cut_short_leaves_no_partition_table() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        // The card already holds a finished Thimsy card's tables.
+        let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        let mut disk = card_with(d.path(), &img, 128 * MIB);
+        finalize_linux_card(&mut disk, 128 * MIB).unwrap();
+        assert!(read_gpt(&mut disk).is_ok());
+        // An image that ends 4 MiB early (cut off while it was read).
+        let mut image = Cursor::new(img[..8 * MIB as usize].to_vec());
+        let err = stream_image(&mut image, &mut disk, 12 * MIB, 128 * MIB, &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::WriteFailed, "{err:#}");
+        // No primary GPT, no protective MBR, no backup GPT at the end.
+        assert!(read_gpt(&mut disk).is_err());
+        let mut lba1 = [0u8; 512];
+        disk.seek(SeekFrom::Start(SECTOR)).unwrap();
+        disk.read_exact(&mut lba1).unwrap();
+        assert_ne!(&lba1[0..8], b"EFI PART");
+        let mut tail = [0u8; 512];
+        disk.seek(SeekFrom::Start(128 * MIB - SECTOR)).unwrap();
+        disk.read_exact(&mut tail).unwrap();
+        assert_ne!(&tail[0..8], b"EFI PART");
+        // The image's second MiB onward was written; its first MiB not.
+        let mut second = vec![0u8; MIB as usize];
+        disk.seek(SeekFrom::Start(MIB)).unwrap();
+        disk.read_exact(&mut second).unwrap();
+        assert_eq!(second, img[MIB as usize..2 * MIB as usize]);
+    }
+
+    /// The image the user chose is bad_package when it is not a Thimsy
+    /// Linux image, and drive_too_small only for a card too small.
+    #[test]
+    fn preflight_refusals_carry_their_codes() {
+        let code = |r: Result<(u64, u64)>| crate::error::code_of(&r.unwrap_err()).0;
+        let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        let gpt = read_gpt(&mut Cursor::new(img.clone())).unwrap();
+        preflight(&gpt, 12 * MIB, 128 * MIB).unwrap();
+        // Not a whole number of sectors, or empty.
+        assert_eq!(
+            code(preflight(&gpt, 12 * MIB + 1, 128 * MIB)),
+            Code::BadInput
+        );
+        assert_eq!(code(preflight(&gpt, 0, 128 * MIB)), Code::BadInput);
+        // An entry past the image's end (the file is cut short).
+        assert_eq!(code(preflight(&gpt, 4 * MIB, 128 * MIB)), Code::BadPackage);
+        // The image runs into where the games drive goes (entries end at
+        // 11 MiB; the games drive starts 2 MiB later, at 13 MiB).
+        assert_eq!(code(preflight(&gpt, 15 * MIB, 128 * MIB)), Code::BadPackage);
+        // A card smaller than the image, and one with no room for games.
+        assert_eq!(
+            code(preflight(&gpt, 12 * MIB, 8 * MIB)),
+            Code::DriveTooSmall
+        );
+        assert_eq!(
+            code(preflight(&gpt, 12 * MIB, 64 * MIB)),
+            Code::DriveTooSmall
+        );
+        // A foreign GPT image, and a file that is no GPT image at all.
+        let mut foreign = img.clone();
+        foreign[2 * 512 + 56] = b'x';
+        let crc = crc32(&foreign[2 * 512..2 * 512 + 128 * 128]);
+        foreign[512 + 88..512 + 92].copy_from_slice(&crc.to_le_bytes());
+        foreign[512 + 16..512 + 20].copy_from_slice(&[0; 4]);
+        let hcrc = crc32(&foreign[512..512 + 92]);
+        foreign[512 + 16..512 + 20].copy_from_slice(&hcrc.to_le_bytes());
+        let gpt = read_image_gpt(&mut Cursor::new(foreign)).unwrap();
+        assert_eq!(code(preflight(&gpt, 12 * MIB, 128 * MIB)), Code::BadPackage);
+        let err = read_image_gpt(&mut Cursor::new(vec![0u8; MIB as usize])).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadPackage);
+        let mut bad_crc = img;
+        bad_crc[2 * 512 + 100] ^= 0xff;
+        let err = read_image_gpt(&mut Cursor::new(bad_crc)).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadPackage);
+    }
+
+    /// Without test hooks a regular file is never a card; with them, a
+    /// file of another size than the one confirmed is a changed drive.
+    #[test]
+    fn check_target_refuses_files_and_unconfirmed_sizes() {
+        let d = tempfile::Builder::new()
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let path = d.path().join("card.img");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(4 * MIB)
+            .unwrap();
+        let err = check_target(&path, 8 * MIB).unwrap_err();
+        let want = if cfg!(feature = "test-hooks") {
+            Code::DriveChanged
+        } else {
+            Code::DriveProtected
+        };
+        assert_eq!(crate::error::code_of(&err).0, want, "{err:#}");
+        if cfg!(feature = "test-hooks") {
+            let t = check_target(&path, 4 * MIB).unwrap();
+            assert!(t.is_file);
+            assert_eq!(t.size, 4 * MIB);
+        } else {
+            let err = check_target(&path, 4 * MIB).unwrap_err();
+            assert_eq!(crate::error::code_of(&err).0, Code::DriveProtected);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn whole_disks_and_their_partitions() {
+        for name in [
+            "sda", "sdab", "vdb", "xvda", "mmcblk0", "mmcblk12", "nvme0n1",
+        ] {
+            assert!(linux::is_whole_disk(name), "{name}");
+        }
+        for name in [
+            "sda1",
+            "sd",
+            "mmcblk",
+            "mmcblk0p1",
+            "nvme0n1p1",
+            "nvme0",
+            "loop0",
+            "dm-0",
+        ] {
+            assert!(!linux::is_whole_disk(name), "{name}");
+        }
+        assert!(linux::same_disk("/dev/sda", "sda"));
+        assert!(linux::same_disk("/dev/sda2", "sda"));
+        assert!(linux::same_disk("/dev/mmcblk0p1", "mmcblk0"));
+        assert!(linux::same_disk("/dev/nvme0n1p3", "nvme0n1"));
+        assert!(!linux::same_disk("/dev/sdab", "sda"));
+        assert!(!linux::same_disk("/dev/mmcblk10p1", "mmcblk1"));
     }
 }

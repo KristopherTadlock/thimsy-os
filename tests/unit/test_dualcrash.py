@@ -94,7 +94,8 @@ class HoldTheGame(dual.Sections):
         self.assertLess(locked.index("else swapResumeCancelLocked(&t);"), locked.index("overlayForgetSuspend();"))
         later = dual.function(self.left(OVERLAY), "void NanoMenu::swapResumeWait(const overlaypause::Target& t, uint32_t gen) {")
         self.assertIn("if (mSwapResumeGen.load() != gen) return;", later)
-        self.assertIn("nanoplat::get().pause->resume();", later)
+        # Resumes name their game (CU-SYNC54-11, GamePause::resumeTarget): a resume lets only that game go.
+        self.assertIn("nanoplat::get().pause->resumeTarget(t.pkg, t.pid);", later)
         # The hold is read again under the mutex the refreeze moves it under, and the resume is queued in the
         # same critical section as the pending flag goes (round 1): a refreeze lands before (the wait goes
         # on) or after (it sees the game running and suspends it again), never between.
@@ -102,8 +103,8 @@ class HoldTheGame(dual.Sections):
         self.assertLess(worker.index("if (mSwapHoldUntilMs.load() > (int64_t)uptimeMillis()) continue;"),
                         worker.index("mSwapResumePending = false;"))
         self.assertLess(worker.index("mSwapResumePending = false;"),
-                        worker.index("nanoplat::get().pause->resume();"))
-        self.assertLess(worker.index("nanoplat::get().pause->resume();"), worker.index("break;"))
+                        worker.index("nanoplat::get().pause->resumeTarget(t.pkg, t.pid);"))
+        self.assertLess(worker.index("nanoplat::get().pause->resumeTarget(t.pkg, t.pid);"), worker.index("break;"))
 
     def test_the_hold_follows_the_answers(self):
         mm = self.left(MONITOR_MODE)
@@ -152,7 +153,7 @@ class HoldTheGame(dual.Sections):
                       dual.function(ov, "bool NanoMenu::swapResumeCancel(const overlaypause::Target* keep) {"))
         # Another game suspended meanwhile: the waiting game runs again at once, it is not left frozen.
         self.assertIn("if (keep && !(*keep == mSwapResumeTarget))", cancel)
-        self.assertIn("nanoplat::get().pause->resume();", cancel)
+        self.assertIn("nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg, mSwapResumeTarget.pid);", cancel)
         # The same game: reported, so the caller takes the hold back.
         self.assertIn("same = true;", cancel)
         self.assertIn("return same;", cancel)
@@ -513,7 +514,7 @@ class Review52b(dual.Sections):
         # starts waiting (one slot): never cancelled with nothing left to wake it.
         arm = dual.function(ov, "uint32_t NanoMenu::swapResumeArmLocked(const overlaypause::Target& t) {")
         self.assertIn("if (mSwapResumePending && !(mSwapResumeTarget == t)) {", arm)
-        self.assertLess(arm.index("nanoplat::get().pause->resume();"), arm.index("mSwapResumeTarget = t;"))
+        self.assertLess(arm.index("nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg, mSwapResumeTarget.pid);"), arm.index("mSwapResumeTarget = t;"))
         later = dual.function(ov, "void NanoMenu::swapResumeLater(const overlaypause::Target& t) {")
         self.assertLess(later.index("gen = swapResumeArmLocked(t);"), later.index("swapResumeWait(t, gen);"))
         pause = dual.function(ov, "void NanoMenu::overlayPauseApp(bool pause) {")

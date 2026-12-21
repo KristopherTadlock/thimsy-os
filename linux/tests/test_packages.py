@@ -138,6 +138,71 @@ class CommittedRecipes(unittest.TestCase):
                 recipes[lp.core_name(d.name, r)] = lp.site_repository(r.vars[lp.prefix_of(d.name) + "_SITE"])
         self.assertEqual(recipes, {k: v[0] for k, v in cs.LINUX_CORES.items()})
 
+    def test_every_core_a_target_selects_is_pinned(self):
+        # BUILD-2: a core a target builds needs a real commit (TODO stops the download) and a
+        # hash file with a line for that commit's tarball; the cores no target selects
+        # (apps-v1.fragment) may stay pending in the lock.
+        sys.path.insert(0, str(LINUX / "tools"))
+        try:
+            import defconfig
+        finally:
+            sys.path.pop(0)
+        tree = defconfig.Tree(LINUX)
+        selected = set()
+        for name in tree.targets:
+            m = tree.build_merge(name)
+            selected |= {s[len("BR2_PACKAGE_"):] for s in m.settings
+                         if s.startswith("BR2_PACKAGE_LIBRETRO_") and m.is_y(s)}
+        self.assertEqual(len(selected), 14, sorted(selected))
+        lock = lp.read_src_lock(REPO / "mods" / "retroarch-cores.src.lock")
+        for d in lp.package_dirs(LINUX):
+            if not d.name.startswith("libretro-") or lp.prefix_of(d.name) not in selected:
+                continue
+            with self.subTest(core=d.name):
+                r = lp.Recipe(d / (d.name + ".mk"))
+                v = r.vars[lp.prefix_of(d.name) + "_VERSION"]
+                self.assertRegex(v, r"^[0-9a-f]{40}$")
+                self.assertEqual(lock[lp.core_name(d.name, r)][1], v)
+                git = r.vars.get(lp.prefix_of(d.name) + "_SITE_METHOD") == "git"
+                want = "%s-%s%s.tar.gz" % (d.name, v, "-git4" if git else "")
+                self.assertIn(want, (d / (d.name + ".hash")).read_text(encoding="utf-8"))
+        # GLideN64, Mupen64Plus' video plugin, is pinned the same way, and its file is in the
+        # hash file; the ui-console's licence is LICENSES (it has no COPYING at 2.6.0).
+        m = lp.Recipe(LINUX / "package/mupen64plus/mupen64plus.mk").vars
+        g = m["MUPEN64PLUS_GLIDEN64_VERSION"]
+        self.assertRegex(g, r"^[0-9a-f]{40}$")
+        h = (LINUX / "package/mupen64plus/mupen64plus.hash").read_text(encoding="utf-8")
+        self.assertIn("GLideN64-%s.tar.gz" % g, h)
+        self.assertNotIn("<commit>", h)
+        self.assertIn("ui-console/LICENSES", m["MUPEN64PLUS_LICENSE_FILES"].split())
+        self.assertIn("ui-console/LICENSES", h)
+
+    def test_bsnes_and_sameboy_come_from_androids_sources(self):
+        # BUILD-3: libretro-super's Android recipe builds bsnes from libretro/bsnes-libretro, and
+        # the buildbot's SameBoy names a commit of LIJI32/SameBoy's libretro branch.
+        b = lp.Recipe(LINUX / "package/libretro-bsnes/libretro-bsnes.mk").vars["LIBRETRO_BSNES_SITE"]
+        s = lp.Recipe(LINUX / "package/libretro-sameboy/libretro-sameboy.mk").vars["LIBRETRO_SAMEBOY_SITE"]
+        self.assertEqual(lp.site_repository(b), "https://github.com/libretro/bsnes-libretro")
+        self.assertEqual(lp.site_repository(s), "https://github.com/LIJI32/SameBoy")
+
+    def test_buildroot_names_the_new_check_found(self):
+        # BUILD-10: Buildroot 2026.08.2's package is webp, not libwebp, and it has no 7zip
+        # package: PortMaster's 7zzs is p7zip's 7za.
+        nano_cfg = (LINUX / "package/thimsy-nano/Config.in").read_text(encoding="utf-8")
+        self.assertIn("select BR2_PACKAGE_WEBP ", nano_cfg)
+        self.assertIn("select BR2_PACKAGE_WEBP_DEMUX ", nano_cfg)
+        self.assertNotIn("LIBWEBP", nano_cfg)
+        deps = lp.Recipe(LINUX / "package/thimsy-nano/thimsy-nano.mk").vars["THIMSY_NANO_DEPENDENCIES"].split()
+        self.assertIn("webp", deps)
+        self.assertNotIn("libwebp", deps)
+        pm_cfg = (LINUX / "package/thimsy-portmaster/Config.in").read_text(encoding="utf-8")
+        self.assertIn("select BR2_PACKAGE_P7ZIP ", pm_cfg)
+        self.assertNotIn("BR2_PACKAGE_7ZIP", pm_cfg)
+        frag = (LINUX / "configs/fragments/features/portmaster.fragment").read_text(encoding="utf-8")
+        self.assertIn("BR2_PACKAGE_P7ZIP_7ZA=y", frag.splitlines())
+        prepare = (LINUX / "package/thimsy-portmaster/portmaster-prepare").read_text(encoding="utf-8")
+        self.assertIn('PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7za}"', prepare)
+
     def test_core_recipes_use_the_shared_macro(self):
         for d in lp.package_dirs(LINUX):
             if d.name.startswith("libretro-"):
@@ -639,6 +704,27 @@ class ScratchLint(unittest.TestCase):
         self.assertEqual(rep.errors, [])
         self.assertIn("short:abc1234, not a full commit", "\n".join(rep.pending))
 
+    def test_pinned_core_needs_a_line_for_its_download(self):
+        # BUILD-2: pin_hashes.py fills only lines that exist, so a pinned core's hash file must
+        # name the tarball Buildroot makes of that commit: -git4 for a git site.
+        full = "c" * 40
+        self.write("mods/retroarch-cores.src.lock",
+                   "snes9x  https://github.com/libretro/snes9x  %s  s@0\n" % full)
+        self.add("libretro-snes9x", mk=self.core_mk(full),
+                 hash_text="# sha256  <hash>  libretro-snes9x-%s-git4.tar.gz\n# sha256  <hash>  LICENSE\n" % full)
+        self.assertIn("libretro-snes9x.hash has no line for libretro-snes9x-%s.tar.gz, the download of "
+                      "_VERSION %s" % (full, full), "\n".join(self.lint().errors))
+        self.add("libretro-snes9x", mk=self.core_mk(full),
+                 hash_text="# sha256  <hash>  libretro-snes9x-%s.tar.gz\n# sha256  <hash>  LICENSE\n" % full)
+        rep = self.lint()
+        self.assertEqual(rep.errors, [])
+        self.assertIn("libretro-snes9x.hash has no hash yet", "\n".join(rep.pending))
+        git_mk = self.core_mk(full, "https://github.com/libretro/snes9x.git").replace(
+            "LIBRETRO_SNES9X_LICENSE =", "LIBRETRO_SNES9X_SITE_METHOD = git\nLIBRETRO_SNES9X_LICENSE =")
+        self.add("libretro-snes9x", mk=git_mk,
+                 hash_text="sha256  %s  libretro-snes9x-%s-git4.tar.gz\n" % ("2" * 64, full))
+        self.assertEqual(self.lint().errors, [])
+
     def test_core_missing_from_lock(self):
         self.write("mods/retroarch-cores.src.lock", "# empty\n")
         self.add("libretro-snes9x", mk=self.core_mk("TODO"), hash_text=None)
@@ -742,6 +828,49 @@ class PinHashes(unittest.TestCase):
         self.write("build/thimsy-foo-2.0/COPYING", "two")
         self.assertEqual(self.run_tool()[0], 0)
         self.assertEqual(h.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
+
+    def placeholders(self, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = pin_hashes.main(["--placeholders", "--linux", str(self.linux)] + list(extra))
+        return rc, out.getvalue()
+
+    def test_placeholders_for_the_fetch_run(self):
+        # BUILD-4: build.sh --fetch puts the downloads in BR_NO_CHECK_HASH_FOR and extracts the
+        # packages with a licence file waiting, of the packages the .config enables.
+        self.package("thimsy-foo", "# sha256  <hash>  foo-1.0-git4.tar.gz\n# sha256  <hash>  LICENSE\n"
+                     "# sha256  <hash>  sub/COPYING\nsha256  %s  pinned-1.0.tar.gz\n" % ("0" * 64))
+        self.package("thimsy-bar", "# sha256  <hash>  bar-2.0.tar.xz\n")
+        self.package("thimsy-gone", "# sha256  <hash>  gone-3.0.zip\n")
+        self.package("thimsy-host", "# sha256  <hash>  host-4.0.tar.bz2\n# sha256  <hash>  COPYING\n")
+        rc, out = self.placeholders()
+        self.assertEqual(rc, 0, out)
+        rows = [line.split() for line in out.splitlines()]
+        self.assertIn(["thimsy-foo", "download", "foo-1.0-git4.tar.gz"], rows)
+        self.assertIn(["thimsy-foo", "file", "LICENSE"], rows)
+        self.assertIn(["thimsy-foo", "file", "sub/COPYING"], rows)
+        self.assertIn(["thimsy-gone", "download", "gone-3.0.zip"], rows)
+        self.assertNotIn("pinned-1.0.tar.gz", out)
+        config = self.write("output/.config", "BR2_PACKAGE_THIMSY_FOO=y\nBR2_PACKAGE_THIMSY_BAR=y\n"
+                            "# BR2_PACKAGE_THIMSY_GONE is not set\nBR2_PACKAGE_HOST_THIMSY_HOST=y\n")
+        rc, out = self.placeholders("--config", str(config))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(tuple(line.split()) for line in out.splitlines()), [
+            ("thimsy-bar", "download", "bar-2.0.tar.xz"),
+            ("thimsy-foo", "download", "foo-1.0-git4.tar.gz"),
+            ("thimsy-foo", "file", "LICENSE"),
+            ("thimsy-foo", "file", "sub/COPYING"),
+            ("thimsy-host", "download", "host-4.0.tar.bz2"),
+            ("thimsy-host", "file", "COPYING"),
+        ])
+        self.assertEqual(self.placeholders("--config", str(self.dir / "none"))[0], 2)
+
+    def test_dl_is_required_without_placeholders(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                pin_hashes.main(["--linux", str(self.linux)])
+            with self.assertRaises(SystemExit):
+                pin_hashes.main(["--dl", str(self.dl), "--config", "x"])
 
     def test_check_finds_a_mismatch_and_dry_run_writes_nothing(self):
         h = self.package("thimsy-foo", "sha256  %s  foo-1.0.tar.gz\n# sha256  <hash>  COPYING\n"

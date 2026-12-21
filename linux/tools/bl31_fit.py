@@ -380,9 +380,20 @@ def fit_segments(blob: bytes) -> List[Segment]:
     verify: this is how a unit's BL31 is read back, and a bad read (wrong
     offset, truncated pull, failing eMMC) must not be laundered into a
     card or an extract directory whose fresh hashes bless corrupt
-    secure-world firmware. `swap`'s read-back goes through here too, so a
-    template BL31 with no hash nodes is refused there as well. (The
-    installer's Rust port checks the same.)"""
+    secure-world firmware. (The installer's Rust port checks the same.)"""
+    return _bl31_segments(blob, True)
+
+
+def fit_segments_raw(blob: bytes) -> List[Segment]:
+    """The BL31 images of a FIT `swap` just built, read back without the
+    hash rule: `swap` has already checked every hash node it wrote and
+    compares the segments byte for byte. A release FIT whose BL31 images
+    carry no hash node (the template's choice, which the new images follow)
+    must still swap; only a FIT read as a source must vouch for its BL31."""
+    return _bl31_segments(blob, False)
+
+
+def _bl31_segments(blob: bytes, verify: bool) -> List[Segment]:
     _root, size, _rsv, images, configs = fit_parts(blob)
     nodes = [n for n in images.children if is_bl31(n)]
     if not nodes:
@@ -392,11 +403,12 @@ def fit_segments(blob: bytes) -> List[Segment]:
     nodes.sort(key=lambda n: 0 if n.name == first else 1)
     out = []
     for n in nodes:
-        if not any(h.name.startswith("hash") for h in n.children):
-            raise InputError("BL31 image %r has no hash node; refusing to trust it" % n.name)
-        bad = image_hash_problems(blob, size, n)
-        if bad:
-            raise InputError("the source FIT's BL31 does not verify: " + "; ".join(bad))
+        if verify:
+            if not any(h.name.startswith("hash") for h in n.children):
+                raise InputError("BL31 image %r has no hash node; refusing to trust it" % n.name)
+            bad = image_hash_problems(blob, size, n)
+            if bad:
+                raise InputError("the source FIT's BL31 does not verify: " + "; ".join(bad))
         compression = n.str("compression")
         if compression is not None and compression != "none":
             raise InputError("BL31 image %r is compressed (%s); not handled" % (n.name, compression))
@@ -637,7 +649,7 @@ def swap(blob: bytes, segs: Sequence[Segment], max_size: Optional[int] = UBOOT_P
     bad = check_hashes(out)
     if bad:
         raise CheckError("read-back: " + "; ".join(bad))
-    got = fit_segments(out)
+    got = fit_segments_raw(out)
     if [(s.load, s.entry, s.data) for s in got] != [(s.load, s.entry, s.data) for s in segs]:
         raise CheckError("read-back: the BL31 images are not the ones put in")
     return out

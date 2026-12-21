@@ -312,6 +312,23 @@ class SwapTest(unittest.TestCase):
             bl31_fit.fit_segments(bl31_fit.build_fdt(root, rsv))
         self.assertIn("no hash node", str(cm.exception))
 
+    def test_a_template_whose_bl31_has_no_hash_node_still_swaps(self):
+        # Hash nodes on a release FIT's atf images depend on its U-Boot
+        # config: the new images copy the template's, so with none the
+        # read-back must not demand them (it compares the bytes).
+        root, _size, rsv = bl31_fit.parse_fdt(make_fit("embedded"))
+        for img in root.child("images").children:
+            if bl31_fit.is_bl31(img):
+                img.children = [c for c in img.children if not c.name.startswith("hash")]
+        template = bl31_fit.build_fdt(root, rsv)
+        with self.assertRaises(bl31_fit.InputError):
+            bl31_fit.fit_segments(template)
+        segs = bl31_fit.elf_segments(make_elf(VENDOR, 0x40000))
+        out = bl31_fit.swap(template, segs)
+        self.assertEqual(bl31_fit.check_hashes(out), [])
+        self.assertEqual([(s.load, s.entry, s.data) for s in bl31_fit.fit_segments_raw(out)],
+                         [(s.load, s.entry, s.data) for s in segs])
+
     def test_extract_without_a_verified_source_record_is_refused(self):
         # An extract written before the extract step verified the
         # source FIT records no source_kind/source_hashes_verified:

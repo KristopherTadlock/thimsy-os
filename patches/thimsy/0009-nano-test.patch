@@ -5434,10 +5434,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..df59ea0985a
+index 00000000000..05a2b01f680
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1037 @@
+@@ -0,0 +1,1116 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -6405,6 +6405,7 @@ index 00000000000..df59ea0985a
 +  ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
 +  EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
 +  EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
++}
 +
 +TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {
 +  const std::string usa = fake("mpr-17933.bin", 41), jpn = fake("sega_101.bin", 42);
@@ -6475,12 +6476,90 @@ index 00000000000..df59ea0985a
 +  EXPECT_FALSE(exists(prefsPath));
 +  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 not installed")) << allLines(p);
 +}
++
++// ---- YabaSanshiro 2 on Linux (CU-YABA2-LINUX-1): the BIOS goes to the standalone's bios folder, as
++// the layout fixes it, and its settings file (yabasanshiro2.ini beside that folder) names the
++// region's file: unset, gone or path-like takes it, a built-in BIOS chosen there stays, and a missing
++// file gets the one line (the frontend adds its other defaults at its next start). Nothing of
++// Android's (the app's data folder, its prefs, its version note) is made.
++namespace {
++
++class SaturnLinuxE2e : public BiosE2e {
++protected:
++  void SetUp() override {
++    BiosE2e::SetUp();
++    mkdirs(root + "/storage/.config/thimsy");
++    env.layout.packagesList = "";
++    env.layout.installed = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
++    env.layout.slotDirs = {{"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}};
++    env.layout.allowedRoots = {"/storage"};
++    env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
++    env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
++    env.layout.scummvmExtraDefault = "/storage/.config/scummvm/extra";
++    bios = root + "/storage/.config/yabasanshiro2/bios";
++    ini = root + "/storage/.config/yabasanshiro2/yabasanshiro2.ini";
++  }
++  std::string fake(const char* name, unsigned seed) {
++    const std::string data = pattern(524288, seed);
++    for (auto& f : catalog)
++      if (!strcmp(f.name, name) && !strcmp(f.row, "saturn")) {
++        sha.push_back(sha1Hex(data.data(), data.size()));   // reserved room: catalog keeps pointing into sha
++        f.sha1 = sha.back().c_str();
++      }
++    put(folder + "/" + name, data);
++    return data;
++  }
++  std::string bios, ini;
++};
++
++}  // namespace
++
++TEST_F(SaturnLinuxE2e, AMissingSettingsFileGetsTheRegionsFile) {
++  const std::string eur = fake("mpr-17933.bin", 51);
++  const InstallProgress p = install();
++  const std::string report = allLines(p);
++  EXPECT_EQ(eur, get(bios + "/mpr-17933.bin")) << report;
++  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini)) << report;
++  EXPECT_FALSE(exists(root + "/data/data/org.devmiyax.yabasanshioro2/shared_prefs")) << report;
++}
++
++TEST_F(SaturnLinuxE2e, AnUnsetBiosIsSetAndTheOtherSettingsKept) {
++  fake("mpr-17933.bin", 52);
++  mkdirs(bios);
++  put(ini, "filter=7\nbios=\nvolume=80\n");
++  const InstallProgress p = install();
++  EXPECT_EQ("filter=7\nbios=mpr-17933.bin\nvolume=80\n", get(ini)) << allLines(p);
++}
++
++TEST_F(SaturnLinuxE2e, TheBuiltInBiosChosenIsKept) {
++  fake("mpr-17933.bin", 53);
++  mkdirs(bios);
++  put(ini, "bios=builtin\n");
++  const InstallProgress p = install();
++  EXPECT_TRUE(exists(bios + "/mpr-17933.bin")) << allLines(p);   // there for when it is wanted
++  EXPECT_EQ("bios=builtin\n", get(ini)) << allLines(p);
++}
++
++TEST_F(SaturnLinuxE2e, AGoneOrPathLikeBiosIsReplacedAndAPresentOneKept) {
++  fake("mpr-17933.bin", 54);
++  mkdirs(bios);
++  put(bios + "/mine.bin", "mine");
++  put(ini, "bios=mine.bin\n");
++  install();
++  EXPECT_EQ("bios=mine.bin\n", get(ini));
++  put(ini, "bios=gone.bin\n");
++  install();
++  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
++  put(ini, "bios=../../../etc/x.bin\n");
++  install();
++  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..42978d69298
+index 00000000000..f14effcdcbb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1539 @@
+@@ -0,0 +1,1542 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -7256,7 +7335,8 @@ index 00000000000..42978d69298
 +  int cancelAt, holdAfter, threads;
 +  std::atomic<int> writes{0}, held{0};
 +  std::atomic<bool> wanted{false}, seen{false};
-+  int heldPolls = 0;   // cancelled() polls while writes are held and the count is short of cancelAt
++  std::atomic<int> heldPolls{0};   // cancelled() polls while writes are held, short of cancelAt
++  std::atomic<bool> fallback{false};   // the deadlock guard below asked, not the count
 +  std::mutex mu;
 +  std::set<std::string> heldFiles;   // the .nanocopy paths held at the cancel, under mu
 +
@@ -7269,7 +7349,7 @@ index 00000000000..42978d69298
 +      // 100 ms while it waits on that file, so 20 such polls ask for the cancel instead of
 +      // waiting for good; holdAfter writes are already through by then, so the job is still
 +      // part way, never whole.
-+      if (!wanted && held > 0 && ++heldPolls >= 20) wanted = true;
++      if (!wanted && held > 0 && ++heldPolls >= 20) { fallback = true; wanted = true; }
 +      if (wanted) seen = true;   // the held writes may go on
 +      return wanted.load();
 +    };
@@ -7440,7 +7520,9 @@ index 00000000000..42978d69298
 +  gate.install(h);
 +  const Result r = run({movePair()}, h);
 +  EXPECT_FALSE(r.committed);
-+  EXPECT_GE(r.counters.done, 50);
++  // Writes are not files (the big ones write in chunks), so the gate's deadlock
++  // guard can ask before 50 are done; only the count's own ask proves 50.
++  if (!gate.fallback) { EXPECT_GE(r.counters.done, 50); }
 +  EXPECT_LT(r.counters.done, r.counters.total);
 +  EXPECT_TRUE(listFiles(src) == before);
 +  const auto left = listFiles(root + "/card");
@@ -7458,7 +7540,7 @@ index 00000000000..42978d69298
 +  CancelGate gate{100, 200, 8};
 +  gate.install(h);
 +  const Result r = run({Pair{src, card}}, h);
-+  EXPECT_GE(r.counters.done, 100);
++  if (!gate.fallback) { EXPECT_GE(r.counters.done, 100); }   // as the move case above
 +  EXPECT_LT(r.counters.done, r.counters.total);
 +  EXPECT_EQ(0, r.counters.fail);
 +  const auto copied = listFiles(card);
@@ -28765,10 +28847,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..4f1b3bed0d1
+index 00000000000..afa6c0b3e91
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4135 @@
+@@ -0,0 +1,4139 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -32226,6 +32308,7 @@ index 00000000000..4f1b3bed0d1
 +        }
 +    }
 +    EXPECT_GT(checked, 20);
++}
 +
 +// ---- xboxpad52: gammapad's virtual pad has the triggers as axes only ----
 +// Apps get LTRIGGER/BRAKE and RTRIGGER/GAS, never key 104/105 (unless digital_triggers=1). A bind on the
@@ -32894,11 +32977,14 @@ index 00000000000..4f1b3bed0d1
 +    EXPECT_EQ(Source::kDefaults, rr.source);
 +    EXPECT_EQ("YabaSanshiro 2", rr.emulatorName);
 +    EXPECT_FALSE(bind(rr, "btn-a")->in.empty());
++    // The Linux frontend has no in-game menu: no MENU key, no Start+X+Y+Z chord.
++    EXPECT_TRUE(rr.hotkeys.empty());
 +    writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json",
 +              "{\"BUTTON_A\":\"b\",\"BUTTON_B\":\"a\",\"MENU\":\"back\"}");
 +    rr = readEmulator(e, yabaGame(), cat());
 +    EXPECT_EQ(Source::kConfig, rr.source);
 +    EXPECT_NE(bind(rr, "btn-a")->in, bind(rr, "btn-b")->in);
++    EXPECT_TRUE(rr.hotkeys.empty());
 +    writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json", "{broken");
 +    rr = readEmulator(e, yabaGame(), cat());
 +    EXPECT_EQ(Source::kDefaults, rr.source);
@@ -34262,10 +34348,10 @@ index 00000000000..75aa87ed2c8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
-index 00000000000..bb4362766fd
+index 00000000000..4d4c9452b0d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,330 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34491,8 +34577,7 @@ index 00000000000..bb4362766fd
 +        } else {
 +            ct::rotationMatrix(installDeg, out);
 +        }
-+        if (flipH) { out[0] = -out[0]; out[2] = -out[2]; }
-+        if (flipV) { out[1] = -out[1]; out[3] = -out[3]; }
++        ct::applyPanelFlips(out, flipH, flipV);   // as initShaders and drmBuildInstallMatrix
 +    };
 +    // The shader's sampling (NanoMenuShaders.cpp) of the fragment a logical point lands on.
 +    auto sample = [](const float m[4], int contentDeg, bool xFlip, bool yFlip, Ndc p) {
@@ -41583,10 +41668,10 @@ index 00000000000..a9d0525243c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
-index 00000000000..bfab7531dad
+index 00000000000..0930363375d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,319 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41711,6 +41796,55 @@ index 00000000000..bfab7531dad
 +    EXPECT_EQ("megadrive", esdeThemeSystemName("", "MD"));
 +    EXPECT_EQ("Coleco ColecoVision", esdeSystemFullName("colecovision"));
 +    EXPECT_EQ("", esdeSystemFullName("coleco"));
++}
++
++// CU-YABA2-LINUX-1 review: the image's emulator defaults are keyed by system names ("wonderswan"),
++// the catalog by platform ids ("ws"); a new system's auto-add pick and emuPlatformFor share this map.
++TEST(EsdeSystemName, EmulatorCatalogAliases) {
++    EXPECT_EQ("ws", emuCatalogAlias("wonderswan"));
++    EXPECT_EQ("wsc", emuCatalogAlias("WonderSwanColor"));
++    EXPECT_EQ("master", emuCatalogAlias("mastersystem"));
++    EXPECT_EQ("master", emuCatalogAlias("sms"));
++    EXPECT_EQ("tg16", emuCatalogAlias("pcengine"));
++    EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
++    EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
++    EXPECT_EQ("", emuCatalogAlias("saturn"));
++    EXPECT_EQ("", emuCatalogAlias(""));
++    EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
++    EXPECT_TRUE(emuCatalogPlatformOf("mastersystem", "master"));
++    EXPECT_TRUE(emuCatalogPlatformOf("saturn", "SATURN"));
++    EXPECT_FALSE(emuCatalogPlatformOf("wonderswan", "wsc"));
++    EXPECT_FALSE(emuCatalogPlatformOf("saturn", "ws"));
++    EXPECT_FALSE(emuCatalogPlatformOf("", "ws"));
++    EXPECT_FALSE(emuCatalogPlatformOf("ws", ""));
++}
++
++// W40-D10: Linux's PortMaster ports list their gameinfo.xml in the ports folder's gamelist.xml. It is
++// read before ES-DE's, so ES-DE's entry wins for a game both list (the later read replaces it).
++TEST(EsdeSystemName, ThePlatformsGamelistIsReadBeforeEsdes) {
++    const std::vector<std::string> esde = {"/es/gamelists/ports/gamelist.xml"};
++    EXPECT_EQ(std::vector<std::string>({"/roms/ports/gamelist.xml", "/es/gamelists/ports/gamelist.xml"}),
++              gamelistsInReadOrder(esde, "/roms/ports/gamelist.xml"));
++    // No platform gamelist (Android, or a system of another folder): ES-DE's alone, as before.
++    EXPECT_EQ(esde, gamelistsInReadOrder(esde, ""));
++    // With no ES-DE gamelist (a folder ES-DE has no name for), the platform's alone.
++    EXPECT_EQ(std::vector<std::string>({"/roms/ports/gamelist.xml"}),
++              gamelistsInReadOrder({}, "/roms/ports/gamelist.xml"));
++    // Each file read once, the platform's still first; an empty path is not a file.
++    EXPECT_EQ(std::vector<std::string>({"/roms/ports/gamelist.xml", "/a/gamelist.xml"}),
++              gamelistsInReadOrder({"", "/a/gamelist.xml", "/roms/ports/gamelist.xml", "/a/gamelist.xml"},
++                                   "/roms/ports/gamelist.xml"));
++}
++
++// The platform's gamelist keeps <path>s relative to its own folder (./Celeste.sh, the reader strips
++// the ./): a game in that folder or below it has one, any other game none.
++TEST(EsdeSystemName, APlatformGamelistsPathIsBelowItsFolder) {
++    EXPECT_EQ("Celeste.sh", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/ports/Celeste.sh"));
++    EXPECT_EQ("celeste/Celeste.sh", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/ports/celeste/Celeste.sh"));
++    EXPECT_EQ("", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/portsx/Celeste.sh"));   // a sibling folder
++    EXPECT_EQ("", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/ports/"));              // the folder itself
++    EXPECT_EQ("", gamelistRelPath("/roms/ports/gamelist.xml", "/storage/ports/Celeste.sh")); // by name only
++    EXPECT_EQ("", gamelistRelPath("gamelist.xml", "Celeste.sh"));                            // no folder
 +}
 +
 +// A system the microSD move or a folder scan adds from the catalog keeps the platform id as its
@@ -53800,10 +53934,10 @@ index 00000000000..9a2235a054d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644
-index 00000000000..42e349ca094
+index 00000000000..4f0cbde279e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,223 @@
 +// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
 +// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
 +// hold is timed for the no-summon take-over.
@@ -53988,6 +54122,44 @@ index 00000000000..42e349ca094
 +    EXPECT_FALSE(d.functionHeld());
 +    EXPECT_EQ(d.functionHeldMs(5000), 0);
 +    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0X, 1, 30), Key::Right));
++}
++
++TEST(RescueInput, MenuKeyFeedsEveryEventAndPassesOnlyTheMenusKeys) {
++    // The composition both rescues' loops use: the decoder sees every event, shown or not, and only
++    // a key forMenu accepts comes out.
++    Decoder d = decoder();
++    const int64_t opened = 3000;
++    // Nothing is up: no key, but the press is still timed.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 1000, 1000, false, -1).has_value());
++    EXPECT_TRUE(d.functionHeld());
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 1100, 1100, false, -1).has_value());
++    // The menu opened at 3000 with the button down: its release is the opening hold's, refused.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3300, 3300, true, opened).has_value());
++    EXPECT_FALSE(d.functionHeld());
++    // Read after the open but stamped before it (the summon's own pass): refused.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 3010, 2990, true, opened).has_value());
++    // Stamped after the open: passed, whatever the read time.
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kBtnA, 1, 3400, 3350, true, opened), Key::A));
++    // A press and release made inside the menu: Resume by the function button.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 4000, 4000, true, opened).has_value());
++    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4100, true, opened), Key::Function));
++    // Releases and other events are never keys.
++    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 0, 4200, 4200, true, opened).has_value());
++}
++
++TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
++    // A reader that stops reading (Linux's tap between leases) misses releases: forget(fd) at the
++    // next start drops the stale press and direction, so the next ones count afresh.
++    Decoder d = decoder();
++    d.feed(0, kEvKey, kFn, 1, 1000);
++    EXPECT_TRUE(is(d.feed(0, kEvAbs, kAbsHat0X, 1, 1000), Key::Right));
++    d.forget(0);
++    EXPECT_FALSE(d.functionHeld());
++    const int64_t opened = 5000;
++    EXPECT_TRUE(is(menuKey(d, 0, kEvAbs, kAbsHat0X, 1, 5100, 5100, true, opened), Key::Right));
++    EXPECT_FALSE(menuKey(d, 0, kEvKey, kFn, 1, 5200, 5200, true, opened).has_value());
++    EXPECT_TRUE(is(menuKey(d, 0, kEvKey, kFn, 0, 5300, 5300, true, opened), Key::Function));
++    EXPECT_EQ(d.releasedPressMs(), 5200);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueMenu_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueMenu_test.cpp
 new file mode 100644

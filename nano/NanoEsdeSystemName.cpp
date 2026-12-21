@@ -19,6 +19,7 @@
 #include <ctype.h>
 #include <string.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace android {
@@ -69,6 +70,25 @@ std::string esdeCanonSystemName(const std::string& romDir, const std::string& sh
     for (const auto& a : kAlias)
         if (low == a.first && esdeKnownSystem(a.second)) return a.second;
     return raw;
+}
+
+std::string emuCatalogAlias(const std::string& name) {
+    static const std::pair<const char*, const char*> kAlias[] = {
+        {"mastersystem", "master"}, {"sms", "master"}, {"n3ds", "3ds"}, {"pcengine", "tg16"}, {"pce", "tg16"},
+        {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
+        {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
+        {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
+    };
+    const std::string low = lower(name);
+    for (const auto& a : kAlias)
+        if (low == a.first) return a.second;
+    return std::string();
+}
+
+bool emuCatalogPlatformOf(const std::string& name, const std::string& uid) {
+    if (name.empty() || uid.empty()) return false;
+    const std::string low = lower(uid);
+    return lower(name) == low || emuCatalogAlias(name) == low;
 }
 
 namespace {
@@ -183,6 +203,23 @@ std::vector<std::string> esdeKeysForLabel(const std::string& esdeName, const std
     for (auto& c : esdeSystemCommands(esdeName))
         if (c.label == label) return std::move(c.keys);
     return {};
+}
+
+std::vector<std::string> gamelistsInReadOrder(const std::vector<std::string>& esdeGamelists,
+                                              const std::string& platformGamelist) {
+    std::vector<std::string> out;
+    if (!platformGamelist.empty()) out.push_back(platformGamelist);
+    for (const auto& p : esdeGamelists)
+        if (!p.empty() && std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+    return out;
+}
+
+std::string gamelistRelPath(const std::string& gamelistPath, const std::string& rom) {
+    const size_t sl = gamelistPath.find_last_of('/');
+    if (sl == std::string::npos) return std::string();
+    const std::string dir = gamelistPath.substr(0, sl + 1);
+    if (rom.size() <= dir.size() || rom.compare(0, dir.size(), dir) != 0) return std::string();
+    return rom.substr(dir.size());
 }
 
 }  // namespace esdesys

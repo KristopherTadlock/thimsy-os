@@ -184,6 +184,19 @@ inline bool forMenu(nanoconfirm::Key key, int64_t evMs, int64_t pressMs, int64_t
     return key != nanoconfirm::Key::Function || pressMs < 0 || pressMs >= openedMs;
 }
 
+// One event from fd, read at nowMs and stamped evMs, through the decoder and forMenu: the key for the
+// menu (shown, opened at openedMs), if any. The one composition both rescues' loops use (Android's
+// nano_rescue over evdev, Linux's thimsy-rescue over padd's tap); the decoder sees every event, a key
+// or not, so its hold and stick state follow the device whether or not the menu is up.
+inline std::optional<nanoconfirm::Key> menuKey(Decoder& d, int fd, int type, int code, int value,
+                                               int64_t nowMs, int64_t evMs, bool shown, int64_t openedMs) {
+    const std::optional<nanoconfirm::Key> key = d.feed(fd, type, code, value, nowMs);
+    if (!key || !shown) return std::nullopt;
+    const int64_t pressMs = *key == nanoconfirm::Key::Function ? d.releasedPressMs() : -1;
+    if (!forMenu(*key, evMs, pressMs, openedMs)) return std::nullopt;
+    return key;
+}
+
 // Whether a summon (show_overlay 0 -> 1) came while the function button was held: system_server
 // answered the press, so the hold is its own (Quick Menu on release, Home after 3 s), not D5's.
 class HoldWatch {

@@ -252,6 +252,7 @@ TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
     EXPECT_EQ(systems[0].folder, "/roms/ports");
     EXPECT_EQ(systems[0].package, "emu:portmaster");
     EXPECT_EQ(systems[0].exts, ".sh");
+    EXPECT_EQ(systems[0].gamelist, "/roms/ports/gamelist.xml");   // gamelist-merge.py's, beside the ports
     // Safe mode (S-26b) sets ports aside, and the playlist with them.
     EXPECT_TRUE(make({"rk3566", 1024}, true)->platformSystems().empty());
 }
@@ -380,6 +381,18 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
     }
 }
 
+// Only the ROM-seeding writers whose files the Linux build shares run here (CU-YABA2-LINUX-1):
+// YabaSanshiro 2's writer is Android's app library, and Nano is the library on Linux, so seedersOf
+// leaves it out; every other Android writer is inert the same way.
+TEST(RomSeedWriterOnPlatform, RetroArchFlycastAndPpssppOnly) {
+    for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp",
+                            "org.ppsspp.ppssppgold"})
+        EXPECT_TRUE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
+    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "org.dolphinemu.dolphinemu",
+                            "io.github.lime3ds.android", "org.mupen64plusae.v3.fzurita", ""})
+        EXPECT_FALSE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
+}
+
 TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
     // CU-W40-C1-7: RetroArch's unix defaults sit beside its config, so the "default" save and
     // state folders are saves/ and states/ under the frontend definition's config home.
@@ -396,6 +409,12 @@ TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
     EXPECT_EQ(nanolinux::retroarchDefaultDirFor({}, false), "");
     ra.configHome.clear();
     EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "");
+    ra.configHome = "/";
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/saves");
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "/states");
+    ra.configHome = "//";   // the slashes trimmed to the root, then no doubled slash
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, false), "/saves");
+    EXPECT_EQ(nanolinux::retroarchDefaultDirFor({ra}, true), "/states");
 }
 
 TEST(BiosLayout, TheDefaultsAreAndroids) {

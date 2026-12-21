@@ -30,6 +30,32 @@ int main() {
     assert(yabaStateDirName("MK-81000") == "MK-81000");
     assert(yabaStateDirName("../x") == "x");
     assert(yabaStateDirName("") == "unknown");
+    // The pad map the frontend plays is keymap_v2.json's (CU-YABA2-LINUX-1 review):
+    // a swapped A/B map swaps them; an unknown name, a number or MENU keeps the default.
+    std::string names[kYabaPadSlots];
+    assert(yabaParseKeymap(yabaDefaultKeymapText(), names));
+    for (int s = 0; s < kYabaPadSlots; s++) assert(names[s] == yabaPadDefault(s));
+    assert(names[kYabaC] == "rightshoulder" && names[kYabaZ] == "leftshoulder");
+    assert(yabaParseKeymap("{\"BUTTON_A\": \"b\", \"BUTTON_B\":\"a\", \"MENU\": \"back\"}", names));
+    assert(names[kYabaA] == "b" && names[kYabaB] == "a" && names[kYabaX] == "x");
+    assert(yabaParseKeymap("{\"BUTTON_A\": \"zz\", \"BUTTON_B\": 96, \"BUTTON_X\": \"y\","
+                           " \"BUTTON_X\": \"rightstick\"}", names));
+    assert(names[kYabaA] == "a" && names[kYabaB] == "b" && names[kYabaX] == "rightstick");
+    assert(!yabaParseKeymap("{broken", names) && names[kYabaA] == "a");
+    assert(!yabaParseKeymap("", names));
+    assert(yabaDefaultKeymapText().find("MENU") == std::string::npos);
+    // A settings file holding bios= alone (the BIOS installer's) gets every other key,
+    // its own line kept; a complete file is left as it is.
+    std::string done = yabaCompleteConfig("bios=sega_101.bin");
+    assert(done.find("bios=sega_101.bin\n") == 0);
+    assert(done.find("\nbios=\n") == std::string::npos);
+    assert(done.find("\nfilter=0\n") != std::string::npos && done.find("\nvolume=100\n") != std::string::npos);
+    YabaLinuxConfig e;
+    yabaParseConfig(done, &e);
+    assert(e.bios == "sega_101.bin" && e.cart == 7);
+    assert(yabaCompleteConfig(done) == done);
+    assert(yabaCompleteConfig(yabaDefaultConfigText()) == yabaDefaultConfigText());
+    assert(yabaCompleteConfig("") == yabaCompleteConfig("# only a comment\n").substr(17));
     return 0;
 }
 '''

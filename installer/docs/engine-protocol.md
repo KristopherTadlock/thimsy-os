@@ -598,8 +598,8 @@ A failed `drivers` ends with the current state:
 `device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
 `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
 `unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`, `drive_protected`,
-`drive_too_small`, `drive_changed`, `write_failed`, `verify_failed`.
+`bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
+`drive_changed`, `write_failed`, `verify_failed`.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
@@ -619,19 +619,36 @@ A failed `drivers` ends with the current state:
   manifest), it's for another device, profile or official firmware, or it
   needs a newer installer (an unknown `format`, or a newer
   `min_installer`). The message says which and why; nothing was downloaded
-  for it.
+  for it. For `sdcard-write`, a chosen image that is not a Thimsy Linux
+  card image (no GPT, a foreign or damaged table, an entry past the file's
+  end, an image that runs into where the games drive goes) is
+  `bad_package` too; nothing was written.
 - `cancelled`: the app went away before the first write was confirmed.
-- `drive_protected`: the card target is not a writable whole drive (system
-  disk, partition, fixed internal disk, mounted/held, read-only, a file).
-- `drive_too_small`: the card is below the device's minimum or the image
-  plus a 64 MiB games drive.
-- `drive_changed`: the drive found is not the size (or serial) confirmed.
-- `write_failed` / `verify_failed`: writing the card, or reading it back,
-  failed; the card must be written again from the start.
+- `drive_protected` (`sdcard-write`): the chosen drive may not be written
+  -- a system disk, a partition, a fixed internal disk, a drive in use
+  (mounted, swap, dm/md/LVM), read-only, not 512-byte sectors, or a file.
+  Nothing was written.
+- `drive_too_small` (`sdcard-write`): the card is smaller than the device's
+  `min_card_bytes`, than the image, or leaves under 64 MiB for the games
+  drive. Nothing was written.
+- `drive_changed` (`sdcard-write`): the drive is not the size the user
+  confirmed, or it changed (size, serial or node) between the check and the
+  write. Nothing was written.
+- `write_failed` (`sdcard-write`): writing the card failed part way. The
+  card was erased: its old partition table is gone and it holds no new one
+  (the image's is written last), so it is neither the old card nor a
+  half-bootable one. Write it again, or try another card.
+- `verify_failed` (`sdcard-write`): the card did not read back as written
+  (a read error, a lost backup GPT, a sector that differs, or its cache
+  could not be dropped first). The card was erased and written; the card
+  may be failing, fake-capacity or write-protected.
 
 ### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--confirm-serial SERIAL] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
-streams the disk image onto the whole drive, creates GPT entry 6 (the
+streams the disk image onto the whole drive -- the card's old partition
+tables are zeroed first and the image's first MiB (its MBR and GPT) is
+written last, so a write cut short leaves a card with no partition table --
+creates GPT entry 6 (the
 games drive, Linux reserved, named `games`) at full card size with the
 backup GPT at the card's end, and reads the image region back. The first
 boot (`D60firstboot`) formats the games drive exFAT and copies the
@@ -680,7 +697,11 @@ creates the contract folders (`ES-DE/`, `ROMs/<system>/` for every system
 in Nano's list, `emulator_config/`, `bios/`), copies a pack-in tree
 (`ROMs/` + `ES-DE/`), sorts the user's ROMs (by system folder name, else a
 unique extension from Nano's list; shared extensions are reported in
-`unplaced`, never guessed) and copies BIOS files into `bios/`. It never
+`unplaced`, never guessed) and copies BIOS files into `bios/`. A ROM
+placed by a system folder keeps the folders below it
+(`psx/Game A/disc1.chd` → `ROMs/psx/Game A/disc1.chd`, so a multi-disc
+game's discs and its `.m3u`, or a ScummVM game's folder, stay together);
+one placed by its extension goes in `ROMs/<system>/` by name. It never
 formats and never deletes. `.thimsy-installer.json` on the card records
 what the installer wrote (path + sha256 + origin): a pack-in refreshes
 only its own unmodified files, the user's ROMs/BIOS never overwrite a
@@ -702,6 +723,15 @@ the token binds the device and root inode only and a same-reader
 swap may go undetected. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
+`--root` is a mounted card's folder or drive root (`/media/…/CARD`, `E:\`);
+this computer's system root (`/`, the system drive's root on Windows) is
+`bad_input`. Stages: `storage_layout`, then `storage_copy` once for each of
+pack-ins, ROMs and BIOS that was given; progress counts the files of each.
+Each copy is read back from the card before it replaces anything
+(`verify_failed` for that file when it does not match, reported with a
+`warn` and the file kept as it was): Linux drops the cache first
+(`posix_fadvise`), macOS reads with `F_NOCACHE`, Windows re-opens the
+copy with `FILE_FLAG_NO_BUFFERING`.
 
 ### `preseed --device ID --profile PROFILE --root DIR [--force] --json`
 Writes `thimsy/install.json` on a mounted data partition: the Linux
@@ -710,7 +740,8 @@ profile the first-boot wizard preselects (A65/D12), as bare keys
 prefixes each key with `ro.thimsy.install.` (G1a-12). The profile must be one the device's `linux.profiles` offers.
 An existing different file is kept unless `--force` (the same device and
 profile from an older installer is a no-op); `--force` overrides neither
-links nor a `thimsy/device.json` naming another device (`bad_input`).
+links nor a `thimsy/device.json` naming another device, or one that does
+not parse or names no device (`bad_input`).
 Result: `{"ok":true,"path":…,"profile":…}`; an unoffered profile is
 `profile_unavailable`. Wi-Fi and time zone are not preseeded (no
 decision collects them in the installer).
@@ -723,7 +754,15 @@ or its algorithm is unsupported — the exit code stays 0, so read `ok`).
 With it: writes the FIT
 with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
 ELF, a FIT read from the unit, or an extract directory; a BL3X trust
-image and a signed FIT are refused. The result must fit the 8 MiB
+image and a signed FIT are refused. Each BL31 image of a FIT source must
+carry at least one hash node, and every hash must verify (a bad read of
+the unit must not be blessed with fresh hashes); an extract directory
+must record `source_kind` `fit` or `extract` with
+`source_hashes_verified` true, or `elf` with false, and is otherwise
+refused (re-extract it with `bl31_fit.py extract`). The release FIT
+itself may have BL31 images without hash nodes: the new images follow
+the template, and the read-back compares their bytes.
+`--bl31` and `--out` go together (`bad_input` alone). The result must fit the 8 MiB
 uboot partition; `--out` may not overwrite the FIT, the source, or a
 file inside an extract source. Result:
 `{"ok":true,"out":…,"segments":N,"bytes":N,"sha256":…}` (read back

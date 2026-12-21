@@ -965,6 +965,7 @@ TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
   ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
   EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
   EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
+}
 
 TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {
   const std::string usa = fake("mpr-17933.bin", 41), jpn = fake("sega_101.bin", 42);
@@ -1034,4 +1035,82 @@ TEST_F(SaturnE2e, WithoutTheAppNothingIsMadeForIt) {
   EXPECT_FALSE(exists(bios)) << allLines(p);
   EXPECT_FALSE(exists(prefsPath));
   EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 not installed")) << allLines(p);
+}
+
+// ---- YabaSanshiro 2 on Linux (CU-YABA2-LINUX-1): the BIOS goes to the standalone's bios folder, as
+// the layout fixes it, and its settings file (yabasanshiro2.ini beside that folder) names the
+// region's file: unset, gone or path-like takes it, a built-in BIOS chosen there stays, and a missing
+// file gets the one line (the frontend adds its other defaults at its next start). Nothing of
+// Android's (the app's data folder, its prefs, its version note) is made.
+namespace {
+
+class SaturnLinuxE2e : public BiosE2e {
+protected:
+  void SetUp() override {
+    BiosE2e::SetUp();
+    mkdirs(root + "/storage/.config/thimsy");
+    env.layout.packagesList = "";
+    env.layout.installed = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
+    env.layout.slotDirs = {{"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}};
+    env.layout.allowedRoots = {"/storage"};
+    env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+    env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
+    env.layout.scummvmExtraDefault = "/storage/.config/scummvm/extra";
+    bios = root + "/storage/.config/yabasanshiro2/bios";
+    ini = root + "/storage/.config/yabasanshiro2/yabasanshiro2.ini";
+  }
+  std::string fake(const char* name, unsigned seed) {
+    const std::string data = pattern(524288, seed);
+    for (auto& f : catalog)
+      if (!strcmp(f.name, name) && !strcmp(f.row, "saturn")) {
+        sha.push_back(sha1Hex(data.data(), data.size()));   // reserved room: catalog keeps pointing into sha
+        f.sha1 = sha.back().c_str();
+      }
+    put(folder + "/" + name, data);
+    return data;
+  }
+  std::string bios, ini;
+};
+
+}  // namespace
+
+TEST_F(SaturnLinuxE2e, AMissingSettingsFileGetsTheRegionsFile) {
+  const std::string eur = fake("mpr-17933.bin", 51);
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ(eur, get(bios + "/mpr-17933.bin")) << report;
+  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini)) << report;
+  EXPECT_FALSE(exists(root + "/data/data/org.devmiyax.yabasanshioro2/shared_prefs")) << report;
+}
+
+TEST_F(SaturnLinuxE2e, AnUnsetBiosIsSetAndTheOtherSettingsKept) {
+  fake("mpr-17933.bin", 52);
+  mkdirs(bios);
+  put(ini, "filter=7\nbios=\nvolume=80\n");
+  const InstallProgress p = install();
+  EXPECT_EQ("filter=7\nbios=mpr-17933.bin\nvolume=80\n", get(ini)) << allLines(p);
+}
+
+TEST_F(SaturnLinuxE2e, TheBuiltInBiosChosenIsKept) {
+  fake("mpr-17933.bin", 53);
+  mkdirs(bios);
+  put(ini, "bios=builtin\n");
+  const InstallProgress p = install();
+  EXPECT_TRUE(exists(bios + "/mpr-17933.bin")) << allLines(p);   // there for when it is wanted
+  EXPECT_EQ("bios=builtin\n", get(ini)) << allLines(p);
+}
+
+TEST_F(SaturnLinuxE2e, AGoneOrPathLikeBiosIsReplacedAndAPresentOneKept) {
+  fake("mpr-17933.bin", 54);
+  mkdirs(bios);
+  put(bios + "/mine.bin", "mine");
+  put(ini, "bios=mine.bin\n");
+  install();
+  EXPECT_EQ("bios=mine.bin\n", get(ini));
+  put(ini, "bios=gone.bin\n");
+  install();
+  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
+  put(ini, "bios=../../../etc/x.bin\n");
+  install();
+  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
 }

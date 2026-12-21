@@ -166,12 +166,6 @@ void NanoMenu::loadEmuCatalog() {
 // The catalog platform (uniqueId) a system plays: its ROM folder, or the folder's catalog name where
 // they differ, else its short name; "" when the catalog has no such platform.
 std::string NanoMenu::emuPlatformFor(const XmbSystem& sys) {
-    static const std::pair<const char*, const char*> kAlias[] = {
-        {"mastersystem", "master"}, {"sms", "master"}, {"n3ds", "3ds"}, {"pcengine", "tg16"}, {"pce", "tg16"},
-        {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
-        {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
-        {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
-    };
     auto known = [this](const std::string& uid) {
         for (const auto& e : mEmuCatalog) if (!strcasecmp(e.platformId.c_str(), uid.c_str())) return true;
         return false;
@@ -181,8 +175,8 @@ std::string NanoMenu::emuPlatformFor(const XmbSystem& sys) {
         for (auto& c : low) c = (char)tolower((unsigned char)c);
         if (low.empty()) continue;
         if (known(low)) return low;
-        for (const auto& a : kAlias)
-            if (low == a.first && known(a.second)) return a.second;
+        const std::string alias = esdesys::emuCatalogAlias(low);
+        if (!alias.empty() && known(alias)) return alias;
     }
     return std::string();
 }
@@ -247,7 +241,13 @@ int NanoMenu::emuAutoAddPick(const std::string& uid, const std::vector<int>& rea
     if (!nanoplat::get().emulators->autoAddTakesImageDefault())
         return ready.empty() ? fallback : ready[0];
     if (!mEmuDefaultsLoaded) loadEmuDefaults();
+    // The defaults are keyed by the definitions' system names ("wonderswan"),
+    // the catalog by its platform ids ("ws"): the same mapping emuPlatformFor uses.
     auto it = mEmuDefaults.find(uid);
+    if (it == mEmuDefaults.end())
+        it = std::find_if(mEmuDefaults.begin(), mEmuDefaults.end(), [&uid](const auto& d) {
+            return esdesys::emuCatalogPlatformOf(d.first, uid);
+        });
     if (it != mEmuDefaults.end()) {
         for (int ci : ready) {
             XmbSystem launch;

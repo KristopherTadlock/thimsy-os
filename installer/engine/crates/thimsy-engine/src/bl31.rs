@@ -451,10 +451,22 @@ pub fn check_hashes(blob: &[u8]) -> Result<Vec<String>> {
 /// card whose fresh hashes bless corrupt secure-world firmware. (An ELF
 /// source has no hashes to check; an extract directory's segments are
 /// checked against `bl31.json`, which must also record that its own
-/// source's hashes verified -- see `read_extract`.) `swap`'s read-back
-/// goes through here too, so a template BL31 with no hash nodes is
-/// refused there as well.
+/// source's hashes verified -- see `read_extract`.)
 pub fn fit_segments(blob: &[u8]) -> Result<Vec<Segment>> {
+    bl31_segments(blob, true)
+}
+
+/// The BL31 images of a FIT `swap` just built, read back without the hash
+/// rule: `swap` has already checked every hash node it wrote, and its
+/// read-back compares the segments byte for byte. A release FIT whose
+/// BL31 images carry no hash node (the template's choice, which the new
+/// images follow) must still swap; only a FIT read as a source must vouch
+/// for its BL31 with verified hashes.
+pub fn fit_segments_raw(blob: &[u8]) -> Result<Vec<Segment>> {
+    bl31_segments(blob, false)
+}
+
+fn bl31_segments(blob: &[u8], verify: bool) -> Result<Vec<Segment>> {
     let (root, size, _rsv) = fit_parts(blob)?;
     let images = root.child("images").unwrap();
     let configs = root.child("configurations").unwrap();
@@ -476,15 +488,17 @@ pub fn fit_segments(blob: &[u8]) -> Result<Vec<Segment>> {
     });
     let mut out = Vec::new();
     for n in nodes {
-        if !n.children.iter().any(|h| h.name.starts_with("hash")) {
-            bail!(
-                "BL31 image {:?} has no hash node; refusing to trust it",
-                n.name
-            );
-        }
-        let bad = image_hash_problems(blob, size, n)?;
-        if !bad.is_empty() {
-            bail!("the source FIT's BL31 does not verify: {}", bad.join("; "));
+        if verify {
+            if !n.children.iter().any(|h| h.name.starts_with("hash")) {
+                bail!(
+                    "BL31 image {:?} has no hash node; refusing to trust it",
+                    n.name
+                );
+            }
+            let bad = image_hash_problems(blob, size, n)?;
+            if !bad.is_empty() {
+                bail!("the source FIT's BL31 does not verify: {}", bad.join("; "));
+            }
         }
         // Raw bytes labelled compressed would not boot; compressed
         // bytes labelled raw would not either. Refuse both.
@@ -752,6 +766,26 @@ fn read_extract(dir: &Path) -> Result<Vec<Segment>> {
         });
     }
     Ok(segs)
+}
+
+/// The FIT argument, read in one open as the sources are: a regular file
+/// (a link the caller chose is followed) within the uboot partition's
+/// size. Checking metadata by path and then reading by path would read a
+/// large file or a FIFO swapped in between unchecked.
+pub fn read_fit(path: &Path) -> Result<Vec<u8>> {
+    match read_regular_capped(path, UBOOT_PARTITION_BYTES as u64, true) {
+        Ok(blob) => Ok(blob),
+        Err(ReadRegularError::NotRegular | ReadRegularError::TooLarge) => {
+            Err(crate::error::EngineError::new(
+                crate::Code::BadInput,
+                "the FIT is not a regular file within the uboot partition size",
+            )
+            .into())
+        }
+        Err(ReadRegularError::Io(e)) => {
+            Err(anyhow::Error::from(e).context(format!("reading the FIT {}", path.display())))
+        }
+    }
 }
 
 /// BL31 segments from an ELF, a FIT, or an extract directory.
@@ -1077,7 +1111,7 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
     if !bad.is_empty() {
         bail!("read-back: {}", bad.join("; "));
     }
-    if fit_segments(&out)? != segs {
+    if fit_segments_raw(&out)? != segs {
         bail!("read-back: the BL31 images are not the ones put in");
     }
     Ok(out)
@@ -1119,7 +1153,7 @@ pub fn describe(blob: &[u8]) -> Result<Vec<String>> {
 // item.
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn image(name: &str, os: &str, data: &[u8], load: u64) -> Node {
@@ -1155,7 +1189,7 @@ mod tests {
 
     /// A synthetic FIT like binman's: uboot + atf-1 + atf-2 + fdt, external
     /// data-position, one configuration.
-    fn fit() -> Vec<u8> {
+    pub(crate) fn fit() -> Vec<u8> {
         fit_with_config("atf-1", Some(&["uboot", "atf-2"]))
     }
 
@@ -1535,5 +1569,42 @@ mod tests {
         // usize` would truncate it back into the file) is refused.
         blob[32..40].copy_from_slice(&(u64::MAX - 7).to_le_bytes());
         assert!(elf_segments(&blob).is_err());
+    }
+
+    /// The synthetic FIT with its BL31 images' hash nodes taken out, every
+    /// image's data embedded (so the smaller FDT needs no new offsets).
+    fn fit_without_bl31_hashes() -> Vec<u8> {
+        let blob = fit();
+        let (mut root, size, rsv) = fit_parts(&blob).unwrap();
+        let images = root
+            .children
+            .iter_mut()
+            .find(|c| c.name == "images")
+            .unwrap();
+        for n in &mut images.children {
+            let data = image_data(&blob, size, n).unwrap();
+            n.props.retain(|(k, _)| !DATA_PROPS.contains(&k.as_str()));
+            n.props.push(("data".into(), data));
+            if is_bl31(n) {
+                n.children.retain(|h| !h.name.starts_with("hash"));
+            }
+        }
+        build_fdt(&root, &rsv, ALIGN)
+    }
+
+    #[test]
+    fn a_template_whose_bl31_has_no_hash_node_still_swaps() {
+        let blob = fit_without_bl31_hashes();
+        // As a source it is refused: nothing vouches for its BL31.
+        assert!(fit_segments(&blob).is_err());
+        assert_eq!(fit_segments_raw(&blob).unwrap().len(), 2);
+        let segs = vec![Segment {
+            load: 0x40000,
+            entry: 0x40000,
+            data: b"UNIT-BL31".to_vec(),
+        }];
+        let out = swap(&blob, &segs, Some(UBOOT_PARTITION_BYTES)).unwrap();
+        assert_eq!(fit_segments_raw(&out).unwrap(), segs);
+        assert!(check_hashes(&out).unwrap().is_empty());
     }
 }

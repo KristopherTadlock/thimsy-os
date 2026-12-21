@@ -124,6 +124,55 @@ TEST(EsdeSystemName, KnownNamesAndFolderAliases) {
     EXPECT_EQ("", esdeSystemFullName("coleco"));
 }
 
+// CU-YABA2-LINUX-1 review: the image's emulator defaults are keyed by system names ("wonderswan"),
+// the catalog by platform ids ("ws"); a new system's auto-add pick and emuPlatformFor share this map.
+TEST(EsdeSystemName, EmulatorCatalogAliases) {
+    EXPECT_EQ("ws", emuCatalogAlias("wonderswan"));
+    EXPECT_EQ("wsc", emuCatalogAlias("WonderSwanColor"));
+    EXPECT_EQ("master", emuCatalogAlias("mastersystem"));
+    EXPECT_EQ("master", emuCatalogAlias("sms"));
+    EXPECT_EQ("tg16", emuCatalogAlias("pcengine"));
+    EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
+    EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
+    EXPECT_EQ("", emuCatalogAlias("saturn"));
+    EXPECT_EQ("", emuCatalogAlias(""));
+    EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
+    EXPECT_TRUE(emuCatalogPlatformOf("mastersystem", "master"));
+    EXPECT_TRUE(emuCatalogPlatformOf("saturn", "SATURN"));
+    EXPECT_FALSE(emuCatalogPlatformOf("wonderswan", "wsc"));
+    EXPECT_FALSE(emuCatalogPlatformOf("saturn", "ws"));
+    EXPECT_FALSE(emuCatalogPlatformOf("", "ws"));
+    EXPECT_FALSE(emuCatalogPlatformOf("ws", ""));
+}
+
+// W40-D10: Linux's PortMaster ports list their gameinfo.xml in the ports folder's gamelist.xml. It is
+// read before ES-DE's, so ES-DE's entry wins for a game both list (the later read replaces it).
+TEST(EsdeSystemName, ThePlatformsGamelistIsReadBeforeEsdes) {
+    const std::vector<std::string> esde = {"/es/gamelists/ports/gamelist.xml"};
+    EXPECT_EQ(std::vector<std::string>({"/roms/ports/gamelist.xml", "/es/gamelists/ports/gamelist.xml"}),
+              gamelistsInReadOrder(esde, "/roms/ports/gamelist.xml"));
+    // No platform gamelist (Android, or a system of another folder): ES-DE's alone, as before.
+    EXPECT_EQ(esde, gamelistsInReadOrder(esde, ""));
+    // With no ES-DE gamelist (a folder ES-DE has no name for), the platform's alone.
+    EXPECT_EQ(std::vector<std::string>({"/roms/ports/gamelist.xml"}),
+              gamelistsInReadOrder({}, "/roms/ports/gamelist.xml"));
+    // Each file read once, the platform's still first; an empty path is not a file.
+    EXPECT_EQ(std::vector<std::string>({"/roms/ports/gamelist.xml", "/a/gamelist.xml"}),
+              gamelistsInReadOrder({"", "/a/gamelist.xml", "/roms/ports/gamelist.xml", "/a/gamelist.xml"},
+                                   "/roms/ports/gamelist.xml"));
+}
+
+// The platform's gamelist keeps <path>s relative to its own folder (./Celeste.sh, the reader strips
+// the ./): a game in that folder or below it has one, any other game none.
+TEST(EsdeSystemName, APlatformGamelistsPathIsBelowItsFolder) {
+    EXPECT_EQ("Celeste.sh", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/ports/Celeste.sh"));
+    EXPECT_EQ("celeste/Celeste.sh", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/ports/celeste/Celeste.sh"));
+    EXPECT_EQ("", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/portsx/Celeste.sh"));   // a sibling folder
+    EXPECT_EQ("", gamelistRelPath("/roms/ports/gamelist.xml", "/roms/ports/"));              // the folder itself
+    EXPECT_EQ("", gamelistRelPath("/roms/ports/gamelist.xml", "/storage/ports/Celeste.sh")); // by name only
+    EXPECT_EQ("", gamelistRelPath("gamelist.xml", "Celeste.sh"));                            // no folder
+}
+
 // A system the microSD move or a folder scan adds from the catalog keeps the platform id as its
 // folder; themes name their art after the ES-DE system.
 TEST(EsdeSystemName, CatalogPlatformIdsDrawAsTheirEsdeSystem) {
