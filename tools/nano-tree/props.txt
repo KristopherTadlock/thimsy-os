@@ -535,9 +535,6 @@ persist.gammaos.scraper.tgdbkey
 persist.gammaos.screenmap.enabled
 persist.gammaos.sec_force_on
 persist.gammaos.secondary_home
-persist.gammaos.setupwizard_done
-persist.gammaos.setupwizard_exit_code
-persist.gammaos.setupwizard_run
 persist.gammaos.sf.keep_underlay_on_shade
 persist.gammaos.shader.
 persist.gammaos.shader.blurfill.edge_px

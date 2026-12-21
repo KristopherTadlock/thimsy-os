@@ -3191,9 +3191,9 @@
     "nano:platform/linux/controlkeys.d/dock-wake.inc",
     "nano:platform/linux/controlkeys.d/ota.inc",
     "nano:platform/linux/controlkeys.d/overlay.inc",
+    "nano:platform/linux/controlkeys.d/setup.inc",
     "nano:platform/linux/controlkeys.d/sys.inc",
-    "optional:controlkeys.d/powerlong.inc",
-    "optional:controlkeys.d/setup.inc"
+    "optional:controlkeys.d/powerlong.inc"
    ]
   },
   "platform/linux/DeviceInfo.cpp": {
