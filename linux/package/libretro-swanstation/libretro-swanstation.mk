@@ -12,11 +12,11 @@
 # path is checked at the first build). Its hardware renderer needs GL 3.1 or
 # GLES 3.1; the software renderer is always there.
 
-# The commit of mods/retroarch-cores.src.lock (decision I10): pending until
-# scripts/core_sources.py has read the Android build's core from the build
-# cache. tools/lint_packages.py reports it as pending until then, and checks
-# it against the lock afterwards (--sync-cores writes it).
-LIBRETRO_SWANSTATION_VERSION = TODO
+# The commit of mods/retroarch-cores.src.lock (decision I10): the head of the
+# branch libretro's buildbot built Android's 2026-12-05 nightly of this core
+# from, at the hour it was built (scripts/core_sources.py --at, BUILD-2).
+# tools/lint_packages.py checks it against the lock (--sync-cores writes it).
+LIBRETRO_SWANSTATION_VERSION = 2446aa936ab8516068c2553336c3cda29f22ac1b
 LIBRETRO_SWANSTATION_SITE = https://github.com/libretro/swanstation.git
 LIBRETRO_SWANSTATION_SITE_METHOD = git
 LIBRETRO_SWANSTATION_GIT_SUBMODULES = YES

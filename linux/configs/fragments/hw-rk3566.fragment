@@ -1,6 +1,6 @@
 # The RK3566 hardware pack (wave 0: the RG ARC-D and ARC-S). The kernel version,
-# DTB list and firmware come from generated/rk3566/defconfig.fragment, written
-# by hand in Phase 2a and by thimsy-import later (plan 3.2).
+# DTB list and firmware come from generated/rk3566/defconfig.fragment, which
+# thimsy-import writes from a ROCKNIX tag (plan 3.2; Phase 2a, 2026-12-21).
 # --family=rk3566 makes post-build.sh and post-image.sh run board/rk3566/'s
 # own parts after the common ones (board/common/post-build.sh).
 BR2_ROOTFS_POST_SCRIPT_ARGS="hw rk3566 --family=rk3566"
@@ -8,28 +8,44 @@ BR2_ROOTFS_POST_SCRIPT_ARGS="hw rk3566 --family=rk3566"
 # rk3566/) ship in the family's hardware pack, on top of the common overlay
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_THIMSY_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/common/rootfs-overlay"
 
-# Kernel: ROCKNIX's RK3566 config and patches (gpl/generated/rk3566/), then
-# FlipBase's RK3566-generic patches and Thimsy's (gpl/board/rk3566/), then
+# Kernel: generated/rk3566/defconfig.fragment (thimsy-import, from ROCKNIX's
+# tag 20261202; DECISIONS.md P2A-1, Linux 7.3.5) sets the version, ROCKNIX's
+# config (gpl/generated/rk3566/linux/config) and its patch series, then
+# FlipBase's RK3566-generic patches and Thimsy's (gpl/board/rk3566/linux/
+# patches, named in the same BR2_LINUX_KERNEL_PATCH), the DTB list, and
 # Thimsy's fragments on top: board/rk3566/linux.d/*.fragment in name order
 # (tools/defconfig.py --build expands the directory for linux/build.sh; a
-# package adds its kernel options as its own file there, CU-REG-BUILD).
-BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
-BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_THIMSY_PATH)/gpl/generated/rk3566/linux/config"
-BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux.d"
-BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_THIMSY_PATH)/gpl/generated/rk3566/linux/patches $(BR2_EXTERNAL_THIMSY_PATH)/gpl/board/rk3566/linux/patches"
-BR2_LINUX_KERNEL_DTS_SUPPORT=y
+# package adds its kernel options as its own file there, CU-REG-BUILD), then
+# generated/rk3566/linux-firmware.fragment. Those lines are not repeated here:
+# the merge allows a value only once (TODO.md, Phase 2a). The kernel tarball's
+# hash is gpl/patches/linux/7.3.5/linux.hash (BR2_DOWNLOAD_FORCE_CHECK_HASHES).
+#
+# ROCKNIX builds cfg80211 into the kernel, so regulatory.db and its signature
+# are built in too (linux-firmware.fragment's CONFIG_EXTRA_FIRMWARE): Buildroot
+# builds wireless-regdb before the kernel, and linux/linux-extra-firmware.mk
+# copies each CONFIG_EXTRA_FIRMWARE file from the pack's /lib/firmware into
+# the kernel tree (ROCKNIX's pre_make_target does the same).
+BR2_PACKAGE_WIRELESS_REGDB=y
 
-# U-Boot: mainline's rgxx3 board with FlipBase's 2026.10 series and the
-# RG353PS fork's two fixes (plan 3.2); rkbin's DDR blob as TPL. BL31: the
-# build can carry only a redistributable one, so u-boot.itb is built with
-# rkbin's (decision D18's fallback). The unit's own vendor BL31 (D18) is put
-# in when a card is made for one unit: the installer reads it from the unit
-# and rewrites the card's uboot partition with tools/bl31_fit.py's swap
+# U-Boot: mainline's rgxx3 board at 2026.10 (FlipBase's version; the tarball's
+# hash is gpl/patches/uboot/2026.10/uboot.hash, since Buildroot 2026.08.2
+# hashes only 2026.07) with Thimsy's options (board/rk3566/uboot/uboot.fragment:
+# FlipBase's no-delay options, boot.cmd as the bootcmd, the commands it needs)
+# and Thimsy's patches (gpl/board/rk3566/uboot/patches). FlipBase's own U-Boot
+# series (0003 to 0007: SD clock, data cache before relocation, CPU rates,
+# decompressors) and the RG353PS fork's two rgxx3 fixes arrive with FlipBase's
+# subtree merge (decision 19), not yet. rkbin's DDR blob as TPL: v1.23, the one
+# Buildroot's rkbin pin (f43a462e) has; ROCKNIX uses v1.26 from a newer rkbin.
+# BL31: the build can carry only a redistributable one, so u-boot.itb is built
+# with rkbin's (decision D18's fallback). The unit's own vendor BL31 (D18) is
+# put in when a card is made for one unit: the installer reads it from the
+# unit and rewrites the card's uboot partition with tools/bl31_fit.py's swap
 # (board/rk3566/common/README.md, "BL31"; CU-DEEPSLEEP-5). The deep-sleep
 # driver and the ARCs' BL31 sleep settings are kernel patches in
-# gpl/board/rk3566/linux/patches/ (0102, 0900), named in BR2_LINUX_KERNEL_PATCH
-# above. Phase 0 settles which BL31 a release recommends (open question 24;
-# rkbin file names: guess).
+# gpl/board/rk3566/linux/patches/ (0102, 0900), named in the generated
+# fragment's BR2_LINUX_KERNEL_PATCH. Phase 0 settles which BL31 a release
+# recommends (open question 24). Both rkbin file names are checked against
+# rkbin at f43a462e (2026-12-21).
 BR2_TARGET_UBOOT=y
 BR2_TARGET_UBOOT_BUILD_SYSTEM_KCONFIG=y
 BR2_TARGET_UBOOT_CUSTOM_VERSION=y
@@ -43,7 +59,7 @@ BR2_TARGET_UBOOT_NEEDS_PYELFTOOLS=y
 BR2_TARGET_UBOOT_NEEDS_OPENSSL=y
 BR2_TARGET_UBOOT_NEEDS_ROCKCHIP_RKBIN=y
 BR2_PACKAGE_ROCKCHIP_RKBIN=y
-BR2_PACKAGE_ROCKCHIP_RKBIN_TPL_FILENAME="bin/rk35/rk3568_ddr_1560MHz_v1.26.bin"
+BR2_PACKAGE_ROCKCHIP_RKBIN_TPL_FILENAME="bin/rk35/rk3568_ddr_1560MHz_v1.23.bin"
 BR2_PACKAGE_ROCKCHIP_RKBIN_BL31_FILENAME="bin/rk35/rk3568_bl31_v1.44.elf"
 BR2_TARGET_UBOOT_FORMAT_CUSTOM=y
 BR2_TARGET_UBOOT_FORMAT_CUSTOM_NAME="u-boot-rockchip.bin"

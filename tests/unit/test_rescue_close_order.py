@@ -16,8 +16,7 @@ REL_CORE = "frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp"
 class RescueCloseOrder(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open(arrangement.PATCH, encoding="utf-8") as f:
-            cls.post = arrangement.section_post(f.read(), REL_CORE)
+        cls.post = arrangement.section_post(util.thimsy_patch(text=True), REL_CORE)
 
     def do_close(self):
         return arrangement.block(self.post, "void Core::doClose() {", "mShown = false;")

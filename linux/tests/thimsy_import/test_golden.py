@@ -69,6 +69,25 @@ class GoldenTest(unittest.TestCase):
             self.assertFalse(stale.parent.exists())
             self.assertTrue(other.exists())
 
+    def test_family_overlay_patches_follow_rocknix(self):
+        """With gpl/board/<family>/linux/patches/ in the tree, BR2_LINUX_KERNEL_PATCH names it
+        after ROCKNIX's directories: one value, so hw-<family>.fragment does not set it too."""
+        with c.TempDir() as tmp:
+            (tmp / "gpl" / "board" / "rk3566" / "linux" / "patches").mkdir(parents=True)
+            code, out, err = c.run(tmp, "RK3566")
+            self.assertEqual(code, 0, err)
+            frag = (tmp / "generated" / "rk3566" / "defconfig.fragment").read_text(encoding="utf-8")
+            line = [x for x in frag.splitlines() if x.startswith("BR2_LINUX_KERNEL_PATCH=")]
+            self.assertEqual(len(line), 1)
+            dirs = line[0].split("=", 1)[1].strip('"').split()
+            self.assertEqual(dirs[-1], "$(BR2_EXTERNAL_THIMSY_PATH)/gpl/board/rk3566/linux/patches")
+            self.assertTrue(all("/gpl/generated/rk3566/linux/patches/" in d for d in dirs[:-1]))
+            self.assertIn("applied after ROCKNIX's", out)
+            # Without the directory the golden fragment holds ROCKNIX's alone (H700 here).
+            self.assertEqual(c.run(tmp, "H700")[0], 0)
+            h700 = (tmp / "generated" / "h700" / "defconfig.fragment").read_text(encoding="utf-8")
+            self.assertNotIn("gpl/board/", h700)
+
 
 if __name__ == "__main__":
     unittest.main()

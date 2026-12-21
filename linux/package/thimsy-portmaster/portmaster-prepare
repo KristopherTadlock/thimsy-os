@@ -29,7 +29,8 @@
 PM_SHARE="${THIMSY_PORTMASTER_SHARE:-/usr/share/thimsy/portmaster}"
 PM_TOOLS="${THIMSY_PORTMASTER_TOOLS:-/usr/lib/thimsy/portmaster}"
 PM_PORTS="${THIMSY_PORTS_DIR:-/roms/ports}"
-PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7zz}"
+# 7zzs.aarch64 links to Buildroot's p7zip 7za (BUILD-10: no 7zip package there).
+PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7za}"
 PM_SYNC="${THIMSY_SYNC:-sync}"
 PM_CONTROL="$PM_PORTS/PortMaster"
 
