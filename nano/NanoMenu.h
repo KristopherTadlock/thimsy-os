@@ -68,6 +68,7 @@
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoFocus.h"       // who has focus when the overlay is raised
+#include "NanoCloseLabel.h"  // nanoclose::LiveFacts, closeLiveFacts's answer
 #include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
 #include "NanoOverlayGate.h" // one overlay at a time over a game (single53)
 #include "NanoScreenChoice.h" // the main screen swap: holds and the settle wait
