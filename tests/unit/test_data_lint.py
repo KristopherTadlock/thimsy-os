@@ -188,7 +188,7 @@ class Lists(util.TestCase):
         never the release added-apps.txt ships now (that would move a driver onto itself). When the MaliSX2 line
         of added-apps.txt changes, the release it replaces goes into that table."""
         from tests.unit import test_screen_arrangement as arrangement
-        src = arrangement.new_file(util.slurp(arrangement.PATCH, text=True),
+        src = arrangement.new_file(util.thimsy_patch(text=True),
                                    "frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp")
         self.assertIsNotNone(src)
         rows = re.findall(r'\{"([0-9.]+)\+([0-9a-f]{10})", "(malisx2-[0-9.]+\.zip)", "([^"]+)", 0x([0-9a-f]{8})u,\s*'

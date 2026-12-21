@@ -57,7 +57,10 @@ class CloseRow(dual.Sections):
         # What the rebuild relies on: the row needs the overlay over an app, not in wallpaper mode.
         ps3 = self.left(REL_PS3)
         shown = dual.function(ps3, "bool NanoMenu::quickCloseRowShown() const {")
-        self.assertIn("return mOverlayMode && !mOverlayWallpaper && mRaiseFocus.any();", shown)
+        self.assertIn("if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return false;", shown)
+        # Past that, the shared liveness rule over the seam's facts (CU-SYNC54-11: nanoclose::rowShown,
+        # host-tested in NanoCloseLabel_test; unknown facts never hide the row).
+        self.assertIn("return nanoclose::rowShown(mOverlayMode, mOverlayWallpaper, mRaiseFocus, closeLiveFacts());", shown)
         build = ps3[ps3.index("if (quickCloseRowShown())"):]
         self.assertTrue(build.startswith("if (quickCloseRowShown()) out.push_back(quickActionItem("
                                          "nanoclose::label(mRaiseFocus), QA_CLOSE_APP, 83));"))
@@ -79,7 +82,11 @@ class CloseRow(dual.Sections):
                          r"    unlink\(kOverlayFrozenMarker\);\n"
                          r"    esdeReturnHome\(\);\n"
                          r"    overlayBecameHome\(\);[^\n]*\n"
-                         r"    quickKillApps\(true\);")
+                         r"(?:    //[^\n]*\n)*"
+                         r"    quickKillApps\(true[,)]")
+        # The game's pause is let go after the sweep (CU-SYNC54-11: the worker's hold, read back).
+        self.assertIn("    quickKillApps(true, overlaypause::releaseCall(held, false, false, false));\n}\n",
+                      self.left(REL_OVERLAY))
 
     def test_stay_as_launcher_rebuilds_the_rows(self):
         ov = self.left(REL_OVERLAY)

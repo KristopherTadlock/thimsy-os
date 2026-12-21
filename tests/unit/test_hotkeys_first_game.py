@@ -58,7 +58,7 @@ def melon_controls_rule():
 
 
 def shipped(rel):
-    patch = util.slurp(units.PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     text = units.nano_sources([rel], patch)[0]
     return text if text is not None else units.SdAdoptWiring.added(patch, rel)
 
@@ -190,7 +190,7 @@ class Wiring(util.TestCase):
         self.assertLess(sync.index("emuSettingsSync(card, pkg, true, false)"), sync.index("provisionBeforeLaunch"))
         self.assertNotIn("!emuSdMode()) return", sync)
         self.assertIn('#include "NanoHotkeys.h"', shipped("NanoSdMove.cpp"))
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         callers = sum(units.SdAdoptWiring.added(patch, f).count("emuSettingsSyncLaunch(")
                       for f in ("NanoMenu.cpp", "NanoMenuInput.cpp", "NanoMenuOverlay.cpp"))
         self.assertGreaterEqual(callers, 4)
@@ -254,7 +254,7 @@ class Engine(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
                 "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")   # provision layer + loadProfiles (SYNC54)
         work = self.path("src")
