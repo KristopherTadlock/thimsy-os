@@ -15,6 +15,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoPlatform.h"   // nanoplat::get().emulators: catalog readiness, auto-add pick
 #include "NanoEsdeSystemName.h"
 #include "NanoJson.h"
 #include "NanoLaunch.h"
@@ -165,12 +166,6 @@ void NanoMenu::loadEmuCatalog() {
 // The catalog platform (uniqueId) a system plays: its ROM folder, or the folder's catalog name where
 // they differ, else its short name; "" when the catalog has no such platform.
 std::string NanoMenu::emuPlatformFor(const XmbSystem& sys) {
-    static const std::pair<const char*, const char*> kAlias[] = {
-        {"mastersystem", "master"}, {"sms", "master"}, {"n3ds", "3ds"}, {"pcengine", "tg16"}, {"pce", "tg16"},
-        {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
-        {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
-        {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
-    };
     auto known = [this](const std::string& uid) {
         for (const auto& e : mEmuCatalog) if (!strcasecmp(e.platformId.c_str(), uid.c_str())) return true;
         return false;
@@ -180,8 +175,8 @@ std::string NanoMenu::emuPlatformFor(const XmbSystem& sys) {
         for (auto& c : low) c = (char)tolower((unsigned char)c);
         if (low.empty()) continue;
         if (known(low)) return low;
-        for (const auto& a : kAlias)
-            if (low == a.first && known(a.second)) return a.second;
+        const std::string alias = esdesys::emuCatalogAlias(low);
+        if (!alias.empty() && known(alias)) return alias;
     }
     return std::string();
 }
@@ -211,8 +206,13 @@ std::string NanoMenu::emuEntryLabel(int catIdx) const {
 
 // An emulator can run here when its RetroArch core is shipped or its app is installed.
 bool NanoMenu::emuEntryUsable(const XmbSystem& launch, const std::set<std::string>& installed) {
-    return launch.launchType == XLT_LIBRETRO_CORE ? coreSoExists(launch.coreSo)
-                                                  : installed.count(launch.packageName) > 0;
+    // A standalone is usable when the platform counts it ready: Android's package list
+    // there, a runnable emulator definition on Linux (CU-YABA2-LINUX-1; packages.list
+    // does not exist there, so standalones never showed as ready).
+    return launch.launchType == XLT_LIBRETRO_CORE
+               ? coreSoExists(launch.coreSo)
+               : nanoplat::get().emulators->catalogAppReady(
+                     launch.packageName, installed.count(launch.packageName) > 0);
 }
 
 // A platform's emulators that can run here, RetroArch cores first, then apps, each by name; all of
@@ -222,11 +222,45 @@ std::vector<int> NanoMenu::emuPlatformChoices(const std::string& uid, bool& none
     std::vector<int> idx;
     const std::vector<nanosys::Player> players = emuPlatformPlayers(uid, &idx);
     const auto order = nanosys::playerChoices(players, [&](const nanosys::Player& p) {
-        return p.libretro ? coreSoExists(p.coreSo) : installed.count(p.package) > 0;
+        return p.libretro ? coreSoExists(p.coreSo)
+                          : nanoplat::get().emulators->catalogAppReady(
+                                p.package, installed.count(p.package) > 0);
     }, &noneReady);
     std::vector<int> out;
     for (size_t i : order) out.push_back(idx[i]);
     return out;
+}
+
+// Which catalog entry a newly added system starts with. On Linux the image
+// default's emulator when it can run here (CU-YABA2-LINUX-1: Saturn's default
+// is the YabaSanshiro 2 standalone, and the libretro-first ready order would
+// otherwise seed Beetle Saturn wherever it shows, making the default
+// fallback-only); on Android the first ready entry, as before, so its auto-add
+// pick does not change. Else the platform's first entry.
+int NanoMenu::emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback) {
+    if (!nanoplat::get().emulators->autoAddTakesImageDefault())
+        return ready.empty() ? fallback : ready[0];
+    if (!mEmuDefaultsLoaded) loadEmuDefaults();
+    // The defaults are keyed by the definitions' system names ("wonderswan"),
+    // the catalog by its platform ids ("ws"): the same mapping emuPlatformFor uses.
+    auto it = mEmuDefaults.find(uid);
+    if (it == mEmuDefaults.end())
+        it = std::find_if(mEmuDefaults.begin(), mEmuDefaults.end(), [&uid](const auto& d) {
+            return esdesys::emuCatalogPlatformOf(d.first, uid);
+        });
+    if (it != mEmuDefaults.end()) {
+        for (int ci : ready) {
+            XmbSystem launch;
+            applyEmuEntryToSystem(launch, mEmuCatalog[ci]);
+            const bool match = it->second.coreSo.empty()
+                                   ? launch.launchType != XLT_LIBRETRO_CORE &&
+                                         launch.packageName == it->second.package
+                                   : launch.launchType == XLT_LIBRETRO_CORE &&
+                                         launch.coreSo == it->second.coreSo;
+            if (match) return ci;
+        }
+    }
+    return ready.empty() ? fallback : ready[0];
 }
 
 // A platform's catalog players as they launch; *catIdx gets their mEmuCatalog indexes.
@@ -956,7 +990,8 @@ bool NanoMenu::emuApplyDefault(XmbSystem& s) {
 // OA-38 (W8-EMU-20): a system the emulator catalog made has no image default, so a launch whose
 // emulator cannot run here starts the first of its platform's catalog emulators that can, in the
 // emulator picker's order, as the systems heal picked one before store mode shared the systems.
-// Apps count only when the package list names them (none when it cannot be read).
+// Apps count as the platform counts catalog readiness (Android: the package list names
+// them, none when it cannot be read; Linux: a runnable definition).
 bool NanoMenu::emuApplyCatalogFirst(XmbSystem& s, const XmbSystem& sys) {
     if (sys.builtin) return false;
     loadEmuCatalog();
@@ -967,7 +1002,9 @@ bool NanoMenu::emuApplyCatalogFirst(XmbSystem& s, const XmbSystem& sys) {
     const std::set<std::string> installed = installedPackages();
     const int pi = nanosys::firstPlayerThatRuns(
         players, [this](const std::string& so) { return coreSoExists(so); },
-        [&installed](const std::string& pkg) { return installed.count(pkg) > 0; });
+        [&installed](const std::string& pkg) {
+            return nanoplat::get().emulators->catalogAppReady(pkg, installed.count(pkg) > 0);
+        });
     if (pi < 0) return false;
     XmbSystem d;   // the catalog emulator's launch fields
     applyEmuEntryToSystem(d, mEmuCatalog[catIdx[pi]]);

@@ -71,7 +71,8 @@ class SchemaTest(unittest.TestCase):
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
             "bsnes", "doublecherrygb", "drastic", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
-            "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "swanstation"])
+            "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm", "swanstation",
+            "yabasanshiro2"])
 
     def test_each_matches_the_schema(self):
         for name, d in self.defs.items():
@@ -294,32 +295,29 @@ class DefaultsTest(unittest.TestCase):
         "atarilynx": "core:mednafen_lynx", "colecovision": "core:gearcoleco", "msx": "core:bluemsx",
         "virtualboy": "core:mednafen_vb", "wonderswan": "core:mednafen_wswan",
         "wonderswancolor": "core:mednafen_wswan", "pico8": "core:fake08", "3do": "core:opera",
-        "saturn": "core:yabasanshiro",
+        "saturn": "org.devmiyax.yabasanshioro2",
     }
 
     @classmethod
     def setUpClass(cls):
         cls.defs = definitions()
 
-    # nano-144's yaba2-2: Beetle Saturn is the Saturn default wherever the device shows it (W39-SYNC035B).
+    # CU-YABA2-LINUX-1: the YabaSanshiro 2 standalone is Saturn's Linux default on
+    # every family; Beetle Saturn stays a pick where mednafen-saturn.json shows it.
     BEETLE_SATURN = ("rk3588", "sm8250", "sm8550", "sm8650", "sm8750")
 
     def test_every_family_gets_the_light_defaults(self):
         for family, ram in list(FAMILIES.items()) + [("", 0)]:
             with self.subTest(family=family or "unknown"):
-                want = dict(self.LIGHT)
-                if family in self.BEETLE_SATURN:
-                    want["saturn"] = "core:mednafen_saturn"
-                self.assertEqual(image_defaults(self.defs, family, ram), want)
+                self.assertEqual(image_defaults(self.defs, family, ram), dict(self.LIGHT))
 
-    def test_beetle_saturn_default_matches_where_it_shows(self):
-        """The saturn default's families are mednafen-saturn.json's own, so the default is never a hidden core."""
+    def test_beetle_saturn_is_a_pick_never_the_default(self):
+        """Beetle Saturn shows only on the strong families and no default names it."""
         shown = self.defs["mednafen-saturn"]["devices"]["families"]
-        specific = [e for e in self.defs["retroarch"]["defaults"] if e["system"] == "saturn" and "devices" in e]
-        self.assertEqual(len(specific), 1)
-        self.assertEqual(specific[0]["core"], "mednafen_saturn")
-        self.assertEqual(sorted(specific[0]["devices"]["families"]), sorted(shown))
         self.assertEqual(sorted(shown), sorted(self.BEETLE_SATURN))
+        for name, d in self.defs.items():
+            for e in d.get("defaults", []):
+                self.assertNotEqual(e.get("core"), "mednafen_saturn", name)
 
     def test_nanos_built_in_systems_all_have_one(self):
         built_in = re.findall(r'^\s*\{"[^"]+",\s*"[^"]+",\s*"([a-z0-9]+)",', NANO_XMB.read_text(encoding="utf-8"),
@@ -414,7 +412,7 @@ class CoresTest(unittest.TestCase):
 
 
 class StandalonesTest(unittest.TestCase):
-    """The Flycast and Mupen64Plus standalones (Q-14)."""
+    """The Flycast, Mupen64Plus and YabaSanshiro 2 standalones (Q-14, CU-YABA2-LINUX-1)."""
 
     @classmethod
     def setUpClass(cls):
@@ -454,6 +452,22 @@ class StandalonesTest(unittest.TestCase):
             self.assertTrue(e["sdl"])
         self.assertEqual(plugins, ["mupen64plus-video-GLideN64", "mupen64plus-video-rice"])
         self.assertEqual(d["config"]["main"], d["config"]["home"] + "/mupen64plus.cfg")
+
+    def test_yabasanshiro2(self):
+        d = self.defs["yabasanshiro2"]
+        self.assertEqual(d["kind"], "standalone")
+        self.assertEqual(d["packages"], ["org.devmiyax.yabasanshioro2"])   # Android's app: launchPkg and the BIOS slot
+        self.assertEqual(d["systems"], ["saturn"])
+        self.assertEqual(d["defaults"], [{"system": "saturn"}])
+        self.assertIn(".m3u", d["extensions"])   # Nano disc-chooses; the frontend opens the chosen disc
+        e = d["launch"]["linux"][0]
+        self.assertEqual(e["argv"], ["/usr/bin/yabasanshiro2", "{file.path}"])
+        self.assertTrue(e["sdl"])
+        self.assertEqual(e["exit_key"], "hotkey+start")
+        self.assertEqual(e["close"], {"step": "key", "key": "KEY_F8", "grace_ms": 5000})
+        self.assertEqual([b["slot"] for b in d["bios"]], ["yabasanshiro2"])
+        self.assertEqual(d["config"]["main"], d["config"]["home"] + "/yabasanshiro2.ini")
+        self.assertNotIn("devices", d)   # the light Saturn emulator, shown everywhere
 
     def test_the_packages_install_what_the_definitions_start(self):
         fly = (PACKAGES / "flycast" / "flycast.mk").read_text(encoding="utf-8")

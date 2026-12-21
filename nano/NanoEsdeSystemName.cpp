@@ -72,6 +72,25 @@ std::string esdeCanonSystemName(const std::string& romDir, const std::string& sh
     return raw;
 }
 
+std::string emuCatalogAlias(const std::string& name) {
+    static const std::pair<const char*, const char*> kAlias[] = {
+        {"mastersystem", "master"}, {"sms", "master"}, {"n3ds", "3ds"}, {"pcengine", "tg16"}, {"pce", "tg16"},
+        {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
+        {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
+        {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
+    };
+    const std::string low = lower(name);
+    for (const auto& a : kAlias)
+        if (low == a.first) return a.second;
+    return std::string();
+}
+
+bool emuCatalogPlatformOf(const std::string& name, const std::string& uid) {
+    if (name.empty() || uid.empty()) return false;
+    const std::string low = lower(uid);
+    return lower(name) == low || emuCatalogAlias(name) == low;
+}
+
 namespace {
 
 std::string mapCatalogId(const std::string& canon,

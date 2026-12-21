@@ -381,6 +381,18 @@ TEST(RomSeedSettingsFile, FlycastAndPpssppFromTheirDefinitionsTheRestInert) {
     }
 }
 
+// Only the ROM-seeding writers whose files the Linux build shares run here (CU-YABA2-LINUX-1):
+// YabaSanshiro 2's writer is Android's app library, and Nano is the library on Linux, so seedersOf
+// leaves it out; every other Android writer is inert the same way.
+TEST(RomSeedWriterOnPlatform, RetroArchFlycastAndPpssppOnly) {
+    for (const char* pkg : {"com.retroarch.aarch64", "com.flycast.emulator", "org.ppsspp.ppsspp",
+                            "org.ppsspp.ppssppgold"})
+        EXPECT_TRUE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
+    for (const char* pkg : {"org.devmiyax.yabasanshioro2", "com.dsemu.drastic", "org.dolphinemu.dolphinemu",
+                            "io.github.lime3ds.android", "org.mupen64plusae.v3.fzurita", ""})
+        EXPECT_FALSE(nanoseam::romSeedWriterOnPlatform(pkg)) << pkg;
+}
+
 TEST(RetroarchDefaultDirs, BesideTheConfigFromTheDefinition) {
     // CU-W40-C1-7: RetroArch's unix defaults sit beside its config, so the "default" save and
     // state folders are saves/ and states/ under the frontend definition's config home.
@@ -418,6 +430,20 @@ TEST(BiosLayout, TheDefaultsAreAndroids) {
 
 TEST_F(EmulatorsTest, NoShippedLabelPicks) {
     EXPECT_FALSE(emus->shippedLabelPicks());   // OA-55 Q5: nothing to import on Linux
+}
+
+// CU-YABA2-LINUX-1: with no package list, a runnable definition makes a catalog
+// standalone ready, and an auto-added system takes the image default. (The
+// firmware answers the opposite on both, so Android is unchanged.)
+TEST_F(DefinitionsTest, CatalogReadyAndAutoAddFollowTheDefinitions) {
+    define(emudefs::kImageDir, "ppsspp", kPpssppDef);
+    auto emus = make({"rk3566", 1024});
+    EXPECT_FALSE(emus->catalogAppReady("org.ppsspp.ppsspp", false));   // defined, not installed
+    install("/usr/bin/ppsspp");
+    emus = make({"rk3566", 1024});
+    EXPECT_TRUE(emus->catalogAppReady("org.ppsspp.ppsspp", false));
+    EXPECT_FALSE(emus->catalogAppReady("org.scummvm.scummvm", false));   // no definition
+    EXPECT_TRUE(emus->autoAddTakesImageDefault());
 }
 
 TEST_F(EmulatorsTest, NoDefinitionsNoDefaults) {

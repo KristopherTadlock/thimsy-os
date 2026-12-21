@@ -40,6 +40,15 @@ std::string esdeCanonSystemName(const std::string& romDir, const std::string& sh
 // platform id as its folder ("coleco", "3ds", "tgcd").
 std::string esdePlatformSystemName(const std::string& romDir, const std::string& shortname);
 
+// The emulator catalog's platform id (ps3xmb uniqueId) for a system name the catalog calls
+// otherwise: "wonderswan" -> "ws", "mastersystem" and "sms" -> "master", "pcengine" -> "tg16", ...
+// Case is ignored; "" when the name has no such alias (it may still be a platform id itself).
+std::string emuCatalogAlias(const std::string& name);
+
+// Whether a system name (a ROM folder or short name, as the image's emulator defaults are keyed)
+// plays the catalog platform uid: the same name, case aside, or its emuCatalogAlias.
+bool emuCatalogPlatformOf(const std::string& name, const std::string& uid);
+
 // The system a theme draws a Nano system as (${system.theme}): esdePlatformSystemName, or, for a
 // catalog platform of games for another console (WiiWare, MSU-MD), that console's.
 std::string esdeThemeSystemName(const std::string& romDir, const std::string& shortname);

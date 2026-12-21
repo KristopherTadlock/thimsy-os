@@ -4268,6 +4268,7 @@ private:
     void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
     std::string emuPlatformFor(const XmbSystem& sys);   // the catalog platform a system plays ("" = none)
     std::vector<int> emuPlatformChoices(const std::string& uid, bool& noneReady);   // its runnable emulators
+    int emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback);  // Linux: the image default's entry when ready; Android: ready[0]/fallback
     std::vector<nanosys::Player> emuPlatformPlayers(const std::string& uid, std::vector<int>* catIdx);
     bool emuEntryUsable(const XmbSystem& launch, const std::set<std::string>& installed);
     std::string emuEntryLabel(int catIdx) const;   // a catalog emulator's picker name

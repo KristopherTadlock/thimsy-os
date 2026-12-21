@@ -4075,6 +4075,57 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
     ReadResult res;
     res.emulatorName = "YabaSanshiro 2";
     res.console = "saturn";
+    if (!env.paths.yabasanshiro2Keymap.empty()) {
+        // Linux (CU-YABA2-LINUX-1): the frontend's keymap_v2.json, the app's keys
+        // with SDL game-controller names for values. The frontend writes it once
+        // with its defaults and drives its pad from the same file at each start
+        // (yabaParseKeymap), so the map shown is the map in use; a missing or
+        // unreadable file shows those defaults. The Linux frontend has no
+        // in-game menu, so no MENU key and no Start+X+Y+Z chord are shown: the
+        // game is left by the universal hotkeys (F8, the shared profile).
+        static const struct { const char* name; Sdl sdl; } kSdlNames[] = {
+            {"a", Sdl::A}, {"b", Sdl::B}, {"x", Sdl::X}, {"y", Sdl::Y},
+            {"back", Sdl::Back}, {"guide", Sdl::Guide}, {"start", Sdl::Start},
+            {"leftstick", Sdl::LStick}, {"rightstick", Sdl::RStick},
+            {"leftshoulder", Sdl::LShoulder}, {"rightshoulder", Sdl::RShoulder},
+            {"dpup", Sdl::DUp}, {"dpdown", Sdl::DDown},
+            {"dpleft", Sdl::DLeft}, {"dpright", Sdl::DRight},
+            {"lefttrigger", Sdl::LTrigger}, {"righttrigger", Sdl::RTrigger},
+        };
+        static const char* const kDefault[kYSlots] = {
+            "dpup", "dpdown", "dpleft", "dpright", "lefttrigger", "righttrigger",
+            "start", "a", "b", "rightshoulder", "x", "y", "leftshoulder",
+            "leftx", "lefty", "lefttrigger", "righttrigger", "back"};
+        std::string names[kYSlots];
+        for (int s = 0; s < kYSlots; s++) names[s] = kDefault[s];
+        std::string text;
+        res.source = Source::kDefaults;
+        if (readAppFile(env, env.paths.yabasanshiro2Keymap, &text, 1u << 20)) {
+            njson::Value v;
+            if (njson::parse(text, &v) && v.isObject()) {
+                res.source = Source::kConfig;
+                for (int s = 0; s < kYSlots; s++)
+                    for (const auto& kv : v.obj)
+                        if (kv.first == kYabaKeys[s] && kv.second.isString()) names[s] = kv.second.str;
+            } else {
+                res.notes.push_back("Settings file not readable by YabaSanshiro 2, defaults shown");
+            }
+        }
+        res.notes.push_back("3D pad mode not shown");
+        for (int s = 0; s < kYSlots; s++)
+            if (kYabaAnchor[s][0]) bindFor(&res.binds, kYabaAnchor[s]);
+        for (int s = 0; s < kYSlots; s++) {
+            // The digital pad, as the app's map; no menu on Linux (above).
+            if (s == kYAnX || s == kYAnY || s == kYMenu) continue;
+            for (const auto& n : kSdlNames) {
+                if (names[s] != n.name) continue;
+                for (const Input& in : sdlInputs(n.sdl))
+                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
+                break;
+            }
+        }
+        return res;
+    }
     std::map<int, int> map;
     std::string text;
     if (!readAppFile(env, kYabaKeymap, &text, 1u << 20)) {

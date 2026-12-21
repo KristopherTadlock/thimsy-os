@@ -1268,6 +1268,7 @@
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
+    "nano:NanoPlatform.h",
     "nano:NanoSystemsHeal.h",
     "shim:compat/include/utils/Log.h"
    ]

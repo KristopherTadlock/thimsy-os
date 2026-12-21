@@ -124,6 +124,27 @@ TEST(EsdeSystemName, KnownNamesAndFolderAliases) {
     EXPECT_EQ("", esdeSystemFullName("coleco"));
 }
 
+// CU-YABA2-LINUX-1 review: the image's emulator defaults are keyed by system names ("wonderswan"),
+// the catalog by platform ids ("ws"); a new system's auto-add pick and emuPlatformFor share this map.
+TEST(EsdeSystemName, EmulatorCatalogAliases) {
+    EXPECT_EQ("ws", emuCatalogAlias("wonderswan"));
+    EXPECT_EQ("wsc", emuCatalogAlias("WonderSwanColor"));
+    EXPECT_EQ("master", emuCatalogAlias("mastersystem"));
+    EXPECT_EQ("master", emuCatalogAlias("sms"));
+    EXPECT_EQ("tg16", emuCatalogAlias("pcengine"));
+    EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
+    EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
+    EXPECT_EQ("", emuCatalogAlias("saturn"));
+    EXPECT_EQ("", emuCatalogAlias(""));
+    EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
+    EXPECT_TRUE(emuCatalogPlatformOf("mastersystem", "master"));
+    EXPECT_TRUE(emuCatalogPlatformOf("saturn", "SATURN"));
+    EXPECT_FALSE(emuCatalogPlatformOf("wonderswan", "wsc"));
+    EXPECT_FALSE(emuCatalogPlatformOf("saturn", "ws"));
+    EXPECT_FALSE(emuCatalogPlatformOf("", "ws"));
+    EXPECT_FALSE(emuCatalogPlatformOf("ws", ""));
+}
+
 // W40-D10: Linux's PortMaster ports list their gameinfo.xml in the ports folder's gamelist.xml. It is
 // read before ES-DE's, so ES-DE's entry wins for a game both list (the later read replaces it).
 TEST(EsdeSystemName, ThePlatformsGamelistIsReadBeforeEsdes) {
