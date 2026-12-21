@@ -44388,10 +44388,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..5d69dc3be5f
+index 00000000000..7401f0b8821
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,850 @@
+@@ -0,0 +1,851 @@
 +#include "NanoHotkeys.h"
 +#include "platform/seams/HotkeyPaths.h"   // hotkeyAndroidEmulatorFiles (CU-SYNC54)
 +#include "NanoAbxy.h"
@@ -44590,9 +44590,9 @@ index 00000000000..5d69dc3be5f
 +// the apps that take RetroArch shaders read, GammaShader on internal storage (YabaSanshiro 2's custom shader
 +// list and RetroArch's global presets point there; Nano's Global Shaders lists it too). Only files that
 +// are not there: a copy the user changed or replaced stays. Owned like the folder above (shared storage).
-+// The caller holds kRaConfigLock. Not a hotkey: with hotkeys off too.
-+constexpr const char* kShaderImage = "/system/etc/nano_shaders";
-+constexpr const char* kShaderFolder = "/storage/emulated/0/GammaShader";
++// The caller holds kRaConfigLock. Not a hotkey: with hotkeys off too. The two folders are the platform's
++// (Host::shaderImage, Host::shaderFolder; the HotkeyPaths seam's hotkeyShaderCopy): Linux has none, its rules
++// name the files its RetroArch package installs (CU-SYNC56-4).
 +
 +void shadersInPlace(const std::string& from, const std::string& to, int depth) {
 +    DIR* d = opendir(from.c_str());
@@ -44631,10 +44631,11 @@ index 00000000000..5d69dc3be5f
 +    }
 +}
 +
-+void shadersInPlace() {
++void shadersInPlace(const Host& host) {
++    if (host.shaderImage.empty() || host.shaderFolder.empty()) return;   // none on this platform (Linux)
 +    struct stat st;
-+    if (stat(kShaderImage, &st) != 0 || !S_ISDIR(st.st_mode)) return;
-+    shadersInPlace(kShaderImage, nanora::raRawPath(kShaderFolder), 0);
++    if (stat(host.shaderImage.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
++    shadersInPlace(host.shaderImage, host.shaderFolder, 0);
 +}
 +
 +// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once, in
@@ -44936,7 +44937,7 @@ index 00000000000..5d69dc3be5f
 +        mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
 +        if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
 +    }
-+    if (host.androidSteps) shadersInPlace();       // owner54-6, before the rules that select them (CU-SYNC54-4)
++    shadersInPlace(host);                          // owner54-6, before the rules that select them
 +    // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
 +    // as PPSSPP's External Display for Dual Screen) are provisioned.
 +    const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
@@ -45244,10 +45245,10 @@ index 00000000000..5d69dc3be5f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..97022623e5c
+index 00000000000..fd432649926
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,214 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -45326,6 +45327,11 @@ index 00000000000..97022623e5c
 +    // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
 +    // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
 +    bool androidSteps = false;
++    // Thimsy's shaders shipped in the image (shaderImage) and the folder the emulators' shader rules name
++    // (shaderFolder), copied file by file where missing before the rules run (owner54-6). Empty: no copy
++    // (Linux, whose rules name the RetroArch package's files; the HotkeyPaths seam's hotkeyShaderCopy).
++    std::string shaderImage;
++    std::string shaderFolder;
 +};
 +// A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 +// on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
@@ -45459,10 +45465,10 @@ index 00000000000..97022623e5c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
 new file mode 100644
-index 00000000000..8182bd34ea7
+index 00000000000..e74523e5bd7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,74 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45488,6 +45494,9 @@ index 00000000000..8182bd34ea7
 +// RetroArch paths), so Android behaves as it did.
 +
 +#include "NanoHotkeys.h"
++
++#include <tuple>
++
 +#include "NanoPlatform.h"
 +#include "platform/seams/HotkeyPaths.h"
 +
@@ -45499,6 +45508,7 @@ index 00000000000..8182bd34ea7
 +    Host h = nanoHost();
 +    h.profileDirs = nanoseam::hotkeyProfileDirs();
 +    h.androidSteps = nanoseam::hotkeyAndroidEmulatorFiles();
++    std::tie(h.shaderImage, h.shaderFolder) = nanoseam::hotkeyShaderCopy();   // owner54-6
 +    h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
 +    h.files = [] {
 +        const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();

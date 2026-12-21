@@ -12633,10 +12633,10 @@ index 00000000000..ec304c48cae
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
 new file mode 100644
-index 00000000000..5b209c92538
+index 00000000000..e12948ceb1f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/HotkeyPaths.cpp
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,42 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12658,6 +12658,8 @@ index 00000000000..5b209c92538
 +
 +#include "platform/seams/HotkeyPaths.h"
 +
++#include "platform/seams/ShaderCompile.h"
++
 +namespace nanoseam {
 +
 +std::vector<std::string> hotkeyProfileDirs() {
@@ -12670,6 +12672,11 @@ index 00000000000..5b209c92538
 +
 +// The /proc scan in NanoHotkeys.cpp names Android packages; nothing to add.
 +std::set<std::string> hotkeyRunningEmulators() { return {}; }
++
++// mods/54-shaders.sh's folder, copied into GammaShader (the folder the Android rules name).
++std::pair<std::string, std::string> hotkeyShaderCopy() {
++    return {"/system/etc/nano_shaders", shadercompile::rootPath(shadercompile::Root::GammaShader)};
++}
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
@@ -17654,10 +17661,10 @@ index 00000000000..461ab9d0c61
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
 new file mode 100644
-index 00000000000..ed4e410076c
+index 00000000000..48dec9f0062
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/HotkeyPaths.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,68 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17681,6 +17688,7 @@ index 00000000000..ed4e410076c
 +
 +#include <set>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
 +namespace nanoseam {
@@ -17714,6 +17722,15 @@ index 00000000000..ed4e410076c
 +// Android packages there). Linux: the launcher's list (a Linux game's process is not named
 +// by package, so the scan could never see it). Any thread; reads the session's game pid.
 +std::set<std::string> hotkeyRunningEmulators();
++
++// Thimsy's shaders the image ships for the emulators' shader rules (owner54-6, mods/54-shaders.sh),
++// and the folder provisioning copies them into, file by file where missing, before the rules run
++// (NanoHotkeys.h Host::shaderImage/shaderFolder; CU-SYNC56-4). Firmware and host:
++// {"/system/etc/nano_shaders", GammaShader on internal storage as the ShaderCompile seam names it
++// (rootPath(Root::GammaShader), "/data/media/0/GammaShader")}. Linux: {"", ""}, no copy: its rules
++// name the files the retroarch package installs (/usr/share/retroarch/shaders/shaders_glsl/thimsy).
++// Any thread; reads nothing.
++std::pair<std::string, std::string> hotkeyShaderCopy();
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h

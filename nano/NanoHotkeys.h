@@ -76,6 +76,11 @@ struct Host {
     // The Android emulators' own files are here (trigger pins, Dolphin Wii layouts, the /proc
     // running scan): the firmware. Linux's emulators are packages, not Android apps (CU-SYNC54).
     bool androidSteps = false;
+    // Thimsy's shaders shipped in the image (shaderImage) and the folder the emulators' shader rules name
+    // (shaderFolder), copied file by file where missing before the rules run (owner54-6). Empty: no copy
+    // (Linux, whose rules name the RetroArch package's files; the HotkeyPaths seam's hotkeyShaderCopy).
+    std::string shaderImage;
+    std::string shaderFolder;
 };
 // A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 // on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile

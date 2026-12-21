@@ -2575,7 +2575,8 @@
   },
   "platform/firmware/HotkeyPaths.cpp": {
    "includes": [
-    "nano:platform/seams/HotkeyPaths.h"
+    "nano:platform/seams/HotkeyPaths.h",
+    "nano:platform/seams/ShaderCompile.h"
    ]
   },
   "platform/firmware/Http.cpp": {

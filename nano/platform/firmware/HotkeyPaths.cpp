@@ -19,6 +19,8 @@
 
 #include "platform/seams/HotkeyPaths.h"
 
+#include "platform/seams/ShaderCompile.h"
+
 namespace nanoseam {
 
 std::vector<std::string> hotkeyProfileDirs() {
@@ -31,5 +33,10 @@ const char* hotkeyLaunchRoot() { return "/data/data/"; }
 
 // The /proc scan in NanoHotkeys.cpp names Android packages; nothing to add.
 std::set<std::string> hotkeyRunningEmulators() { return {}; }
+
+// mods/54-shaders.sh's folder, copied into GammaShader (the folder the Android rules name).
+std::pair<std::string, std::string> hotkeyShaderCopy() {
+    return {"/system/etc/nano_shaders", shadercompile::rootPath(shadercompile::Root::GammaShader)};
+}
 
 }  // namespace nanoseam

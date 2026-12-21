@@ -196,9 +196,9 @@ void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, 
 // the apps that take RetroArch shaders read, GammaShader on internal storage (YabaSanshiro 2's custom shader
 // list and RetroArch's global presets point there; Nano's Global Shaders lists it too). Only files that
 // are not there: a copy the user changed or replaced stays. Owned like the folder above (shared storage).
-// The caller holds kRaConfigLock. Not a hotkey: with hotkeys off too.
-constexpr const char* kShaderImage = "/system/etc/nano_shaders";
-constexpr const char* kShaderFolder = "/storage/emulated/0/GammaShader";
+// The caller holds kRaConfigLock. Not a hotkey: with hotkeys off too. The two folders are the platform's
+// (Host::shaderImage, Host::shaderFolder; the HotkeyPaths seam's hotkeyShaderCopy): Linux has none, its rules
+// name the files its RetroArch package installs (CU-SYNC56-4).
 
 void shadersInPlace(const std::string& from, const std::string& to, int depth) {
     DIR* d = opendir(from.c_str());
@@ -237,10 +237,11 @@ void shadersInPlace(const std::string& from, const std::string& to, int depth) {
     }
 }
 
-void shadersInPlace() {
+void shadersInPlace(const Host& host) {
+    if (host.shaderImage.empty() || host.shaderFolder.empty()) return;   // none on this platform (Linux)
     struct stat st;
-    if (stat(kShaderImage, &st) != 0 || !S_ISDIR(st.st_mode)) return;
-    shadersInPlace(kShaderImage, nanora::raRawPath(kShaderFolder), 0);
+    if (stat(host.shaderImage.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
+    shadersInPlace(host.shaderImage, host.shaderFolder, 0);
 }
 
 // D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once, in
@@ -542,7 +543,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
         mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
         if (host.coreOptions) coreOptionsIfUnset(skip, ra, host.coreOptions());   // nor these
     }
-    if (host.androidSteps) shadersInPlace();       // owner54-6, before the rules that select them (CU-SYNC54-4)
+    shadersInPlace(host);                          // owner54-6, before the rules that select them
     // With Universal Hotkeys off only the rules marked "always" (a setting that is not a hotkey, such
     // as PPSSPP's External Display for Dual Screen) are provisioned.
     const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
