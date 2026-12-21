@@ -249,8 +249,8 @@ pub struct LinuxInstall {
     /// image that doesn't hash to it, before the card is touched -- a
     /// corrupt or wrong download is never written. Absent only when
     /// no image is published and the user chooses a file; then only a
-    /// caller-supplied `--expect-sha256` (or the dry-run check's hash)
-    /// is checked. Kept beside `image`, not in `Package`: an Android
+    /// caller-supplied `--expect-sha256` is checked (the app passes
+    /// the hash its dry-run check reported, slice 5). Kept beside `image`, not in `Package`: an Android
     /// package pins nothing (its own manifest is the check), a disk
     /// image has no manifest.
     #[serde(default)]
