@@ -924,8 +924,8 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     // (Cap::SlideSwitch; on Linux device.json's slide block and padd's marker, so a device with
     // neither, as the ARC, hides the submenu instead of offering rows nothing reads).
     if (is("Slide Behaviour"))
-        return !property_get_bool("ro.gammaos.nano.no_slide", false) &&
-               nanoplat::get().has(nanoplat::Cap::SlideSwitch);
+        return menurows::slideBehaviourShown(property_get_bool("ro.gammaos.nano.no_slide", false),
+                                             mRowCaps);
     // drastic-nano's own folders, for a device that has it, and DraStic's where the platform runs it
     // (the EmulatorPaths seam: Linux's DraStic definition; never on the firmware).
     if (is("DraStic Data Folder") || is("DraStic Cheats Folder"))
@@ -985,15 +985,22 @@ static bool ps3FeatureRowAvailable(const char* name) {
     // Quick Resume (Game Settings) saves and resumes the game across a power off
     // (Cap::QuickResume; Linux: the quick-resume marker its backend installs, parity plan item 7).
     // Without it the switch would toggle a key nothing acts on.
-    if (!strcmp(name, "Quick Resume")) return platform.has(nanoplat::Cap::QuickResume);
     // The Network column's browser rows open a page in the platform's browser (Cap::WebBrowser;
     // Linux: the web-browser marker, parity plan item 18). Default Browser is also bound to a
     // setting Linux does not support yet, so it stays hidden there either way; item 18 decides
-    // whether it shows with one browser.
-    if (!strcmp(name, "Internet Browser") || !strcmp(name, "Internet Search") ||
-        !strcmp(name, "Default Browser"))
-        return platform.has(nanoplat::Cap::WebBrowser);
-    return true;
+    // whether it shows with one browser. (menurows::featureRowShown, CU-ROWS-1.)
+    return menurows::featureRowShown(name, NanoMenu::platformRowCaps());
+}
+
+menurows::RowCaps NanoMenu::platformRowCaps() {
+    const nanoplat::Platform& platform = nanoplat::get();
+    menurows::RowCaps caps;
+    caps.quickResume = platform.has(nanoplat::Cap::QuickResume);
+    caps.keepRunning = platform.has(nanoplat::Cap::KeepRunning);
+    caps.webBrowser = platform.has(nanoplat::Cap::WebBrowser);
+    caps.appOrientation = platform.has(nanoplat::Cap::AppOrientation);
+    caps.slideSwitch = platform.has(nanoplat::Cap::SlideSwitch);
+    return caps;
 }
 
 // Whether a DATA row naming a platform feature has it here (W6-caps).
@@ -1009,29 +1016,25 @@ static bool ps3DataRowAvailable(const char* name) {
 // Home Categories, and its mCatOrder entry is kept, so it comes back in its old place on an image
 // whose platform has a row for it. The categories buildPs3Cats adds runtime rows to (Game's
 // systems, the media libraries) are never platform-empty: their rows are not the static table's.
+// (menurows::catPlatformEmpty, CU-ROWS-3.)
 static bool ps3DataCatPlatformEmpty(const Ps3DataCat& dc) {
-    if (!dc.items || dc.itemCount <= 0) return false;
-    if (!strcmp(dc.id, "game") || !strcmp(dc.id, "music") || !strcmp(dc.id, "photo") ||
-        !strcmp(dc.id, "video"))
-        return false;
+    if (!dc.items) return false;
     const std::string prefix = std::string(dc.id) + "/";
-    for (int i = 0; i < dc.itemCount; i++) {
+    return menurows::catPlatformEmpty(dc.id, dc.itemCount, [&](int i) {
         const Ps3DataItem& d = dc.items[i];
-        if (!d.name) continue;
-        if (!ps3DataRowAvailable(d.name)) continue;
+        if (!d.name) return false;
+        if (!ps3DataRowAvailable(d.name)) return false;
         const std::string id = prefix + d.name;
-        if (!ps3BindingSupported(ps3BindingForItem(d.name, id))) continue;
-        if (ps3DataSubmenuEmpty(&d, id)) continue;
-        return false;   // a row the platform leaves
-    }
-    return true;
+        if (!ps3BindingSupported(ps3BindingForItem(d.name, id))) return false;
+        return !ps3DataSubmenuEmpty(&d, id);   // a row the platform leaves
+    });
 }
 
-// The static data category with this Home Categories id, or nullptr.
-static const Ps3DataCat* ps3DataCatById(const std::string& id) {
+// Whether mCatOrder's entry with this id is a platform-empty category (not pushed, not listed).
+static bool ps3CatIdPlatformEmpty(const std::string& id) {
     for (int ci = 0; ci < kPs3DataCatCount; ci++)
-        if (id == kPs3DataCats[ci].id) return &kPs3DataCats[ci];
-    return nullptr;
+        if (id == kPs3DataCats[ci].id) return ps3DataCatPlatformEmpty(kPs3DataCats[ci]);
+    return false;
 }
 
 // Build a submenu level from a static DATA node's children. hidePrefix is the compound-id path of
@@ -1797,13 +1800,11 @@ void NanoMenu::buildPs3Cats() {
     if (mCatOrder.empty()) loadCatOrder();   // defensive: never iterate an empty order
     // Anti-lockout: if the saved config would leave zero visible data categories
     // there would be nowhere to launch games, so force the Game column visible.
-    bool anyVisibleData = false;
-    for (const auto& p : mCatOrder) {
-        // A category the platform leaves no row (Network without a browser) cannot be the one
-        // visible column either: it is not pushed below.
-        const Ps3DataCat* dc = ps3DataCatById(p.first);
-        if (p.second && !(dc && ps3DataCatPlatformEmpty(*dc))) { anyVisibleData = true; break; }
-    }
+    // A category the platform leaves no row (Network without a browser) cannot be the one
+    // visible column either: it is not pushed below (menurows::visibleColumns).
+    const bool anyVisibleData = menurows::visibleColumns(
+            (int)mCatOrder.size(), [&](int i) { return mCatOrder[i].second; },
+            [&](int i) { return ps3CatIdPlatformEmpty(mCatOrder[i].first); }) > 0;
     const bool iptvOn = property_get_bool("persist.gammaos.nano.iptv", true);
     const bool radioOn = property_get_bool("persist.gammaos.nano.radio", true);
     for (const auto& entry : mCatOrder) {
@@ -2156,7 +2157,7 @@ void NanoMenu::buildQuickDisplaySubmenu(Ps3Level& out) {
     out.items.push_back(quickActionItem("Screen Brightness", QA_BRIGHTNESS, 73));
     // Per-app Screen Orientation only where the system turns the app's output
     // (Cap::AppOrientation; Linux: the app-orientation marker, parity plan item 20).
-    if (quickAppBehind() && nanoplat::get().has(nanoplat::Cap::AppOrientation))
+    if (menurows::appOrientationRowShown(quickAppBehind(), mRowCaps))
         out.items.push_back(quickActionItem("Screen Orientation", QA_APP_ORIENT_MENU, 70));
     // The External Display submenu of Settings > Display Settings, the same rows, where the platform
     // has it (ps3FeatureRowAvailable).
@@ -2175,7 +2176,7 @@ void NanoMenu::buildQuickDeviceSubmenu(Ps3Level& out) {
     // Quick Resume, only where the platform saves and resumes (Cap::QuickResume, as Game
     // Settings' row). Its On/Off value is resolved live from mQuickResumeEnabled
     // (resolvePs3ItemValue).
-    if (nanoplat::get().has(nanoplat::Cap::QuickResume)) {
+    if (menurows::quickResumeSwitchShown(mRowCaps)) {
         Ps3Item qr = quickActionItem("Quick Resume", QA_QUICK_RESUME_TOGGLE, 8);
         qr.desc = "Saves your game when you power off or restart, and resumes it automatically on the next boot.";
         out.items.push_back(qr);
@@ -5668,11 +5669,9 @@ void NanoMenu::catOrderToggle(int idx) {
     if (mCatOrder[idx].second) {
         // About to hide it: refuse if it is the last visible category. A platform-empty
         // category (not listed, never pushed) does not count as a visible column.
-        int visibleCount = 0;
-        for (const auto& p : mCatOrder) {
-            const Ps3DataCat* dc = ps3DataCatById(p.first);
-            if (p.second && !(dc && ps3DataCatPlatformEmpty(*dc))) visibleCount++;
-        }
+        const int visibleCount = menurows::visibleColumns(
+                (int)mCatOrder.size(), [&](int i) { return mCatOrder[i].second; },
+                [&](int i) { return ps3CatIdPlatformEmpty(mCatOrder[i].first); });
         if (visibleCount <= 1) return;
     }
     mCatOrder[idx].second = !mCatOrder[idx].second;
@@ -5696,13 +5695,9 @@ void NanoMenu::catOrderReorder(int idx, int dir) {
     // The neighbour in the editor is the next listed category: a platform-empty one (Network
     // without a browser) is not listed, so stepping onto it would look like no move at all. It
     // keeps its place in mCatOrder; the moved category swaps past it.
-    int j = idx + dir;
-    while (j >= 0 && j < (int)mCatOrder.size()) {
-        const Ps3DataCat* dc = ps3DataCatById(mCatOrder[j].first);
-        if (!(dc && ps3DataCatPlatformEmpty(*dc))) break;
-        j += dir;
-    }
-    if (j < 0 || j >= (int)mCatOrder.size()) return;
+    const int j = menurows::reorderTarget((int)mCatOrder.size(), idx, dir,
+            [&](int k) { return ps3CatIdPlatformEmpty(mCatOrder[k].first); });
+    if (j < 0) return;
     std::swap(mCatOrder[idx], mCatOrder[j]);
     saveCatOrder();
     // Rebuild the open CAT_ORDER level(s) in place, then follow the moved row (its place in the
@@ -6432,7 +6427,7 @@ static void nanoWriteUrlLaunch(const std::string& comp, const std::string& url) 
 void NanoMenu::launchUrl(const std::string& url) {
     // No browser on this platform (Cap::WebBrowser): the Network rows are hidden, and any other
     // caller gets nothing rather than "No browser is installed." (parity plan item 18 installs it).
-    if (!nanoplat::get().has(nanoplat::Cap::WebBrowser)) return;
+    if (!menurows::browserActions(mRowCaps)) return;
     // nano owns the DRM display as home, so a launched activity is only visible once
     // nano exits (releasing DRM) - the same handshake real app launches use.
     //
@@ -6536,7 +6531,7 @@ void NanoMenu::openGoToUrl() {
 // Browser" opens the Go-to-URL OSK. Returns true if it handled the press so the
 // input handler can stop.
 bool NanoMenu::tryOpenSearchEngineChooser() {
-    if (!nanoplat::get().has(nanoplat::Cap::WebBrowser)) return false;   // no Network rows here
+    if (!menurows::browserActions(mRowCaps)) return false;   // no Network rows here
     if (!mPs3Xmb || mOskActive || mPs3OptActive || mPs3DlgActive || !mPs3Stack.empty()) return false;
     std::vector<Ps3Item>& its = ps3CurItems(); int sel = ps3CurSel();
     if (sel < 0 || sel >= (int)its.size()) return false;
@@ -13375,7 +13370,9 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // from the prop in scraperArtTick); just repaint.
                     if (!strcmp(b->label, "DS Icons On Tiles")) mDisplayDirty = true;
                     // Quick Resume: the launch paths read mQuickResumeEnabled, so mirror the row now.
-                    if (!strcmp(b->label, "Quick Resume")) mQuickResumeEnabled = (v == "1" || v == "true");
+                    // Without Cap::QuickResume the stored switch is ignored (CU-ROWS-2).
+                    if (!strcmp(b->label, "Quick Resume"))
+                        mQuickResumeEnabled = menurows::quickResumeOn(v == "1" || v == "true", mRowCaps);
                     // XMB Wave on/off: apply live (the home is the resident overlay on the RG DS, so a
                     // property_set alone would not repaint). renderEffect reads mXmbWave every frame;
                     // mDisplayDirty above forces the repaint. Toggling it is the EXPLICIT user choice
@@ -13654,7 +13651,7 @@ bool NanoMenu::backgroundHas(const std::string& pkg) {
     // the keep-running marker, parity plan item 19). A stale list from a card that came from
     // Android must not leave a game running on an image that cannot keep one, so every reader
     // (the overlay's close paths) sees false here until the backend is in the image.
-    return nanoplat::get().has(nanoplat::Cap::KeepRunning) && nanoPkgListHas(kBackgroundProp, pkg);
+    return menurows::backgroundKept(nanoPkgListHas(kBackgroundProp, pkg), mRowCaps);
 }
 void NanoMenu::backgroundSet(const std::string& pkg, bool enable) { nanoPkgListSet(kBackgroundProp, pkg, enable); }
 
@@ -13809,7 +13806,7 @@ void NanoMenu::openXmbOpt() {
     // when this app is exited back to the menu (back-hold / quick-menu Close App), so it stays alive
     // and re-launching resumes warm. Disabled removes it (default: exit closes the app as before).
     auto addKeepAlive = [&](const std::string& pkg) {
-        if (!nanoplat::get().has(nanoplat::Cap::KeepRunning)) return;   // no backend in this image
+        if (!menurows::keepRunningOffered(mRowCaps)) return;   // no backend in this image
         // Not offered for RetroArch/DraStic: they already preserve state via Quick Resume, keeping an
         // emulator rendering behind the overlay wastes GPU, and it would skip their save-state ESC on
         // exit (overlayQuitToHome checks keep-alive before the game ESC branch). DraStic has Quick
@@ -13966,7 +13963,7 @@ void NanoMenu::openXmbOpt() {
             // Default hands back to the app's own requested orientation. Offered for any
             // real package so e.g. a portrait-only app can be pinned landscape, where the
             // system turns the app's output (Cap::AppOrientation, as Quick Menu > Display).
-            if (!p.empty() && nanoplat::get().has(nanoplat::Cap::AppOrientation)) {
+            if (menurows::appOrientationRowShown(!p.empty(), mRowCaps)) {
                 std::vector<Ps3OptSub> osub;
                 auto O = [](const char* l, const char* v) {
                     Ps3OptSub s; s.label = l; s.kind = 3; s.orient = v; return s;

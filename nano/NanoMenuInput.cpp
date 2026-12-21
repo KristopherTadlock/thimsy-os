@@ -4422,7 +4422,7 @@ void NanoMenu::pollInput() {
                             && !mGSearchActive && !mMpActive && !mPvActive && !mVidActive) { ps3XmbBumperSkip(+1); break; }
                         // Quick Resume's R1 toggle, only where the platform has it
                         // (Cap::QuickResume, as its rows); elsewhere R1 does nothing here.
-                        if (nanoplat::get().has(nanoplat::Cap::QuickResume)) {
+                        if (menurows::quickResumeSwitchShown(mRowCaps)) {
                             mQuickResumeEnabled = !mQuickResumeEnabled;
                             property_set("persist.gammaos.nano.quick_resume",
                                          mQuickResumeEnabled ? "1" : "0");

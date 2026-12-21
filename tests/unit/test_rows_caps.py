@@ -5,11 +5,14 @@ SlideSwitch, which the firmware answers true for (Android's rows are unchanged) 
 from the backend package's marker. A data category the platform leaves no row (Network without a
 browser) is neither pushed nor listed in Home Categories.
 
-The menu builders themselves need the whole Nano (EGL, the platform), so, as test_sysinfo.py does,
-these checks read the wiring in the shared sources; the markers' answers are capabilities_test's
-(nano/platform/linux/tests) and the Cap registry's are test_registries.py's.
+The decisions themselves are nano/NanoMenuRowRules.h's, held case by case by the gtest
+nano/test/unit/menu_rows_caps_test.cpp (CI's Nano CMake build and ctest). The menu builders need
+the whole Nano (EGL, the platform), so, as test_sysinfo.py does, these checks hold the wiring: every
+call site asks the rules with the platform's answers, none asks a capability on its own. The markers'
+answers are capabilities_test's (nano/platform/linux/tests) and the Cap registry's test_registries.py's.
 """
 import os
+import re
 
 from tests import util
 from tests.unit import test_dual_screen as dual
@@ -17,10 +20,61 @@ from tests.unit import test_dual_screen as dual
 NANO = os.path.join(util.ROOT, "nano")
 MENU = os.path.join(NANO, "NanoMenuPS3Menu.cpp")
 INPUT = os.path.join(NANO, "NanoMenuInput.cpp")
+CORE = os.path.join(NANO, "NanoMenu.cpp")
+RENDER = os.path.join(NANO, "NanoMenuRender.cpp")
+SYSTEM = os.path.join(NANO, "NanoMenuSystem.cpp")
+HEADER = os.path.join(NANO, "NanoMenu.h")
+RULES = os.path.join(NANO, "NanoMenuRowRules.h")
+UNIT = os.path.join(NANO, "test", "unit", "menu_rows_caps_test.cpp")
+
+GATED = ("QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch")
 
 
 def read(path):
     return util.slurp(path, text=True)
+
+
+class Rules(util.TestCase):
+    def test_header_is_plain_cxx(self):
+        """NanoMenuRowRules.h is header only and needs no Android or platform header, so the unit
+        test builds on both builds."""
+        rules = read(RULES)
+        includes = re.findall(r'^#include\s+[<"]([^>"]+)[>"]', rules, re.M)
+        self.assertEqual(includes, ["string.h"])
+        self.assertIn("namespace menurows {", rules)
+
+    def test_unit_test_registered(self):
+        """The gtest is in a sources.d [test-unit] fragment and the generated unit closure."""
+        self.assertTrue(os.path.isfile(UNIT))
+        frag = read(os.path.join(NANO, "build", "sources.d", "rows-caps.txt"))
+        self.assertIn("[test-unit]\ntest/unit/menu_rows_caps_test.cpp\n", frag)
+        closure = read(os.path.join(NANO, "build", "unit-closure.txt"))
+        self.assertIn("menu_rows_caps_test\t-\t-\n", closure)
+
+    def test_platform_row_caps(self):
+        """platformRowCaps fills every RowCaps field from its Cap, and the menu caches the answers at
+        construction (a drawn frame makes no capability call)."""
+        menu = read(MENU)
+        body = dual.function(menu, "menurows::RowCaps NanoMenu::platformRowCaps() {")
+        for field, cap in (("quickResume", "QuickResume"), ("keepRunning", "KeepRunning"),
+                           ("webBrowser", "WebBrowser"), ("appOrientation", "AppOrientation"),
+                           ("slideSwitch", "SlideSwitch")):
+            self.assertIn("caps.%s = platform.has(nanoplat::Cap::%s);" % (field, cap), body)
+        self.assertIn("menurows::RowCaps mRowCaps;", read(HEADER))
+        core = read(CORE)
+        self.assertLess(core.index("mRowCaps = platformRowCaps();"),
+                        core.index("mQuickResumeEnabled = menurows::quickResumeOn("))
+
+    def test_no_call_site_asks_the_caps_itself(self):
+        """Outside platformRowCaps no menu source asks the five capabilities directly: each goes
+        through NanoMenuRowRules.h, so the unit test covers what the menus decide."""
+        for path in (MENU, INPUT, CORE, RENDER, SYSTEM):
+            text = read(path)
+            if path == MENU:
+                start = text.index("menurows::RowCaps NanoMenu::platformRowCaps() {")
+                text = text[:start] + text[text.index("\n}\n", start):]
+            for cap in GATED:
+                self.assertNotIn("has(nanoplat::Cap::%s)" % cap, text, "%s asks Cap::%s" % (path, cap))
 
 
 class RowGates(util.TestCase):
@@ -29,52 +83,62 @@ class RowGates(util.TestCase):
         cls.menu = read(MENU)
 
     def test_quick_resume_rows_and_r1(self):
-        """Game Settings' row through ps3FeatureRowAvailable, Quick Menu > Device's row, and the
-        R1 toggle all ask Cap::QuickResume."""
+        """Game Settings' row through ps3FeatureRowAvailable, Quick Menu > Device's row, the R1
+        toggle and the legacy home's indicator ask the rules."""
         body = dual.function(self.menu, "static bool ps3FeatureRowAvailable(const char* name) {")
-        self.assertIn('if (!strcmp(name, "Quick Resume")) return platform.has(nanoplat::Cap::QuickResume);',
-                      body)
+        self.assertIn("return menurows::featureRowShown(name, NanoMenu::platformRowCaps());", body)
         device = dual.function(self.menu, "void NanoMenu::buildQuickDeviceSubmenu(Ps3Level& out) {")
-        self.assertIn("if (nanoplat::get().has(nanoplat::Cap::QuickResume)) {", device)
-        self.assertLess(device.index("Cap::QuickResume"), device.index('"Quick Resume"'))
+        self.assertIn("if (menurows::quickResumeSwitchShown(mRowCaps)) {", device)
+        self.assertLess(device.index("quickResumeSwitchShown"), device.index('"Quick Resume"'))
         inp = read(INPUT)
-        self.assertIn("if (nanoplat::get().has(nanoplat::Cap::QuickResume)) {", inp)
-        self.assertLess(inp.index("Cap::QuickResume"),
+        self.assertIn("if (menurows::quickResumeSwitchShown(mRowCaps)) {", inp)
+        self.assertLess(inp.index("quickResumeSwitchShown"),
                         inp.index('property_set("persist.gammaos.nano.quick_resume"'))
+        render = read(RENDER)
+        self.assertIn("if (!inSettingsModal && !mPs3Xmb && menurows::quickResumeSwitchShown(mRowCaps)) {",
+                      render)
+
+    def test_quick_resume_stored_switch(self):
+        """Every read of the stored switch that arms or runs a resume asks quickResumeOn: the two
+        loads, the settings restore and the shutdown's re-affirm. The key is never rewritten there."""
+        core = read(CORE)
+        self.assertEqual(core.count('mQuickResumeEnabled = menurows::quickResumeOn(android::base::GetBoolProperty(\n'
+                                    '            "persist.gammaos.nano.quick_resume", true), mRowCaps);'), 2)
+        self.assertNotIn('mQuickResumeEnabled = android::base::GetBoolProperty(', core)
+        self.assertIn('mQuickResumeEnabled = menurows::quickResumeOn(v == "1" || v == "true", mRowCaps);',
+                      self.menu)
+        system = read(SYSTEM)
+        self.assertEqual(system.count('if (resumePower && menurows::quickResumeOn(\n'
+                                      '                property_get_bool("persist.gammaos.nano.quick_resume", true), '
+                                      'mRowCaps)) {'), 2)
+        self.assertNotIn('resumePower &&\n            property_get_bool("persist.gammaos.nano.quick_resume"',
+                         system)
 
     def test_keep_running_row_and_readers(self):
         """addKeepAlive offers nothing without Cap::KeepRunning, and backgroundHas answers false
         then, so a stale background_pkgs cannot keep a game running where nothing can keep one."""
-        self.assertIn("if (!nanoplat::get().has(nanoplat::Cap::KeepRunning)) return;", self.menu)
+        self.assertIn("if (!menurows::keepRunningOffered(mRowCaps)) return;", self.menu)
         body = dual.function(self.menu, "bool NanoMenu::backgroundHas(const std::string& pkg) {")
-        self.assertIn("return nanoplat::get().has(nanoplat::Cap::KeepRunning) && "
-                      "nanoPkgListHas(kBackgroundProp, pkg);", body)
+        self.assertIn("return menurows::backgroundKept(nanoPkgListHas(kBackgroundProp, pkg), mRowCaps);", body)
 
     def test_app_orientation_rows(self):
         """Quick Menu > Display over a game and an app's options ask Cap::AppOrientation."""
         display = dual.function(self.menu, "void NanoMenu::buildQuickDisplaySubmenu(Ps3Level& out) {")
-        self.assertIn("quickAppBehind() && nanoplat::get().has(nanoplat::Cap::AppOrientation)", display)
-        self.assertIn('if (!p.empty() && nanoplat::get().has(nanoplat::Cap::AppOrientation)) {', self.menu)
+        self.assertIn("menurows::appOrientationRowShown(quickAppBehind(), mRowCaps)", display)
+        self.assertIn("if (menurows::appOrientationRowShown(!p.empty(), mRowCaps)) {", self.menu)
 
     def test_browser_rows_and_launch_url(self):
-        """Internet Browser, Internet Search and Default Browser ask Cap::WebBrowser, and
-        launchUrl (and the search-engine chooser) do nothing without it."""
-        body = dual.function(self.menu, "static bool ps3FeatureRowAvailable(const char* name) {")
-        for row in ("Internet Browser", "Internet Search", "Default Browser"):
-            self.assertIn('!strcmp(name, "%s")' % row, body)
-        self.assertIn("return platform.has(nanoplat::Cap::WebBrowser);", body)
+        """launchUrl and the search-engine chooser do nothing without the browser."""
         launch = dual.function(self.menu, "void NanoMenu::launchUrl(const std::string& url) {")
-        self.assertIn("if (!nanoplat::get().has(nanoplat::Cap::WebBrowser)) return;", launch)
+        self.assertIn("if (!menurows::browserActions(mRowCaps)) return;", launch)
         chooser = dual.function(self.menu, "bool NanoMenu::tryOpenSearchEngineChooser() {")
-        self.assertIn("if (!nanoplat::get().has(nanoplat::Cap::WebBrowser)) return false;", chooser)
+        self.assertIn("if (!menurows::browserActions(mRowCaps)) return false;", chooser)
 
     def test_slide_behaviour(self):
-        """Slide Behaviour needs no_slide unset and Cap::SlideSwitch (Android: the Cap is true, so
-        no_slide decides as before; Linux: device.json's slide block and padd's marker)."""
+        """Slide Behaviour needs no_slide unset and Cap::SlideSwitch."""
         body = dual.function(self.menu, "bool NanoMenu::themeSettingRowVisible(const char* name) const {")
-        self.assertIn('if (is("Slide Behaviour"))', body)
-        self.assertIn('!property_get_bool("ro.gammaos.nano.no_slide", false) &&', body)
-        self.assertIn("nanoplat::get().has(nanoplat::Cap::SlideSwitch)", body)
+        self.assertIn('return menurows::slideBehaviourShown(property_get_bool("ro.gammaos.nano.no_slide", false),',
+                      body)
 
 
 class EmptyCategory(util.TestCase):
@@ -83,32 +147,28 @@ class EmptyCategory(util.TestCase):
         cls.menu = read(MENU)
 
     def test_platform_empty_rule(self):
-        """Only the platform checks empty a category: the user's hides and the theme do not, and
-        the runtime-row categories (Game, the media libraries) are never platform-empty."""
+        """Only the platform checks empty a category: the user's hides and the theme do not."""
         body = dual.function(self.menu, "static bool ps3DataCatPlatformEmpty(const Ps3DataCat& dc) {")
-        self.assertIn("if (!dc.items || dc.itemCount <= 0) return false;", body)
-        for cat in ("game", "music", "photo", "video"):
-            self.assertIn('!strcmp(dc.id, "%s")' % cat, body)
-        self.assertIn("if (!ps3DataRowAvailable(d.name)) continue;", body)
-        self.assertIn("if (!ps3BindingSupported(ps3BindingForItem(d.name, id))) continue;", body)
-        self.assertIn("if (ps3DataSubmenuEmpty(&d, id)) continue;", body)
+        self.assertIn("return menurows::catPlatformEmpty(dc.id, dc.itemCount, [&](int i) {", body)
+        self.assertIn("if (!ps3DataRowAvailable(d.name)) return false;", body)
+        self.assertIn("if (!ps3BindingSupported(ps3BindingForItem(d.name, id))) return false;", body)
+        self.assertIn("return !ps3DataSubmenuEmpty(&d, id);", body)
         self.assertNotIn("isItemHidden", body)
         self.assertNotIn("themeSettingRowVisible", body)
 
     def test_not_pushed_and_not_listed(self):
         """buildPs3Cats does not push a platform-empty category and buildCatOrderList does not
-        list it; mCatOrder keeps its entry, so the column returns in its old place."""
+        list it; mCatOrder keeps its entry, so the column returns in its old place. The
+        anti-lockout, the last-visible rule and the reorder use the rules."""
         cats = dual.function(self.menu, "void NanoMenu::buildPs3Cats() {")
         self.assertIn("if (ps3DataCatPlatformEmpty(dc)) continue;", cats)
+        self.assertIn("const bool anyVisibleData = menurows::visibleColumns(", cats)
         order = dual.function(self.menu, "void NanoMenu::buildCatOrderList(Ps3Level& out) {")
         self.assertIn("if (ps3DataCatPlatformEmpty(*dc)) continue;", order)
-        # The anti-lockout and the editor's last-visible rule do not count it as a column, and
-        # reordering steps over it instead of swapping with an unlisted neighbour.
-        self.assertIn("!(dc && ps3DataCatPlatformEmpty(*dc))", cats)
         toggle = dual.function(self.menu, "void NanoMenu::catOrderToggle(int idx) {")
-        self.assertIn("!(dc && ps3DataCatPlatformEmpty(*dc))", toggle)
+        self.assertIn("const int visibleCount = menurows::visibleColumns(", toggle)
         reorder = dual.function(self.menu, "void NanoMenu::catOrderReorder(int idx, int dir) {")
-        self.assertIn("ps3DataCatPlatformEmpty(*dc)", reorder)
+        self.assertIn("const int j = menurows::reorderTarget((int)mCatOrder.size(), idx, dir,", reorder)
         self.assertIn("if (lvl.items[s].a == j) { lvl.sel = s; break; }", reorder)
 
 

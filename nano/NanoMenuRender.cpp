@@ -7513,8 +7513,9 @@ void NanoMenu::render() {
     }
 
     // Quick Resume indicator (top-right corner). Hidden in the PS3 XMB layout
-    // where the clock occupies that corner.
-    if (!inSettingsModal && !mPs3Xmb) {
+    // where the clock occupies that corner, and where the platform has no Quick Resume
+    // (CU-ROWS: its R1 toggle is off there too; mRowCaps is cached, no call per frame).
+    if (!inSettingsModal && !mPs3Xmb && menurows::quickResumeSwitchShown(mRowCaps)) {
         float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
         if (sf < 0.5f) sf = 0.5f;
         float qrScale = 1.5f * sf;

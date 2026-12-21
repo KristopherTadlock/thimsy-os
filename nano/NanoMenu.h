@@ -78,6 +78,7 @@
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
+#include "NanoMenuRowRules.h" // rows shown only where their backend is in the image (CU-ROWS)
 
 namespace nanoplat {
 struct PadActionApp;   // NanoPlatform.h: a Per-App Actions app (NanoMenu::perAppActionApps)
@@ -186,6 +187,11 @@ class NanoMenu : public Thread, public IBinder::DeathRecipient {
 public:
     NanoMenu();
     virtual ~NanoMenu();
+
+    // The platform's answers for NanoMenuRowRules.h's rows (nanoplat::get(); CU-ROWS). The firmware
+    // answers true for all of them; Linux from its backend packages' markers, read once when the
+    // capabilities object is made, so the menu caches them in mRowCaps at construction.
+    static menurows::RowCaps platformRowCaps();
 
     // Shared volume/brightness HUD adapter (see NanoSliderHud.h).
     friend struct NanoMenuSliderBackend;
@@ -1729,8 +1735,11 @@ private:
     float mEffectTime;
     Particle mParticles[MAX_PARTICLES];
 
-    // Quick Resume
+    // Quick Resume: the stored switch where the platform has it (menurows::quickResumeOn, CU-ROWS-2)
     bool mQuickResumeEnabled;
+    // The platform's row capabilities, cached at construction (platformRowCaps), so a drawn frame
+    // (the legacy home's Quick Resume indicator) makes no capability call.
+    menurows::RowCaps mRowCaps;
 
     // XMB mode
     bool mXmbMode;
