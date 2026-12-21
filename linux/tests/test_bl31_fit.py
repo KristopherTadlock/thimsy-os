@@ -352,7 +352,16 @@ class SwapTest(unittest.TestCase):
                 elf_meta = json.load(f)
             self.assertEqual(elf_meta["source_kind"], "elf")
             self.assertIs(elf_meta["source_hashes_verified"], False)
-            self.assertEqual(len(bl31_fit.read_extract(elf_ext)), 2)
+            self.assertEqual(len(bl31_fit.read_extract(elf_ext)[0]), 2)
+            # Re-extracting an ELF-sourced extract preserves the
+            # honest record; it must not gain verified hashes.
+            elf_ext2 = os.path.join(d, "bl31-elf-2")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(bl31_fit.main(["extract", elf_ext, "--out", elf_ext2]), 0)
+            with open(os.path.join(elf_ext2, "bl31.json"), encoding="utf-8") as f:
+                elf_meta2 = json.load(f)
+            self.assertEqual(elf_meta2["source_kind"], "elf")
+            self.assertIs(elf_meta2["source_hashes_verified"], False)
 
     def test_signed_fit_refused(self):
         with self.assertRaises(bl31_fit.InputError):

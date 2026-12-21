@@ -441,7 +441,10 @@ def elf_segments(blob: bytes) -> List[Segment]:
     return segs
 
 
-def read_extract(path: str) -> List[Segment]:
+def read_extract(path: str) -> Tuple[List[Segment], str]:
+    """Segments and the source kind the extract recorded ("fit",
+    "extract" or "elf"), so re-extracting preserves it: an ELF-sourced
+    extract re-extracted must not gain verified hashes it never had."""
     meta_path = os.path.join(path, EXTRACT_JSON)
     try:
         with open(meta_path, encoding="utf-8") as f:
@@ -476,7 +479,7 @@ def read_extract(path: str) -> List[Segment]:
         if hashlib.sha256(data).hexdigest() != s.get("sha256"):
             raise InputError("%s does not match the sha256 in %s" % (name, EXTRACT_JSON))
         segs.append(Segment(int(s["load"], 16), int(s["entry"], 16), data))
-    return segs
+    return segs, kind
 
 
 def read_source(path: str) -> Tuple[List[Segment], str]:
@@ -486,7 +489,8 @@ def read_source(path: str) -> Tuple[List[Segment], str]:
     hashes and an extract's recorded verification are checked on the
     way in (fit_segments, read_extract); an ELF has none to check."""
     if os.path.isdir(path):
-        return read_extract(path), "extract"
+        segs, kind = read_extract(path)
+        return segs, kind
     try:
         with open(path, "rb") as f:
             blob = f.read()
