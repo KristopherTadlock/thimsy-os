@@ -33,7 +33,11 @@ YABASANSHIRO2_LICENSE_FILES = LICENSE yabause/COPYING.txt \
 	libchdr-src/deps/zlib-1.3.1/LICENSE libchdr-src/deps/zstd-1.5.6/LICENSE
 # SDL through its sdl2 pkg-config module: Thimsy's SDL2, or sdl2-compat
 # on Thimsy's SDL3 (thimsy-sdl2's choice, decision I43, SDL-PATCH).
-# host-python3: nine of the fork's eleven patch scripts run python3 -I.
+# host-python3: nine of the fork's eleven patch scripts run python3 -I
+# from the post-patch hook. Dependencies are not guaranteed built
+# before the patch step, so the scripts call bare python3: Buildroot
+# itself requires a host python3, and its PATH puts $(HOST_DIR)/bin
+# first once host-python3 is built. The scripts use only the stdlib.
 YABASANSHIRO2_SUBDIR = yabause
 YABASANSHIRO2_DEPENDENCIES = host-pkgconf host-python3 thimsy-sdl2 libegl libgles zlib
 
