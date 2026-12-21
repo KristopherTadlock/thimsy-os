@@ -1,5 +1,5 @@
 # Linux: build the light profile's emulator set in release images, and default only to installed emulators
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 3 of 21). No code in this PR yet.
+> Implemented in this PR (written, uncompiled here; CI builds and runs the host tests). Part of the Linux parity plan of 2026-12-20 (plan item 3 of 21). Still owed: the device checks (Verification) and the G10 pins (CU-PARITY03-4).
 
 > **Owner decisions, 2026-12-20.** Kristopher: "We are focusing on the light profile. Seedless will be the default." For arcade: "ship FB Neo core and the MAME 2003 core, but leave the up-to-dated MAME full core out." For the rest the trimmed set applies: no libretro core that only duplicates a standalone emulator already in the image. So this PR builds the light profile's set listed below, DraStic leaves the images, and the DS default becomes SeedlessDS once plan item 17 (SeedlessDS on Linux) lands. Until then melonDS DS is the interim DS default, so the DS pack-in game starts on the first image.
 
@@ -94,7 +94,7 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 - Delete `features/drastic.fragment` and `linux/package/drastic`.
 - Remove `mods/emulators/drastic.json` from the shipped definitions, so its `nds` default and its package name `com.dsemu.drastic` are free for a user definition, since a user definition never replaces a shipped one (`mods/emulators/README.md`).
 - The user-supplied route exists in code: `NanoEmuDefs.cpp:328-336` lets a user definition in `/storage/.config/thimsy/emulators/` run a program "under its own folder", `/storage/.config/thimsy/emulators/<id>/`. A user who owns DraStic copies the aarch64 binary there and writes a definition (kind standalone, `hook: preload`, `sdl: true`, rotation mode `sdl`; `LD_PRELOAD` in `env` is refused for user definitions, line 359, and the session preloads the hook itself). Document this in `mods/emulators/README.md` with a sample; `drastic-run`'s seeding of Thimsy's `drastic.cfg` does not apply to that route.
-- The DraStic Data and Cheats Folder rows (S-1/drastic) then have nothing to act on; plan item 6 hides rows with no backend.
+- The DraStic Data and Cheats Folder rows (S-1/drastic) then have nothing to act on, so they show only for an image definition of DraStic (none ships), not for a user-supplied one (CU-PARITY03-3).
 
 ### 4. Pins
 
