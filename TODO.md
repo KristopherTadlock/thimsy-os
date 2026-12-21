@@ -1397,6 +1397,7 @@ The long Power hold (`core/PowerWatch.h`), Function + Volume brightness and the 
 - [x] Y-6a, Y-6b: the 20 % and 10 % `battery_low` notices and the empty-battery notice and power-off. Y-1e: wake on plug with the build 43 debounce. S-24b, S-24c: the Sounds module and `settings.d/sounds.inc`. Written, uncompiled.
 - [x] STAGE-2: wire the stage's close ladder into `Session.cpp`'s `closeGame_` (the hook point; today SIGCONT, SIGTERM, then SIGKILL after 3 s) and keep the 4 s wait in `power()` in step with the stage's own times. *Done (W40-D1, 2026-12-11, CU-W40-D1-1, -2): the stage's `close`, waited for up to 7 s.*
 - [x] Import the charging sound (CU-SESSION-POWER-11, parity-12/CU-PARITY-12): `charging.wav` imported from AOSP at `android-15.0.0_r1` by `scripts/aosp_sounds.sh`, licence checked, `charging-sounds` marker shipped; the lock sounds are not imported (Android's Nano mode plays none). Was: AOSP `frameworks/base/data/sounds/effects/ogg/ChargingStarted.ogg`, `Lock.ogg` and `Unlock.ogg` (or the Cube's `/product/media/audio/ui/` copies) as `charging.wav`, `lock.wav`, `unlock.wav` (48 kHz, 16-bit, stereo) in `linux/board/common/rootfs-overlay/usr/share/thimsy/sounds/`, the licence checked against AOSP's NOTICE (`ATTRIBUTION.md` there), and then the marker `usr/share/thimsy/features/charging-sounds`, which shows Charging Sounds (`Cap::ChargingSounds`).
+- [ ] Android: hide Sound Settings > Screen Lock Sounds on nano-144 by its Cap (no keyguard in Nano mode, so the row does nothing; CU-PARITY-12-2, PARITY PA-237).
 
 ### Catch-up AUDIO-ROUTE: the sound card follows the route (2026-12-08): written, uncompiled
 
@@ -1641,7 +1642,8 @@ The catch-up plan's package CHARGE-SCREEN (FEATURE-GAPS Y-10, question 40 answer
 
 - [x] `gpl/board/rk3566/uboot/patches/0900-rockchip-export-the-boot-mode-and-power-on-source.patch`, `boot.cmd`'s charger lines, `S00base`'s `boot_reason`, `src/modules/Charge.{h,cpp}`, `Supervisor::start` keeping a held launch, `linux/src/thimsy-charge/`, `linux/package/thimsy-charge/`, `configs/fragments/features/charge.fragment`. Written, uncompiled.
 - [ ] Phase 2a: `board/rk3566/uboot/uboot.fragment` (named in `hw-rk3566.fragment`, not written yet) must carry `# CONFIG_ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON is not set`: mainline's rgxx3 defconfig sets it, and the PMIC then switches the device off at once on a charger's power-on (no charge screen). `test_charge_screen.py` checks it once the file exists.
-- [ ] Android parity left to other modules (CU-CHARGE-SCREEN-8; PARITY PA-200 and section 2): SESSION-POWER's `Sounds` plays no charging sound while `sys.thimsy.charge.state` is `charging`, and RGB-LED's `Leds` keeps the stick LEDs dark then, as Android's charger mode runs neither.
+- [x] Android parity, the sound half (CU-CHARGE-SCREEN-8; PARITY PA-200 and section 2): SESSION-POWER's `Sounds` plays no charging sound while `sys.thimsy.charge.state` is `charging` or `poweroff`, as Android's charger mode plays none. *Done (parity-12, CU-PARITY-12-4), host-tested in `sounds_test`.*
+- [ ] Android parity, the LED half (CU-CHARGE-SCREEN-8; PARITY PA-200 and section 2): RGB-LED's `Leds` keeps the stick LEDs dark while `sys.thimsy.charge.state` is `charging`, as Android's charger mode lights none.
 - [ ] Conflict (CU-CHARGE-SCREEN-4): `linux/schema/device.d/panel.schema.json`'s `rotation` description ("clockwise rotation that turns the native mode into the landscape image the user sees") says the opposite turn to libthimsy-plane's anchored fixture (`tests/fixtures/panel_rotation.txt`: the panel buffer is the picture turned clockwise by the device tree's value) and `global-shaders.md` 4.2, which thimsy-charge follows. Reword the schema's description to the fixture's (outside CHARGE-SCREEN's paths).
 
 ### Catch-up ESDE-THEMES: the ES-DE theme downloader on Http, FileOps and nanoarc (E-6, 2026-12-08): written, uncompiled
@@ -2395,7 +2397,7 @@ Fixes of build 44's first review (OWNER_DECISIONS_44.md, review44 round 1). Each
 
 The 28 wave-2 packages are merged into `linux-next` (DECISIONS.md CU-WAVE2-1 to 7). Each package's own section above keeps its build checks and device checks. Left from the merge:
 
-- [ ] The catch-up plan's `overridden` list: add SESSION-POWER's `persist.thimsy.sound.lock` (unset reads as on, against the plan's default 0; CU-SESSION-POWER-8, OQ-LOCKSOUNDS). The plan file is outside `linux-next`.
+- [x] The catch-up plan's `overridden` list: add SESSION-POWER's `persist.thimsy.sound.lock` (unset reads as on, against the plan's default 0; CU-SESSION-POWER-8, OQ-LOCKSOUNDS). The plan file is outside `linux-next`. *Moot: no lock-sounds marker ships, so the key is never read (CU-PARITY-12-2).*
 - [ ] At the first build, `make golden` for thimsy-padd and a review of the diff: PADD-XFORM's and PADD-CHORDS' goldens were worked out by hand on separate branches, and RGB-LED's `startselect` golden too (CU-WAVE2-7).
 - [ ] Before the next WSL or AOSP job: ARCHIVE's reviewer ran `tools/nano-tree/tests/test_nano_host.py`, which builds `check-unit` with g++ in WSL. Check the distro for a leftover `make check-unit` or g++ under `~/.cache/thimsy/cxx-*` and ignore partial objects there.
 

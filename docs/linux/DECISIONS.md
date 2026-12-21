@@ -2826,3 +2826,14 @@ charging sound and answers OQ-LOCKSOUNDS from Android's code.
   the External Display rows follow `Cap::ExternalDisplay` and the held mode, so the
   picker, trial and Forget already showed docked. thimsy-nano now installs the
   `monitor-modes` marker so the cap tells the truth. Device checks in TEST-PLAN.
+- **CU-PARITY-12-4, no charging sound on the charge screen (amends CU-CHARGE-SCREEN-8,
+  its sound half).** Shipping the `charging-sounds` marker would have turned on
+  CU-CHARGE-SCREEN-8's known gap: on a charger-mode boot a re-plug played the sound,
+  where Android's off-mode charger plays nothing. The `Sounds` module now plays no
+  charging sound while `sys.thimsy.charge.state` is `charging` or `poweroff` (the
+  power-off the charge screen ends in); once Power held 2 s boots the device the state
+  is `boot` and a plug-in plays as on any boot (`sounds_test`,
+  NoChargingSoundOnTheChargeScreen). The `Leds` half of CU-CHARGE-SCREEN-8 is still open.
+- **CU-PARITY-12-5, Android's Screen Lock Sounds row is a TODO.** The no-op row on
+  nano-144 is an Android change (PARITY PA-237): hide it by its Cap. Linux's PA rows
+  for parity-12 are PA-236 and PA-237 (PA-232 is taken by three other open plan items).

@@ -1,5 +1,5 @@
 # Linux: turn on monitor modes and charging sounds; no screen lock sounds, as on Android
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 12 of 20). No code in this PR yet.
+> Implemented in this PR (plan item 12 of 20). Part of the Linux parity plan of 2026-12-20.
 
 ## Problem
 
@@ -50,9 +50,11 @@ Charging Sounds plays and its row shows on Linux, as on Android. Screen Lock Sou
 
 ## Not in scope
 
-- Any change to `Sounds.cpp`'s rules or to MonitorModes' behaviour. The lock code stays as written, dormant behind its marker; removing it is a later clean-up.
+- Any change to MonitorModes' behaviour, or to `Sounds.cpp`'s rules other than the charge screen's (below). The lock code stays as written, dormant behind its marker; removing it is a later clean-up.
 - Importing `Lock.ogg` and `Unlock.ogg`: nothing would play them.
-- A charging sound in charger mode (thimsy-charge; TODO.md:1644, CU-CHARGE-SCREEN-8).
+- The stick LEDs during the charge screen (the `Leds` half of CU-CHARGE-SCREEN-8; TODO.md "Catch-up CHARGE-SCREEN").
+
+Added in review: shipping the `charging-sounds` marker would have made a re-plug on the charge screen play the sound, which Android's off-mode charger never does (CU-CHARGE-SCREEN-8's sound half). The `Sounds` module now plays no charging sound while `sys.thimsy.charge.state` is `charging` or `poweroff` (CU-PARITY-12-4).
 - Touch Sounds (S-24a, not planned).
 - Android changes (hiding Android's no-op Screen Lock Sounds row is for a later Android build).
 
@@ -62,7 +64,7 @@ Charging Sounds plays and its row shows on Linux, as on Android. Screen Lock Sou
 
 - New script `scripts/aosp_sounds.sh` (pattern of `scripts/boot_sound.sh`: pins, `sha256sum`, a cache folder):
   - For `ChargingStarted.ogg`: the AOSP gitiles URL at one pinned tag of `platform/frameworks/base` (`data/sounds/effects/ogg/ChargingStarted.ogg`, fetched with `?format=TEXT` and base64-decoded, since gitiles serves raw files that way), its pinned sha256, and the output name `charging.wav`. The script takes a list, so a later sound is one more line.
-  - `ffmpeg -i <ogg> -ac 2 -ar 48000 -sample_fmt s16 <wav>` (the command `ATTRIBUTION.md` already gives), then the WAV's sha256.
+  - `ffmpeg -i <ogg> -map_metadata -1 -ac 2 -ar 48000 -sample_fmt s16 -bitexact <wav>` (no metadata and no encoder tag, so the output is reproducible byte for byte), then the WAV's sha256.
   - Run by a maintainer, not by the build. Its output is committed.
 - Commit `charging.wav` to `linux/board/common/rootfs-overlay/usr/share/thimsy/sounds/`. The folder's `ATTRIBUTION.md` already expects the files there.
 - Update that `ATTRIBUTION.md`: the AOSP tag, the source's and the WAV's sha256, the Apache-2.0 notice checked against AOSP's `NOTICE` for `data/sounds` (the step the file asks for), and "imported" in place of "Not imported yet" for the charging sound; for `Lock.ogg` and `Unlock.ogg`, "not imported: Android's Nano mode plays no lock sounds". Add a line to the repository's top-level attribution list if Linux keeps one (the Android build lists `/system/product/media/audio/**` as AOSP Apache-2.0 in wt-android `ATTRIBUTION.md:189` and `ASSETS.md:181`).
@@ -107,12 +109,12 @@ Nothing shared changes. Nano's rows and the session module are as written.
 
 ### Host
 
-- New `linux/tests/test_sounds.py` (run by `tests/run.sh linux`): each WAV in the sounds folder is RIFF/WAVE PCM, 16-bit, 48000 Hz, 2 channels, under 512 KiB; each is listed in `ATTRIBUTION.md` with a sha256 that matches; the charging entry no longer says "Not imported yet"; the `charging-sounds` marker has its WAV; no `lock-sounds` marker is in the overlay.
+- New `linux/tests/test_sounds.py` (run by `tests/run.sh linux`): each WAV in the sounds folder is RIFF/WAVE PCM, 16-bit, 48000 Hz, 2 channels, under 600 KiB (the 2.75 s stereo PCM alone is 528000 bytes); each is listed in `ATTRIBUTION.md` with a sha256 that matches; the charging entry no longer says "Not imported yet"; the `charging-sounds` marker has its WAV; no `lock-sounds` marker is in the overlay.
 - `scripts/aosp_sounds.sh` is tested like `linux/tests/test_boot_sound.py`: a stand-in `curl` and `ffmpeg` on `PATH`, the pins checked, a checksum mismatch refused, nothing downloaded.
 - `linux/tests/test_packages.py`: `thimsy-nano.mk` installs `usr/share/thimsy/features/monitor-modes`.
 - `nano/platform/linux/tests/capabilities_test.cpp` (`platform.mk`): with a fixture features folder holding `charging-sounds` and `monitor-modes`, `Cap::ChargingSounds` and `Cap::MonitorModes` are true and `Cap::LockSounds` false.
 - `nano/platform/linux/tests/settings_sounds_test.cpp` (`mk.d/sounds.mk`): the Charging Sounds row shows with the marker and hides without it; Screen Lock Sounds hides.
-- thimsy-session `tests/sounds_test.cpp` (`make -C linux/src/thimsy-session check`): unchanged, still passes (no marker: no lock sound).
+- thimsy-session `tests/sounds_test.cpp` (`make -C linux/src/thimsy-session check`): the existing cases still pass (no marker: no lock sound); NoChargingSoundOnTheChargeScreen: with the marker and the WAV, a re-plug plays nothing while the charge state is `charging` or `poweroff`, and plays once it is `boot`.
 
 ### Device (RG ARC-D / ARC-S)
 
@@ -180,7 +182,7 @@ Left to open PRs, with no new PR:
 - Saturn (#119), the Linux installer (#115 to #118, #120), the CPU Quick Menu hold and text (#97, #100), auto-rotate (#96).
 
 ---
-Draft for review: this PR holds only the design doc at `docs/linux/design/parity-12-finished-hidden-features.md`. Implementation follows once the design is agreed.
+This PR holds the design doc at `docs/linux/design/parity-12-finished-hidden-features.md` and its implementation: `scripts/aosp_sounds.sh`, the committed `charging.wav` and its attribution, the `charging-sounds` marker (no `lock-sounds` marker), the `monitor-modes` marker from thimsy-nano, the `Sounds` module's charge-screen silence, the tests and the doc updates (DECISIONS CU-PARITY-12, PARITY PA-236 and PA-237).
 
 ---
 _Generated by [Claude Code](https://claude.ai/code)_

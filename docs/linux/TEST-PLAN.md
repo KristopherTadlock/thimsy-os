@@ -237,7 +237,7 @@ Round 2 (2026-12-14):
 ### Session power keys and battery (SESSION-POWER, wave 2 of linux-catchup-plan-v2, 2026-12-08): written, uncompiled
 
 - [ ] Build check (OA-36), once builds are allowed: `nice -n 19 make -C linux/src/thimsy-session -j1 check` (new: `core/PowerWatch.cpp`, `modules/Battery.cpp`, `PlugWake.cpp`, `Sounds.cpp`; tests `power_watch_test`, `battery_test`, `plug_wake_test`, `sounds_test`; changed: `key_machine_test`; the E2E's `SessionPower`, which holds Power 7 s); `make -f nano/platform/linux/tests/platform.mk check` (new: `settings_sounds_test`); the image with `features/sounds.fragment` (`aplay`).
-- [ ] Cube check for Screen Lock Sounds (OQ-LOCKSOUNDS, a device fact): in Nano mode on the Cube, with Settings > Sound Settings > Screen Lock Sounds on, do the lock and unlock sounds play when the device sleeps (Power) and wakes? If they do, ship the marker `usr/share/thimsy/features/lock-sounds` (with the sounds above): `Cap::LockSounds` turns on and the row shows; an unset key then reads on, as Nano's row does (CU-SESSION-POWER-8). That is a deviation from the plan's default 0 for the key, awaiting the owner: the other choice is to play only on "1" and seed `persist.thimsy.sound.lock=0` in the image's persist defaults. If they do not, nothing ships and the row stays hidden on Linux, as it should be on Android too (an Android change: hide it there).
+- [ ] Cube confirmation for Screen Lock Sounds (OQ-LOCKSOUNDS, answered from Android's code by CU-PARITY-12-2): in Nano mode on the Cube, with Settings > Sound Settings > Screen Lock Sounds on, sleep (Power) and wake play no lock or unlock sound. If they ever do, CU-PARITY-12-2 is reopened (the `lock-sounds` marker plus the Lock and Unlock WAVs).
 - [ ] Cube check, brightness over a game: in Nano mode with a game in front, does Anbernic + Volume show a brightness bar on Android? Record it in PARITY.md section 3 (the row "Function + Volume over a game shows no brightness bar").
 - [ ] Phase 0, the power key (CU-SESSION-POWER-1, 10): on each device, hold Power and time the power chip's own cut-off (`device.json` `power.pmic_cutoff_ms`; at or under 7 s the orderly shutdown never runs: then lower the chip's setting in the family hook or U-Boot if it can be). Check that the power key's node is one the session reads (`linux/docs/session.md`, Keys) and that no process grabs it (`thimsy-session` logs "power hold: orderly" at 7 s with a game running, and the game's save survives).
 - [ ] Phase 0, the battery (CU-SESSION-POWER-7, 10): on an ARC, the `power_supply` names and types, whether `capacity` moves with a uevent (else the 60 s read carries it), and the voltage at which the RK817 gauge reads 0 % under load: set `power.shutdown_mv` per device if the gauge's 0 % comes too late.
@@ -506,6 +506,9 @@ Round 2 (2026-12-14):
   through the speaker, mixed with Nano's music. Settings > Sound Settings shows Charging
   Sounds, On; Off silences it, On restores it. Headphones in: it plays in the headphones.
   During a RetroArch game: it plays over the game without a stutter.
+- [ ] Charge screen (a charger switched the device on): pull the charger out and plug it
+  back in within 10 s; no sound plays, as Android's charger mode (CU-PARITY-12-4). Hold
+  Power 2 s to boot, then unplug and plug in at the home: the sound plays.
 - [ ] Sound Settings has no Screen Lock Sounds row; Power to sleep and wake play nothing.
   Cube confirmation (OQ-LOCKSOUNDS): Android Nano mode likewise plays no lock sounds.
 - [ ] Docked to an HDMI TV at the home: External Display shows Output Resolution and
