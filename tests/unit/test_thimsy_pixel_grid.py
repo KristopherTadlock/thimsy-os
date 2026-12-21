@@ -1,7 +1,7 @@
 """4:3 Cropped and 8:7 Cropped's pixel-grid reconstruction (pixel_grid_plan.md).
 
 Builds ThimsyPixelGrid's host tests (frameworks/native/libs/renderengine/skia/filters/
-ThimsyPixelGrid_test.cpp, as patches/thimsy/0001-thimsy.patch ships them) with g++ against the
+ThimsyPixelGrid_test.cpp, as the Thimsy patch ships them) with g++ against the
 GoogleTest stand-in (tests/fixtures/nano_gtest): the estimator on synthetic frames scaled the way
 emulators scale (bilinear, nearest, sharp bilinear, at 1.1 to 4.5 texels per pixel, bars, offsets,
 interlacing, overlays, 30 and 20 fps repeats; under 1.5 through the exact fit of the raw lines), the
@@ -26,7 +26,6 @@ from tests import util
 from tests.unit import test_monitor_audio as audio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 RE = "frameworks/native/libs/renderengine"
 FILTERS = RE + "/skia/filters"
 SF = "frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp"
@@ -45,7 +44,7 @@ CXXFLAGS = ["-std=c++17", "-O2", "-Wall", "-Werror", "-Wunused", "-Wunreachable-
 def write_new_files(case, work, rels):
     """Writes the files the patch creates at RELS under WORK, by their names; fails when it doesn't
     create one."""
-    patch = util.slurp(PATCH, text=True)
+    patch = util.thimsy_patch(text=True)
     for rel in rels:
         text = arrangement.new_file(patch, rel)
         case.assertIsNotNone(text, f"the patch doesn't create {rel}")
@@ -119,7 +118,7 @@ class HostTests(util.TestCase):
 class Wiring(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = audio.sections(cls.patch)
 
     def post(self, rel):
@@ -212,3 +211,15 @@ class Wiring(util.TestCase):
                 self.assertIn(f'"{prop}"', headers)
                 self.assertIn(prop, readme.replace("\n  ", ""))
                 self.assertIn(prop, filters)
+
+    def test_window_games_are_one_table_shared_with_the_host_test(self):
+        """SurfaceFlinger decides which emulators draw into their window through ThimsySurfaceFilter.h's
+        gammaGameInWindow (RetroArch and Joey64, joeyfix52-1), not a list of its own."""
+        sf = audio.added(self.sections[SF])
+        header = arrangement.new_file(self.patch, FILTER_H)
+        self.assertIn("renderengine::gammaGameInWindow(pkg)", sf)
+        self.assertNotIn("gammaIsRetroArch", sf)
+        self.assertIn('pkg == "com.joeysretro.joey64"', header)
+        self.assertIn("persist.gammaos.shader.4x3.window.", header)
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        self.assertIn("Joey64", readme[readme.index("4x3.window.<package>"):][:900])

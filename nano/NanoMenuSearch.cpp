@@ -68,6 +68,7 @@ void NanoMenu::gsearchOpen() {
     mGSearchMore = false;   // always the home, never a left-over "See more..." list
     gsearchBuildHome();
     mGSearchActive = true;
+    esdeApplySettingsTheme();   // opened over Game Options: the ES-DE home takes the Minima lend back for the search
     mDisplayDirty = true;
 }
 
@@ -110,6 +111,7 @@ void NanoMenu::gsearchClose() {
     mGSearchSel = 0;
     mGSearchScrollRow = 0;
     mGSearchAnim = 0.0f;
+    esdeApplySettingsTheme();   // back to Game Options behind it: the Minima lend returns
 }
 
 // Once a frame while the view is up (renderGlobalSearch calls it). While the search keyboard is open the
@@ -466,7 +468,12 @@ void NanoMenu::gsearchMove(int dir) {
 // Activate the selected result via the owning section's existing path.
 // Opened from a game's options: they stay behind the keyboard and the results until one opens.
 void NanoMenu::gsearchLeaveGameOptions() {
-    if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.front())) mPs3Stack.clear();
+    if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.front())) {
+        mPs3Stack.clear();
+        // The ES-DE home wore the Minima theme for those levels: it is the ES-DE home again at once, not a
+        // frame later, so the launch that follows places the menu (and saves the return) as the ES-DE home.
+        esdeApplySettingsTheme();
+    }
 }
 
 void NanoMenu::gsearchActivate() {
@@ -503,18 +510,7 @@ void NanoMenu::gsearchActivate() {
             gsearchClose(); gsearchLeaveGameOptions();
             if (panelLaunch(r.payload)) return;   // dual screen: on the Cube's screen
             if (mOverlayMode) { overlayLaunchPackage(r.payload); return; }
-            if (!isLaunchReady()) { showLaunchBusyToast(); return; }
-            commitLaunch(LaunchTuple()
-                    .app(r.payload.c_str())
-                    .launchedPkg(r.payload.c_str())
-                    .romPath("")
-                    .core(""));
-            property_set("persist.gammaos.nano.qr_prepared", "0");
-            property_set("persist.gammaos.nano.qr_core", "");
-            property_set("sys.gammaos.nano.return_apps", "1");
-            armAppLaunchTrigger(r.payload);
-            commitLaunch(LaunchTuple().dropInput("1"));
-            mWaitForRelease = true;
+            launchInstalledApp(r.payload, true);   // as from Applications: an app in plainAppComponent (Flycast) by its component
             return;
         }
         case PS3_MUSIC_TRACK: {
@@ -1074,8 +1070,8 @@ bool NanoMenu::placeMenuOnGame(int sysIdx, int gameIdx) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
     const int nRoms = (int)mXmbSystems[sysIdx].roms.size();
     if (gameIdx < 0 || gameIdx >= std::max(1, nRoms)) return false;
-    if (mEsdeTheme) {
-        // ES-DE: the system in the carousel, its game list open, the game selected (the same state
+    if (nanoreturnplace::esdeHome(mEsdeTheme, mEsdeSettingsMinima)) {
+        // ES-DE (also while it lends its settings levels to Minima): the system in the carousel, its game list open, the game selected (the same state
         // esdeApplyReturn restores), the camera snapped so it does not slide there.
         for (int i = 0; i < (int)mEsdeSysList.size(); i++) {
             if (mEsdeSysList[i] != sysIdx) continue;
@@ -1144,7 +1140,7 @@ void NanoMenu::returnPlaceApply(bool persist) {
             mXmbSystems, sysId, rom, [](const std::string& a, const std::string& b) { return sameFile(a, b); });
     if (p.kind == nanoreturnplace::Kind::None) return;
     if (!placeMenuOnGame(p.sys, p.game)) return;
-    if (!persist || mEsdeTheme || mNdsTheme) return;
+    if (!nanoreturnplace::usesProperty(persist, mEsdeTheme, mEsdeSettingsMinima, mNdsTheme)) return;
     // The property carries the system's own id and the game's scraper key, as the ES-DE return does.
     std::string v = nanoreturnplace::encode(mXmbSystems[p.sys].id,
             p.kind == nanoreturnplace::Kind::SystemOnly ? std::string("-")

@@ -19,7 +19,6 @@ from tests.unit import test_nano_units as nano
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit.test_surfaceflinger_vsync import post_hunks
 
-PATCH = arrangement.PATCH
 SF = "frameworks/native/services/surfaceflinger/"
 HEADER = SF + "GammaMonitorWatch.h"
 TEST = os.path.join(util.TESTS, "fixtures", "sf_monitor", "GammaMonitorWatch_test.cpp")
@@ -33,7 +32,7 @@ TESTS = ("Constants", "TheLastFrameStaysThroughAGameStart", "AnEmptyMonitorTurns
 class MonitorWatch(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = audio.sections(cls.patch)
         cls.header = arrangement.new_file(cls.patch, HEADER)
         cls.cpp = post_hunks(cls.sections[SF + "SurfaceFlinger.cpp"])

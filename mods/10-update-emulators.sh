@@ -13,10 +13,13 @@ MODS="$(cd "$(dirname "$0")" && pwd)"
 source "$MODS/../scripts/modlib.sh"
 
 # name|url|sha256|file name in /system/etc|file it replaces (a pattern)
+# A sha256 of PENDING stops the build before any download (an APK not hashed yet).
+# PPSSPP 2.0's APK comes from the project's own site: org.ppsspp.ppsspp, versionCode
+# 200000000, versionName v2.0, 47073352 bytes, arm64-v8a included.
 APKS=(
   "RetroArch 1.22.2|https://buildbot.libretro.com/stable/1.22.2/android/RetroArch_aarch64.apk|7bd5d208dfe93cc8e2ea6c04608948ce1a045980f160a58ca2d0993aa20ad213|RetroArch_aarch64.apk|RetroArch_aarch64.apk"
   "Flycast 2.7|https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-2.7.apk|1ac54d77b8283f6d58d077396d0916ec12c15b7e4ada9d957836a64590756c00|flycast-release.apk|flycast-release.apk"
-  "PPSSPP 1.20.4|https://www.ppsspp.org/files/1_20_4/ppsspp.apk|dd702a31270ecd68db37afee311d6efe08b1d4da9601d2750ce1a73bbd316c3f|ppsspp_1.20.4.apk|ppsspp_*.apk"
+  "PPSSPP 2.0|https://www.ppsspp.org/files/2_0/ppsspp.apk|a7595823673b1808c497876a27f814ac9344f564f6bd33dfe9edc2280aa0dba8|ppsspp_2.0.apk|ppsspp_*.apk"
 )
 
 # RetroArch cores and their assets have no stable releases; this takes the
@@ -40,6 +43,7 @@ fetch() {
 
 for entry in "${APKS[@]}"; do
   IFS='|' read -r name url sha file old <<<"$entry"
+  [[ "$sha" != PENDING ]] || { echo "$name has no sha256 yet: hash the APK from $url and put it in APKS" >&2; exit 1; }
   fetch "$url" "$CACHE/$file"
   echo "$sha  $CACHE/$file" | sha256sum -c --quiet || { rm -f "$CACHE/$file"; echo "checksum mismatch: $CACHE/$file (deleted from the cache)" >&2; exit 1; }
   matches=("$ETC"/$old)
@@ -239,6 +243,60 @@ for path, prefix in zip(sys.argv[1:], ("input_", "input_player1_")):
         sys.exit("%s: unexpected face-button binds %s" % (path, binds))
     text = re.sub(pattern, lambda m: m.group(1) + by_position[m.group(2)] + m.group(4), text, flags=re.M)
     open(path, "w").write(text)
+PY
+
+# The built-in controller's triggers are axes only, as an Xbox controller's
+# (xbox_triggers_plan.md): the trigger keys (L2 104, R2 105) never come. Player
+# binds pinned to them go to "nul", so the pad's autoconfig decides (the stock
+# "Xbox Wireless Controller 2020.cfg": L2 +6, R2 +7; the raw pad's
+# retrogame_joypad.cfg keeps 104/105 for gammapad off), and any other bind on
+# them with no axis bind (Select + L2 / R2, load and save state) moves to the
+# axis, +6 or +7. Nano moves them once on an install that has them
+# (NanoTriggerPins.cpp, the same rule).
+python3 -I - "$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg" <<'PY'
+import os, re, sys
+path = sys.argv[1]
+with open(path, newline="") as f:
+    lines = f.read().splitlines(keepends=True)
+kv = re.compile(r'^\s*([^=#;\s][^=]*?)\s*=\s*"?(.*?)"?\s*$')
+def parse(line):
+    m = kv.match(line.rstrip("\r\n"))
+    return (m.group(1), m.group(2)) if m else (None, None)
+at = {}
+for i, line in enumerate(lines):
+    k = parse(line)[0]
+    if k is not None and k not in at:
+        at[k] = i
+moved, inserts = 0, []
+for i, line in enumerate(lines):
+    k, v = parse(line)
+    if k is None or v not in ("104", "105") or len(k) <= 10 or not (k.startswith("input_") and k.endswith("_btn")):
+        continue
+    base = k[:-4]
+    ak = base + "_axis"
+    if ak in at and parse(lines[at[ak]])[1] not in ("", "nul"):
+        continue   # an axis bind of its own
+    eol = line[len(line.rstrip("\r\n")):]
+    lines[i] = f'{k} = "nul"' + (eol or "\n")
+    moved += 1
+    player = re.match(r"^input_player\d+_(.+)$", base)
+    if player and (player.group(1), v) in (("l2", "104"), ("r2", "105")):
+        continue
+    axis = f'{ak} = "{"+6" if v == "104" else "+7"}"'
+    if ak in at:
+        j = at[ak]
+        lines[j] = axis + lines[j][len(lines[j].rstrip("\r\n")):]
+    else:
+        inserts.append((i + 1, axis + eol))
+for pos, line in reversed(inserts):
+    lines.insert(pos, line)
+name = os.path.basename(path)
+if moved:
+    with open(path, "w", newline="") as f:
+        f.write("".join(lines))
+    print("%s: %d trigger key binds moved to the trigger axes" % (name, moved))
+else:
+    print("%s: no trigger key binds" % name)
 PY
 
 # The payload's app folder already holds what the APK bundles, and the core info

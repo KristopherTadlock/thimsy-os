@@ -14,10 +14,17 @@ import java.nio.file.Paths;
  * "hotkeys", "used", "held"}, ...], "function_hold": [{"home", "hotkeys"}, ...], "button_map":
  * [{"setting", "vendor", "product", "gammapad", "swap", "gammapad_vendor", "gammapad_product",
  * "remap"}, ...], "hotkey_combo": [{"combo", "legacy", "stick_clicks"}, ...], "combo_step": [{"combo",
- * "steps": [...]}, ...], "combo_other_buttons": [{"combo"}, ...]}) and prints {"resolved": [...],
+ * "steps": [...]}, ...], "combo_other_buttons": [{"combo"}, ...], "trigger_pad_button": [{"key", "vendor",
+ * "product", "injected"}, ...], "fn_hold": [{"steps": [{"fn": "down"|"up"|"repeat", "nano_answers"} or
+ * {"chord": true, "raises", "drop_input", "t", "fence"}, ...]}, ...], "armed_press": [{"hotkeys", "held",
+ * "over_app", "nano_holds_input"}, ...], "fn_hold_home": [{"steps": [{"fn": "down"|"up"|"repeat", "home"},
+ * ...]}, ...]}) and prints {"resolved": [...],
  * "back_release": [...], "function_release": [...], "function_hold": [...], "button_map": [keycode,
  * ...], "hotkey_combo": [{"value", "window", "label"}, ...], "combo_step": [[{"act", "armed"}, ...],
- * ...], "combo_other_buttons": [[keycode, ...], ...]}, in the cases' order. "table": null resolves
+ * ...], "combo_other_buttons": [[keycode, ...], ...], "trigger_pad_button": [keycode, ...],
+ * "trigger_held_keycodes": [keycode, ...], "fn_hold": [[owned after a function key event, or "summon" /
+ * "swallow" for a chord, ...], ...], "armed_press": ["app" | "hotkey" | "disarm" | "nano" | "swallow", ...],
+ * "fn_hold_home": [[a HOME hold after each function key event, ...], ...]}, in the cases' order. "table": null resolves
  * with no table.
  */
 public final class DeviceKeysCheck {
@@ -147,7 +154,76 @@ public final class DeviceKeysCheck {
             for (int key : ThimsyDeviceKeys.comboOtherButtons(pair)) keys.put(key);
             others.put(keys);
         }
+        JSONArray triggers = new JSONArray();
+        JSONArray tp = doc.optJSONArray("trigger_pad_button");
+        for (int i = 0; tp != null && i < tp.length(); i++) {
+            JSONObject c = tp.getJSONObject(i);
+            triggers.put(ThimsyDeviceKeys.triggerPadButton(c.getInt("key"),
+                    Integer.parseInt(c.getString("vendor"), 16), Integer.parseInt(c.getString("product"), 16),
+                    c.optBoolean("injected", false)));
+        }
+        JSONArray held = new JSONArray();
+        if (tp != null) {
+            for (int k : ThimsyDeviceKeys.TRIGGER_HELD_KEYCODES) held.put(k);
+        }
+        // One hold of the function button through PhoneWindowManager's press-time chords: the owner
+        // after each function key event, and what each chord does (nanoPressChordMaySummon).
+        JSONArray holds = new JSONArray();
+        JSONArray fhs = doc.optJSONArray("fn_hold");
+        for (int i = 0; fhs != null && i < fhs.length(); i++) {
+            JSONArray steps = fhs.getJSONObject(i).getJSONArray("steps");
+            boolean owned = false;
+            JSONArray got = new JSONArray();
+            for (int j = 0; j < steps.length(); j++) {
+                JSONObject st = steps.getJSONObject(j);
+                if (st.has("fn")) {
+                    String fn = st.getString("fn");
+                    boolean down = !fn.equals("up"), fresh = fn.equals("down");
+                    owned = ThimsyDeviceKeys.functionHoldOwnedByNano(owned, down, fresh,
+                            fresh && st.optBoolean("nano_answers", false));
+                    got.put(owned);
+                } else {
+                    boolean act = ThimsyDeviceKeys.pressChordSummons(owned, st.optBoolean("drop_input", false),
+                            st.optLong("t", 1000), st.optLong("fence", 0));
+                    if (act && st.optBoolean("raises", true)) owned = true;
+                    got.put(act ? "summon" : "swallow");
+                }
+            }
+            holds.put(got);
+        }
+        JSONArray armed = new JSONArray();
+        JSONArray ap = doc.optJSONArray("armed_press");
+        for (int i = 0; ap != null && i < ap.length(); i++) {
+            JSONObject c = ap.getJSONObject(i);
+            int a = ThimsyDeviceKeys.armedPress(c.getBoolean("hotkeys"), c.getBoolean("held"), c.getBoolean("over_app"),
+                    c.optBoolean("nano_holds_input", false));
+            armed.put(a == ThimsyDeviceKeys.ARMED_PRESS_HOTKEY ? "hotkey"
+                    : a == ThimsyDeviceKeys.ARMED_PRESS_APP ? "app"
+                    : a == ThimsyDeviceKeys.ARMED_PRESS_NANO ? "nano"
+                    : a == ThimsyDeviceKeys.ARMED_PRESS_SWALLOW ? "swallow" : "disarm");
+        }
+        // The function button's hold is a HOME key's (functionHoldHome): after each of its key events.
+        JSONArray homes = new JSONArray();
+        JSONArray hh = doc.optJSONArray("fn_hold_home");
+        for (int i = 0; hh != null && i < hh.length(); i++) {
+            JSONArray steps = hh.getJSONObject(i).getJSONArray("steps");
+            boolean home = false;
+            JSONArray got = new JSONArray();
+            for (int j = 0; j < steps.length(); j++) {
+                JSONObject st = steps.getJSONObject(j);
+                String fn = st.getString("fn");
+                home = ThimsyDeviceKeys.functionHoldHome(home, !fn.equals("up"), fn.equals("down"),
+                        st.optBoolean("home", false));
+                got.put(home);
+            }
+            homes.put(got);
+        }
         JSONObject result = new JSONObject();
+        result.put("fn_hold", holds);
+        result.put("armed_press", armed);
+        result.put("fn_hold_home", homes);
+        result.put("trigger_pad_button", triggers);
+        result.put("trigger_held_keycodes", held);
         result.put("hotkey_combo", combos);
         result.put("combo_step", chords);
         result.put("combo_other_buttons", others);

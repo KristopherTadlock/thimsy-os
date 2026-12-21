@@ -229,3 +229,30 @@ TEST(SearchHome, TheRecentLimitCanBeChanged) {
     EXPECT_EQ(count(build(recents(30), {}, 0), Section::Recent), 0u);
     EXPECT_EQ(count(build(recents(30), {}, 0), Section::SeeMore), 0u);
 }
+
+// Item searchui52: the search view is drawn the same whichever list opened it (ES-DE home).
+TEST(SearchHome, TheSearchViewDrawsTheSameFromThePlatformListAndFromAGameList) {
+    for (bool kb : {false, true}) {
+        EsdeRoute fromPlatforms;   // no menu level open
+        fromPlatforms.searchActive = true; fromPlatforms.modalOpen = true; fromPlatforms.keyboardOpen = kb;
+        EsdeRoute fromGameList = fromPlatforms;   // Game Options level open behind the search
+        fromGameList.nativeMenuLevel = true;
+        EXPECT_TRUE(esdeDrawsXmbChrome(fromPlatforms)) << "keyboard " << kb;
+        EXPECT_EQ(esdeDrawsXmbChrome(fromPlatforms), esdeDrawsXmbChrome(fromGameList)) << "keyboard " << kb;
+    }
+}
+
+TEST(SearchHome, WithoutTheSearchTheOldRuleIsKept) {
+    EsdeRoute r;
+    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // the plain ES-DE home
+    r.nativeMenuLevel = true;
+    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // a menu level
+    r = EsdeRoute(); r.modalOpen = true;
+    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // a modal
+    r.keyboardOpen = true;
+    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // a keyboard alone sits over the home
+    r.wizardOnThisPanel = true;
+    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // the wizard's keyboard shares its panel
+    r = EsdeRoute(); r.modalOpen = true; r.discList = true;
+    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // the disc picker's own ES-DE list
+}

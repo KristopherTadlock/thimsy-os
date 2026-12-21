@@ -1,0 +1,29 @@
+{
+ "version": 1,
+ "players": [
+  {
+   "device": {
+    "kind": "pad",
+    "descriptor": "someotherpad",
+    "name": "Other"
+   },
+   "buttons": {
+    "A": "k96",
+    "B": "k99",
+    "Z": "k104",
+    "Start": "k108",
+    "L": "k102",
+    "R": "k103",
+    "DUp": "k19",
+    "DDown": "k20",
+    "DLeft": "k21",
+    "DRight": "k22",
+    "CUp": "a14-",
+    "CDown": "a14+",
+    "CLeft": "a11-",
+    "CRight": "a11+"
+   },
+   "stick": "LeftStick"
+  }
+ ]
+}

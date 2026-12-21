@@ -192,10 +192,10 @@ print("true" if v else "false")
 # bytes (sizes are explicit there; test_layout.py refuses implicit ones).
 card_part_bytes() {
 	awk -v want="$2" '
-		/^[ \t]*partition[ \t]+/ { name = $2; sub(/[ \t]*\{.*/, "", name); inpart = 1; next }
-		inpart && /^[ \t]*\}/ { inpart = 0; name = ""; next }
-		inpart && name == want && /^[ \t]*size[ \t]*=/ {
-			v = $0; sub(/^[^=]*=[ \t]*/, "", v); gsub(/[" \t;]/, "", v)
+		/^[[:blank:]]*partition[[:blank:]]+/ { name = $2; sub(/[[:blank:]]*\{.*/, "", name); inpart = 1; next }
+		inpart && /^[[:blank:]]*\}/ { inpart = 0; name = ""; next }
+		inpart && name == want && /^[[:blank:]]*size[[:blank:]]*=/ {
+			v = $0; sub(/^[^=]*=[[:blank:]]*/, "", v); gsub(/["[:blank:];]/, "", v)
 			m = 1
 			if (v ~ /[kK]$/) m = 1024
 			else if (v ~ /M$/) m = 1048576

@@ -112,7 +112,17 @@ struct GamepadState {
     int vid = 0x045e, pid = 0x0b13;  // the virtual device (device_vid / device_pid)
     std::string name = "Xbox Wireless Controller";
     bool merge = true, hideSource = true;  // merge: Merge Controllers (NanoPadMerge.h's key, OA-77)
+    // The virtual device has the BTN_TL2 / BTN_TR2 key (virtualPadTriggerKeys: digital_triggers != 0, the
+    // old behaviour, or an identity other than the default; NanoMenuButtonMap probes the node's real
+    // key bits). Off by default: like a real Xbox pad, the triggers reach apps only as the
+    // LTRIGGER/BRAKE and RTRIGGER/GAS axes.
+    bool l2Key = false, r2Key = false;
 };
+
+// Whether gammapad gives the virtual device BTN_TL2 / BTN_TR2, from what it reads when it makes it:
+// persist.gammaos.gamepad.digital_triggers as GetIntProperty(..., 0) != 0 (so "2" is on and "true" is
+// off), and the identity (device_vid / device_pid): only the default 045e:0b13 drops them.
+bool virtualPadTriggerKeys(const std::string& digitalTriggers, int vid, int pid);
 
 // One physical pad as its maker built it, from the device table (the other half of HOTKEYS.md,
 // Devices) or from the Linux gamepad convention for a pad with no entry. Nothing here knows any
@@ -120,6 +130,7 @@ struct GamepadState {
 struct PadSpec {
     std::string id, name, drawing;   // drawing: "" for none
     int vendor = 0, product = 0;
+    bool motionSensor = false;       // "motionSensor": the handheld has a gyroscope apps can read
     struct Button {
         Phys phys = Phys::South;
         std::string label;           // as printed: "B", "Cross", "L1"
@@ -145,9 +156,12 @@ bool padSpecFromJson(const std::string& json, PadSpec* out);
 // else generic ("Bottom", "Right" ...).
 PadSpec standardPadSpec(const DeviceId& dev);
 
-// The pad as an app (Android keycodes and axes) and as Nano (evdev) receive it now.
+// The pad as an app (Android keycodes and axes) and as Nano (evdev) receive it now. A trigger with an
+// axis and no key still sends BTN_TL2 / BTN_TR2 in the evdev space: Nano and drastic-nano make that
+// key from the axis themselves (NanoTriggerKeys.h, 50% press, 37.5% release).
 struct PadModel {
     std::string id, name, drawing;
+    bool motionSensor = false;       // PadSpec.motionSensor
     bool viaGammapad = false;
     bool swapped = false;            // gammapad's face-button codes differ from Nano's (Nano undoes the swap)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
@@ -172,7 +186,9 @@ int southKeycode(const PadModel& m);
 int southEvdev(const PadModel& m);
 
 // The physical button a setting names: FACE_SOUTH/EAST/NORTH/WEST by position, a BUTTON_* (or
-// other keycode name) by what sends it on this pad. kCount when none.
+// other keycode name) by what sends it on this pad. BUTTON_L2 / BUTTON_R2 name the triggers on a pad
+// whose triggers are axes only (PhoneWindowManager's hotkeys get them from gammapad's Thimsy Trigger
+// Keys device). kCount when none.
 Phys settingButton(const std::string& value, const PadModel& m);
 // Two settings name the same physical button (FACE_SOUTH and BUTTON_A collide with gammapad off).
 bool sameButton(const std::string& a, const std::string& b, const PadModel& m);
@@ -309,8 +325,24 @@ struct Context {
     std::string core;         // RetroArch core basename ("snes9x"), else ""
     std::string romPath;
     std::string browserPkg;
+    // Over an app Nano did not launch (or launched with no record of the game): the game it plays is
+    // not known, only the emulator (Dolphin then shows Wii Remote 1, with the GameCube pad a view).
+    bool gameUnknown = false;
+    // The ROM's own system for its labels' key (wiibmap53, NanoButtonLabels.h gameKey): the game list's
+    // folder (romDir) it was launched or opened from, so Game Options and the running game agree. A
+    // multi-system core's drawing system (systemId: the core's first system once RetroArch's history is
+    // newer than the launch, "genesis" for a Game Gear game) is not the game's. "" = systemId.
+    std::string keySystem;
 };
 Context resolveContext(const ContextInputs& in, const Catalog& cat);
+// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard and
+// /storage/self/primary are /storage/emulated/0, and an archive member ("x.zip#a.bin") is its archive.
+bool sameRomPath(const std::string& a, const std::string& b);
+// Whether the Quick Menu over what has focus gets its "Button Map" row (wiibmap53): a game (Nano's
+// launch with its package in front, or drastic-nano), an emulator's app (a profile names its package),
+// or a browser the map covers. Not over other apps, where the map only says "Nothing to map here".
+bool quickMenuMapRow(bool focusIsGame, const std::string& fgPkg, const std::vector<ProfileRef>& profiles,
+                     const std::string& browserPkgs);
 // A system id as the catalogue knows it: itself, else the first of its ROM-folder aliases it has
 // (systems made from the emulator catalogue are named by its platform, "ws", or by their folder,
 // "gamecube"). "" when it knows none.
@@ -334,7 +366,26 @@ struct Row {
     std::string offPad;       // bound to what this pad does not have ("Keyboard F2")
     std::string keys;         // a chord, as its buttons' labels ("Select + L1"); "" = phys
     std::string note;
+    bool dim = false;         // bound to what this handheld lacks (a motion sensor): shown greyed
+    // Per-game labels (wiibmap53, NanoButtonLabels.h): the row's stable id (never shown: a Dolphin key
+    // "Buttons/A", "Shake", an arcade "button2", else the anchor id or "name:<English name>"), other ids
+    // that are the same control ("Classic/Triggers/L-Analog"), Thimsy's shipped label for it (an arcade
+    // game's button name, a Wii game's action) and the user's own. The user's wins.
+    std::string control;
+    std::vector<std::string> aliases;
+    std::string labelDefault;
+    std::string labelUser;
+    bool labelTranslatable = false;   // labelDefault is looked up in the user's language (an arcade name)
+    const std::string& label() const { return labelUser.empty() ? labelDefault : labelUser; }
     bool unbound() const { return phys.empty() && offPad.empty(); }
+};
+// Another view of the same game (Dolphin's GameCube pad in a Wii game that has it plugged in): the
+// panel's view button goes through the main drawing, these, then the table.
+struct MapView {
+    std::string title;        // English ("GameCube pad"): the view button's word for it
+    std::string drawing;
+    std::vector<Row> rows;
+    std::vector<std::string> headerNotes;
 };
 struct HotkeyRow {
     std::string keys;         // "Anbernic + R1", "Select + R2"
@@ -355,9 +406,15 @@ struct MapResult {
     // ("4-way stick", "Needs a keyboard"), the coin hint, the other players' note. English keys.
     std::vector<std::string> headerNotes;
     std::vector<HotkeyRow> hotkeys;
+    std::vector<MapView> views;   // more views ("" none)
     std::string padName;
     bool browserGreyed = false;
     std::string browserHint;
+    // Per-game labels (wiibmap53): the game's key in the labels file ("" not known: nothing to edit),
+    // whether the user can change them here, and why not (English; "" when they can).
+    std::string gameKey;
+    bool labelsEditable = false;
+    std::string labelsWhyNot;
 };
 // The label of a row's physical buttons on the pad in hand ("B", "D-pad", "B / L1"); "—" unbound.
 std::string physLabel(const std::vector<Phys>& phys, const PadModel& m);
@@ -434,6 +491,14 @@ struct ReaderEnv {
         ownedRemap;
     // This platform's places for the emulators' files; default: Android's.
     ReaderPaths paths;
+    // Per-game labels (wiibmap53, NanoButtonLabels.h): the user's labels of a game key (unset: none,
+    // drastic-nano's map reads the file through it too), whether Nano can write them now, and why not
+    // (English: the library's card is out). wiiDataDir: Thimsy's Wii table (games.json and profiles/,
+    // dolwii::kDataDir on the device; "" reads no shipped Wii actions).
+    std::function<std::map<std::string, std::string>(const std::string& gameKey)> labelsFor;
+    bool labelsWritable = false;
+    std::string labelsWhyNot;
+    std::string wiiDataDir;
     std::string prop_(const std::string& k) const { return prop ? prop(k) : std::string(); }
 };
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);

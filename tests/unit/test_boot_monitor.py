@@ -6,7 +6,7 @@ for the service to be ready (GammaosEarlyUnmutes). And a system_server crash in 
 longer counts against the monitor mode being applied, so such a crash loop can't drop a stored mode
 or leave a permanent 'nonative' (GammaosScreenArrangement.knownCrash); another crash outside the
 display code is let off at most CRASH_KEEPS starts in a row (MonitorModes.settle). Runs
-GammaosEarlyUnmutesCheck on the host, compiled from the files patches/thimsy/0001-thimsy.patch
+GammaosEarlyUnmutesCheck on the host, compiled from the files the Thimsy patch
 creates, and checks that AudioService and DisplayManagerService use both.
 """
 import os
@@ -17,7 +17,6 @@ from tests import util
 from tests.unit import test_monitor_audio as monaudio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 REL_AUDIO = "frameworks/base/services/core/java/com/android/server/audio"
 REL_JAVA = REL_AUDIO + "/GammaosEarlyUnmutes.java"
 REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosEarlyUnmutesCheck.java"
@@ -43,7 +42,7 @@ def hunks(section_lines):
 class BootMonitor(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = monaudio.sections(cls.patch)
 
     def test_check_passes(self):

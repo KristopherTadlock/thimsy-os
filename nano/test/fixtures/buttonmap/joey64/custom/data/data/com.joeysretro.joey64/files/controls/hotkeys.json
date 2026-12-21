@@ -1,0 +1,6 @@
+{
+ "version": 5,
+ "button": 110,
+ "keys": {"Save": 103, "Load": 102, "PauseMenu": 4, "Rewind": 104, "Reset": 106, "Quit": -1},
+ "alone": ["PauseMenu"]
+}

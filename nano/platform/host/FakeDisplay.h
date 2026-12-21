@@ -41,6 +41,7 @@ class HostDrm {
     virtual int width() const = 0;             // the primary display's mode size, 0 when none
     virtual int height() const = 0;
     virtual int rotationDeg() const = 0;       // sDrmRotationDeg (the host config's rotation)
+    virtual void readPanelFlips(bool onPanel) = 0;  // drmReadFlipProps, or clear them on a monitor
     virtual void waitForFlips() = 0;           // drmDrainPageFlipEvents
     virtual void rememberInstallMatrix() = 0;  // drmRememberInstallMatrix
     virtual void stop() = 0;                   // drmStop

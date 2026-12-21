@@ -62,8 +62,13 @@ bool folderHasRom(const std::string& path, const std::string& acceptExts);
 
 // Every drive vold has mounted (a folder in mediaRw, /mnt/media_rw) is mounted for apps too: its
 // /storage/<vol> is a mount point in mounts (/proc/self/mounts' text). The apps' mount can come
-// seconds after the raw one, and until then the drive's folders are not seen under /storage.
+// seconds after the raw one, and until then the drive's folders are not seen under /storage. A drive
+// is a folder named like a volume (hex digits and '-', vold's UUID names) or one something is mounted
+// on; any other bare folder is a mount point the vendor's init makes and never fills (the RG Cube's
+// usbdisk) and is not waited for (drives52).
 bool drivesServed(const std::string& mediaRw, const std::string& mounts);
+// The first drive drivesServed waits for ("" when none), for the log.
+std::string driveNotServed(const std::string& mediaRw, const std::string& mounts);
 
 // A split-off folder right under a ROM root, and its catalog platform (platformForFolder).
 struct FoundFolder {

@@ -472,7 +472,9 @@ def asset_needs(c: Census, test: str) -> List[str]:
 def unit_closure(c: Census, sources: SourceList) -> List[Tuple[str, List[str], List[str]]]:
     """(program, production files, outside headers needed) per [test-unit] test, in file order. The
     closure: every [test-unit] production .cpp whose header (same name, or HEADER_SOURCES) the
-    program or a file already in its closure reaches."""
+    program or a file already in its closure reaches. A seam header (platform/seams/<X>.h) also
+    reaches the firmware's implementation (platform/firmware/<X>.cpp), so a unit-tested file may
+    call a seam whose firmware file is in [test-unit] (StorageNames, CU-W40-C1-6)."""
     production = sources.test_production()
     prod = set(production)
     rows = []
@@ -489,6 +491,9 @@ def unit_closure(c: Census, sources: SourceList) -> List[Tuple[str, List[str], L
                 cands = []
                 if p.endswith((".h", ".hpp")):
                     cands.append(posixpath.splitext(p)[0] + ".cpp")
+                    if p.startswith("platform/seams/"):
+                        cands.append("platform/firmware/" +
+                                     posixpath.splitext(posixpath.basename(p))[0] + ".cpp")
                 cands.extend(HEADER_SOURCES.get(p, ()))
                 for cpp in cands:
                     if cpp in prod and cpp not in closure and cpp != test:

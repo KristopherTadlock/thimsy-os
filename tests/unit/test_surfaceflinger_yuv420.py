@@ -1,5 +1,5 @@
 """4K60 as YCbCr 4:2:0: SurfaceFlinger's NV12 client target (ThimsyYuv420 in CompositionEngine).
-The SurfaceFlinger files patches/thimsy/0001-thimsy.patch makes must be, byte for byte, the ones
+The SurfaceFlinger files the Thimsy patch makes must be, byte for byte, the ones
 test 42's T3 ran (surfaceflinger 65438efb..., 4K60 with correct colours on the RG Cube), but for
 build 43's monitor vsync watchdog grace, one-layer rule for a monitor in bypass and fence fd fix in
 the converter (BUILD43_BLOBS, tests/unit/test_surfaceflinger_vsync.py, test_surfaceflinger_bypass.py
@@ -17,7 +17,6 @@ from tests import util
 from tests.unit import test_monitor_audio as audio
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 MOD = util.MODS + "/52-monitor-4k.sh"
 SF = "frameworks/native/services/surfaceflinger/"
 CE = SF + "CompositionEngine/"
@@ -93,7 +92,14 @@ CROP_GRID_BLOBS = {
 CUSTOM_SURFACE_BLOBS = {
     SF + "SurfaceFlinger.cpp": "30e6da69bdf790dcac4b7e6ab813e0345e641f3d",
 }
-BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS, **CROP_GRID_BLOBS, **CUSTOM_SURFACE_BLOBS}
+# Joey64 draws into its activity's window, so its game layer carries no SurfaceView name: the game-in-window
+# test is shared (ThimsySurfaceFilter.h gammaGameInWindow) and covers RetroArch and Joey64 (joeyfix52). Not
+# built or run on a Cube yet.
+JOEY_WINDOW_BLOBS = {
+    SF + "SurfaceFlinger.cpp": "7cd13e90d4e061addcc1130a440a9013c832cc56",
+}
+BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS, **CROP_GRID_BLOBS, **CUSTOM_SURFACE_BLOBS,
+         **JOEY_WINDOW_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
              CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h",
@@ -108,7 +114,7 @@ def blob_sha(data):
 class SurfaceFlingerYuv420(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = audio.sections(cls.patch)
 
     def test_files_are_t3s(self):

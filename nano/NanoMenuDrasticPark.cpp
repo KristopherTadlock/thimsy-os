@@ -20,6 +20,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
+#include "NanoTriggerKeys.h"
 #include "NanoMenuDrm.h"
 #include "NanoMenuPS3Bg.h"
 #include "NanoBacklight.h"
@@ -262,7 +263,9 @@ bool NanoMenu::drasticParkSession() {
     // game session queued (a queued press must not act on the menu).
     for (int fd : mInputFds) {
         struct input_event ev[32];
-        while (read(fd, ev, sizeof(ev)) > 0) {}
+        ssize_t n;
+        while ((n = read(fd, ev, sizeof(ev))) > 0)
+            for (ssize_t i = 0; i < n / (ssize_t)sizeof(ev[0]); i++) nanotrig::observe(fd, ev[i]);
         nanoabxy::forget(fd);
     }
     touchResync(-1, true);

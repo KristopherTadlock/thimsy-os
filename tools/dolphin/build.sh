@@ -14,16 +14,21 @@
 # made in work/dolphin/android-user on the first build and kept there, so a
 # later test build installs over an earlier one. Never ship it.
 #
-# VARIANT=release is the build Thimsy would ship: org.dolphinemu.dolphinemu,
-# minified, with Dolphin's baseline profile.
+# VARIANT=release is the build Thimsy ships (mods/added-apps.txt):
+# org.dolphinemu.dolphinemu, minified, with Dolphin's baseline profile. The
+# copy Thimsy ships is signed with the project's key, which the owner holds:
+# the owner (or the lead, with the owner's key) runs the release build with
+# KEY_PROPERTIES (below). Without it the release comes out signed with a
+# throwaway test key, only to try on a Cube.
 #
-# Writes out/dolphin/:
+# Writes out/dolphin/ (<commit> is the first 9 characters of DOLPHIN_COMMIT):
 #   dolphin-<version>-<commit>-thimsy<N>-debug.apk      VARIANT=debug
 #   dolphin-<version>-<commit>-thimsy<N>-unsigned.apk   VARIANT=release, unsigned
 #   dolphin-<version>-<commit>-thimsy<N>-testkey.apk    the same, signed with a
 #       throwaway key (work/dolphin/testkey.jks) to try on a device; never ship it
 #   dolphin-<version>-<commit>-thimsy<N>-source.tar.xz  the source it was built
-#       from: Dolphin with the patches applied, its submodules, cubeb, tools/dolphin
+#       from: Dolphin with the patches applied, its submodules, the libraries its
+#       CMake fetches (cubeb, mGBA), tools/dolphin
 #       and DOLPHIN_VERSION (what git said: the tarball has no .git) (GPL: ship
 #       it with the APK)
 #   dolphin-<version>-<commit>-thimsy<N>-build-manifest.json   every source
@@ -40,18 +45,25 @@
 #
 # Sources, Gradle's cache and the native build stay in work/dolphin (a Docker
 # volume), so a second build fetches no Dolphin source or Gradle dependencies
-# again; cubeb and the native build are in the cleaned tree, so cubeb is cloned
-# again and the native code rebuilt on every run. THIMSY_JOBS (12) and
+# again; cubeb, mGBA and the native build are in the cleaned tree, so they are
+# cloned again and the native code rebuilt on every run. THIMSY_JOBS (12) and
 # THIMSY_LINK_JOBS (2) cap the native build's compile and link jobs.
 set -euo pipefail
 
 DOLPHIN_REPO=https://github.com/dolphin-emu/dolphin.git
-# master on 2026-12-01 (2609-332, committed 2026-11-29). It has a8fc326a6
-# "Vulkan: Allow custom drivers on Mali devices".
-DOLPHIN_COMMIT=c241bf33a3fcb8d675e05b45fca3cf0293fe373a
+# master on 2026-12-16 (2609-382, committed 2026-12-14), the newest official
+# development build then. It has a8fc326a6 "Vulkan: Allow custom drivers on
+# Mali devices" and 847ac88a9f "Android: Allow custom drivers regardless of GPU
+# vendor".
+DOLPHIN_COMMIT=a33da0457293a4eafff6f7f2aabd86c739f4b58c
+# Its version as Dolphin's build takes it from git (git describe): the APK's
+# versionName and the file names. The build stops if git says otherwise.
+DOLPHIN_VERSION=2609-382
 # Bump when the patch set (or what the build puts in the APK) changes, so each
-# build has its own file name. 2: the APK carries Dolphin's Sys folder.
-THIMSY_BUILD=2
+# build has its own file name. 2: the APK carries Dolphin's Sys folder. 3:
+# 2609-382, no state save before a game has started (patches/0002), VSync kept
+# on while the speed limit is off (patches/0003), mGBA fetched before the build.
+THIMSY_BUILD=3
 # Submodules only Windows builds use (Qt, FFmpeg binaries, WIL): not fetched.
 SKIP_SUBMODULES=(Externals/Qt Externals/FFmpeg-bin Externals/wil)
 
@@ -108,24 +120,43 @@ git -C "$SRC" submodule update -q --init --force --recursive --depth 1 --jobs 8 
 git -C "$SRC" submodule foreach -q --recursive 'git clean -qffdx'
 while read -r file _; do
   [[ -z "$file" || "$file" == \#* ]] && continue
+  # A series entry names a patch in this folder, never a path out of it.
+  case "$file" in
+    [0-9][0-9][0-9][0-9]-[a-z0-9]*.patch) ;;
+    *) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;;
+  esac
+  slug="${file#????-}"; slug="${slug%.patch}"
+  case "$slug" in ''|*[!a-z0-9_-]*) echo "series: '$file' is not a patch name (NNNN-name.patch)" >&2; exit 1 ;; esac
+  [[ ! -L "$HERE/patches/$file" && -f "$HERE/patches/$file" ]] || { echo "series: $file is missing or not a regular file" >&2; exit 1; }
   git -C "$SRC" apply "$HERE/patches/$file"
   echo "applied $file"
 done < "$HERE/patches/series"
-# cubeb, which Dolphin's CMake would clone while it configures
-# (Externals/cubeb/CMakeLists.txt): fetched here at the commit named there,
-# with Dolphin's cubeb.patch applied as its FetchContent does, so the source
-# tarball has it. Dolphin's CMake uses a clone at that commit as it is.
-cubeb_list="$SRC/Externals/cubeb/CMakeLists.txt"
-cubeb_url="$(sed -n 's/^ *GIT_REPOSITORY \(https:[^ ]*\)$/\1/p' "$cubeb_list")"
-cubeb_rev="$(sed -n 's/^ *GIT_TAG \([0-9a-f]\{40\}\)$/\1/p' "$cubeb_list")"
-[[ -n "$cubeb_url" && "$cubeb_rev" =~ ^[0-9a-f]{40}$ ]] || { echo "no cubeb repository and commit in $cubeb_list" >&2; exit 1; }
-cubeb="$SRC/.FetchContent/cubeb"
-mkdir -p "$cubeb"
-git -C "$cubeb" init -q
-git -C "$cubeb" remote add origin "$cubeb_url"
-git -C "$cubeb" fetch -q --depth 1 origin "$cubeb_rev"
-git -C "$cubeb" checkout -q --detach FETCH_HEAD
-git -C "$cubeb" apply "$SRC/Externals/cubeb/cubeb.patch"
+# The libraries Dolphin's CMake would clone while it configures
+# (dolphin_fetchcontent_declare in Externals/*/CMakeLists.txt: cubeb, and mGBA
+# since 8a4bd4bc21, no longer a submodule): each fetched here into
+# .FetchContent/<name> at the commit named there, with the patch its
+# PATCH_COMMAND applies (cubeb.patch), so the source tarball has them.
+# Dolphin's CMake uses a clone at that commit as it is (DolphinLibraryTools.cmake).
+while IFS= read -r list; do
+  name="$(awk '/^dolphin_fetchcontent_declare\(/ { getline; gsub(/[ \t]/, ""); print; exit }' "$list")"
+  url="$(sed -n 's/^ *GIT_REPOSITORY \(https:[^ ]*\)$/\1/p' "$list")"
+  rev="$(sed -n 's/^ *GIT_TAG \([0-9a-f]\{40\}\)$/\1/p' "$list")"
+  patch="$(sed -n 's/^ *PATCH_COMMAND .* apply \${CMAKE_CURRENT_LIST_DIR}\/\([^ ]*\)$/\1/p' "$list")"
+  [[ "$name" =~ ^[a-z0-9_]+$ && -n "$url" && "$rev" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "no name, repository and commit in $list" >&2; exit 1; }
+  if grep -q '^ *PATCH_COMMAND' "$list" && [[ -z "$patch" ]]; then
+    echo "$list patches $name in a way build.sh does not know" >&2; exit 1
+  fi
+  dest="$SRC/.FetchContent/$name"
+  mkdir -p "$dest"
+  git -C "$dest" init -q
+  git -C "$dest" remote add origin "$url"
+  git -C "$dest" fetch -q --depth 1 origin "$rev"
+  git -C "$dest" checkout -q --detach FETCH_HEAD
+  [[ -z "$patch" ]] || git -C "$dest" apply "$(dirname "$list")/$patch"
+  echo "fetched $name"
+done < <(grep -l '^dolphin_fetchcontent_declare(' "$SRC"/Externals/*/CMakeLists.txt)
+[[ -d "$SRC/.FetchContent/cubeb" ]] || { echo "cubeb was not fetched (Externals/cubeb/CMakeLists.txt)" >&2; exit 1; }
 
 gradle_file="$SRC/Source/Android/app/build.gradle.kts"
 ndk="$(sed -n 's/^ *ndkVersion = "\(.*\)"/\1/p' "$gradle_file")"
@@ -135,8 +166,10 @@ ndk="$(sed -n 's/^ *ndkVersion = "\(.*\)"/\1/p' "$gradle_file")"
 # What Dolphin's build.gradle.kts computes from git.
 describe="$(git -C "$SRC" describe --always --long)"
 version="$(sed -E 's/(-0)?-[^-]+$//' <<<"$describe")"
+[[ "$version" == "$DOLPHIN_VERSION" ]] \
+  || { echo "git describe gives version $version, DOLPHIN_VERSION is $DOLPHIN_VERSION" >&2; exit 1; }
 count="$(git -C "$SRC" rev-list --first-parent --count HEAD)"
-name="dolphin-$version-${DOLPHIN_COMMIT:0:7}-thimsy$THIMSY_BUILD"
+name="dolphin-$version-${DOLPHIN_COMMIT:0:9}-thimsy$THIMSY_BUILD"
 
 # The corresponding source, before anything is built in the checkout: Dolphin
 # and its submodules as patched, and tools/dolphin as git has it (never a key
