@@ -3267,7 +3267,6 @@
   },
   "platform/linux/GamePause.cpp": {
    "includes": [
-    "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
     "shim:compat/include/log/log.h"
    ]
