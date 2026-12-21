@@ -2836,7 +2836,14 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   closes it as before). Then it stops the overlay and thimsy-rescue (SIGTERM, SIGKILL after 1 s; their
   exits are no crash, `Respawner::park`), gives stage.sock up (the next launch's stage binds the same
   path), clears its launch keys and tells the session `parked`. The firmware's `park()` is false, so
-  Android is unchanged. *Tests:* stage_core_test (the five park cases), run_state_test, protocol_test.
+  Android is unchanged. `GamePause::parks()` (Linux: `Cap::KeepRunning`; firmware and host false) says
+  the platform keeps apps only by parking them: there a kept app `park()` could not freeze is closed as
+  at any quit (no home comes up over a live app on Linux), an app that moved screens (`keepApp`) is
+  never parked, and Back held 3 s over a kept app (`overlayGoHomeStep`; padd sends no quit for it, and
+  only with a Nano menu over the game, which is what parks it) takes the same way home instead of
+  staying as the launcher over the held game. *Tests:* stage_core_test (the five park cases),
+  run_state_test, protocol_test; router_lease_test `AKeptAppIsQuitWhereNoMenuCanParkIt`. The overlay's
+  keep branches have no host case: the host has no `--overlay` instance (KEEPRUN-7).
 - **KEEPRUN-3, the display hand-over by lease (section 4).** A kept launch (listed package, Cap rule,
   KMS with the plane hook under the stage, no Dual Screen lease, `sys.thimsy.display.leases` = 1) gets
   the Launch module's own lease of its output (`kms::planLeases` with one screen), as descriptor 9 for
@@ -2852,9 +2859,15 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   on), lights the screen once with the game's last mode, and repeats the call. Buffers the game never
   put in a framebuffer before the park keep stale handles: that, and whether a game waits forever on a
   flip event the revoked lease never sends, is what device checks 1 and 2 decide (Q7). Dual Screen's kept
-  launch is a later follow-up. *Tests:* launch_test `AKeptLaunchParksBehindTheHomeAndResumes` (on
-  `testing/fake_kms.h`); core_test `test_retarget` (the id maps, the errors, the answer). Not yet: a
-  `make check-shell` case against the fake libdrm (a revoke in the fake, then the retried flip).
+  launch is a later follow-up. At the resume padd lets go of every held key into the game (the same
+  launch's stage pid back after it went while `sys.thimsy.keep_running` is 1: `Merger::releaseHeld`
+  and `Mirror::releaseHeld`, as at an intercept switch), so the game's evdev backlog from the home ends
+  released and the press that resumed it never reaches it. *Tests:* launch_test
+  `AKeptLaunchParksBehindTheHomeAndResumes` (on `testing/fake_kms.h`); core_test `test_retarget` (the id
+  maps, the errors, the answer); shell_test `retarget` (`make check-shell`: the fake libdrm's revoked
+  lease, `fk_revoke_file`; the failing flip, `lease` from a fake stage.sock, the new lease at the game's
+  descriptor, the framebuffers imported again, the screen lit, the flip made again on the new id);
+  router_lease_test `AResumedLaunchGetsEveryHeldKeyLetGo`, `ANewLaunchOrAnImageThatKeepsNoneLetsNothingGo`.
 - **KEEPRUN-4, parked launches in the session, resume and replace.** The Launch module keeps any number
   of parked launches beside the active one, handled by their channel and pids: a parked stage or game
   that exits is reaped, its cgroups removed and `parked.json` updated, without starting Nano. At a park
@@ -2885,9 +2898,9 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   takes that entry only for a start with no content, and never for content. *Tests:* emulators_test
   `ApplicationsListsStandalonesThatStartWithoutAGame`, launcher_test `AnApplicationsStartTakesTheAppEntry`,
   test_emulator_defs.py `test_app_entries_start_without_content`.
-- **KEEPRUN-7, what is left (2026-12-21).** The re-target's `check-shell` case (KEEPRUN-3); padd letting go of
-  held keys at a resume as after a sleep's thaw (padd sees the game's keys come back); Back held 3 s over a
-  kept app raises the overlay as the launcher over the held game (Android's home over the live app)
-  instead of parking it; the hand-offs `keep=1` and `replace` of plan item 4; a host E2E case for the
-  park (the host has no `--overlay` instance yet, FakeGamePause.h). Device checks 1 to 10 are in
-  TEST-PLAN.md.
+- **KEEPRUN-7, what is left (2026-12-21, updated with the second review round).** The hand-offs
+  `keep=1` and `replace` of plan item 4 (a launch from the Quick Menu over a kept game: until then
+  `LeaveRunning` parks the game and the session's home and the overlay's launch request race); a host
+  E2E case for the park (the host has no `--overlay` instance yet, FakeGamePause.h). Done since: the
+  re-target's `check-shell` case and padd's key release at a resume (KEEPRUN-3), Back held parking
+  (KEEPRUN-2). Device checks 1 to 10 are in TEST-PLAN.md.

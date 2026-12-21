@@ -754,8 +754,9 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -7
   atomic write). A parked launch being closed is left out of both.
 - **`<seq>:launch:resume:<n>`** (Nano's Launcher, the same package and content, or no content): Nano is
   held as for a launch; once it has gone the module takes master, makes a new lease and sends it with
-  `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok`. Without a lease
-  the stage is told `close` and the answer is `error:<why>`.
+  `unpark`; the keys and `oom_score_adj` come back and the request is answered `ok` (padd, seeing the
+  same stage pid back, lets go of every held key into the game). Without a lease the stage is told
+  `close` and the answer is `error:<why>`.
 - **`<seq>:launch:replace:<n>`** (the same package with other content): launch.json is checked first;
   the parked launch gets `close` (its ladder; it saves); Nano is held; the new launch starts once the
   parked launch's stage has exited and its cgroups are removed, or after 10 s, when what is left is
