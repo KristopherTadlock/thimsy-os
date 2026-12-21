@@ -195,6 +195,11 @@ class Merger {
 
     void setIntercept(bool on, std::vector<OutEvent>* out);
     bool intercept() const { return intercept_; }
+    // A parked game coming back to the pad (Keep Running, parity item 19), as after a sleep's thaw:
+    // the stream in use lets go of every key and centres every axis in one batch, then shows the axes
+    // where they are; the inputs held now are suppressed until released (as at an intercept switch),
+    // so the press that resumed it never reaches the game, and its evdev backlog ends released.
+    void releaseHeld(std::vector<OutEvent>* out);
 
     // ABXY Swap. A change shows at once, in one batch: a face button held then is released on its
     // old code and pressed on its new one, so nothing is ever released on the wrong code.

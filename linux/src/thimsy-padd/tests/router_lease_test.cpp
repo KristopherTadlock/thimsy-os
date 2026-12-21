@@ -495,6 +495,21 @@ TEST(RouterBackHold, AKeptAppGoesHomeWithoutItsQuit) {
     }
 }
 
+// Without a Nano menu over the game nothing could park a kept app: Back held quits it, as for any app,
+// so the session's home comes back.
+TEST(RouterBackHold, AKeptAppIsQuitWhereNoMenuCanParkIt) {
+    BackDev d;
+    d.host.store[pp::kOverlayPathKey] = "none";
+    d.host.store["sys.thimsy.keep_running"] = "1";
+    d.host.store["sys.thimsy.game.package"] = "org.ppsspp.ppsspp";
+    d.host.store["persist.gammaos.nano.background_pkgs"] = "org.ppsspp.ppsspp";
+    d.router->applySettings(10 * kMs);
+    d.back(1, 2000);
+    d.router->tick(5000 * kMs);
+    EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1"));
+    EXPECT_TRUE(d.host.called("stage close"));
+}
+
 // ---- the two-finger tap over a game (W40-D3d; nano/NanoTwoFingerTap.h, core/TouchTap.h) ----
 
 TEST(RouterTwoFingerTap, OffByDefault) {
@@ -561,6 +576,51 @@ std::vector<std::string> padCalls(const LeaseHost& host) {
         for (const OutEvent& e : b) out.push_back(padd_test::fmt(e));
     }
     return out;
+}
+
+// ---- Keep Running in Background (parity item 19): a parked launch coming back ----
+
+// L1's events on the game's pad (no face button: no swap, no source tag).
+std::vector<std::string> l1Calls(const LeaseHost& host) {
+    std::vector<std::string> out;
+    for (const std::string& c : padCalls(host)) {
+        if (c.rfind("pad BTN_TL ", 0) == 0) out.push_back(c);
+    }
+    return out;
+}
+const std::vector<std::string> kL1Down = {"pad BTN_TL 1"};
+const std::vector<std::string> kL1Up = {"pad BTN_TL 0"};
+
+// The session clears the stage's pid at a park and sets it again at the resume: the game then gets
+// every held key let go (its evdev backlog from the home ends released), and the press held across the
+// resume stays out of the game until it is released.
+TEST(RouterKeepRunning, AResumedLaunchGetsEveryHeldKeyLetGo) {
+    Arc a({{"sys.thimsy.keep_running", "1"}, {pp::kStagePidKey, "100"}});
+    a.set(pp::kStagePidKey, "100", 10);
+    a.key(a.buttons, BTN_TL, 1, 100);
+    EXPECT_EQ(l1Calls(a.host), kL1Down);
+    a.set(pp::kStagePidKey, "", 200);   // parked: the home runs, L1 still held
+    a.host.padBatches.clear();
+    a.set(pp::kStagePidKey, "100", 300);   // resumed
+    EXPECT_EQ(l1Calls(a.host), kL1Up);
+    a.host.padBatches.clear();
+    a.key(a.buttons, BTN_TL, 0, 400);   // its release: nothing more
+    EXPECT_TRUE(l1Calls(a.host).empty());
+    a.key(a.buttons, BTN_TL, 1, 500);   // a new press reaches the game
+    EXPECT_EQ(l1Calls(a.host), kL1Down);
+}
+
+TEST(RouterKeepRunning, ANewLaunchOrAnImageThatKeepsNoneLetsNothingGo) {
+    for (const char* keeps : {"1", "0"}) {
+        Arc a({{"sys.thimsy.keep_running", keeps}, {pp::kStagePidKey, "100"}});
+        a.set(pp::kStagePidKey, "100", 10);
+        a.key(a.buttons, BTN_TL, 1, 100);
+        a.set(pp::kStagePidKey, "", 200);
+        a.host.padBatches.clear();
+        // Kept: another launch lets nothing go; keeping none: not even the same one coming back.
+        a.set(pp::kStagePidKey, std::string(keeps) == "1" ? "200" : "100", 300);
+        EXPECT_TRUE(l1Calls(a.host).empty()) << keeps;
+    }
 }
 
 TEST(RouterButtonActions, APadTapIsHeldForATapsLength) {

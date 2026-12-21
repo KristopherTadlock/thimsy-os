@@ -73,6 +73,8 @@ class Mirror {
 
     void setIntercept(bool on, std::vector<OutEvent>* out);
     bool intercept() const { return intercept_; }
+    // A parked game coming back (Keep Running): as Merger::releaseHeld.
+    void releaseHeld(std::vector<OutEvent>* out);
     void setSwap(bool on, std::vector<OutEvent>* out);
     bool swap() const { return swap_; }
     void setKeyHook(KeyHook hook) { hook_ = std::move(hook); }

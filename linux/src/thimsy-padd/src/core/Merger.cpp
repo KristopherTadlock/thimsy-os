@@ -615,6 +615,12 @@ void Merger::setIntercept(bool on, std::vector<OutEvent>* out) {
     flush(out);  // the stream taking over: axes where they are, held buttons not pressed
 }
 
+void Merger::releaseHeld(std::vector<OutEvent>* out) {
+    emitTo(neutral(), nullptr, intercept_, out);  // all released, centred
+    suppressHeld();
+    flush(out);  // axes where they are, held buttons not pressed
+}
+
 void Merger::setSwap(bool on, std::vector<OutEvent>* out) {
     if (on == swap_) return;
     swap_ = on;
