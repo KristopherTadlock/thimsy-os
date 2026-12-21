@@ -1029,14 +1029,11 @@ static void systemNoEmulatorHere(NanoMenu::XmbSystem& s) {
 void NanoMenu::seededSystemsTakeImageDefaults() {
     if (nanoplat::get().emulators->imageDefaults().empty()) return;
     if (!mEmuDefaultsLoaded) loadEmuDefaults();
-    std::map<std::string, nanosys::ImageDefault> defaults;
-    for (const auto& kv : mEmuDefaults)
-        defaults.emplace(kv.first, nanosys::ImageDefault{kv.second.coreSo, kv.second.package, kv.second.intent});
     std::vector<nanosys::SeededLaunch> launches;
     for (const XmbSystem& s : mXmbSystems)
         launches.push_back({s.id, s.romDir, s.launchType == XLT_LIBRETRO_CORE, s.coreSo, s.packageName,
                             s.launchPkg, s.launchIntent, s.launchArgs});
-    nanosys::takeImageDefaults(&launches, defaults);
+    nanosys::takeImageDefaults(&launches, mEmuDefaults);
     bool changed = false;
     for (size_t i = 0; i < mXmbSystems.size(); i++) {
         XmbSystem& s = mXmbSystems[i];

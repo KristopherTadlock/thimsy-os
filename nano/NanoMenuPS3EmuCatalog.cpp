@@ -921,8 +921,7 @@ bool NanoMenu::emuCanRun(const XmbSystem& s) {
 // for a system it adopts from the card (OA-46, esdeStoreAdoptSystems).
 std::string NanoMenu::emuDefaultFields(const XmbSystem& s, XmbSystem* d) {
     if (!mEmuDefaultsLoaded) loadEmuDefaults();
-    auto it = mEmuDefaults.find(s.romDir);
-    if (it == mEmuDefaults.end()) it = mEmuDefaults.find(s.id);
+    const auto it = nanosys::findImageDefault(mEmuDefaults, s.romDir, s.id);
     if (it == mEmuDefaults.end()) return std::string();
     if (!it->second.coreSo.empty()) {
         d->launchType = XLT_LIBRETRO_CORE;

@@ -550,11 +550,17 @@ LabelImport labelImportAfter(const LabelImport& state, const std::vector<std::st
     return next;
 }
 
+std::map<std::string, ImageDefault>::const_iterator findImageDefault(
+    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id) {
+    auto it = defaults.find(romDir);
+    if (it == defaults.end()) it = defaults.find(id);
+    return it;
+}
+
 void takeImageDefaults(std::vector<SeededLaunch>* systems,
                        const std::map<std::string, ImageDefault>& defaults) {
     for (SeededLaunch& s : *systems) {
-        auto it = defaults.find(s.romDir);
-        if (it == defaults.end()) it = defaults.find(s.id);
+        const auto it = findImageDefault(defaults, s.romDir, s.id);
         if (it == defaults.end()) continue;
         if (!it->second.coreSo.empty()) {
             s.libretro = true;

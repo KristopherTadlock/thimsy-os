@@ -994,3 +994,19 @@ TEST(TakeImageDefaults, NoDefaultLeavesTheSystemUnchanged) {
     EXPECT_EQ(systems[0].launchPkg, "org.example.saturn");
     EXPECT_EQ(systems[0].launchArgs, "--keep");
 }
+
+TEST(FindImageDefault, RomDirThenIdThenNone) {
+    // The one lookup takeImageDefaults and NanoMenu::emuDefaultFields share (parity-02).
+    const std::map<std::string, ImageDefault> defaults = {
+        {"gba", {"mgba_libretro_android.so", "", ""}}, {"my-psp", {"", "org.ppsspp.ppsspp", "-n x/.y"}}};
+    auto it = findImageDefault(defaults, "gba", "custom-id");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "gba");
+    it = findImageDefault(defaults, "psp", "my-psp");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "my-psp");
+    EXPECT_EQ(it->second.package, "org.ppsspp.ppsspp");
+    EXPECT_TRUE(findImageDefault(defaults, "saturn", "saturn") == defaults.end());
+    const std::map<std::string, ImageDefault> none;
+    EXPECT_TRUE(findImageDefault(none, "gba", "gba") == none.end());
+}

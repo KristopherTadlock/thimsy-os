@@ -127,12 +127,20 @@ std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const
                                       const std::vector<std::string>& platformIds);
 
 // The image's default emulator for a system (OA-38's store entry): a RetroArch
-// core, or an app package with its intent template.
+// core, or an app package with its intent template. NanoMenu's store
+// (nano_emu_defaults.json, mEmuDefaults) holds these.
 struct ImageDefault {
     std::string coreSo;
     std::string package;
     std::string intent;
 };
+
+// The default stored for a system: by its ROM folder, else by its id (the
+// store's keys, OA-38); defaults.end() when there is none. The one lookup
+// takeImageDefaults and NanoMenu::emuDefaultFields both make, so a seeded
+// system and a system adopted from a card find the same default.
+std::map<std::string, ImageDefault>::const_iterator findImageDefault(
+    const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id);
 
 // A seeded system's launch fields, as takeImageDefaults rewrites them.
 struct SeededLaunch {
@@ -148,8 +156,7 @@ struct SeededLaunch {
 
 // parity-02: seeded systems start with the image's default emulator, not the
 // seed file's player (Android's list seeds GBA with gpsp where Linux's light
-// default is mgba). Each system with a default (looked up by romDir, else id,
-// as emuDefaultFields does) takes its launch fields and clears launchArgs; a
+// default is mgba). Each system with a default (findImageDefault) takes its launch fields and clears launchArgs; a
 // system with no default is unchanged (systemsWithoutEmuOff then disables it
 // here). The caller runs this only when the platform has defaults of its own,
 // so Android keeps the seed's fields exactly.
