@@ -247,7 +247,7 @@ class Rules(util.TestCase):
         javac, java = util.java_tools()
         if not (javac and java):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
-        helper = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), HELPER_LP)
+        helper = arrangement.new_file(util.thimsy_patch(text=True), HELPER_LP)
         self.assertIsNotNone(helper, f"the patch doesn't create {HELPER_LP}")
         work = tempfile.mkdtemp(prefix="thimsy-trigtargets-")
         try:
@@ -265,7 +265,7 @@ class Rules(util.TestCase):
 
     def test_one_helper_for_both_apps(self):
         """TvSettings carries the same rules: the file differs only in its package line."""
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         lp, tv = arrangement.new_file(patch, HELPER_LP), arrangement.new_file(patch, HELPER_TV)
         self.assertIsNotNone(lp)
         self.assertIsNotNone(tv)
@@ -278,7 +278,7 @@ class Rules(util.TestCase):
 
     def test_threshold_matches_gammapad(self):
         """The pages' 50% / 37.5% are gammapad's shared 16384 / 12288 of 32767 (TriggerThreshold.h)."""
-        gate = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), TRIGGER_THRESHOLD)
+        gate = arrangement.new_file(util.thimsy_patch(text=True), TRIGGER_THRESHOLD)
         if gate is None:
             self.skipTest("the patch has no TriggerThreshold.h yet")
         self.assertRegex(gate, r"kTriggerPress\s*=\s*16384")
@@ -290,7 +290,7 @@ class Rules(util.TestCase):
 class Wiring(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(arrangement.PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
 
     def test_remap_capture_takes_a_trigger_pull(self):
         s = text(self.patch, REMAP)

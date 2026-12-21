@@ -28,7 +28,9 @@ EROFS_PART = LINUX / "board" / "common" / "post-image.d" / "10-erofs.sh"
 # BR2_TARGET_*): tools of the build machine, boot firmware U-Boot's build takes, and firmware
 # files, which land in usr/lib/firmware. A package of kernel modules or firmware files joins this
 # list; a program does not (it belongs in a features fragment, in the tier's root).
-HW_PACKAGES = ("BR2_PACKAGE_HOST_", "BR2_PACKAGE_ROCKCHIP_RKBIN", "BR2_PACKAGE_LINUX_FIRMWARE")
+# wireless-regdb: data only, regulatory.db built into RK3566's kernel (linux-extra-firmware.mk).
+HW_PACKAGES = ("BR2_PACKAGE_HOST_", "BR2_PACKAGE_ROCKCHIP_RKBIN", "BR2_PACKAGE_LINUX_FIRMWARE",
+               "BR2_PACKAGE_WIRELESS_REGDB")
 
 # mtp_plan.md section 3.2's ten options, all built in.
 GADGET = ("CONFIG_POSIX_MQUEUE", "CONFIG_USB_GADGET", "CONFIG_USB_DWC3", "CONFIG_USB_DWC3_DUAL_ROLE",
