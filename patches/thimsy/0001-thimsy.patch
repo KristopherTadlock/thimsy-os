@@ -143494,10 +143494,10 @@ index 00000000000..4aa6d74b980
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp
 new file mode 100644
-index 00000000000..0b0a4e1de30
+index 00000000000..0139678dedd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Hud.cpp
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,33 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -143516,7 +143516,9 @@ index 00000000000..0b0a4e1de30
 +
 +// The firmware's HUD steps (platform/seams/Hud.h, parity-08): none. PhoneWindowManager draws its
 +// NanoVolume window over apps, and the brightness window for the Anbernic + Volume chord; where
-+// Nano is in front, Nano steps the level and draws its own slider. Nothing changes on Android.
++// Nano is in front, Nano steps the level and draws its own slider. Nothing changes on Android:
++// with take() always false the parked bar (NanoHudPark.h) never leaves its idle state, so the
++// parked wait keeps its 250 ms, and hudShownTick returns on present() before reading anything.
 +
 +#include "platform/seams/Hud.h"
 +

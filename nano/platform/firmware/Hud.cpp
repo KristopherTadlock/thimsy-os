@@ -16,7 +16,9 @@
 
 // The firmware's HUD steps (platform/seams/Hud.h, parity-08): none. PhoneWindowManager draws its
 // NanoVolume window over apps, and the brightness window for the Anbernic + Volume chord; where
-// Nano is in front, Nano steps the level and draws its own slider. Nothing changes on Android.
+// Nano is in front, Nano steps the level and draws its own slider. Nothing changes on Android:
+// with take() always false the parked bar (NanoHudPark.h) never leaves its idle state, so the
+// parked wait keeps its 250 ms, and hudShownTick returns on present() before reading anything.
 
 #include "platform/seams/Hud.h"
 
