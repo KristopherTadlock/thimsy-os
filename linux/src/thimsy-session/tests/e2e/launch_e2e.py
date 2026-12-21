@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import time
 import unittest
 
 from test_e2e import NANO_SETS, TOOL, Root, SessionCase, wait_for
@@ -146,8 +145,8 @@ class ALaunchThroughTheStage(LaunchCase):
         self.assertEqual(self.game_line(),
                          "fake-game /storage/G/a.rom SDL_VIDEODRIVER=kmsdrm OVERLAY=/run/thimsy/overlay.sock "
                          "GALLIUM=softpipe LANG=en_US.UTF-8")
-        time.sleep(0.3)
-        self.assertEqual(len(self.ran("thimsy-nano")), 1)   # held while the launch runs
+        self.sync()
+        self.assertEqual(self.nano_starts(), 1)   # held while the launch runs
 
         # A sleep: the freeze goes to the stage before the game's SIGSTOP, the thaw after the wake.
         self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
@@ -191,8 +190,8 @@ class ALaunchWithNoStage(LaunchCase):
         game = int(self.prop("sys.thimsy.game.pid"))
         self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
-        time.sleep(0.3)
-        self.assertEqual(len(self.ran("thimsy-nano")), 1)
+        self.sync()
+        self.assertEqual(self.nano_starts(), 1)
         os.killpg(game, signal.SIGTERM)
         wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano back after the game")
         self.assertFalse(os.path.exists(self.cgroup("/launch-1")))

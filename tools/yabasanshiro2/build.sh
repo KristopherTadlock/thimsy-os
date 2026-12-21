@@ -65,7 +65,17 @@ name="YabaSanshiro2-$YABA_VERSION-thimsy$THIMSY_BUILD"
 
 patches=()
 while read -r file _; do
-  [[ -z "$file" || "$file" == \#* ]] || patches+=("$file")
+  [[ -z "$file" || "$file" == \#* ]] && continue
+  # A series entry names a patch or script in this folder, never a path out
+  # of it (a .sh entry is run, so a traversal would run another file).
+  case "$file" in
+    [0-9][0-9][0-9][0-9]-[a-z0-9]*.patch|[0-9][0-9][0-9][0-9]-[a-z0-9]*.sh) ;;
+    *) echo "series: '$file' is not a patch name (NNNN-name.patch or .sh)" >&2; exit 1 ;;
+  esac
+  slug="${file#????-}"; slug="${slug%.*}"
+  case "$slug" in ''|*[!a-z0-9_-]*) echo "series: '$file' is not a patch name (NNNN-name.patch or .sh)" >&2; exit 1 ;; esac
+  [[ ! -L "$HERE/patches/$file" && -f "$HERE/patches/$file" ]] || { echo "series: $file is missing or not a regular file" >&2; exit 1; }
+  patches+=("$file")
 done < "$HERE/patches/series"
 
 # checkout DIR URL COMMIT: DIR at exactly COMMIT, clean, without .git.

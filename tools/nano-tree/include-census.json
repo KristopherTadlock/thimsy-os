@@ -565,7 +565,7 @@
   "NanoLaunch.cpp": {
    "includes": [
     "nano:NanoLaunch.h",
-    "nano:NanoStorageNames.h"
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "NanoLaunchCommit.cpp": {
@@ -1789,6 +1789,19 @@
     "nano:NanoGpuStall.h"
    ]
   },
+  "NanoRescueText.cpp": {
+   "includes": [
+    "lib:freetype:ft2build.h",
+    "nano:NanoBidi.h",
+    "nano:NanoI18n.h",
+    "nano:NanoRescueText.h"
+   ]
+  },
+  "NanoRescueText.h": {
+   "includes": [
+    "nano:NanoCpuRaster.h"
+   ]
+  },
   "NanoRgbFollow.h": {
    "includes": [
     "nano:GammaRgbProcess.h",
@@ -1798,7 +1811,7 @@
   "NanoRomSeed.cpp": {
    "includes": [
     "nano:NanoRomSeed.h",
-    "nano:NanoStorageNames.h"
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "NanoScrapeQueue.cpp": {
@@ -2587,6 +2600,11 @@
     "sibling:share_config.h"
    ]
   },
+  "platform/firmware/StorageNames.cpp": {
+   "includes": [
+    "nano:platform/seams/StorageNames.h"
+   ]
+  },
   "platform/firmware/StorePaths.cpp": {
    "includes": [
     "nano:platform/seams/StorePaths.h"
@@ -3031,6 +3049,11 @@
    "includes": [
     "nano:platform/host/HostControl.h",
     "nano:platform/host/ShellGateHost.h"
+   ]
+  },
+  "platform/host/StorageNames.cpp": {
+   "includes": [
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "platform/host/StorePaths.cpp": {
@@ -3572,6 +3595,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/StorageNames.cpp": {
+   "includes": [
+    "nano:platform/seams/StorageNames.h"
+   ]
+  },
   "platform/linux/StorePaths.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -4043,6 +4071,7 @@
     "nano:NanoDeviceKeys.h",
     "nano:NanoRescueAsyncSurface.h",
     "nano:NanoRescueInput.h",
+    "nano:NanoRescueText.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -4508,6 +4537,12 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
+  "platform/linux/tests/storage_names_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/StorageNames.h"
+   ]
+  },
   "platform/linux/tests/syncthing_paths_test.cpp": {
    "includes": [
     "missing:SyncthingPathsRules.h",
@@ -4949,18 +4984,16 @@
   "rescue/nano_rescue.cpp": {
    "includes": [
     "android:binder/ProcessState.h",
-    "lib:freetype:ft2build.h",
     "nano:NanoAbxy.h",
     "nano:NanoAppSuspendClient.h",
-    "nano:NanoBidi.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
-    "nano:NanoI18n.h",
     "nano:NanoRescueAsyncSurface.h",
     "nano:NanoRescueCore.h",
     "nano:NanoRescueInput.h",
     "nano:NanoRescueProcs.h",
     "nano:NanoRescueShm.h",
+    "nano:NanoRescueText.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
@@ -6009,6 +6042,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoRescueShm.h"
+   ]
+  },
+  "test/unit/NanoRescueText_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoI18n.h",
+    "nano:NanoRescueText.h"
    ]
   },
   "test/unit/NanoRetroArchCmd_test.cpp": {
@@ -8330,6 +8370,17 @@
    ],
    "needs": {}
   },
+  "NanoRescueText.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests",
+    "nano-rescue"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
+  },
   "NanoRomSeed.cpp": {
    "modules": [
     "gammaos-nano",
@@ -8971,6 +9022,13 @@
     ]
    }
   },
+  "platform/firmware/StorageNames.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "platform/firmware/StorePaths.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9218,9 +9276,6 @@
    "needs": {
     "android": [
      "binder/ProcessState.h"
-    ],
-    "lib:freetype": [
-     "ft2build.h"
     ],
     "stub": [
      "binder/IBinder.h",
@@ -9727,6 +9782,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoRescueText_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoRetroArchCmd_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -10089,6 +10150,7 @@
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/StorageNames.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SyncthingPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

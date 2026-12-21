@@ -48,6 +48,8 @@ using nanoplat::SettingSource;
 // The Screen Orientation row and where Nano shows (display/Display.h's kHomeOrientationKey and
 // kShownKey; not included here, so the settings build without the display).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
+constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";   // the Accel module's (IIO-ACCEL)
+constexpr const char kHomeTurnKey[] = "sys.thimsy.display.home_turn";   // the Display's, shown
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";
 constexpr const char kShownPanel[] = "panel";
 
@@ -571,6 +573,34 @@ Resolved resolve(SettingSource source, const std::string& key, bool shaders, con
     return r;
 }
 
+// A published turn property's degrees, or -1 when it holds none of the four.
+int publishedTurn(const char* key) {
+    const std::string v = getProp(key);
+    return v == "0" ? 0 : v == "90" ? 90 : v == "180" ? 180 : v == "270" ? 270 : -1;
+}
+
+// The turn a Screen Orientation value gives the home at Nano's next start: a fixed choice's,
+// or Auto's from the Accel module's last stable reading (IIO-ACCEL; Landscape until it
+// publishes one), as display/Display.cpp applies it.
+int homeTurnNext(const std::string& token) {
+    if (token != "auto") return android::canvasturn::homeTurnFor(token);
+    const int accel = publishedTurn(kAccelTurnKey);
+    return accel >= 0 ? accel : 0;
+}
+
+// The turn the home actually shows now, for the restart a write owes: the Display's
+// published home_turn, not the turn the row stored before the write would give. Under Auto
+// the two differ while Accel holds its restart back (its cooldown, a game or monitor
+// holding the screen, sleep): the stable turn has moved and the home has not, so picking
+// that same turn fixed must still restart, or nothing ever turns the home (the module has
+// stopped acting once the row leaves Auto). A fixed row changed behind Nano's back (a
+// restored backup) is the same gap. Unpublished (no splash yet) falls back to the old
+// row's turn.
+int homeTurnShown(const std::string& oldToken) {
+    const int shown = publishedTurn(kHomeTurnKey);
+    return shown >= 0 ? shown : homeTurnNext(oldToken);
+}
+
 class LinuxSettings : public nanoplat::Settings {
  public:
     LinuxSettings(nanoplat::SystemActions* radios, RestartHome restartHome)
@@ -604,7 +634,7 @@ class LinuxSettings : public nanoplat::Settings {
             return false;
         }
         const bool homeOrientation = source == SettingSource::kProp && key == kHomeOrientationKey;
-        const int turnBefore = homeOrientation ? android::canvasturn::homeTurnFor(getProp(r.store.c_str())) : 0;
+        const int turnBefore = homeOrientation ? homeTurnShown(getProp(r.store.c_str())) : 0;
         std::string stored;
         if (!encode(r.encoding, value, &stored)) {
             ALOGW("settings: %s %s: not a value it takes (%zu bytes); the write does nothing", sourceName(source),
@@ -616,7 +646,7 @@ class LinuxSettings : public nanoplat::Settings {
                   value.size());
             return false;
         }
-        if (homeOrientation) restartForTurn(turnBefore, android::canvasturn::homeTurnFor(stored));
+        if (homeOrientation) restartForTurn(turnBefore, homeTurnNext(stored));
         return true;
     }
 

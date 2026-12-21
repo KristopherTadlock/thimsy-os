@@ -123,6 +123,16 @@ class YabaSanshiro2Patches(util.TestCase):
             self.assertTrue(name.startswith(f"{i:04d}-"), name)
             self.assertTrue(name.endswith((".patch", ".sh")), name)
 
+    def test_build_sh_accepts_every_series_name(self):
+        # build.sh refuses a series entry that is not NNNN-<slug>.patch/.sh before
+        # applying anything; every name the real series lists must pass that
+        # check (a slug may hold "_": 0002-memory-ww_check-... does), while
+        # a path out of the folder still may not.
+        self.assertIn("*[!a-z0-9_-]*", build_sh())
+        self.assertNotIn("*[!a-z0-9-]*", build_sh())
+        for name, _ in series():
+            self.assertRegex(name, r"^\d{4}-[a-z0-9][a-z0-9_-]*\.(patch|sh)$", name)
+
     def test_patch_scripts_fail_when_the_source_is_not_what_they_expect(self):
         for name, _ in series():
             body = read("patches", name)

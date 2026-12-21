@@ -5,7 +5,8 @@
 #
 #   make check          check-bundle and check-front (no glslang needed)
 #   make check-bundle     test 12.3: ShadeBundle.h's writer against its parser, ShadeBundle.h and
-#                       GlobalShaderModel.h also compiled as C11; reads the shipped format-1 built-ins
+#                       GlobalShaderModel.h also compiled as C11; reads the shipped format-1 built-ins.
+#                       And test 12.7: the per-preset override file (9.6) in GlobalShaderModel.h
 #   make check-front      tests 12.1 and 12.6 and the semantic table, over in-memory files
 #   make check-tool     the tool end to end with the host's glslang and SPIRV-Cross (TOOL_LIBS)
 #   make check-corpus   test 12.2: CORPUS=<RetroArch's slang shaders> (the list: corpus/expected.tsv)
@@ -87,7 +88,8 @@ $(O)/test/ShadeBundle_c11.o: $(TESTS)/ShadeBundle_c11.c | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) -std=c11 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes $(ASAN) -I$(NANO) -c $< -o $@
 
-$(O)/bin/shade_bundle_tests: $(O)/test/ShadeBundle_test.o $(O)/test/ShadeBundle_c11.o | guard
+$(O)/bin/shade_bundle_tests: $(O)/test/ShadeBundle_test.o $(O)/test/ShaderOverride_test.o \
+		$(O)/test/ShadeBundle_c11.o | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(ASAN) $^ -o $@
 

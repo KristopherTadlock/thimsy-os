@@ -19,12 +19,12 @@
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoI18n.h"
-#include "NanoLaunch.h"        // shellQuote, isValidPackageName
+#include "NanoLaunch.h"        // isValidPackageName
 #include "NanoMenuStrings.h"   // nanoGetLocale (the cache rebakes per language)
 #include "NanoMenuUtils.h"     // setLaunchRomPath
 #include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"      // Cap::CpuProfiles and Cap::MouseMode gate two tiles
-#include "platform/seams/Apps.h"         // the bottom app's stop (CU-W40-C1)
+#include "platform/seams/Apps.h"         // the bottom app's stop and launches (CU-W40-C1)
 #include "platform/seams/ControlCenter.h" // volume, backlights, screenshot (CU-DUAL-PANEL-6)
 #include "platform/seams/SecondScreen.h"   // the bottom panel where the platform lights it (CU-DUAL-PANEL-7)
 #include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
@@ -1084,10 +1084,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
             // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
             // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
             property_set("sys.gammaos.nano.killing", "1");
-            std::string c;
-            if (!cur.empty() && cur != pkg) c += "am force-stop " + nanolaunch::shellQuote(cur) + " 2>/dev/null; ";
-            c += "monkey -p " + nanolaunch::shellQuote(pkg) + " -c android.intent.category.LAUNCHER 1 2>/dev/null";
-            (void)system(c.c_str());
+            nanoseam::apps::launchReplacing(cur, pkg);   // stop the old app, start this one (Apps.h)
             for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
             property_set("sys.gammaos.nano.killing", "0");
         }).detach();
@@ -1138,13 +1135,7 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
                 // dual-stack app cannot make the framework raise home in the gap before the new app
                 // registers. Cleared once the new app is the resolved foreground.
                 property_set("sys.gammaos.nano.killing", "1");
-                std::string c = "am force-stop " + nanolaunch::shellQuote(cur) + " 2>/dev/null; ";
-                c += "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
-                     "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(pkg) + " 2>/dev/null | tail -1); ";
-                char amc[160];
-                snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", td);
-                c += amc;
-                (void)system(c.c_str());
+                nanoseam::apps::launchOnDisplay(cur, pkg, td);   // stop the dual-stack app, start on top
                 for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
                 property_set("sys.gammaos.nano.killing", "0");
             }).detach();
@@ -1168,14 +1159,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
     (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
     mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
 
-    std::string c;
-    if (!prev.empty() && prev != pkg) c += "am force-stop " + nanolaunch::shellQuote(prev) + " 2>/dev/null; ";   // close the old one
-    c += "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
-         "-c android.intent.category.LAUNCHER " + nanolaunch::shellQuote(pkg) + " 2>/dev/null | tail -1); ";
-    char amc[160];
-    snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", bd);
-    c += amc;
-    std::thread([c]{ system(c.c_str()); }).detach();
+    // Close the old bottom app and start this one on the bottom display (Apps.h).
+    std::thread([prev, pkg, bd]{ nanoseam::apps::launchOnDisplay(prev, pkg, bd); }).detach();
 }
 
 // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
@@ -1205,18 +1190,11 @@ void NanoMenu::ccPollBottomAppExit() {
     uint32_t gen = mCcBottomGen.load(std::memory_order_acquire);
     NanoMenu* self = this;
     std::thread([self, pkg, gen]{
-        // One dumpsys, two greps; exit 0 == still present, non-zero == gone this poll.
-        std::string cmd =
-            "D=$(dumpsys activity activities 2>/dev/null); "
-            "echo \"$D\" | grep -F " + nanolaunch::shellQuote(":" + pkg + " ") + " | grep -q 'visible=true' && exit 0; "
-            "echo \"$D\" | grep -E 'ResumedActivity|topResumedActivity|Resumed:' | grep -qF " +
-            nanolaunch::shellQuote(" " + pkg + "/") + " && exit 0; "
-            "exit 1";
-        int rc = system(cmd.c_str());
+        const bool present = nanoseam::apps::appPresent(pkg);   // Apps.h: visible task or resumed
         // Drop the result if the launch instance changed while we were polling (app was torn down and/or
         // a different app relaunched) - otherwise a stale "gone" would fire on a live app.
         if (self->mCcBottomGen.load(std::memory_order_acquire) == gen) {
-            if (rc == 0) {
+            if (present) {
                 self->mCcBottomGoneStreak.store(0, std::memory_order_release);   // present -> reset debounce
             } else {
                 int s = self->mCcBottomGoneStreak.fetch_add(1, std::memory_order_acq_rel) + 1;

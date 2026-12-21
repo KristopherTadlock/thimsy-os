@@ -23,7 +23,11 @@
 # Actions: start, stop, and "password" (thimsy-ssh-passwd: the shadow again,
 # with the hash now on the card, if SSH runs). One at a time, under
 # /run/thimsy/ssh.lock (flock on fd 9, which tcpsvd is started without). A
-# pidfile is trusted only while its process runs and is tcpsvd
+# ssh/ is root's own folder (0700), made by S00base before Nano runs
+# and checked here again: in the config folder, which Nano's user may
+# write (1770), a link planted at ssh/ would take the host key
+# dropbearkey writes, and the chmod, into a folder of nano's.
+# A pidfile is trusted only while its process runs and is tcpsvd
 # (/proc/PID/comm). Stopping ends the listener; sessions already open stay.
 # A tcpsvd that cannot listen (port 22 taken) exits at once: start then
 # undoes the shadow and fails.
@@ -235,9 +239,13 @@ start)
 		thimsy_warn $TAG "SSH is on, but tcpsvd is not on this image"
 		exit 1
 	fi
+	mkdir -p "$SSH_DIR" 2>/dev/null
+	if ! thimsy_own_dir "$SSH_DIR"; then
+		thimsy_warn $TAG "${SSH_DIR#"$R"} is not root's own folder: SSH is off"
+		exit 1
+	fi
+	chmod 0700 "$SSH_DIR" && chmod g-s "$SSH_DIR"
 	if [ ! -s "$KEY" ]; then
-		mkdir -p "$SSH_DIR"
-		chmod 0700 "$SSH_DIR"
 		"$DROPBEARKEY" -t ed25519 -f "$KEY" > /dev/null 2>&1 9>&- || {
 			thimsy_warn $TAG "no host key"
 			exit 1

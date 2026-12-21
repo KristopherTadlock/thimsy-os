@@ -13,7 +13,6 @@ import os
 from tests import util
 from tests.unit import test_nano_units as units
 
-PATCH = units.PATCH
 
 
 def body(text, signature):
@@ -24,7 +23,7 @@ def body(text, signature):
 class Armsx2SdSettings(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         cls.move, cls.files, cls.filesh, cls.job, cls.jobh = units.nano_sources(
             ["NanoSdMove.cpp", "NanoAppFiles.cpp", "NanoAppFiles.h", "NanoFileJob.cpp", "NanoFileJob.h"], patch)
         for text in (cls.move, cls.files, cls.filesh, cls.job, cls.jobh):

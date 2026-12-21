@@ -708,8 +708,10 @@ void Router::followGame() {
     hot_.setStage(!stagePid.empty());
     asleep_ = host_->get(pp::kPowerStateKey) == "sleeping";
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
-    // Dock wake: under a game only; at the home Nano's sleep loop reads the buttons itself.
-    const bool armed = DockWake::armedFrom(host_->get(pp::kDockIdleKey), !launch.empty());
+    // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
+    // itself (core/DockWake.h).
+    const bool armed = DockWake::armedFrom(host_->get(pp::kDockIdleKey), !launch.empty(),
+                                           host_->get(pp::kNanoScreenOffKey) == "1");
     if (armed != dockWake_.armed()) {
         host_->route(armed ? "docked and asleep: a controller's button will wake the device"
                            : "dock wake off");
@@ -764,71 +766,83 @@ std::string Router::padIdentity(int player) const {
 
 void Router::runActions() {
     // The hotkey layer's state changes no key brought (a game started or ended, the menu opened, a
-    // pad went): the function button's state among them (Chords::tick).
-    chords_.tick(now_, &actions_);
-    std::vector<ChordAction> acts;
-    acts.swap(actions_);
-    for (const ChordAction& a : acts) {
-        const int player = a.controller == Chords::kBuiltIn ? Players::kBuiltIn : a.controller;
-        host_->chord(a, player);
-        switch (a.kind) {
-            case ChordAction::Kind::Summon:
-                // The menu opens: every tap client (the overlay) holds a lease, so intercept is on
-                // before the summon record goes out (overlay.md 4.4, Summon 1). With no client the
-                // game keeps its pad: nothing would give it back. The holds go in setIntercept; with
-                // no client the game still has its keys, and a running sequence goes on.
-                for (int c : tapClients_) leases_.insert(c);
-                if (!leases_.empty()) setIntercept(true);
-                // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
-                if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(player).substr(0, 91));
-                host_->set(pp::kSummonKey, std::to_string(a.summon));
-                host_->set(pp::kShowOverlayKey, "1");
-                host_->summonTap(player, a.summon, ++summonSeq_);
-                break;
-            case ChordAction::Kind::Hotkey:
-                // The profile's action for the game that runs (overlay.md 5.2).
-                hot_.run(a.hotkey, now_, &hotOut_);
-                break;
-            case ChordAction::Kind::Quit:
-                // The profile's quit: exit (the stage's close, with the session's quit-game as the
-                // fallback without a stage) for most, the emulator's own quit key then exit for some.
-                hot_.run("quit", now_, &hotOut_);
-                break;
-            case ChordAction::Kind::Emergency:
-                // The 10 s hold: every lease dropped, so the pad goes back to the game whatever the
-                // menu does, and the stage resets the overlay as its watchdog would (overlay.md 5.3).
-                leases_.clear();
-                setIntercept(false);
-                if (!host_->get(pp::kStagePidKey).empty() && !host_->stage("overlay-reset")) {
-                    host_->route("overlay-reset: the stage did not answer");
-                }
-                break;
-            case ChordAction::Kind::Shader:
-                // Function + Select: the global shader's switch, off the input thread on the device
-                // (RouterHost::toggleShader).
-                host_->toggleShader();
-                break;
-            case ChordAction::Kind::Back:
-                // Back let go on its own over a game (it acts on release): its press and release now,
-                // on Thimsy Gamepad, which carries the built-in pad's Back (core/PadSpec.h).
-                if (a.key >= 0) {
-                    const uint16_t code = static_cast<uint16_t>(a.key);
-                    emitPad({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0},
-                                      OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
-                }
-                break;
-            case ChordAction::Kind::Function:
-                // The function button's state, for the session's function + Volume (C-9b).
-                host_->set(pp::kFnKey, a.down ? "1" : "0");
-                break;
-            case ChordAction::Kind::Menu:
-                // No Nano menu over this game: the profile's own "menu" action (RetroArch's
-                // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
-                hot_.run("menu", now_, &hotOut_);
-                break;
-            case ChordAction::Kind::GoHome:
-                goHome(a.quitSent);
-                break;
+    // pad went): the function button's state and its clean hold among them (Chords::tick). A summon
+    // or the emergency below moves the intercept lease, which ends a clean hold in Chords; the loop
+    // ticks again so its end (fn_hold "0") goes out in this same pass, not at the next key or timer
+    // -- thimsy-rescue must never time a hold a summon already answered. It ends: a tick at one
+    // instant spends each deadline once, and the states it publishes only settle.
+    for (;;) {
+        chords_.tick(now_, &actions_);
+        if (actions_.empty()) break;
+        std::vector<ChordAction> acts;
+        acts.swap(actions_);
+        for (const ChordAction& a : acts) {
+            const int player = a.controller == Chords::kBuiltIn ? Players::kBuiltIn : a.controller;
+            host_->chord(a, player);
+            switch (a.kind) {
+                case ChordAction::Kind::Summon:
+                    // The menu opens: every tap client (the overlay) holds a lease, so intercept is on
+                    // before the summon record goes out (overlay.md 4.4, Summon 1). With no client the
+                    // game keeps its pad: nothing would give it back. The holds go in setIntercept; with
+                    // no client the game still has its keys, and a running sequence goes on.
+                    for (int c : tapClients_) leases_.insert(c);
+                    if (!leases_.empty()) setIntercept(true);
+                    // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
+                    if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(player).substr(0, 91));
+                    host_->set(pp::kSummonKey, std::to_string(a.summon));
+                    host_->set(pp::kShowOverlayKey, "1");
+                    host_->summonTap(player, a.summon, ++summonSeq_);
+                    break;
+                case ChordAction::Kind::Hotkey:
+                    // The profile's action for the game that runs (overlay.md 5.2).
+                    hot_.run(a.hotkey, now_, &hotOut_);
+                    break;
+                case ChordAction::Kind::Quit:
+                    // The profile's quit: exit (the stage's close, with the session's quit-game as the
+                    // fallback without a stage) for most, the emulator's own quit key then exit for some.
+                    hot_.run("quit", now_, &hotOut_);
+                    break;
+                case ChordAction::Kind::Emergency:
+                    // The 10 s hold: every lease dropped, so the pad goes back to the game whatever the
+                    // menu does, and the stage resets the overlay as its watchdog would (overlay.md 5.3).
+                    leases_.clear();
+                    setIntercept(false);
+                    if (!host_->get(pp::kStagePidKey).empty() && !host_->stage("overlay-reset")) {
+                        host_->route("overlay-reset: the stage did not answer");
+                    }
+                    break;
+                case ChordAction::Kind::Shader:
+                    // Function + Select: the global shader's switch, off the input thread on the device
+                    // (RouterHost::toggleShader).
+                    host_->toggleShader();
+                    break;
+                case ChordAction::Kind::Back:
+                    // Back let go on its own over a game (it acts on release): its press and release now,
+                    // on Thimsy Gamepad, which carries the built-in pad's Back (core/PadSpec.h).
+                    if (a.key >= 0) {
+                        const uint16_t code = static_cast<uint16_t>(a.key);
+                        emitPad({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0},
+                                          OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+                    }
+                    break;
+                case ChordAction::Kind::Function:
+                    // The function button's state, for the session's function + Volume (C-9b).
+                    host_->set(pp::kFnKey, a.down ? "1" : "0");
+                    break;
+                case ChordAction::Kind::FunctionHold:
+                    // The clean hold's start, for thimsy-rescue's no-summon take-over (PLAN D5,
+                    // CU-W40-D13-4): the CLOCK_MONOTONIC ms it began, "0" when it ends.
+                    host_->set(pp::kFnHoldKey, a.down ? pp::fnHoldValue(a.holdSinceMs) : "0");
+                    break;
+                case ChordAction::Kind::Menu:
+                    // No Nano menu over this game: the profile's own "menu" action (RetroArch's
+                    // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
+                    hot_.run("menu", now_, &hotOut_);
+                    break;
+                case ChordAction::Kind::GoHome:
+                    goHome(a.quitSent);
+                    break;
+            }
         }
     }
     runButtonActions();

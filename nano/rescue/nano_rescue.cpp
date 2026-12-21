@@ -34,7 +34,8 @@
 //     own processes (NanoRescueProcs.h) only when a close gets no answer, init's sys.powerctl and
 //     ctl.restart.
 //   - Text: FreeType from the XMB and system fonts, loaded into locked memory at start-up, with
-//     Nano's translations (NanoI18n); the built-in bitmap font when that fails.
+//     Nano's translations (NanoRescueText.h, shared with thimsy-rescue); the built-in
+//     bitmap font when that fails.
 //
 // It runs SCHED_FIFO with all its memory locked, so a stalled, swapping system cannot starve it.
 
@@ -86,20 +87,16 @@
 #include <ui/DisplayState.h>
 #include <utils/Log.h>
 
-#include <ft2build.h>
-#include FT_FREETYPE_H
-
 #include "NanoAbxy.h"
 #include "NanoAppSuspendClient.h"
-#include "NanoBidi.h"
 #include "NanoDeviceKeys.h"
 #include "NanoDisplayTargetSf.h"
-#include "NanoI18n.h"
 #include "NanoRescueAsyncSurface.h"
 #include "NanoRescueCore.h"
 #include "NanoRescueInput.h"
 #include "NanoRescueProcs.h"
 #include "NanoRescueShm.h"
+#include "NanoRescueText.h"
 
 using namespace android;
 using android::base::GetProperty;
@@ -115,171 +112,6 @@ int64_t monoMs() {
 bool propBool(const char* key) { return property_get_bool(key, false); }
 void setProp(const char* key, const char* value) {
     if (property_set(key, value) != 0) ALOGW("setprop %s %s failed", key, value);
-}
-
-// ---- Text -----------------------------------------------------------------------------------------
-
-// FreeType over fonts read into memory at start-up (locked with the rest: nothing is read from disk
-// while a game has the system stalled). A code point is drawn from the first face that has it.
-class FreeTypeText : public nanoraster::TextRasterizer {
-public:
-    ~FreeTypeText() override { unload(); }
-
-    // The fonts for the locale's language (lang: "en", "ja", "zh-tw", ...). false: none loaded.
-    bool load(const std::string& lang) {
-        unload();
-        if (FT_Init_FreeType(&mLib) != 0) {
-            mLib = nullptr;
-            return false;
-        }
-        addFace("/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", 0);
-        addFace("/system/fonts/Roboto-Regular.ttf", 0);
-        const std::string l = lang.substr(0, 2);
-        // NotoSansCJK-Regular.ttc: 0 JP, 1 KR, 2 SC, 3 TC.
-        if (l == "ja") addFace("/system/fonts/NotoSansCJK-Regular.ttc", 0);
-        else if (l == "ko") addFace("/system/fonts/NotoSansCJK-Regular.ttc", 1);
-        else if (lang == "zh-tw") addFace("/system/fonts/NotoSansCJK-Regular.ttc", 3);
-        else if (l == "zh") addFace("/system/fonts/NotoSansCJK-Regular.ttc", 2);
-        else if (l == "ar") addFace("/system/fonts/NotoNaskhArabic-Regular.ttf", 0);
-        else if (l == "he") addFace("/system/fonts/NotoSansHebrew-Regular.ttf", 0);
-        else if (l == "th") addFace("/system/fonts/NotoSansThai-Regular.ttf", 0);
-        ALOGI("text: %zu font(s) for %s", mFaces.size(), lang.c_str());
-        return !mFaces.empty();
-    }
-
-    nanoraster::AlphaImage render(const std::string& utf8, int pxHeight) override {
-        nanoraster::AlphaImage img;
-        if (mFaces.empty() || pxHeight <= 0) return mBitmap.render(utf8, pxHeight);
-        const std::u32string cps = nanoraster::decodeUtf8(visual(utf8));
-        img.w = std::max(1, advance(cps, pxHeight));
-        img.h = pxHeight;
-        img.a.assign((size_t)img.w * img.h, 0);
-        const int baseline = pxHeight * 12 / 16;
-        int pen = 0;
-        for (char32_t cp : cps) {
-            FT_Face f = faceFor(cp);
-            setSize(f, pxHeight);
-            if (FT_Load_Char(f, cp, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT) != 0) continue;
-            const FT_GlyphSlot g = f->glyph;
-            const FT_Bitmap& b = g->bitmap;
-            if (b.pixel_mode == FT_PIXEL_MODE_GRAY) {
-                for (unsigned y = 0; y < b.rows; y++) {
-                    const int py = baseline - g->bitmap_top + (int)y;
-                    if (py < 0 || py >= img.h) continue;
-                    for (unsigned x = 0; x < b.width; x++) {
-                        const int px = pen + g->bitmap_left + (int)x;
-                        if (px < 0 || px >= img.w) continue;
-                        uint8_t& d = img.a[(size_t)py * img.w + px];
-                        const uint8_t s = b.buffer[(int)y * b.pitch + (int)x];
-                        if (s > d) d = s;
-                    }
-                }
-            }
-            pen += (int)(g->advance.x >> 6);
-        }
-        return img;
-    }
-
-    int measure(const std::string& utf8, int pxHeight) override {
-        if (mFaces.empty() || pxHeight <= 0) return mBitmap.measure(utf8, pxHeight);
-        return advance(nanoraster::decodeUtf8(visual(utf8)), pxHeight);
-    }
-
-private:
-    struct Face {
-        std::vector<uint8_t> data;
-        FT_Face face = nullptr;
-        int size = 0;
-    };
-
-    void addFace(const char* path, int index) {
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return;
-        auto f = std::make_unique<Face>();
-        f->data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        if (f->data.empty() ||
-            FT_New_Memory_Face(mLib, f->data.data(), (FT_Long)f->data.size(), index, &f->face) != 0) {
-            ALOGW("text: cannot load %s", path);
-            return;
-        }
-        mFaces.push_back(std::move(f));
-    }
-
-    void unload() {
-        for (auto& f : mFaces) FT_Done_Face(f->face);
-        mFaces.clear();
-        if (mLib) FT_Done_FreeType(mLib);
-        mLib = nullptr;
-    }
-
-    static std::string visual(const std::string& s) {
-        return nanoTextHasRtl(s.c_str()) ? nanoBidiVisual(s) : s;
-    }
-
-    FT_Face faceFor(char32_t cp) {
-        for (auto& f : mFaces)
-            if (FT_Get_Char_Index(f->face, cp) != 0) return f->face;
-        return mFaces.front()->face;
-    }
-
-    void setSize(FT_Face face, int pxHeight) {
-        for (auto& f : mFaces) {
-            if (f->face != face) continue;
-            if (f->size != pxHeight) {
-                FT_Set_Pixel_Sizes(face, 0, std::max(1, pxHeight * 13 / 16));
-                f->size = pxHeight;
-            }
-            return;
-        }
-    }
-
-    int advance(const std::u32string& cps, int pxHeight) {
-        int w = 0;
-        for (char32_t cp : cps) {
-            FT_Face f = faceFor(cp);
-            setSize(f, pxHeight);
-            if (FT_Load_Char(f, cp, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) == 0) w += (int)(f->glyph->advance.x >> 6);
-        }
-        return w;
-    }
-
-    FT_Library mLib = nullptr;
-    std::vector<std::unique_ptr<Face>> mFaces;
-    nanoraster::BitmapText mBitmap;
-};
-
-// Either FreeType or the bitmap font, swapped on a locale change.
-class Text : public nanoraster::TextRasterizer {
-public:
-    void load(const std::string& lang) { mFt = mFreeType.load(lang); }
-    nanoraster::AlphaImage render(const std::string& s, int px) override {
-        return mFt ? mFreeType.render(s, px) : mBitmap.render(s, px);
-    }
-    int measure(const std::string& s, int px) override {
-        return mFt ? mFreeType.measure(s, px) : mBitmap.measure(s, px);
-    }
-    // The bitmap font has Latin-1 only: English strings with it.
-    bool translatable() const { return mFt; }
-
-private:
-    FreeTypeText mFreeType;
-    nanoraster::BitmapText mBitmap;
-    bool mFt = false;
-};
-
-// persist.sys.locale to Nano's translation file code (nanoInitLocaleFromSystem's rule).
-std::string localeCode() {
-    const std::string loc = GetProperty("persist.sys.locale", "en-US");
-    std::string lang = loc.substr(0, loc.find('-'));
-    for (char& c : lang) c = (char)tolower((unsigned char)c);
-    if (lang == "iw") lang = "he";
-    if (lang == "no") lang = "nb";
-    if (lang == "zh") {
-        const bool tw = loc.find("TW") != std::string::npos || loc.find("HK") != std::string::npos ||
-                        loc.find("Hant") != std::string::npos;
-        return tw ? "zh-tw" : "zh-cn";
-    }
-    return lang.empty() ? "en" : lang;
 }
 
 // ---- Surface --------------------------------------------------------------------------------------
@@ -924,10 +756,9 @@ int main() {
     ProcessState::self()->setThreadPoolMaxThreadCount(2);
     ProcessState::self()->startThreadPool();
 
-    std::string lang = localeCode();
-    i18nLoad(lang.c_str());
-    Text text;
-    text.load(lang);
+    nanorescuetext::Text text;
+    const std::string lang = nanorescuetext::loadLocale(text, GetProperty("persist.sys.locale", "en-US"));
+    ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
 
     SfBackend backend;
     while (!backend.init()) sleep(2);
@@ -944,9 +775,8 @@ int main() {
     DeviceEnv env(inputState, packages);
     DeviceActions actions(packages);
     MonoClock clock;
-    nanorescuecore::Core core(clock, surface, env, actions, text, [&text](const char* key) {
-        return text.translatable() ? std::string(trDyn(key)) : std::string(key);
-    });
+    nanorescuecore::Core core(clock, surface, env, actions, text,
+                              [&text](const char* key) { return text.translate(key); });
 
     const int ep = epoll_create1(EPOLL_CLOEXEC);
     const int propFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -1031,9 +861,8 @@ int main() {
             const std::string loc = GetProperty("persist.sys.locale", "");
             if (loc != lastLocale) {
                 lastLocale = loc;
-                lang = localeCode();
-                i18nLoad(lang.c_str());
-                text.load(lang);
+                const std::string lang = nanorescuetext::loadLocale(text, loc);
+                ALOGI("text: %zu font(s) for %s", text.faceCount(), lang.c_str());
             }
         }
     }
