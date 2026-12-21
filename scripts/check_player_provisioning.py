@@ -628,12 +628,24 @@ def check_multitap(root):
         return fail("multitap table/adapters unreadable: %s" % e)
     counts = {}
     seen = set()
+    seen_rows = set()
     for row in table.get("games", []):
         counts[row["system"]] = counts.get(row["system"], 0) + 1
         key = (row["core"], row["game"], bool(row["remap"]), bool(row["options"]))
         if key in seen:
             bad += fail("multitap: duplicate file for %r" % (key,))
         seen.add(key)
+        row_key = (row["system"], row["core"], row["game"])
+        if row_key in seen_rows:
+            bad += fail("multitap: duplicate row for %r" % (row_key,))
+        seen_rows.add(row_key)
+        # The Nano writer skips (and now fails on) names it cannot write
+        # as a file name; the shipped table must contain none.
+        for name in (row["core"], row["game"]):
+            if (not name or name in (".", "..") or name.startswith(".")
+                    or "/" in name or "\\" in name
+                    or any(ord(c) < 0x20 for c in name)):
+                bad += fail("multitap: unwritable name %r" % (name,))
         spec = systems.get(row["system"])
         if spec is None or spec["core"] != row["core"] or row["users"] < 3:
             bad += fail("multitap: bad row %r" % (row,))
@@ -643,7 +655,13 @@ def check_multitap(root):
         want = max(variants, key=lambda v: v["min_users"]) if variants else None
         if want is None or row["remap"] != want["remap"] or row["options"] != want["options"]:
             bad += fail("multitap: row disagrees with adapters.json %r" % (row,))
-    for system, cov in table.get("coverage", {}).items():
+    coverage = table.get("coverage", {})
+    if set(coverage) != set(systems):
+        bad += fail("multitap: coverage systems %r, adapters %r"
+                    % (sorted(coverage), sorted(systems)))
+    for system, cov in coverage.items():
+        if "excluded" in cov and (cov["rows"] or counts.get(system, 0)):
+            bad += fail("multitap: excluded %s has rows" % system)
         if cov["rows"] != counts.get(system, 0):
             bad += fail("multitap: coverage %s says %d rows, table has %d"
                         % (system, cov["rows"], counts.get(system, 0)))

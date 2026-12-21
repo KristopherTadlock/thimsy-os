@@ -55,7 +55,7 @@ int main() {
     CHECK(classifyPlayer("gpio-keys/input0", false, false) == 0);   // power/volume/gpio
     CHECK(classifyPlayer("usb-x/input1", false, false) == 0);       // a keyboard
     CHECK(classifyPlayer("usb-x/input2", true, false) == 0);        // touch: axes, no pad key
-    CHECK(classifyPlayer("usb-x/input3", false, true) == 0);        // keys, no axes
+    CHECK(classifyPlayer("usb-x/input3", false, true) == -1);       // digital-only pad: pad keys, no axes
     // Menu allowance: slot >= 2 never; raw pad only with no slot (Q18/T-N35).
     CHECK(menuEventAllowed(1, true));
     CHECK(menuEventAllowed(0, true));

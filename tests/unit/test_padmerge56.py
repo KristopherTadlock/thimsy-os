@@ -301,6 +301,14 @@ int main(int, char** argv) {
         self.assertNotIn("DEFERRED", yaba_patch)
         # The pinned source has onGenericMotionEvent, no dispatch override.
         self.assertIn("onGenericMotionEvent", yaba_patch)
+        # Round-1 review: mask equality (SOURCE_KEYBOARD shares the class
+        # bit with SOURCE_GAMEPAD), held releases always pass, and the
+        # synthetic release keeps the held key's own source.
+        self.assertIn("SOURCE_GAMEPAD ==", yaba_patch)
+        self.assertIn("SOURCE_JOYSTICK ==", yaba_patch)
+        self.assertNotIn("SOURCE_GAMEPAD !=", yaba_patch)
+        self.assertIn("thimsyHeld", yaba_patch)
+        self.assertIn("FLAG_FROM_SYSTEM, source", yaba_patch)
         self.assertIn("THIMSY_BUILD=8", (ROOT / "tools/yabasanshiro2/build.sh").read_text())
         added = (ROOT / "mods/added-apps.txt").read_text()
         self.assertIn("thimsy3", added)
@@ -407,6 +415,69 @@ int main(int, char** argv) {
                          'controller\'s face buttons by position: the bottom '
                          'button is A, as on an Xbox controller. ABXY Swap swaps '
                          'A with B and X with Y on every controller.',
+                         self.patch)
+
+    def test_inner_patch_hunk_counts(self):
+        # Round-1 review: a corrupt inner hunk (NanoExtPads_test.cpp was
+        # "@@ -0,1 +0,199 @@") makes git apply refuse the whole monolith.
+        # Every inner hunk's counts must match its body, and no section
+        # may carry a zero index line.
+        import re
+        self.assertNotIn("index 00000000000..00000000000", self.patch)
+        lines = self.patch.splitlines()
+        bad = []
+        i = 0
+        while i < len(lines):
+            m = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@",
+                         lines[i])
+            if not m:
+                i += 1
+                continue
+            want_old = int(m.group(2) or 1)
+            want_new = int(m.group(4) or 1)
+            old = new = 0
+            i += 1
+            while i < len(lines) and not lines[i].startswith("@@ -") \
+                    and not lines[i].startswith("diff --git "):
+                line = lines[i]
+                if line.startswith("+"):
+                    new += 1
+                elif line.startswith("-"):
+                    old += 1
+                elif line.startswith("\\"):
+                    pass
+                else:
+                    old += 1
+                    new += 1
+                i += 1
+                if old >= want_old and new >= want_new:
+                    break
+            if (old, new) != (want_old, want_new):
+                bad.append((lines[i - 1][:60], want_old, want_new, old, new))
+        self.assertEqual(bad, [])
+
+    def test_round1_review_wiring(self):
+        # Pins for integration fixes that cannot link on the host.
+        for needle in (
+                # Controller Enable: only "1" stored is on (section 14).
+                'return stored.empty() || stored == "1";',
+                "return nanoslots::enableOn(v);",
+                # EventHub stale slot matched by identifier while opening.
+                "thimsySlotFromPhys((*it)->identifier.location",
+                # FF scoping is explicit, never empty-means-all.
+                "if (mScoped && !mMemberFds.count(fd)) continue;",
+                # Waiting pads are published as waiting.
+                "pad.waiting = pad.player == 0;",
+                # Digital-only raw pads do not drive menus.
+                "return hasPadKey ? -1 : 0;",
+                # Runner session ack wait (section 7.8).
+                "did not acknowledge seq",
+                # Multitap deleted-stays-deleted + unsafe rows fail.
+                "migrationFiles(m.sidecar, \"ra-multitap-\")",
+                "unsafe multitap rows",
+        ):
+            self.assertIn(needle, self.patch, needle)
+        self.assertNotIn("!mMemberFds.empty() && !mMemberFds.count(fd)",
                          self.patch)
 
     def test_external_controllers_i18n_catalogues(self):

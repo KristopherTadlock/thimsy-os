@@ -101,6 +101,32 @@ class MultitapGenerator(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(coverage["pce"]["excluded"], "multitap always on")
 
+    def test_no_applicable_variant_refused(self):
+        # Round-1 review: a 3-user game with only a min_users 6 variant
+        # must not silently take that variant.
+        bad = {"snes": {"dat": "snes.dat", "core": "snes9x",
+                        "adapters": [{"min_users": 6,
+                                      "remap": {"input_libretro_device_p2": "257"},
+                                      "options": {}}]}}
+        with self.assertRaises(SystemExit):
+            gen.generate(str(self.db), bad)
+
+    def test_duplicate_min_users_refused(self):
+        bad = {"snes": {"dat": "snes.dat", "core": "snes9x",
+                        "adapters": [
+                            {"min_users": 3, "remap": {"a": "1"}, "options": {}},
+                            {"min_users": 3, "remap": {"b": "2"}, "options": {}}]}}
+        with self.assertRaises(SystemExit):
+            gen.generate(str(self.db), bad)
+
+    def test_description_fields_and_escapes(self):
+        # name/users inside a description string are not the entry's
+        # fields; \\ and \\" in a name unescape.
+        games = gen.dat_games(
+            'game (\n name "A\\\\B \\"C\\""\n users 4\n'
+            ' description "users 9 and name \\"Nope\\""\n)\n')
+        self.assertEqual(games, [('A\\B "C"', 4)])
+
     def test_unfilled_adapter_refused(self):
         bad = {"snes": {"dat": "snes.dat", "core": "snes9x", "adapter": {}}}
         with self.assertRaises(SystemExit):

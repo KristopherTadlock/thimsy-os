@@ -48,9 +48,11 @@ import sys
 # metadat/maxusers) and users N, in any order. Values may be quoted;
 # names may contain escaped quotes.
 GAME_RE = re.compile(r"\bgame\s*\(", re.S)
-NAME_RE = re.compile(r'\bname\s+"((?:[^"\\]|\\.)*)"')
-COMMENT_RE = re.compile(r'\bcomment\s+"((?:[^"\\]|\\.)*)"')
-USERS_RE = re.compile(r'\busers\s+"?(\d+)"?')
+# Fields at a line start only: a description string mentioning name/users
+# must not be read as the entry's fields.
+NAME_RE = re.compile(r'^\s*name\s+"((?:[^"\\]|\\.)*)"', re.M)
+COMMENT_RE = re.compile(r'^\s*comment\s+"((?:[^"\\]|\\.)*)"', re.M)
+USERS_RE = re.compile(r'^\s*users\s+"?(\d+)"?', re.M)
 
 
 def dat_games(text):
@@ -63,7 +65,8 @@ def dat_games(text):
         name = NAME_RE.search(entry) or COMMENT_RE.search(entry)
         users = USERS_RE.search(entry)
         if name and users:
-            out.append((name.group(1).replace('\\"', '"'), int(users.group(1))))
+            unescaped = name.group(1).replace("\\\\", "\x00").replace('\\"', '"').replace("\x00", "\\")
+            out.append((unescaped, int(users.group(1))))
     return out
 
 
@@ -72,6 +75,8 @@ def find_dat(database, filename):
     # basenames alone are ambiguous (the same system name appears in dat/,
     # metadat/ and metadat/maxusers/, and only some carry users).
     if "/" in filename:
+        if filename.startswith("/") or ".." in filename.split("/"):
+            raise SystemExit("%s: dat path escapes the database" % filename)
         path = os.path.join(database, filename)
         return path if os.path.isfile(path) else None
     matches = []
@@ -111,6 +116,10 @@ def variants_of(system, spec):
                     dict(sorted(remap.items())),
                     dict(sorted(options.items()))))
     out.sort(key=lambda v: v[0])
+    for a, b in zip(out, out[1:]):
+        if a[0] == b[0]:
+            raise SystemExit(
+                "%s: two adapter variants with min_users %d" % (system, a[0]))
     return out
 
 
@@ -137,9 +146,13 @@ def generate_with_coverage(database, adapters):
             games = dat_games(f.read())
         for name, users in games:
             if users >= 3:
-                _min, remap, options = max(
-                    (v for v in variants if v[0] <= users),
-                    key=lambda v: v[0], default=variants[0])
+                applicable = [v for v in variants if v[0] <= users]
+                if not applicable:
+                    raise SystemExit(
+                        "%s: %r has %d users but no adapter variant applies "
+                        "(lowest min_users %d); read the core first"
+                        % (system, name, users, variants[0][0]))
+                _min, remap, options = max(applicable, key=lambda v: v[0])
                 rows.append({
                     "system": system,
                     "core": spec["core"],

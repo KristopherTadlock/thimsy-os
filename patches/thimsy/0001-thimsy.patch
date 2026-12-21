@@ -5880,7 +5880,7 @@ new file mode 100644
 index 00000000000..94d1e211f33
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,203 @@
 +// gammapad gives apps the face buttons by position, as on an Xbox pad: a Nintendo-layout pad's (the
 +// built-in pad, which reports them by print) are swapped, and ABXY Swap
 +// (persist.gammaos.gamepad.abxy_swap) then swaps player 1's (padmerge56: players 2..16 always get
@@ -5962,7 +5962,10 @@ index 00000000000..94d1e211f33
 +    const int slot = slotFromPhys(phys);
 +    if (slot != 0) return slot;
 +    if (phys && strncmp(phys, "gammapad-", 9) == 0) return 0;   // Thimsy's own key devices
-+    return hasAbs && hasPadKey ? -1 : 0;
++    (void)hasAbs;
++    // Pad buttons alone make a raw pad: a digital-only pad (BTN_DPAD, no
++    // ABS_X/hat) must not drive menus while slots exist.
++    return hasPadKey ? -1 : 0;
 +}
 +
 +// Whether an event from a node of this class may drive a menu or a Thimsy hotkey: player 1
@@ -52017,7 +52020,7 @@ index 88e7cae6699..cc1f5e2680a 100644
  namespace android {
  // GammaOS: a std::thread started from the SCHED_FIFO 80 / nice -20 render thread
  // inherits that policy, priority and nice, and so does every process it then
-@@ -57,17 +60,46 @@ static inline void nanoThreadNormalPriority() {
+@@ -57,17 +60,47 @@ static inline void nanoThreadNormalPriority() {
  
  #include "NanoMenuSettingsTree.h"
  #include "NanoOsk.h"
@@ -52055,6 +52058,7 @@ index 88e7cae6699..cc1f5e2680a 100644
 +#include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 +#include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
 +#include "NanoExternalPads.h"  // External Controllers: gammapad list/assign/vibrate (player_slots_plan.md 10)
++#include "NanoSlots.h"   // padmerge56: Controller Enable/Merge readers (sections 13, 14)
 +#include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
  
  #include <ft2build.h>
@@ -59469,14 +59473,12 @@ index 4af4ff27eea..8aec909bd1c 100644
  
  namespace android {
  
-@@ -77,6 +87,12 @@ void NanoMenu::openInputDevices() {
+@@ -77,6 +87,10 @@ void NanoMenu::openInputDevices() {
          snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
          if (mOpenedDevices.count(entry->d_name)) continue;
          int fd = open(path, O_RDONLY | O_NONBLOCK);
 +        nanoabxy::forget(fd);
 +        nanotrig::forget(fd);
-+        mFdPlayer.erase(fd);
-+        if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
 +        mFdPlayer.erase(fd);
 +        if (fd >= 0) fdPlayer(fd);   // classify at open: player, for the menu filter
          if (fd >= 0) {
@@ -59531,12 +59533,14 @@ index 4af4ff27eea..8aec909bd1c 100644
                  close(*it);
                  it = mInputFds.erase(it);
                  continue;
-@@ -247,6 +278,8 @@ void NanoMenu::checkInputHotplug() {
+@@ -247,6 +278,10 @@ void NanoMenu::checkInputHotplug() {
          char path[PATH_MAX];
          snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
          int fd = open(path, O_RDONLY | O_NONBLOCK);
 +        nanoabxy::forget(fd);
 +        nanotrig::forget(fd);
++        mFdPlayer.erase(fd);   // a reused fd number is a new player
++        if (fd >= 0) fdPlayer(fd);   // classify at open, as the other paths do
          if (fd >= 0) {
              // Home-mode grab only; the overlay isolates via drop_input, not grab.
              if (android::base::GetBoolProperty("persist.gammaos.nano.grab_input", false)) {
@@ -61176,7 +61180,7 @@ index 4af4ff27eea..8aec909bd1c 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1912,24 +2804,135 @@ int NanoMenu::kbdCodeToCp(int code, bool shift) {
+@@ -1912,24 +2804,150 @@ int NanoMenu::kbdCodeToCp(int code, bool shift) {
      }
  }
  
@@ -61223,7 +61227,22 @@ index 4af4ff27eea..8aec909bd1c 100644
 +    mRunnerDevicesApplied = false;
 +    char cur[PROPERTY_VALUE_MAX] = {};
 +    property_get(nanoslots::kSessionProp, cur, "");
-+    property_set(nanoslots::kSessionProp, nanoslots::nextSessionValue(cur, runner).c_str());
++    const std::string value = nanoslots::nextSessionValue(cur, runner);
++    const int seq = nanoslots::sessionSeqOf(value);
++    property_set(nanoslots::kSessionProp, value.c_str());
++    // Wait up to 300 ms for gammapad to apply the session (the slots
++    // file's session line reaching our seq), then launch anyway
++    // (section 7.8): standby slots and the limit are in place before the
++    // runner reads pads.
++    const int64_t deadline = android::uptimeMillis() + 300;
++    while (android::uptimeMillis() < deadline) {
++        const nanoslots::Slots slots = nanoslots::parseSlots(
++                nanoslots::readTextFile(nanoslots::kSlotsFile));
++        if (slots.ok && slots.sessionSeq == seq) return;
++        usleep(5000);
++    }
++    ALOGW("runner session %s: gammapad did not acknowledge seq %d in 300 ms",
++          runner, seq);
 +}
 +
 +void NanoMenu::runnerSessionEnd() {
@@ -75658,7 +75677,7 @@ index c6a8e9c9dc1..a7280218515 100644
              c.items.push_back(makeDataItem(&dc.items[ii], catHidePrefix));
          }
          if (strcmp(dc.id, "game") == 0)     gameCatRuntimeIdx     = (int)mPs3Cats.size();
-@@ -1787,6 +1891,603 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
+@@ -1787,6 +1891,615 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
      }
  }
  
@@ -75874,11 +75893,12 @@ index c6a8e9c9dc1..a7280218515 100644
 +}
 +
 +bool NanoMenu::extPadsEnableOn() const {
-+    // Controller Enable's on-by-default-where-unset is phase 6 (Q1/Q2); an
-+    // explicit Off is the note row (Q18), anything else lists controllers.
++    // Q1/Q2, section 14: on where unset, any stored value other than "1"
++    // is Off (the gammapad.rc/EventHub test), so this screen never lists
++    // controllers gammapad is not numbering.
 +    const std::string v =
 +        readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.enable", "");
-+    return v != "0" && v != "false";
++    return nanoslots::enableOn(v);
 +}
 +
 +bool NanoMenu::extPadsRead() {
@@ -75993,8 +76013,11 @@ index c6a8e9c9dc1..a7280218515 100644
 +        if (player == 0) {  // Automatic: lowest free now, manual mark dropped
 +            bool taken[extpads::kMaxPlayers + 1] = {};
 +            for (const extpads::Pad& q : mExtPads)
-+                if (q.id != id && q.player >= 1 && q.player <= extpads::kMaxPlayers)
++                if (!q.builtIn && q.id != id && q.player >= 1 &&
++                    q.player <= extpads::kMaxPlayers)
 +                    taken[q.player] = true;
++            // Slot 1 is free for an external only as the merged pad.
++            if (!extPadsMergeOn()) taken[1] = true;
 +            p.player = 0;
 +            for (int n = 1; n <= extpads::kMaxPlayers; n++)
 +                if (!taken[n]) { p.player = n; break; }
@@ -76054,6 +76077,7 @@ index c6a8e9c9dc1..a7280218515 100644
 +    int player = 0;
 +    for (const extpads::Pad& p : mExtPads)
 +        if (p.id == it.b) player = p.player;
++    if (mExtPadStep.active && mExtPadStep.id != it.b) extPadFlushStep();
 +    mExtPadStep.press(it.b, player, dir, (int64_t)android::uptimeMillis());
 +    Ps3Level& top = mPs3Stack.back();
 +    const int keep = top.sel;
@@ -76134,14 +76158,20 @@ index c6a8e9c9dc1..a7280218515 100644
 +    if (!open) {
 +        if (mExtPadsIdentifyOn) {
 +            extPadFlushStep();  // the screen closing sends the step
-+            mExtPadsSvc.identify(false);
-+            mExtPadsIdentifyOn = false;
++            if (mExtPadsSvc.identify(false)) mExtPadsIdentifyOn = false;
 +        }
 +        return;
 +    }
 +    if (!mExtPadsIdentifyOn) {
-+        mExtPadsSvc.identify(true);
++        if (!mExtPadsSvc.identify(true)) return;  // retry next pass
 +        mExtPadsIdentifyOn = true;
++        // Seed the pressed seq: the value already there is an old report
++        // and must not light rows on open.
++        char seed[PROPERTY_VALUE_MAX] = {};
++        property_get("sys.gammaos.gamepad.pressed", seed, "");
++        int seedSeq = -1;
++        if (extpads::parsePressed(seed, -2, &seedSeq, nullptr))
++            mExtPressedSeq = seedSeq;
 +        extPadsRead();
 +    }
 +    const int64_t now = (int64_t)android::uptimeMillis();
@@ -76159,7 +76189,9 @@ index c6a8e9c9dc1..a7280218515 100644
 +    // The Vibrate answer, by seq (section 10.4 step 4).
 +    if (mExtPadVibrateSeq >= 0) {
 +        property_get("sys.gammaos.gamepad.vibrated", value, "");
-+        switch (extpads::parseVibrated(value, mExtPadVibrateSeq)) {
++        const extpads::Vibrated answer =
++                extpads::parseVibrated(value, mExtPadVibrateSeq);
++        switch (answer) {
 +            case extpads::Vibrated::Ok:
 +                mExtPadLights.light(mExtPadVibrateId, now);
 +                changed = true;
@@ -76180,8 +76212,7 @@ index c6a8e9c9dc1..a7280218515 100644
 +            case extpads::Vibrated::Ignore:
 +                break;
 +        }
-+        if (extpads::parseVibrated(value, mExtPadVibrateSeq) != extpads::Vibrated::Ignore ||
-+            now >= mExtPadVibrateUntilMs) {
++        if (answer != extpads::Vibrated::Ignore || now >= mExtPadVibrateUntilMs) {
 +            mExtPadVibrateSeq = -1;
 +            mExtPadVibrateUntilMs = 0;
 +        }
@@ -101725,7 +101756,7 @@ new file mode 100644
 index 00000000000..1ca5539356f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,289 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -101835,6 +101866,25 @@ index 00000000000..1ca5539356f
 +    if (!load(path, &v)) return true;
 +    const njson::Value* m = v.find("migrations");
 +    return m && m->find(id) != nullptr;
++}
++
++// Every file recorded by a migration whose id starts with prefix (the
++// multitap writer's earlier tables): a file Thimsy wrote once and the
++// user deleted stays deleted when a new table arrives.
++std::vector<std::string> migrationFiles(const std::string& path, const std::string& prefix) {
++    std::vector<std::string> out;
++    njson::Value v;
++    if (!load(path, &v)) return out;
++    const njson::Value* m = v.find("migrations");
++    if (!m || !m->isObject()) return out;
++    for (const auto& kv : m->obj) {
++        if (kv.first.compare(0, prefix.size(), prefix) != 0) continue;
++        const njson::Value* files = kv.second.find("files");
++        if (!files || !files->isArray()) continue;
++        for (const auto& f : files->arr)
++            if (f.isString()) out.push_back(f.str);
++    }
++    return out;
 +}
 +
 +bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files) {
@@ -102001,7 +102051,7 @@ new file mode 100644
 index 00000000000..044f5d30901
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,85 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -102057,6 +102107,7 @@ index 00000000000..044f5d30901
 +// beside it, then renamed), mode 0600. False when it could not be written, or the sidecar is there
 +// but cannot be read (it is left as it is).
 +bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files);
++std::vector<std::string> migrationFiles(const std::string& path, const std::string& prefix);
 +
 +// ---- files Nano wrote whole ----
 +
@@ -102998,7 +103049,7 @@ new file mode 100644
 index 00000000000..437a7cb2c6f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,803 @@
+@@ -0,0 +1,833 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -103676,7 +103727,8 @@ index 00000000000..437a7cb2c6f
 +        if (c == '"' || c == '\n' || c == '\r') return false;
 +    return true;
 +}
-+// retroarch.cfg's value for key (the last line), "" when absent.
++// retroarch.cfg's value for key (the last line), "" when absent. Quoted
++// (RetroArch's own writing) and unquoted (a hand edit) both read.
 +std::string cfgValue(const std::string& cfgText, const char* want) {
 +    std::string out;
 +    for (size_t pos = 0; pos < cfgText.size();) {
@@ -103687,7 +103739,18 @@ index 00000000000..437a7cb2c6f
 +        while (!l.empty() && l.back() == '\r') l.pop_back();
 +        std::string key;
 +        size_t q1 = 0, q2 = 0;
-+        if (cfgLine(l, &key, &q1, &q2) && key == want) out = l.substr(q1 + 1, q2 - q1 - 1);
++        if (cfgLine(l, &key, &q1, &q2)) {
++            if (key == want) out = l.substr(q1 + 1, q2 - q1 - 1);
++            continue;
++        }
++        const size_t eq = l.find('=');
++        if (eq == std::string::npos) continue;
++        auto trim = [](std::string s) {
++            const size_t a = s.find_first_not_of(" \t");
++            if (a == std::string::npos) return std::string();
++            return s.substr(a, s.find_last_not_of(" \t") - a + 1);
++        };
++        if (trim(l.substr(0, eq)) == want) out = trim(l.substr(eq + 1));
 +    }
 +    return out;
 +}
@@ -103754,11 +103817,18 @@ index 00000000000..437a7cb2c6f
 +        return MultitapRan::kNoTable;
 +    }
 +    int made = 0;
++    int unsafe = 0;
 +    std::set<std::string> folders;
++    // Files an earlier table wrote: deleted ones stay deleted (the header
++    // in each file promises it). Recorded relative to the two folders.
++    std::set<std::string> earlier;
++    for (const std::string& f : nanoowned::migrationFiles(m.sidecar, "ra-multitap-"))
++        earlier.insert(f);
++    std::vector<std::string> recorded(earlier.begin(), earlier.end());
 +    for (const auto& g : games->arr) {
-+        if (!g.isObject()) continue;
++        if (!g.isObject()) { unsafe++; continue; }
 +        const std::string core = g.getString("core"), game = g.getString("game");
-+        if (!multitapSafeName(core) || !multitapSafeName(game)) continue;
++        if (!multitapSafeName(core) || !multitapSafeName(game)) { unsafe++; continue; }
 +        for (int kind = 0; kind < 2; kind++) {
 +            const njson::Value* kv = g.find(kind ? "options" : "remap");
 +            if (!kv || !kv->isObject() || kv->obj.empty()) continue;
@@ -103766,7 +103836,10 @@ index 00000000000..437a7cb2c6f
 +            for (const auto& e : kv->obj)
 +                safe = safe && multitapSafeKey(e.first) && e.second.isString() &&
 +                       multitapSafeValue(e.second.str);
-+            if (!safe) continue;
++            if (!safe) { unsafe++; continue; }
++            const std::string rel = (kind ? "cfg/" : "remap/") + core + "/" + game +
++                                    (kind ? ".opt" : ".rmp");
++            if (earlier.count(rel)) continue;   // written once; deleted stays deleted
 +            const std::string folder = raRawPath((kind ? cfgDir : remapDir) + "/" + core);
 +            const std::string parent = raRawPath(kind ? cfgDir : remapDir);
 +            int err = 0;
@@ -103789,10 +103862,18 @@ index 00000000000..437a7cb2c6f
 +                return MultitapRan::kFailed;
 +            }
 +            made++;
++            recorded.push_back(rel);
 +        }
 +    }
 +    if (written) *written = made;
-+    if (!nanoowned::recordMigration(m.sidecar, id, {})) {
++    if (unsafe > 0) {
++        // A shipped table with rows the writer cannot write is a build
++        // bug: fail without recording, so it is retried and reported
++        // rather than silently dropped forever.
++        say(m.table + ": " + std::to_string(unsafe) + " unsafe multitap rows");
++        return MultitapRan::kFailed;
++    }
++    if (!nanoowned::recordMigration(m.sidecar, id, recorded)) {
 +        say("the multitap run could not be recorded");
 +        return MultitapRan::kFailed;
 +    }
@@ -115924,7 +116005,7 @@ new file mode 100644
 index 00000000000..227a27970b0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSlots.h
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,406 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -115985,8 +116066,13 @@ index 00000000000..227a27970b0
 +
 +// Controller Enable (Q1/Q2): on where unset (the product default writes 1;
 +// a reader that sees nothing stored still reads on), a stored Off kept,
-+// never switched back on. Writers store only "1" / "0" (section 13).
-+inline bool enableOn(std::string_view stored) { return boolValue(stored, true); }
++// never switched back on. Writers store only "1" / "0" (section 13), and
++// any stored value other than "1" is Off: that is the test gammapad.rc's
++// =1 trigger and EventHub's numbering make (section 14), so a stored
++// "true"/"on"/garbage must not read as on here while gammapad never runs.
++inline bool enableOn(std::string_view stored) {
++    return stored.empty() || stored == "1";
++}
 +
 +// Merge Controllers (section 14): the new key wins once stored; until then
 +// the older key is read, so a stored Off carries over; unset is on.
@@ -116079,7 +116165,8 @@ index 00000000000..227a27970b0
 +            out.merge = boolValue(tok[1], true);
 +        } else if (tok[0] == "slot" && tok.size() >= 3) {
 +            int n;
-+            if (parseInt(tok[1], &n) && n >= 1 && n <= kMaxPlayers)
++            if (parseInt(tok[1], &n) && n >= 1 && n <= kMaxPlayers &&
++                (tok[2] == "live" || tok[2] == "idle" || tok[2] == "standby"))
 +                out.slotState[n] = std::string(tok[2]);
 +        } else if (tok[0] == "pad" && tok.size() >= 8) {
 +            Member m;
@@ -116104,7 +116191,10 @@ index 00000000000..227a27970b0
 +                !parseHex(ids.substr(c2 + 1), &m.version)) continue;
 +            m.uniq = std::string(tok[7]);
 +            m.name = rest < line.size() ? std::string(line.substr(rest)) : std::string();
-+            out.members.push_back(std::move(m));
++            bool duplicate = false;
++            for (const Member& seen : out.members)
++                if (seen.id == m.id) duplicate = true;
++            if (!duplicate) out.members.push_back(std::move(m));
 +        }
 +        // seen lines are gammapad's own restart record; readers ignore them.
 +    }
@@ -116265,12 +116355,33 @@ index 00000000000..227a27970b0
 +// (auto_overrides_enable), then the first remap file of game, content
 +// folder, core (auto_remaps_enable; remaps do not stack). Missing files
 +// and an unreadable config give RetroPad on every port, as today.
++// A name that may become a path component (the other Nano readers' rule).
++inline bool raSafeName(const std::string& n) {
++    return !n.empty() && n != "." && n != ".." && n.find('/') == std::string::npos &&
++           n.size() < 256;
++}
++inline std::string trimSlash(std::string d) {
++    while (d.size() > 1 && d.back() == '/') d.pop_back();
++    return d;
++}
++// RetroArch's bool keys: absent is the default (on for these two), and
++// only "true" is on, as the other Nano readers read them.
++inline bool raBoolOn(const std::string& cfg, const char* key) {
++    const std::string v = raConfigValue(cfg, key);
++    return v.empty() || v == "true";
++}
++
 +inline std::vector<unsigned> runnerDeviceTypes(const std::string& cfgPath,
 +                                               const std::string& coreSo,
 +                                               const std::string& romPath) {
 +    const std::string cfg = readTextFile(cfgPath);
 +    if (cfg.empty()) return std::vector<unsigned>(kRunnerPorts, 1);
-+    const std::string cfgDir = dirName(cfgPath);
++    // Overrides and remaps live under rgui_config_directory, not beside
++    // retroarch.cfg (the multitap writer writes them there too).
++    std::string cfgDir = raConfigValue(cfg, "rgui_config_directory");
++    if (cfgDir.empty() || cfgDir == "default")
++        cfgDir = "/storage/emulated/0/RetroArch/config";
++    cfgDir = trimSlash(cfgDir);
 +    const std::string lib = coreLibName(coreSo);
 +    const std::string romBase = stemOf(baseName(romPath));
 +    const std::string contentDir = baseName(dirName(romPath));
@@ -116279,17 +116390,18 @@ index 00000000000..227a27970b0
 +        std::string t = readTextFile(path);
 +        if (!t.empty()) texts.push_back(std::move(t));
 +    };
-+    if (!lib.empty() && raConfigValue(cfg, "auto_overrides_enable") != "false") {
++    if (raSafeName(lib) && raBoolOn(cfg, "auto_overrides_enable")) {
 +        const std::string base = cfgDir + "/" + lib + "/";
 +        addFile(base + lib + ".cfg");
-+        if (!contentDir.empty()) addFile(base + contentDir + ".cfg");
-+        if (!romBase.empty()) addFile(base + romBase + ".cfg");
++        if (raSafeName(contentDir)) addFile(base + contentDir + ".cfg");
++        if (raSafeName(romBase)) addFile(base + romBase + ".cfg");
 +    }
-+    if (!lib.empty() && raConfigValue(cfg, "auto_remaps_enable") != "false") {
++    if (raSafeName(lib) && raBoolOn(cfg, "auto_remaps_enable")) {
 +        std::string remapDir = raConfigValue(cfg, "input_remapping_directory");
 +        if (remapDir.empty() || remapDir == "default") remapDir = cfgDir + "/remaps";
++        remapDir = trimSlash(remapDir);
 +        for (const std::string& name : {romBase, contentDir, lib}) {
-+            if (name.empty()) continue;
++            if (!raSafeName(name)) continue;
 +            std::string t = readTextFile(remapDir + "/" + lib + "/" + name + ".rmp");
 +            if (!t.empty()) { texts.push_back(std::move(t)); break; }
 +        }
@@ -299470,7 +299582,7 @@ index ee13a103273..3b4ac512f3c 100644
 +    // it already gets the new version in the same slot (a new slot each time would fill the pad's
 +    // few). A pad that doesn't have it yet gets it when it is played there.
 +    for (auto& [fd, dev] : devices) {
-+        if (!mMemberFds.empty() && !mMemberFds.count(fd)) continue;
++        if (mScoped && !mMemberFds.count(fd)) continue;
 +        auto it = dev.ffEffects.find(android::padslots::ffEffectKey(mCurrentSlot, upload.effect.id));
 +        if (it == dev.ffEffects.end()) continue;
          struct ff_effect physEffect = upload.effect;
@@ -299510,12 +299622,27 @@ index ee13a103273..3b4ac512f3c 100644
  
      if (ioctl(uinputFd, UI_END_FF_UPLOAD, &upload) < 0) {
          LOG(ERROR) << "UI_END_FF_UPLOAD failed: " << strerror(errno);
-@@ -196,94 +200,256 @@ void ForceFeedback::handleErase(int uinputFd,
+@@ -196,94 +200,277 @@ void ForceFeedback::handleErase(int uinputFd,
          }
      }
  
 -    // Erase from local tracking
 -    mEffects.erase(erase.effect_id);
++    // Erase the physical effects on this slot's members, or the pads' few
++    // effect slots fill up over a session of upload/erase cycles.
++    for (auto& [fd, dev] : devices) {
++        if (mScoped && !mMemberFds.count(fd)) continue;
++        auto fit = dev.ffEffects.find(
++                android::padslots::ffEffectKey(mCurrentSlot, erase.effect_id));
++        if (fit == dev.ffEffects.end()) continue;
++        struct input_event stopEv = {};
++        stopEv.type = EV_FF;
++        stopEv.code = static_cast<uint16_t>(fit->second);
++        stopEv.value = 0;
++        write(fd, &stopEv, sizeof(stopEv));
++        ioctl(fd, EVIOCRMFF, fit->second);
++        dev.ffEffects.erase(fit);
++    }
 +    // Erase from local tracking (the built-in motor stops if it plays it)
 +    auto it = mEffects.find(android::padslots::ffEffectKey(mCurrentSlot, erase.effect_id));
 +    if (it != mEffects.end()) {
@@ -299532,7 +299659,7 @@ index ee13a103273..3b4ac512f3c 100644
 +    std::vector<RumblePad> pads;
 +    pads.reserve(devices.size());
 +    for (const auto& [fd, dev] : devices) {
-+        if (!mMemberFds.empty() && !mMemberFds.count(fd)) continue;
++        if (mScoped && !mMemberFds.count(fd)) continue;
 +        RumblePad p;
 +        p.fd = fd;
 +        p.name = dev.name;
@@ -299602,7 +299729,7 @@ index ee13a103273..3b4ac512f3c 100644
 +        // Slots 2..16 (§7.7): every member with FF_RUMBLE rumbles, so two pads
 +        // sharing a player both do; the Cube never buzzes for player 2.
 +        for (auto& [fd, dev] : devices) {
-+            if (!mMemberFds.empty() && !mMemberFds.count(fd)) continue;
++            if (mScoped && !mMemberFds.count(fd)) continue;
 +            if (dev.hasFF && !dev.motor) playOnPad(fd, dev, effectId, ve, ev.value);
 +        }
 +        ve.playing = true;
@@ -299754,6 +299881,10 @@ index ee13a103273..3b4ac512f3c 100644
 +        LOG(WARNING) << "FF upload to " << dev.name << " failed: " << strerror(errno);
 +        return false;
 +    }
++    auto previous = dev.ffEffects.find(key);
++    if (previous != dev.ffEffects.end() && previous->second != physEffect.id) {
++        ioctl(fd, EVIOCRMFF, previous->second);  // do not leak the old slot
++    }
 +    dev.ffEffects[key] = physEffect.id;
 +    struct input_event playEv = {};
 +    playEv.type = EV_FF;
@@ -299761,6 +299892,8 @@ index ee13a103273..3b4ac512f3c 100644
 +    playEv.value = value;
 +    if (write(fd, &playEv, sizeof(playEv)) != static_cast<ssize_t>(sizeof(playEv))) {
 +        LOG(WARNING) << "FF play on " << dev.name << " failed: " << strerror(errno);
++        ioctl(fd, EVIOCRMFF, physEffect.id);
++        dev.ffEffects.erase(key);
 +        return false;
 +    }
 +    return true;
@@ -299904,7 +300037,7 @@ index 22c715c2d83..26cfbb4320e 100644
  namespace gammapad {
  
  struct PhysicalDevice;
-@@ -43,25 +47,57 @@ public:
+@@ -43,25 +47,58 @@ public:
                       std::unordered_map<int, PhysicalDevice>& devices,
                       int requestId);
  
@@ -299924,6 +300057,7 @@ index 22c715c2d83..26cfbb4320e 100644
 +        mCurrentSlot = slot;
 +        mPlayAll = playAll;
 +        mMemberFds = std::move(memberFds);
++        mScoped = true;
 +    }
 +    // Upload effect on one physical node and play it, keeping the physical
 +    // id in dev.ffEffects under key: the one upload-and-play path playOnPad
@@ -299966,7 +300100,7 @@ index 22c715c2d83..26cfbb4320e 100644
  
      // Direct FF output (bypasses HAL for low-latency PWM)
      bool openDirectFF();
-@@ -72,6 +108,16 @@ private:
+@@ -72,6 +108,17 @@ private:
      int mPwmIntensity;  // 0-255
      int mBridgeFd;
  
@@ -299975,7 +300109,8 @@ index 22c715c2d83..26cfbb4320e 100644
 +    int mLastPadFd = -1;
 +    int mCurrentSlot = 1;
 +    bool mPlayAll = false;
-+    std::set<int> mMemberFds;  // empty: every device (pre-slots callers)
++    std::set<int> mMemberFds;
++    bool mScoped = false;  // setCurrentSlot ran: empty mMemberFds is nobody
 +    // Where the last effect played, so a change is logged once.
 +    RumbleRoute::Kind mLastRouteKind = RumbleRoute::kBuiltIn;
 +    int mLastRouteFd = -1;
@@ -300403,7 +300538,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
  
      // Remove old uinput fd from epoll
      if (mVirtualGamepad->isValid()) {
-@@ -979,13 +1090,262 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -979,13 +1090,261 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
                << axisSetups.size() << " axes, "
                << "name=\"" << deviceName << "\" "
                << "vid=0x" << std::hex << vid << " pid=0x" << pid << std::dec;
@@ -300561,11 +300696,10 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +            ok = SetProperty(toKey, value) && ok;
 +        }
 +    }
-+    if (!ok) {
++    if (!ok || !SetProperty(kMarker, "1")) {
 +        LOG(WARNING) << "slots56 migration could not be stored; trying again next start";
 +        return;
 +    }
-+    SetProperty(kMarker, "1");
 +}
 +
 +
@@ -300743,13 +300877,32 @@ index 77d0b8b9aa0..64af1077d1b 100644
      while (true) {
          ssize_t n = read(fd, &ev, sizeof(ev));
          if (n < 0) {
-@@ -1024,1 +1440,10 @@
+@@ -1024,1 +1440,29 @@
  void GamepadManager::handleInputEvent(int fd) {
 +    // A companion node of a player 2..16 / waiting pad: read and discard
 +    // (§5.9), so its keys reach nobody.
 +    if (mCompanionOwner.count(fd)) {
 +        struct input_event discard;
-+        while (read(fd, &discard, sizeof(discard)) == static_cast<ssize_t>(sizeof(discard))) {
++        bool gone = false;
++        while (true) {
++            const ssize_t n = read(fd, &discard, sizeof(discard));
++            if (n == static_cast<ssize_t>(sizeof(discard))) continue;
++            // EOF or a dead node: drop it, or epoll HUP busy-loops on it.
++            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) gone = true;
++            break;
++        }
++        if (gone) {
++            const int owner = mCompanionOwner[fd];
++            epoll_ctl(mEpollFd, EPOLL_CTL_DEL, fd, nullptr);
++            close(fd);
++            mCompanionOwner.erase(fd);
++            mCompanionGrabbed.erase(fd);
++            auto mit = mMembers.find(owner);
++            if (mit != mMembers.end()) {
++                auto& fds = mit->second.companionFds;
++                fds.erase(std::remove(fds.begin(), fds.end(), fd), fds.end());
++            }
++            return;
 +        }
 +        updateCompanionGrabs();
 +        return;
@@ -300808,7 +300961,8 @@ index 77d0b8b9aa0..64af1077d1b 100644
 -            if (screenMapActive && mScreenMapMode->processEvent(ev)) {
 +            } else if (screenMapActive && mScreenMapMode->processEvent(ev)) {
                  // Event consumed by screen map mode
-             } else if (mMouseMode && mMouseMode->processEvent(ev)) {
+-            } else if (mMouseMode && mMouseMode->processEvent(ev)) {
++            } else if (slot == 1 && mMouseMode && mMouseMode->processEvent(ev)) {
                  // Event consumed by mouse mode
 @@ -1074,25 +1521,26 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Update mouseActive flag in case mode just toggled
@@ -300895,7 +301049,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1249,6 +1722,15 @@ void GamepadManager::checkConfigChange() {
+@@ -1249,6 +1722,20 @@ void GamepadManager::checkConfigChange() {
          } else {
              LOG(INFO) << "Lightweight config reload (calibration/transform only)";
              mTransformer->loadConfig();
@@ -300906,7 +301060,12 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +                    (void)from;
 +                    remapTargets.insert(to);
 +                }
-+                mFixedButtons = android::padslots::fixedSlotButtons(remapTargets);
++                std::set<int> fixed = android::padslots::fixedSlotButtons(remapTargets);
++                if (fixed != mFixedButtons) {
++                    mFixedButtons = fixed;
++                    // Slots advertise the fixed set: recreate them with it.
++                    if (mSlotInitDone) syncSlotDevices(true);
++                }
 +            }
              if (mMouseMode) mMouseMode->loadConfig();
              if (mScreenMapMode) mScreenMapMode->loadConfig();
@@ -300977,7 +301136,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
      return true;
  }
  
-@@ -1922,2 +2405,1003 @@
+@@ -1922,2 +2405,1052 @@
 +    applyTriggerMode();
      return true;
  }
@@ -301093,7 +301252,9 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +
 +void GamepadManager::readPlayersTxt(bool force) {
 +    struct stat st = {};
-+    int64_t mtime = stat(kPlayersTxtPath, &st) == 0 ? static_cast<int64_t>(st.st_mtime) : 0;
++    int64_t mtime = stat(kPlayersTxtPath, &st) == 0
++            ? static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec
++            : 0;
 +    if (!force && mtime == mPlayersMtime) return;
 +    mPlayersMtime = mtime;
 +    std::ifstream in(kPlayersTxtPath);
@@ -301120,6 +301281,16 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +
 +void GamepadManager::slotInit() {
 +    ensureSlotConfig();
++    // Remap targets are part of the fixed set from the first slot device,
++    // not only after a lightweight config reload.
++    if (mTransformer) {
++        std::set<int> remapTargets;
++        for (const auto& [from, to] : mTransformer->getButtonRemaps()) {
++            (void)from;
++            remapTargets.insert(to);
++        }
++        mFixedButtons = android::padslots::fixedSlotButtons(remapTargets);
++    }
 +    mBootId = trimLine(readWholeFile(kBootIdPath));
 +    // Restart restore (§7.10): the slots file from before the restart, only
 +    // when it is this boot's. Seen lines seed the planner's memory either way
@@ -301239,9 +301410,9 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +        // Restart restore reuses the member id the slots file had, when free.
 +        if (mRestoredValid && !dev.builtIn) {
 +            for (const auto& pad : mRestored.pads) {
-+                bool same = (!pad.uniq.empty() && pad.uniq == dev.uniq) ||
-+                            (pad.vid == dev.vendor && pad.pid == dev.product &&
-+                             pad.name == dev.name);
++                bool same = !pad.uniq.empty() ? pad.uniq == dev.uniq
++                            : (pad.vid == dev.vendor && pad.pid == dev.product &&
++                               pad.name == dev.name);
 +                if (same && !mMembers.count(pad.memberId)) {
 +                    memberId = pad.memberId;
 +                    break;
@@ -301282,8 +301453,9 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +        mCompanionOwner.erase(cfd);
 +        mCompanionGrabbed.erase(cfd);
 +    }
++    const bool wasPlanned = member.planned;
 +    mMembers.erase(mit);
-+    if (member.planned) {
++    if (wasPlanned) {
 +        applyPlanChanges(mPlan.leave(memberId));
 +    }
 +    mSlotsDirty = true;
@@ -301320,7 +301492,10 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +            bool restored = false;
 +            if (mRestoredValid && !member->builtIn) {
 +                for (const auto& pad : mRestored.pads) {
-+                    if (pad.memberId == member->id && pad.player >= 1) {
++                    if (pad.memberId == member->id) {
++                        // Waiting restores as waiting too (section 5.8): it
++                        // does not take a number just because gammapad
++                        // restarted; promotion below gives it a free one.
 +                        m.player = pad.player;
 +                        m.manual = pad.manual;
 +                        applyPlanChanges(mPlan.restore(m));
@@ -301332,6 +301507,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +            if (!restored) boot.push_back(m);
 +        }
 +        applyPlanChanges(mPlan.arriveBoot(boot));
++        applyPlanChanges(mPlan.promoteWaiting());
 +        mFirstPlan = false;
 +        bool anyBuiltIn = false;
 +        for (const auto& [id, member] : mMembers) anyBuiltIn = anyBuiltIn || member.builtIn;
@@ -301414,11 +301590,9 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    if (mSlotPads[slot] && mSlotPads[slot]->isValid()) return;
 +    auto pad = std::make_unique<VirtualGamepad>();
 +    pad->setIdentity(android::padslots::slotName(slot), android::padslots::slotPhys(slot));
-+    std::set<int> buttons = mFixedButtons;
-+    if (mVirtualGamepad && !mVirtualGamepad->getButtons().empty()) {
-+        buttons = mVirtualGamepad->getButtons();
-+    }
-+    if (!pad->create(buttons, identityAxes(0x0b13))) {
++    // The fixed capability set (section 6.1), the same on every slot: not
++    // slot 1's discovered union, which changes with whatever is plugged in.
++    if (!pad->create(mFixedButtons, identityAxes(0x0b13))) {
 +        LOG(ERROR) << "Failed to create " << android::padslots::slotName(slot);
 +        return;
 +    }
@@ -301430,16 +301604,30 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    }
 +    mSlotPads[slot] = std::move(pad);
 +    setSlotGated(slot, mSlotOut[slot].gated());
++    // A recreated device starts with nothing down: re-send what the slot
++    // had sent, so a held button does not vanish across the recreate.
++    if (!mSlotOut[slot].gated()) {
++        for (int code : mSlotOut[slot].sentCodes()) {
++            struct input_event ev = {};
++            ev.type = EV_KEY;
++            ev.code = static_cast<uint16_t>(code);
++            ev.value = 1;
++            mSlotPads[slot]->writeEvent(ev);
++        }
++        if (!mSlotOut[slot].sentCodes().empty()) mSlotPads[slot]->writeSyn();
++    }
 +}
 +
-+void GamepadManager::destroySlotDevice(int slot) {
++void GamepadManager::destroySlotDevice(int slot, bool preserveOutput) {
 +    if (slot <= 1 || slot > android::padslots::kMaxPlayers || !mSlotPads[slot]) return;
 +    if (mSlotPads[slot]->fd() >= 0) {
 +        epoll_ctl(mEpollFd, EPOLL_CTL_DEL, mSlotPads[slot]->fd(), nullptr);
 +    }
 +    mSlotPads[slot]->destroy();
 +    mSlotPads[slot].reset();
-+    mSlotOut[slot] = android::padslots::SlotOutput();
++    // A recreate keeps the merger/gate state (ensureSlotDevice re-sends it);
++    // a slot that is gone forgets it.
++    if (!preserveOutput) mSlotOut[slot] = android::padslots::SlotOutput();
 +}
 +
 +// Slot 1 was recreated (trigger mode, discovery): the other slots follow so
@@ -301448,7 +301636,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +void GamepadManager::syncSlotDevices(bool recreate) {
 +    for (int slot = 2; slot <= android::padslots::kMaxPlayers; ++slot) {
 +        if (mLifecycle.life(slot) == android::padslots::SlotLife::Gone) continue;
-+        if (recreate && mSlotPads[slot]) destroySlotDevice(slot);
++        if (recreate && mSlotPads[slot]) destroySlotDevice(slot, true);
 +        ensureSlotDevice(slot);
 +    }
 +}
@@ -301511,10 +301699,12 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +            // advertise, so anything else cannot go out here either.
 +            if (!mFixedButtons.count(ev.code)) return false;
 +        }
-+        if (ev.value == 2) {  // autorepeat of a held, sent key
-+            if (mSlotOut[slot].gated()) return false;
-+        } else if (!mSlotOut[slot].onKey(memberId, ev.code, ev.value != 0)) {
-+            return false;
++        if (ev.value == 2) {  // autorepeat: only of a key the slot sent down
++            if (mSlotOut[slot].gated() || !mSlotOut[slot].isSent(ev.code)) return false;
++        } else if (ev.value == 0 || ev.value == 1) {
++            if (!mSlotOut[slot].onKey(memberId, ev.code, ev.value != 0)) return false;
++        } else {
++            return false;  // not a key edge
 +        }
 +    } else if (ev.type == EV_ABS) {
 +        if (mSlotOut[slot].gated()) return false;  // last mover wins otherwise
@@ -301605,17 +301795,19 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    if (!identifyEffective()) return;
 +    bool counted = false;
 +    if (ev.type == EV_KEY && ev.value == 1) {
-+        counted = android::padslots::countedKeyPress(ev.code, ev.value);
++        auto keyIt = dev.keyMap.find(ev.code);
++        const int code = keyIt != dev.keyMap.end() ? keyIt->second : ev.code;
++        counted = android::padslots::countedKeyPress(code, ev.value);
 +    } else if (ev.type == EV_ABS) {
 +        auto mapIt = dev.absMap.find(ev.code);
 +        int outAxis = mapIt != dev.absMap.end() ? mapIt->second : ev.code;
 +        if (outAxis == ABS_HAT0X || outAxis == ABS_HAT0Y) {
 +            // The hat as a direction; a change to a real direction counts.
-+            static thread_local std::map<int, std::pair<int, int>> hatState;
-+            auto& state = hatState[member.id];
-+            if (outAxis == ABS_HAT0X) state.first = ev.value;
-+            if (outAxis == ABS_HAT0Y) state.second = ev.value;
-+            int dir = android::padslots::hatDirection(state.first, state.second);
++            // State is the member's own, so a reused member id or a departed
++            // pad cannot leave a stale direction behind.
++            if (outAxis == ABS_HAT0X) member.hatX = ev.value;
++            if (outAxis == ABS_HAT0Y) member.hatY = ev.value;
++            int dir = android::padslots::hatDirection(member.hatX, member.hatY);
 +            counted = android::padslots::countedHat(member.hatDir, dir);
 +            member.hatDir = dir;
 +        } else if (outAxis == ABS_GAS || outAxis == ABS_BRAKE) {
@@ -301623,8 +301815,9 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +            auto infoIt = dev.absInfo.find(ev.code);
 +            int value = ev.value;
 +            if (infoIt != dev.absInfo.end() && infoIt->second.max > infoIt->second.min) {
-+                value = static_cast<int>(static_cast<int64_t>(ev.value - infoIt->second.min) *
-+                                         32767 / (infoIt->second.max - infoIt->second.min));
++                const int64_t scaled = static_cast<int64_t>(ev.value - infoIt->second.min) *
++                                       32767 / (infoIt->second.max - infoIt->second.min);
++                value = static_cast<int>(std::max<int64_t>(0, std::min<int64_t>(32767, scaled)));
 +            }
 +            counted = android::padslots::triggerCrossed(&member.triggerHeld[idx], value);
 +        }
@@ -301694,6 +301887,12 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    if (android::padslots::parseIdentify(identify, &identifyOn) &&
 +        mIdentifySeq.accept(identify, &seq)) {
 +        mIdentifyOn = identifyOn;
++        for (auto& [id, member] : mMembers) {
++            (void)id;
++            member.hatDir = 4;
++            member.hatX = member.hatY = 0;
++            member.triggerHeld[0] = member.triggerHeld[1] = false;
++        }
 +        LOG(INFO) << "Identify mode " << (identifyOn ? "on" : "off");
 +    }
 +    std::string vibrate = android::base::GetProperty("sys.gammaos.gamepad.vibrate", "");
@@ -301888,7 +302087,15 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    }
 +    for (const auto& [memberId, member] : mMembers) {
 +        if (member.nodeFds.empty()) continue;
-+        auto dit = mDevices.find(member.nodeFds.front());
++        // The identity is the pad node's: nodeFds.front() may be a key-only
++        // node (gpio-keys) that joined the built-in member first.
++        auto dit = mDevices.end();
++        for (int fd : member.nodeFds) {
++            auto nit = mDevices.find(fd);
++            if (nit == mDevices.end()) continue;
++            if (dit == mDevices.end()) dit = nit;
++            if (nit->second.pad) { dit = nit; break; }
++        }
 +        if (dit == mDevices.end()) continue;
 +        const PhysicalDevice& dev = dit->second;
 +        android::padslots::SlotPadLine pad;
@@ -301896,6 +302103,7 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +        pad.player = slotOfMember(memberId);
 +        pad.builtIn = member.builtIn;
 +        pad.manual = mPlan.manualOf(memberId);
++        pad.waiting = pad.player == 0;
 +        pad.rumble = false;
 +        for (int fd : member.nodeFds) {
 +            auto nit = mDevices.find(fd);
@@ -301958,16 +302166,16 @@ index 77d0b8b9aa0..64af1077d1b 100644
 +    // Foreground sessions for apps Nano did not launch (§7.9): a game in
 +    // front starts one, home ends it. A Nano session is never ended here.
 +    std::string fg = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
-+    bool appLaunched = strcmp(mAppLaunchedProp.Get(), "1") == 0;
 +    if (fg != mLastFgPkg) {
 +        mLastFgPkg = fg;
-+        if (!appLaunched) {
-+            bool home = fg.empty() || android::padslots::limitFor(mPlayers, fg).menu;
-+            if (home) {
-+                if (mSessionFromFg) endSlotSession();
-+            } else if (fg != mSessionPkg) {
-+                startSlotSession(fg, true);
-+            }
++        bool home = fg.empty() || android::padslots::limitFor(mPlayers, fg).menu;
++        if (home) {
++            if (mSessionFromFg) endSlotSession();
++        } else if (fg != mSessionPkg && (mSessionPkg.empty() || mSessionFromFg)) {
++            // Also for an app Nano launched (app_launched): its standby
++            // slots and limit apply from when it comes forward. A Nano
++            // runner session (not from fg) is never replaced here.
++            startSlotSession(fg, true);
 +        }
 +    }
 +    readPlayersTxt(false);
@@ -302056,7 +302264,7 @@ index 2e09a0836ee..9fb2ccbfe85 100644
  
      // Load per-app profiles (btn/combo remaps + action rules) from properties.
      void loadPerAppProfiles();
-@@ -158,9 +194,159 @@ private:
+@@ -158,9 +194,160 @@ private:
      std::unique_ptr<VirtualKeyboard> mVirtualKeyboard;
      std::unique_ptr<InputTransformer> mTransformer;
      std::unique_ptr<ForceFeedback> mForceFeedback;
@@ -302139,6 +302347,7 @@ index 2e09a0836ee..9fb2ccbfe85 100644
 +        bool waitingToast = false;
 +        int64_t lastVibrateMs = 0;
 +        uint8_t hatDir = 4;   // last hat direction, for identify reports
++        int hatX = 0, hatY = 0;
 +        bool triggerHeld[2] = {false, false};
 +    };
 +    std::map<int, SlotMember> mMembers;
@@ -302192,7 +302401,7 @@ index 2e09a0836ee..9fb2ccbfe85 100644
 +    void planPendingMembers();
 +    void applyPlanChanges(const std::vector<android::padmerge::PlayerPlan::Change>& changes);
 +    void ensureSlotDevice(int slot);
-+    void destroySlotDevice(int slot);
++    void destroySlotDevice(int slot, bool preserveOutput = false);
 +    void syncSlotDevices(bool recreate);
 +    void publishSlots();
 +    void readPlayersTxt(bool force);
@@ -303913,11 +304122,18 @@ index 1334dc89453..f9957c7b091 100644
  }
  
  bool VirtualGamepad::create(const std::set<int>& buttons, const std::set<int>& axes) {
-@@ -63,10 +60,11 @@ bool VirtualGamepad::createDevice(const std::set<int>& buttons, const std::set<i
+@@ -63,10 +60,18 @@ bool VirtualGamepad::createDevice(const std::set<int>& buttons, const std::set<i
          return false;
      }
      setupSwitches();   // re-advertise SW_TABLET_MODE so a controller-shared hardware switch survives the grab
-+    setupSourceTag();
++    if (!setupSourceTag()) {
++        // Without the slot phys, EventHub/Nano cannot tell this player from
++        // any other pad: no device is better than a misidentified one.
++        LOG(ERROR) << "UI_SET_PHYS failed for " << mName << ": " << strerror(errno);
++        close(mFd);
++        mFd = -1;
++        return false;
++    }
  
      // Set up device identity (Xbox controller compatible)
      struct uinput_setup setup = {};
@@ -303926,11 +304142,16 @@ index 1334dc89453..f9957c7b091 100644
      setup.id.bustype = BUS_BLUETOOTH;
      setup.id.vendor = 0x045e;   // Microsoft
      setup.id.product = 0x0b13;  // Xbox Wireless Controller
-@@ -115,6 +113,7 @@ bool VirtualGamepad::createDevice(const std::set<int>& buttons,
+@@ -115,6 +113,12 @@ bool VirtualGamepad::createDevice(const std::set<int>& buttons,
          return false;
      }
      setupSwitches();   // re-advertise SW_TABLET_MODE so a controller-shared hardware switch survives the grab
-+    setupSourceTag();
++    if (!setupSourceTag()) {
++        LOG(ERROR) << "UI_SET_PHYS failed for " << mName << ": " << strerror(errno);
++        close(mFd);
++        mFd = -1;
++        return false;
++    }
  
      // Set up device identity with custom name/VID/PID
      struct uinput_setup setup = {};
@@ -307240,7 +307461,7 @@ index 2697ae1d368..5dc03644768 100644
      // one
      return static_cast<int32_t>(mControllerNumbers.markFirstUnmarkedBit() + 1);
  }
-@@ -2714,5 +2771,31 @@
+@@ -2714,5 +2771,43 @@
  void EventHub::releaseControllerNumberLocked(int32_t num) {
      if (num > 0) {
          mControllerNumbers.clearBit(static_cast<uint32_t>(num - 1));
@@ -307252,7 +307473,15 @@ index 2697ae1d368..5dc03644768 100644
 +    // silently. One already added is closed normally, so InputReader sees it
 +    // removed before the new slot device is added (§6.4 step 4).
 +    for (auto it = mOpeningDevices.begin(); it != mOpeningDevices.end();) {
-+        if ((*it)->thimsySlot == slot) {
++        // thimsySlot is only set when the controller number is assigned,
++        // late in opening; a stale device still opening is matched by its
++        // identifier (phys + vid:pid) as well, or it is missed and the new
++        // device gets a descriptor nonce.
++        const int openingSlot = (*it)->thimsySlot != 0 ? (*it)->thimsySlot
++                : thimsy::thimsySlotFromPhys((*it)->identifier.location,
++                                             (*it)->identifier.vendor,
++                                             (*it)->identifier.product);
++        if (openingSlot == slot) {
 +            ALOGI("Thimsy Player %d: closing stale opening device %s", slot,
 +                  (*it)->identifier.name.c_str());
 +            (*it)->close();
@@ -307263,7 +307492,11 @@ index 2697ae1d368..5dc03644768 100644
 +    }
 +    std::vector<Device*> stale;
 +    for (const auto& [id, device] : mDevices) {
-+        if (device->thimsySlot == slot) stale.push_back(device.get());
++        const int deviceSlot = device->thimsySlot != 0 ? device->thimsySlot
++                : thimsy::thimsySlotFromPhys(device->identifier.location,
++                                             device->identifier.vendor,
++                                             device->identifier.product);
++        if (deviceSlot == slot) stale.push_back(device.get());
 +    }
 +    for (Device* device : stale) {
 +        ALOGI("Thimsy Player %d: closing stale device %s", slot,
@@ -313271,7 +313504,7 @@ index d8f3e1cdf7a..1a8aa64b38b 100644
 @@ -118,1 +118,1 @@
 -    private static final String PROP_MERGE = "persist.gammaos.gamepad.merge";
 +    private static final String PROP_MERGE = "persist.gammaos.gamepad.merge_external";   // padmerge56 section 14
-@@ -738,7 +738,10 @@ public class GamepadSettings extends SettingsPreferenceFragment
+@@ -738,7 +738,12 @@ public class GamepadSettings extends SettingsPreferenceFragment
  
          EditText nameInput = new EditText(context);
          nameInput.setHint(getString(R.string.gamepad_device_custom_name_title));
@@ -313283,6 +313516,8 @@ index d8f3e1cdf7a..1a8aa64b38b 100644
          layout.addView(nameInput);
  
          EditText vidInput = new EditText(context);
++        vidInput.setText("045e");   // padmerge56 Q3: fixed slot identity
++        vidInput.setEnabled(false);
 @@ -970,7 +973,8 @@ public class GamepadSettings extends SettingsPreferenceFragment
      // axis (e.g. L2 -> Brake, R2 -> Gas). Format "btn:axis[:value]" per rule.
  
@@ -313626,7 +313861,7 @@ new file mode 100644
 index 00000000000..33d89ab8fb2
 --- /dev/null
 +++ b/packages/apps/LineageParts/src/org/lineageos/lineageparts/input/GamepadTriggerTargets.java
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,407 @@
 +/*
 + * Thimsy: the gamepad pages' trigger rules (xboxpad52, plan step 10).
 + * SPDX-License-Identifier: Apache-2.0
@@ -313799,6 +314034,13 @@ index 00000000000..33d89ab8fb2
 +                : sysClassInput.listFiles((dir, name) -> name.startsWith("event"));
 +        if (nodes == null) return null;
 +        Arrays.sort(nodes);
++        // Player 1's slot first: node order is not slot order (event10
++        // sorts before event2), and another slot's caps are not player 1's.
++        for (File node : nodes) {
++            String phys = firstLine(new File(node, "device/phys"));
++            if (PAD_PHYS.equals(phys) || (PAD_PHYS + ":p1").equals(phys))
++                return firstLine(new File(node, "device/capabilities/key"));
++        }
 +        for (File node : nodes) {
 +            if (!isPadPhys(firstLine(new File(node, "device/phys")))) continue;
 +            return firstLine(new File(node, "device/capabilities/key"));
@@ -316689,7 +316931,7 @@ index be27109630f..feab3748d84 100644
      private static final String PROP_ANALOG_TO_DPAD = "persist.gammaos.gamepad.analog_to_dpad";
      private static final String PROP_DPAD_TO_ANALOG = "persist.gammaos.gamepad.dpad_to_analog";
      private static final String PROP_DPAD_THRESHOLD = "persist.gammaos.gamepad.dpad_threshold";
-@@ -603,7 +606,10 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
+@@ -603,7 +606,12 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
  
          EditText nameInput = new EditText(context);
          nameInput.setHint(getString(R.string.gamepad_device_custom_name_title));
@@ -316701,6 +316943,8 @@ index be27109630f..feab3748d84 100644
          layout.addView(nameInput);
  
          EditText vidInput = new EditText(context);
++        vidInput.setText("045e");   // padmerge56 Q3: fixed slot identity
++        vidInput.setEnabled(false);
 @@ -729,7 +735,14 @@ public class GamepadSettingsFragment extends SettingsPreferenceFragment
  
              String deviceName = device.getName();
@@ -317076,7 +317320,7 @@ new file mode 100644
 index 00000000000..63e9b57a053
 --- /dev/null
 +++ b/packages/apps/TvSettings/Settings/src/com/android/tv/settings/gammaos/GamepadTriggerTargets.java
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,407 @@
 +/*
 + * Thimsy: the gamepad pages' trigger rules (xboxpad52, plan step 10).
 + * SPDX-License-Identifier: Apache-2.0
@@ -317249,6 +317493,13 @@ index 00000000000..63e9b57a053
 +                : sysClassInput.listFiles((dir, name) -> name.startsWith("event"));
 +        if (nodes == null) return null;
 +        Arrays.sort(nodes);
++        // Player 1's slot first: node order is not slot order (event10
++        // sorts before event2), and another slot's caps are not player 1's.
++        for (File node : nodes) {
++            String phys = firstLine(new File(node, "device/phys"));
++            if (PAD_PHYS.equals(phys) || (PAD_PHYS + ":p1").equals(phys))
++                return firstLine(new File(node, "device/capabilities/key"));
++        }
 +        for (File node : nodes) {
 +            if (!isPadPhys(firstLine(new File(node, "device/phys")))) continue;
 +            return firstLine(new File(node, "device/capabilities/key"));
@@ -324334,7 +324585,7 @@ new file mode 100644
 index 00000000000..33f1797df6d
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,984 @@
+@@ -0,0 +1,1095 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -324479,6 +324730,20 @@ index 00000000000..33f1797df6d
 +        std::vector<int> out;
 +        for (const auto& [id, set] : mHeld)
 +            for (int c : set) if (!mergedAlready(out, c)) out.push_back(c);
++        return out;
++    }
++    // The members holding `code` now.
++    std::vector<int> holders(int code) const {
++        std::vector<int> out;
++        for (const auto& [id, set] : mHeld)
++            if (set.count(code)) out.push_back(id);
++        return out;
++    }
++    // Every (member, code) held now.
++    std::vector<std::pair<int, int>> allHeld() const {
++        std::vector<std::pair<int, int>> out;
++        for (const auto& [id, set] : mHeld)
++            for (int c : set) out.push_back({id, c});
 +        return out;
 +    }
 +  private:
@@ -324667,6 +324932,7 @@ index 00000000000..33f1797df6d
 +    // whose existence changed, so the caller creates/destroys devices.
 +    std::vector<int> startSession(const std::string& pkg, int standby) {
 +        std::vector<int> changed;
++        if (pkg.empty()) return endSession();
 +        if (pkg == mSession && standby == mStandby) return changed;
 +        if (!mSession.empty() && pkg != mSession) changed = endSession();
 +        mSession = pkg;
@@ -324704,27 +324970,28 @@ index 00000000000..33f1797df6d
 +// ---- §7.4/§7.5 slot output: merger OR + gate edges (T-G3/T-G4/T-G10) ----
 +// What a slot has actually sent. While gated, member presses are remembered
 +// in the merger but not sent; a button still held when the gate opens is
-+// ignored until it is released and pressed again.
++// ignored until it is released and pressed again. Suppression is per
++// (member, code): one member's held-across-the-gate press must not eat
++// another member's fresh press of the same code after the gate opens, and
++// a press-and-release entirely while gated leaves nothing suppressed.
 +class SlotOutput {
 +  public:
 +    // A member key edge. Returns true when the caller must write the edge
 +    // (code, held) to the slot device.
 +    bool onKey(int memberId, int code, bool held) {
-+        const bool orChanged = mMerger.setHeld(memberId, code, held);
++        mMerger.setHeld(memberId, code, held);
++        if (!held) mSuppressed.erase({memberId, code});
 +        if (mGated) {
-+            if (held) mSuppressed.insert(code);
++            if (held) mSuppressed.insert({memberId, code});
 +            return false;
 +        }
-+        if (!orChanged) return false;
-+        if (held) {
-+            if (mSuppressed.count(code)) return false;  // held across the gate opening
++        const bool effective = effectiveHeld(code);
++        if (effective && !mSent.count(code)) {
 +            mSent.insert(code);
 +            return true;
 +        }
-+        mSuppressed.erase(code);
-+        if (!mSent.count(code)) return false;
-+        mSent.erase(code);
-+        return true;
++        if (!effective && mSent.erase(code)) return true;
++        return false;
 +    }
 +    // Gate closes: returns the codes to release on the device (axes are
 +    // centred by the caller). Gate opens: nothing is sent; held buttons stay
@@ -324735,17 +325002,23 @@ index 00000000000..33f1797df6d
 +        mGated = gated;
 +        if (gated) {
 +            releases.assign(mSent.begin(), mSent.end());
-+            for (int c : mMerger.heldCodes()) mSuppressed.insert(c);
++            for (const auto& held : mMerger.allHeld()) mSuppressed.insert(held);
 +            mSent.clear();
 +        }
 +        return releases;
 +    }
 +    bool gated() const { return mGated; }
++    // Whether the slot device currently has `code` down (autorepeat of a
++    // suppressed or never-sent press must not go out).
++    bool isSent(int code) const { return mSent.count(code) != 0; }
 +    // A member left: codes whose OR falls and were sent need a release.
 +    std::vector<int> releaseMember(int memberId) {
 +        std::vector<int> out;
++        for (auto it = mSuppressed.begin(); it != mSuppressed.end();) {
++            if (it->first == memberId) it = mSuppressed.erase(it);
++            else ++it;
++        }
 +        for (int c : mMerger.releaseMember(memberId)) {
-+            mSuppressed.erase(c);
 +            if (mSent.erase(c)) out.push_back(c);
 +        }
 +        return out;
@@ -324754,10 +325027,16 @@ index 00000000000..33f1797df6d
 +    const SlotMerger& merger() const { return mMerger; }
 +
 +  private:
++    // Held by at least one member whose press was not suppressed.
++    bool effectiveHeld(int code) const {
++        for (int id : mMerger.holders(code))
++            if (!mSuppressed.count({id, code})) return true;
++        return false;
++    }
 +    SlotMerger mMerger;
 +    bool mGated = false;
 +    std::set<int> mSent;
-+    std::set<int> mSuppressed;
++    std::set<std::pair<int, int>> mSuppressed;  // (member, code)
 +};
 +
 +// ---- §6.1 fixed capability set (T-G14) ----
@@ -324824,7 +325103,8 @@ index 00000000000..33f1797df6d
 +    if (!p.physContains.empty() && phys.find(p.physContains) == std::string::npos) return false;
 +    if (!p.bus.empty() && p.bus != bus) return false;
 +    // A profile that names nothing matches nothing (defensive, §5.10).
-+    return !(p.name.empty() && p.vid == 0 && p.pid == 0);
++    return !(p.name.empty() && p.vid == 0 && p.pid == 0 && p.physContains.empty() &&
++             p.bus.empty());
 +}
 +
 +// Key-only nodes that are part of the handheld (user-selected, §5.9).
@@ -324855,7 +325135,8 @@ index 00000000000..33f1797df6d
 +};
 +inline bool parse(const std::string& text, Value& out) {
 +    size_t i = 0;
-+    std::function<bool(Value&)> value = [&](Value& v) -> bool {
++    std::function<bool(Value&, int)> value = [&](Value& v, int depth) -> bool {
++        if (depth > 64) return false;
 +        auto ws = [&] {
 +            while (i < text.size() && (text[i] == ' ' || text[i] == '\t' ||
 +                                       text[i] == '\n' || text[i] == '\r'))
@@ -324870,12 +325151,12 @@ index 00000000000..33f1797df6d
 +            if (i < text.size() && text[i] == '}') { ++i; return true; }
 +            while (true) {
 +                Value k;
-+                if (!value(k) || k.kind != Value::Str) return false;
++                if (!value(k, depth + 1) || k.kind != Value::Str) return false;
 +                ws();
 +                if (i >= text.size() || text[i] != ':') return false;
 +                ++i;
 +                Value item;
-+                if (!value(item)) return false;
++                if (!value(item, depth + 1)) return false;
 +                v.obj.emplace_back(k.str, std::move(item));
 +                ws();
 +                if (i < text.size() && text[i] == ',') { ++i; continue; }
@@ -324889,7 +325170,7 @@ index 00000000000..33f1797df6d
 +            if (i < text.size() && text[i] == ']') { ++i; return true; }
 +            while (true) {
 +                Value item;
-+                if (!value(item)) return false;
++                if (!value(item, depth + 1)) return false;
 +                v.arr.push_back(std::move(item));
 +                ws();
 +                if (i < text.size() && text[i] == ',') { ++i; continue; }
@@ -324901,10 +325182,58 @@ index 00000000000..33f1797df6d
 +            v.kind = Value::Str;
 +            ++i;
 +            while (i < text.size() && text[i] != '"') {
++                if ((unsigned char)text[i] < 0x20) return false;
 +                if (text[i] == '\\' && i + 1 < text.size()) {
 +                    ++i;
 +                    const char e = text[i];
-+                    v.str += e == 'n' ? '\n' : e == 't' ? '\t' : e;
++                    if (e == 'u') {
++                        // \uXXXX, with a surrogate pair when one follows.
++                        auto hex4 = [&](size_t at, uint32_t* cp) {
++                            if (at + 4 > text.size()) return false;
++                            *cp = 0;
++                            for (int k = 0; k < 4; ++k) {
++                                const char h = text[at + k];
++                                *cp <<= 4;
++                                if (h >= '0' && h <= '9') *cp += h - '0';
++                                else if (h >= 'a' && h <= 'f') *cp += h - 'a' + 10;
++                                else if (h >= 'A' && h <= 'F') *cp += h - 'A' + 10;
++                                else return false;
++                            }
++                            return true;
++                        };
++                        uint32_t cp = 0;
++                        if (!hex4(i + 1, &cp)) return false;
++                        i += 4;
++                        if (cp >= 0xD800 && cp <= 0xDBFF && i + 2 < text.size() &&
++                            text[i + 1] == '\\' && text[i + 2] == 'u') {
++                            uint32_t lo = 0;
++                            if (hex4(i + 3, &lo) && lo >= 0xDC00 && lo <= 0xDFFF) {
++                                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
++                                i += 6;
++                            }
++                        }
++                        if (cp < 0x80) {
++                            v.str += (char)cp;
++                        } else if (cp < 0x800) {
++                            v.str += (char)(0xC0 | (cp >> 6));
++                            v.str += (char)(0x80 | (cp & 0x3F));
++                        } else if (cp < 0x10000) {
++                            v.str += (char)(0xE0 | (cp >> 12));
++                            v.str += (char)(0x80 | ((cp >> 6) & 0x3F));
++                            v.str += (char)(0x80 | (cp & 0x3F));
++                        } else {
++                            v.str += (char)(0xF0 | (cp >> 18));
++                            v.str += (char)(0x80 | ((cp >> 12) & 0x3F));
++                            v.str += (char)(0x80 | ((cp >> 6) & 0x3F));
++                            v.str += (char)(0x80 | (cp & 0x3F));
++                        }
++                    } else if (e == 'n') v.str += '\n';
++                    else if (e == 't') v.str += '\t';
++                    else if (e == 'r') v.str += '\r';
++                    else if (e == 'b') v.str += '\b';
++                    else if (e == 'f') v.str += '\f';
++                    else if (e == '"' || e == '\\' || e == '/') v.str += e;
++                    else return false;
 +                } else {
 +                    v.str += text[i];
 +                }
@@ -324928,7 +325257,11 @@ index 00000000000..33f1797df6d
 +        i += used;
 +        return true;
 +    };
-+    return value(out);
++    if (!value(out, 0)) return false;
++    while (i < text.size() && (text[i] == ' ' || text[i] == '\t' ||
++                               text[i] == '\n' || text[i] == '\r'))
++        ++i;
++    return i == text.size();  // trailing garbage is not JSON
 +}
 +}  // namespace jsonmini
 +
@@ -325011,17 +325344,19 @@ index 00000000000..33f1797df6d
 +        if (seqOut) *seqOut = seq;
 +        return true;
 +    }
++    // The seq at the start of a command value: decimal digits, then the end
++    // of the string or a space or ';'. Anything else ("12abc", a sign, a
++    // value that would overflow) is not a seq.
 +    static bool parseSeq(const std::string& value, int64_t* seq) {
-+        if (value.empty()) return false;
-+        size_t i = 0;
-+        bool neg = false;
-+        if (value[i] == '-') { neg = true; ++i; }
-+        if (i >= value.size()) return false;
++        if (value.empty() || value[0] < '0' || value[0] > '9') return false;
 +        int64_t n = 0;
-+        for (; i < value.size() && value[i] >= '0' && value[i] <= '9'; ++i)
++        size_t i = 0;
++        for (; i < value.size() && value[i] >= '0' && value[i] <= '9'; ++i) {
++            if (n > (INT64_MAX - 9) / 10) return false;
 +            n = n * 10 + (value[i] - '0');
-+        if (i == 0 || (neg && i == 1)) return false;
-+        *seq = neg ? -n : n;
++        }
++        if (i < value.size() && value[i] != ' ' && value[i] != ';') return false;
++        *seq = n;
 +        return true;
 +    }
 +
@@ -325049,6 +325384,7 @@ index 00000000000..33f1797df6d
 +    int n = 0;
 +    for (; i < tok.size(); ++i) {
 +        if (tok[i] < '0' || tok[i] > '9') return false;
++        if (n > (INT32_MAX - 9) / 10) return false;
 +        n = n * 10 + (tok[i] - '0');
 +    }
 +    *out = tok[0] == '-' ? -n : n;
@@ -325079,6 +325415,10 @@ index 00000000000..33f1797df6d
 +    if (semi == std::string::npos) return false;
 +    if (!SeqTracker::parseSeq(value.substr(0, semi), seq)) return false;
 +    *pkg = value.substr(semi + 1);
++    // A package or runner name: no spaces or controls, so it can never
++    // break the slots file or the players.txt lookup it feeds.
++    for (char c : *pkg)
++        if ((unsigned char)c <= ' ' || c == ';') return false;
 +    return true;
 +}
 +
@@ -325111,6 +325451,8 @@ index 00000000000..33f1797df6d
 +// Analog trigger crossing, on the 0..32767 scale (TriggerThreshold.h:
 +// press >= 16384, release < 12288), counted once per pull.
 +inline bool triggerCrossed(bool* held, int value) {
++    if (value < 0) value = 0;
++    if (value > 32767) value = 32767;
 +    const bool now = *held ? value >= 12288 : value >= 16384;
 +    const bool crossed = now && !*held;
 +    *held = now;
@@ -325175,6 +325517,7 @@ index 00000000000..33f1797df6d
 +// ---- §7.8 the slots file ----
 +inline std::string percentEncodeUniq(const std::string& uniq) {
 +    if (uniq.empty()) return "-";
++    if (uniq == "-") return "%2D";  // "-" alone means empty on the wire
 +    std::string out;
 +    for (unsigned char c : uniq) {
 +        const bool keep = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
@@ -325237,8 +325580,17 @@ index 00000000000..33f1797df6d
 +    std::vector<SlotSeenLine> seen;
 +};
 +
++// A field that goes on one slots-file line: a device name (or a seen key)
++// with a newline in it must not break or spoof lines.
++inline std::string slotsLineField(const std::string& s) {
++    std::string out = s;
++    for (char& c : out)
++        if (c == '\n' || c == '\r') c = ' ';
++    return out;
++}
++
 +inline std::string formatSlotsFile(const SlotsFile& f) {
-+    std::string out = "boot " + f.bootId + "\n";
++    std::string out = "boot " + slotsLineField(f.bootId) + "\n";
 +    out += "session " + std::to_string(f.sessionSeq) + "\n";
 +    out += std::string("merge ") + (f.merge ? "1\n" : "0\n");
 +    for (const auto& [n, life] : f.slots)
@@ -325251,11 +325603,11 @@ index 00000000000..33f1797df6d
 +               (p.builtIn ? "builtin" : "ext") + " " +
 +               (p.waiting ? "waiting" : p.manual ? "manual" : "auto") + " " +
 +               (p.rumble ? "rumble" : "norumble") + " " + id + " " +
-+               percentEncodeUniq(p.uniq) + " " + p.name + "\n";
++               percentEncodeUniq(p.uniq) + " " + slotsLineField(p.name) + "\n";
 +    }
 +    for (const auto& s : f.seen)
 +        out += "seen " + std::to_string(s.player) + " " + (s.manual ? "manual" : "auto") +
-+               " " + s.key + "\n";
++               " " + slotsLineField(s.key) + "\n";
 +    return out;
 +}
 +
@@ -325270,8 +325622,8 @@ index 00000000000..33f1797df6d
 +        if (line.empty()) continue;
 +        const auto tok = splitSpaces(line);
 +        if (tok.empty()) continue;
-+        if (tok[0] == "boot" && tok.size() == 2) {
-+            out.bootId = tok[1];
++        if (tok[0] == "boot" && tok.size() >= 2) {
++            out.bootId = line.substr(5);   // sanitized ids may hold spaces
 +        } else if (tok[0] == "session" && tok.size() == 2) {
 +            SeqTracker::parseSeq(tok[1], &out.sessionSeq);
 +        } else if (tok[0] == "merge" && tok.size() == 2) {
@@ -325279,18 +325631,27 @@ index 00000000000..33f1797df6d
 +        } else if (tok[0] == "slot" && tok.size() == 3) {
 +            int n = 0;
 +            if (!parseIntToken(tok[1], &n) || !validSlot(n)) continue;
-+            out.slots[n] = tok[2] == "live" ? SlotLife::Live
-+                    : tok[2] == "idle" ? SlotLife::Idle : SlotLife::Standby;
++            if (tok[2] == "live") out.slots[n] = SlotLife::Live;
++            else if (tok[2] == "idle") out.slots[n] = SlotLife::Idle;
++            else if (tok[2] == "standby") out.slots[n] = SlotLife::Standby;
++            // An unknown life word is skipped, never guessed as standby.
 +        } else if (tok[0] == "pad" && tok.size() >= 8) {
 +            SlotPadLine p;
-+            if (!parseIntToken(tok[1], &p.memberId) || !parseIntToken(tok[2], &p.player))
++            if (!parseIntToken(tok[1], &p.memberId) || p.memberId < 0 ||
++                !parseIntToken(tok[2], &p.player) || p.player < 0 ||
++                p.player > kMaxPlayers)
 +                continue;
-+            p.builtIn = tok[3] == "builtin";
-+            p.manual = tok[4] == "manual";
-+            p.waiting = tok[4] == "waiting";
-+            p.rumble = tok[5] == "rumble";
++            if (tok[3] == "builtin") p.builtIn = true;
++            else if (tok[3] != "ext") continue;
++            if (tok[4] == "manual") p.manual = true;
++            else if (tok[4] == "waiting") p.waiting = true;
++            else if (tok[4] != "auto") continue;
++            if (tok[5] == "rumble") p.rumble = true;
++            else if (tok[5] != "norumble") continue;
 +            unsigned vid = 0, pid = 0, ver = 0;
-+            if (std::sscanf(tok[6].c_str(), "%x:%x:%x", &vid, &pid, &ver) != 3) continue;
++            if (tok[6].size() != 14 || tok[6][4] != ':' || tok[6][9] != ':' ||
++                std::sscanf(tok[6].c_str(), "%4x:%4x:%4x", &vid, &pid, &ver) != 3)
++                continue;
 +            p.vid = static_cast<uint16_t>(vid);
 +            p.pid = static_cast<uint16_t>(pid);
 +            p.version = static_cast<uint16_t>(ver);
@@ -325307,8 +325668,9 @@ index 00000000000..33f1797df6d
 +            out.pads.push_back(std::move(p));
 +        } else if (tok[0] == "seen" && tok.size() >= 3) {
 +            SlotSeenLine s;
-+            if (!parseIntToken(tok[1], &s.player)) continue;
-+            s.manual = tok[2] == "manual";
++            if (!parseIntToken(tok[1], &s.player) || !validSlot(s.player)) continue;
++            if (tok[2] == "manual") s.manual = true;
++            else if (tok[2] != "auto") continue;
 +            size_t at = line.find(tok[2]);
 +            at = at == std::string::npos ? line.size() : at + tok[2].size();
 +            if (at < line.size() && line[at] == ' ') s.key = line.substr(at + 1);
@@ -325324,7 +325686,7 @@ new file mode 100644
 index 00000000000..98709bc88cd
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,530 @@
 +// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
 +// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
 +#include <gtest/gtest.h>
@@ -325768,6 +326130,93 @@ index 00000000000..98709bc88cd
 +    picked = selectBuiltInProfile(json, {{"ro.product.vendor.model", "OTHER"}});
 +    EXPECT_EQ(picked.profileId, "");
 +}
++
++// Round-1 review: suppression is per (member, code), not per code.
++TEST(PadSlots, SlotOutputSuppressionPerMember) {
++    SlotOutput out;
++    out.setGated(true);
++    EXPECT_FALSE(out.onKey(1, 0x130, true));    // pressed while gated
++    EXPECT_FALSE(out.onKey(1, 0x130, false));   // released while gated
++    out.setGated(false);
++    EXPECT_TRUE(out.onKey(1, 0x130, true));     // fresh press is not poisoned
++    EXPECT_TRUE(out.isSent(0x130));
++    // A member holding across the gate opening does not eat another's press.
++    SlotOutput out2;
++    out2.setGated(true);
++    EXPECT_FALSE(out2.onKey(1, 0x131, true));
++    out2.setGated(false);
++    EXPECT_TRUE(out2.onKey(2, 0x131, true));    // member 2's fresh press sends
++    EXPECT_FALSE(out2.onKey(1, 0x131, false));  // member 1 release: still held
++    EXPECT_TRUE(out2.onKey(2, 0x131, false));   // last holder releases
++    EXPECT_FALSE(out2.isSent(0x131));
++}
++
++TEST(PadSlots, SeqAndParseHardening) {
++    int64_t seq = 0;
++    EXPECT_TRUE(SeqTracker::parseSeq("12", &seq));
++    EXPECT_EQ(seq, 12);
++    EXPECT_TRUE(SeqTracker::parseSeq("12 rest", &seq));
++    EXPECT_FALSE(SeqTracker::parseSeq("12abc", &seq));
++    EXPECT_FALSE(SeqTracker::parseSeq("-3", &seq));
++    EXPECT_FALSE(SeqTracker::parseSeq("+3", &seq));
++    EXPECT_FALSE(SeqTracker::parseSeq("99999999999999999999", &seq));
++    std::string pkg;
++    EXPECT_TRUE(parseSession("7;com.example.game", &seq, &pkg));
++    EXPECT_FALSE(parseSession("7;com.example game", &seq, &pkg));
++    EXPECT_FALSE(parseSession("7;a;b", &seq, &pkg));
++    EXPECT_EQ(percentEncodeUniq("-"), "%2D");
++    EXPECT_EQ(percentEncodeUniq(""), "-");
++    bool held = false;
++    EXPECT_TRUE(triggerCrossed(&held, 100000));
++    EXPECT_TRUE(held);
++    EXPECT_FALSE(triggerCrossed(&held, -5));   // clamped, release, no cross
++    EXPECT_FALSE(held);
++}
++
++TEST(PadSlots, SlotsFileValidation) {
++    SlotsFile f;
++    f.bootId = "boot\nid";
++    SlotPadLine pad;
++    pad.memberId = 3;
++    pad.player = 0;
++    pad.waiting = true;
++    pad.name = "Pad\npad 9 1 ext auto rumble 045e:0b13:0001 - forged";
++    f.pads.push_back(pad);
++    const std::string text = formatSlotsFile(f);
++    SlotsFile back;
++    ASSERT_TRUE(parseSlotsFile(text, back));
++    ASSERT_EQ(back.pads.size(), 1u);   // the forged line stayed in the name
++    EXPECT_EQ(back.pads[0].memberId, 3);
++    EXPECT_TRUE(back.pads[0].waiting);
++    // Malformed lines are skipped, not guessed.
++    SlotsFile bad;
++    ASSERT_TRUE(parseSlotsFile(
++            "boot x\nsession 1\nmerge 1\nslot 1 bogus\n"
++            "pad -1 1 ext auto rumble 045e:0b13:0001 - Neg\n"
++            "pad 2 99 ext auto rumble 045e:0b13:0001 - Far\n"
++            "pad 3 1 weird auto rumble 045e:0b13:0001 - Kind\n"
++            "pad 4 1 ext auto rumble zz - Vid\n"
++            "seen 99 auto key\n",
++            bad));
++    EXPECT_TRUE(bad.pads.empty());
++    EXPECT_TRUE(bad.seen.empty());
++    EXPECT_TRUE(bad.slots.empty());
++}
++
++TEST(PadSlots, JsonMiniHardening) {
++    // Deep nesting is refused, not a stack overflow.
++    std::string deep(200, '[');
++    deep += std::string(200, ']');
++    jsonmini::Value v;
++    EXPECT_FALSE(jsonmini::parse(deep, v));
++    EXPECT_TRUE(jsonmini::parse("{\"a\":1}", v));
++    EXPECT_FALSE(jsonmini::parse("{\"a\":1} garbage", v));
++    EXPECT_FALSE(jsonmini::parse("{\"a\":\"\\q\"}", v));
++    v = jsonmini::Value{};
++    ASSERT_TRUE(jsonmini::parse("{\"a\":\"\\u0041\\ud83d\\ude00\"}", v));
++    ASSERT_NE(v.get("a"), nullptr);
++    EXPECT_EQ(v.get("a")->str, std::string("A\xf0\x9f\x98\x80"));
++}
 diff --git a/system/sepolicy/private/gammapad.te b/system/sepolicy/private/gammapad.te
 --- a/system/sepolicy/private/gammapad.te
 +++ b/system/sepolicy/private/gammapad.te
@@ -325778,10 +326227,9 @@ diff --git a/system/sepolicy/private/gammapad.te b/system/sepolicy/private/gamma
 +set_prop(gammapad, gammaos_gamepad_state_prop)
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoExtPads.h b/frameworks/base/cmds/gammaos-nano/NanoExtPads.h
 new file mode 100644
-index 00000000000..00000000000
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoExtPads.h
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,513 @@
 +// External Controllers: the shared screen's rows, picker, Left/Right settle,
 +// row lights and the gammapad command/answer formats (player_slots_plan.md
 +// section 10, owner56-1 req 11/12/13). Header only and plain C++, so the
@@ -325844,7 +326292,6 @@ index 00000000000..00000000000
 +// skipped, never guessed at.
 +inline SlotsFile parseSlots(const std::string& text) {
 +    SlotsFile out;
-+    out.ok = true;
 +    int order = 0;
 +    size_t pos = 0;
 +    while (pos <= text.size()) {
@@ -325853,6 +326300,10 @@ index 00000000000..00000000000
 +        std::string line = text.substr(pos, eol - pos);
 +        pos = eol + 1;
 +        if (!line.empty() && line.back() == '\r') line.pop_back();
++        if (line.rfind("boot ", 0) == 0) {
++            out.ok = true;  // a gammapad slots file, not an empty/stale stub
++            continue;
++        }
 +        if (line.rfind("merge ", 0) == 0) {
 +            out.merge = line.substr(6) != "0";
 +            continue;
@@ -325890,8 +326341,11 @@ index 00000000000..00000000000
 +            pad.manual = false;
 +            pad.canVibrate = false;  // no Vibrate on the built-in row
 +        }
-+        if (pad.player < 0 || pad.player > kMaxPlayers) continue;
-+        out.pads.push_back(pad);
++        if (pad.id < 0 || pad.player < 0 || pad.player > kMaxPlayers) continue;
++        bool duplicate = false;
++        for (const Pad& seen : out.pads)
++            if (seen.id == pad.id) duplicate = true;
++        if (!duplicate) out.pads.push_back(pad);
 +        if (eol == text.size()) break;
 +    }
 +    return out;
@@ -325935,10 +326389,29 @@ index 00000000000..00000000000
 +    "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y for player 1 only: the built-in controls and any controller playing as player 1. The menus still take the printed A to confirm.",
 +};
 +
++// "Player %d" with the number in: substitute, never printf the translated
++// string (a malformed catalogue entry must not become a format string).
 +inline std::string fmt1(const std::string& f, int v) {
-+    char buf[256];
-+    std::snprintf(buf, sizeof(buf), f.c_str(), v);
-+    return buf;
++    std::string out = f;
++    const std::string num = std::to_string(v);
++    for (const char* token : {"%1$d", "%d"}) {
++        const size_t at = out.find(token);
++        if (at != std::string::npos) {
++            out.replace(at, std::string(token).size(), num);
++            return out;
++        }
++    }
++    return out;
++}
++inline std::string fmtShares(const std::string& f, int player, const std::string& others) {
++    std::string out = fmt1(f, player);
++    const size_t at = out.find("%2$s");
++    if (at != std::string::npos) out.replace(at, 4, others);
++    else {
++        const size_t at2 = out.find("%s");
++        if (at2 != std::string::npos) out.replace(at2, 2, others);
++    }
++    return out;
 +}
 +
 +// Display names with same-name suffixes in connection order (section 10.2):
@@ -326053,11 +326526,8 @@ index 00000000000..00000000000
 +                others += names.at(q->id);
 +            }
 +            if (!others.empty()) {
-+                char buf[512];
-+                std::snprintf(buf, sizeof(buf), tr("Shares player %1$d with %2$s.").c_str(),
-+                              p->player, others.c_str());
 +                desc += " ";
-+                desc += buf;
++                desc += fmtShares(tr("Shares player %1$d with %2$s."), p->player, others);
 +            }
 +        }
 +        r.desc = desc;
@@ -326214,7 +326684,7 @@ index 00000000000..00000000000
 +inline int nextSeq(const std::string& value) {
 +    char* end = nullptr;
 +    long seq = std::strtol(value.c_str(), &end, 10);
-+    if (end == value.c_str() || seq < 0) return 1;
++    if (end == value.c_str() || seq < 0 || seq >= 1000000000L) return 1;
 +    return (int)seq + 1;
 +}
 +inline std::string formatAssign(int seq, int id, int player) {
@@ -326228,13 +326698,16 @@ index 00000000000..00000000000
 +}
 +
 +// sys.gammaos.gamepad.pressed: "<seq> <member id> [<member id> ...]".
-+// True (with ids filled) only for a seq newer than lastSeq.
++// True (with ids filled) for a seq different from lastSeq: gammapad's
++// counter restarts with it, so a lower seq is a new report, not a stale
++// one (the caller seeds lastSeq on screen open so the value already there
++// does not light rows).
 +inline bool parsePressed(const std::string& value, int lastSeq, int* seq,
 +                         std::vector<int>* ids) {
 +    const char* p = value.c_str();
 +    char* end = nullptr;
 +    long s = std::strtol(p, &end, 10);
-+    if (end == p || s <= lastSeq) return false;
++    if (end == p || s < 0 || s == lastSeq) return false;
 +    if (seq) *seq = (int)s;
 +    if (ids) {
 +        ids->clear();
@@ -326272,7 +326745,6 @@ index 00000000000..00000000000
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoExternalPads.h b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.h
 new file mode 100644
-index 00000000000..00000000000
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.h
 @@ -0,0 +1,45 @@
@@ -326323,10 +326795,9 @@ index 00000000000..00000000000
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoExternalPads.cpp b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.cpp
 new file mode 100644
-index 00000000000..00000000000
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoExternalPads.cpp
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,79 @@
 +// Android's ExternalPads: see NanoExternalPads.h (player_slots_plan.md
 +// sections 7.8, 10.1). Reads gammapad's slots file; writes the
 +// sys.gammaos.gamepad.assign / .vibrate / .identify properties.
@@ -326353,7 +326824,9 @@ index 00000000000..00000000000
 +    std::string text;
 +    char buf[4096];
 +    size_t n;
-+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
++    while (text.size() < (256u << 10) &&
++           (n = std::fread(buf, 1, sizeof(buf), f)) > 0)
++        text.append(buf, n);
 +    std::fclose(f);
 +    *out = extpads::parseSlots(text);
 +    return out->ok;
@@ -326406,10 +326879,9 @@ index 00000000000..00000000000
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp
 new file mode 100644
-index 00000000000..00000000000
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoExtPads_test.cpp
-@@ -0,1 +0,199 @@
+@@ -0,0 +1,201 @@
 +// External Controllers (NanoExtPads.h, player_slots_plan.md section 10) on
 +// the host: rows and their order, composed descriptions, the picker,
 +// Left/Right settling, row lights, the Vibrate prompt and answers, the
@@ -326595,6 +327067,9 @@ index 00000000000..00000000000
 +    EXPECT_EQ(seq, 5);
 +    ASSERT_EQ(ids.size(), 2u);
 +    EXPECT_FALSE(parsePressed("5 7", 5, &seq, &ids));
++    // gammapad restarted: a lower seq is a new report, not a stale one.
++    EXPECT_TRUE(parsePressed("2 7", 5, &seq, &ids));
++    EXPECT_EQ(seq, 2);
 +}
 +
 +// T-N39: the still-screen frame-tick rule.
