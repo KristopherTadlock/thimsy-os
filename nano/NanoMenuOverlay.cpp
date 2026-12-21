@@ -1563,17 +1563,16 @@ void NanoMenu::overlayGoHomeStep() {
         // and the session's home comes back (Android: the home over the live app). One it cannot park
         // is closed there. The firmware never parks: the launcher below, as before.
         const std::string kept = mOverlayPausedPkg;
-        if (!kept.empty() && nanoplat::get().pause->parks() && backgroundHas(kept)) {
+        const bool park = !kept.empty() && nanoplat::get().pause->parks() && backgroundHas(kept);
+        if (park) {
             ALOGI("overlay: go home (%s): %s is kept running, parked behind the home", mGoHomeSeq.c_str(),
                   kept.c_str());
-            property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
-            mGoHomePending = false;
-            overlayQuitToHome();
-            return;
+        } else {
+            overlayGoToLauncher();
         }
-        overlayGoToLauncher();
         property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
         mGoHomePending = false;
+        if (park) overlayQuitToHome();
     } else if (uptimeMillis() - mGoHomeStartMs > 5000) {
         ALOGW("overlay: go home %s: the layer did not come up, dropped", mGoHomeSeq.c_str());
         mGoHomePending = false;
