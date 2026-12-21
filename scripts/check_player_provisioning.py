@@ -680,7 +680,10 @@ def check_multitap(root):
     adapters_path = os.path.join(root, "tools/retroarch-multitap/adapters.json")
     try:
         table = load_json_strict(table_path)
-        systems = load_json_strict(adapters_path)["systems"]
+        adapters_doc = load_json_strict(adapters_path)
+        systems = adapters_doc["systems"]
+        deny = adapters_doc.get("deny_alternating", {})
+        overrides = adapters_doc.get("overrides", {})
     except Exception as e:
         return fail("multitap table/adapters unreadable: %s" % e)
     counts = {}
@@ -706,6 +709,19 @@ def check_multitap(root):
         spec = systems.get(row["system"])
         if spec is None or spec["core"] != row["core"] or row["users"] < 3:
             bad += fail("multitap: bad row %r" % (row,))
+            continue
+        # Multitap off by default per game: a row only for an audited
+        # simultaneous title, never a denied one, with the adapter the
+        # audit says that game supports (override or system variant).
+        base = row["game"].split(" (")[0].strip()
+        denied = deny.get(row["system"], []) if isinstance(deny, dict) else deny
+        if base in denied:
+            bad += fail("multitap: denied title has a row %r" % (row,))
+        override = (overrides.get(row["system"]) or {}).get(base)
+        if override:
+            if (row["remap"] != (override.get("remap") or {})
+                    or row["options"] != (override.get("options") or {})):
+                bad += fail("multitap: row disagrees with override %r" % (row,))
             continue
         variants = [v for v in spec.get("adapters", [])
                     if v["min_users"] <= row["users"]]

@@ -14,12 +14,18 @@ A user's own game remap or options file is never touched or merged
 into; the file Nano writes merges the user's core-level keys under the
 adapter keys, so it does not shadow them (NanoRaConfig writeMultitapOnce).
 
-`users` is the maximum player count and libretro-database has no field
-distinguishing simultaneous from alternating/hotseat play (Pinball
-Dreams at 8 is hotseat), so adapters.json carries a conservative
-"deny_alternating" list of base titles (region/revision suffixes in
-parentheses stripped) that get no row. It is seeded with the titles a
-review named; curating it fully is an owner decision, not a guess here.
+Multitap is OFF by default for every game (owner, 2026-12-21: "it
+should only be Enabled when the game supports it"): a row exists only
+for a game audited as supporting simultaneous 3+ players with the
+adapter the row writes. `users` is the maximum player count and
+libretro-database has no field distinguishing simultaneous from
+alternating/hotseat play (Pinball Dreams at 8 is hotseat), so
+adapters.json carries a per-system "deny_alternating" audit (2026-12-21:
+every users>=3 base title classified; alternating, 2P-max, link-only,
+other-peripheral, adapter-mismatch and uncertain titles get no row)
+and per-title "overrides" where the supported adapter differs from
+the system default (EA 4-Way Play, Team Player in port 1, PlayStation
+multitap in port 2, NES expansion-port adapter).
 The output records the database checkout's HEAD commit
 ("libretro_database_commit", null when DATABASE_DIR is not a git
 checkout) so the table can be regenerated reproducibly.
@@ -157,13 +163,22 @@ def database_commit(database):
     return commit if out.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", commit) else None
 
 
-def generate(database, adapters, deny_alternating=()):
-    rows, _coverage = generate_with_coverage(database, adapters, deny_alternating)
+def _deny_for(deny_alternating, system):
+    """Per-system deny set. A plain list is the legacy global form."""
+    if isinstance(deny_alternating, dict):
+        return {base_title(g) for g in deny_alternating.get(system, [])}
+    return {base_title(g) for g in deny_alternating}
+
+
+def generate(database, adapters, deny_alternating=(), overrides=None):
+    rows, _coverage = generate_with_coverage(
+        database, adapters, deny_alternating, overrides)
     return rows
 
 
-def generate_with_coverage(database, adapters, deny_alternating=()):
-    deny = {base_title(g) for g in deny_alternating}
+def generate_with_coverage(database, adapters, deny_alternating=(),
+                           overrides=None):
+    overrides = overrides or {}
     rows = []
     coverage = {}
     for system in sorted(adapters):
@@ -180,6 +195,7 @@ def generate_with_coverage(database, adapters, deny_alternating=()):
         with open(path, encoding="utf-8", errors="replace") as f:
             games = dat_games(f.read())
         denied = 0
+        deny = _deny_for(deny_alternating, system)
         for name, users in games:
             if users >= 3 and base_title(name) in deny:
                 denied += 1
@@ -192,6 +208,11 @@ def generate_with_coverage(database, adapters, deny_alternating=()):
                         "(lowest min_users %d); read the core first"
                         % (system, name, users, variants[0][0]))
                 _min, remap, options = max(applicable, key=lambda v: v[0])
+                override = (overrides.get(system) or {}).get(base_title(name))
+                if override:
+                    remap = dict(sorted((override.get("remap") or {}).items()))
+                    options = dict(sorted(
+                        (override.get("options") or {}).items()))
                 rows.append({
                     "system": system,
                     "core": spec["core"],
@@ -231,7 +252,9 @@ def main(argv):
         adapters_doc = json.load(f)
     adapters = adapters_doc["systems"]
     deny = adapters_doc.get("deny_alternating", [])
-    rows, coverage = generate_with_coverage(database, adapters, deny)
+    overrides = adapters_doc.get("overrides", {})
+    rows, coverage = generate_with_coverage(database, adapters, deny,
+                                            overrides)
     table = {
         "version": 1,
         "about": "RetroArch multitap games (player_slots_plan.md section "
@@ -245,7 +268,12 @@ def main(argv):
                  "titles (alternating/hotseat) get no row; "
                  "libretro_database_commit pins the database checkout.",
         "coverage": coverage,
-        "deny_alternating": sorted({base_title(g) for g in deny}),
+        "deny_alternating": (
+            {system: sorted({base_title(g) for g in titles})
+             for system, titles in sorted(deny.items())}
+            if isinstance(deny, dict)
+            else sorted({base_title(g) for g in deny})),
+        "overrides": overrides,
         "games": rows,
         "libretro_database_commit": database_commit(database),
     }

@@ -161,6 +161,25 @@ class MultitapGenerator(unittest.TestCase):
         self.assertEqual(gen.base_title("Pinball Dreams (USA) (Beta 1)"),
                          "Pinball Dreams")
 
+    def test_per_system_deny_and_override(self):
+        # Audit 2026-12-21: deny is per system (a title alternating on
+        # one system may be simultaneous on another) and an override
+        # writes the adapter that game supports, not the system default.
+        (self.db / "snes.dat").write_text(
+            'game (\n comment "Shared Title (USA)"\n users 4\n)\n'
+            'game (\n comment "EA Game (USA)"\n users 4\n)\n')
+        rows, coverage = gen.generate_with_coverage(
+            str(self.db), adapters(),
+            deny_alternating={"genesis": ["Shared Title"]},
+            overrides={"snes": {"EA Game": {
+                "remap": {"input_libretro_device_p1": "1281"},
+                "options": {}}}})
+        snes = {r["game"]: r for r in rows if r["system"] == "snes"}
+        self.assertIn("Shared Title (USA)", snes)
+        self.assertEqual(snes["EA Game (USA)"]["remap"],
+                         {"input_libretro_device_p1": "1281"})
+        self.assertEqual(coverage["snes"]["denied_alternating"], 0)
+
     def test_database_commit_recorded(self):
         # Not a git checkout: null, never guessed. A checkout: its HEAD.
         self.assertIsNone(gen.database_commit(str(self.db)))

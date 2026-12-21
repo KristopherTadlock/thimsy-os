@@ -390,7 +390,7 @@ int main(int, char** argv) {
     def test_shipped_multitap_table(self):
         table = json.loads((ROOT / "mods/retroarch-multitap/games.json").read_text())
         games = table["games"]
-        self.assertGreater(len(games), 3000)
+        self.assertGreater(len(games), 1000)
         for row in games:
             self.assertGreaterEqual(row["users"], 3, row)
             self.assertTrue(row["remap"] or row["options"], row)
@@ -407,21 +407,31 @@ int main(int, char** argv) {
                          {"input_libretro_device_p1", "input_libretro_device_p2"})
         install = (ROOT / "mods/60-player-slots.sh").read_text()
         self.assertIn("retroarch-multitap.json", install)
-        # Review thread 20: alternating/hotseat titles get no row (users
-        # has no simultaneous/alternating distinction upstream), and the
-        # database commit is recorded -- null only with the honest note
-        # that this table predates recording it.
-        deny = set(table["deny_alternating"])
+        # Owner 2026-12-21: multitap off by default per game, enabled
+        # only where the game supports simultaneous 3+. The per-system
+        # audit deny list (alternating/2P-max/link-only/uncertain) gets
+        # no row; overrides write the adapter that game supports.
+        deny = table["deny_alternating"]
         self.assertTrue({"Pinball Dreams", "Family Feud", "Claymates",
-                         "PGA Tour 96"} <= deny)
+                         "PGA Tour 96"} <= set(deny["snes"]))
         for row in games:
-            self.assertNotIn(row["game"].split(" (")[0].strip(), deny, row)
-        self.assertIn("libretro_database_commit", table)
-        if table["libretro_database_commit"] is None:
-            self.assertIn("before the commit was recorded", table["about"])
+            self.assertNotIn(row["game"].split(" (")[0].strip(),
+                             deny.get(row["system"], []), row)
+        self.assertRegex(table["libretro_database_commit"], r"^[0-9a-f]{40}$")
         adapters = json.loads(
             (ROOT / "tools/retroarch-multitap/adapters.json").read_text())
-        self.assertEqual(set(adapters["deny_alternating"]), deny)
+        self.assertEqual(adapters["deny_alternating"], deny)
+        self.assertEqual(adapters["overrides"], table["overrides"])
+        # Spot-check overrides: EA 4-Way Play, PSX port-2 multitap.
+        ea = [r for r in games if r["system"] == "genesis"
+              and r["game"].startswith("NHL 95")]
+        self.assertTrue(ea)
+        self.assertEqual(set(ea[0]["remap"].values()), {"1281"})
+        tm = [r for r in games if r["system"] == "psx"
+              and r["game"].startswith("Twisted Metal 3")]
+        self.assertTrue(tm)
+        self.assertEqual(tm[0]["options"],
+                         {"beetle_psx_hw_enable_multitap_port2": "enabled"})
 
     def test_players_txt_packages_on_image_lists(self):
         # Every players.txt package is an added app, a hotkeys profile

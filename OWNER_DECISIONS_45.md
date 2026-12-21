@@ -2396,3 +2396,4 @@ Reported on test 54: Joey64 won't open ("games launch in the nano menus"; suspec
 - Owner 2026-12-20, evening, on emulator patches for player slots: "Do not patch emulators the design should not rely on changes to upstream emulators", then "We can implement the Yaba Sanshiro patch but not the dolphin patch."
 - Owner 2026-12-20: "Pin Yabba build eight".
 - Owner 2026-12-20: "Abandon linux-next work" (padmerge56 only after that).
+- Owner 2026-12-21, on the RetroArch multitap list: "Audit the list with high effort", "I prefer multitap off by default", clarified "No it should only be Enabled when the game supports it." (Multitap off per game by default, no global toggle; enabled only for audited simultaneous 3+ titles. Table 3,642 -> 1,394 rows.)
