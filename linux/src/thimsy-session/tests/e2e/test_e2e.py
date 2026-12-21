@@ -541,22 +541,6 @@ class BootDrivesKeysAndRequests(SessionCase):
         wait_for(lambda: self.log().count("sleep: suspend") > before, what="the short press's sleep")
         wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
 
-    def test_08b_a_long_power_press_over_a_game_goes_to_the_overlay(self):
-        # The home Nano has exited for the launch; a game running alone still gets the count
-        # (the overlay toggles the Quick Menu on it).
-        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
-        try:
-            self.set_prop("sys.thimsy.game.pid", str(game.pid))
-            self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 600\n")
-            wait_for(lambda: self.prop("sys.thimsy.key.power_long") == "2", what="long press over a game")
-            self.assertEqual(self.ran("poweroff"), [])
-            self.assertIsNone(game.poll())
-        finally:
-            if game.poll() is None:
-                game.kill()
-                game.wait()
-            self.set_prop("sys.thimsy.game.pid", "")
-
     def test_09_requests(self):
         self.set_prop("sys.thimsy.session.request", "1:brightness:50")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="brightness done")
@@ -748,6 +732,17 @@ class NanoLeavesAGameRunning(SessionCase):
         r.tool("thimsy-nano", NANO_LAUNCHES)
         # Left by an earlier session of this boot (a Nano that crashed in front of its game).
         r.write("/run/thimsy/props/sys.gammaos.nano.app_launched", "1")
+
+    def test_a_long_power_press_over_the_game_goes_to_the_overlay(self):
+        # Parity plan item 5: the home Nano has exited for the launch, so only the game is in
+        # front; the long press still bumps the count, for the overlay to toggle the Quick Menu.
+        # (Sorts before the test below, which quits the game.)
+        wait_for(lambda: "Nano left game" in self.log(), what="the game watched")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 600\n")
+        wait_for(lambda: self.prop("sys.thimsy.key.power_long") == "1", what="long press over a game")
+        self.assertIn("key: power long press for overlay", self.log())
+        self.assertEqual(self.ran("poweroff"), [])
+        self.assertEqual(len(self.ran("thimsy-nano")), 1)  # the press starts no Nano over the game
 
     def test_nano_comes_back_after_the_game_and_after_a_failed_launch(self):
         wait_for(lambda: "Nano left game" in self.log(), what="the game watched")
