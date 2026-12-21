@@ -1,6 +1,6 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..e17c95041b3
+index 00000000000..dc0127ecaba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 @@ -0,0 +1,876 @@
@@ -844,18 +844,18 @@ index 00000000000..e17c95041b3
 +            for (ssize_t k = 0; k < r / (ssize_t)sizeof(input_event); k++) {
 +                input_event e = ie[k];
 +                nanoabxy::unswap(fd, e);
++                // Not an event from before the menu opened, nor the release of the press (or hold)
++                // that opened it (nanorescueinput::menuKey, forMenu).
++                const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
++                const bool shown = core.shown();
++                const int64_t openedMs = core.openedAtMs();
 +                std::optional<nanoconfirm::Key> key;
-+                int64_t pressMs = -1;
 +                {
 +                    std::lock_guard<std::mutex> lk(decoderLock);
-+                    key = decoder.feed(fd, e.type, e.code, e.value, now);
-+                    if (key && *key == nanoconfirm::Key::Function) pressMs = decoder.releasedPressMs();
++                    key = nanorescueinput::menuKey(decoder, fd, e.type, e.code, e.value, now, evMs, shown,
++                                                   openedMs);
 +                }
-+                // Not an event from before the menu opened, nor the release of the press (or hold)
-+                // that opened it (nanorescueinput::forMenu).
-+                const int64_t evMs = (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000;
-+                if (key && core.shown() && nanorescueinput::forMenu(*key, evMs, pressMs, core.openedAtMs()))
-+                    core.key(*key);
++                if (key) core.key(*key);
 +            }
 +        }
 +        // The hold, for the no-summon take-over.
