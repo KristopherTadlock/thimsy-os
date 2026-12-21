@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """The thimsy-cog patches: SPDX, the low-memory constant, and the host test
 for the pure tab logic the patches add (CU-BROWSER, parity item 18)."""
+import os
 import pathlib
 import re
 import shutil
@@ -13,21 +14,23 @@ PATCH_DIR = ROOT / "linux/gpl/patches/thimsy-cog/0.18.5"
 TEST_C = ROOT / "linux/gpl/patches/thimsy-cog/tests/tabs_test.c"
 
 
-def added_file(patch_text, path):
-    """The added-file body for path from a unified diff, or None."""
-    lines = patch_text.splitlines()
-    out = []
-    capturing = False
-    for line in lines:
-        if line.startswith("+++ b/"):
-            capturing = line[6:] == path
-            continue
-        if capturing:
-            if line.startswith("+") and not line.startswith("+++"):
-                out.append(line[1:])
-            elif line.startswith("diff --git"):
-                break
-    return "\n".join(out) + "\n" if out else None
+SOURCES = ("cog-browser.h", "cog-browser.c", "cog-tabs.h", "cog-tabs.c")
+
+
+def patched_sources(patches, into):
+    """Apply the patches in order, as Buildroot does, to the files they add under core/ (the
+    browser and tab sources), in the directory into. None and git's message when one does not
+    apply. Only those files: the rest of each patch changes Cog's own sources, not here."""
+    git = shutil.which("git")
+    if not git:
+        return None, "no git"
+    for patch in patches:
+        run = subprocess.run(
+            [git, "apply", "--include=core/cog-browser.*", "--include=core/cog-tabs.*", str(patch)],
+            cwd=str(into), capture_output=True, text=True, timeout=60)
+        if run.returncode:
+            return None, "%s: %s" % (patch.name, run.stderr)
+    return [into / "core" / name for name in SOURCES], ""
 
 
 class CogPatches(unittest.TestCase):
@@ -48,26 +51,41 @@ class CogPatches(unittest.TestCase):
         self.assertIn("LOW_MEM_KB=1300000", script)
         self.assertIn("COG_BROWSER_LOW_MEM_KB 1300000L", patch)
 
+    def test_patches_build_the_tab_sources_in_order(self):
+        # 0001 adds cog-browser.c/h, 0004 changes them and adds cog-tabs.c/h: applied in order.
+        with tempfile.TemporaryDirectory() as tmp:
+            files, why = patched_sources(self.patches(), pathlib.Path(tmp))
+            if files is None and why == "no git":
+                self.skipTest(why)
+            self.assertIsNotNone(files, why)
+            for f in files:
+                self.assertTrue(f.is_file(), f.name)
+            self.assertIn("cog_browser_tab_bar_visible", (pathlib.Path(tmp) / "core/cog-browser.h").read_text())
+
     def test_tabs_host_test(self):
+        # The only test of the tab logic: on CI (host-tests.yml installs libglib2.0-dev) a missing
+        # compiler or glib fails rather than skips.
+        def missing(why):
+            if os.environ.get("CI"):
+                self.fail(why)
+            self.skipTest(why)
         cc = shutil.which("cc") or shutil.which("gcc")
         pkg = shutil.which("pkg-config")
         if not cc or not pkg:
-            self.skipTest("no C compiler/pkg-config")
+            missing("no C compiler/pkg-config")
         cflags = subprocess.run([pkg, "--cflags", "glib-2.0"], capture_output=True, text=True)
         libs = subprocess.run([pkg, "--libs", "glib-2.0"], capture_output=True, text=True)
         if cflags.returncode or libs.returncode:
-            self.skipTest("no glib-2.0")
-        text = "\n".join(p.read_text() for p in self.patches())
+            missing("no glib-2.0")
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
-            for name in ("cog-browser.h", "cog-browser.c", "cog-tabs.h", "cog-tabs.c"):
-                body = added_file(text, f"core/{name}")
-                self.assertIsNotNone(body, name)
-                (tmp / name).write_text(body)
+            files, why = patched_sources(self.patches(), tmp)
+            self.assertIsNotNone(files, why)
+            core = tmp / "core"
             exe = tmp / "tabs_test"
             build = subprocess.run(
                 [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *cflags.stdout.split(),
-                 f"-I{tmp}", str(TEST_C), str(tmp / "cog-browser.c"), str(tmp / "cog-tabs.c"),
+                 f"-I{core}", str(TEST_C), str(core / "cog-browser.c"), str(core / "cog-tabs.c"),
                  "-o", str(exe), *libs.stdout.split()],
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)
