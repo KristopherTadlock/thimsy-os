@@ -1767,6 +1767,8 @@ class JackSense(SessionCase):
         AudioOutput.set_persist(self, key, value)
 
     def headphones_become(self, value: str, what: str) -> None:
+        # Jack's publish() sets the key before it logs the change, so the log line that goes
+        # with a change is waited for too, never read at once after the key moves.
         wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == value, what=what)
 
     def test_the_key_follows_the_jack(self):
@@ -1778,7 +1780,8 @@ class JackSense(SessionCase):
         self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=1\nMICROPHONE=0\n")
         self.extcon_uevent()
         self.headphones_become("1", "headphones in by the extcon")
-        self.assertIn("Jack: headphones in (extcon extcon0), after an extcon uevent", self.log())
+        wait_for(lambda: "Jack: headphones in (extcon extcon0), after an extcon uevent" in self.log(),
+                 what="the extcon uevent's log line")
         self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=0\nMICROPHONE=0\n")
         self.extcon_uevent()
         self.headphones_become("0", "headphones out by the extcon")
@@ -1786,10 +1789,11 @@ class JackSense(SessionCase):
         self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 1\n")
         self.set_persist("persist.sys.gammaeq.enable", "1")
         self.headphones_become("1", "headphones in by the switch")
-        self.assertIn("Jack: headphones in (input event6), after a reader needs it", self.log())
+        wait_for(lambda: "Jack: headphones in (input event6), after a reader needs it" in self.log(),
+                 what="the switch read's log line")
         self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 0\n")
         self.headphones_become("0", "headphones out by the poll")
-        self.assertIn("Jack: headphones out, after the poll", self.log())
+        wait_for(lambda: "Jack: headphones out, after the poll" in self.log(), what="the poll's log line")
         self.assertIsNone(self.proc.poll())
 
 
