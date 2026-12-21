@@ -297,6 +297,10 @@ Acts StageCore::cgroupEmptied(Ms now) {
 
 Acts StageCore::enterBetween(Ms now) {
     keepOverlay_ = false;
+    // The old game is gone (its cgroup emptied, or its main process ended with no cgroup): its
+    // ladder is over. Left in Killed, its unkillable deadline (10 s) would fire in Between and end
+    // the launch as unkillable (status 3) before the 20 s switch timer; nextGame resets it.
+    ladder_.finished();
     state_ = GameState::Between;
     betweenUntil_ = now + config_.betweenMs;
     gamePid_ = 0;
