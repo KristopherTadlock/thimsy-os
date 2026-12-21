@@ -46,6 +46,9 @@ the real catalog.
 | `clean-dry-run.jsonl` | `clean --dry-run` after the flashes above |
 | `detect.jsonl` | `detect` with the RG Cube in download mode |
 | `drivers-failed.jsonl` | `drivers --install` on Windows, UAC prompt declined |
+| `storage-dry-run.jsonl` | `storage --dry-run` with a ROM folder |
+| `preseed.jsonl` | `preseed` for the RG ARC-D, medium |
+| `error-drive-protected.jsonl` | `sdcard-write --dry-run` to a folder, not a drive |
 
 ## Common event objects (streaming commands)
 
@@ -148,7 +151,9 @@ One line:
 - `host_message` (per device): set when this computer can't install the
   device ("… Run Thimsy Installer on a Windows PC to install it."), else null.
 - `linux`: the device has a Thimsy Linux card image; `linux_profiles`
-  lists the profiles its preseed may offer (empty for other devices).
+  lists the profiles its preseed may offer (empty for other devices),
+  `linux_bl31_swap` says its card needs the unit's BL31 swapped in
+  before it can boot, and `linux_min_card_bytes` is its smallest card.
 - `buildable`: this version can build an image for the device at all: the
   catalog has its official firmware and lists a Thimsy package for at least
   one profile (profiles may still be unavailable: see
@@ -638,7 +643,7 @@ A failed `drivers` ends with the current state:
   could not be dropped first). The card was erased and written; the card
   may be failing, fake-capacity or write-protected.
 
-### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--dry-run] --json`
+### `sdcard-write --device ID --image FILE --drive PATH --confirm-size BYTES [--expect-sha256 HEX] [--confirm-serial SERIAL] [--dry-run] --json`
 Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
 streams the disk image onto the whole drive -- the card's old partition
 tables are zeroed first and the image's first MiB (its MBR and GPT) is
@@ -648,27 +653,45 @@ games drive, Linux reserved, named `games`) at full card size with the
 backup GPT at the card's end, and reads the image region back. The first
 boot (`D60firstboot`) formats the games drive exFAT and copies the
 pack-ins, as on a card written by any other tool. `--confirm-size` is the
-drive size the user approved; any other size is `drive_changed`. System
+drive size the user approved; any other size is `drive_changed`. The dry
+run's result carries `drive_serial` (the card's CID, the drive's serial
+or WWID, or `null` where the host reports none); the write repeats it as
+`--confirm-serial` (empty when the check reported `null`), so a same-size
+card swapped in at the same path between check and write is
+`drive_changed` before anything is erased. Where no serial is reported
+(some USB readers show only the reader), that swap cannot be told apart;
+the path and size binding still applies. The check always hashes the
+image it checked and reports that hash as `image_sha256`, pinned or
+not; the app repeats it as `--expect-sha256`, so an image file swapped
+since the check is refused too. System
 disks, partitions, fixed internal disks (eMMC included) and drives with
 anything mounted, in swap or held by dm/md/LVM are `drive_protected`; a card
 too small for the image plus a 64 MiB games drive is `drive_too_small`.
 Real-card writing is Linux-host only for now; other hosts answer
-`unsupported_host` until their drive enumeration and elevation land.
+`unsupported_host` until their drive enumeration and elevation land
+(a target that is neither a regular file nor a block device -- a
+folder, say -- is `drive_protected` on every host).
 An old library's complete exFAT where the games drive goes is re-adopted
 (basic data, its own extent), never formatted, as D60firstboot does.
 When the catalog sets `linux.image_sha256`, or the caller passes
 `--expect-sha256` (the two must agree), the image must hash to it before
 the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
-Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false}`
+Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false,"drive_serial":"…"}`
 (`--dry-run` runs every pre-write check, the hash included, and reports
-`games_bytes` and the checked `image_sha256` (null when no hash was
-expected) with `"dry_run":true`). Stages: `check_image` (only when a hash
-is expected), `write_card`, then `verify_card`. A device
+`games_bytes` and the checked image's `image_sha256` (always: the hash
+of the image it checked, whether or not one was pinned) with
+`"dry_run":true`, plus `drive_serial`, `games_adopted`
+and `bl31_swap_required`, so the app can warn about all three before
+anything is erased; `games_bytes` is the adopted library's extent when
+one is kept). Stages: `check_image` (the dry run, and a write with an
+expected hash),
+`write_card`, then `verify_card`. A device
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
 the swap is not part of this command yet.
-`catalog` devices gain `"linux": true|false`.
+`catalog` devices gain `"linux": true|false`, `linux_profiles`,
+`linux_bl31_swap` and `linux_min_card_bytes`.
 
-### `storage --root DIR [--packins DIR] [--roms DIR] [--bios DIR] [--dry-run] --json`
+### `storage --root DIR [--packins DIR] [--roms DIR] [--bios DIR] [--confirm-root-id ID] [--dry-run] --json`
 Prepare storage on a mounted card root (universal_installer.md 7.3):
 creates the contract folders (`ES-DE/`, `ROMs/<system>/` for every system
 in Nano's list, `emulator_config/`, `bios/`), copies a pack-in tree
@@ -686,8 +709,18 @@ differing file, and anything else that differs is the user's, kept and
 reported in `kept_changed`. Links are never followed on either side.
 Only a distinctive extension places a ROM by extension (generic ones
 like `.zip`/`.iso`/`.bin` are reported in `unplaced`, as are skipped
-links and unusable names). Result carries `folders_made`, `copied`,
-`kept_identical`, `kept_changed`, `unplaced`. Formatting a blank drive
+links and unusable names). Result carries `root_id` (an opaque identity token for the mounted
+root: device/inode plus the volume UUID/partition UUID on Linux
+where udev publishes them -- for FAT/exFAT the UUID is the volume
+serial; `statfs` f_fsid is only the block device number there, so it
+is not used -- volume serial on Windows, or `null`), `folders_made`,
+`copied`, `kept_identical`, `kept_changed`, `unplaced`. The real run
+repeats the preview's `root_id` as `--confirm-root-id` (empty when
+the preview reported `null`), so a different card mounted at the same
+path between preview and Prepare is `drive_changed` before anything
+is written, where a volume identity is obtainable; where none is,
+the token binds the device and root inode only and a same-reader
+swap may go undetected. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
 `--root` is a mounted card's folder or drive root (`/media/…/CARD`, `E:\`);

@@ -107,6 +107,10 @@ impl Record {
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct StorageReport {
+    /// The root's identity token ([`root_id`]), reported on a preview
+    /// so the real run can confirm it (`--confirm-root-id`) and refuse
+    /// a different card mounted at the same path in between.
+    pub root_id: Option<String>,
     pub folders_made: Vec<String>,
     pub copied: Vec<String>,
     /// Already there, byte-identical: left alone.
@@ -129,6 +133,181 @@ pub struct StorageOptions {
     /// The user's BIOS folder to copy from (into `bios/`, never shipped).
     pub bios: Option<PathBuf>,
     pub dry_run: bool,
+    /// The root identity the preview reported ([`root_id`]); the real
+    /// run repeats it and refuses a different root. `None` is not
+    /// binding (a preview, or a direct caller); `Some("")` binds to a
+    /// preview that could report no identity.
+    pub confirm_root_id: Option<String>,
+}
+
+/// The best identity obtainable for a mounted root, as an opaque
+/// token: on Unix the device and inode of the root folder plus, on
+/// Linux, the mounted volume's UUID and partition UUID where udev
+/// publishes them (`/dev/disk/by-uuid`, `by-partuuid` -- for FAT/exFAT
+/// the UUID is the volume serial); on Windows the volume serial.
+/// (`statfs` f_fsid is not that identity on Linux: FAT and exFAT set
+/// it from the block device number, `huge_encode_dev(sb->s_bdev->bd_dev)`,
+/// so two cards in the same reader share it, exactly like the device
+/// number itself.) A different card mounted at the same path between
+/// preview and Prepare changes the token where a volume identity is
+/// obtainable; where none is (no udev links), it binds the device and
+/// root inode only and a same-reader swap may go undetected, as with
+/// a drive serial the host does not report. Remounting the same card
+/// may change it too, which only costs a fresh preview; cloned cards
+/// with the same serial cannot be told apart by any of this.
+pub fn root_id(root: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(root).ok()?;
+        let mut id = format!("{}:{}", m.dev(), m.ino());
+        #[cfg(target_os = "linux")]
+        for volume in linux_volume_ids(root) {
+            id.push(':');
+            id.push_str(&volume);
+        }
+        Some(id)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+        let wide: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+        let mut volume = [0u16; 1024];
+        let mut serial: u32 = 0;
+        // SAFETY: buffers are sized as passed; strings are NUL-terminated.
+        unsafe {
+            if GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) == 0 {
+                return None;
+            }
+            if GetVolumeInformationW(
+                volume.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                &mut serial,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            ) == 0
+            {
+                return None;
+            }
+        }
+        Some(format!("{serial:08x}"))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = root;
+        None
+    }
+}
+
+/// Unescapes a mountinfo field: space, tab, newline and backslash are
+/// octal-escaped (`\040` and friends) so fields split on whitespace.
+#[cfg(target_os = "linux")]
+fn unescape_mountinfo(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
+    let mut chars = field.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let octal: String = chars.by_ref().take(3).collect();
+            if octal.len() == 3 {
+                if let Ok(n) = u32::from_str_radix(&octal, 8) {
+                    if let Some(c) = char::from_u32(n) {
+                        out.push(c);
+                        continue;
+                    }
+                }
+            }
+            out.push('\\');
+            out.push_str(&octal);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The (major, minor) of the filesystem mounted at or above `root` in
+/// mountinfo text: the longest mountpoint that is a component-wise
+/// prefix of `root`, the last such mount when several stack on one
+/// mountpoint (the topmost is listed last).
+#[cfg(target_os = "linux")]
+fn mount_device_for_path(mountinfo: &str, root: &Path) -> Option<(u64, u64)> {
+    let mut best: Option<(usize, (u64, u64))> = None;
+    for line in mountinfo.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(_id), Some(_parent), Some(dev), Some(_fsroot), Some(mountpoint)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        let Some((major, minor)) = dev.split_once(':') else {
+            continue;
+        };
+        let (Ok(major), Ok(minor)) = (major.parse::<u64>(), minor.parse::<u64>()) else {
+            continue;
+        };
+        let mountpoint = PathBuf::from(unescape_mountinfo(mountpoint));
+        if root.starts_with(&mountpoint) {
+            let depth = mountpoint.components().count();
+            if best.is_none_or(|(d, _)| depth >= d) {
+                best = Some((depth, (major, minor)));
+            }
+        }
+    }
+    best.map(|(_, dev)| dev)
+}
+
+/// The mounted volume's UUID/PARTUUID tokens for `root`, from udev's
+/// `/dev/disk/by-uuid` and `by-partuuid` links whose target is the
+/// block device mountinfo names for the mount holding `root`. Empty
+/// where udev publishes none (or the mount is not a block device):
+/// reading the serial off the device itself would need read access
+/// to the partition node, which a desktop user usually does not have.
+#[cfg(target_os = "linux")]
+fn linux_volume_ids(root: &Path) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(root) = std::fs::canonicalize(root) else {
+        return Vec::new();
+    };
+    let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    let Some((major, minor)) = mount_device_for_path(&mountinfo, &root) else {
+        return Vec::new();
+    };
+    if major == 0 {
+        return Vec::new(); // anonymous device (tmpfs, overlay): no volume
+    }
+    // makedev(): the kernel's dev_t encoding.
+    let dev = ((major & 0xfff) << 8)
+        | (minor & 0xff)
+        | ((minor & !0xff) << 12)
+        | ((major & !0xfff) << 32);
+    let mut ids = Vec::new();
+    for (dir, label) in [
+        ("/dev/disk/by-uuid", "uuid"),
+        ("/dev/disk/by-partuuid", "partuuid"),
+    ] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.rdev() == dev))
+            .map(|e| e.file_name().to_string_lossy().to_lowercase())
+            .collect();
+        names.sort();
+        names.dedup();
+        ids.extend(names.into_iter().map(|n| format!("{label}={n}")));
+    }
+    ids
 }
 
 /// The contract folders: every system in Nano's list (a card moves between
@@ -743,6 +922,32 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         )
         .into());
     }
+    // The preview binding: a real run repeats the identity the
+    // preview reported, so a different card mounted at the same path
+    // in between is refused before anything is written to it. Checked
+    // again after the inputs are walked (below), just before the
+    // first write: walking a large ROM folder is time enough to swap
+    // the card at the same path.
+    let check_root_id = |opts: &StorageOptions| -> Result<Option<String>> {
+        let id = root_id(&opts.root);
+        if let Some(confirm) = &opts.confirm_root_id {
+            let ok = if confirm.is_empty() {
+                id.is_none()
+            } else {
+                id.as_deref() == Some(confirm.as_str())
+            };
+            if !ok {
+                return Err(EngineError::new(
+                    Code::DriveChanged,
+                    "that is not the card that was previewed; preview it again \
+                     before preparing storage",
+                )
+                .into());
+            }
+        }
+        Ok(id)
+    };
+    let root_id = check_root_id(opts)?;
     // Validate and walk every input before anything on the card changes:
     // a wrong folder must fail with the card untouched.
     let root_canon = std::fs::canonicalize(&opts.root)?;
@@ -790,7 +995,13 @@ pub fn prepare(cat: &Catalog, opts: &StorageOptions, rep: &Reporter) -> Result<S
         }
     }
     let mut record = load_record(&opts.root)?;
-    let mut report = StorageReport::default();
+    // The binding again, with the walk behind us and the first write
+    // ahead: the card at this path must still be the previewed one.
+    check_root_id(opts)?;
+    let mut report = StorageReport {
+        root_id,
+        ..StorageReport::default()
+    };
     let mut claims: BTreeMap<String, String> = BTreeMap::new();
     let mut written = serde_json::to_string(&record).unwrap_or_default();
     let flush = |record: &Record, written: &mut String| -> Result<()> {
@@ -939,6 +1150,7 @@ mod tests {
             roms: None,
             bios: None,
             dry_run: false,
+            confirm_root_id: None,
         }
     }
 
@@ -1124,6 +1336,29 @@ mod tests {
         let err = prepare(&cat, &opts(&root), &rep).unwrap_err();
         assert!(err.to_string().contains("not a regular file"), "{err}");
         assert!(!root.join("ROMs").exists());
+    }
+
+    #[test]
+    fn a_different_card_than_previewed_is_refused() {
+        // The preview binding: repeating another card's root_id (or
+        // claiming the preview reported none when it reported one) is
+        // drive_changed before anything is written; repeating the
+        // preview's own id prepares.
+        let (d, cat) = fixture();
+        let root = d.path().join("card");
+        std::fs::create_dir_all(&root).unwrap();
+        let rep = reporter();
+        let mut o = opts(&root);
+        o.dry_run = true;
+        let preview = prepare(&cat, &o, &rep).unwrap();
+        let mut o = opts(&root);
+        o.confirm_root_id = Some("some-other-card".to_string());
+        let err = prepare(&cat, &o, &rep).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::DriveChanged);
+        assert!(!root.join("ROMs").exists());
+        o.confirm_root_id = Some(preview.root_id.clone().unwrap_or_default());
+        prepare(&cat, &o, &rep).unwrap();
+        assert!(root.join("ROMs").is_dir());
     }
 
     #[test]

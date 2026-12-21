@@ -173,6 +173,11 @@ enum Cmd {
         bios: Option<PathBuf>,
         #[arg(long)]
         dry_run: bool,
+        /// The root identity a preview reported (`root_id`); a real
+        /// run repeating it refuses a different card at the same path.
+        /// Empty means the preview reported none.
+        #[arg(long)]
+        confirm_root_id: Option<String>,
     },
     /// Write a Thimsy Linux boot card: the image, then the games drive
     /// created at full card size. Erases the whole card.
@@ -195,6 +200,11 @@ enum Cmd {
         expect_sha256: Option<String>,
         #[arg(long)]
         dry_run: bool,
+        /// The drive serial a dry run reported (`drive_serial`); a
+        /// write repeating it refuses a same-size card swapped in
+        /// since the check. Empty means the check reported none.
+        #[arg(long)]
+        confirm_serial: Option<String>,
     },
     /// Maintainer tools.
     #[command(subcommand)]
@@ -409,12 +419,14 @@ fn main() {
             roms,
             bios,
             dry_run,
+            confirm_root_id,
         } => cli::Command::Storage {
             root,
             packins,
             roms,
             bios,
             dry_run,
+            confirm_root_id,
         },
         Cmd::SdcardWrite {
             device,
@@ -423,6 +435,7 @@ fn main() {
             confirm_size,
             expect_sha256,
             dry_run,
+            confirm_serial,
         } => cli::Command::SdcardWrite {
             device,
             image,
@@ -430,6 +443,7 @@ fn main() {
             confirm_size,
             expect_sha256,
             dry_run,
+            confirm_serial,
         },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);

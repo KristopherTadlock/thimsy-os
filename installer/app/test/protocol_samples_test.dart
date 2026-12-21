@@ -29,6 +29,9 @@ const expected = [
   'error-wrong-device.jsonl',
   'error-device-not-found.jsonl',
   'drivers-failed.jsonl',
+  'storage-dry-run.jsonl',
+  'preseed.jsonl',
+  'error-drive-protected.jsonl',
 ];
 
 class Sample {
@@ -291,15 +294,19 @@ void main() {
     expect((s.events.last as ResultEvent).ok, isFalse);
   });
 
-  // Logged runs (build, prepare, flash, drivers --install) first say where
-  // their log is; the rest never do.
+  // Logged runs (build, prepare, flash, drivers --install, preseed,
+  // sdcard-write/storage without --dry-run) first say where their log
+  // is; the rest never do. The drive-protected sample is a dry-run
+  // probe refusal, so it has no log.
   group('log_file', () {
     for (final name in samples.keys.toList()..sort()) {
       final logged =
           name.startsWith('build') ||
           name.startsWith('prepare') ||
           name.startsWith('flash') ||
-          name.startsWith('error-') ||
+          name.startsWith('preseed') ||
+          (name.startsWith('error-') &&
+              name != 'error-drive-protected.jsonl') ||
           name == 'drivers-failed.jsonl';
       test('$name: ${logged ? 'first' : 'no'} log_file', () {
         final s = sample(name);
@@ -358,4 +365,26 @@ void main() {
       );
     });
   }, skip: Platform.isWindows ? 'the stand-in engine is a shell script' : null);
+
+  test('linux card: storage report, preseed, drive refusal', () {
+    final storage = sample('storage-dry-run.jsonl');
+    final result = storage.of<ResultEvent>().single;
+    expect(result.ok, isTrue);
+    expect(result.data['dry_run'], isTrue);
+    // The preview's root identity, repeated by the real run.
+    expect(result.str('root_id'), '<root-id>');
+    expect(result.data['copied'], contains('ROMs/gb/game.gb'));
+    expect(result.data['unplaced'], contains('mystery.zip'));
+    expect(result.data['kept_changed'], isA<List>());
+    final preseed = sample('preseed.jsonl');
+    expect(preseed.of<ResultEvent>().single.str('profile'), 'medium');
+    final refused = sample('error-drive-protected.jsonl');
+    expect(refused.of<ErrorEvent>().single.code, 'drive_protected');
+    expect(errorTitleFor(l, 'drive_protected'), isNotNull);
+    // The catalog sample's Linux devices parse with their profiles.
+    final cat = sample('catalog.jsonl').of<CatalogEvent>().single.catalog;
+    final arc = cat.devices.firstWhere((d) => d.id == 'anbernic-rg-arc-d');
+    expect(arc.linux, isTrue);
+    expect(arc.linuxProfiles, ['small', 'medium']);
+  });
 }

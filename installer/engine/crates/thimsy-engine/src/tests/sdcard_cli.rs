@@ -52,6 +52,7 @@ fn write_cmd(image: &Path, drive: &Path, size: u64, sha: Option<&str>, dry: bool
         confirm_size: size,
         expect_sha256: sha.map(str::to_string),
         dry_run: dry,
+        confirm_serial: None,
     }
 }
 
@@ -161,8 +162,10 @@ mod with_card_files {
         assert_eq!(r["type"], "result");
         assert_eq!(r["ok"], true);
         assert_eq!(r["dry_run"], true);
-        // No hash was expected, so none was computed.
-        assert!(r["image_sha256"].is_null(), "{r}");
+        // The image's hash is always reported (slice 5): the write repeats
+        // it as --expect-sha256, so a file swapped since is refused.
+        let sha = crate::util::sha256_hex(&std::fs::read(&img).unwrap());
+        assert_eq!(r["image_sha256"], sha.as_str(), "{r}");
         // Entries end at 11 MiB; games from 13 MiB to the last usable sector.
         let games = (4 * GIB / 512 - 34 - 13 * MIB / 512 + 1) * 512;
         assert_eq!(r["games_bytes"], games);
@@ -171,7 +174,6 @@ mod with_card_files {
         f.read_exact(&mut head).unwrap();
         assert!(head.iter().all(|&b| b == 0));
         // With a hash expected, the dry run checks and reports it.
-        let sha = crate::util::sha256_hex(&std::fs::read(&img).unwrap());
         let (code, l) = run(
             &global(None),
             write_cmd(&img, &drive, 4 * GIB, Some(&sha), true),

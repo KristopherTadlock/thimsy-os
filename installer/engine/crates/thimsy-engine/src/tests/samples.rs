@@ -105,7 +105,17 @@ fn normalise_value(v: &mut Value, paths: &[(String, &str)]) {
             *s = mask_times(&t);
         }
         Value::Array(a) => a.iter_mut().for_each(|x| normalise_value(x, paths)),
-        Value::Object(o) => o.values_mut().for_each(|x| normalise_value(x, paths)),
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                // Identity tokens (a card root's, a drive's serial) name
+                // this machine's fixture, not the protocol's shape.
+                if (k == "root_id" || k == "drive_serial") && x.is_string() {
+                    *x = Value::from(format!("<{}>", k.replace('_', "-")));
+                } else {
+                    normalise_value(x, paths);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -385,5 +395,75 @@ fn samples_build_flash_and_errors() {
     );
     assert_eq!(code, 0);
     sample("clean-dry-run.jsonl", &normalise(l, &paths));
+    no_hooks();
+}
+
+#[test]
+fn samples_linux_card() {
+    // The Linux boot-card job the app drives: Prepare storage preview,
+    // the preseed, and a card write refused before anything is written.
+    // The refused target is a directory, not a regular file: under
+    // test-hooks a regular file of the confirmed size is accepted (it
+    // then fails later, as too small), while a directory is
+    // drive_protected with or without the feature, so this sample
+    // holds in both CI runs.
+    let g = global(None, "linux");
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("card");
+    std::fs::create_dir_all(&root).unwrap();
+    let roms = tmp.path().join("roms");
+    std::fs::create_dir_all(roms.join("gb")).unwrap();
+    std::fs::write(roms.join("gb/game.gb"), b"game").unwrap();
+    std::fs::write(roms.join("mystery.zip"), b"zip").unwrap();
+    let paths = [(tmp.path(), "<fixture>")];
+    let (code, l) = run(
+        &g,
+        Command::Storage {
+            root: root.clone(),
+            packins: None,
+            roms: Some(roms),
+            bios: None,
+            dry_run: true,
+            confirm_root_id: None,
+        },
+    );
+    assert_eq!(code, 0, "{l:#?}");
+    sample("storage-dry-run.jsonl", &normalise(l, &paths));
+
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let user_logs = tmp.path().join("user logs");
+    crate::runlog::test::USER_DIR.with(|d| *d.borrow_mut() = Some(user_logs.clone()));
+    let (code, l) = run(
+        &g,
+        Command::Preseed {
+            device: "anbernic-rg-arc-d".into(),
+            profile: "medium".into(),
+            root: data,
+            force: false,
+        },
+    );
+    assert_eq!(code, 0, "{l:#?}");
+    sample(
+        "preseed.jsonl",
+        &normalise(l, &[(tmp.path(), "<fixture>"), (&user_logs, "<user-logs>")]),
+    );
+
+    let drive = tmp.path().join("not-a-drive");
+    std::fs::create_dir_all(&drive).unwrap();
+    let (code, l) = run(
+        &g,
+        Command::SdcardWrite {
+            device: "anbernic-rg-arc-d".into(),
+            image: tmp.path().join("thimsy-linux.img"),
+            drive,
+            confirm_size: 4096,
+            dry_run: true,
+            expect_sha256: None,
+            confirm_serial: None,
+        },
+    );
+    assert_eq!(code, 1, "{l:#?}");
+    sample("error-drive-protected.jsonl", &normalise(l, &paths));
     no_hooks();
 }

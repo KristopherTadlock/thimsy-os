@@ -426,7 +426,9 @@ class _DeviceCard extends StatelessWidget {
         ? _Badge(
             key: ValueKey('needs-windows-${device.id}'),
             icon: Icons.warning_amber,
-            text: l.badgeNeedsWindows,
+            // A Linux boot-card device needs Linux to write its card,
+            // never Windows.
+            text: device.linux ? l.badgeNeedsLinux : l.badgeNeedsWindows,
             color: scheme.error,
           )
         : _Badge(
