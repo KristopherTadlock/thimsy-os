@@ -39,7 +39,6 @@
     {"system": "gb", "core": "sameboy"},
     {"system": "gbc", "core": "sameboy"},
     {"system": "gba", "core": "mgba"},
-    {"system": "n64", "core": "mupen64plus_next"},
     {"system": "genesis", "core": "genesis_plus_gx"},
     {"system": "megadrive", "core": "genesis_plus_gx"},
     {"system": "mastersystem", "core": "genesis_plus_gx"},

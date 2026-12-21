@@ -1,0 +1,5 @@
+# Joey64, the N64 and 64DD emulator (CU-JOEY64-LINUX-1): the fork's Linux
+# release tarball, started through /usr/share/thimsy/joey64/joey64-run
+# (mods/emulators/joey64.json, joey64-app.json). Every tier, the light
+# profile's 1 GB devices included (the design's open question 1, decided (b)).
+BR2_PACKAGE_JOEY64=y

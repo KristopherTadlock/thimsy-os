@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "joey64-app",
+  "name": "Joey64",
+  "kind": "app",
+  "launch": {
+    "linux": [
+      {
+        "id": "joey64-app",
+        "argv": ["/usr/share/thimsy/joey64/joey64-run"],
+        "env": {"HOME": "/storage", "JOEY64_HOME": "/storage/.local/share/joey64"},
+        "hook": "linked",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "sdl"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 15000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "Joey64's own library, which Nano lists in Applications as it lists PortMaster, as Android's Joey64 opens from its icon (CU-JOEY64-LINUX-2). Games started there run through Joey64's mode switch in the same process tree, which the stage keeps as one launch; the universal hotkeys reach them through mods/hotkeys/linux/joey64.json, which serves this definition too.",
+    "No packages, systems or defaults: com.joeysretro.joey64 is joey64.json's alone, so Nano's per-game picks, systems.json's launchPkg and the BIOS installer find one definition for it."
+  ]
+}

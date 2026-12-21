@@ -343,6 +343,10 @@ archive thimsy-hotkeys hotkeys mods/hotkeys
 # Thimsy's 4:3 and 8:7 Cropped presets, which the retroarch package unpacks
 # beside RetroArch's own shaders (CU-RA-PATCH-7).
 archive - retroarch-presets mods/retroarch-shaders
+# Joey64's first-run writers (mods/joey64/seed.sh), shared with Android's setup
+# hook, which the joey64 package installs beside its Linux first run
+# (CU-JOEY64-LINUX-4).
+archive - joey64-seed mods/joey64
 # The assets: nano_tree.py's export (tracked files plus the fetched upstream
 # assets, decision I2), filtered through package/thimsy-data/assets.list before
 # it is packed reproducibly. Everything committed ships (OA-64 A45: no licence

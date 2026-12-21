@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Starts Joey64 for Thimsy (CU-JOEY64-LINUX-2; mods/emulators/joey64.json's and joey64-app.json's argv[0]).
+#
+# Run by the launch as the game's user. It
+#   1. answers Joey64's first-run questions while Joey64 has no launcher DataStore yet (first-run.sh, which
+#      sources mods/joey64/seed.sh, the writers Android's setup uses): controls by position, the F2/F4/F6/F8
+#      hotkeys the universal hotkeys press, the ROMs and data folders on the games drive;
+#   2. on RK3566, turns Mesa's PanVK on for Joey64 alone (CU-JOEY64-LINUX-9: D11's amendment): Mesa builds
+#      PanVK for Bifrost but refuses the chip it calls non-conformant unless told otherwise, and no other
+#      program gets that word (it is not in the GPU pack's driver environment). Every other family keeps no
+#      Vulkan device, and Joey64's probe then plays GLideN64 on GLES;
+#   3. execs /usr/bin/joey64 (the fork's launch script) with the game, so its exit code and the stage's
+#      SIGTERM are Joey64's own.
+set -u
+
+SHARE=/usr/share/thimsy/joey64
+JOEY64_HOME=${JOEY64_HOME:-/storage/.local/share/joey64}
+export JOEY64_HOME
+
+if [ ! -e "$JOEY64_HOME/files/datastore/launcher_settings.preferences_pb" ] && [ -r "$SHARE/seed.sh" ] &&
+	[ -r "$SHARE/first-run.sh" ]; then
+	. "$SHARE/seed.sh"
+	. "$SHARE/first-run.sh"
+	joey64_linux_first_run || joey64_log "the first-run answers were not all written; Joey64 asks the rest itself"
+fi
+
+family=
+[ -r /run/thimsy/family ] && read -r family </run/thimsy/family
+case $family in
+rk3566) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 && export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER ;;
+esac
+
+exec /usr/bin/joey64 "$@"
