@@ -2882,7 +2882,7 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   park and set again at a resume, so padd never sees a game at the home. *Tests:* launch_test
   `AReplaceRunsTheLadderToItsEndThenLaunches`, `AReplaceWhoseLadderHangsIsKilledAfterItsWait`,
   `AParkedLaunchWhoseStageEndsIsReaped`, `ASecondLaunchBesideAParkedOneAndThePowerOff`; launcher_test
-  `TheChoiceFromParkedJson`, `AParkedLaunchOfThePackageIsResumedOrReplaced`.
+  `TheChoiceFromParkedJson`, `LauncherParkedTest` (resumed, replaced, another package left alone).
 - **KEEPRUN-5, memory, power and sleep (sections 6 and 7).** While a launch is parked the session
   watches memory pressure: a PSI trigger on `/proc/pressure/memory` (`some 200000 1000000`, AOSP lmkd's
   partial stall; the session's epoll takes EPOLLPRI for module descriptors), else MemAvailable once a
