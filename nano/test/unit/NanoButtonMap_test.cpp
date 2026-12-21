@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -18,6 +19,7 @@
 #include <sstream>
 #include <string>
 
+#include "NanoButtonLabels.h"
 #include "NanoButtonMap.h"
 #include "NanoButtonMapArcade.h"
 #include "NanoDeviceKeys.h"
@@ -157,6 +159,155 @@ TEST(ButtonMapPad, AxesHatAndTriggers) {
     const PadModel off = cube(false);
     EXPECT_EQ(Phys::RLeft, firstPhys(off, Input::evAbs(3, -1)));
     EXPECT_EQ(Phys::L2, firstPhys(off, Input::evAbs(2, 1)));
+}
+
+// xboxpad52: gammapad's virtual pad has the triggers as axes only (no BTN_TL2 / BTN_TR2 unless
+// persist.gammaos.gamepad.digital_triggers=1), as a real Xbox pad. Apps get LTRIGGER and BRAKE, never
+// key 104; Nano and drastic-nano still get BTN_TL2 (they make it from the axis, NanoTriggerKeys.h).
+TEST(ButtonMapPad, VirtualPadTriggersAreAxesOnly) {
+    const PadModel on = cube(true);
+    EXPECT_TRUE(on.physFor(Input::key(akey::kL2)).empty());
+    EXPECT_TRUE(on.physFor(Input::key(akey::kR2)).empty());
+    EXPECT_EQ(Input::kNone, on.input(Phys::L2, Input::kKey).kind);
+    EXPECT_EQ(Phys::L2, firstPhys(on, Input::axis(aaxis::kLTrigger, 1)));
+    EXPECT_EQ(Phys::L2, firstPhys(on, Input::axis(aaxis::kBrake, 1)));
+    EXPECT_EQ(Phys::R2, firstPhys(on, Input::axis(aaxis::kRTrigger, 1)));
+    EXPECT_EQ(Phys::R2, firstPhys(on, Input::axis(aaxis::kGas, 1)));
+    EXPECT_EQ(Phys::L2, firstPhys(on, Input::evKey(312)));   // Nano's trigger keys
+    EXPECT_EQ(Phys::R2, firstPhys(on, Input::evKey(313)));
+    EXPECT_EQ(Phys::L2, firstPhys(on, Input::evAbs(10, 1)));
+    // The other buttons are unchanged.
+    EXPECT_EQ(Phys::L1, firstPhys(on, Input::key(akey::kL1)));
+    EXPECT_EQ(Phys::Start, firstPhys(on, Input::key(akey::kStart)));
+    // digital_triggers=1: the old keys are back, the axes stay.
+    GamepadState gp;
+    gp.running = true;
+    gp.l2Key = gp.r2Key = true;
+    const PadModel dig = padModel(cubeSpec(), gp);
+    EXPECT_EQ(Phys::L2, firstPhys(dig, Input::key(akey::kL2)));
+    EXPECT_EQ(Phys::R2, firstPhys(dig, Input::key(akey::kR2)));
+    EXPECT_EQ(Phys::L2, firstPhys(dig, Input::axis(aaxis::kLTrigger, 1)));
+    // One side only (as the node's key bits may say).
+    gp.r2Key = false;
+    const PadModel half = padModel(cubeSpec(), gp);
+    EXPECT_EQ(Phys::L2, firstPhys(half, Input::key(akey::kL2)));
+    EXPECT_TRUE(half.physFor(Input::key(akey::kR2)).empty());
+    // gammapad off: the built-in pad's own key layout keeps the keys.
+    const PadModel off = cube(false);
+    EXPECT_EQ(Phys::L2, firstPhys(off, Input::key(akey::kL2)));
+    EXPECT_EQ(Phys::R2, firstPhys(off, Input::key(akey::kR2)));
+    EXPECT_EQ(Phys::L2, firstPhys(off, Input::axis(aaxis::kBrake, 1)));
+}
+
+TEST(ButtonMapPad, DigitalTriggersProperty) {
+    std::map<std::string, std::string> props;
+    auto prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    GamepadState g = gamepadStateFrom(prop);
+    EXPECT_FALSE(g.l2Key);
+    EXPECT_FALSE(g.r2Key);
+    // As gammapad reads it: GetIntProperty(..., 0) != 0.
+    for (const char* on : {"1", "2", "-1", "0x1", "010"}) {
+        props["persist.gammaos.gamepad.digital_triggers"] = on;
+        g = gamepadStateFrom(prop);
+        EXPECT_TRUE(g.l2Key && g.r2Key) << on;
+    }
+    for (const char* off : {"0", "", "0x0", "true", "yes", "on", "y", "1x", " "}) {
+        props["persist.gammaos.gamepad.digital_triggers"] = off;
+        g = gamepadStateFrom(prop);
+        EXPECT_FALSE(g.l2Key || g.r2Key) << "'" << off << "'";
+    }
+    props.erase("persist.gammaos.gamepad.digital_triggers");
+    // The identity: gammapad keeps the keys for every identity but the default Xbox Wireless
+    // Controller (0x02fd puts the triggers on Z/RZ; the Xbox 360/One and DualShock 4 layouts don't
+    // take the trigger axes as triggers).
+    struct Id { const char* vid; const char* pid; bool keys; };
+    for (const Id& id : {Id{"0x045e", "0x0b13", false}, Id{"0x045e", "0x02fd", true}, Id{"0x045e", "0x028e", true},
+                         Id{"0x045e", "0x02ea", true}, Id{"0x054c", "0x05c4", true}, Id{"0x057e", "0x2009", true},
+                         Id{"", "", false}}) {
+        props["persist.gammaos.gamepad.device_vid"] = id.vid;
+        props["persist.gammaos.gamepad.device_pid"] = id.pid;
+        g = gamepadStateFrom(prop);
+        EXPECT_EQ(id.keys, g.l2Key && g.r2Key) << id.vid << ":" << id.pid;
+        EXPECT_EQ(id.keys, virtualPadTriggerKeys("0", g.vid, g.pid)) << id.vid << ":" << id.pid;
+        EXPECT_TRUE(virtualPadTriggerKeys("1", g.vid, g.pid));
+    }
+    props.erase("persist.gammaos.gamepad.device_vid");
+    props.erase("persist.gammaos.gamepad.device_pid");
+    // padModelFor gives the virtual device's pad with the switch.
+    props["init.svc.gammapad"] = "running";
+    props["persist.gammaos.gamepad.digital_triggers"] = "1";
+    DeviceId v;
+    v.vendor = 0x045e;
+    v.product = 0x0b13;
+    EXPECT_EQ(Phys::L2, firstPhys(padModelFor(v, {cubeSpec()}, gamepadStateFrom(prop)), Input::key(akey::kL2)));
+    props.erase("persist.gammaos.gamepad.digital_triggers");
+    EXPECT_TRUE(padModelFor(v, {cubeSpec()}, gamepadStateFrom(prop)).physFor(Input::key(akey::kL2)).empty());
+}
+
+// The hotkey settings keep naming the triggers BUTTON_L2 / BUTTON_R2: on the axes-only pad they are the
+// triggers by position, so the rows, the duplicate rule and the Button Map Button's codes still work.
+TEST(ButtonMapSetting, TriggerNamesOnAnAxesOnlyPad) {
+    const PadModel on = cube(true);
+    EXPECT_EQ(Phys::L2, settingButton("BUTTON_L2", on));
+    EXPECT_EQ(Phys::R2, settingButton("BUTTON_R2", on));
+    EXPECT_EQ(Phys::R2, settingButton("KEYCODE_BUTTON_R2", on));
+    EXPECT_TRUE(sameButton("BUTTON_R2", "BUTTON_R2", on));
+    EXPECT_FALSE(sameButton("BUTTON_L2", "BUTTON_R2", on));
+    EXPECT_EQ(104, buttonMapKeycode("BUTTON_L2", on));   // what PhoneWindowManager makes of MACRO_1
+    EXPECT_EQ(312, buttonMapEvdev("BUTTON_L2", on));     // what Nano makes of the axis
+    EXPECT_EQ(313, buttonMapEvdev("BUTTON_R2", on));
+    // An Xbox pad with gammapad off: its triggers are ABS_Z / ABS_RZ only. PhoneWindowManager never
+    // gets key 104/105 from it and there is no Trigger Keys device, so BUTTON_L2 / BUTTON_R2 name no
+    // button there (as before xboxpad52) and the Anbernic + L2/R2 rows are not shown.
+    DeviceId x;
+    x.vendor = 0x045e;
+    x.product = 0x02ea;
+    const PadModel xbox = padModel(standardPadSpec(x), GamepadState());
+    EXPECT_EQ(Phys::kCount, settingButton("BUTTON_L2", xbox));
+    EXPECT_EQ(Phys::kCount, settingButton("BUTTON_R2", xbox));
+    EXPECT_EQ(0, buttonMapEvdev("BUTTON_L2", xbox));
+    EXPECT_FALSE(sameButton("BUTTON_R2", "BUTTON_R2", xbox));
+    EXPECT_EQ(Phys::L2, firstPhys(xbox, Input::axis(aaxis::kBrake, 1)));
+    EXPECT_EQ(Phys::L2, firstPhys(xbox, Input::evKey(312)));   // Nano's own trigger key is still drawn
+    {
+        std::map<std::string, std::string> p = {{"persist.gammaos.hotkeys.buttonmap", "BUTTON_R2"}};
+        ReaderEnv env;
+        env.prop = [&](const std::string& k) { auto it = p.find(k); return it == p.end() ? std::string() : it->second; };
+        const std::map<std::string, std::string> acts = {{"fast_forward", "retroarch"}, {"rewind", "retroarch"}};
+        const std::vector<HotkeyRow> xr = chordRows(acts, env, xbox, "Home");
+        for (const auto& r : xr) {
+            EXPECT_EQ(std::string::npos, r.keys.find("L2")) << r.keys;
+            EXPECT_EQ(std::string::npos, r.keys.find("R2")) << r.keys;
+        }
+        // The virtual pad (gammapad running) lists them: its Trigger Keys reach PhoneWindowManager.
+        int n = 0;
+        for (const auto& r : chordRows(acts, env, on, "Anbernic"))
+            n += r.keys == "Anbernic + L2" || r.keys == "Anbernic + R2";
+        EXPECT_EQ(3, n);   // Rewind, Fast forward, Button map
+    }
+    // A pad with no triggers at all: no button.
+    PadSpec bare;
+    bare.buttons = cubeSpec().buttons;
+    bare.buttons.erase(std::remove_if(bare.buttons.begin(), bare.buttons.end(),
+                                      [](const PadSpec::Button& b) { return b.phys == Phys::L2 || b.phys == Phys::R2; }),
+                       bare.buttons.end());
+    const PadModel none = padModel(bare, GamepadState());
+    EXPECT_EQ(Phys::kCount, settingButton("BUTTON_L2", none));
+    EXPECT_EQ(0, buttonMapEvdev("BUTTON_L2", none));
+    // Setting Rewind to R1 swaps it with Load state's L1, and Fast forward to L2 swaps it with Rewind's.
+    const std::vector<ButtonRow> rows = {{"BUTTON_R1", false}, {"BUTTON_L1", false}, {"BUTTON_R2", false},
+                                         {"BUTTON_L2", false}, {"FACE_SOUTH", true}};
+    auto took = takeButton(rows, 3, "BUTTON_R1", on);
+    ASSERT_EQ(1u, took.size());
+    EXPECT_EQ(0, took[0].first);
+    EXPECT_EQ("BUTTON_L2", took[0].second);
+    took = takeButton(rows, 2, "BUTTON_L2", on);
+    ASSERT_EQ(1u, took.size());
+    EXPECT_EQ(3, took[0].first);
+    EXPECT_EQ("BUTTON_R2", took[0].second);
+    // The Button Map Button on L2 is held by the Rewind hotkey there too.
+    std::string log;
+    EXPECT_EQ("FACE_SOUTH", migrateButtonMap("BUTTON_L2", {"BUTTON_R1", "BUTTON_L1", "BUTTON_R2", "BUTTON_L2"}, on, &log));
 }
 
 TEST(ButtonMapPad, ExternalPadsKeepTheirOwnPrint) {
@@ -322,6 +473,7 @@ std::vector<ProfileRef> profiles() {
         {"dolphin", {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"}},
         {"drastic", {"com.dsemu.drastic", "com.gammaos.drasticsf"}},
         {"watermelonds", {"me.magnum.melondualds"}},
+        {"yabasanshiro2", {"org.devmiyax.yabasanshioro2"}},
         {"fallback", {"*"}},
     };
 }
@@ -415,9 +567,15 @@ TEST(ButtonMapContext, OverAnApp) {
 
     EXPECT_EQ("psp", resolveContext(over("org.ppsspp.ppsspp"), catalog()).systemId);
     in = over("org.dolphinemu.dolphinemu");
+    in.launchApp = "org.dolphinemu.dolphinemu";
     in.launchSystem = "wii";
     EXPECT_EQ("wii", resolveContext(in, catalog()).systemId);
+    EXPECT_FALSE(resolveContext(in, catalog()).gameUnknown);
     EXPECT_EQ("gc", resolveContext(over("org.dolphinemu.dolphinemu"), catalog()).systemId);
+    // Dolphin started outside Nano: its game is not known (the reader shows Wii Remote 1 first).
+    EXPECT_TRUE(resolveContext(over("org.dolphinemu.dolphinemu"), catalog()).gameUnknown);
+    in.launchSystem.clear();   // launched by Nano with no record of the game
+    EXPECT_TRUE(resolveContext(in, catalog()).gameUnknown);
     EXPECT_EQ(Context::kBrowser, resolveContext(over("com.brave.browser"), catalog()).kind);
     EXPECT_EQ(Context::kBrowser, resolveContext(over("net.slions.fulguris.debug"), catalog()).kind);
     EXPECT_EQ(Context::kNone, resolveContext(over("com.shatteredpixel.shatteredpixeldungeon"), catalog()).kind);
@@ -488,6 +646,72 @@ TEST(ButtonMapContext, CatalogMadeSystems) {
     EXPECT_EQ(kSwan, overAppContextInputs(s).launchApp);
 }
 
+// bmapyaba53: YabaSanshiro 2 over its game is the Saturn, started from Nano or outside it.
+TEST(ButtonMapContext, YabaSanshiro2IsTheSaturn) {
+    EXPECT_EQ("saturn", defaultSystemFor("yabasanshiro2"));
+    ContextInputs in = over("org.devmiyax.yabasanshioro2");
+    Context c = resolveContext(in, catalog());
+    ASSERT_EQ(Context::kGame, c.kind);
+    EXPECT_EQ("yabasanshiro2", c.emulator);
+    EXPECT_EQ("saturn", c.systemId);
+    in.launchApp = "org.devmiyax.yabasanshioro2";
+    in.launchSystem = "saturn";
+    in.launchGame = "/storage/emulated/0/ROMs/saturn/Nights.chd";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("saturn", c.systemId);
+    EXPECT_EQ("/storage/emulated/0/ROMs/saturn/Nights.chd", c.romPath);
+    in = menus(ContextInputs::kFocusSystem, "saturn");
+    in.launchPkg = "org.devmiyax.yabasanshioro2";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("yabasanshiro2", c.emulator);
+    EXPECT_EQ("saturn", c.systemId);
+}
+
+// bmapyaba53: Nano's launch record (launch_system, launch_game) is that of the app Nano launched last.
+// Over an app started outside Nano afterwards it is not this app's: the emulator's own console, no ROM.
+TEST(ButtonMapContext, StaleLaunchSystemIgnoredForOtherApp) {
+    ContextInputs in = over("org.devmiyax.yabasanshioro2");
+    in.launchApp = "org.ppsspp.ppsspp";
+    in.launchSystem = "psp";
+    in.launchGame = "/storage/emulated/0/ROMs/psp/game.iso";
+    Context c = resolveContext(in, catalog());
+    EXPECT_EQ("yabasanshiro2", c.emulator);
+    EXPECT_EQ("saturn", c.systemId);
+    EXPECT_EQ("", c.romPath);
+    // Dolphin started by hand after Nano launched a Wii game in it is still Dolphin: the record stands
+    // while the app is the one launched.
+    in = over("org.dolphinemu.dolphinemu");
+    in.launchApp = "org.dolphinemu.dolphinemu";
+    in.launchSystem = "wii";
+    EXPECT_EQ("wii", resolveContext(in, catalog()).systemId);
+    // ... and is not when another app was launched since: its first console.
+    in.launchApp = "org.ppsspp.ppsspp";
+    in.launchSystem = "psp";
+    EXPECT_EQ("gc", resolveContext(in, catalog()).systemId);
+    // No launch record at all (a Quick Resume boot): the first console, as before.
+    in.launchApp.clear();
+    in.launchSystem.clear();
+    EXPECT_EQ("gc", resolveContext(in, catalog()).systemId);
+    // DraStic's host activity (drastic-nano) and stock DraStic are one profile: Nano's launch stands.
+    in = over("com.gammaos.drasticsf");
+    in.launchApp = "com.gammaos.drasticsf";
+    in.launchSystem = "nds";
+    EXPECT_EQ("nds", resolveContext(in, catalog()).systemId);
+    in = over("com.gammaos.drasticsf");
+    in.launchApp = "com.dsemu.drastic";
+    in.launchSystem = "nds";
+    in.launchGame = "/storage/emulated/0/ROMs/nds/game.nds";
+    c = resolveContext(in, catalog());
+    EXPECT_EQ("nds", c.systemId);
+    EXPECT_EQ("/storage/emulated/0/ROMs/nds/game.nds", c.romPath);
+    // RetroArch keeps its own rule (its core from the launch or content_history.lpl).
+    in = over("com.retroarch.aarch64");
+    in.launchApp = "org.ppsspp.ppsspp";
+    in.launchCore = "/x/mgba_libretro_android.so";
+    in.launchSystem = "gb";
+    EXPECT_EQ("gb", resolveContext(in, catalog()).systemId);
+}
+
 TEST(ButtonMapContext, ComboDoesNothingOverAGame) {
     ContextInputs in = over("org.ppsspp.ppsspp");
     in.trigger = Trigger::kComboSouth;
@@ -496,6 +720,59 @@ TEST(ButtonMapContext, ComboDoesNothingOverAGame) {
     in.launchPkg = "org.ppsspp.ppsspp";
     in.trigger = Trigger::kComboSouth;
     EXPECT_EQ(Context::kGame, resolveContext(in, catalog()).kind);
+}
+
+// The labels' key has the ROM's own system (wiibmap53 review): Game Options and the running game agree on
+// a multi-system core. Over the game RetroArch's history is newer than the launch (it is written at every
+// load), so the drawing is the core's first system; the key keeps Nano's launch system for Nano's ROM, and
+// a game RetroArch loaded itself has its folder's name.
+TEST(ButtonMapContext, LabelsKeyHasTheRomsOwnSystem) {
+    const std::string rom = "/storage/emulated/0/ROMs/gbc/Pokemon Gold.gbc";
+    ContextInputs m = menus(ContextInputs::kFocusGame, "gbc");
+    m.coreSo = "/data/data/com.retroarch.aarch64/cores/mgba_libretro_android.so";
+    m.romPath = rom;
+    const Context fromList = resolveContext(m, catalog());
+    EXPECT_EQ("gbc", fromList.keySystem);
+    ContextInputs in = over("com.retroarch.aarch64");
+    in.launchCore = m.coreSo;
+    in.launchSystem = "gbc";
+    in.launchRom = in.launchGame = rom;
+    in.historyNewer = true;
+    in.historyCore = m.coreSo;
+    in.historyPath = "/sdcard/ROMs/gbc/Pokemon Gold.gbc";   // as RetroArch wrote it
+    const Context running = resolveContext(in, catalog());
+    EXPECT_EQ("mgba", running.core);
+    EXPECT_EQ("gbc", running.keySystem);
+    ReaderEnv env;
+    EXPECT_EQ(labels::gameKey(env, fromList, &catalog()), labels::gameKey(env, running, &catalog()));
+    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, running, nullptr));
+    // Without the history (it is off, or not written yet) the same key.
+    in.historyNewer = false;
+    EXPECT_EQ("gbc:pokemon gold", labels::gameKey(env, resolveContext(in, catalog()), nullptr));
+    // A game RetroArch loaded itself (its own menu): its folder's name.
+    in.historyNewer = true;
+    in.historyPath = "/storage/ABCD-1234/ROMs/GameGear/Sonic.gg";
+    in.historyCore = "/data/data/com.retroarch.aarch64/cores/genesis_plus_gx_libretro_android.so";
+    const Context other = resolveContext(in, catalog());
+    EXPECT_EQ("gamegear", other.keySystem);
+    EXPECT_EQ("gamegear:sonic", labels::gameKey(env, other, nullptr));
+    // The same path in its other spellings; an archive member is its archive.
+    EXPECT_TRUE(sameRomPath("/sdcard/a/b.zip#c.bin", "/storage/emulated/0/a/b.zip"));
+    EXPECT_TRUE(sameRomPath("/storage/self/primary/a.gb", "/storage/emulated/0/a.gb"));
+    EXPECT_FALSE(sameRomPath("/storage/ABCD-1234/a.gb", "/storage/emulated/0/a.gb"));
+    EXPECT_FALSE(sameRomPath("", ""));
+}
+
+// The Quick Menu's Button Map row (wiibmap53 review): over a game, an emulator or a browser, not over
+// other apps (YouTube, a file manager).
+TEST(ButtonMapContext, QuickMenuMapRow) {
+    const std::vector<ProfileRef> p = profiles();
+    EXPECT_TRUE(quickMenuMapRow(true, "", p, ""));   // drastic-nano: a game with no package
+    EXPECT_TRUE(quickMenuMapRow(false, "com.retroarch.aarch64", p, ""));   // RetroArch from its own icon
+    EXPECT_TRUE(quickMenuMapRow(false, "org.dolphinemu.dolphinemu", p, ""));
+    EXPECT_TRUE(quickMenuMapRow(false, "com.brave.browser", p, ""));
+    EXPECT_FALSE(quickMenuMapRow(false, "com.google.android.youtube", p, ""));
+    EXPECT_FALSE(quickMenuMapRow(false, "", p, ""));
 }
 
 TEST(ButtonMapContext, ContentHistory) {
@@ -523,7 +800,7 @@ TEST(ButtonMapContext, PackageMatching) {
 
 TEST(ButtonMapCatalog, ArtLoads) {
     const Catalog& c = catalog();
-    EXPECT_EQ(51u, c.drawings.size());
+    EXPECT_EQ(54u, c.drawings.size());   // wiictl53: wii_remote, wii_sideways, wii_classic
     const Drawing* snes = c.drawing("snes");
     ASSERT_NE(nullptr, snes);
     ASSERT_NE(nullptr, snes->find("btn-a"));
@@ -647,6 +924,10 @@ TEST(ButtonMapContext, EveryShippedSystemHasAMap) {
         }
         closedir(d);
     };
+    // The shipped catalogue is GammaOS's own folder (the patch edits only some of its files): a host
+    // runner that copies only the files the patch makes has none of it (review53).
+    if (access((nanoDir() + "/ps3xmb/daijishou").c_str(), R_OK) != 0)
+        GTEST_SKIP() << "the shipped ps3xmb/daijishou catalogue is not here";
     std::map<std::string, std::string> players;                                   // uniqueId -> am start arguments
     std::map<std::string, std::vector<std::string>> platformPlayers;              // platform id -> its players, in order
     jsonFiles(nanoDir() + "/ps3xmb/daijishou", [&](const njson::Value& v) {
@@ -772,6 +1053,13 @@ TEST(ButtonMapContext, EveryShippedSystemHasAMap) {
                     if (ok) { readyCore = cso; readyPkg = pk; break; }
                 }
             if (!readyCore.empty() || !readyPkg.empty()) check(alias, readyCore, readyPkg, true);
+            // bmapyaba53: any player with a hotkey profile, not only the first ready one (YabaSanshiro 2
+            // for the Saturn, whose system plays on RetroArch), has a reader.
+            for (const auto& p : pp->second) {
+                std::string cso, pk;
+                launchOf(p, &cso, &pk);
+                if (cso.empty() && !pk.empty() && profiled.count(pk)) check(alias, "", pk, true);
+            }
         }
     }
     EXPECT_GE(n, 40);
@@ -926,6 +1214,16 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     EXPECT_TRUE(has("Hold Anbernic for 3 s", "Quit game"));
     EXPECT_TRUE(has("Anbernic + B", "Button map"));   // the bottom button, printed B
     EXPECT_TRUE(has("Anbernic", "Quick Menu"));
+    // gammapad's virtual pad, triggers as axes only (xboxpad52): the trigger rows stay.
+    rows = chordRows(ra, env, cube(true), fn);
+    EXPECT_TRUE(has("Anbernic + L2", "Rewind"));
+    EXPECT_TRUE(has("Anbernic + R2", "Fast forward"));
+    props["persist.gammaos.hotkeys.buttonmap"] = "BUTTON_R2";
+    props["persist.gammaos.hotkeys.fastforward"] = "BUTTON_L1";
+    rows = chordRows(ra, env, cube(true), fn);
+    EXPECT_TRUE(has("Anbernic + R2", "Button map"));
+    EXPECT_TRUE(has("Anbernic + L1", "Fast forward"));
+    props.clear();
     props["persist.gammaos.hotkeys.save"] = "BUTTON_A";
     props["persist.gammaos.hotkeys.buttonmap"] = "FACE_EAST";
     rows = chordRows(ra, env, cube(), fn);

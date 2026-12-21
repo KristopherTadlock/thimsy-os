@@ -1,0 +1,104 @@
+{
+  "title": "Wii",
+  "subtitle": "Dolphin · RG Cube",
+  "badge": "From your Dolphin settings",
+  "notes": [
+    "Classic Controller"
+  ],
+  "drawing": "wii_classic",
+  "rows": [
+    {
+      "anchor": "btn-zl",
+      "console": "ZL",
+      "keys": "L2"
+    },
+    {
+      "anchor": "btn-l",
+      "console": "L",
+      "keys": "L1"
+    },
+    {
+      "anchor": "btn-r",
+      "console": "R",
+      "keys": "R1"
+    },
+    {
+      "anchor": "btn-zr",
+      "console": "ZR",
+      "keys": "R2"
+    },
+    {
+      "anchor": "dpad",
+      "console": "D-Pad",
+      "keys": "D-pad"
+    },
+    {
+      "anchor": "btn-x",
+      "console": "X",
+      "keys": "X"
+    },
+    {
+      "anchor": "btn-a",
+      "console": "A",
+      "keys": "A"
+    },
+    {
+      "anchor": "btn-b",
+      "console": "B",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-y",
+      "console": "Y",
+      "keys": "Y"
+    },
+    {
+      "anchor": "btn-minus",
+      "console": "-",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-home",
+      "console": "Home",
+      "keys": "Select + R3"
+    },
+    {
+      "anchor": "btn-plus",
+      "console": "+",
+      "keys": "Start"
+    },
+    {
+      "anchor": "stick-l",
+      "console": "Left Stick",
+      "keys": "Left stick"
+    },
+    {
+      "anchor": "stick-r",
+      "console": "Right Stick",
+      "keys": "Right stick"
+    }
+  ],
+  "hotkeys": [
+    {
+      "keys": "Anbernic + R1",
+      "action": "Save state"
+    },
+    {
+      "keys": "Anbernic + L1",
+      "action": "Load state"
+    },
+    {
+      "keys": "Anbernic + R2",
+      "action": "Fast forward"
+    },
+    {
+      "keys": "Hold Anbernic for 3 s",
+      "action": "Quit game"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

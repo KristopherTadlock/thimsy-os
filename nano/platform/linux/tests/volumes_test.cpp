@@ -659,9 +659,11 @@ TEST_F(VolumesTest, DrivesSettled) {
 
 // Review round 2, S1: the session writes an empty list at its start and hears of the drives only
 // when the deferred services run, after Nano's first frame (D10cards; on a first boot D60firstboot
-// makes the games drive later still). Until rcD's deferred-done is there the list is not "the
-// drives", whatever it holds: an empty one read then made ROM seeding run as for a device with no
-// games drive.
+// makes the games drive later still). Until the session sets sys.thimsy.boot.deferred_done --
+// when it reaps rcD, after reading the uevents that were waiting -- the list is not "the drives",
+// whatever it holds: an empty one read then made ROM seeding run as for a device with no games
+// drive. rcD's deferred-done breadcrumb alone is not enough: it is written before the session's
+// loop has read D60firstboot's event.
 TEST_F(VolumesTest, DrivesSettledWaitsForTheBootsFirstScan) {
     const std::string card = drive("AAAA-0001");
     ASSERT_EQ(mkdir(marks.c_str(), 0755), 0);   // S00base's folder: this boot leaves breadcrumbs
@@ -675,6 +677,8 @@ TEST_F(VolumesTest, DrivesSettledWaitsForTheBootsFirstScan) {
     publish({entry("AAAA-0001", "mounted", card, "sd", true)});
     EXPECT_FALSE(nanolinux::drivesSettled(*v));   // mounted, but rcD has not finished (D60firstboot)
     writeText(marks + "/deferred-done", "19.75\n");
+    EXPECT_FALSE(nanolinux::drivesSettled(*v));   // rcD done, but the session has not read its events yet
+    property_set("sys.thimsy.boot.deferred_done", "1");
     EXPECT_TRUE(nanolinux::drivesSettled(*v));
     // Once scanned, scanned: the list alone decides from then on.
     unlink((marks + "/deferred-done").c_str());
@@ -686,10 +690,16 @@ TEST_F(VolumesTest, DrivesSettledWaitsForTheBootsFirstScan) {
     // A device with no drive at all: ready when rcD has finished, with the list still empty.
     auto none = make();
     publish({});
-    EXPECT_FALSE(nanolinux::drivesSettled(*none));
+    EXPECT_TRUE(nanolinux::drivesSettled(*none));   // the session's key is still "1": scanned
+    property_set("sys.thimsy.boot.deferred_done", "0");
+    auto unscanned = make();
+    EXPECT_FALSE(nanolinux::drivesSettled(*unscanned));
     writeText(marks + "/deferred-done", "19.75\n");
-    EXPECT_TRUE(nanolinux::drivesSettled(*none));
+    EXPECT_FALSE(nanolinux::drivesSettled(*unscanned));   // the breadcrumb alone is not the signal
+    property_set("sys.thimsy.boot.deferred_done", "1");
+    EXPECT_TRUE(nanolinux::drivesSettled(*unscanned));
     unlink((marks + "/deferred-done").c_str());
+    property_set("sys.thimsy.boot.deferred_done", "0");
 
     // An rcD that never finishes (killed, or a script that hangs) holds the list back for
     // kDeferredGiveUpSec after its start, not for the whole boot.
@@ -712,7 +722,10 @@ TEST_F(VolumesTest, DrivesSettledWaitsForTheBootsFirstScan) {
     m.now = 30;
     EXPECT_FALSE(nanolinux::firstScanDoneIn(m));
     m.done = true;
-    EXPECT_TRUE(nanolinux::firstScanDoneIn(m));
+    EXPECT_FALSE(nanolinux::firstScanDoneIn(m));   // rcD's breadcrumb: the session may not have read yet
+    m.sessionDone = true;
+    EXPECT_TRUE(nanolinux::firstScanDoneIn(m));    // the session reaped rcD and read its events
+    m.sessionDone = false;
     m.done = false;
     m.now = 12.5 + nanolinux::kDeferredGiveUpSec + 0.5;
     EXPECT_TRUE(nanolinux::firstScanDoneIn(m));

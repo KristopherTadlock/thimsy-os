@@ -54,6 +54,24 @@ struct Signals {
 // The launch the guard can judge now.
 Signals current();
 
+// Whether the app or game with focus is still there, for the Close Game / Close App row
+// (NanoCloseLabel.h's focusGone, the one rule; SYNC54 slice 5): only the facts are the
+// platform's. front: the app in front now (Android: sys.gammaos.gamepad.fg_pkg; Linux: the
+// focus named, while the session's game runs: one game at a time is the one in front).
+// published: front's source has spoken, so an empty front means nothing is in front, not
+// "not known yet". frontGone: front's task is not in front or its process does not run
+// (Android: fg_live, NanoFocus.h's fgGone; Linux: sys.thimsy.game.pid empty or dead).
+// prevGone: the app system_server says finished behind another (fg_prev_gone; Linux: none).
+// pidRunning: the native session's pid (drastic-nano) still runs.
+struct LiveFacts {
+    bool published = false;
+    std::string front;
+    bool frontGone = false;
+    std::string prevGone;
+    bool pidRunning = false;
+};
+LiveFacts liveFacts(const std::string& pkg, int pid);
+
 // current().drawn alone: one key read, for the overlay's launch check, which runs while a start is
 // watched.
 std::string drawn();

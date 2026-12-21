@@ -33,6 +33,14 @@ bool onlyOurs(const struct stat& st) {
     return st.st_uid == geteuid() && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
 }
 
+// A folder only its owner can write, the session's own or the file's user's (Nano's log folder,
+// log/nano, is nano's 0700): nobody else can swap a name in it, and the file itself is opened
+// without following a link and worked on by descriptor, so its owner swapping it mid-call can
+// only substitute another file of their own for the chown to that same owner.
+bool onlyOwnerWrites(const struct stat& st, uid_t uid) {
+    return (st.st_uid == geteuid() || st.st_uid == uid) && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+}
+
 std::string ownerText(const struct stat& st) {
     char mode[8];
     snprintf(mode, sizeof mode, "%04o", static_cast<unsigned>(st.st_mode & 07777));
@@ -120,28 +128,71 @@ bool giveFileIn(const std::string& dir, const std::string& name, uid_t uid, gid_
         close(dfd);
         return fail(err, "stat " + dir, e);
     }
-    if (!onlyOurs(ds)) {
+    if (!onlyOwnerWrites(ds, uid)) {
         close(dfd);
-        return refuse(err, dir + " is not the session's own folder (" + ownerText(ds) + "), " + name + " not made");
+        return refuse(err, dir + " is not a folder only its owner can write (" + ownerText(ds) + "), " + name +
+                               " not made");
     }
-    const int fd = openat(dfd, name.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, mode);
-    const int e = errno;
-    close(dfd);
     const std::string path = dir + "/" + name;
-    if (fd < 0) return fail(err, "open " + path, e);
-    struct stat st;
-    bool ok = true;
-    if (fstat(fd, &st) != 0) {
-        ok = fail(err, "stat " + path, errno);
-    } else if (!S_ISREG(st.st_mode) || st.st_nlink != 1) {
-        ok = refuse(err, path + " is not a regular file with one name");
-    } else if ((st.st_uid != uid || st.st_gid != gid) && fchown(fd, uid, gid) != 0) {
-        ok = fail(err, "chown " + path, errno);
-    } else if ((st.st_mode & 07777) != mode && fchmod(fd, mode) != 0) {
-        ok = fail(err, "chmod " + path, errno);
+    // A name planted in the folder (a link, a FIFO, a folder, a hard link
+    // to another file, or a regular file of somebody else's renamed in:
+    // the folder's owner can rename a root file from a neighbouring
+    // folder it may write, e.g. /run/thimsy/props, into log/nano) is
+    // dropped and the file remade, once: refusing it would leave that
+    // log unmade until the folder is cleared, and the name is the
+    // session's to repair in a folder only its owner writes. Dropping a
+    // hard link or a renamed file removes only this name; the file keeps
+    // its owner and mode, which the descriptor checks below never reach.
+    // Ownership is changed only on a file this call created (O_EXCL) or
+    // one already uid's: an existing file of another owner's is never
+    // handed over, however it got its one name. A second planted name in
+    // a row is refused: the owner is swapping names under the session,
+    // and no log is worth chasing it.
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int fd = openat(dfd, name.c_str(),
+                        O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
+                        mode);
+        bool created = fd >= 0;
+        if (fd < 0 && errno == EEXIST)
+            fd = openat(dfd, name.c_str(), O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+        if (fd < 0) {
+            const int e = errno;
+            // ELOOP a link, ENXIO a FIFO with no reader, EISDIR a folder.
+            if (attempt == 0 && (e == ELOOP || e == ENXIO || e == EISDIR) &&
+                (unlinkat(dfd, name.c_str(), 0) == 0 || unlinkat(dfd, name.c_str(), AT_REMOVEDIR) == 0))
+                continue;
+            close(dfd);
+            return fail(err, "open " + path, e);
+        }
+        struct stat st;
+        bool ok = true;
+        bool planted = false;
+        if (fstat(fd, &st) != 0) {
+            ok = fail(err, "stat " + path, errno);
+        } else if (!S_ISREG(st.st_mode) || st.st_nlink != 1) {
+            planted = true;
+            ok = refuse(err, path + " is not a regular file with one name");
+        } else if (!created && st.st_uid != uid) {
+            planted = true;
+            ok = refuse(err, path + " is another owner's file, not " + std::to_string(uid) + "'s log");
+        } else if ((st.st_uid != uid || st.st_gid != gid) && fchown(fd, uid, gid) != 0) {
+            ok = fail(err, "chown " + path, errno);
+        } else if ((st.st_mode & 07777) != mode && fchmod(fd, mode) != 0) {
+            ok = fail(err, "chmod " + path, errno);
+        }
+        close(fd);
+        if (ok || !planted || attempt == 1) {
+            close(dfd);
+            return ok;
+        }
+        if (unlinkat(dfd, name.c_str(), 0) != 0) {
+            const int e = errno;
+            close(dfd);
+            return fail(err, "drop the planted name " + path, e);
+        }
     }
-    close(fd);
-    return ok;
+    close(dfd);
+    return refuse(err, path + " is not a regular file with one name");
 }
 
 }  // namespace session

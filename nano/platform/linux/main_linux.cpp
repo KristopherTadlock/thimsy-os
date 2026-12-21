@@ -16,7 +16,7 @@
 
 // thimsy-nano's main() (docs/linux/IMPLEMENTATION.md B.7, G9, G7-main): the Linux build links this
 // file instead of nano/main.cpp. thimsy-session starts it (linux/docs/session.md) as root, in its own
-// mount namespace, with stdout and stderr in /run/thimsy/log/nano.log.
+// mount namespace, with stdout and stderr in /run/thimsy/log/nano/nano.log.
 //
 // It sets up the platform before any thread exists, installs the Linux platform
 // (LinuxPlatform.cpp), then runs main.cpp's boot steps through the shared nanoBootSequence()
@@ -48,7 +48,7 @@
 //
 // `nano --overlay` (docs/linux/overlay.md 4.4, 7.4; DECISIONS.md CU-OVERLAY-NANO): thimsy-stage forks
 // it parked for each launch, with THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK, its log on
-// /run/thimsy/log/overlay.log and RLIMIT_RTPRIO 2 (the overlay's SCHED_FIFO 2 while shown, which
+// /run/thimsy/log/nano/overlay.log and RLIMIT_RTPRIO 2 (the overlay's SCHED_FIFO 2 while shown, which
 // overlayShow sets as on Android). Before any thread: the store; sys.thimsy.overlay.process=1
 // (Cap::OverlayApps; the home writes 0); EGL's default display on the surfaceless platform, so the
 // overlay never opens the card the game holds (EglWraps.cpp); and the plane, which serves
@@ -98,8 +98,8 @@ namespace {
 
 constexpr const char* kPersistFile = "/storage/.config/thimsy/persist.props";
 constexpr const char* kRunDir = "/run/thimsy/props";
-constexpr const char* kLogFile = "/run/thimsy/log/nano.log";
-constexpr const char* kOverlayLogFile = "/run/thimsy/log/overlay.log";   // thimsy-stage's file for it
+constexpr const char* kLogFile = "/run/thimsy/log/nano/nano.log";
+constexpr const char* kOverlayLogFile = "/run/thimsy/log/nano/overlay.log";   // thimsy-stage's file for it
 
 bool hasArg(int argc, char** argv, const char* want) {
     for (int i = 1; i < argc; i++)

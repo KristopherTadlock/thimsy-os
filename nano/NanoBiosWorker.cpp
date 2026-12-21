@@ -65,6 +65,10 @@ const char kHakuxC[] = "/data/data/com.rfandango.haku_x/files/native/hdd/Partiti
 // The core reads the BIOS and firmware from <its data folder>/system, the data folder being
 // files/SeedlessDS (EmuAssets.DATA_DIR, PathCache.systemDir).
 const char kSeedlessSys[] = "/data/data/com.seedlessds.app/files/SeedlessDS/system";
+// YabaSanshiro 2 reads its BIOS from files/bios in its app folder (BiosManager.getBiosDir), the one its
+// setting names (pref_bios_selected) once pref_bios_type is "file"; with the type unset it runs its
+// built-in BIOS, which cannot start most games.
+const char kYaba2Files[] = "/data/data/org.devmiyax.yabasanshioro2/files/bios";
 const char kMame4droidRoms[] = "/data/media/0/Android/data/com.seleuco.mame4d2024/files/roms";
 const char kVita3kPkg[] = "org.vita3k.emulator";
 const char kVita3kAppPrefs[] = "/data/data/org.vita3k.emulator/shared_prefs/vita3k_app.xml";
@@ -766,6 +770,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             case SLOT_HAKUX: b = P(kHakuxConsole); break;
             case SLOT_HAKUX_C: b = P(kHakuxC); break;
             case SLOT_SEEDLESSDS: b = P(kSeedlessSys); break;
+            case SLOT_YABA2: b = P(kYaba2Files); break;
             case SLOT_MAME4DROID: b = P(kMame4droidRoms); break;
             default: break;
         }
@@ -1083,6 +1088,47 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     lines.push_back(tfmt("ARMSX2 uses %s", baseName(app).c_str()));
                 } else {
                     ALOGW("bios: ARMSX2's BIOS setting could not be written");
+                }
+            }
+        }
+    }
+    {   // YabaSanshiro 2's one BIOS: kept when set to a file that is there; unset (the app was never told), or gone,
+        // it takes the recommended region's file. Its type "builtin" chosen in the app stays as chosen.
+        int best = -1, bestScore = -1;
+        for (size_t i = 0; i < ops.size(); i++) {
+            const BiosOp& op = ops[i];
+            if (op.kind != SLOT_YABA2 || !(op.flags & SLOTF_SELECT) || (op.state != 1 && op.state != 2)) continue;
+            const BiosMatch& m = matches[op.match];
+            const File& c = cat[m.file];
+            int r = m.region;
+            if (r < 0) r = !strncmp(c.desc, "USA", 3) ? REGION_USA : !strncmp(c.desc, "Europe", 6) ? REGION_EUR
+                         : !strncmp(c.desc, "Japan", 5) ? REGION_JPN : -1;
+            const int score = (c.rec & regionBit(region)) ? 3 : r == (int)region ? 2 : 1;
+            if (score > bestScore) { bestScore = score; best = (int)i; }
+        }
+        if (best >= 0) {
+            std::string prefs;
+            appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
+            const std::string type = sdPrefsGet(prefs, "pref_bios_type"), cur = sdPrefsGet(prefs, "pref_bios_selected");
+            const std::string name = baseName(ops[best].dst);
+            const bool gone = type == "file"
+                && (cur.empty() || cur.find('/') != std::string::npos || !pathExists(dirName(ops[best].dst) + "/" + cur));
+            if (type.empty() || gone) {
+                forceStop("org.devmiyax.yabasanshioro2");
+                appPrefsRead(P(appdef::kYaba2Prefs), &prefs, R);
+                if (sdPrefsSet(&prefs, "pref_bios_type", "file") && sdPrefsSet(&prefs, "pref_bios_selected", name)
+                    && sdPrefsSet(&prefs, "pref_bios_filename", name)
+                    && appFileWrite(P(appdef::kYaba2Prefs), prefs, env.run, R)) {
+                    // An app never started has no version note, and with settings present its first start would
+                    // reset them all as an upgrade from its old release. A note at the shipped version stops that.
+                    std::string meta;
+                    appPrefsRead(P(appdef::kYaba2Meta), &meta, R);
+                    if (sdPrefsGetInt(meta, "last_version_code", 0) == 0
+                        && !(sdPrefsSetInt(&meta, "last_version_code", 372) && appFileWrite(P(appdef::kYaba2Meta), meta, env.run, R)))
+                        ALOGW("bios: YabaSanshiro 2's version note could not be written");
+                    ALOGI("bios: YabaSanshiro 2 uses %s", name.c_str());
+                } else {
+                    ALOGW("bios: YabaSanshiro 2's BIOS setting could not be written");
                 }
             }
         }

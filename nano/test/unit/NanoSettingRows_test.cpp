@@ -63,3 +63,13 @@ TEST(SettingRows, ScreenOrientationOffersAutoOnlyWithAnAccelerometer) {
     EXPECT_EQ(listOptionsShown(kDisplayModeKey, modes, noAccel), modes);
     EXPECT_EQ(listOptionsShown(kScreenOrientationKey, "dual:A,mirror:B", ListCaps{false, false}), "dual:A,mirror:B");
 }
+
+// SYNC54 slice 7: both Airplane Mode rows share the latest-toggle-wins ordering.
+TEST(SettingRows, OnlyTheLatestAirplaneToggleApplies) {
+    LatestToggle latest;
+    const unsigned first = latest.next();
+    EXPECT_TRUE(latest.current(first));
+    const unsigned second = latest.next();
+    EXPECT_FALSE(latest.current(first));   // superseded: applies nothing
+    EXPECT_TRUE(latest.current(second));
+}

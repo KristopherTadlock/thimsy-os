@@ -14,20 +14,26 @@ setup pad ff FF_RUMBLE FF_GAIN effects=16
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 200 game on
 300 set sys.thimsy.padd.fn="1"
+300 set sys.thimsy.padd.fn_hold="300"
 500 chord back player 1
 500 pad EV_KEY KEY_BACK 1
 500 pad EV_SYN SYN_REPORT 0
 500 pad EV_KEY KEY_BACK 0
 500 pad EV_SYN SYN_REPORT 0
 500 set sys.thimsy.padd.fn="0"
+500 set sys.thimsy.padd.fn_hold="0"
 1000 set sys.thimsy.padd.fn="1"
+1000 set sys.thimsy.padd.fn_hold="1000"
 2500 chord summon 1 player 1
 2500 set sys.gammaos.nano.qs_summon="1"
 2500 set sys.gammaos.nano.show_overlay="1"
 2500 tap summon 1 player 1 seq 1
 2500 set sys.thimsy.padd.fn="0"
+2500 set sys.thimsy.padd.fn_hold="0"
 3000 set sys.thimsy.padd.fn="1"
+3000 set sys.thimsy.padd.fn_hold="3000"
 3100 chord hotkey save_state player 1
+3100 set sys.thimsy.padd.fn_hold="0"
 3100 route save_state fallback: none
 3200 chord shader player 1
 3200 set persist.gammaos.shader.enable="1"
@@ -37,7 +43,9 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 3300 tap summon 2 player 1 seq 2
 3400 set sys.thimsy.padd.fn="0"
 4000 set sys.thimsy.padd.fn="1"
+4000 set sys.thimsy.padd.fn_hold="4000"
 7000 chord quit player 1
+7000 set sys.thimsy.padd.fn_hold="0"
 7000 route quit fallback: exit
 7000 stage close
 7100 set sys.thimsy.padd.fn="0"

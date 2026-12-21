@@ -51,10 +51,13 @@
 #include "NanoLaunch.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"       // Emulators: which cores and apps can run here (W8-EMU)
+#include "NanoSdMove.h"       // sdReadFile: M64Plus FZ's library
+#include "NanoM64Library.h"   // the header name as the app's Java reads it, and the library's for the same save folder
 #include "NanoDiscs.h"       // multi-disc games: the disc chooser before an .m3u launch
 #include "NanoSystemsHeal.h"
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
+#include "platform/seams/Apps.h"            // plainAppIntentFile (SYNC54 slice 2)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list, content extensions (CU-EMU-DEFS)
 #include "NanoDigest.h"   // MD5 on EVP (OpenSSL 3 deprecates MD5_*)
 #include <fstream>
@@ -97,8 +100,9 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
     else if (hdr[0] == 0x37 && hdr[1] == 0x80) fmt = V64;
     else if (hdr[0] == 0x40 && hdr[1] == 0x12) fmt = N64;
     else { close(fd); return false; }
-    // md5 cache: path|size|mtime|md5|crc|name (one ROM per line)
-    const char* cachePath = "/data/system/nano_mupen_rom_cache.txt";
+    // md5 cache: path|size|mtime|md5|crc|name (one ROM per line). The 2: the name is now read as the app's
+    // Java reads it (review53 m64seed53), so the first file's raw names are not used again.
+    const char* cachePath = "/data/system/nano_mupen_rom_cache2.txt";
     char key[640];
     snprintf(key, sizeof key, "%s|%lld|%lld|", romPath.c_str(), (long long)st.st_size, (long long)st.st_mtime);
     {
@@ -119,7 +123,7 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
     lseek(fd, 0, SEEK_SET);
     android::nanodigest::Digest ctx(EVP_md5());
     std::vector<uint8_t> buf(1 << 20);
-    std::vector<uint8_t> first(64);
+    std::vector<uint8_t> first(0x40);
     bool haveFirst = false;
     for (;;) {
         ssize_t n = read(fd, buf.data(), buf.size());
@@ -142,9 +146,10 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
     uint32_t c2 = ((uint32_t)first[0x14] << 24) | ((uint32_t)first[0x15] << 16) | ((uint32_t)first[0x16] << 8) | first[0x17];
     snprintf(crcbuf, sizeof crcbuf, "%08X %08X", c1, c2);
     crc = crcbuf;
-    headerName.assign((const char*)first.data() + 0x20, 20);
-    while (!headerName.empty() && (headerName.back() == ' ' || headerName.back() == '\0')) headerName.pop_back();
-    for (char& ch : headerName) if (ch == '\t' || ch == '\n' || ch == '|') ch = ' ';
+    // new String(bytes).trim(), as RomHeader: the name the app's own scan writes in its library.
+    headerName = android::nanom64::javaString(first.data() + 0x20, 20);
+    // A name that cannot be one line of the cache or one intent token: the stock intent (the app's list).
+    if (headerName.find_first_of("\t\n\r") != std::string::npos) return false;
     {
         std::ofstream cf(cachePath, std::ios::app);
         cf << key << md5Hex << '|' << crc << '|' << headerName << '\n';
@@ -178,6 +183,16 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
         return false;
     std::string md5, crc, hname;
     if (!mupenRomMeta(romPath, md5, crc, hname)) return false;
+    // The save folder is "<header name> <region> <MD5>". This start cannot carry the region (the app reads 0,
+    // "(Demo)"), and Nano's library sections give these files countryCode 0 (nanom64::listCountry); the header
+    // name is the one the app's list uses for the game, so a game started from Nano and from M64Plus FZ's
+    // list keeps its saves in one folder (review53 m64seed53 finding 1).
+    if (pkg == android::nanom64::kPkg) {
+        std::string cfg;
+        if (android::sdReadFile(android::nanom64::kCfgFile, &cfg) && cfg.size() <= android::nanom64::kMaxCfgBytes)
+            hname = android::nanom64::launchHeaderName(cfg, md5, hname);
+        if (hname.find_first_of("\t\n\r") != std::string::npos) return false;
+    }
     std::string good = mupenGoodName(pkg, md5);
     std::string display = romPath;
     { size_t ls = display.rfind('/'); if (ls != std::string::npos) display = display.substr(ls + 1);
@@ -810,6 +825,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
     sys.packageName = o.getString("package");
     sys.launchArgs = o.getString("launchArgs");
     sys.launchIntent = o.getString("intentTemplate");
+    nanolaunch::migrateYaba2Intent(&sys.launchIntent);   // a YabaSanshiro 2 choice saved before build 52
     sourcesFromJson(o.find("scanSources"), &sys.scanSources);
     sys.disabledDefaultFolders.clear();
     if (const njson::Value* dd = o.find("disabledDefaultFolders")) {
@@ -2943,6 +2959,7 @@ void NanoMenu::loadXmbRecent() {
         e.coreSo = std::move(r.coreSo);
         e.launchPkg = std::move(r.launchPkg);
         e.launchIntent = std::move(r.launchIntent);
+        nanolaunch::migrateYaba2Intent(&e.launchIntent);   // a YabaSanshiro 2 game played before build 52
         e.displayName = std::move(r.displayName);
         e.systemName = std::move(r.systemName);
         e.romDir = std::move(r.romDir);
@@ -3986,11 +4003,24 @@ void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
     if (!mPanelApp.empty() && pkg == mPanelApp) { panelAppToMonitor(); return; }   // it moves there
     if (mOverlayMode) { overlayLaunchPackage(pkg); return; }
     ALOGI("ps3menu: launching app %s", pkg.c_str());
+    // An app with an entry in nanolaunch::plainAppComponent (Flycast) is opened by that component, as one
+    // of its games is: the framework reads this file for a standalone launch and falls back to the
+    // package's launcher activity without it. Other apps are left as they were.
+    const std::string plain = nanolaunch::plainAppIntentTabbed(pkg);
+    const char* intentFile = nanoseam::apps::plainAppIntentFile();   // "" on Linux: no framework file
+    bool plainWrote = false;
+    if (!plain.empty() && intentFile[0]) {
+        int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        plainWrote = ifd >= 0 && write(ifd, plain.data(), plain.size()) == (ssize_t)plain.size();
+        if (ifd >= 0) { close(ifd); chmod(intentFile, 0644); }
+        if (!plainWrote) ALOGW("ps3menu: can't write the launch intent for %s: %s", pkg.c_str(), strerror(errno));
+    }
     commitLaunch(LaunchTuple()
             .app(pkg.c_str())
             .launchedPkg(pkg.c_str())
             .romPath("")
             .core(""));
+    if (!plain.empty() && intentFile[0]) commitLaunch(LaunchTuple().intent(plainWrote ? "file" : ""));
     property_set("sys.gammaos.nano.return_apps", returnToApps ? "1" : "0");
     armAppLaunchTrigger();
     commitLaunch(LaunchTuple().dropInput("1"));
@@ -4623,6 +4653,11 @@ void NanoMenu::launchXmbGame() {
         }
 
         if (re.standalone) {
+            // Thimsy's Wii Remote layouts (NanoDolphinWii.h) before Dolphin starts, as the game list's launch.
+            if (re.launchPkg == "org.dolphinemu.dolphinemu")
+                nanohotkeys::dolphinWiiBeforeLaunch(re.romPath, recentSystemIndex(re) >= 0
+                                                                    ? mXmbSystems[recentSystemIndex(re)].romDir
+                                                                    : re.romDir);
             commitLaunch(LaunchTuple().app(re.launchPkg));
             { const char* f = "/data/system/nano_launch_intent.txt";
               int ifd = open(f, O_WRONLY|O_CREAT|O_TRUNC, 0666);
@@ -4832,6 +4867,8 @@ void NanoMenu::launchXmbGame() {
         }
         ALOGI("NanoMenu XMB: standalone launch %s uri=%s",
               sys.launchPkg.c_str(), contentUri.c_str());
+        // Thimsy's Wii Remote layouts (NanoDolphinWii.h) before Dolphin starts.
+        if (sys.launchPkg == "org.dolphinemu.dolphinemu") nanohotkeys::dolphinWiiBeforeLaunch(fullRomPath, sys.romDir);
         commitLaunch(LaunchTuple().app(sys.launchPkg));
         {
             const char* intentFile = "/data/system/nano_launch_intent.txt";

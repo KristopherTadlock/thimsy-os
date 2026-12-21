@@ -27,8 +27,10 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <memory>
+#include <thread>
 #include <string>
 #include <utility>
 #include <vector>
@@ -142,6 +144,58 @@ TEST_F(GamePauseTest, PauseClosesTheGateAndResumeOpensItFirst) {
     // RetroArch's PAUSE_TOGGLE comes before the gate (its audio stops cleanly), and the gate opens
     // before the toggle back (a gated game would not read it).
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage resume"}));
+}
+
+TEST_F(GamePauseTest, ResumeTargetResumesOnlyThatGame) {
+    // The package/pid filter alone (single-threaded): the race the one-lock
+    // resumeTarget fixes is the next test's.
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    p->pause("retroarch", 42, kMenu);
+    p->resumeTarget("ppsspp", 42);      // another game: left held
+    p->resumeTarget("retroarch", 43);   // another process of it: left held
+    EXPECT_TRUE(p->paused());
+    EXPECT_TRUE(p->held("retroarch", 42));
+    p->resumeTarget("retroarch", 42);
+    EXPECT_FALSE(p->paused());
+    p->resumeTarget("retroarch", 42);   // nothing outstanding: nothing sent
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage resume"}));
+}
+
+TEST_F(GamePauseTest, ResumeTargetRacingAResumeAndPauseOfAnotherGame) {
+    // The race resumeTarget's one lock closes: it checked package/pid under
+    // mu_, released it, then resume()d whatever was paused by then -- so a
+    // resume and a pause of a different game in between got the second game
+    // thawed by a call naming the first. Race the two sequences; however
+    // they interleave, the second game ends held and exactly one resume is
+    // sent. An invariant test, not deterministic proof of the fix: the racy
+    // version's window is between its check and its resume, and no test can
+    // force a thread to stop there (checked: this passes against the racy
+    // version too). What it does pin is the invariant under contention.
+    for (int i = 0; i < 100; ++i) {
+        Stage stage(stagePath);
+        ASSERT_TRUE(stage.ok());
+        Wire wire(stage);
+        std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+        p->pause("retroarch", 42, kMenu);
+        std::atomic<bool> go{false};
+        std::vector<std::thread> targeted;
+        for (int k = 0; k < 16; ++k)
+            targeted.emplace_back([&] {
+                while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+                p->resumeTarget("retroarch", 42);
+            });
+        go.store(true, std::memory_order_release);
+        p->resume();
+        p->pause("ppsspp", 43, kMenu);
+        for (std::thread& th : targeted) th.join();
+        EXPECT_TRUE(p->held("ppsspp", 43)) << i;
+        EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off",
+                                                           "stage resume", "stage pause", "pause on"}))
+            << i;
+    }
 }
 
 TEST_F(GamePauseTest, CloseGameOpensTheGateAndSendsNoResume) {

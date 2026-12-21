@@ -59,6 +59,9 @@ public:
     // Set input state (called before runFrame)
     void setButton(unsigned port, unsigned button, bool pressed);
     void setAnalog(unsigned port, unsigned index, unsigned id, int16_t value);
+    // An analog button's pull (RETRO_DEVICE_INDEX_ANALOG_BUTTON, 0..0x7fff): the triggers' axes
+    // (NanoTriggerKeys.h). A button with none reads as its digital state, full or 0.
+    void setAnalogButton(unsigned port, unsigned id, int16_t value);
 
     bool isInitialized() const { return mInitialized; }
 
@@ -137,6 +140,7 @@ private:
     // Input state
     int16_t mButtons[2] = {};  // 2 ports, bitfield per port
     int16_t mAnalog[2][2][2] = {};  // [port][index][id]
+    int16_t mAnalogButtons[2][16] = {};  // [port][RETRO_DEVICE_ID_JOYPAD_*]
 
     // Singleton for static callbacks
     static LibretroRunner* sInstance;

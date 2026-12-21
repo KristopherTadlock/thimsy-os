@@ -216,3 +216,82 @@ TEST(Focus, FocusCompares) {
     other.fgPkg = kBrave;
     EXPECT_FALSE(resolve(romInRetroArch()) == resolve(other));
 }
+
+// ---- An app that is not really there has no focus (closeapp52) ---------------------------------------
+// fg_pkg names the top task of the main screen, also a stopped one in the background, one whose process
+// is gone, or one Nano left running behind its home. None of them is "an app open" for the Close App row.
+
+namespace {
+bool alive(int) { return true; }
+bool dead(int) { return false; }
+}  // namespace
+
+TEST(FocusLive, FgLiveReadsSystemServersWord) {
+    // Not published (an older system_server) or empty text: not known, so never gone.
+    EXPECT_FALSE(fgGone(false, "0", alive));
+    EXPECT_FALSE(fgGone(true, "", alive));
+    EXPECT_FALSE(fgGone(true, "junk", dead));
+    // "0": no task in front or no process.
+    EXPECT_TRUE(fgGone(true, "0", alive));
+    // A process id: gone only when that process is not running.
+    EXPECT_FALSE(fgGone(true, "4242", alive));
+    EXPECT_TRUE(fgGone(true, "4242", dead));
+    // "-1": in front, process not known: never gone.
+    EXPECT_FALSE(fgGone(true, "-1", dead));
+    EXPECT_FALSE(fgGone(true, "-", dead));
+    EXPECT_FALSE(fgGone(true, "99999999999999", dead));
+}
+
+TEST(FocusLive, ABackgroundTaskOrADeadProcessIsNotAnAppInFront) {
+    FocusInputs in;
+    in.fgPkg = "org.ppsspp.ppsspp";
+    EXPECT_TRUE(resolve(in).any());
+    in.fgGone = true;   // the task is stopped in the background, or its process does not run
+    EXPECT_FALSE(resolve(in).any());
+    // Also for a game this launch started (a launch that failed leaves its task behind).
+    FocusInputs game = romInRetroArch();
+    game.fgGone = true;
+    EXPECT_FALSE(resolve(game).any());
+    EXPECT_FALSE(resolve(game).game());
+}
+
+TEST(FocusLive, AnAppNanoLeftRunningBehindTheHomeHasNoFocus) {
+    FocusInputs in;
+    in.fgPkg = kBrave;
+    in.leftPkg = kBrave;
+    EXPECT_FALSE(resolve(in).any());
+    // Launched by Nano again: in front.
+    in.appLaunched = true;
+    EXPECT_TRUE(resolve(in).any());
+    // Another package in front (the left one only matters for its own name).
+    in.appLaunched = false;
+    in.fgPkg = "org.ppsspp.ppsspp";
+    EXPECT_TRUE(resolve(in).any());
+    // No record: in front.
+    in.fgPkg = kBrave;
+    in.leftPkg.clear();
+    EXPECT_TRUE(resolve(in).any());
+}
+
+TEST(FocusLive, ADrasticSessionIsNotAffectedByTheTaskList) {
+    // drastic-nano has no package and no task: fg_live says nothing about it.
+    FocusInputs in;
+    in.drasticSession = true;
+    in.fgGone = true;
+    EXPECT_TRUE(resolve(in).kind == FocusKind::NativeGame);
+}
+
+TEST(FocusLive, TheOverlayDoesNotLowerOntoAGoneOrLeftApp) {
+    ReturnInputs in;
+    in.fgPkg = kBrave;
+    in.fgPublished = true;
+    EXPECT_TRUE(appToReturnTo(in));   // another app came up under the menu
+    in.fgGone = true;
+    EXPECT_FALSE(appToReturnTo(in));
+    in.fgGone = false;
+    in.leftPkg = kBrave;
+    EXPECT_FALSE(appToReturnTo(in));
+    // Nano's own launch is not decided by the record.
+    in.appLaunched = true;
+    EXPECT_TRUE(appToReturnTo(in));
+}

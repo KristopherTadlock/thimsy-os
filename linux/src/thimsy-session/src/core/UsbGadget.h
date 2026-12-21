@@ -123,6 +123,7 @@ constexpr Ms kBindWindowMs = 2000;   // then failed:bind [guess; M0]
 constexpr Ms kReleaseWindowMs = 2000;   // an eject's plain umount of the slot, retried this long [guess; M0]
 constexpr Ms kReleaseRetryMs = 100;
 constexpr Ms kPollMs = 1000;         // the UDC's state, while a connection is up or coming up
+constexpr Ms kSupportedRetryMs = 5000;  // an unsupported gadget is looked at again this often
 constexpr Ms kSteadyMs = 60000;      // a connection this long resets the back-off
 // The back-off before the n-th try again (n from 1).
 Ms retryDelay(int failures);

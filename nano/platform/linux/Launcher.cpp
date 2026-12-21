@@ -757,6 +757,19 @@ GameFacts gameFactsNow() {
             f.output = output;
         }
     }
+    if (!f.docked && !f.dualMonitor &&
+        trimmed(getProp(display::kMainNowKey)) == display::kMainPanel &&
+        trimmed(getProp(display::kMainKeptKey)) != display::kMainPanel) {
+        // A Main Screen trial is still open (the panel is main now, but was never kept): the
+        // session does not keep it for a launch -- Nano, which asks Keep This Main Screen?, has
+        // gone -- and leases the game the monitor, the second screen the trial names. The launch
+        // is the monitor's, as above, not the panel's the trial would suggest.
+        const std::string second = trimmed(getProp(display::kSecondKey));
+        if (!second.empty() && second != display::kPanelOutput) {
+            f.dualMonitor = true;
+            f.output = second;
+        }
+    }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
     for (int n = 1; n <= kPlayers; n++)
@@ -1107,11 +1120,19 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     cfgLine(&out, "video_driver", "gl");
     const int rotation = launchRotation(facts);
     cfgLine(&out, "video_rotation", std::to_string(rotation / 90));
-    if (rotation != 0) {
-        // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3).
-        cfgLine(&out, "menu_enable_widgets", "false");
-        cfgLine(&out, "video_font_enable", "false");
-        cfgLine(&out, "input_overlay_enable", "false");
+    // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3), so a turned
+    // picture turns them off. On a turned panel's unturned launch (docked, Dual Screen's monitor)
+    // they are written true (CU-W40-D2-8): where RetroArch's config_save_on_exit saved a turned
+    // run's false into retroarch.cfg, leaving them out would keep them off there. A landscape
+    // panel never had a turned run to undo, so its launches write none of the three and a user's
+    // own false stands.
+    const bool panelTurned =
+            facts.panelRotation == 90 || facts.panelRotation == 180 || facts.panelRotation == 270;
+    if (rotation != 0 || panelTurned) {
+        const char* widgets = rotation != 0 ? "false" : "true";
+        cfgLine(&out, "menu_enable_widgets", widgets);
+        cfgLine(&out, "video_font_enable", widgets);
+        cfgLine(&out, "input_overlay_enable", widgets);
     }
     return out;
 }

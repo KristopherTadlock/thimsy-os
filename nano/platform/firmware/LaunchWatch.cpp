@@ -23,7 +23,14 @@
 
 #include <string>
 
+#include <errno.h>
+#include <signal.h>
+#include <sys/system_properties.h>
+#include <unistd.h>
+
 #include <android-base/properties.h>
+
+#include "NanoFocus.h"
 
 namespace nanoseam {
 namespace launchwatch {
@@ -37,6 +44,18 @@ Signals current() {
 }
 
 std::string drawn() { return android::base::GetProperty("sys.gammaos.nano.win_drawn_pkg", ""); }
+
+LiveFacts liveFacts(const std::string& /*pkg*/, int pid) {
+    LiveFacts f;
+    f.published = __system_property_find("sys.gammaos.gamepad.fg_pkg") != nullptr;
+    f.front = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
+    f.frontGone = android::nanofocus::fgGone(__system_property_find("sys.gammaos.gamepad.fg_live") != nullptr,
+                                    android::base::GetProperty("sys.gammaos.gamepad.fg_live", ""),
+                                    [](int p) { return p > 1 && (kill(p, 0) == 0 || errno == EPERM); });
+    f.prevGone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "");
+    f.pidRunning = pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
+    return f;
+}
 
 }  // namespace launchwatch
 }  // namespace nanoseam

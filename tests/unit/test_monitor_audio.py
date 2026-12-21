@@ -1,7 +1,7 @@
 """External Display > Audio Output: Built-in Speakers keeps a monitor's audio device unregistered,
 so the sound stays on the device; Monitor, the default, plays it on the monitor as before
 (GammaosMonitorAudio, used by AudioDeviceBroker's vendor HDMI paths). Runs GammaosMonitorAudioCheck
-on the host, compiled from the files patches/thimsy/0001-thimsy.patch creates (what the release
+on the host, compiled from the files the Thimsy patch creates (what the release
 ships, never a stale AOSP tree's copy), and checks that Nano's row, system_server and the translations agree on the setting.
 """
 import json
@@ -12,7 +12,6 @@ import tempfile
 from tests import util
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 REL_JAVA = "frameworks/base/services/core/java/com/android/server/audio/GammaosMonitorAudio.java"
 REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosMonitorAudioCheck.java"
 REL_BROKER = "frameworks/base/services/core/java/com/android/server/audio/AudioDeviceBroker.java"
@@ -52,7 +51,7 @@ def java_constant(text, name):
 class MonitorAudio(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = sections(cls.patch)
 
     def test_check_passes(self):
