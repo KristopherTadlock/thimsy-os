@@ -15,8 +15,9 @@
 # a removal and a noclobber create of the state itself would block
 # that create. In root/ nano can make neither name. The state is
 # still trusted only while it is root's own regular file, and at stop
-# it is made again with noclobber when it is not. An empty file is no
-# state yet: the defaults.
+# it is made again with noclobber when it is not; store runs under
+# umask 077, so the file its rename leaves is 0600 as well. An empty
+# file is no state yet: the defaults.
 # A file an earlier image left in the config folder itself is not moved
 # in: thimsy_own_file cannot tell root's own file from a hard link nano
 # planted to a root file it may read and write (persist.lock, root:nano
@@ -161,7 +162,10 @@ stop)
 		thimsy_warn $TAG "${STATE#"$R"} could not be made root's own file: the mixer state is not saved"
 		exit 0
 	fi
-	"$ALSACTL" -f "$STATE" store > /dev/null 2>&1 ||
+	# store makes STATE.new with fopen and renames it over STATE, so the
+	# saved file's mode is the umask's, not make_state's 0600: 077 keeps
+	# it root's alone.
+	(umask 077 && exec "$ALSACTL" -f "$STATE" store) > /dev/null 2>&1 ||
 		thimsy_log $TAG "alsactl store failed ($?)"
 	;;
 *)
