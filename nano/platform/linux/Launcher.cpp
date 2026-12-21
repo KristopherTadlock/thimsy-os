@@ -178,7 +178,6 @@ bool makeDirs(const std::string& path, std::string* error) {
     return true;
 }
 
-// text to path through a temporary file renamed over it, so a reader never sees half a file.
 // A small file's text (parked.json: a handful of entries), at most 64 KiB; false when it cannot be read.
 bool readSmallFile(const std::string& path, std::string* out) {
     out->clear();
@@ -191,6 +190,7 @@ bool readSmallFile(const std::string& path, std::string* out) {
     return true;
 }
 
+// text to path through a temporary file renamed over it, so a reader never sees half a file.
 bool writeFileAtomic(const std::string& path, const std::string& text, std::string* error) {
     if (!makeDirs(dirName(path), error)) return false;
     const std::string tmp = path + ".tmp";
