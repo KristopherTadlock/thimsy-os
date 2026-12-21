@@ -62,7 +62,13 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->settings = nanolinux::settings::create(
             platform->actions.get(), []() { nanolinux::controlkeys::sessionRequest("restart-nano"); });
     platform->emulators = nanolinux::makeEmulators();  // W8-EMU: the image's cores; no apps
-    platform->pause = nanolinux::gamepause::create();  // W28-android-pause: the stage's pause and resume
+    {
+        // W28-android-pause: the stage's pause and resume; KEEPRUN's park asks Cap::KeepRunning.
+        nanolinux::gamepause::Options pauseOptions;
+        const nanoplat::Capabilities* caps = platform->caps.get();
+        pauseOptions.keepRunning = [caps] { return caps != nullptr && caps->has(nanoplat::Cap::KeepRunning); };
+        platform->pause = nanolinux::gamepause::create(std::move(pauseOptions));
+    }
     platform->pads = nanolinux::externalpads::create();  // W31-external-controllers: thimsy-padd's pads
     return platform;
 }

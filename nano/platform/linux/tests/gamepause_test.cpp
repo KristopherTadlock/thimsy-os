@@ -368,14 +368,22 @@ TEST_F(GamePauseTest, ParkNeedsKeepRunningAndTheStagesOk) {
         Stage stage(stagePath);
         ASSERT_TRUE(stage.ok());
         std::unique_ptr<LinuxGamePause> p = create(o);
+        EXPECT_FALSE(p->parks());   // the way home closes it, as where apps are not kept
         EXPECT_FALSE(p->park());
         EXPECT_TRUE(stage.verbs().empty());
+    }
+    {
+        // No Cap given at all (the platform passes Cap::KeepRunning): never parks.
+        Options none;
+        none.stagePath = stagePath;
+        EXPECT_FALSE(create(none)->parks());
     }
     keep = true;
     {
         AnsweringStage stage(stagePath, "ok");
         ASSERT_TRUE(stage.ok());
         std::unique_ptr<LinuxGamePause> p = create(o);
+        EXPECT_TRUE(p->parks());
         EXPECT_TRUE(p->park());
         EXPECT_EQ(stage.got(), "park");
     }

@@ -34,8 +34,6 @@
 
 #include <log/log.h>
 
-#include "NanoPlatform.h"
-
 namespace nanolinux {
 namespace gamepause {
 
@@ -47,8 +45,7 @@ std::string stagePath(const std::string& configured) {
 
 LinuxGamePause::LinuxGamePause(Options options)
     : stagePath_(stagePath(options.stagePath)),
-      keepRunning_(options.keepRunning ? std::move(options.keepRunning)
-                                       : KeepRunning([] { return nanoplat::get().has(nanoplat::Cap::KeepRunning); })),
+      keepRunning_(std::move(options.keepRunning)),
       gate_(std::move(options.gate)) {}
 
 bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {

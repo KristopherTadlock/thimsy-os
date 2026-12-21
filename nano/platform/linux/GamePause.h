@@ -99,7 +99,7 @@ using KeepRunning = std::function<bool()>;
 struct Options {
     std::string stagePath;   // "" = $THIMSY_STAGE_SOCK, else kDefaultStagePath
     Gate gate;               // none until the overlay layer sets one (setGate)
-    KeepRunning keepRunning; // none: the installed platform's Cap::KeepRunning (nanoplat::get())
+    KeepRunning keepRunning; // none: never (no park); LinuxPlatform.cpp passes Cap::KeepRunning
 };
 
 class LinuxGamePause : public nanoplat::GamePause {

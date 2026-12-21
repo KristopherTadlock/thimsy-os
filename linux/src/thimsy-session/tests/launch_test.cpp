@@ -353,7 +353,7 @@ class Lessor : public Module {
     int overlay_ = -1;
 };
 
-class LaunchTest : public testing::Test {
+class LaunchTest : public ::testing::Test {
  protected:
     void SetUp() override {
         gStageEnd = -1;

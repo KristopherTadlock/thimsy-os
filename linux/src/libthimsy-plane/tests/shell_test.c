@@ -2324,7 +2324,8 @@ static void scenario_retarget(void) {
     st.listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
+    CHECK(strlen(sock_path) < sizeof(addr.sun_path), "stage.sock's path fits: %s", sock_path);
+    memcpy(addr.sun_path, sock_path, strlen(sock_path) < sizeof(addr.sun_path) ? strlen(sock_path) : 0);
     CHECK(st.listen_fd >= 0 && bind(st.listen_fd, (struct sockaddr*)&addr, sizeof(addr)) == 0 &&
               listen(st.listen_fd, 4) == 0,
           "the stage's stage.sock");
