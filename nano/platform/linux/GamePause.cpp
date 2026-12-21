@@ -101,6 +101,12 @@ void LinuxGamePause::setVerbSender(VerbSender sender) {
     verbSender_ = std::move(sender);
 }
 
+namespace {
+// The session's Accel module's turn (IIO-ACCEL; display/Display.h's kAccelTurnKey, whose header's
+// padd and colour includes this file does without): what a token of "auto" turns by.
+constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
+}  // namespace
+
 // Parity item 20, section 6: turn the running program as the overlay hides. launch.json says how
 // it was launched (its rotation, rotation_mode, sdl_program, close); the new launch rotation is
 // the panel's plus the token's turn. RetroArch turns itself (THIMSY_ROTATION through the stage's
@@ -132,17 +138,22 @@ bool LinuxGamePause::turnLive(const std::string& token) {
     property_get("ro.thimsy.device.panel.rotation", pb, "0");
     const int panel = atoi(pb);
     const int panelTurn = panel == 90 || panel == 180 || panel == 270 ? panel : 0;
-    const int now = (panelTurn + android::orienttoken::turnFor(token)) % 360;
-    if (str("close") == "retroarch") {
-        const std::string verb = "ra THIMSY_ROTATION " + std::to_string(now / 90);
-        const bool ok = send(verb.c_str());
-        ALOGI("live turn: RetroArch rotation %d (%s)", now, ok ? "sent" : "not sent");
-        return ok;
-    }
+    property_get(kAccelTurnKey, pb, "");
+    const int now = (panelTurn + android::orienttoken::turnFor(token, atoi(pb))) % 360;
     VerbSender sender;
     {
         std::lock_guard<std::mutex> lock(mu_);
         sender = verbSender_;
+    }
+    if (str("close") == "retroarch") {
+        const std::string verb = "ra THIMSY_ROTATION " + std::to_string(now / 90);
+        const bool ok = send(verb.c_str());
+        // RetroArch turns its picture in its own last pass; the hook's global shader follows the
+        // new turn from the same `rotation` line Thimsy's SDL reads (RetroArch links no SDL).
+        const bool told = ok && sender && sender("rotation " + std::to_string(now));
+        ALOGI("live turn: RetroArch rotation %d (%s; the hook %s)", now, ok ? "sent" : "not sent",
+              told ? "told" : "not told");
+        return ok;
     }
     if (!sender) {
         ALOGW("live turn: no hook connection; the next launch turns");

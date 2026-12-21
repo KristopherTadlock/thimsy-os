@@ -1780,7 +1780,22 @@ TEST_F(LauncherTest, OrientTokenTurnsTheLaunch) {
         f.orientToken = c.token;
         EXPECT_EQ(nanolinux::launcher::launchRotation(f), c.deg) << c.token;
     }
+    // Auto takes the accelerometer's turn at the launch (IIO-ACCEL's sys.thimsy.accel.turn); with
+    // none published it reads as Landscape.
+    f.orientToken = "auto";
+    f.accelTurn = 90;
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 180);
+    f.accelTurn = 270;
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
+    f.accelTurn = 0;
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
     f.orientToken = "portrait";
+    f.accelTurn = 90;   // only Auto reads it
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
+    property_set("sys.thimsy.accel.turn", "180");
+    EXPECT_EQ(nanolinux::launcher::gameFactsNow().accelTurn, 180);
+    property_set("sys.thimsy.accel.turn", "");
+    EXPECT_EQ(nanolinux::launcher::gameFactsNow().accelTurn, 0);
     f.docked = true;
     f.output = "HDMI-A-1";
     EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);  // a monitor is never turned

@@ -205,6 +205,10 @@ struct GameFacts {
     // NanoOrientToken.h): set by prepareRun from the plan's package, since gameFactsNow does not
     // know it. "" (not resolved, as in a bare gameFactsNow) turns nothing beyond the panel.
     std::string orientToken;
+    // The accelerometer's turn now (display::kAccelTurnKey, the session's Accel module, IIO-ACCEL):
+    // what a token of "auto" turns by (orienttoken::turnFor). Anything but 90, 180 or 270 (no
+    // sensor, nothing published) is Landscape, as the home's Auto reads then.
+    int accelTurn = 0;
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
@@ -361,7 +365,8 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 // else left out.
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
 // launch.json's rotation: 0 on a monitor (onMonitor, never turned), else the panel's rotation plus
-// the orient token's turn (parity item 20), normalized to 0, 90, 180 or 270.
+// the orient token's turn (parity item 20; "auto" takes facts.accelTurn, read at the launch, not
+// followed after it), normalized to 0, 90, 180 or 270.
 int launchRotation(const GameFacts& facts);
 // The token for a launch of `package` (launch.json's package): an app launch (kind "app") resolves
 // rule 3, a ROM launch rule 4 (its emulator package's entry, else Nano's setting), Force

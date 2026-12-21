@@ -129,9 +129,21 @@ TEST(OrientToken, TurnFor) {
     EXPECT_EQ(ot::turnFor("portrait"), 270);
     EXPECT_EQ(ot::turnFor("rev_portrait"), 90);
     EXPECT_EQ(ot::turnFor("none"), 0);
-    EXPECT_EQ(ot::turnFor("auto"), 0);  // no accelerometer reader on Linux yet
+    EXPECT_EQ(ot::turnFor("auto"), 0);  // Auto without the accelerometer's turn
     EXPECT_EQ(ot::turnFor(""), 0);
     EXPECT_EQ(ot::turnFor("sideways"), 0);
+}
+
+TEST(OrientToken, TurnForAutoTakesTheAccelerometer) {
+    EXPECT_EQ(ot::turnFor("auto", 90), 90);
+    EXPECT_EQ(ot::turnFor("auto", 180), 180);
+    EXPECT_EQ(ot::turnFor("auto", 270), 270);
+    EXPECT_EQ(ot::turnFor("auto", 0), 0);
+    EXPECT_EQ(ot::turnFor("auto", -1), 0);   // nothing published: Landscape, as the home's Auto
+    EXPECT_EQ(ot::turnFor("auto", 45), 0);
+    // Every other token ignores the sensor.
+    for (const char* token : {"landscape", "rev_landscape", "portrait", "rev_portrait", "none", "", "x"})
+        EXPECT_EQ(ot::turnFor(token, 90), ot::turnFor(token)) << token;
 }
 
 TEST(OrientToken, ParseApps) {

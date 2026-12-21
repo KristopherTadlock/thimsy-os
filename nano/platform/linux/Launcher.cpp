@@ -761,6 +761,7 @@ GameFacts gameFactsNow() {
     }
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
+    f.accelTurn = atoi(trimmed(getProp(display::kAccelTurnKey)).c_str());   // Auto's turn (parity item 20)
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
@@ -1124,7 +1125,7 @@ int launchRotation(const GameFacts& facts) {
     const int panel = r == 90 || r == 180 || r == 270 ? r : 0;
     // Parity item 20: the token's turn on top of the panel's. A turn of 90 or 270 in the token
     // shows a landscape screen on the portrait panel; 0 or 180 its own portrait shape.
-    return (panel + android::orienttoken::turnFor(facts.orientToken)) % 360;
+    return (panel + android::orienttoken::turnFor(facts.orientToken, facts.accelTurn)) % 360;
 }
 
 std::string orientTokenFor(const std::string& package, bool appLaunch) {

@@ -3416,6 +3416,7 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "nano:NanoCanvasTurn.h",
+    "nano:NanoOrientToken.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/display/Display.h",
@@ -4185,7 +4186,8 @@
   "platform/linux/tests/gamepause_test.cpp": {
    "includes": [
     "missing:GamePause.h",
-    "missing:compat_test_util.h"
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/hotkeypaths_test.cpp": {

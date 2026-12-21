@@ -40,6 +40,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -918,12 +920,30 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     EXPECT_TRUE(gate(true));
     EXPECT_EQ(hook.next(), "pause on\n");
     ASSERT_TRUE(compat_test::eventually([&] { return stage.has("heartbeat"); }));
+    // Parity item 20: the live turn goes to the hook on the same connection, through the verb sender
+    // the layer handed the pause with its gate. A config program (ScummVM) launched unturned on this
+    // landscape panel, turned Portrait over it: the hook's copy turns it 270.
+    const std::string launch = dir_ / "launch.json";
+    {
+        FILE* f = fopen(launch.c_str(), "w");
+        ASSERT_TRUE(f != nullptr);
+        fputs(R"({"rotation":0,"rotation_mode":"config","sdl_program":"0","close":"sigterm"})", f);
+        fclose(f);
+        setenv("THIMSY_LAUNCH_JSON", launch.c_str(), 1);
+        EXPECT_TRUE(nanoplat::get().pause->turnLive("portrait"));
+        EXPECT_EQ(hook.next(), "turn 270\n");
+        EXPECT_TRUE(nanoplat::get().pause->turnLive("landscape"));   // the launch's own: the copy off
+        EXPECT_EQ(hook.next(), "turn 0\n");
+    }
     ol::hide();
     EXPECT_EQ(hook.next(), "hide\n");
     // destroy opens the gate the hide left (the Book's rule: hide already opened it, so nothing more).
     ol::destroy();
     EXPECT_FALSE(ol::ready());
     EXPECT_EQ(gpu.count("end"), 1);
+    // With the layer gone the pause has no hook connection: a live turn is not sent.
+    EXPECT_FALSE(nanoplat::get().pause->turnLive("portrait"));
+    unsetenv("THIMSY_LAUNCH_JSON");
     ASSERT_TRUE(compat_test::eventually([&] { return stage.has("heartbeat off"); }));
     stopOverlayProcess();
     EXPECT_FALSE(ol::available());

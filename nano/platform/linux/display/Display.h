@@ -220,6 +220,14 @@ constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // 
 constexpr const char kRotationKey[] = "sys.thimsy.display.rotation";
 // The home's Screen Orientation row, Nano's own preference (Settings.cpp; W40-D4b).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
+// The session's Accel module (IIO-ACCEL): the home's Auto turn in degrees. (Its
+// sys.thimsy.accel.present, with the device flag, is Cap::Accelerometer's runtime key in
+// Capabilities.cpp.)
+constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
+// Nano: the Screen Orientation turn its home shows with, in degrees (0 on an output), written
+// after each splash and cleared as its scanout begins, as kShownKey is. The Accel module
+// compares Auto's turn with it.
+constexpr const char kHomeTurnKey[] = "sys.thimsy.display.home_turn";
 constexpr const char kPanelNoticeKey[] = "sys.thimsy.display.panel_notice";  // Nano: "1" while it asks
 constexpr const char kPanelOutput[] = "panel";                               // the built-in panel(s)
 

@@ -95,6 +95,9 @@ PLAT_SRCS_linuxplatform_test += Emulators.cpp
 # W28-android-pause: the game pause (the stage's pause and resume verbs, against a stand-in stage).
 PLAT_TESTS += gamepause_test
 PLAT_SRCS_gamepause_test := GamePause.cpp
+# Parity item 20: the live turn reads launch.json with NanoJson.cpp (every test that links
+# GamePause.cpp links it too: mk.d/overlay-seam.mk, mk.d/overlay.mk, mk.d/rescue.mk).
+PLAT_NANO_SRCS_gamepause_test := NanoJson.cpp
 PLAT_SRCS_linuxplatform_test += GamePause.cpp
 # W31-external-controllers: the external controllers (thimsy-padd's keys in a scratch store).
 PLAT_TESTS += externalpads_test

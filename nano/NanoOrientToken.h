@@ -72,9 +72,18 @@ inline std::string resolve(const Inputs& in, const Lookup& appEntry) {
     return nanoSetting;                                           // rule 4, nothing in front
 }
 
-// A token as the turn added to the panel's own rotation. "landscape", "none", "auto" (no
-// accelerometer reader on Linux yet; Android's sensor path is its own) and anything unknown: 0.
+// A token as the turn added to the panel's own rotation. "landscape", "none", "auto" and anything
+// unknown: 0.
 inline int turnFor(const std::string& token) { return canvasturn::homeTurnFor(token); }
+
+// The same with Auto resolved: "auto" takes autoTurn, the turn the accelerometer gives now in
+// homeTurnFor's degrees (on Linux the session's Accel module publishes it, IIO-ACCEL; Android's
+// WindowManager follows its own sensor path and never asks), and 0 (Landscape) when autoTurn is not
+// 90, 180 or 270, as the home's Auto reads until a turn is published. Every other token as turnFor.
+inline int turnFor(const std::string& token, int autoTurn) {
+    if (token != "auto") return turnFor(token);
+    return autoTurn == 90 || autoTurn == 180 || autoTurn == 270 ? autoTurn : 0;
+}
 
 // nano_app_orient.json's text ({"version":1,"apps":{<package>:<token>}}) as the entry map.
 // Bad JSON, a missing or non-object "apps", and non-string or empty values give no entry for them,

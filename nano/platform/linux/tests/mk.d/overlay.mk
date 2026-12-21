@@ -12,6 +12,8 @@ PLAT_TESTS += overlay_plane_test
 PLAT_SRCS_overlay_plane_test := display/DisplayOverlayPlane.cpp display/Display.cpp display/PanelOrientation.cpp \
 	display/OverlayRgbFollow.cpp GamePause.cpp OverlayLayer.cpp
 PLAT_NANO_SRCS_overlay_plane_test := NanoPlatform.cpp
+# GamePause.cpp's live turn (parity item 20) reads launch.json with NanoJson.cpp.
+PLAT_NANO_SRCS_overlay_plane_test += NanoJson.cpp
 # OVERLAY-SEAM's overlaylayer_test links OverlayLayer.cpp, which now reaches the plane (never enabled
 # there, so it still finds no layer).
 PLAT_SRCS_overlaylayer_test += display/DisplayOverlayPlane.cpp display/Display.cpp display/PanelOrientation.cpp \

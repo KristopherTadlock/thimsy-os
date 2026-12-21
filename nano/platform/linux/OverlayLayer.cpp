@@ -55,6 +55,7 @@
 
 #include "GamePause.h"
 #include "NanoCanvasTurn.h"
+#include "NanoOrientToken.h"  // orienttoken::turnFor: Nano's own Screen Orientation, Auto too
 #include "NanoPlatform.h"
 #include "display/Display.h"
 #include "display/DisplayOverlayPlane.h"
@@ -119,9 +120,11 @@ void handGateToGamePause(Gate gate) {
         ALOGW("overlay layer: the platform's game pause is not Linux's; its gate is not handed over");
         return;
     }
+    // Parity item 20's turn/rotation lines go on the same connection, given and taken with the gate.
+    // Read before the move: setGate takes the Gate by value, which leaves this one empty.
+    const bool connected = static_cast<bool>(gate);
     linuxPause->setGate(std::move(gate));
-    // Parity item 20's turn/rotation lines go on the same connection.
-    if (gate) {
+    if (connected) {
         linuxPause->setVerbSender([](const std::string& line) {
             std::lock_guard<std::mutex> lock(gMu);
             return gBook.created() && sendToHook(line.c_str());
@@ -176,15 +179,17 @@ bool create(const Spec& spec, Created* out) {
     // ORIENT (W40-D4a) and parity item 20: the buffers are at the game's mode, the panel's own, so
     // the Quick Menu is drawn turned by the panel's rotation (Display.h kRotationKey; 0 on an
     // output) plus Nano's own Screen Orientation, independent of the game's turn, as Android's
-    // rule 1 shows the overlay at Nano's orientation. On a monitor neither turns it.
+    // rule 1 shows the overlay at Nano's orientation; Auto takes the accelerometer's turn now
+    // (kAccelTurnKey, IIO-ACCEL), as Display.cpp turns the home. On a monitor neither turns it.
     {
         const int panel = android::canvasturn::normalized(
             atoi(storeValue(nanolinux::display::kRotationKey).c_str()));
         const std::string shown = storeValue(nanolinux::display::kShownKey);
         const bool onMonitor = !shown.empty() && shown != nanolinux::display::kPanelOutput;
         const int home = onMonitor ? 0
-                                   : android::canvasturn::homeTurnFor(
-                                         storeValue(nanolinux::display::kHomeOrientationKey));
+                                   : android::orienttoken::turnFor(
+                                         storeValue(nanolinux::display::kHomeOrientationKey),
+                                         atoi(storeValue(nanolinux::display::kAccelTurnKey).c_str()));
         out->turnDeg = android::canvasturn::contentTurn(panel, home);
     }
     ALOGI("overlay layer: made, %dx%d, drawn into the plane's canvas turned %d degrees", size.w, size.h,
