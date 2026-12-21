@@ -1739,6 +1739,7 @@
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -3445,6 +3446,7 @@
   "platform/linux/HotkeyPaths.cpp": {
    "includes": [
     "nano:NanoEmuDefs.h",
+    "nano:NanoPlatform.h",
     "nano:platform/linux/HotkeyPaths.h",
     "nano:platform/seams/HotkeyPaths.h",
     "shim:compat/include/cutils/properties.h"
@@ -4537,6 +4539,7 @@
     "missing:rescue/RescueSocket.h",
     "nano:NanoCpuRaster.h",
     "nano:NanoRescueCore.h",
+    "nano:NanoRescueInput.h",
     "nano:NanoRescueShm.h"
    ]
   },
