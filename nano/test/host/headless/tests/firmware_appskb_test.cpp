@@ -140,7 +140,8 @@ TEST_F(FirmwareAppsKbTest, AppPresentIsTheBottomAppPollsDumpsys) {
                     "echo \"$D\" | grep -F ':com.new.app ' | grep -q 'visible=true' && exit 0; "
                     "echo \"$D\" | grep -E 'ResumedActivity|topResumedActivity|Resumed:' | "
                     "grep -qF ' com.new.app/' && exit 0; exit 1")) << log();
-    shell::setRules({{"dumpsys activity activities", false, 1, ""}}, 0);
+    // A rule matches the command's start (ShellGateHost.h): the poll's starts with the dumpsys capture.
+    shell::setRules({{"D=$(dumpsys activity activities", false, 1, ""}}, 0);
     EXPECT_FALSE(nanoseam::apps::appPresent("com.new.app"));
 }
 

@@ -46,10 +46,6 @@
     }
   },
   "pending_paths": {
-    "board/rk3566/uboot/uboot.fragment": "Phase 2a (FlipBase's U-Boot options)",
-    "generated/rk3566/defconfig.fragment": "Phase 2a (RK3566 hand import), thimsy-import later",
-    "gpl/generated/rk3566/linux/config": "Phase 2a (RK3566 hand import)",
-    "gpl/generated/rk3566/linux/patches": "Phase 2a (RK3566 hand import)",
     "gpl/board/rk3566/linux/patches": "Phase 2a (FlipBase's subtree merge)",
     "gpl/board/rk3566/uboot/patches": "Phase 2a (FlipBase's subtree merge)"
   }

@@ -1057,14 +1057,20 @@ void NanoMenu::systemsWithoutEmuOff() {
 // once each: nano_systems.json's "platformAdded" remembers the folders added, so a system the user
 // deletes stays deleted. Each is this device's own (deviceOnly, OA-56), so a card's systems list never
 // gets it, and it launches through the platform's package with the game's path, as a standalone
-// emulator does. The firmware has none, so Android is unchanged.
+// emulator does. The firmware has none, so Android is unchanged. A platform system's own gamelist
+// (PortMaster's gameinfo.xml merged beside the ports) is noted at every load, added or not, for the
+// system of that folder, the user's own included: esdeEnsureGamelistLoaded reads it before ES-DE's,
+// whose entries win.
 void NanoMenu::platformSystemsAdd() {
     const std::vector<nanoplat::PlatformSystem> wanted = nanoplat::get().emulators->platformSystems();
+    mPlatformGamelists.clear();
     if (wanted.empty()) return;
     auto lowerOf = [](std::string v) {
         for (char& c : v) c = (char)tolower((unsigned char)c);
         return v;
     };
+    for (const nanoplat::PlatformSystem& p : wanted)
+        if (!p.romDir.empty() && !p.gamelist.empty()) mPlatformGamelists.emplace(lowerOf(p.romDir), p.gamelist);
     bool remember = false;
     for (const nanoplat::PlatformSystem& p : wanted) {
         if (p.romDir.empty() || p.package.empty() || mPlatformSystemsAdded.count(p.romDir)) continue;

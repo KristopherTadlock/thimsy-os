@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "core/AudioRoute.h"
+#include "core/DeferredWatch.h"
 #include "core/GpuEnv.h"
 #include "core/KeyMachine.h"
 #include "core/Module.h"
@@ -155,6 +156,20 @@ Ms monoNow() {
     return static_cast<Ms>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
 }
 
+// Milliseconds of CLOCK_BOOTTIME, which goes on counting through a suspend, as Nano's give-up
+// for the deferred services and init/lib.sh's breadcrumbs (/proc/uptime) count. Every
+// clock_gettime on it is checked; on a kernel without it (none the image runs) the monotonic
+// clock, consistently, so a deadline set on one is only ever compared with the same clock.
+Ms bootNow() {
+    static const bool haveBoot = [] {
+        struct timespec probe;
+        return clock_gettime(CLOCK_BOOTTIME, &probe) == 0;
+    }();
+    struct timespec ts;
+    if (!haveBoot || clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return monoNow();
+    return static_cast<Ms>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
 std::string baseName(const std::string& p) {
     size_t s = p.rfind('/');
     return s == std::string::npos ? p : p.substr(s + 1);
@@ -216,6 +231,7 @@ class Session : public Services {
     bool watchFd(int fd) override;
     void unwatchFd(int fd) override;
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override;
+    bool giveNanoLog(const std::string& name) override;
     void wakeScreen(const std::string& why) override;
     void keepScreenOff(const std::string& why) override;
     bool screenKeptOff() const override { return screenDark_ || keepDark_; }
@@ -240,6 +256,7 @@ class Session : public Services {
     void killOrphanFsck();
     void checkNanoJail();
     void ownRunDirs();
+    bool nanoLogOwner(uid_t* uid, gid_t* gid) const;
     void ownNanoLogs();
     void applyNodePolicy();
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
@@ -322,11 +339,13 @@ class Session : public Services {
     int gameWatchPid_ = 0;   // the game Nano left running (WatchGame), until it ends
     Ms gamePollAt_ = kNever;
     // A respawned session waiting for an earlier session's rcD to finish (kDeferredDoneMark):
-    // when to look again, and when to give up: 300 s after deferred-start, as Nano's own
-    // give-up counts it (Volumes.h's kDeferredGiveUpSec), so past that the key must not hold
-    // its seeding up either. From the respawn only when the breadcrumb holds no stamp.
+    // when to look again (CLOCK_MONOTONIC, the loop's clock), and when to give up: 300 s after
+    // deferred-start, as Nano's own give-up counts it (core/DeferredWatch.h), so past that the
+    // key must not hold its seeding up either. The give-up is an instant of CLOCK_BOOTTIME
+    // (bootNow), as Nano's is, so a suspend during the wait does not move it later. From the
+    // respawn only when the breadcrumb holds no stamp.
     Ms deferredWatchAt_ = kNever;
-    Ms deferredWatchUntil_ = kNever;
+    Ms deferredGiveUpBoot_ = kNever;
     int logFd_ = -1;
 
     std::map<pid_t, Child> children_;
@@ -729,20 +748,51 @@ void Session::ownRunDirs() {
 // (io/RunPaths.h giveFileIn: no link, no second name). Nano can rename there, so its ring keeps
 // the older half (nano.log.1) instead of cutting the file to nothing. Root opens these logs only
 // without following a link and without waiting on a FIFO (io/Proc.cpp), so a name a game plants
-// in nano's folder is never followed and never hangs a start. Not in a
-// test root, whose user is not root.
+// in nano's folder is never followed and never hangs a start. In a test root the folder and the
+// files are the test's user's (nanoLogOwner), so the E2E runs the same steps.
 void Session::ownNanoLogs() {
-    if (!kNanoRunsAsNano || !opts_.root.empty()) return;
-    const std::string dir = std::string(kLogDir) + "/nano";
+    uid_t uid;
+    gid_t gid;
+    if (!nanoLogOwner(&uid, &gid)) return;
+    const std::string dir = P(std::string(kLogDir) + "/nano");
     std::string err;
-    if (!ownDir(dir, launch::kNanoUid, launch::kNanoGid, 0700, &err)) {
+    if (!ownDir(dir, uid, gid, 0700, &err)) {
         log(err);
         return;
     }
-    for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) {
-        err.clear();
-        if (!giveFileIn(dir, name, launch::kNanoUid, launch::kNanoGid, 0644, &err)) log(err);
+    for (const char* name : {"nano.log", "overlay.log", "rescue.log", "game.log"}) giveNanoLog(name);
+}
+
+// Who Nano's log folder (log/nano) and its files belong to: nano on a device, where Nano runs as
+// nano; in a test root, whose user is not root and runs Nano as itself, that user. False when Nano
+// runs as root, with no folder of its own.
+bool Session::nanoLogOwner(uid_t* uid, gid_t* gid) const {
+    if (!opts_.root.empty()) {
+        *uid = geteuid();
+        *gid = getegid();
+        return true;
     }
+    if (!kNanoRunsAsNano) return false;
+    *uid = launch::kNanoUid;
+    *gid = launch::kNanoGid;
+    return true;
+}
+
+// One of Nano's logs made again as the folder owner's, just before root opens it for a child it
+// starts (Nano's nano.log here, the direct path's game.log in the Launch module). Nano's user can
+// remove any name in its own folder at any time, and ownNanoLogs runs only at the session's start:
+// root's open with O_CREAT would then make the file root:root 0644, which Nano's log ring could
+// no longer open (every line retrying the open, the ring never rotating while the child's output
+// grows the file in RAM), and which the next session's giveFileIn would drop as another owner's.
+// True when the folder has an owner: the caller sets SpawnSpec::logMustExist, so a name removed
+// between this and the child's open gives /dev/null, never a file of root's.
+bool Session::giveNanoLog(const std::string& name) {
+    uid_t uid;
+    gid_t gid;
+    if (!nanoLogOwner(&uid, &gid)) return false;
+    std::string err;
+    if (!giveFileIn(P(std::string(kLogDir) + "/nano"), name, uid, gid, 0644, &err)) log(err);
+    return true;
 }
 
 // The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and every backlight's
@@ -1072,24 +1122,15 @@ bool Session::init() {
             // breadcrumb, then reads the waiting uevents before setting it, as reap does.
             store_->set(kKeyDeferredDone, "0");
             deferredWatchAt_ = monoNow() + 250;
-            // The give-up is Nano's: 300 s after deferred-start's stamp
-            // (seconds since boot, CLOCK_BOOTTIME as Nano reads it), not
-            // 300 s after this respawn, which could hold the key long past
-            // Nano's own seeding. No stamp, no clock to count from: the
-            // respawn's own 300 s, so the watch still ends.
-            deferredWatchUntil_ = monoNow() + 300000;
+            // The give-up is Nano's: 300 s after deferred-start's stamp (seconds since boot,
+            // CLOCK_BOOTTIME as Nano reads it), not 300 s after this respawn, which could hold
+            // the key long past Nano's own seeding. Clamped to [0, 300 s]; no stamp (or one that
+            // does not parse), no clock to count from: the respawn's own 300 s, so the watch
+            // still ends (core/DeferredWatch.h).
             std::string stamp;
-            if (readFile(P(kDeferredStartMark), &stamp)) {
-                char* end = nullptr;
-                const double startedAt = strtod(stamp.c_str(), &end);
-                struct timespec boot;
-                if (end != stamp.c_str() && startedAt >= 0 &&
-                    clock_gettime(CLOCK_BOOTTIME, &boot) == 0) {
-                    const double left = startedAt + 300.0 -
-                                        (static_cast<double>(boot.tv_sec) + boot.tv_nsec / 1e9);
-                    deferredWatchUntil_ = monoNow() + (left > 0 ? static_cast<Ms>(left * 1000) : 0);
-                }
-            }
+            if (!readFile(P(kDeferredStartMark), &stamp)) stamp.clear();
+            const Ms boot = bootNow();
+            deferredGiveUpBoot_ = boot + deferredGiveUpInMs(stamp, static_cast<double>(boot) / 1000.0);
             log("deferred services may still be running; waiting for rcD to finish");
         }
     }
@@ -1125,6 +1166,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 // contributions.
                 s.env = nanoEnvironment();
                 s.logFile = P(std::string(kLogDir) + "/nano/nano.log");
+                s.logMustExist = giveNanoLog("nano.log");   // root never makes it in nano's folder
                 std::vector<std::string> plan = jailPlan();
                 // A namespace of its own even with no eMMC, so /sys/class/typec is hidden
                 // (NanoJail.h), unless "/" could not be made shared (jailDirsFor).
@@ -2143,11 +2185,13 @@ void Session::tick() {
         struct stat st;
         if (stat(P(kDeferredDoneMark).c_str(), &st) == 0) {
             deferredWatchAt_ = kNever;
+            deferredGiveUpBoot_ = kNever;
             log("deferred services finished before this session; reading their announcements");
             drainUevents();   // D60firstboot's games drive among them, as in reap
             store_->set(kKeyDeferredDone, "1");
-        } else if (now >= deferredWatchUntil_) {
+        } else if (bootNow() >= deferredGiveUpBoot_) {
             deferredWatchAt_ = kNever;
+            deferredGiveUpBoot_ = kNever;
             log("deferred services did not finish; not holding the first drive scan up");
             drainUevents();
             store_->set(kKeyDeferredDone, "1");

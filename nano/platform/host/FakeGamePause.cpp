@@ -32,15 +32,33 @@ namespace {
 class FakeGamePause : public nanoplat::GamePause {
  public:
     void pause(const std::string& package, int pid, unsigned reasons) override {
+        package_ = package;
+        pid_ = pid;
+        held_ = true;
         event("pause", "\"op\":\"pause\",\"package\":" + jsonQuote(package) + ",\"pid\":" +
                                std::to_string(pid) + ",\"reasons\":" + std::to_string(reasons));
     }
-    void resume() override { event("pause", "\"op\":\"resume\""); }
+    void resume() override {
+        held_ = false;
+        event("pause", "\"op\":\"resume\"");
+    }
+    void resumeTarget(const std::string& package, int pid) override {
+        if (held(package, pid)) held_ = false;
+        event("pause", "\"op\":\"resume_target\",\"package\":" + jsonQuote(package) +
+                               ",\"pid\":" + std::to_string(pid));
+    }
+    bool held(const std::string& package, int pid) override {
+        return held_ && package_ == package && pid_ == pid;
+    }
     void abandon(bool exitKey) override {
+        held_ = false;
         event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
     }
     void stopping() override { event("pause", "\"op\":\"stopping\""); }
-    void resumeKept() override { event("pause", "\"op\":\"resume_kept\""); }
+    void resumeKept() override {
+        held_ = false;
+        event("pause", "\"op\":\"resume_kept\"");
+    }
     bool letRun(int timeoutMs) override {
         event("pause", "\"op\":\"let_run\",\"timeout_ms\":" + std::to_string(timeoutMs));
         return true;
@@ -56,6 +74,11 @@ class FakeGamePause : public nanoplat::GamePause {
                                std::to_string(pid));
     }
     void recover() override { event("pause", "\"op\":\"recover\""); }
+
+ private:
+    std::string package_;
+    int pid_ = 0;
+    bool held_ = false;
 };
 
 }  // namespace

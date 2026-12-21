@@ -1,0 +1,13 @@
+Thimsy-Import-Provenance: ROCKNIX projects/ROCKNIX/packages/linux/patches/7.3/9998-silence-initramfs-unpack-warn.patch at 1f458414f03e0ae6ce946c742f1580d1421c93b8 (tag 20261202); GPL-2.0, used under ROCKNIX's licence; author not recovered (Q22); refreshed to zero fuzz on linux-7.3.5
+diff -rupbN linux.orig/init/initramfs.c linux/init/initramfs.c
+--- linux.orig/init/initramfs.c	2026-07-28 15:53:35.261634269 +0000
++++ linux/init/initramfs.c	2026-07-28 15:56:55.329082848 +0000
+@@ -737,7 +737,7 @@
+ #ifdef CONFIG_BLK_DEV_RAM
+ 		populate_initrd_image(err);
+ #else
+-		printk(KERN_EMERG "Initramfs unpacking failed: %s\n", err);
++		printk(KERN_DEBUG "Initramfs unpacking failed: %s\n", err);
+ #endif
+ 	}
+ }

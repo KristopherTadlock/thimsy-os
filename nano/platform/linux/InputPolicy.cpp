@@ -297,10 +297,12 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
             closeTapLocked();
             break;
         }
-        // Stamped CLOCK_MONOTONIC, not realtime: the rescue compares an
-        // event's stamp with the menu's opened-at, which is monotonic
-        // (NanoRescueCore's Clock), and a realtime stamp is always the
-        // larger, so that comparison could never refuse anything.
+        // Stamped CLOCK_MONOTONIC, the rescue core's clock (as Android's
+        // evdev fds are, EVIOCSCLOCKID in nano_rescue.cpp), so forMenu
+        // compares like with like. The stamp is the read time, and the tap
+        // is leased only from the menu's open, so forMenu's before-the-open
+        // check does not fire on Linux; the opening press's release is
+        // refused because the decoder never saw its press (TapKeys).
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         int player = 0;  // the packet's pad record says whose it is; 0: a keyboard's (no pad state)

@@ -20,7 +20,9 @@ For every package directory under package/ and gpl/package/ that has a Config.in
   that fits the algorithm.
 For the libretro cores (package/libretro-*): the _VERSION equals the commit of
 mods/retroarch-cores.src.lock for the core, and the _SITE names the lock's
-repository (decision I10).
+repository (decision I10); a core pinned to a commit has a .hash file with a
+line (a hash or a placeholder) for the tarball Buildroot makes of that commit,
+<pkg>-<commit>.tar.gz, or <pkg>-<commit>-git4.tar.gz for a git site (BUILD-2).
 For thimsy-data: package/thimsy-data/assets.list equals what
 tools/assets_allowlist.py generates from ASSETS.md, it keeps everything (OA-64 A45:
 no licence gate), and every original ASSETS.md records a replacement for
@@ -342,6 +344,17 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
             elif check_hash_file(rep, "%s/%s/extra-downloads.hash" % (base, name), extra) == 0:
                 rep.error("%s/%s/extra-downloads.hash has no hash" % (base, name))
 
+        if is_core and FULL_COMMIT_RE.match(version) and hashes:
+            want = "%s-%s%s.tar.gz" % (name, version, "-git4" if method == "git" else "")
+            named = set()
+            for p in hashes:
+                text = p.read_text(encoding="utf-8")
+                named.update(PLACEHOLDER_RE.findall(text))
+                named.update(parts[2] for parts in (l.split() for l in text.splitlines())
+                             if len(parts) == 3 and parts[0] in HASH_LENGTHS)
+            if want not in named:
+                rep.error("%s/%s/%s.hash has no line for %s, the download of _VERSION %s"
+                          % (base, name, name, want, version))
         if is_core:
             core = core_name(name, recipe)
             repo_url = site_repository(site)

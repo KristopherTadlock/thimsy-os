@@ -454,12 +454,34 @@ void NanoMenu::overlayGameHold(unsigned reasons, bool on) {
         if (mGameHold.holds(overlaypause::kReasonMenu) && !mGameLetRun) overlayNativeHeld(mGameHoldPid);
         nanoplat::get().pause->pause(mGameHoldPkg, mGameHoldPid, mGameHold.reasons());
         break;
-    case overlaypause::Op::kResume:
-        ALOGI("overlay: resuming the game");
+    case overlaypause::Op::kResume: {
         mGameHeldRetroArch = false;
         overlayNativeHeld(0);
-        nanoplat::get().pause->resume();
+        overlaypause::Target t;
+        t.pkg = mGameHoldPkg;
+        t.pid = mGameHoldPid;
+        // A main screen change still holds this game (its resume waits, or the hold is in
+        // force): the menu's close does not thaw it early, whichever path closes the menu
+        // (overlayPauseApp or overlayHide). The waiting resume is (re-)armed for this game.
+        bool swapWaits = false;
+        {
+            std::lock_guard<std::mutex> lk(mSwapResumeMutex);
+            swapWaits = t.valid() && !t.native() &&
+                        ((mSwapResumePending && mSwapResumeTarget == t) ||
+                         (mSwapTarget == t &&
+                          nanoscreen::swapHeld(mSwapFroze, (long)uptimeMillis(),
+                                               (long)mSwapHoldUntilMs.load())));
+        }
+        if (swapWaits) {
+            ALOGI("overlay: %s stays suspended until the screens have settled", t.pkg.c_str());
+            swapResumeLater(t);
+        } else {
+            ALOGI("overlay: resuming the game");
+            if (t.valid()) nanoplat::get().pause->resumeTarget(t.pkg, t.pid);
+            else nanoplat::get().pause->resume();
+        }
         break;
+    }
     case overlaypause::Op::kNone:
     case overlaypause::Op::kAbandon:
         break;
@@ -476,13 +498,22 @@ void NanoMenu::overlayPauseStopping(overlaypause::Release r) {
     if (overlaypause::releaseStopsFirst(r)) nanoplat::get().pause->stopping();
 }
 
-void NanoMenu::overlayPauseRelease(overlaypause::Release r) {
+overlaypause::Target NanoMenu::overlayHoldTarget() const {
+    overlaypause::Target t;
+    t.pkg = mGameHoldPkg;
+    t.pid = mGameHoldPid;
+    return t;
+}
+
+void NanoMenu::overlayPauseRelease(overlaypause::Release r, const overlaypause::Target& held) {
     nanoplat::GamePause& gp = *nanoplat::get().pause;
     switch (r) {
     case overlaypause::Release::kNone:
         break;
     case overlaypause::Release::kResume:
-        gp.resume();
+        // Only the game this hold held (a swap's waiting resume for another game stands).
+        if (!held.pkg.empty() || held.pid > 1) gp.resumeTarget(held.pkg, held.pid);
+        else gp.resume();
         break;
     case overlaypause::Release::kResumeKept:
         gp.resumeKept();
@@ -493,6 +524,8 @@ void NanoMenu::overlayPauseRelease(overlaypause::Release r) {
     case overlaypause::Release::kAbandonAfterGone:
         gp.abandon(false);
         break;
+    }
+}
 
 // nano-144's overlayPauseApp, through the GamePause hold (CU-SYNC54): pause asks for the menu's
 // hold (overlayGameHold), again only when the first ask did not take (needsSuspend: the suspend
@@ -545,14 +578,14 @@ void NanoMenu::overlayPauseApp(bool pause) {
     }
 }
 
-// Whether t is held now, by this raise, a menu hold, or a main-screen-change hold whose resume
-// waits: the GamePause worker's own state is not read back, so this is the menu's reckoning
-// (nano-144 asked its client's queue; CU-SYNC54, slice 5 may refine).
+// Whether t is held now: the GamePause worker's own read-back (held, or a suspend scheduled to
+// be tried again), or a main-screen-change resume still waiting out its hold for t (the worker
+// holds it until that resume is queued). Not the menu's reckoning: a stale mSwapFroze or a hold
+// the worker let run no longer counts (SYNC54 slice 5, nano-144 asked its client's queue).
 bool NanoMenu::overlaySwapSuspended(const overlaypause::Target& t) {
     if (!t.valid()) return false;
     if (mSwapResumePending && mSwapResumeTarget == t) return true;
-    if (mSwapFroze) return true;
-    return mGameHold.holds(overlaypause::kReasonMenu) && !mGameLetRun;
+    return nanoplat::get().pause->held(t.pkg, t.pid);
 }
 
 // The game is suspended before the main screen is asked to change (the Quick Menu over it is touch-only
@@ -635,7 +668,7 @@ void NanoMenu::swapResumeLater(const overlaypause::Target& t) {
 uint32_t NanoMenu::swapResumeArmLocked(const overlaypause::Target& t) {
     const uint32_t gen = mSwapResumeGen.fetch_add(1) + 1;
     if (mSwapResumePending && !(mSwapResumeTarget == t)) {
-        nanoplat::get().pause->resume();
+        nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg, mSwapResumeTarget.pid);
         ALOGI("main screen: %s runs again (another app waits for the screens now)", mSwapResumeTarget.pkg.c_str());
     }
     mSwapResumeTarget = t;
@@ -663,7 +696,7 @@ void NanoMenu::swapResumeWait(const overlaypause::Target& t, uint32_t gen) {
             if (mSwapResumeGen.load() != gen) return;
             if (mSwapHoldUntilMs.load() > (int64_t)uptimeMillis()) continue;
             mSwapResumePending = false;
-            nanoplat::get().pause->resume();
+            nanoplat::get().pause->resumeTarget(t.pkg, t.pid);
             break;
         }
         swapLogSettleTiming(t.pkg, true);   // from this waiting thread
@@ -710,7 +743,7 @@ bool NanoMenu::swapResumeCancelLocked(const overlaypause::Target* keep) {
     if (mSwapResumePending) {
         mSwapResumePending = false;
         if (keep && !(*keep == mSwapResumeTarget)) {
-            nanoplat::get().pause->resume();
+            nanoplat::get().pause->resumeTarget(mSwapResumeTarget.pkg, mSwapResumeTarget.pid);
             ALOGI("main screen: %s runs again (another app is suspended or resumed now)", mSwapResumeTarget.pkg.c_str());
         } else if (keep) {
             same = true;
@@ -1074,6 +1107,7 @@ void NanoMenu::overlayTouchOnlyReconcile() {
         overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, overlaypause::kSettingDefault),
                                  mOverlayWallpaper, mRaiseKind, mRaiseFocus.kind))
         overlayGameHold(overlaypause::kReasonMenu, true);
+}
 
 // A touch-only menu over a game that belongs on the second screen but is off it while the screens swap
 // (review52b): uiToPanel(false) put it on the main screen's layer for the moment. Nothing of it shows there
@@ -1123,7 +1157,7 @@ bool NanoMenu::overlayEnsureAppRunning(int timeoutMs) {
             // Queued under the mutex, as the path below (review53): a refreeze in between would see it
             // suspended with nothing pending and mark it held while this resume goes out.
             mSwapFroze = false;
-            nanoplat::get().pause->resume();
+            nanoplat::get().pause->resumeTarget(held.pkg, held.pid);
         }
         const bool ok = nanoplat::get().pause->letRun(timeoutMs);
         ALOGI("overlay: resumed %s (held for the main screen change) before acting on it%s", held.pkg.c_str(),
@@ -1138,7 +1172,7 @@ bool NanoMenu::overlayEnsureAppRunning(int timeoutMs) {
     {
         std::lock_guard<std::mutex> lk(mSwapResumeMutex);
         mSwapFroze = false;
-        nanoplat::get().pause->resume();
+        nanoplat::get().pause->resumeTarget(t.pkg, t.pid);
     }
     const bool ok = nanoplat::get().pause->letRun(timeoutMs);
     ALOGI("overlay: resumed %s before acting on it%s", t.native() ? "drastic-nano" : t.pkg.c_str(),
@@ -2348,12 +2382,13 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
         returnPlaceReadProp();   // review50: a search launch's place (Close Game's way home skips overlayPrepareXmb)
         overlayBecameHome();
         if (keepAlive) {
-            overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
+            overlayPauseRelease(overlaypause::releaseCall(held, true, false, false), overlayHoldTarget());
             property_set("sys.gammaos.nano.left_pkg", pkg.c_str());   // running behind the home: no focus
             ALOGI("overlay: quit %s -> overlay launcher (kept alive in background)", pkg.c_str());
         } else if (!pkg.empty()) {
             std::string p = pkg;
-            std::thread([p, isGame, held]() {
+            const overlaypause::Target heldTarget = overlayHoldTarget();
+            std::thread([p, isGame, held, heldTarget]() {
                 if (isGame) {
                     // The pause lets the ESC through first (lifecycle: the game has its focus back;
                     // Linux: the hook's gate opens, though the overlay stays up as the launcher); it
@@ -2370,7 +2405,8 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
                 // grace above still gives RetroArch/DraStic their clean
                 // save-state exit when they do honor it.
                 if (!isGame && overlayHasForegroundService(p)) {
-                    overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));   // it keeps working in the background
+                    overlayPauseRelease(overlaypause::releaseCall(held, true, false, false),
+                                        heldTarget);   // it keeps working in the background
                     property_set("sys.gammaos.nano.left_pkg", p.c_str());   // running behind the home: no focus
                     ALOGI("overlay: quit %s -> overlay launcher (foreground service running, kept alive)", p.c_str());
                     return;
@@ -2410,7 +2446,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     if (overlaypause::releaseBlocks(release))
         std::thread([release]() { overlayPauseRelease(release); }).detach();
     else
-        overlayPauseRelease(release);
+        overlayPauseRelease(release, overlayHoldTarget());
     property_set("sys.gammaos.nano.show_overlay", "0");
     if (keepAlive) {
         property_set("sys.gammaos.nano.left_pkg", pkg.c_str());   // running behind the home: no focus
@@ -2464,8 +2500,22 @@ std::string NanoMenu::overlayGameListName(const std::string& rom) const {
 // The Close Game / Close App row (QA_CLOSE_APP). Whether it asks first is the platform's
 // (GamePause::closeAsksFirst): both builds ask No / Yes (nano-144, D12; DECISIONS.md OA-80, "Close
 // at once"), then close at once with no save.
+// The platform's facts on whether the app with focus is still there (LaunchWatch seam),
+// copied into the shared rule's shape (NanoCloseLabel.h's focusGone/rowShown).
+nanoclose::LiveFacts NanoMenu::closeLiveFacts() const {
+    const int pid = mRaiseFocus.kind == nanofocus::FocusKind::NativeGame ? mRaiseNativePid : 0;
+    const nanoseam::launchwatch::LiveFacts f = nanoseam::launchwatch::liveFacts(mRaiseFocus.pkg, pid);
+    nanoclose::LiveFacts live;
+    live.published = f.published;
+    live.front = f.front;
+    live.frontGone = f.frontGone;
+    live.prevGone = f.prevGone;
+    live.pidRunning = f.pidRunning;
+    return live;
+}
+
 void NanoMenu::overlayCloseChosen() {
-    if (!mOverlayMode || !mRaiseFocus.any()) return;
+    if (!quickCloseRowShown()) return;   // only a live app in front is closed
     if (nanoplat::get().pause->closeAsksFirst()) overlayOpenCloseConfirm();
     else overlayCloseFocusedApp();
 }
@@ -2513,8 +2563,8 @@ void NanoMenu::overlayCloseConfirmAnswered(int sel) {
         ALOGI("overlay: Close answered No");
         return;
     }
-    if (target != now || !mRaiseFocus.any()) {
-        ALOGI("overlay: Close answered Yes, but %s no longer has focus: nothing closed", target.c_str());
+    if (target != now || !mRaiseFocus.any() || nanoclose::focusGone(mRaiseFocus, closeLiveFacts())) {
+        ALOGI("overlay: Close answered Yes, but %s is no longer there: nothing closed", target.c_str());
         return;
     }
     overlayCloseFocusedApp();

@@ -7,3 +7,7 @@
 # mount their runtimes' squashfs images through a loop device:
 # board/<family>/linux.d/portmaster.fragment.
 BR2_PACKAGE_THIMSY_PORTMASTER=y
+# 7zzs: p7zip's full 7za (7z, zip, tar, gzip, bzip2, xz and the rest), not its
+# 7z-only 7zr; thimsy-portmaster selects p7zip, a choice is set here (BUILD-10).
+BR2_PACKAGE_P7ZIP=y
+BR2_PACKAGE_P7ZIP_7ZA=y

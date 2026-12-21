@@ -77,3 +77,32 @@ TEST(CloseLabel, TheCursorLandsAfterClose) {
     EXPECT_EQ(landingRow(true, 0), 0);
     EXPECT_EQ(landingRow(false, 0), 0);
 }
+
+// SYNC54 slice 5: the row only for a live app in front, from the platform's facts.
+TEST(CloseLabel, TheRowShowsOnlyForALiveAppInFront) {
+    const Focus game = focus(FocusKind::Game, "com.game");
+    LiveFacts live;
+    live.published = true;
+    live.front = "com.game";
+    EXPECT_TRUE(rowShown(true, false, game, live));
+    EXPECT_FALSE(rowShown(false, false, game, live));   // not the overlay
+    EXPECT_FALSE(rowShown(true, true, game, live));     // Nano's home
+    live.frontGone = true;                              // its task/process is gone
+    EXPECT_FALSE(rowShown(true, false, game, live));
+    live.frontGone = false;
+    live.front = "com.dialog";                          // another app in front: still its row
+    EXPECT_TRUE(rowShown(true, false, game, live));
+    live.prevGone = "com.game";                         // finished behind the dialog
+    EXPECT_FALSE(rowShown(true, false, game, live));
+    live.prevGone = "com.other";
+    live.front = "";                                    // nothing in front any more
+    EXPECT_FALSE(rowShown(true, false, game, live));
+    live.published = false;                             // not known yet: never on a guess
+    EXPECT_TRUE(rowShown(true, false, game, live));
+    const Focus ds = focus(FocusKind::NativeGame, "");
+    live.pidRunning = true;
+    EXPECT_TRUE(rowShown(true, false, ds, live));
+    live.pidRunning = false;
+    EXPECT_FALSE(rowShown(true, false, ds, live));
+    EXPECT_FALSE(rowShown(true, false, Focus(), live));
+}
