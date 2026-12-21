@@ -4470,14 +4470,9 @@ if (sRingPrimedCount >= 2) {
                 if (!sShowPi)
                     sShowPi = __system_property_find("sys.gammaos.nano.show_overlay");
                 // The wait's timeout: 250 ms, or sooner for a live bar's deadline or a draw the
-                // 30/s cap held back (parity-08), so the bar goes on time and a held step shows.
-                int64_t waitMs = 250;
-                if (mHudParkedUntilMs > 0) {
-                    const int64_t nowMs = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
-                    int64_t left = mHudParkedUntilMs - nowMs;
-                    if (mHudDrawPending) left = std::min(left, mHudLastDrawMs + 33 - nowMs);
-                    waitMs = std::max<int64_t>(1, std::min(waitMs, left));
-                }
+                // 30/s cap holds back (parity-08, NanoHudPark.h), so the bar goes on time and a
+                // held step shows. A draw blocked by anything else never shortens it.
+                const int64_t waitMs = mHudPark.waitMs(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
                 if (nanoseam::hud::present()) {
                     // Linux (parity-08): the global serial, so a volume or brightness step (and a
                     // power hold, plan item 5) wakes the parked overlay at once, not at the 250 ms

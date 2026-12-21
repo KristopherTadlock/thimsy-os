@@ -53,6 +53,9 @@
 // instead of a full name lookup every frame. Mirrors the declaration NanoMenu.cpp
 // already carries. prop_info comes from <sys/system_properties.h> above.
 extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+// The global serial (libc.map.txt; the internal header too, as nano_rescue.cpp includes it):
+// hudShownTick reads the HUD keys only when it moved (parity-08, Linux only).
+extern "C" uint32_t __system_property_area_serial(void);
 #include <utils/Log.h>
 #include <utils/SystemClock.h>
 #include <utils/Timers.h>       // systemTime()
@@ -5887,6 +5890,7 @@ void NanoMenu::renderCcPageDots() {
 void NanoMenu::renderTopFocusRing() {
     if (mFlingerSurfaceControl == nullptr || mSurface == EGL_NO_SURFACE) return;
     if (mBannerLayerShown) bannerLayerRelease(false);   // a parked banner's crop goes: the ring draws the whole layer
+    mHudPark.layerLost();   // the ring draws over a parked bar's frame: the bar comes back after it (parity-08)
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     glViewport(0, 0, mWidth, mHeight);
     {   // upload the overlay (identity) rotation to the draw programs so the ring lands upright
@@ -5950,12 +5954,14 @@ void NanoMenu::bannerParkedTick() {
 // whole layer), hidden too when hide is set. Nothing when the banner does not have it.
 void NanoMenu::bannerLayerRelease(bool hide) {
     // A live bar holds the layer too (parity-08): the banner's crop goes, the layer stays, and
-    // hudParkedTick redraws the bar without the banner.
-    if (mHudParkedUntilMs > systemTime(SYSTEM_TIME_MONOTONIC) / 1000000) hide = false;
+    // hudParkedTick redraws the bar without the banner. Not with the screens off: the layer hides,
+    // and the bar is drawn again if they come back while it is up.
+    if (hide && mDisplayShown && mHudPark.liveAt(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000)) hide = false;
     if (mBannerLayerShown && nanoseam::overlaylayer::ready()) {
         nanoseam::overlaylayer::setCrop(0, 0, 0, 0,   // empty: no crop
                                         hide ? nanoseam::overlaylayer::Visibility::Hide
                                              : nanoseam::overlaylayer::Visibility::Keep);
+        if (hide) mHudPark.layerLost();
     }
     mBannerLayerShown = false;
     mBannerDrawnGen = 0;
@@ -6002,9 +6008,9 @@ void NanoMenu::renderParkedBanner() {
 // The volume and brightness bar over a game (parity-08, platform/seams/Hud.h): the session steps
 // the level and writes sys.thimsy.hud.*; the parked overlay draws Nano's shared flat slider over
 // the game through the overlay layer seam, exactly as the banner does -- no raise, no pause, no
-// input lease, the game keeps running and keeps the pad. One frame per step (the bar is still
-// between steps), capped at 30 draws a second (overlay.md 7.3), up for 1500 ms after the last
-// step: Nano's own 90 frames at 60 fps (NanoMenuSystem.cpp). The firmware's take() is always
+// input lease, the game keeps running and keeps the pad. When it draws and when the bar goes is
+// mHudPark's (NanoHudPark.h): one frame per step, at most 30 a second, the bar up 1500 ms after the
+// last step (Nano's own 90 frames at 60 fps, NanoMenuSystem.cpp). The firmware's take() is always
 // false, so Android's parked overlay never draws here (PhoneWindowManager draws its window).
 void NanoMenu::hudApplyStep(int kind, int value) {
     if (kind == 0) {
@@ -6022,14 +6028,28 @@ void NanoMenu::hudApplyStep(int kind, int value) {
 // The shown overlay (the Quick Menu over a game): a session step sets the bar from the session's
 // level and its 90-frame timer, so the bar is right whether or not the overlay also read the
 // volume key device. render() draws it. Only in overlay mode: at the home Nano's own key handling
-// already sets the bar, and a step left from a game must not show there.
+// already sets the bar, and a step left from a game must not show there. Called every frame, so
+// the keys are read only when the store's global serial moved (seams/README.md: never from the
+// render loop at frame rate); the firmware has no steps and reads nothing.
 void NanoMenu::hudShownTick() {
-    if (!mOverlayMode || !mOverlayShown) return;
+    if (!mOverlayMode || !mOverlayShown || !nanoseam::hud::present()) return;
+    static uint32_t sSeenSerial = 0;
+    const uint32_t serial = __system_property_area_serial();
+    if (serial == sSeenSerial) return;
+    sSeenSerial = serial;
     nanoseam::hud::Step step;
     while (nanoseam::hud::take(&step))
         hudApplyStep(step.kind == nanoseam::hud::Step::Kind::Volume ? 0 : 1, step.value);
 }
 
+void NanoMenu::hudBarsOff() {
+    mShowVolumeBar = false;
+    mShowBrightnessBar = false;
+}
+
+// The parked loop's tick, right after bannerParkedTick: the session's steps, then what mHudPark
+// answers. A draw waits, still pending, while the focus ring has the layer, the screens are off, a
+// drastic-nano session runs or the layer cannot take a frame -- the banner's own gates.
 void NanoMenu::hudParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
     const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
@@ -6039,48 +6059,44 @@ void NanoMenu::hudParkedTick() {
         hudApplyStep(step.kind == nanoseam::hud::Step::Kind::Volume ? 0 : 1, step.value);
         stepped = true;
     }
-    if (stepped) {
-        mHudParkedUntilMs = now + 1500;
-        mHudDrawPending = true;
-    }
-    if (mHudParkedUntilMs == 0) return;
-    if (now >= mHudParkedUntilMs) {
-        // The bar's time is over: a banner still up keeps the layer (redrawn alone), else it hides.
-        mHudParkedUntilMs = 0;
-        mHudDrawPending = false;
-        mShowVolumeBar = false;
-        mShowBrightnessBar = false;
-        if (mHudLayerShown && nanoseam::overlaylayer::ready()) {
-            if (mBanner.up && mBannerLayerShown) {
-                renderParkedBanner();
-            } else {
-                nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Hide);
-            }
-        }
-        mHudLayerShown = false;
-        mHudFrameBanner = false;
-        mHudBannerGen = 0;
-        return;
-    }
-    if (mTopRingShown) return;   // the focus ring has the layer; the bar draws once it is done
-    // A banner that came, changed or went since the bar's frame: the frame is drawn again with
-    // (or without) it, so neither hides the other.
     const bool bannerNow = mBanner.up && mBannerLayerShown;
-    if (bannerNow != mHudFrameBanner || (bannerNow && mBanner.cur.gen != mHudBannerGen))
-        mHudDrawPending = true;
-    if (!mHudDrawPending) return;
-    if (now - mHudLastDrawMs < 33) return;   // 30 draws a second over a running game (7.3)
-    if (mSurface == EGL_NO_SURFACE || !nanoseam::overlaylayer::ready()) return;   // drawn when it can be
-    if (bannerNow && mUiOnPanel) uiToPanel(false);
+    switch (mHudPark.tick(now, stepped, bannerNow, mBanner.cur.gen)) {
+        case android::hudpark::Action::None:
+            return;
+        case android::hudpark::Action::Expire:
+            hudBarsOff();
+            return;
+        case android::hudpark::Action::Hide:
+            hudBarsOff();
+            if (nanoseam::overlaylayer::ready())
+                nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Hide);
+            return;
+        case android::hudpark::Action::RedrawBannerAlone:
+            hudBarsOff();
+            // The banner's frame alone, cropped to it again (renderParkedBanner's own crop).
+            if (mSurface != EGL_NO_SURFACE && nanoseam::overlaylayer::ready()) renderParkedBanner();
+            return;
+        case android::hudpark::Action::Draw:
+            break;
+    }
+    if (mTopRingShown || mSurface == EGL_NO_SURFACE || !mDisplayShown) return;   // drawn when it can be
+    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return;
+    // Asked last, as bannerParkedTick does: on Linux it binds the layer's next target.
+    if (!nanoseam::overlaylayer::ready()) return;
+    // mUiOnPanel follows only as Nano draws: parked after a menu on the bottom panel, it still says
+    // the panel. The bar is the game's layer's: the UI's surface goes back to it, as for a banner.
+    if (mUiOnPanel) uiToPanel(false);
+    if (mUiOnPanel || mSurface == EGL_NO_SURFACE) return;
     renderParkedHud();
-    mHudDrawPending = false;
-    mHudLastDrawMs = now;
+    mHudPark.drawn(now, bannerNow, mBanner.cur.gen);
 }
 
 // One parked frame, as renderParkedBanner draws: transparent, the banner too if one is up, then
 // the bars (the flat slider in every theme: the themed textures may have been dropped by
-// overlayGpuPark). The frame-counted timers are flags here, set high before the draw; the
-// deadline in hudParkedTick decides when the bar goes.
+// overlayGpuPark). The frame-counted timers are flags here, set high before the draw; mHudPark's
+// deadline decides when the bar goes. Always shown, whole (the bar is not cropped): another owner
+// may have hidden the layer since the last frame (the Quick Menu's hide, the focus ring's), and
+// showing a shown layer is nothing on every platform.
 void NanoMenu::renderParkedHud() {
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     nanoTargetViewport(mWidth, mHeight);
@@ -6091,9 +6107,7 @@ void NanoMenu::renderParkedHud() {
     }
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-    mHudFrameBanner = mBanner.up && mBannerLayerShown;
-    mHudBannerGen = mHudFrameBanner ? mBanner.cur.gen : 0;
-    if (mHudFrameBanner) drawBanner();
+    if (mBanner.up && mBannerLayerShown) drawBanner();
     if (mShowVolumeBar) mVolumeBarTimer = 90;
     if (mShowBrightnessBar) mBrightnessBarTimer = 90;
     mHudParkedDraw = true;
@@ -6101,12 +6115,8 @@ void NanoMenu::renderParkedHud() {
     renderVolumeBar();
     mHudParkedDraw = false;
     nanoseam::overlaylayer::present(mDisplay, mSurface);
-    // The whole layer (the bar is not cropped): shown after its frame is drawn, never a stale one.
-    nanoseam::overlaylayer::setCrop(0, 0, 0, 0,
-                                    mHudLayerShown || mBannerLayerShown
-                                            ? nanoseam::overlaylayer::Visibility::Keep
-                                            : nanoseam::overlaylayer::Visibility::Show);
-    mHudLayerShown = true;
+    // Shown after its frame is drawn, never a stale one.
+    nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Show);
 }
 
 // Present one focus-ring frame on the BOTTOM secondary surface. Reused over the CC dashboard (already

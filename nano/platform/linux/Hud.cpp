@@ -14,73 +14,34 @@
  * limitations under the License.
  */
 
-// Linux's HUD steps (platform/seams/Hud.h, parity-08): thimsy-session writes the new level at each
-// volume and brightness step over a game; each changed value is reported once, volume first. The
-// first call only records them, so a level an earlier game left shows no bar at the next park.
+// Linux's HUD steps (platform/seams/Hud.h, parity-08): thimsy-session's sys.thimsy.hud.* keys,
+// read by the rule platform/linux/HudKeys.h holds (the host's Hud.cpp uses the same): each step
+// once, volume first; the first call only records, so a level an earlier game left shows no bar.
 
 #include "platform/seams/Hud.h"
 
-#include <stdlib.h>
+#include <stdio.h>
 
 #include <cutils/properties.h>
-#include <sys/system_properties.h>
+
+#include "platform/linux/HudKeys.h"
 
 namespace nanoseam {
 namespace hud {
 namespace {
 
-// A key's last value and serial: a step at the limit rewrites the same value, and the serial is
-// what shows it happened (the bar still shows, as Android's does).
-struct Seen {
-    int value = -1;
-    uint32_t serial = 0;
-};
-Seen gVolume, gBrightness;
-bool gPrimed = false;
-
-Seen readLevel(const char* key, int lo, int hi) {
-    Seen seen;
-    const prop_info* pi = __system_property_find(key);
-    if (pi != nullptr) seen.serial = __system_property_serial(pi);
-    char v[PROPERTY_VALUE_MAX] = {};
-    if (property_get(key, v, "") <= 0) return seen;
-    char* end = nullptr;
-    const long n = strtol(v, &end, 10);
-    if (end == v || *end != '\0' || n < lo || n > hi) return seen;
-    seen.value = static_cast<int>(n);
-    return seen;
-}
-
-bool stepped(const Seen& now, Seen* seen) {
-    const bool changed = now.value >= 0 && (now.value != seen->value || now.serial != seen->serial);
-    *seen = now;
-    return changed;
-}
+nanolinux::hud::Tracker gTracker;
 
 }  // namespace
 
 bool present() { return true; }
 
 bool take(Step* out) {
-    const Seen volume = readLevel(kVolumeKey, 0, 100);
-    const Seen brightness = readLevel(kBrightnessKey, 1, 255);
-    if (!gPrimed) {
-        gPrimed = true;
-        gVolume = volume;
-        gBrightness = brightness;
-        return false;
-    }
-    // Volume first; a brightness step in the same breath is kept for the next call (its Seen is
-    // only updated when it is reported, below).
-    if (stepped(volume, &gVolume)) {
-        if (out != nullptr) *out = Step{Step::Kind::Volume, volume.value};
-        return true;
-    }
-    if (stepped(brightness, &gBrightness)) {
-        if (out != nullptr) *out = Step{Step::Kind::Brightness, brightness.value};
-        return true;
-    }
-    return false;
+    return gTracker.take([](const char* key, char* buf, size_t size) {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(key, v, "");
+        snprintf(buf, size, "%s", v);
+    }, out);
 }
 
 }  // namespace hud

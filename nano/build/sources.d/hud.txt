@@ -1,7 +1,11 @@
 # Parity-08: the volume and brightness bar over a game. The Hud seam's Linux side (the session's
-# sys.thimsy.hud.* keys) and the host's (the same keys, written by the scenarios); the firmware's,
-# platform/firmware/Hud.cpp, is compiled by Android.bp's glob and always answers no step.
+# sys.thimsy.hud.* keys) and the host's (the same keys, written by the scenarios), both over the
+# header-only rule platform/linux/HudKeys.h; the firmware's, platform/firmware/Hud.cpp, is compiled
+# by Android.bp's glob and always answers no step.
 [linux]
 platform/linux/Hud.cpp
 [host]
 platform/host/Hud.cpp
+# The parked bar's draws, deadline and wait (NanoHudPark.h, header-only).
+[test-unit]
+test/unit/NanoHudPark_test.cpp

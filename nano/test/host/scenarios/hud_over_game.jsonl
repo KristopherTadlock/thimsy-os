@@ -8,8 +8,8 @@
 {"set_prop": {"sys.thimsy.hud.volume": "65"}, "note": "a volume step, as the session writes it"}
 {"expect": {"event": {"ev": "overlay", "op": "frame", "applied": true}}, "within_ms": 5000, "note": "one frame: the bar"}
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 5000}
-{"set_prop": {"sys.thimsy.hud.volume": "70"}, "note": "another step 100 ms on: a second frame, the deadline moves"}
 {"wait_ms": 100}
+{"set_prop": {"sys.thimsy.hud.volume": "70"}, "note": "another step 100 ms on: the deadline moves (NanoHudPark_test counts the frames)"}
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 5000, "note": "gone about 1.5 s after the last step"}
 {"set_prop": {"sys.thimsy.hud.brightness": "126"}, "note": "function + Volume: the brightness bar"}
 {"expect": {"event": {"ev": "overlay", "op": "frame", "applied": true}}, "within_ms": 5000}

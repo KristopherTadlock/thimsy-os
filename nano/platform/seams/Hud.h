@@ -23,10 +23,12 @@
 //             before.
 //   linux     thimsy-session steps the volume and the brightness over a game and writes
 //             sys.thimsy.hud.volume (0-100) and sys.thimsy.hud.brightness (1-255, Nano's scale)
-//             at each step (linux/docs/session.md). take() reports each changed value once.
+//             at each step, then the kind's step count (sys.thimsy.hud.*.n), which moves even
+//             when a step at a limit rewrites the same level (linux/docs/session.md). take()
+//             reports each step once (platform/linux/HudKeys.h holds the rule).
 //   host      As Linux, from the same keys, which the headless scenarios write.
 //
-// Render thread only; nothing blocks (two key reads at most).
+// Render thread only; nothing blocks (four key reads at most).
 #pragma once
 
 namespace nanoseam {
@@ -35,6 +37,9 @@ namespace hud {
 // Linux's and the host's keys (thimsy-session's, linux/docs/session.md).
 constexpr const char* kVolumeKey = "sys.thimsy.hud.volume";          // 0-100
 constexpr const char* kBrightnessKey = "sys.thimsy.hud.brightness";  // 1-255, Nano's scale
+// Each kind's step count, written just after its level at every step.
+constexpr const char* kVolumeStepKey = "sys.thimsy.hud.volume.n";
+constexpr const char* kBrightnessStepKey = "sys.thimsy.hud.brightness.n";
 
 struct Step {
     enum class Kind { Volume, Brightness };
@@ -46,9 +51,9 @@ struct Step {
 // host; never the firmware). The parked loop waits on the global serial only where this is true.
 bool present();
 
-// One step since the last call: volume before brightness when both changed, the other on the
+// One step since the last call: volume before brightness when both stepped, the other on the
 // next call. The first call only records the keys' values, so a level left by an earlier game
-// shows no bar. false when nothing changed.
+// shows no bar. false when nothing stepped.
 bool take(Step* out);
 
 }  // namespace hud
