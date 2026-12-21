@@ -971,6 +971,7 @@ class TestS00Base(WorldCase):
     # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
     GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm", "/storage/.config/drastic",
                   "/storage/.config/flycast", "/storage/.config/mupen64plus",
+                  "/storage/.config/yabasanshiro2",
                   "/storage/.local", "/storage/.cache", "/storage/ports"]
 
     def owned_trees(self) -> List[str]:
@@ -1394,6 +1395,7 @@ class TestS00Base(WorldCase):
         for d in ("storage/emulated/0", "storage/.config/retroarch", "storage/thimsy",
                   "storage/.config/ppsspp", "storage/.config/scummvm", "storage/.config/drastic",
                   "storage/.config/flycast", "storage/.config/mupen64plus",
+                  "storage/.config/yabasanshiro2",
                   "storage/.local/share", "storage/.cache", "storage/ports"):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertEqual(os.readlink(str(cfg / "data/user/0")), "../data")
