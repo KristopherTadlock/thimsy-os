@@ -143,6 +143,17 @@ class CommittedRecipes(unittest.TestCase):
         m = lp.Recipe(LINUX / "package/libretro-mupen64plus-next/libretro-mupen64plus-next.mk").vars
         self.assertIn("GLES3=1", m["LIBRETRO_MUPEN64PLUS_NEXT_MAKE_OPTS"])
 
+    def test_mupen64plus_ships_thimsy_autocfg_ahead_of_upstream(self):
+        # CU-PARITY-11 Part D: the install step prepends the Thimsy Gamepad section to
+        # upstream's InputAutoCfg.ini in /usr/share/mupen64plus, not a separate file.
+        mk = (LINUX / "package/mupen64plus/mupen64plus.mk").read_text(encoding="utf-8")
+        ini = LINUX / "package/mupen64plus/InputAutoCfg-thimsy.ini"
+        self.assertIn("[Thimsy Gamepad]", ini.read_text(encoding="utf-8"))
+        self.assertIn("$(MUPEN64PLUS_PKGDIR)/InputAutoCfg-thimsy.ini", mk)
+        self.assertIn("$(TARGET_DIR)/usr/share/mupen64plus/InputAutoCfg.ini", mk)
+        cat = mk.index("InputAutoCfg-thimsy.ini")
+        self.assertLess(cat, mk.index("InputAutoCfg.ini.thimsy"))
+
     def test_cores_extra_build_options(self):
         # CU-CORES: gpSP's arm64 dynarec, Beetle PSX HW's name and GLES renderer without Vulkan,
         # DoubleCherryGB's library name with the buildbot's capitals, bsnes' nall platform.

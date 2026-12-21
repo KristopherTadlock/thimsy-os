@@ -1608,13 +1608,14 @@ const std::vector<const char*>& uiStrings() {
         "Profile %s not known, default profile shown", "Profile for this controller", "Profile for this model",
         "Portrait controls turn the D-pad and buttons with the screen", "RetroPad layout (core not in the table)",
         "Settings file not readable by WatermelonDS, defaults shown", "Left stick: %s mode",
+        "Flycast's defaults for this pad", "This game may use its own mapping",
         "Right stick: %s mode", "This game may add its own keys", "Game remap: %s", "Folder remap: %s",
         "Core remap: %s", "Analog controller", "DualShock", "Buttons shifted clockwise (core option)", "Action",
         // the generic button names, and the readers' action and row names
         "Start", "Select", "Volume", "Hinge", "Another controller", "Move the pointer", "Left click", "Skip line",
         "Skip", "Game menu", "Pause", "Virtual keyboard", "Slow mouse", "Fast forward (hold)", "Pause menu",
         "Next state slot", "Previous state slot", "Reset", "Quit RetroArch", "Quit PPSSPP", "Quit Flycast",
-        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu",
+        "RetroArch menu", "Flycast menu", "DraStic menu", "M64Plus menu", "hakuX menu", "ScummVM menu", "Screenshot",
         "Close game", "Close lid", "Swap screens", "Touch cursor",
         // retropad.json's console controls and notes (printed letters and symbols stay as they are)
         "Previous audio mode", "Next audio mode", "(FDS) Next disk", "(FDS) Switch side", "(FDS) Disk side",

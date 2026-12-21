@@ -1701,7 +1701,8 @@ const char* flycastAction(const std::string& a, bool* hotkey) {
         {"axis_right", "stick-l:right"}};
     static const std::pair<const char*, const char*> kHot[] = {
         {"btn_menu", "Flycast menu"}, {"btn_fforward", "Fast forward"}, {"btn_quick_save", "Save state"},
-        {"btn_jump_state", "Load state"}, {"btn_pause", "Pause"}, {"btn_escape", "Quit Flycast"}};
+        {"btn_jump_state", "Load state"}, {"btn_pause", "Pause"}, {"btn_escape", "Quit Flycast"},
+        {"btn_screenshot", "Screenshot"}};
     *hotkey = false;
     for (const auto& k : kAct) if (a == k.first) return k.second;
     for (const auto& k : kHot) if (a == k.first) { *hotkey = true; return k.second; }
@@ -1713,9 +1714,156 @@ std::string flycastSanitize(std::string n) {
     return n;
 }
 
+std::vector<std::string> filesIn(const ReaderEnv& env, const std::string& dir, const std::string& suffix);
+
+// Flycast's SDL defaults for a game controller (upstream DefaultInputMapping(SDL_GameController*),
+// the non-arcade branch), in SDL element form. A trigger axis is L/R where the pad has one, else
+// its L2/R2 key, else the shoulder; with a trigger of its own the shoulder is Z/C.
+void flycastSdlDefaults(const ReaderPaths& p, ReadResult* res) {
+    auto k = [&](const char* id, std::vector<Input> in) { bindFor(&res->binds, id)->in = std::move(in); };
+    auto has = [](const std::vector<int>& v, int code) {
+        return std::find(v.begin(), v.end(), code) != v.end();
+    };
+    k("btn-a", sdlInputs(Sdl::A));
+    k("btn-b", sdlInputs(Sdl::B));
+    k("btn-x", sdlInputs(Sdl::X));
+    k("btn-y", sdlInputs(Sdl::Y));
+    k("btn-start", sdlInputs(Sdl::Start));
+    k("dpad-up", sdlInputs(Sdl::DUp));
+    k("dpad-down", sdlInputs(Sdl::DDown));
+    k("dpad-left", sdlInputs(Sdl::DLeft));
+    k("dpad-right", sdlInputs(Sdl::DRight));
+    const bool lTrig = has(p.padAbs, kAbsZ) || has(p.padKeys, kBtnTl2);
+    const bool rTrig = has(p.padAbs, kAbsRz) || has(p.padKeys, kBtnTr2);
+    k("btn-l", has(p.padAbs, kAbsZ) ? std::vector<Input>{Input::evAbs(kAbsZ, 1)}
+             : has(p.padKeys, kBtnTl2) ? std::vector<Input>{Input::evKey(kBtnTl2)}
+                                       : sdlInputs(Sdl::LShoulder));
+    k("btn-r", has(p.padAbs, kAbsRz) ? std::vector<Input>{Input::evAbs(kAbsRz, 1)}
+             : has(p.padKeys, kBtnTr2) ? std::vector<Input>{Input::evKey(kBtnTr2)}
+                                       : sdlInputs(Sdl::RShoulder));
+    k("stick-l:up", {sdlStick(false, true, -1)});
+    k("stick-l:down", {sdlStick(false, true, 1)});
+    k("stick-l:left", {sdlStick(false, false, -1)});
+    k("stick-l:right", {sdlStick(false, false, 1)});
+    if (lTrig) bindFor(&res->binds, "", "Z")->in = sdlInputs(Sdl::LShoulder);
+    if (rTrig) bindFor(&res->binds, "", "C")->in = sdlInputs(Sdl::RShoulder);
+    res->hotkeys.push_back({"Flycast menu", sdlInputs(Sdl::Back)});
+    res->hotkeys.push_back({"Service", sdlInputs(Sdl::Guide)});
+}
+
+// The binds of a Flycast mapping file, with the file's codes resolved by `resolve` (digital:
+// the code before the colon; analog: the code and its sign). False: an older file, defaults shown.
+bool flycastMapping(const std::string& text, const std::string& used,
+                    const std::function<Input(bool, int, int)>& resolve, ReadResult* res) {
+    const Ini ini = parseIni(text);
+    int version = 1;
+    auto em = ini.find("emulator");
+    if (em != ini.end() && em->second.count("version")) parseInt(em->second.at("version"), &version);
+    if (version < 3) {
+        res->notes.push_back("Older mapping file (" + used + "), defaults shown");
+        return false;
+    }
+    for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "dpad-up", "dpad-down", "dpad-left",
+                           "dpad-right", "btn-l", "btn-r"})
+        bindFor(&res->binds, id);
+    for (const char* sec : {"digital", "analog"}) {
+        auto s = ini.find(sec);
+        if (s == ini.end()) continue;
+        for (int i = 0; i < 512; i++) {
+            auto it = s->second.find("bind" + std::to_string(i));
+            if (it == s->second.end() || it->second.empty()) break;
+            const std::string& v = it->second;
+            const size_t colon = v.find(':');
+            if (colon == std::string::npos || colon == 0) break;
+            std::string action = v.substr(colon + 1);
+            if (action.empty()) break;
+            if (action.back() >= '1' && action.back() <= '3') continue;   // ports 2-4
+            Input in;
+            int code;
+            if (sec[0] == 'd') {
+                if (!parseInt(v.substr(0, colon), &code)) continue;
+                in = resolve(true, code, 0);
+            } else {
+                if (colon < 2) break;
+                if (!parseInt(v.substr(0, colon - 1), &code)) continue;
+                in = resolve(false, code, v[colon - 1] == '+' ? 1 : -1);
+            }
+            bool hot;
+            const char* id = flycastAction(action, &hot);
+            if (!id) continue;
+            if (hot) res->hotkeys.push_back({id, {in}});
+            else addIn(&bindFor(&res->binds, id)->in, in);
+        }
+    }
+    res->notes.push_back("Mapping: " + used);
+    return true;
+}
+
+ReadResult readFlycastLinux(const ReaderEnv& env, const Context& ctx) {
+    ReadResult res;
+    res.emulatorName = "Flycast";
+    res.console = "dreamcast";
+    std::string mapDir = env.paths.flycastHome + "/mappings";
+    std::string emu;
+    if (readAppFile(env, env.paths.flycastHome + "/emu.cfg", &emu, 256u << 10)) {
+        const std::string mp = iniValue(emu, "config", "Dreamcast.MappingsPath");
+        if (!mp.empty() && mp[0] == '/') mapDir = mp;
+    }
+    const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
+    const bool arcade = ctx.systemId == "naomi" || ctx.systemId == "atomiswave";
+    const std::string name = "SDL_" + flycastSanitize(pad) + (arcade ? "_arcade" : "") + ".cfg";
+    std::string text, used;
+    if (!pad.empty() && safeName(name)) {
+        if (readAppFile(env, mapDir + "/" + name, &text, 256u << 10)) used = name;
+        else if (!env.paths.flycastSystemMappings.empty() &&
+                 readAppFile(env, env.paths.flycastSystemMappings + "/" + name, &text, 256u << 10))
+            used = name;
+    }
+    // A per-game or per-instance file for this pad may be the one Flycast uses; not resolved here.
+    if (!pad.empty()) {
+        const std::string stem = "SDL_" + flycastSanitize(pad);
+        for (const std::string& f : filesIn(env, mapDir, ".cfg")) {
+            if (f == name || f == stem + "_arcade.cfg") continue;
+            if (f.compare(0, stem.size() + 1, stem + "_") == 0 ||
+                f.compare(0, stem.size() + 1, stem + "-") == 0) {
+                res.notes.push_back("This game may use its own mapping");
+                break;
+            }
+        }
+    }
+    auto resolve = [&env](bool digital, int code, int dir) -> Input {
+        if (!digital) {
+            const int axis = padAxisCode(env.paths, code);
+            return axis < 0 ? Input() : Input::evAbs(axis, dir);
+        }
+        if (code >= 256) {   // ((hat + 1) << 8) | dir: 0 up, 1 down, 2 left, 3 right
+            const int hat = (code >> 8) - 1;
+            if (hat < 0 || hat > 3) return Input();
+            switch (code & 0xff) {
+                case 0: return Input::evAbs(kAbsHat0Y + 2 * hat, -1);
+                case 1: return Input::evAbs(kAbsHat0Y + 2 * hat, 1);
+                case 2: return Input::evAbs(kAbsHat0X + 2 * hat, -1);
+                case 3: return Input::evAbs(kAbsHat0X + 2 * hat, 1);
+                default: return Input();
+            }
+        }
+        const int key = padButtonCode(env.paths, code);
+        return key < 0 ? Input() : Input::evKey(key);
+    };
+    if (!used.empty() && flycastMapping(text, used, resolve, &res)) {
+        res.source = Source::kConfig;
+        return res;
+    }
+    res.source = Source::kDefaults;
+    flycastSdlDefaults(env.paths, &res);
+    res.notes.push_back("Flycast's defaults for this pad");
+    return res;
+}
+
 }  // namespace
 
-ReadResult readFlycast(const ReaderEnv& env, const Context&) {
+ReadResult readFlycast(const ReaderEnv& env, const Context& ctx) {
+    if (!env.paths.flycastHome.empty() && env.paths.sdlPads) return readFlycastLinux(env, ctx);
     ReadResult res;
     res.emulatorName = "Flycast";
     res.console = "dreamcast";
@@ -1741,53 +1889,18 @@ ReadResult readFlycast(const ReaderEnv& env, const Context&) {
         flycastDefaults(&res);
         return res;
     }
-    const Ini ini = parseIni(text);
-    int version = 1;
-    auto em = ini.find("emulator");
-    if (em != ini.end() && em->second.count("version")) parseInt(em->second.at("version"), &version);
-    if (version < 3) {
+    if (!flycastMapping(text, used,
+                        [](bool digital, int code, int dir) {
+                            return digital ? Input::key(code) : Input::axis(code, dir);
+                        },
+                        &res)) {
         res.source = Source::kDefaults;
-        res.notes.push_back("Older mapping file (" + used + "), defaults shown");
         flycastDefaults(&res);
         return res;
     }
     res.source = Source::kConfig;
-    for (const char* id : {"btn-a", "btn-b", "btn-x", "btn-y", "btn-start", "dpad-up", "dpad-down", "dpad-left",
-                           "dpad-right", "btn-l", "btn-r"})
-        bindFor(&res.binds, id);
-    for (const char* sec : {"digital", "analog"}) {
-        auto s = ini.find(sec);
-        if (s == ini.end()) continue;
-        for (int i = 0; i < 512; i++) {
-            auto it = s->second.find("bind" + std::to_string(i));
-            if (it == s->second.end() || it->second.empty()) break;
-            const std::string& v = it->second;
-            const size_t colon = v.find(':');
-            if (colon == std::string::npos || colon == 0) break;
-            std::string action = v.substr(colon + 1);
-            if (action.empty()) break;
-            if (action.back() >= '1' && action.back() <= '3') continue;   // ports 2-4
-            Input in;
-            int code;
-            if (sec[0] == 'd') {
-                if (!parseInt(v.substr(0, colon), &code)) continue;
-                in = Input::key(code);
-            } else {
-                if (colon < 2) break;
-                if (!parseInt(v.substr(0, colon - 1), &code)) continue;
-                in = Input::axis(code, v[colon - 1] == '+' ? 1 : -1);
-            }
-            bool hot;
-            const char* id = flycastAction(action, &hot);
-            if (!id) continue;
-            if (hot) res.hotkeys.push_back({id, {in}});
-            else addIn(&bindFor(&res.binds, id)->in, in);
-        }
-    }
-    res.notes.push_back("Mapping: " + used);
     return res;
 }
-
 // ============================================================================================
 // ARMSX2
 // ============================================================================================
@@ -2368,8 +2481,8 @@ std::string unquote(std::string s) {
     return s;
 }
 
-// The .gptk files in a folder, by name.
-std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& dir) {
+// The files with a suffix in a folder, by name.
+std::vector<std::string> filesIn(const ReaderEnv& env, const std::string& dir, const std::string& suffix) {
     std::vector<std::string> names;
     const std::string full = fullPath(env, dir);
     int pfd;
@@ -2383,12 +2496,18 @@ std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& di
     }
     while (dirent* e = readdir(d)) {
         const std::string n = e->d_name;
-        if (n.size() > 5 && n.compare(n.size() - 5, 5, ".gptk") == 0 && safeName(n)) names.push_back(n);
+        if (n.size() > suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+            safeName(n))
+            names.push_back(n);
         if (names.size() > 256) break;
     }
     closedir(d);
     std::sort(names.begin(), names.end());
     return names;
+}
+
+std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& dir) {
+    return filesIn(env, dir, ".gptk");
 }
 
 }  // namespace
@@ -2521,9 +2640,238 @@ std::string fileMd5(const ReaderEnv& env, const std::string& devicePath) {
     return nanodigest::toHex(c.finish());
 }
 
+// ---- Mupen64Plus on Linux (mupen64plus.cfg + InputAutoCfg.ini) ----
+
+// Sections in file order (parseIni loses it, and input-sdl's match keeps the first of a tie).
+struct IniSection {
+    std::string name;
+    std::map<std::string, std::string> values;
+};
+std::vector<IniSection> parseIniOrdered(const std::string& text) {
+    std::vector<IniSection> out;
+    size_t n = 0;
+    for (const std::string& raw : split(text, '\n', kMaxLines)) {
+        if (++n > kMaxLines) break;
+        const std::string line = trim(raw);
+        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+        if (line[0] == '[') {
+            const size_t e = line.find(']');
+            out.push_back(IniSection());
+            out.back().name = trim(e == std::string::npos ? line.substr(1) : line.substr(1, e - 1));
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || out.empty()) continue;
+        std::string v = trim(line.substr(eq + 1));
+        if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+        out.back().values[trim(line.substr(0, eq))] = v;
+    }
+    return out;
+}
+
+std::string lowerOf(std::string s) {
+    for (char& c : s) c = (char)tolower((unsigned char)c);
+    return s;
+}
+
+// input-sdl's auto_compare_name: an optional OS prefix (Unix:/Linux: here; another OS's section
+// never matches), then every word of the section name must occur in the pad's name, both
+// case-insensitively; the score is the words' lengths, a whole-name match scoring far more.
+// -1: no match.
+int m64NameScore(const std::string& section, const std::string& pad) {
+    std::string name = trim(section);
+    const size_t colon = name.find(':');
+    if (colon != std::string::npos) {
+        const std::string os = lowerOf(trim(name.substr(0, colon)));
+        if (os != "unix" && os != "linux") return -1;
+        name = trim(name.substr(colon + 1));
+    }
+    const std::string hay = lowerOf(pad);
+    if (lowerOf(name) == hay) return 10000 + (int)name.size();
+    int score = 0;
+    for (const std::string& w : split(name, ' ')) {
+        if (w.empty()) continue;
+        if (hay.find(lowerOf(w)) == std::string::npos) return -1;
+        score += (int)w.size();
+    }
+    return score > 0 ? score : -1;
+}
+
+// The inputs one control value names: key(<keysym>), button(<n>), axis(<n><+|->[,deadzone]) and
+// hat(<n> <dir>) parts in one string, in order. SDL numbers resolve through the pad in hand.
+std::vector<Input> m64Inputs(const ReaderPaths& p, const std::string& value) {
+    std::vector<Input> out;
+    for (size_t i = 0; i < value.size();) {
+        auto part = [&](const char* word) {
+            const size_t len = strlen(word);
+            if (value.compare(i, len, word) != 0) return std::string();
+            const size_t close = value.find(')', i + len);
+            if (close == std::string::npos) return std::string();
+            std::string arg = value.substr(i + len, close - i - len);
+            i = close + 1;
+            return arg;
+        };
+        std::string arg;
+        if (!(arg = part("button(")).empty()) {
+            int n;
+            if (parseInt(trim(arg), &n)) {
+                const int code = padButtonCode(p, n);
+                if (code >= 0) out.push_back(Input::evKey(code));
+            }
+        } else if (!(arg = part("axis(")).empty()) {
+            // "0-,0+" is two axes in one part; each is <n><+|-> with an optional ,deadzone.
+            for (const std::string& one : split(arg, ',')) {
+                const std::string t = trim(one);
+                if (t.size() < 2 || (t.back() != '+' && t.back() != '-')) continue;
+                int n;
+                if (!parseInt(t.substr(0, t.size() - 1), &n)) continue;
+                const int code = padAxisCode(p, n);
+                if (code >= 0) out.push_back(Input::evAbs(code, t.back() == '+' ? 1 : -1));
+            }
+        } else if (!(arg = part("hat(")).empty()) {
+            const std::vector<std::string> w = split(trim(arg), ' ');
+            int hat;
+            if (w.size() >= 2 && parseInt(w[0], &hat) && hat >= 0 && hat <= 3) {
+                const std::string d = lowerOf(w[1]);
+                if (d == "up") out.push_back(Input::evAbs(kAbsHat0Y + 2 * hat, -1));
+                else if (d == "down") out.push_back(Input::evAbs(kAbsHat0Y + 2 * hat, 1));
+                else if (d == "left") out.push_back(Input::evAbs(kAbsHat0X + 2 * hat, -1));
+                else if (d == "right") out.push_back(Input::evAbs(kAbsHat0X + 2 * hat, 1));
+            }
+        } else if (!(arg = part("key(")).empty()) {
+            int sym;
+            std::string name = trim(arg);
+            if (parseInt(name, &sym)) {
+                // SDL keysyms: printable ASCII is itself; the named ones a profile uses.
+                static const std::pair<int, const char*> kSym[] = {
+                    {27, "Escape"}, {9, "Tab"}, {13, "Return"}, {32, "Space"}, {127, "Delete"},
+                    {1073741906, "Up"}, {1073741905, "Down"}, {1073741904, "Left"}, {1073741903, "Right"},
+                    {1073741882, "F1"}, {1073741883, "F2"}, {1073741884, "F3"}, {1073741885, "F4"},
+                    {1073741886, "F5"}, {1073741887, "F6"}, {1073741888, "F7"}, {1073741889, "F8"},
+                    {1073741890, "F9"}, {1073741891, "F10"}, {1073741892, "F11"}, {1073741893, "F12"}};
+                name.clear();
+                for (const auto& k : kSym) if (sym == k.first) name = k.second;
+                if (name.empty() && sym > 32 && sym < 127) name = std::string(1, (char)toupper(sym));
+                if (name.empty()) name = std::to_string(sym);
+            }
+            out.push_back(Input::other("Keyboard " + name));
+        } else {
+            i++;
+        }
+    }
+    return out;
+}
+
+ReadResult readMupen64plusLinux(const ReaderEnv& env, const Context&) {
+    ReadResult res;
+    res.emulatorName = "Mupen64Plus";
+    res.console = "n64";
+    std::string cfgText;
+    const bool haveCfg = readAppFile(env, env.paths.m64Cfg, &cfgText, 1u << 20);
+    const std::vector<IniSection> cfg = haveCfg ? parseIniOrdered(cfgText) : std::vector<IniSection>();
+    const IniSection* control = nullptr;
+    const IniSection* coreEvents = nullptr;
+    for (const auto& s : cfg) {
+        if (s.name == "Input-SDL-Control1" && !control) control = &s;
+        if (s.name == "CoreEvents" && !coreEvents) coreEvents = &s;
+    }
+    auto valueOf = [](const IniSection* s, const char* key) {
+        if (!s) return std::string();
+        auto it = s->values.find(key);
+        return it == s->values.end() ? std::string() : it->second;
+    };
+    int mode = 2;
+    parseInt(valueOf(control, "mode"), &mode);
+    const std::string pad = !env.paths.padDev.name.empty() ? env.paths.padDev.name : env.dev.name;
+    const IniSection* binds = control;
+    std::vector<IniSection> autoSections;   // binds may point into these
+    if (mode != 0) {
+        // Named auto (1) looks up the name the section carries; fully automatic (2), the pad's.
+        std::string want = pad;
+        if (mode == 1 && !valueOf(control, "name").empty()) want = valueOf(control, "name");
+        std::string autoText;
+        const IniSection* best = nullptr;
+        int bestScore = -1;
+        if (!env.paths.m64DataDir.empty() &&
+            readAppFile(env, env.paths.m64DataDir + "/InputAutoCfg.ini", &autoText, 1u << 20))
+            autoSections = parseIniOrdered(autoText);
+        for (const auto& s : autoSections) {
+            const int score = m64NameScore(s.name, want);
+            if (score > bestScore) { bestScore = score; best = &s; }
+        }
+        if (!best) {
+            res.source = Source::kNotMapped;
+            res.notMappedWhere = "Mupen64Plus uses the keyboard for this controller";
+            return res;
+        }
+        binds = best;
+        res.notes.push_back("Profile: " + best->name);
+    } else {
+        res.notes.push_back("Mapping: mupen64plus.cfg");
+    }
+    res.source = Source::kConfig;
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"DPad R", "dpad-right"}, {"DPad L", "dpad-left"}, {"DPad D", "dpad-down"}, {"DPad U", "dpad-up"},
+        {"Start", "btn-start"}, {"Z Trig", "btn-z"}, {"B Button", "btn-b"}, {"A Button", "btn-a"},
+        {"C Button R", "c-right"}, {"C Button L", "c-left"}, {"C Button D", "c-down"}, {"C Button U", "c-up"},
+        {"R Trig", "btn-r"}, {"L Trig", "btn-l"}};
+    for (int i = 0; i < 20; i++) if (const char* id = m64Anchor(i)) bindFor(&res.binds, id);
+    for (const auto& n : kNames)
+        for (const Input& in : m64Inputs(env.paths, valueOf(binds, n.first)))
+            addIn(&bindFor(&res.binds, n.second)->in, in);
+    // The stick: "X Axis" is the left/right pair, "Y Axis" up/down; an axis part's sign says
+    // which way, anything else fills in order.
+    auto stick = [&](const char* key, const char* neg, const char* pos) {
+        std::vector<Input> ins = m64Inputs(env.paths, valueOf(binds, key));
+        size_t next = 0;
+        for (const Input& in : ins) {
+            const char* id = in.kind == Input::kEvAbs ? (in.dir < 0 ? neg : pos)
+                                                      : (next++ == 0 ? neg : pos);
+            addIn(&bindFor(&res.binds, id)->in, in);
+        }
+    };
+    stick("X Axis", "stick-l:left", "stick-l:right");
+    stick("Y Axis", "stick-l:up", "stick-l:down");
+    // CoreEvents' joystick hotkeys ("J0B9", "J0A2+", "J0H0Up"), numbers on the pad in hand.
+    if (coreEvents) {
+        static const std::pair<const char*, const char*> kHot[] = {
+            {"Joy Mapping Save State", "Save state"}, {"Joy Mapping Load State", "Load state"},
+            {"Joy Mapping Fast Forward", "Fast forward"}, {"Joy Mapping Stop", "Quit game"}};
+        for (const auto& h : kHot) {
+            const std::string v = trim(valueOf(coreEvents, h.first));
+            if (v.size() < 4 || v[0] != 'J') continue;
+            size_t i = 1;
+            while (i < v.size() && isdigit((unsigned char)v[i])) i++;
+            if (i >= v.size()) continue;
+            const char kind = v[i++];
+            int n;
+            size_t j = i;
+            while (j < v.size() && isdigit((unsigned char)v[j])) j++;
+            if (!parseInt(v.substr(i, j - i), &n)) continue;
+            Input in;
+            if (kind == 'B') {
+                const int code = padButtonCode(env.paths, n);
+                if (code >= 0) in = Input::evKey(code);
+            } else if (kind == 'A') {
+                const int code = padAxisCode(env.paths, n);
+                if (code >= 0) in = Input::evAbs(code, j < v.size() && v[j] == '-' ? -1 : 1);
+            } else if (kind == 'H' && n >= 0 && n <= 3) {
+                const std::string d = lowerOf(v.substr(j));
+                if (d == "up") in = Input::evAbs(kAbsHat0Y + 2 * n, -1);
+                else if (d == "down") in = Input::evAbs(kAbsHat0Y + 2 * n, 1);
+                else if (d == "left") in = Input::evAbs(kAbsHat0X + 2 * n, -1);
+                else if (d == "right") in = Input::evAbs(kAbsHat0X + 2 * n, 1);
+            }
+            if (!in.none()) res.hotkeys.push_back({h.second, {in}});
+        }
+    }
+    return res;
+}
+
 }  // namespace
 
 ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx) {
+    if (!env.paths.m64Cfg.empty()) return readMupen64plusLinux(env, ctx);
     ReadResult res;
     res.emulatorName = "M64Plus FZ";
     res.console = "n64";

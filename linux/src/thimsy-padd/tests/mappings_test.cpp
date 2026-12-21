@@ -6,7 +6,9 @@
 
 #include <linux/input.h>
 
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -170,4 +172,41 @@ TEST(Mappings, RetroArchForTheArcIsByPosition) {
     EXPECT_NE(ra.find(line("input_x_btn", b.at(BTN_NORTH))), std::string::npos) << ra;
     EXPECT_NE(ra.find("input_up_btn = \"h0up\"\n"), std::string::npos) << ra;
     EXPECT_EQ(ra.find("input_r_x_plus_axis"), std::string::npos) << ra;  // no right stick
+}
+
+// Mupen64Plus' shipped [Thimsy Gamepad] section (CU-PARITY-11 Part D): every button(n)/axis(n)
+// names the intended evdev code on the merge-room layout (the ARC's pad plus both sticks), so a
+// layout change breaks this test, not the game. C buttons are the right stick only.
+TEST(Mappings, Mupen64plusThimsySectionNamesTheIntendedCodes) {
+    Layout l = arc();
+    l.padAbs[ABS_RX] = range(kStickMin, kStickMax);
+    l.padAbs[ABS_RY] = range(kStickMin, kStickMax);
+    const std::map<uint16_t, int> b = buttonIndexes(l);
+    const std::map<uint16_t, int> a = axisIndexes(l);
+    std::ifstream in(padd_test::linuxDir() + "/package/mupen64plus/InputAutoCfg-thimsy.ini");
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string text = ss.str();
+    ASSERT_FALSE(text.empty());
+    EXPECT_NE(text.find("[Thimsy Gamepad]"), std::string::npos);
+    auto number = [&text](const std::string& key, const std::string& kind) {
+        const size_t at = text.find(key + " =");
+        EXPECT_NE(at, std::string::npos) << key;
+        const size_t open = text.find(kind + "(", at);
+        EXPECT_NE(open, std::string::npos) << key;
+        return std::stoi(text.substr(open + kind.size() + 1));
+    };
+    EXPECT_EQ(number("A Button", "button"), b.at(BTN_SOUTH));
+    EXPECT_EQ(number("B Button", "button"), b.at(BTN_WEST));
+    EXPECT_EQ(number("Z Trig", "button"), b.at(BTN_TL2));
+    EXPECT_EQ(number("L Trig", "button"), b.at(BTN_TL));
+    EXPECT_EQ(number("R Trig", "button"), b.at(BTN_TR));
+    EXPECT_EQ(number("Start", "button"), b.at(BTN_START));
+    EXPECT_EQ(number("C Button R", "axis"), a.at(ABS_RX));
+    EXPECT_EQ(number("C Button L", "axis"), a.at(ABS_RX));
+    EXPECT_EQ(number("C Button D", "axis"), a.at(ABS_RY));
+    EXPECT_EQ(number("C Button U", "axis"), a.at(ABS_RY));
+    EXPECT_EQ(number("X Axis", "axis"), a.at(ABS_X));
+    EXPECT_EQ(number("Y Axis", "axis"), a.at(ABS_Y));
+    EXPECT_NE(text.find("DPad U = \"hat(0 Up)\""), std::string::npos);
 }

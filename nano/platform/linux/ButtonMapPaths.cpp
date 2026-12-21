@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -33,6 +34,7 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "Emulators.h"
 #include "Launcher.h"
 #include "platform/seams/ButtonMapPaths.h"
 #include "thimsy/padd_protocol.h"
@@ -43,6 +45,10 @@ namespace buttonmap {
 const char kPpssppMemstick[] = "/storage/.config/ppsspp";
 const char kScummvmIni[] = "/storage/.config/scummvm/scummvm.ini";
 const char kDrasticCfg[] = "/storage/.config/drastic/config/drastic.cfg";
+const char kFlycastHome[] = "/storage/.config/flycast";
+const char kFlycastSystemMappings[] = "/etc/flycast/mappings";
+const char kM64Cfg[] = "/storage/.config/mupen64plus/mupen64plus.cfg";
+const char kM64DataDir[] = "/usr/share/mupen64plus";
 const char kPortsSystem[] = "ports";
 const char kCoreCommitDir[] = "/usr/share/libretro/thimsy-commits";
 const char kJoypadDriver[] = "udev";
@@ -81,7 +87,7 @@ PadCodes defaultPadCodes() {
     PadCodes p;
     p.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2,
               BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR};
-    p.abs = {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y};
+    p.abs = {ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_HAT0X, ABS_HAT0Y};
     std::sort(p.keys.begin(), p.keys.end());
     std::sort(p.abs.begin(), p.abs.end());
     p.dev.vendor = 0x5448;    // decision I13: Thimsy Gamepad's identity
@@ -127,8 +133,40 @@ bool padCodesAt(const std::string& node, PadCodes* out) {
     return true;
 }
 
+std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::string>& playerValues) {
+    // "<vid>:<pid>::<name>" (bmap::parseDeviceId's shape, parsed here so this file does not
+    // pull NanoButtonMap.cpp into the platform test).
+    const size_t a = bmapDev.find(':');
+    const size_t b = a == std::string::npos ? a : bmapDev.find(':', a + 1);
+    const size_t c = b == std::string::npos ? b : bmapDev.find(':', b + 1);
+    if (c == std::string::npos) return std::string();
+    android::bmap::DeviceId dev;
+    dev.vendor = static_cast<int>(std::strtol(bmapDev.substr(0, a).c_str(), nullptr, 16));
+    dev.product = static_cast<int>(std::strtol(bmapDev.substr(a + 1, b - a - 1).c_str(), nullptr, 16));
+    dev.name = bmapDev.substr(c + 1);
+    if (dev.name.empty()) return std::string();
+    for (const std::string& v : playerValues) {
+        // "<event node> <vid>:<pid> <name>"
+        const size_t a = v.find(' ');
+        if (a == std::string::npos) continue;
+        const size_t b = v.find(' ', a + 1);
+        if (b == std::string::npos) continue;
+        const std::string ids = v.substr(a + 1, b - a - 1);
+        const size_t colon = ids.find(':');
+        if (colon == std::string::npos) continue;
+        const int vendor = static_cast<int>(std::strtol(ids.substr(0, colon).c_str(), nullptr, 16));
+        const int product = static_cast<int>(std::strtol(ids.substr(colon + 1).c_str(), nullptr, 16));
+        if (vendor != dev.vendor || product != dev.product) continue;
+        const std::string name = v.substr(b + 1);
+        if (name.compare(0, dev.name.size(), dev.name) != 0) continue;
+        return eventNodeOf(v);
+    }
+    return std::string();
+}
+
 android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const PadCodes& pad,
-                                    const std::string& coreDir) {
+                                    const std::string& coreDir,
+                                    const std::vector<android::nanoemudefs::Definition>& defs) {
     android::bmap::ReaderPaths p;
     p.plainPaths = true;
     p.raLaunchConfig = ra.launchConfig.empty() ? ra.defaultConfig : ra.launchConfig;
@@ -159,9 +197,36 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
     p.padAbs = pad.abs;
     p.padDev = pad.dev;
     p.sdlPads = true;
-    p.ppssppMemstick = kPpssppMemstick;
-    p.scummvmIni = kScummvmIni;
-    p.drasticCfg = kDrasticCfg;
+    // The standalones' places from their definitions, the constants as the fallback.
+    namespace emudefs = android::nanoemudefs;
+    auto configHome = [&defs](const char* id, const char* fallback) {
+        const emudefs::Definition* d = emudefs::byId(defs, id);
+        return d && !d->configHome.empty() ? d->configHome : std::string(fallback);
+    };
+    auto configMain = [&defs](const char* id, const char* fallback) {
+        const emudefs::Definition* d = emudefs::byId(defs, id);
+        return d && !d->configMain.empty() ? d->configMain : std::string(fallback);
+    };
+    p.ppssppMemstick = configHome("ppsspp", kPpssppMemstick);
+    p.scummvmIni = configMain("scummvm", kScummvmIni);
+    p.drasticCfg = configMain("drastic", kDrasticCfg);
+    p.flycastHome = configHome("flycast", kFlycastHome);
+    p.flycastSystemMappings = kFlycastSystemMappings;
+    p.m64Cfg = configMain("mupen64plus", kM64Cfg);
+    p.m64DataDir = kM64DataDir;
+    if (const emudefs::Definition* d = emudefs::byId(defs, "mupen64plus")) {
+        // Its shared data folder is the --datadir of its first launch entry.
+        if (!d->launch.empty()) {
+            const std::vector<std::string>& argv = d->launch[0].argv;
+            for (size_t i = 0; i + 1 < argv.size(); i++) {
+                if (argv[i] == "--datadir" && !argv[i + 1].empty() &&
+                    argv[i + 1].find('{') == std::string::npos) {
+                    p.m64DataDir = argv[i + 1];
+                    break;
+                }
+            }
+        }
+    }
     p.portsSystem = kPortsSystem;
     return p;
 }
@@ -174,16 +239,30 @@ namespace nanoseam {
 void buttonMapPaths(android::bmap::ReaderPaths* out) {
     namespace bm = nanolinux::buttonmap;
     const nanoplat::RetroArchFiles ra = nanoplat::get().launcher->retroarchFiles();
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get((std::string(thimsy::padd::kPlayerKeyPrefix) + "1").c_str(), v, "");
-    std::string node = bm::eventNodeOf(v);
-    if (node.empty()) node = bm::findPlayerOneNode();
+    auto prop = [](const std::string& key) {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(key.c_str(), v, "");
+        return std::string(v);
+    };
+    // The pad in hand: the one that pressed the chord, when it is a padd mirror (its node by
+    // the player values), else player 1's. The SDL numbers the standalones' binds use are
+    // that pad's, as on Android.
+    std::vector<std::string> players;
+    for (int n = 1; n <= thimsy::padd::kMaxPublishedPlayers; n++)
+        players.push_back(prop(std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)));
+    std::string node = bm::nodeForBmapDev(prop(thimsy::padd::kButtonMapDeviceKey), players);
     bm::PadCodes pad;
     if (node.empty() || !bm::padCodesAt(node, &pad) || pad.keys.empty()) {
-        ALOGI("buttonmap: player 1's pad not readable (%s); Thimsy Gamepad's usual layout assumed", node.c_str());
-        pad = bm::defaultPadCodes();
+        node = players.empty() ? std::string() : bm::eventNodeOf(players[0]);
+        if (node.empty()) node = bm::findPlayerOneNode();
+        if (node.empty() || !bm::padCodesAt(node, &pad) || pad.keys.empty()) {
+            ALOGI("buttonmap: player 1's pad not readable (%s); Thimsy Gamepad's usual layout assumed",
+                  node.c_str());
+            pad = bm::defaultPadCodes();
+        }
     }
-    *out = bm::pathsFor(ra, pad, nanolinux::launcher::Options().coreDir);
+    *out = bm::pathsFor(ra, pad, nanolinux::launcher::Options().coreDir,
+                        nanolinux::emulatorDefinitions().defs);
 }
 
 }  // namespace nanoseam
