@@ -52,6 +52,7 @@ persist.gammaos.display.delay.primary_frames
 persist.gammaos.display.mode
 persist.gammaos.display.tweaks
 persist.gammaos.display.unique_names
+persist.gammaos.dolphin.wii_layouts
 persist.gammaos.drastic.cheats_dir
 persist.gammaos.drastic.data_dir
 persist.gammaos.drastic.perf_restore
@@ -141,6 +142,9 @@ persist.gammaos.drastic_nano.vblank_pace
 persist.gammaos.drastic_nano.wrap_log
 persist.gammaos.drastic_nano.zero_copy
 persist.gammaos.drm.force_l3
+persist.gammaos.ds.azahar_sharp
+persist.gammaos.ds.melon_sharp
+persist.gammaos.ds.seedless_dual
 persist.gammaos.dualstack.blast.async
 persist.gammaos.dualstack.blast.tune
 persist.gammaos.dualstack.enabled
@@ -176,6 +180,7 @@ persist.gammaos.gamepad.device_name
 persist.gammaos.gamepad.device_pid
 persist.gammaos.gamepad.device_vid
 persist.gammaos.gamepad.devices
+persist.gammaos.gamepad.digital_triggers
 persist.gammaos.gamepad.dpad_threshold
 persist.gammaos.gamepad.dpad_to_analog
 persist.gammaos.gamepad.enable
@@ -436,6 +441,7 @@ persist.gammaos.nano.screencal.top.saturation
 persist.gammaos.nano.search_engine
 persist.gammaos.nano.setup_done
 persist.gammaos.nano.setup_prev_perf
+persist.gammaos.nano.swap_settle_ms
 persist.gammaos.nano.system_name
 persist.gammaos.nano.touch_input
 persist.gammaos.nano.touch_orientation
@@ -690,6 +696,8 @@ sys.gammaos.display.main_now
 sys.gammaos.display.monitor_mode
 sys.gammaos.display.panel_notice
 sys.gammaos.display.second
+sys.gammaos.dock.dpalt
+sys.gammaos.dock.ghost
 sys.gammaos.drastic_nano.afbc_both_top
 sys.gammaos.drastic_nano.afbc_in_fence
 sys.gammaos.drastic_nano.afbc_mod
@@ -893,7 +901,9 @@ sys.gammaos.drastic_nano.worker_cpus
 sys.gammaos.dualstack.active
 sys.gammaos.dualstack.enabled
 sys.gammaos.gamepad.calibrating
+sys.gammaos.gamepad.fg_live
 sys.gammaos.gamepad.fg_pkg
+sys.gammaos.gamepad.fg_prev_gone
 sys.gammaos.gamepad.mouse_active
 sys.gammaos.nano.activities_generation
 sys.gammaos.nano.adb_usb_pause
@@ -950,6 +960,7 @@ sys.gammaos.nano.go_home
 sys.gammaos.nano.handoff_fired
 sys.gammaos.nano.home_ack
 sys.gammaos.nano.home_launching
+sys.gammaos.nano.hotkeys_launch
 sys.gammaos.nano.ime_away
 sys.gammaos.nano.ime_need_switch
 sys.gammaos.nano.ime_other
@@ -968,6 +979,7 @@ sys.gammaos.nano.launch_start_ms
 sys.gammaos.nano.launch_system
 sys.gammaos.nano.launch_time
 sys.gammaos.nano.launched_pkg
+sys.gammaos.nano.left_pkg
 sys.gammaos.nano.media
 sys.gammaos.nano.media.dur
 sys.gammaos.nano.media.kind

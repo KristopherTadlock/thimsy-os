@@ -20,9 +20,10 @@ config BR2_PACKAGE_THIMSY_GPU_PACK_PANFROST
 
 config BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST
 	bool "gpu-swrast"
-	depends on BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST
+	depends on BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE
 	help
-	  Software rendering (softpipe, no LLVM), for QEMU's
-	  virtio-gpu without virgl (decision I8).
+	  Software rendering (Mesa's softpipe, no LLVM), for QEMU's
+	  virtio-gpu without virgl (decision I8). The pack keeps its
+	  name, gpu-swrast.
 
 endif

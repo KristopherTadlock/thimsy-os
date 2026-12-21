@@ -20,7 +20,11 @@
 // - startScanout: Linux has no SurfaceFlinger and no composer that needs master, so the panel is
 //   always Nano's: drmEarlySplash takes master, modesets and shows the splash. Then the rotation
 //   contract: one rotation for the panel, written to sDrmRotationDeg, so the shared code's GL path
-//   (initShaders' matrix, sDrmGlRotation) turns every frame at present time.
+//   (initShaders' matrix, sDrmGlRotation) turns every frame at present time. The overlay process
+//   splashes nothing (the game holds the card), so its startScanout reads the panel's flip keys
+//   itself (drmReadFlipProps, as the splash does for the home) when the home last showed on the
+//   panel: its canvas over the game is then flipped as the home is (nanoSetCanvasTurn). On a
+//   monitor the flips stay off, as at the splash.
 // - releaseForChild, before a game's process starts: glFinish (as the parked home does before
 //   drmStop, so the GPU is not still drawing into the buffers drmStop frees), waits for the flip in
 //   flight, turns Nano's overlay (Cluster) planes off, keeps the install matrix and calls drmStop,
@@ -72,8 +76,11 @@
 // The Screen Orientation row (ORIENT W40-D4b, D-6a; DECISIONS.md CU-W40-D4-2): Nano's home on the
 // panel is turned by persist.gammaos.nano.orientation on top of the panel's rotation
 // (canvasturn::homeTurnFor: Landscape 0, Landscape (reverse) 180, Portrait 270, Portrait (reverse)
-// 90), read with the rotation; a monitor is never turned. Nano lays its home out at readyToRun, so a
-// change of the row takes effect when Nano starts again (Settings.cpp asks the session for it).
+// 90), read with the rotation; a monitor is never turned. Auto (IIO-ACCEL, CU-IIO-ACCEL-1) takes
+// the session Accel module's turn (kAccelTurnKey, from the IIO accelerometer; Landscape until it
+// publishes one), and the module asks for a new Nano when that turn changes under a shown home.
+// Nano lays its home out at readyToRun, so a change of the row takes effect when Nano starts again
+// (Settings.cpp asks the session for it). The turn applied is published as kHomeTurnKey.
 //
 // The calls into NanoMenuDrm.cpp go through Kms, bound in DisplayKms.cpp, so this header and
 // Display.cpp build and are tested without the EGL headers and libdrm (Display.cpp needs only the
@@ -103,6 +110,9 @@ class Kms {
     virtual bool active() const = 0;             // sDrmActive
     virtual void setRotationDeg(int deg) = 0;    // sDrmRotationDeg
     virtual void setHomeTurnDeg(int deg) = 0;    // sDrmHomeTurnDeg: the Screen Orientation row's (W40-D4b)
+    // The panel's flip keys (sDrmFlipH/sDrmFlipV): read them (drmReadFlipProps) when the picture is
+    // on the panel, clear them on a monitor. The overlay's startScanout, which splashes nothing.
+    virtual void readPanelFlips(bool onPanel) = 0;
     virtual std::string panelOrientation() = 0;  // the primary connector's, readPanelOrientation()
     virtual void waitForFlips() = 0;             // drmDrainPageFlipEvents
     virtual int disableOverlayPlanes() = 0;      // the Cluster planes Nano set up, off; how many
@@ -111,8 +121,9 @@ class Kms {
     virtual bool takeBack(int timeoutMs) = 0;    // drmReacquireForHome(the current EGL display, ...)
     // The connector the menu is on when two or more panels are lit and no output, else ""
     // (panelMainConnector). LinuxDisplay publishes it for the session after each earlySplash and each
-    // takeBack: both light the displays anew, so a dock or an undock during a game changes it. A Kms
-    // that lights no panels answers "".
+    // takeBack: both light the displays anew, so a dock or an undock during a game changes it. A
+    // panel that lights late in the boot window (drmRescanDisplays) republishes through
+    // publishPanelMainNow below. A Kms that lights no panels answers "".
     virtual std::string panelMain() const { return std::string(); }
     // The output for the next earlySplash and every takeBack after it: a connector name
     // ("HDMI-A-1"), or "" for the panels (sDrmPlatformOutput, sDrmOutputConnector; DISP-OUT).
@@ -138,6 +149,11 @@ class Kms {
 
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
 std::unique_ptr<Kms> createKms();
+
+// Republishes kPanelMainConnectorKey from what the home display has lit now: the
+// sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a late panel.
+// Nothing when no home display holds the card (the overlay process, a child in front).
+void publishPanelMainNow();
 
 // The ioctl the DRM reads and writes below go through (::ioctl in production; a fake in the tests).
 using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
@@ -213,6 +229,13 @@ constexpr const char kDockedKey[] = "sys.thimsy.display.docked";             // 
 constexpr const char kMainNowKey[] = "sys.gammaos.display.main_now";
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
+// The kept Main Screen choice (the session's DualScreen module): kMainPanel only once a trial was
+// kept, so kMainNowKey reading kMainPanel while this does not is a trial still open -- and a
+// launch then is not kept, so the session leases the game the monitor (modules/DualScreen.cpp).
+constexpr const char kMainKeptKey[] = "persist.gammaos.display.main";
+// Dual Screen's second screen's connector while the screens are arranged, "" otherwise: during a
+// trial it names the monitor the game will be leased.
+constexpr const char kSecondKey[] = "sys.thimsy.display.second";
 constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // Nano: what it shows on
 // Nano: the turn in degrees its picture takes on what it shows on, the panel's rotation (0 on an
 // output). The overlay process draws the Quick Menu turned by it into the hook's buffers, which are
@@ -220,6 +243,14 @@ constexpr const char kShownKey[] = "sys.thimsy.display.shown";               // 
 constexpr const char kRotationKey[] = "sys.thimsy.display.rotation";
 // The home's Screen Orientation row, Nano's own preference (Settings.cpp; W40-D4b).
 constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
+// The session's Accel module (IIO-ACCEL): the home's Auto turn in degrees. (Its
+// sys.thimsy.accel.present, with the device flag, is Cap::Accelerometer's runtime key in
+// Capabilities.cpp.)
+constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
+// Nano: the Screen Orientation turn its home shows with, in degrees (0 on an output), written
+// after each splash and cleared as its scanout begins, as kShownKey is. The Accel module
+// compares Auto's turn with it.
+constexpr const char kHomeTurnKey[] = "sys.thimsy.display.home_turn";
 constexpr const char kPanelNoticeKey[] = "sys.thimsy.display.panel_notice";  // Nano: "1" while it asks
 constexpr const char kPanelOutput[] = "panel";                               // the built-in panel(s)
 

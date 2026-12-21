@@ -408,8 +408,14 @@ def build(args) -> Result:
         df += ["BR2_LINUX_KERNEL_CUSTOM_VERSION=y", 'BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="%s"' % version]
     else:
         df += ["BR2_LINUX_KERNEL_CUSTOM_TARBALL=y", 'BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="%s"' % url]
-    df.append('BR2_LINUX_KERNEL_PATCH="%s"' % " ".join(
-        "%s/%s/linux/patches/%s" % (BR_EXT, gpl, d) for d in patch_dirs_out))
+    # ROCKNIX's series, then Thimsy's overlay for the family (FlipBase's generic patches and
+    # Thimsy's own, gpl/board/<family>/linux/patches/) when the tree has one: one value, so the
+    # hand-written hw-<family>.fragment need not set the option a second time (TODO, Phase 2a).
+    kpatches = ["%s/%s/linux/patches/%s" % (BR_EXT, gpl, d) for d in patch_dirs_out]
+    if (Path(args.out) / "gpl" / "board" / fam / "linux" / "patches").is_dir():
+        kpatches.append("%s/gpl/board/%s/linux/patches" % (BR_EXT, fam))
+        res.say("patches: Thimsy's gpl/board/%s/linux/patches applied after ROCKNIX's" % fam)
+    df.append('BR2_LINUX_KERNEL_PATCH="%s"' % " ".join(kpatches))
     df += ["BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y",
            'BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="%s/%s/linux/config"' % (BR_EXT, gpl),
            'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s/board/%s/linux.d %s/%s/linux-firmware.fragment"'

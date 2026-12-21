@@ -31,7 +31,12 @@ install_system_file "$MODS/idc/Vendor_484b_Product_1101.idc" "$idc/Vendor_484b_P
 
 # PPSSPP's controls, set for the buttons' print, move to their positions: Cross
 # on the bottom button, Circle on the right one, Square on the left and Triangle
-# on the top. (10-update-emulators.sh does the same for RetroArch's binds.)
+# on the top. (10-update-emulators.sh does the same for RetroArch's binds.) The
+# built-in controller's triggers are axes only, as an Xbox controller's
+# (xbox_triggers_plan.md): its trigger keys' tokens (10-104 L2, 10-105 R2) become
+# the trigger axes (10-4034, 10-4036), dropped where the list has the axis
+# already (Fast-forward and Pause). Nano does the same once on an install
+# (NanoTriggerPins.cpp).
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pack="$(payload_path "$SYSTEM/etc" ppsspp)"
@@ -42,6 +47,29 @@ import io, re, sys, tarfile
 by_print = {"Circle": "96", "Cross": "97", "Square": "100", "Triangle": "99"}
 by_position = {"Circle": "97", "Cross": "96", "Square": "99", "Triangle": "100"}
 pattern = r"^((Circle|Cross|Square|Triangle) = 10-)(\d+)"
+axes = {"10-104": "10-4034", "10-105": "10-4036"}   # 4000 + 2 * AXIS_LTRIGGER / AXIS_RTRIGGER
+def trigger_axes(text):
+    out, section = [], None
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        s = body.strip().lstrip("\ufeff")
+        if s.startswith("[") and s.endswith("]"):
+            section = s
+        elif section == "[ControlMapping]" and "=" in body:
+            key, _, val = body.partition("=")
+            toks, did = [], False
+            for tok in val.strip().split(","):
+                tok = tok.strip()
+                new = ":".join(axes.get(p, p) for p in tok.split(":"))
+                if new != tok:
+                    did = True
+                    if new in toks:
+                        continue
+                toks.append(new)
+            if did:
+                line = key.rstrip() + " = " + ",".join(toks) + line[len(body):]
+        out.append(line)
+    return "".join(out)
 found = changed = False
 with tarfile.open(sys.argv[1]) as src, tarfile.open(sys.argv[2], "w", format=src.format) as dst:
     for m in src.getmembers():
@@ -53,11 +81,17 @@ with tarfile.open(sys.argv[1]) as src, tarfile.open(sys.argv[2], "w", format=src
                 sys.exit("controls.ini: %d face-button binds, expected 4" % len(binds))
             if binds == by_print:
                 text = re.sub(pattern, lambda g: g.group(1) + by_position[g.group(2)], text, flags=re.M)
-                data = text.encode()
-                m.size = len(data)
                 changed = True
             elif binds != by_position:
                 sys.exit("controls.ini: unexpected face-button binds %s" % binds)
+            moved = trigger_axes(text)
+            if moved != text:
+                text = moved
+                changed = True
+                print("PPSSPP's trigger keys moved to the trigger axes")
+            if changed:
+                data = text.encode()
+                m.size = len(data)
             found = True
         dst.addfile(m, io.BytesIO(data) if data is not None else None)
 if not found:

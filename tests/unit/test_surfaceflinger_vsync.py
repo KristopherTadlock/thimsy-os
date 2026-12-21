@@ -17,7 +17,6 @@ from tests.unit import test_monitor_audio as audio
 from tests.unit import test_nano_units as nano
 from tests.unit import test_screen_arrangement as arrangement
 
-PATCH = arrangement.PATCH
 SF = "frameworks/native/services/surfaceflinger/"
 WATCH = SF + "GammaVsyncWatch.h"
 TEST = os.path.join(util.TESTS, "fixtures", "sf_vsync", "GammaVsyncWatch_test.cpp")
@@ -39,7 +38,7 @@ def post_hunks(section_lines):
 class VsyncWatch(util.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = util.slurp(PATCH, text=True)
+        cls.patch = util.thimsy_patch(text=True)
         cls.sections = audio.sections(cls.patch)
         cls.cpp = post_hunks(cls.sections[SF + "SurfaceFlinger.cpp"])
         cls.h = post_hunks(cls.sections[SF + "SurfaceFlinger.h"])

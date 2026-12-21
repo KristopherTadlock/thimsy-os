@@ -32,6 +32,7 @@ class NoDisplay : public HostDrm {
     int width() const override { return 0; }
     int height() const override { return 0; }
     int rotationDeg() const override { return 0; }
+    void readPanelFlips(bool) override {}
     void waitForFlips() override {}
     void rememberInstallMatrix() override {}
     void stop() override {}

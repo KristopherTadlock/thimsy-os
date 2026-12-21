@@ -16,8 +16,9 @@ FIXTURES = os.path.join(util.TESTS, "fixtures/hotkeys")
 HOLD = 100   # ThimsyHotkeyController.TAP_HOLD_MS
 POLL, SETTLE = 250, 500   # SEQUENCE_RESUME_POLL_MS, SEQUENCE_RESUME_SETTLE_MS
 
-F2, F4, R, F, Q, SPACE, CTRL = 132, 134, 46, 34, 45, 62, 113
+F2, F4, F6, R, F, Q, NINE, SPACE, CTRL, ALT = 132, 134, 136, 46, 34, 45, 16, 62, 113, 57
 META_CTRL = 0x1000 | 0x2000
+META_ALT = 0x2 | 0x10
 
 # The annotations libcore's org.json carries, so it compiles on its own.
 TYPE_USE = ("@java.lang.annotation.Target({java.lang.annotation.ElementType.TYPE_USE, "
@@ -37,8 +38,8 @@ ANNOTATIONS = {
 }
 
 
-def ev(at, key, down, meta=0):
-    return {"at": at, "key": key, "down": down, "meta": meta}
+def ev(at, key, down, meta=0, repeat=0):
+    return {"at": at, "key": key, "down": down, "meta": meta, "repeat": repeat}
 
 
 class KeyDrivers(util.TestCase):
@@ -263,3 +264,67 @@ class KeyDrivers(util.TestCase):
                 spec["keys"] = keys
             out = self.drive([{"at": 0, "run": spec, "action": "disc_next"}], 2000)
             self.assertEqual(out["events"], [], keys)
+
+    # m64hk53: the key driver's "repeat", the key-down's repeat count.
+    def test_a_tap_goes_down_with_no_repeat_by_default(self):
+        out = self.drive([{"at": 0, "run": {"driver": "key", "key": "F4"}, "action": "load_state"}], 1000)
+        self.assertEqual(out["events"], [ev(0, F4, True, repeat=0), ev(HOLD, F4, False, repeat=0)])
+
+    def test_repeat_is_the_downs_repeat_count(self):
+        """One down that looks held (M64Plus FZ's hold check), one up with 0, nothing in between."""
+        out = self.drive([{"at": 0, "run": {"driver": "key", "key": "F4", "repeat": 10}, "action": "load_state"}],
+                         1000)
+        self.assertEqual(out["events"], [ev(0, F4, True, repeat=10), ev(HOLD, F4, False)])
+
+    def test_repeat_leaves_the_modifiers_at_zero(self):
+        out = self.drive([{"at": 0, "run": {"driver": "key", "key": "F", "mods": ["CTRL"], "repeat": 3}}], 1000)
+        self.assertEqual(out["events"], [ev(0, CTRL, True, META_CTRL), ev(0, F, True, META_CTRL, repeat=3),
+                                         ev(HOLD, F, False, META_CTRL), ev(HOLD, CTRL, False)])
+
+    def test_a_negative_repeat_is_zero(self):
+        out = self.drive([{"at": 0, "run": {"driver": "key", "key": "F4", "repeat": -5}}], 1000)
+        self.assertEqual(out["events"], [ev(0, F4, True), ev(HOLD, F4, False)])
+
+
+def shipped(name):
+    with open(os.path.join(util.MODS, "hotkeys", name + ".json"), encoding="utf-8") as f:
+        return json.load(f)["actions"]
+
+
+class ShippedProfiles(util.TestCase):
+    """The shipped profiles' specs, as the controller sends them (m64hk53)."""
+    setUpClass = classmethod(KeyDrivers.setUpClass.__func__)
+    tearDownClass = classmethod(KeyDrivers.tearDownClass.__func__)
+    classes = None
+
+    def setUp(self):
+        super().setUp()
+        if self.build_error:
+            self.skipTest(self.build_error)
+
+    drive = KeyDrivers.drive
+
+    def test_m64plus_fz_save_load_fast_forward(self):
+        """M64Plus FZ: F2 saves on its down; F4 is sent as a held key (repeat 10), so the hold for
+        functions setting loads at once and only once; F6 is held while fast forward is on."""
+        a = shipped("mupen64plus-fz")
+        out = self.drive([{"at": 0, "run": a["save_state"], "action": "save_state"}], 1000)
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(HOLD, F2, False)])
+        out = self.drive([{"at": 0, "run": a["load_state"], "action": "load_state"}], 1000)
+        self.assertEqual(out["events"], [ev(0, F4, True, repeat=10), ev(HOLD, F4, False)])
+        out = self.drive([{"at": 0, "run": a["fast_forward"], "action": "fast_forward"},
+                          {"at": 2000, "run": a["fast_forward"], "action": "fast_forward"}], 3000)
+        self.assertEqual(out["events"], [ev(0, F6, True), ev(2000, F6, False)])
+
+    def test_scummvm_quick_save_is_alt_9_only(self):
+        """ScummVM matches modifiers exactly (KeyState::hasFlags): Alt alone, no Shift, no Ctrl."""
+        a = shipped("scummvm")
+        out = self.drive([{"at": 0, "run": a["save_state"], "action": "save_state"}], 1000)
+        self.assertEqual(out["events"], [ev(0, ALT, True, META_ALT), ev(0, NINE, True, META_ALT),
+                                         ev(HOLD, NINE, False, META_ALT), ev(HOLD, ALT, False)])
+
+    def test_scummvm_quick_load_is_ctrl_9_only(self):
+        a = shipped("scummvm")
+        out = self.drive([{"at": 0, "run": a["load_state"], "action": "load_state"}], 1000)
+        self.assertEqual(out["events"], [ev(0, CTRL, True, META_CTRL), ev(0, NINE, True, META_CTRL),
+                                         ev(HOLD, NINE, False, META_CTRL), ev(HOLD, CTRL, False)])

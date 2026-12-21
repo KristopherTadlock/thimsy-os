@@ -44,7 +44,7 @@ const std::vector<Row> kRows = {
     // Required
     {"ps2", SEC_REQUIRED, true, "PlayStation 2", "ARMSX2", "", "Any other PS2 BIOS that ARMSX2 accepts is installed too."},
     {"vita", SEC_REQUIRED, true, "PS Vita", "Vita3K", "", "Free download from Sony, any version 3.60 or later."},
-    {"saturn", SEC_REQUIRED, true, "Saturn", "Beetle Saturn", "", "Beetle Saturn needs the BIOS of the game's region."},
+    {"saturn", SEC_REQUIRED, true, "Saturn", "Beetle Saturn, YabaSanshiro 2", "", "Beetle Saturn needs the BIOS of the game's region."},
     {"3do", SEC_REQUIRED, true, "3DO", "Opera", "", ""},
     {"lynx", SEC_REQUIRED, false, "Atari Lynx", "Beetle Lynx", "", ""},
     {"coleco", SEC_REQUIRED, false, "ColecoVision", "GearColeco", "", ""},
@@ -138,11 +138,14 @@ const std::vector<File> kFiles = {
     File{"vita", "PSVUPDAT.PUP", "System software", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
     File{"vita", "PSP2UPDAT.PUP", "Font package", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
 
-    // Saturn: Beetle Saturn reads sega_101.bin (Japan) and mpr-17933.bin (USA, Europe). saturn_bios.bin
-    // (Japan v1.00) was the YabaSanshiro core's file; it is still copied for Japan, as a spare name.
-    F("saturn", "mpr-17933.bin", "USA / Europe", 524288, "faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3", "3240872c70984b6cbfda1586cab68dbe", REC_USA | REC_EUR, RA("")),
-    F("saturn", "sega_101.bin", "Japan", 524288, "df94c5b4d47eb3cc404d88b33a8fda237eaf4720", "85ec9ca47d8f6807718151cbcca8b964", REC_JPN, RA("")),
-    F("saturn", "saturn_bios.bin", "Japan v1.00", 524288, "2b8cb4f87580683eb4d760e4ed210813d667f0a2", "af5828fdff51384f99b3c4926be27762", 0, RA("", SLOTF_SATURN_SEL)),
+    // Saturn: Beetle Saturn reads sega_101.bin (Japan) and mpr-17933.bin (USA, Europe) in RetroArch's
+    // system folder. YabaSanshiro 2 reads one BIOS file of its own, from its app folder (files/bios,
+    // under any name; its setting names the one it uses), so each file goes there too, and the setting
+    // follows (the worker's step 5). saturn_bios.bin (Japan v1.00) was the YabaSanshiro core's file; it is
+    // still copied for Japan, as a spare name, and YabaSanshiro 2 takes it when it is all there is.
+    F("saturn", "mpr-17933.bin", "USA / Europe", 524288, "faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3", "3240872c70984b6cbfda1586cab68dbe", REC_USA | REC_EUR, RA(""), S(SLOT_YABA2, "", SLOTF_SELECT)),
+    F("saturn", "sega_101.bin", "Japan", 524288, "df94c5b4d47eb3cc404d88b33a8fda237eaf4720", "85ec9ca47d8f6807718151cbcca8b964", REC_JPN, RA(""), S(SLOT_YABA2, "", SLOTF_SELECT)),
+    F("saturn", "saturn_bios.bin", "Japan v1.00", 524288, "2b8cb4f87580683eb4d760e4ed210813d667f0a2", "af5828fdff51384f99b3c4926be27762", 0, RA("", SLOTF_SATURN_SEL), S(SLOT_YABA2, "", SLOTF_SATURN_SEL | SLOTF_SELECT)),
 
     F("lynx", "lynxboot.img", "", 512, "e4ed47fae31693e016b081c6bda48da5b70d7ccb", "fcd403db69f54290b51035d82f835e7b", REC_ALL, RA("")),
     F("coleco", "colecovision.rom", "", 8192, "45bedc4cbdeac66c7df59e9e599195c778d86a92", "2c66f5911e5b42b8ebe113403548eee7", REC_ALL, RA("")),
@@ -870,6 +873,7 @@ const char* slotPackage(int kind) {
         case SLOT_SEEDLESSDS: return "com.seedlessds.app";
         case SLOT_MAME4DROID: return "com.seleuco.mame4d2024";
         case SLOT_HAKUX_C: return "com.rfandango.haku_x";
+        case SLOT_YABA2: return "org.devmiyax.yabasanshioro2";
         default: return "";
     }
 }
@@ -891,6 +895,7 @@ const char* slotAppName(int kind) {
         case SLOT_SEEDLESSDS: return "SeedlessDS";
         case SLOT_MAME4DROID: return "MAME4droid 2024";
         case SLOT_HAKUX_C: return "hakuX";
+        case SLOT_YABA2: return "YabaSanshiro 2";
         default: return "";
     }
 }
@@ -913,6 +918,7 @@ const char* slotWhere(int kind) {
         case SLOT_SEEDLESSDS: return "SeedlessDS's app folder, files/SeedlessDS/system";
         case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
         case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
+        case SLOT_YABA2: return "YabaSanshiro 2's app folder, files/bios (and its BIOS setting)";
         default: return "";
     }
 }
@@ -934,6 +940,7 @@ const char* slotWhereMoved(int kind) {
         case SLOT_SEEDLESSDS: return "unchanged";
         case SLOT_MAME4DROID: return "unchanged";
         case SLOT_HAKUX_C: return "unchanged";   // hakuX's hard disk stays on internal storage (hakuxhdd-1)
+        case SLOT_YABA2: return "unchanged";
         default: return "";
     }
 }

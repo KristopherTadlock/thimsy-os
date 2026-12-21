@@ -14,7 +14,7 @@ import java.lang.reflect.Method;
  * prints what it injected. Reads a script on stdin, {"steps": [{"at": ms, "run": {driver spec},
  * "action": name} | {"at": ms, "reset": true} | {"at": ms, "front": bool, "launch": id, "pkg":
  * name} (the host from then on: the app in front, the launch running, the foreground package), ...],
- * "until": ms}, and prints {"events": [{"at", "key", "down", "meta"}, ...]}.
+ * "until": ms}, and prints {"events": [{"at", "key", "down", "meta", "repeat"}, ...]}.
  */
 public final class HotkeyControllerCheck {
     static final class FakeHost implements ThimsyHotkeyController.Host {
@@ -81,6 +81,7 @@ public final class HotkeyControllerCheck {
             o.put("key", e[1]);
             o.put("down", e[2] == 0);
             o.put("meta", e[3]);
+            o.put("repeat", e[4]);
             events.put(o);
         }
         JSONObject out = new JSONObject();

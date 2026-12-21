@@ -499,7 +499,9 @@ void NanoMenu::esdeApplySettingsTheme() {
     if (!mEsdeTheme && !mEsdeSettingsMinima) return;
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.esde.settingstheme", v, "xmb");
-    const bool want = !strcmp(v, "minima") && !mPs3Stack.empty();
+    // The search view is never lent to Minima: it draws the same from the platform list and from Game
+    // Options (item searchui52), so the ES-DE home keeps its own theme while the search is open.
+    const bool want = !strcmp(v, "minima") && !mPs3Stack.empty() && !mGSearchActive;
     if (want == mEsdeSettingsMinima) return;
     mEsdeSettingsMinima = want;
     mEsdeTheme = !want;

@@ -69,6 +69,20 @@ public final class GammaosMonitorAudioCheck {
         check("monitor to junk", false, GammaosMonitorAudio.changed("monitor", "junk"));
         check("speakers to speakers", false, GammaosMonitorAudio.changed("speakers", "speakers"));
 
+        // dock53: the kernel's evidence does not stand for a monitor the display service removed as gone
+        // (its dock pulled while the Cube slept; extcon and the connector stayed "connected"), so its
+        // audio device is unregistered and no sound opens DisplayPort audio on a powered-down controller.
+        check("ghost prop (LocalDisplayAdapter's GHOST_PROP)", "sys.gammaos.dock.ghost",
+                GammaosMonitorAudio.GHOST_PROP);
+        check("evidence, no ghost", true, GammaosMonitorAudio.present(true, ""));
+        check("evidence, ghost unset", true, GammaosMonitorAudio.present(true, null));
+        check("evidence, blank ghost", true, GammaosMonitorAudio.present(true, "  "));
+        check("evidence, the monitor removed as gone", false,
+                GammaosMonitorAudio.present(true, "4619827259835644672"));
+        check("no evidence, no ghost", false, GammaosMonitorAudio.present(false, ""));
+        check("removed as gone: never registered whatever the setting", false,
+                GammaosMonitorAudio.register(GammaosMonitorAudio.present(true, "1"), "monitor"));
+
         if (sFailures > 0) {
             System.out.println("GammaosMonitorAudioCheck: " + sFailures + " failed");
             System.exit(1);

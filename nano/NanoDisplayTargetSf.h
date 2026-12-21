@@ -50,14 +50,22 @@ inline std::vector<Display> sfDisplays(const std::vector<PhysicalDisplayId>& ids
     std::vector<Display> out;
     const bool connected = monitorConnected();
     const bool dual = twoPanels();
+    char ghostProp[PROPERTY_VALUE_MAX] = {};
+    property_get(kDockGhostProp, ghostProp, "");
     for (const PhysicalDisplayId& id : ids) {
         Display d;
         d.id = id.value;
         d.port = static_cast<int>(id.getPort());
         ui::StaticDisplayInfo info;
         const bool known = SurfaceComposerClient::getStaticDisplayInfo(id.value, &info) == NO_ERROR;
-        d.internal = !(known && isMonitor(info.connectionType != ui::DisplayConnectionType::Internal,
-                                          connected, info.deviceProductInfo.has_value(), dual));
+        const bool external = known && info.connectionType != ui::DisplayConnectionType::Internal;
+        const bool hasInfo = known && info.deviceProductInfo.has_value();
+        // A monitor unplugged while the device slept is listed until SurfaceFlinger hears of it after
+        // the wake: its connector already reads disconnected (isGhostMonitor).
+        // One system_server removed (its dock went while the Cube slept) still reads connected: it is
+        // named in kDockGhostProp (review 52).
+        d.ghost = isGhostMonitor(external, connected, hasInfo, dual) || (external && ghostNamed(ghostProp, id.value));
+        d.internal = !(known && isMonitor(external, connected, hasInfo, dual)) && !d.ghost;
         if (const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(id)) {
             ui::DisplayState state;
             if (SurfaceComposerClient::getDisplayState(token, &state) == NO_ERROR) {
@@ -74,7 +82,7 @@ inline std::vector<Display> sfDisplays(const std::vector<PhysicalDisplayId>& ids
 // not merely a connector reading connected.
 inline bool monitorListed() {
     for (const Display& d : sfDisplays(SurfaceComposerClient::getPhysicalDisplayIds()))
-        if (!d.internal) return true;
+        if (!d.internal && !d.ghost) return true;
     return false;
 }
 

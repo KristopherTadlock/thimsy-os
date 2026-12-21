@@ -3,6 +3,7 @@ import json
 import os
 
 from tests import util
+from tests.unit import test_nano_units as units
 
 cba = util.load_script("check_buttonmap_assets")
 
@@ -215,3 +216,166 @@ class Build(util.TestCase):
         at = text.index(call)
         self.assertGreater(at, text.index('python3 -I "$ROOT/scripts/check_image_files.py" "$system"'))
         self.assertLess(at, text.index('python3 -I "$ROOT/scripts/lptool.py" replace "$super" system_a "$system"'))
+
+
+def drawing(anchors, w=1000, h=500):
+    """A drawing for the callout checks: ANCHORS as (id, x, y, r, side, label point, kind)."""
+    return {"viewBox": [0, 0, w, h], "labelMode": "fixed",
+            "anchors": [{"id": i, "name": i, "kind": k, "x": x, "y": y, "r": r, "side": side, "label": list(lab)}
+                        for i, x, y, r, side, lab, k in anchors]}
+
+
+def chip(a, x, y, cw=60, ch=30):
+    lab = cba.Lab(a, a["id"], cw, ch, 2)
+    lab.x, lab.y = x, y
+    return lab
+
+
+class Callouts(util.TestCase):
+    """--callouts (the owner's 3DS map, 2026-12-16: "unreadable"): crossing leaders, overlapping chips,
+    a leader over another control, chips sent off the drawing; and the layout steps that avoid them."""
+
+    @classmethod
+    def setUpClass(cls):
+        text = units.nano_sources(["ps3xmb/controllers/controllers.json"], util.thimsy_patch(text=True))[0]
+        cls.catalog = json.loads(text) if text else None
+
+    def test_segments_cross(self):
+        self.assertTrue(cba.segs_cross((0, 0), (10, 10), (0, 10), (10, 0)))
+        self.assertFalse(cba.segs_cross((0, 0), (10, 0), (0, 5), (10, 5)))        # parallel
+        self.assertFalse(cba.segs_cross((0, 0), (10, 10), (10, 10), (20, 0)))     # a shared end
+        self.assertFalse(cba.segs_cross((0, 0), (4, 4), (6, 6), (10, 0)))         # apart
+
+    def test_crossing_leaders_and_overlapping_chips(self):
+        """Two east chips whose lines cross, and two chips on top of each other, are reported."""
+        d = drawing([("btn-a", 800, 100, 20, "e", (1040, 100), "button"),
+                     ("btn-b", 700, 300, 20, "e", (1040, 300), "button")])
+        a, b = d["anchors"]
+        crossed = [chip(a, 1040, 285), chip(b, 1040, 85)]   # A's chip low, B's high: the lines cross
+        self.assertIn("the leaders of btn-a and btn-b cross", cba.placed_problems(d, crossed, [], 1.0, False))
+        piled = [chip(a, 1040, 85), chip(b, 1060, 100)]
+        self.assertIn("the chips of btn-a and btn-b overlap", cba.placed_problems(d, piled, [], 1.0, False))
+        self.assertEqual([], cba.placed_problems(d, [chip(a, 1040, 85), chip(b, 1040, 285)], [], 1.0, False))
+
+    def test_leader_over_a_control(self):
+        """A line across another button reads as pointing at it: through its middle always, through the
+        rest of its circle without labels (review 2026-12-16: half the radius let Y's line cut X), a
+        control with no chip too; a chip sent to the strip is reported only without labels."""
+        d = drawing([("btn-y", 600, 200, 30, "e", (1040, 200), "button"),
+                     ("btn-a", 800, 200, 30, "e", (1040, 260), "button")])
+        y, a = d["anchors"]
+        labs = [chip(y, 1040, 185), chip(a, 1040, 245)]
+        self.assertIn("the leader of btn-y runs over btn-a", cba.placed_problems(d, labs, [], 1.0, False))
+        self.assertIn("the leader of btn-y runs over btn-a", cba.placed_problems(d, labs, [], 1.0, True))
+        # Y's line 21 px from A's centre (0.71 of its radius), A with no chip: over it without labels only.
+        grazing = [chip(y, 1040, 232)]
+        self.assertIn("the leader of btn-y runs over btn-a", cba.placed_problems(d, grazing, [], 1.0, False))
+        self.assertNotIn("the leader of btn-y runs over btn-a", cba.placed_problems(d, grazing, [], 1.0, True))
+        self.assertEqual(["btn-a leaves the drawing (the strip under it)"],
+                         cba.placed_problems(d, labs[:1], labs[1:], 1.0, False)[:1])
+        self.assertNotIn("btn-a leaves the drawing (the strip under it)",
+                         cba.placed_problems(d, labs[:1], labs[1:], 1.0, True))
+
+    def test_keypad_key_over_one_key(self):
+        """A number keypad's middle keys are reached over one neighbour, not two (the Jaguar's 5 and 6)."""
+        d = drawing([("key-1", 200, 200, 30, "e", (1040, 200), "key"),
+                     ("key-2", 400, 200, 30, "e", (1040, 260), "key"),
+                     ("key-3", 600, 200, 30, "e", (1040, 320), "key")])
+        k1, k2, k3 = d["anchors"]
+        bad = cba.placed_problems(d, [chip(k1, 1040, 185)], [], 1.0, False)
+        self.assertNotIn("the leader of key-1 runs over key-2", bad)
+        self.assertIn("the leader of key-1 runs over key-3", bad)
+        self.assertEqual([], cba.placed_problems(d, [chip(k2, 1040, 185)], [], 1.0, False))
+
+    def test_dpad_arrows_are_one_control(self):
+        """A stick's right arrow labelled from the west runs over its left arrow: one control."""
+        d = drawing([("dpad-left", 200, 200, 30, "w", (-40, 200), "dpad-dir"),
+                     ("dpad-right", 300, 200, 30, "w", (-40, 200), "dpad-dir")])
+        right = d["anchors"][1]
+        self.assertEqual([], cba.placed_problems(d, [chip(right, -100, 185)], [], 1.0, False))
+
+    def test_shoulders_leave_before_face_buttons(self):
+        """Which chip goes to the strip first: system buttons, L3/R3, shoulders, then the rest (review
+        2026-12-16: the Switch's B went before its shoulders)."""
+        order = [cba.prio_of({"id": i, "kind": k}) for i, k in
+                 (("btn-start", "button"), ("btn-l3", "button"), ("btn-zl", "shoulder"), ("btn-z", "trigger"),
+                  ("btn-b", "button"), ("stick-r", "stick"))]
+        self.assertEqual([0, 1, 2, 2, 3, 3], order)
+
+    def test_chips_trade_places_to_uncross(self):
+        """The art's label points in the wrong order: the layout gives the chips the other places."""
+        d = drawing([("btn-a", 800, 100, 20, "e", (1040, 300), "button"),
+                     ("btn-b", 700, 300, 20, "e", (1040, 100), "button")])
+        labs = [cba.Lab(a, a["id"], 60, 30, 2) for a in d["anchors"]]
+        cba.place(labs, d, 1.0, 3, True)
+        self.assertLess(labs[0].y, labs[1].y)
+        self.assertEqual([], cba.placed_problems(d, labs, [], 1.0, False))
+
+    def test_column_kept_beside_the_drawing(self):
+        """A column that would hang below the drawing is moved up (the 3DS's last chips hung below)."""
+        d = drawing([("btn-%d" % i, 900, 400 + 20 * i, 5, "e", (1040, 400 + 20 * i), "button") for i in range(5)])
+        labs = [cba.Lab(a, a["id"], 60, 30, 2) for a in d["anchors"]]
+        cba.place(labs, d, 1.0, 3, True)
+        self.assertLessEqual(max(l.y + l.ch for l in labs), 500)
+        self.assertEqual(sorted(labs, key=lambda l: l.a["y"]), sorted(labs, key=lambda l: l.y))
+
+    def test_chip_label_shortened_to_fit(self):
+        self.assertEqual("B", cba.chip_text("B", "", 24, 100, 10))
+        self.assertEqual("B \u00b7 Jump", cba.chip_text("B", "Jump", 24, 400, 10))
+        text = cba.chip_text("Right stick", "Swap weapon", 24, 260, 10)
+        self.assertTrue(text.startswith("Right stick \u00b7 ") and text.endswith("\u2026"), text)
+        self.assertLessEqual(cba.text_w(text, 24) + 20, 260)
+        self.assertEqual("Right stick \u00b7 Swap\u2026", cba.chip_text("Right stick", "Swap weapon", 24, 50, 10))
+
+    def shipped(self):
+        if self.catalog is None:
+            self.skipTest("the patch has no controllers.json")
+        return self.catalog
+
+    def test_n3ds_has_nothing_under_it(self):
+        """The owner's 3DS: the Touch screen and Home beside the drawing, the shoulders, X, Y and the
+        C-Stick above it, A and B on the right; no chip below."""
+        sides = {a["id"]: a["side"] for a in self.shipped()["drawings"]["n3ds"]["anchors"]}
+        self.assertNotIn("s", sides.values())
+        self.assertEqual("w", sides["touch"])
+        self.assertEqual("w", sides["btn-home"])
+        for i in ("btn-l", "btn-zl", "btn-zr", "btn-r", "stick-r", "btn-x", "btn-y"):
+            self.assertEqual("n", sides[i], i)
+        self.assertEqual("e", sides["btn-a"])
+        self.assertEqual("e", sides["btn-b"])
+
+    def test_shipped_drawings(self):
+        """Every drawing at every size: no crossing leaders, no overlapping chips; the drawings the
+        owner's games use readable by every rule."""
+        cat = self.shipped()
+        bad = cba.callouts(json.dumps(cat))
+        self.assertEqual([], [b for b in bad if " cross" in b or " overlap" in b])
+        readable = ("n3ds", "nds", "wii", "wii_remote", "wii_sideways", "wii_classic", "gamecube", "dualshock",
+                    "psp", "n64", "saturn", "dreamcast", "snes", "megadrive", "modern", "xbox", "arcade1",
+                    "arcade2", "arcade3", "arcade4", "arcade6", "neogeo")
+        # The Wii Classic's L over ZL with labels on the Cube is an accepted exception of the layout test
+        # (kCalloutExceptions); the Mega Drive's X with labels and the DualShock's Square (a graze in the
+        # layout test, kGrazes) on three monitors are the model's guessed widths (the layout test, with
+        # the real font, passes them).
+        known = ("wii_classic 720x720 24px labelled: the leader of btn-l runs over btn-zl",
+                 "megadrive 720x720 24px labelled: the leader of btn-x runs over dpad-down") + tuple(
+            "dualshock %s: the leader of btn-square runs over btn-cross" % s
+            for s in ("960x544 18px", "1280x720 24px", "1920x1080 36px"))
+        self.assertEqual([], [b for b in bad if b.split(" ")[0] in readable and b not in known])
+
+    def test_usage(self):
+        proc = util.run_script("check_buttonmap_assets", "--callouts", self.write("c.json", json.dumps(
+            {"drawings": {"x": drawing([("btn-a", 800, 100, 20, "e", (1040, 100), "button")])}})))
+        self.assertOk(proc)
+        self.assertIn("every drawing's callouts are readable", proc.stdout)
+
+    def test_approximate_findings_do_not_fail(self):
+        """A line over a button (a guess, from guessed text widths) is listed and exits 0; crossing
+        leaders fail."""
+        over = drawing([("btn-y", 600, 200, 30, "e", (1040, 200), "button"),
+                        ("btn-a", 800, 200, 30, "w", (-40, 200), "button")])
+        proc = util.run_script("check_buttonmap_assets", "--callouts", self.write("o.json", json.dumps(
+            {"drawings": {"x": over}})))
+        self.assertOk(proc)
+        self.assertIn("approximate", proc.stdout)
+        self.assertIn("the leader of btn-y runs over btn-a", proc.stdout)

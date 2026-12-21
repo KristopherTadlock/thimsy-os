@@ -237,7 +237,7 @@ class Decisions(util.TestCase):
         javac, java = util.java_tools()
         if not (javac and java):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
-        owner = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), REL_OWNER)
+        owner = arrangement.new_file(util.thimsy_patch(text=True), REL_OWNER)
         self.assertIsNotNone(owner, f"the patch doesn't create {REL_OWNER}")
         work = tempfile.mkdtemp(prefix="thimsy-imeowner-")
         try:

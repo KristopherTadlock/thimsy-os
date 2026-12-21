@@ -633,7 +633,7 @@ class Vocabulary(util.TestCase):
     ps3xmb/buttonmap/arcade_terms.txt (each in uiStrings(), NanoButtonMapReaders_test)."""
 
     def test_terms_file_matches_the_tables(self):
-        patch = util.slurp(os.path.join(util.ROOT, "patches", "thimsy", "0001-thimsy.patch"), text=True)
+        patch = util.thimsy_patch(text=True)
         head = "diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt "
         start = patch.index(head)
         end = patch.find("\ndiff --git ", start + 1)

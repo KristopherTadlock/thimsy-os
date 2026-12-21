@@ -136,6 +136,17 @@ TEST(DisplayRouteRule, TheFirstConnectedInDeviceJsonOrder) {
     EXPECT_TRUE(chooseDisplayRoute(f).hdmi);   // HDMI-A-1 still connected
 }
 
+TEST(DisplayRouteRule, ConnectedListedIsTheFactsInDeviceJsonOrder) {
+    DisplayFacts f;
+    f.listed = {{"DP-1", "dp"}, {"HDMI-A-1", "hdmi"}};
+    f.connected["HDMI-A-1"] = true;
+    f.connected["DP-1"] = true;
+    f.connected["DSI-1"] = true;   // a panel is not a listed output
+    EXPECT_EQ(chooseDisplayRoute(f).connectedListed, (std::vector<std::string>{"DP-1", "HDMI-A-1"}));
+    f.connected["DP-1"] = false;
+    EXPECT_EQ(chooseDisplayRoute(f).connectedListed, (std::vector<std::string>{"HDMI-A-1"}));
+}
+
 TEST(DisplayRouteRule, ThePanelForADockNotice) {
     DisplayFacts f = arcFacts(true);
     f.panelNotice = true;
@@ -315,6 +326,8 @@ class DisplayRouteModuleTest : public testing::Test {
 
 TEST_F(DisplayRouteModuleTest, PublishesAtStart) {
     start();
+    // The DRM facts for Nano's ghost-on-wake rule (SYNC54 slice 6): "-" for none connected.
+    EXPECT_EQ(key("sys.thimsy.display.connected"), "-");
     EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
     EXPECT_EQ(key("sys.thimsy.display.docked"), "0");
     EXPECT_EQ(key("sys.thimsy.display.hdmi"), "0");
@@ -329,6 +342,7 @@ TEST_F(DisplayRouteModuleTest, BootedDocked) {
     EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
     EXPECT_EQ(key("sys.thimsy.display.docked"), "1");
     EXPECT_EQ(key("sys.thimsy.display.hdmi"), "1");
+    EXPECT_EQ(key("sys.thimsy.display.connected"), "HDMI-A-1");
     // Nano starts after the module and reads the output itself: no restart.
     nanoShows("HDMI-A-1");
     EXPECT_TRUE(services.requests.empty());

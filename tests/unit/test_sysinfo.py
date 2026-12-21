@@ -49,7 +49,7 @@ class Wiring(dual.Sections):
         """A on the row is a data leaf with action 1 and nothing catches it before openPs3Dialog: no settings
         binding and no label branch of the PS3_DATA_LEAF dispatch is named System Information, and
         openPs3Dialog sends that name to buildSysInfoBody. The whole file is only in an AOSP tree."""
-        text = arrangement.shipped_text(util.slurp(units.PATCH, text=True), MENU)
+        text = arrangement.shipped_text(util.thimsy_patch(text=True), MENU)
         if text is None:
             self.skipTest(f"NanoMenuPS3Menu.cpp is only whole in an AOSP tree, and there is none at {util.AOSP}")
         start = text.index("static const Ps3SettingBinding kPs3Bindings[] = {")
@@ -85,7 +85,7 @@ class Wiring(dual.Sections):
 
     def test_every_language_has_the_page_strings(self):
         """The row, the heading and the commit line are translated (they were before; this keeps them)."""
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         for lang in rescue.LANGUAGES:
             text = arrangement.shipped_text(patch, f"{NANO}/ps3xmb/i18n/{lang}.json")
             if text is None:

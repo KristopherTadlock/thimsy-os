@@ -26,8 +26,8 @@ DEVICE_D = LINUX / "schema" / "device.d"
 MOVED = ("pad", "panel", "audio", "power", "leds")
 STUBS = ("fan", "sensors", "slide", "usb", "outputs", "gpu", "panels")
 # Stubs their packages have filled; test_<package>.py checks each (fan: test_session_sys.py;
-# usb: test_mtp.py).
-FILLED = ("fan", "usb")
+# usb: test_mtp.py; sensors: test_iio_accel.py).
+FILLED = ("fan", "usb", "sensors")
 
 
 class DeviceSchemaBlocks(unittest.TestCase):

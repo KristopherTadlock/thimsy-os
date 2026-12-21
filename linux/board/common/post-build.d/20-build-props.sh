@@ -1,6 +1,7 @@
 #!/bin/sh
 # 20-build-props.sh TARGET_DIR: /usr/share/thimsy/build.props, the build's
-# ro.* properties ("thimsy-prop boot" reads them; IMPLEMENTATION B.3).
+# ro.* properties ("thimsy-prop boot" reads them; IMPLEMENTATION B.3), and
+# /etc/os-release naming Thimsy (below).
 # SPDX-License-Identifier: MIT
 #
 # Reproducible: the date is SOURCE_DATE_EPOCH's when set (Buildroot sets it
@@ -29,6 +30,19 @@
 #                        without either
 # ro.thimsy.build.type is "release" when root login is off and there is no
 # serial getty (the release fragment, decision I37), else "dev".
+#
+# /etc/os-release: Buildroot writes its own (NAME=Buildroot, ID=buildroot,
+# its VERSION_ID), and nothing in the fragments can name the system instead,
+# so it is rewritten here, where ro.thimsy.version is already worked out:
+# NAME="Thimsy", ID=thimsy and VERSION/VERSION_ID/PRETTY_NAME from that
+# version (docs/linux/research/portmaster.md 3.3). PortMaster's
+# device_info.txt takes CFW_NAME from the first of OS_NAME, NAME and ID and
+# CFW_VERSION from OS_VERSION, then VERSION_ID, so OS_NAME and OS_VERSION
+# are dropped rather than left to shadow Thimsy's; any other line Buildroot
+# or a package put there is kept. The file lives at /usr/lib/os-release with
+# /etc/os-release a link to it (the usual layout, and the one place both
+# readers look), whichever of the two Buildroot made: writing through a
+# link Buildroot left could follow an absolute one onto the build host.
 set -eu
 
 target=${1:?usage: 20-build-props.sh TARGET_DIR}
@@ -147,4 +161,59 @@ tmp=$out.tmp
 } > "$tmp"
 mv "$tmp" "$out"
 chmod 0644 "$out"
+
+# /etc/os-release (see the header): Thimsy's name and version over
+# Buildroot's, its other lines kept. The version is quoted, with the
+# characters a shell would act on escaped: control.txt sources this file,
+# and THIMSY_OS_VERSION is the builder's to choose. A newline in it would
+# still break out of the quoting into a line of its own, so the version
+# must be printable ASCII, as a version is.
+case $os_version in
+*[!\ -~]*)
+	echo "20-build-props.sh: the version must be printable ASCII: \"$os_version\"" >&2
+	exit 1
+	;;
+esac
+os_version_q=$(printf '%s' "$os_version" |
+	sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g')
+etc_os=$target/etc/os-release
+lib_os=$target/usr/lib/os-release
+# The lines to keep come from whichever file is really there. A link is
+# never read through either: an absolute one (Buildroot's /etc/os-release
+# -> /usr/lib/os-release) names the build host's file from here, and its
+# lines would leak into the image in place of the target's own.
+keep_from=
+if [ -f "$etc_os" ] && [ ! -L "$etc_os" ]; then
+	keep_from=$etc_os
+elif [ -f "$lib_os" ] && [ ! -L "$lib_os" ]; then
+	keep_from=$lib_os
+fi
+mkdir -p "$target/etc" "$target/usr/lib"
+for os_path in "$etc_os" "$lib_os"; do
+	if [ -d "$os_path" ] && [ ! -L "$os_path" ]; then
+		echo "20-build-props.sh: $os_path is a folder, not os-release" >&2
+		exit 1
+	fi
+done
+tmp=$lib_os.tmp
+rm -f "$tmp"   # never write through a link left under the temporary name
+{
+	echo 'NAME="Thimsy"'
+	echo 'ID=thimsy'
+	echo "VERSION=\"$os_version_q\""
+	echo "VERSION_ID=\"$os_version_q\""
+	echo "PRETTY_NAME=\"Thimsy $os_version_q\""
+	if [ -n "$keep_from" ]; then
+		# grep's 1 is "no line kept", not a failure to read. The tab is a
+		# literal one: in a bracket expression \t is backslash or t, not tab,
+		# so a tab-indented NAME= would survive and override Thimsy's.
+		tab=$(printf '\t')
+		grep -a -v -E "^[ $tab]*(export[ $tab]+)?(OS_NAME|OS_VERSION|NAME|ID|VERSION|VERSION_ID|PRETTY_NAME)[ $tab]*=" \
+			"$keep_from" || [ $? -eq 1 ]
+	fi
+} > "$tmp"
+mv "$tmp" "$lib_os"
+chmod 0644 "$lib_os"
+ln -sfn ../usr/lib/os-release "$etc_os"
+
 echo "build.props: $version ($build_type, $build_target; Thimsy $os_version${release:+ $release}${android_commit:+, commit $android_commit})"

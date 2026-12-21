@@ -9,6 +9,8 @@
       "file": "/storage/.config/retroarch/retroarch.cfg",
       "format": "retroarch_cfg",
       "mode": "add",
+      "mkdir": true,
+      "template": "# Thimsy's hotkey binds, made before the first game (SYNC54 slice 3).\n",
       "values": {
         "input_save_state": "f2",
         "input_load_state": "f4",

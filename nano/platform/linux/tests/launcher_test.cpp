@@ -1437,6 +1437,35 @@ TEST_F(LauncherTest, DualScreenFactsFollowTheMainScreen) {
     EXPECT_EQ(f.output, "HDMI-A-1");
 }
 
+// A launch while a Main Screen trial is open: main_now reads "panel" and the output is the
+// panel, but the trial was never kept (persist.gammaos.display.main is not "panel"), so the
+// session leases the game the monitor -- the second screen -- and the launch is the monitor's.
+TEST_F(LauncherTest, ALaunchDuringAMainScreenTrialIsTheMonitors) {
+    property_set("ro.thimsy.device.panel.rotation", "90");
+    property_set("sys.thimsy.display.docked", "0");
+    property_set("sys.gammaos.display.main_now", "panel");
+    property_set("sys.thimsy.display.output", "panel");
+    property_set("sys.thimsy.display.second", "HDMI-A-1");
+    property_set("persist.gammaos.display.main", "");
+    GameFacts f = nanolinux::launcher::gameFactsNow();
+    EXPECT_TRUE(f.dualMonitor);
+    EXPECT_EQ(f.output, "HDMI-A-1");
+    EXPECT_TRUE(nanolinux::launcher::onMonitor(f));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 0);
+    // Kept: the panel really is the main screen, and the launch is its.
+    property_set("persist.gammaos.display.main", "panel");
+    f = nanolinux::launcher::gameFactsNow();
+    EXPECT_FALSE(f.dualMonitor);
+    EXPECT_EQ(f.output, "");
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+    // A trial with no second screen named is no monitor to launch on.
+    property_set("persist.gammaos.display.main", "");
+    property_set("sys.thimsy.display.second", "");
+    f = nanolinux::launcher::gameFactsNow();
+    EXPECT_FALSE(f.dualMonitor);
+    EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
+}
+
 // RA-PADS: RetroArch's ports from padd's players, by their event nodes' order (check C-7), and
 // each player's device reserved as preferred.
 TEST(LauncherPads, PortsFromPaddsPlayers) {
@@ -1482,7 +1511,11 @@ TEST(LauncherPads, TheAppendConfig) {
     EXPECT_EQ(nanolinux::launcher::retroarchAppend(plan, facts, "/x").find("system_directory"), std::string::npos);
 }
 
-// W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's.
+// W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's. The
+// widget keys are false on a turned picture and true on a turned panel's rotation-0 launch
+// (CU-W40-D2-8), so a turned run's false, saved into retroarch.cfg on exit, does not stay off
+// docked; a landscape panel never had a turned run, so its launches write none of the three and a
+// user's own false stands.
 TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     nanolinux::launcher::LaunchPlan plan;
     plan.retroarch = true;
@@ -1492,39 +1525,64 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
         const std::vector<std::string> l = lines();
         return std::find(l.begin(), l.end(), line) != l.end();
     };
+    auto widgets = [&](const char* value) {
+        // Each key once, with this value: a second line with the other value would
+        // leave which one RetroArch takes to its parser's order.
+        const std::string other = std::string(" = \"") + (std::string(value) == "true" ? "false" : "true") + "\"";
+        const std::string v = std::string(" = \"") + value + "\"";
+        for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
+            EXPECT_TRUE(has(key + v)) << key;
+            EXPECT_FALSE(has(key + other)) << key;
+        }
+    };
     EXPECT_TRUE(has("stdin_cmd_enable = \"true\""));
     EXPECT_TRUE(has("video_driver = \"gl\""));
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));   // a landscape panel keeps RetroArch's own
+    for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
+        EXPECT_FALSE(has(std::string(key) + " = \"true\"")) << key;    // landscape: none written,
+        EXPECT_FALSE(has(std::string(key) + " = \"false\"")) << key;   // a user's own false stands
+    }
     facts.panelRotation = 270;
     EXPECT_TRUE(has("video_rotation = \"3\""));
-    EXPECT_TRUE(has("menu_enable_widgets = \"false\""));
-    EXPECT_TRUE(has("video_font_enable = \"false\""));
-    EXPECT_TRUE(has("input_overlay_enable = \"false\""));
+    widgets("false");
     facts.panelRotation = 90;
     EXPECT_TRUE(has("video_rotation = \"1\""));
-    facts.panelRotation = 45;   // not a quarter turn: none
+    widgets("false");
+    facts.panelRotation = 180;
+    EXPECT_TRUE(has("video_rotation = \"2\""));
+    widgets("false");
+    facts.panelRotation = 45;   // not a quarter turn: none, and no widget keys either
     EXPECT_TRUE(has("video_rotation = \"0\""));
+    EXPECT_FALSE(has("menu_enable_widgets = \"true\""));
+    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));
     facts.panelRotation = 90;
     facts.docked = true;
     facts.output = "HDMI-A-1";   // a monitor is never turned
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    EXPECT_FALSE(has("video_font_enable = \"false\""));
+    widgets("true");   // docked: back on, whatever the panel run saved
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.output.clear();   // docked with no connector named: the panel
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 90);
+    EXPECT_TRUE(has("video_rotation = \"1\""));
+    widgets("false");   // the panel's turn, so off again
+    facts.docked = false;
+    facts.panelRotation = -90;   // not a quarter turn the launcher knows: none, no widget keys
+    EXPECT_TRUE(has("video_rotation = \"0\""));
+    EXPECT_FALSE(has("menu_enable_widgets = \"true\""));
+    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));
     // Dual Screen with the monitor as the main screen (review round 2, M5): the monitor's, not the
     // panel's 90 degrees. With the built-in screen as the main one (no fact set): the panel's.
+    facts.panelRotation = 90;
     facts.docked = false;
     facts.dualMonitor = true;
     facts.output = "HDMI-A-1";
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    EXPECT_FALSE(has("video_font_enable = \"false\""));
+    widgets("true");
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.dualMonitor = false;
     facts.output.clear();
     EXPECT_TRUE(has("video_rotation = \"1\""));
-    EXPECT_TRUE(has("video_font_enable = \"false\""));
+    widgets("false");
 }
 
 // P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.

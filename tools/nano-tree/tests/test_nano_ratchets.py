@@ -274,7 +274,9 @@ SETTINGS_TOOL_CEILINGS = {
     # brightness record went to the ControlCenter seam and Power::mirrorBrightness; the Wi-Fi tile
     # reads wifi_on through the dispatcher since DEVINFO).
     "NanoMenu.cpp": 1,
-    "NanoMenuOverlay.cpp": 6,
+    # NanoMenuOverlay.cpp: 5 since the C1 follow-up (CU-W40-C1-5: the RetroArch launch's
+    # default_input_method read went to the Keyboards seam).
+    "NanoMenuOverlay.cpp": 5,
     # NanoMenuPS3Menu.cpp: 0 since W40-C8 (Time Format through NanoMenu::applyTimeFormat; MENU-A moved
     # Date and Time's auto_time and auto_time_zone to the Clock seam).
     "NanoMenuRender.cpp": 1,

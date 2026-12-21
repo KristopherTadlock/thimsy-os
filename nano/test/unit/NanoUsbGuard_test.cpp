@@ -1050,6 +1050,39 @@ TEST(UsbGuard, ADockOrMonitorChangeIsADisplayChange) {
     EXPECT_TRUE(t.look(false, false, false));
 }
 
+// dockghost52: what Nano tells system_server about the DisplayPort alternate mode.
+TEST(UsbGuard, TheAlternateModeFlagIsPublishedWhenItChanges) {
+    EXPECT_STREQ("sys.gammaos.dock.dpalt", usbguard::kDpAltProp);
+    usbguard::DpAltFlag f;
+    EXPECT_EQ("1@5000", f.look(true, 5000));      // the first look always says it
+    EXPECT_EQ("", f.look(true, 6000));            // unchanged: nothing, the time stays the change's
+    EXPECT_EQ("0@7000", f.look(false, 7000));     // the dock unplugged: when it changed
+    EXPECT_EQ("", f.look(false, 9000));
+    EXPECT_EQ("1@12000", f.look(true, 12000));
+    usbguard::DpAltFlag g;
+    EXPECT_EQ("0@100", g.look(false, 100));       // no monitor at the first look: says 0, not nothing
+    EXPECT_EQ("0@123456789012", usbguard::dpAltValue(false, 123456789012LL));
+    // Review 52: a monitor on the alternate mode is 2, so a dock alone (1) never brings a gone monitor back.
+    usbguard::DpAltFlag m;
+    EXPECT_EQ("1@1000", m.look(true, 1000, false));   // the dock, no monitor
+    EXPECT_EQ("2@2000", m.look(true, 2000, true));    // a monitor plugged into it
+    EXPECT_EQ("", m.look(true, 3000, true));
+    EXPECT_EQ("0@4000", m.look(false, 4000, true));   // a connector still reading connected counts for nothing
+    EXPECT_EQ("2@5000", usbguard::dpAltValue(true, 5000, true));
+    // The dock back with the connector's status still cached as connected (it never read disconnected
+    // since the loss): the dock alone, not a monitor.
+    EXPECT_EQ("1@6000", m.look(true, 6000, true));
+    EXPECT_EQ("", m.look(true, 7000, true));
+    EXPECT_EQ("", m.look(true, 8000, false));          // the connector catches up: still the dock alone
+    EXPECT_EQ("2@9000", m.look(true, 9000, true));     // a monitor plugged in after it read disconnected
+    // A drop with the connector reading disconnected meanwhile (unplugged awake): the monitor counts at once.
+    EXPECT_EQ("0@10000", m.look(false, 10000, false));
+    EXPECT_EQ("2@11000", m.look(true, 11000, true));
+    // A monitor's own standby (its hot-plug line drops, the alternate mode stays): 2 -> 1 -> 2.
+    EXPECT_EQ("1@12000", m.look(true, 12000, false));
+    EXPECT_EQ("2@13000", m.look(true, 13000, true));
+}
+
 TEST(UsbGuard, AControllerWakesADockedCube) {
     constexpr int kEvKey = 1, kEvAbs = 3, kEvRel = 2;
     EXPECT_TRUE(usbguard::dockWakeInput(kEvKey, 0x130, 1, true));    // BTN_SOUTH pressed

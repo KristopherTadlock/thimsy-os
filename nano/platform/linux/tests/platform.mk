@@ -55,8 +55,8 @@ PLAT_TESTS += power_test actions_test  # G7-power
 # PLAT_SRCS_<test>: files of platform/linux; PLAT_NANO_SRCS_<test>: files of nano/.
 PLAT_SRCS_shellgate_test := ShellGate.cpp
 PLAT_SRCS_controlkeys_test := ControlKeys.cpp
-PLAT_SRCS_linuxplatform_test := LinuxPlatform.cpp display/Display.cpp display/PanelOrientation.cpp Launcher.cpp ShellGate.cpp AudioPull.cpp Volumes.cpp
-PLAT_SRCS_display_test := display/Display.cpp display/PanelOrientation.cpp
+PLAT_SRCS_linuxplatform_test := LinuxPlatform.cpp display/Display.cpp display/PanelOrientation.cpp Dock.cpp Launcher.cpp ShellGate.cpp AudioPull.cpp Volumes.cpp
+PLAT_SRCS_display_test := display/Display.cpp display/PanelOrientation.cpp Dock.cpp
 PLAT_SRCS_audiopull_test := AudioPull.cpp
 # The take-ownership request (OA-29) goes through the control keys' request sequence.
 PLAT_SRCS_volumes_test := Volumes.cpp ControlKeys.cpp

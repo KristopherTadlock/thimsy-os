@@ -26,6 +26,8 @@
      "note": "media/0 -> /storage/emulated/0 (S00base)."},
     {"root": "/data/system", "disposition": "link", "linux": "/storage/.config/thimsy/data/system",
      "note": "Nano's state files under their Android names (the plan's 'same file names')."},
+    {"root": "/data/user_de", "disposition": "link", "linux": "/storage/.config/thimsy/data/user_de",
+     "note": "Device-encrypted app folders (NanoDsLayoutApply/NanoProvisionFile recognise them as app-data roots, nano-144): under the /data link on Linux; nothing makes them there."},
     {"root": "/data/user", "disposition": "link", "linux": "/storage/.config/thimsy/data/user",
      "note": "user/0 -> ../data (S00base), as Android's /data/user/0 is /data/data."},
     {"root": "/dev/block", "disposition": "not-reached",

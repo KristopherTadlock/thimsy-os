@@ -5,11 +5,12 @@
 ################################################################################
 
 # Flycast's SDL2 standalone at the Android app's version: mods/10-update-emulators.sh
-# ships Flycast 2.7 (CU-CORES, Q-14). Android starts the Flycast app for
+# ships Flycast 2.7 (CU-CORES, Q-14). Pinned to the v2.7 tag's commit
+# (read 2026-12-20), not the movable tag. Android starts the Flycast app for
 # Dreamcast; Linux had only the libretro core (libretro-flycast), which stays
 # the light default (OA-67). A git site, because GitHub's release tarballs
 # leave out Flycast's submodules (glslang, libchdr, libzip and the rest).
-FLYCAST_VERSION = v2.7
+FLYCAST_VERSION = 5aa091fde632fb332c8d8c34e280d62dc951954c
 FLYCAST_SITE = https://github.com/flyinghead/flycast.git
 FLYCAST_SITE_METHOD = git
 FLYCAST_GIT_SUBMODULES = YES
