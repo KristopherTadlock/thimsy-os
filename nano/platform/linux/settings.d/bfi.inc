@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Black Frame Insertion (parity item 15): only Enable, Mode and Black Floor have a Linux backend
-// (libthimsy-plane's black refreshes). The other 23 BFI keys stay unsupported until GammaOS's
+// (libthimsy-plane's black refreshes). The other 22 BFI keys stay unsupported until GammaOS's
 // SurfaceFlinger source is read; a stored Android value is therefore never half-applied. Every
 // row is behind Cap::Bfi alone (the bfi marker): no refresh check, on any output, as on Android.
 THIMSY_SETTING_IF(Bfi, Prop, "persist.gammaos.bfi.enable", "", AsIs)

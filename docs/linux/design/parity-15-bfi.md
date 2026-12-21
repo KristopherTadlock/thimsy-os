@@ -1,5 +1,5 @@
 # Linux: Black Frame Insertion
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 15 of 20). No code in this PR yet.
+> Part of the Linux parity plan of 2026-12-20 (plan item 15 of 20). Implemented in the same PR (written, uncompiled on the host; CI compiles and runs the host suites); "As built" below records where the code differs from this design and why.
 
 ## Problem
 
@@ -9,7 +9,7 @@ What Android has (nano-144 614ef51b and the shared Nano code):
 
 - Toolbox: one on/off row, "Black Frame Insertion", `persist.gammaos.bfi.enable`, `false:Off,true:On` (`nano/NanoMenuPS3Menu.cpp:10395`).
 - Settings > BFI: 11 rows (`nano/NanoMenuSettingsTree.cpp:324-350`, `gos_bfi`): Enable, Mode (`ctm|gamma|layer`), Preset, Pattern, Black Floor, Polarity Period (ms), Subframe Enable, Subframe Phase Step, Subframe Cadence Min, Seam Brightness, Seam Follow Brightness.
-- Settings > BFI Flip Transition: 15 rows (`:351-380`, `gos_bfi_flip`, all `persist.gammaos.bfi.flip.*`).
+- Settings > BFI Flip Transition: 14 rows (`:351-380`, `gos_bfi_flip`, all `persist.gammaos.bfi.flip.*`).
 - `Cap::Bfi` is true on every firmware device (`nano/platform/firmware/Capabilities.cpp:91`, in the block that returns true at `:112`), with no refresh gate: the rows show on every Android device, whatever its panel.
 - The engine is GammaOS's SurfaceFlinger and CompositionEngine work, which this repository does not carry. Only context lines of it are in nano-144's patch (`patches/thimsy/0001-thimsy.patch`). They show that Android reads the keys on every composite: `Display.cpp` reads `persist.gammaos.bfi.subframe.enable`, `persist.gammaos.bfi.enable` and `persist.gammaos.bfi.mode` inside each composite (patch lines 303502-303504), and `SurfaceFlinger::composite` reads `persist.gammaos.bfi.enable` (line 305251). So a change on Android applies at once, over a running game. The same lines show a mode `re` that Nano's Mode list does not offer.
 
@@ -37,7 +37,7 @@ On every Linux device, a player turns on Black Frame Insertion from the same row
 
 ## Not in scope
 
-- Preset, Pattern and Polarity Period, the three subframe rows, the two seam rows and the fifteen BFI Flip Transition rows. Their meaning is defined by GammaOS's SurfaceFlinger code, which this repository does not carry, so they stay hidden until someone reads that source. This is the one gap from Android in this item.
+- Preset, Pattern and Polarity Period, the three subframe rows, the two seam rows and the fourteen BFI Flip Transition rows. Their meaning is defined by GammaOS's SurfaceFlinger code, which this repository does not carry, so they stay hidden until someone reads that source. This is the one gap from Android in this item.
 - Mode `re`, which the Android engine knows and Nano's list does not offer.
 - A refresh gate, a 2x rule or a photosensitivity warning: Android has none of them.
 - Any change to Android's BFI.
@@ -71,7 +71,7 @@ New `nano/platform/linux/settings.d/bfi.inc`, every row behind `Cap::Bfi`:
 | `bfi.black_floor` | BFI > Black Floor | ported |
 | `bfi.preset`, `bfi.pattern`, `bfi.polarity_period_ms` | BFI | hidden until GammaOS's source is read |
 | `bfi.subframe.*` (3), `bfi.seam_*` (2) | BFI | hidden until GammaOS's source is read |
-| `bfi.flip.*` (15) | BFI Flip Transition | hidden until GammaOS's source is read |
+| `bfi.flip.*` (14) | BFI Flip Transition | hidden until GammaOS's source is read |
 
 A hidden key reads as unsupported, so a value stored on Android is never half-applied. With the pattern unported, the hook uses one pattern: one content refresh, then black refreshes until the next content frame is due, and always at least one black refresh.
 
@@ -140,7 +140,7 @@ A hidden key reads as unsupported, so a value stored on Android is never half-ap
 
 - Settled (owner, 2026-12-20, same as Android): "Always show it". The rows show on every Linux device, including the ARC panel, with no refresh gate, no 2x rule and no warning; the hook inserts black frames on whatever output is active.
 - Settled (owner, 2026-12-20, same as Android): changes apply live over a running game, because Android's SurfaceFlinger reads the keys on every composite (patch lines 303502-303504 and 305251).
-- Settled: Enable, Mode and Black Floor first. The other 23 keys stay hidden until someone reads GammaOS's SurfaceFlinger source, which this repository does not carry; that is the one gap from Android.
+- Settled: Enable, Mode and Black Floor first. The other 22 keys stay hidden until someone reads GammaOS's SurfaceFlinger source, which this repository does not carry; that is the one gap from Android.
 
 None open.
 
@@ -177,8 +177,19 @@ Left to open PRs, with no new PR:
 - Right-stick calibration after the SYNC54 merge: one added commit in the #110 to #113 stack, in which Linux reports the right-stick axes to the shared code (owner's choice, 2026-12-20). Planned, not pushed yet.
 - Saturn (#119), the Linux installer (#115 to #118, #120), the CPU Quick Menu hold and text (#97, #100), auto-rotate (#96).
 
----
-Draft for review: this PR holds only the design doc at `docs/linux/design/parity-15-bfi.md`. Implementation follows once the design is agreed.
+## As built (2026-12-21)
+
+The code follows the design above, with these differences, each for a reason the review of the first implementation found (PR #136):
+
+- **Every flip is held while BFI runs, and the hook's thread alone commits.** The thread waits for each vblank (`drmWaitVBlank`, without the hook's lock) and commits the next refresh right after it, so each commit lands on the next vblank and never on one still pending (a NONBLOCK commit made while another is pending is refused with EBUSY). A cadence kept by `poll()`'s millisecond timeout drifted against the real refresh. The core (`src/core/bfi.c`) decides per vblank; the shell reports what it actually put on screen (`tp_bfi_shown`, `tp_bfi_content_shown` for a frame that passed through, such as a set-CRTC game's), so a refused content commit is tried again at the next vblank and dropped (its event still sent) after two refusals.
+- **Held frames go through the interposers' own frame paths** (`tp_flip_game_frame_locked`, `tp_commit_game_req_locked` in `interpose.c`): the global shader, the turned copy, the plane's rectangle and the menu apply to every frame shown and to no frame dropped.
+- **Pacing.** A held flip's event is synthetic: queued for the first vblank after the flip (where the frame would have shown without BFI) and given by the interposed `drmHandleEvent`. To wake a game blocked in `poll()` on its DRM fd, the hold asks for a vblank event carrying the hook's own cookie (`DRM_VBLANK_EVENT`); `drmHandleEvent` swallows it. The frame itself is then committed with no event. Until the game has called `drmHandleEvent` once (its first frames), a held frame keeps its own event, so a game that reads the fd itself is never sent an event it does not know: it runs at the shown rate (the slowed fallback, logged once). An event owed to a game that calls `drmHandleEvent` and left untaken for 30 refreshes (not 3: a slow frame is not a bypass) turns the same fallback on for the launch, and the events still owed ride on the hook's next commits.
+- **A stalled game** (no flip for two content intervals: paused, loading) has its last frame shown again, then black, as SurfaceFlinger's BFI keeps compositing it, instead of a black screen. While BFI runs, the shader's re-shade of a paused game becomes the frame the next repeat shows, so the thread stays the only committer.
+- **Modes ctm and gamma** need an atomic game (the black refresh and the colour's return are atomic commits); a legacy game gets layer, logged. The content refresh after a ctm or gamma black carries the colour file's CTM and GAMMA_LUT in the same commit as the frame (`tp_colour_add_locked`, a plan kept until the file changes), and turning BFI off puts them back in one commit.
+- **The black buffer** is at least the mode's size and the shown frame's, in the shown frame's format (a legacy flip may not change the format), made again only when too small or of another floor.
+- **Off costs nothing**: the interposers pay one atomic load, `drmHandleEvent` two, the thread is never woken. The menu (`tp_menu_busy` or the CPU Quick Menu between its show and hide; a connected rescue link alone is not a menu) and Dual-Stack Display's stacked view stop BFI (PARITY section 2).
+- **Misses** are refused black commits (3 in a second turn BFI off for the launch); a commit that latches a vblank late is not detected.
+- Host tests: `tests/core_test.c` (`test_bfi`) and `tests/shell_test.c`'s `bfi_*` scenarios over the fake's new vblank clock and events (`fk_crtc_refresh_mhz`, `fk_strict_flips`, `fk_read_events`).
 
 ---
 _Generated by [Claude Code](https://claude.ai/code)_

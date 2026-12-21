@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 // Black Frame Insertion (parity item 15): Enable, Mode and Black Floor are supported with the
-// bfi marker alone, whatever the display reports; the other 23 BFI keys are not.
+// bfi marker alone, whatever the display reports; the other 22 BFI keys are not.
 #include <algorithm>
 #include "Capabilities.h"
 #include "Settings.h"
