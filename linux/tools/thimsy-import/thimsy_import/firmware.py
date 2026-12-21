@@ -34,16 +34,22 @@ ROCKNIX names firmware in these places, all read here and never run:
 
 Without linux-firmware's WHENCE (--linux-firmware DIR or --whence FILE) patterns stay
 patterns, marked "unexpanded"; tools/catalog.py refuses to make a card from one.
+
+The document's "downloads" say where package/thimsy-firmware fetches the bytes (fwinstall.py,
+DECISIONS.md BUILD-14): linux-firmware's tarball from kernel-firmware's PKG_URL with its
+PKG_SHA256, and each ROCKNIX file an entry takes at its commit, with the sum of what was read.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import re
 from collections import OrderedDict
 
+from . import fwinstall
 from .linuxmk import LinuxMk
-from .rocknix import GuardStop, ImportError_
+from .rocknix import GuardStop, ImportError_, normalise_newlines
 
 FORMAT = 2
 KF_NAME = "kernel-firmware"
@@ -73,7 +79,9 @@ class Whence:
 def parse_whence(text: str) -> Whence:
     """Blocks between dashed lines; each File/RawFile/Link takes the block's first
     Licence line. A Link's target is relative to the link's directory, as copy-firmware.sh
-    makes it."""
+    makes it. Names are read as copy-firmware.sh reads them, with the shell's read: a
+    backslash keeps the character after it and is dropped ("Raspberry\\ Pi" is
+    "Raspberry Pi"; BUILD-14)."""
     w = Whence()
     pending: list = []
     licence = None
@@ -91,13 +99,13 @@ def parse_whence(text: str) -> Whence:
             continue
         m = re.match(r"^(File|RawFile):\s*(.+?)\s*$", line)
         if m:
-            pending.append(("file", _unquote(m.group(2)), None))
+            pending.append(("file", _read_unescape(_unquote(m.group(2))), None))
             continue
         m = re.match(r"^Link:\s*(.+?)\s*->\s*(.+?)\s*$", line)
         if m:
-            link = _unquote(m.group(1))
+            link = _read_unescape(_unquote(m.group(1)))
             base = link.rsplit("/", 1)[0] if "/" in link else ""
-            target = _unquote(m.group(2))
+            target = _read_unescape(_unquote(m.group(2)))
             pending.append(("link", link, norm_path(base + "/" + target if base else target)))
             continue
         m = re.match(r"^Licen[cs]e:\s*(.*?)\s*$", line)
@@ -105,6 +113,12 @@ def parse_whence(text: str) -> Whence:
             licence = m.group(1)
     flush()
     return w
+
+
+def _read_unescape(s: str) -> str:
+    """S as the shell's read (without -r) gives it: each backslash dropped and the character
+    after it kept, so an escaped blank stays in the name."""
+    return re.sub(r"\\(.)", r"\1", s)
 
 
 def _unquote(s: str) -> str:
@@ -763,7 +777,19 @@ class Collected:
         self.not_installed: list = []
         self.report: list = []
         self.lf_tag = None
+        self.lf_url = None
+        self.lf_sha256 = None
         self.expanded = False
+        self.commit = None
+        # (kind, source path) -> (sha256, bytes) of each ROCKNIX file read: the overlay's and
+        # extra-firmware's, which thimsy-firmware downloads one by one (BUILD-14)
+        self.file_sums: "OrderedDict[tuple, tuple]" = OrderedDict()
+
+
+def _sum(data: bytes) -> tuple:
+    """(sha256, size) of a file's bytes, read as the importer reads every file (a checkout
+    that turned every line end into CRLF gives the same sum)."""
+    return hashlib.sha256(data).hexdigest(), len(data)
 
 
 def _source(kind: str, **kw) -> "OrderedDict":
@@ -780,6 +806,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
     path). builtin: [(package, source, dest, origin)]; option_firmware: [(package, origin)];
     whence: a Whence or None; extra_firmware_dir: a Path of ROCKNIX/extra-firmware or None."""
     out = Collected()
+    out.commit = tree.commit
     facts = {"family": family, "target_arch": arch, "kernel_config": kernel_config or {},
              "firmware_packages": [p for p, _o in option_firmware]}
     kf = find_package(tree, KF_NAME)
@@ -792,6 +819,11 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
         mk_rel = tree.rel(kf / "package.mk")
         mk_text = tree.read_text(kf / "package.mk")
         out.lf_tag = package_var(mk_text, "PKG_VERSION")
+        out.lf_sha256 = package_var(mk_text, "PKG_SHA256")
+        url = package_var(mk_text, "PKG_URL")
+        if url and out.lf_tag:
+            url = url.replace("${PKG_VERSION}", out.lf_tag).replace("$PKG_VERSION", out.lf_tag)
+        out.lf_url = url if url and "$" not in url else None
         if whence is not None:
             overlay = []
             od = kf / "extra-firmware"
@@ -799,6 +831,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
                 for p in sorted(od.rglob("*"), key=lambda q: q.as_posix()):
                     if p.is_file():
                         overlay.append((p.relative_to(od).as_posix(), tree.rel(p)))
+                        out.file_sums[("rocknix", tree.rel(p))] = _sum(tree.read_bytes(p))
             patched = []
             pwhence = Whence()
             pd = kf / "patches"
@@ -909,6 +942,10 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
                             listed.append(p.relative_to(base).as_posix())
             how = "%s: cp -a %s/*" % (blk.name, sub)
             for path in listed:
+                real = base / path
+                if real.is_file():
+                    out.file_sums[("rocknix-extra-firmware", "%s/%s" % (sub, path))] = \
+                        _sum(normalise_newlines(real.read_bytes()))
                 e = Entry(path, "file", _source("rocknix-extra-firmware", commit=ver,
                                                 path="%s/%s" % (sub, path)), [how])
                 e.licence = lic
@@ -1056,5 +1093,8 @@ def document(family: str, tag: str, commit: str, arch: str, whence_given: bool, 
     d["fixes"] = col.fixes
     d["packages"] = col.packages
     d["patch_files_not_installed"] = col.not_installed
+    # what package/thimsy-firmware downloads to install the entries (fwinstall.py, BUILD-14)
+    d["downloads"] = fwinstall.downloads(col.lf_url, col.lf_sha256, col.commit, col.packages,
+                                         col.entries, col.file_sums)
     d["entries"] = [e.to_json() for e in col.entries]
     return d

@@ -52,6 +52,103 @@
       "change": "added"
     }
   ],
+  "downloads": [
+    {
+      "kind": "linux-firmware",
+      "name": "linux-firmware-20260309.tar.gz",
+      "url": "https://cdn.kernel.org/pub/linux/kernel/firmware/linux-firmware-20260309.tar.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256_from": "ROCKNIX's kernel-firmware PKG_SHA256"
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg28xx-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg28xx-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg28xx-panel.panel",
+      "sha256": "2946fa8d45df17a0139f3f4830f2870cb17965e6bf91949f577ba2ca24ce6737",
+      "bytes": 21
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg34xx-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg34xx-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg34xx-panel.panel",
+      "sha256": "f53748a01fdcad301577886b6f8786e1ff553ab229189249534a467d1815746e",
+      "bytes": 21
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg34xx-sp-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg34xx-sp-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg34xx-sp-panel.panel",
+      "sha256": "0e7912a961091cd403ac2658746ed87a2744e7dd1670ebdab772317abd0f6bbf",
+      "bytes": 24
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg34xx-sp-v2-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg34xx-sp-v2-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg34xx-sp-v2-panel.panel",
+      "sha256": "1563d99368b10f15be94d28fd3ca47e2b2d672cd6e258169c674a574087a56c6",
+      "bytes": 27
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg35xx-plus-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg35xx-plus-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg35xx-plus-panel.panel",
+      "sha256": "04bd4f60c8ca41cb8c9af1d6ddd876cf0d90ae7f2bf677e01921a5f898619735",
+      "bytes": 26
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg35xx-plus-rev6-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg35xx-plus-rev6-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg35xx-plus-rev6-panel.panel",
+      "sha256": "43284b3e28c76428601005fc7472303e9fcf15e2e8210a31ffb8d598c5662dfc",
+      "bytes": 31
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg35xx-sp-v2-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg35xx-sp-v2-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg35xx-sp-v2-panel.panel",
+      "sha256": "0de73150ced95a5b100419eaeb7df2705bf3ccd0fc2051b8ac51a6b072272545",
+      "bytes": 27
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg40xx-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg40xx-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg40xx-panel.panel",
+      "sha256": "909bcb3b3f18067edb3f39cc67e0902d9d6d85d40607fd2bc80b58ac88b3b42d",
+      "bytes": 21
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rg40xx-v2-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg40xx-v2-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rg40xx-v2-panel.panel",
+      "sha256": "b4d38fe5cdee453783a5c0979c30f2bdca41bbf4bf36b0d5e735ac4a08ea10ee",
+      "bytes": 24
+    },
+    {
+      "kind": "rocknix",
+      "name": "anbernic,rgcubexx-panel.panel",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rgcubexx-panel.panel",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/panels/anbernic,rgcubexx-panel.panel",
+      "sha256": "60a2907280b0e3904883caee62d492031f1b2f3c44955d676d780c17993ebafb",
+      "bytes": 23
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8821cs_config.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8821cs_config.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8821cs_config.bin",
+      "sha256": "8bc52032eb826a2339d1a66850d5e39ef321b30e738b59084643aef25a2f9fe4",
+      "bytes": 44
+    }
+  ],
   "entries": [
     {
       "path": "panels/anbernic,rg40xx-panel.panel",

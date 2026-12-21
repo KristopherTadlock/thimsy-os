@@ -65,6 +65,31 @@
       "change": "added"
     }
   ],
+  "downloads": [
+    {
+      "kind": "linux-firmware",
+      "name": "linux-firmware-20260309.tar.gz",
+      "url": "https://cdn.kernel.org/pub/linux/kernel/firmware/linux-firmware-20260309.tar.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256_from": "ROCKNIX's kernel-firmware PKG_SHA256"
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8723ds_fw.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723ds_fw.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723ds_fw.bin",
+      "sha256": "6f84e387365a47cfe582684c69149eed8b0f62c649f3aaf79dcab0ce07ab23d5",
+      "bytes": 26
+    },
+    {
+      "kind": "rocknix",
+      "name": "rtl8821cs_config.bin",
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8821cs_config.bin",
+      "url": "https://raw.githubusercontent.com/ROCKNIX/distribution/0f4806b59bfd1d3e6b17e3a632e95ced82a28719/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8821cs_config.bin",
+      "sha256": "8bc52032eb826a2339d1a66850d5e39ef321b30e738b59084643aef25a2f9fe4",
+      "bytes": 44
+    }
+  ],
   "entries": [
     {
       "path": "regulatory.db",

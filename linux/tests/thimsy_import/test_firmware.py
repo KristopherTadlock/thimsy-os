@@ -284,6 +284,34 @@ class PackagesTest(unittest.TestCase):
             self.assertEqual(e["purpose"], "audio")
             self.assertEqual(doc["packages"][0]["files"], 1)
 
+    def test_downloads_name_each_rocknix_file_with_its_sum(self):
+        # BUILD-14: what package/thimsy-firmware downloads: linux-firmware's tarball from
+        # kernel-firmware's PKG_URL with its PKG_SHA256, and each ROCKNIX file an entry takes, at
+        # its commit, with the sum of the bytes the import read.
+        import hashlib
+        with c.TempDir() as tmp:
+            code, _o, err = c.run(tmp, "RK3566", None, "--extra-firmware", str(EXTRA))
+            self.assertEqual(code, 0, err)
+            dls = {d["name"]: d for d in fw(tmp, "RK3566")["downloads"]}
+            tar = dls["linux-firmware-20260309.tar.gz"]
+            self.assertEqual(tar["kind"], "linux-firmware")
+            self.assertEqual(tar["url"], "https://cdn.kernel.org/pub/linux/kernel/firmware/"
+                                         "linux-firmware-20260309.tar.gz")
+            self.assertEqual(tar["sha256"], "0" * 64)    # the fixture's PKG_SHA256
+            aw = dls["aw88166_acf.bin"]
+            data = (EXTRA / "RK3566" / "aw88166_acf.bin").read_bytes()
+            self.assertEqual((aw["sha256"], aw["bytes"]), (hashlib.sha256(data).hexdigest(), len(data)))
+            self.assertEqual(aw["url"], "https://raw.githubusercontent.com/ROCKNIX/extra-firmware/"
+                                        "925dfb5efbe5d6c3ca654f81e3e1f367f8492777/RK3566/aw88166_acf.bin")
+            ov = dls["rtl8821cs_config.bin"]
+            self.assertEqual(ov["path"], KF + "/extra-firmware/rtl_bt/rtl8821cs_config.bin")
+            self.assertEqual(ov["url"], "https://raw.githubusercontent.com/ROCKNIX/distribution/%s/%s"
+                             % (c.COMMIT, ov["path"]))
+            data = (c.FIXTURE / ov["path"]).read_bytes()
+            self.assertEqual(ov["sha256"], hashlib.sha256(data).hexdigest())
+            # only the files an entry takes: the overlay's panels are not RK3566's
+            self.assertFalse([n for n in dls if n.endswith(".panel")])
+
     def test_extra_firmware_unexpanded_without_its_checkout(self):
         with c.TempDir() as tmp:
             code, out, err = c.run(tmp, "RK3566")
@@ -497,6 +525,22 @@ class PolicyTest(unittest.TestCase):
         self.assertIn("mt7662_rom_patch.bin", w.files)   # RawFile
         self.assertEqual(firmware.licence_files("See LICENSE.QualcommAtheros_ar3k for details."),
                          ["LICENSE.QualcommAtheros_ar3k"])
+
+    def test_whence_names_are_read_as_the_shells_read_reads_them(self):
+        # BUILD-14: copy-firmware.sh reads WHENCE with "while read l t" (no -r), so an escaped
+        # blank stays in the name and the backslash goes: linux-firmware 20260309's Raspberry Pi
+        # links are named with blanks, not backslashes.
+        w = firmware.parse_whence(
+            "File: brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt\n"
+            "Link: brcm/brcmfmac43455-sdio.Raspberry\\ Pi\\ Foundation-Raspberry\\ Pi\\ 4\\ Model\\ B.txt"
+            " -> brcmfmac43455-sdio.raspberrypi,4-model-b.txt\n"
+            'File: "brcm/brcmfmac43241b4-sdio.Intel Corp.-VALLEYVIEW C0 PLATFORM.txt"\n'
+            "Licence: Redistributable. See LICENCE.broadcom_bcm43xx for details.\n")
+        link = "brcm/brcmfmac43455-sdio.Raspberry Pi Foundation-Raspberry Pi 4 Model B.txt"
+        self.assertIn(link, w.links)
+        self.assertEqual(w.links[link], "brcm/brcmfmac43455-sdio.raspberrypi,4-model-b.txt")
+        self.assertIn("brcm/brcmfmac43241b4-sdio.Intel Corp.-VALLEYVIEW C0 PLATFORM.txt", w.files)
+        self.assertFalse([n for n in w.files if "\\" in n])
 
     def test_unknown_builtin_line_stops(self):
         lines = ['elif [ "${DEVICE}" = "X" ]; then',
