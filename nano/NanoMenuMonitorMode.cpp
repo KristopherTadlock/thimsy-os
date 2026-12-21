@@ -43,10 +43,10 @@
 #define LOG_TAG "NanoMenu"
 
 #include "NanoMenu.h"
-#include "NanoAppSuspendClient.h"
 #include "NanoI18n.h"
 #include "NanoLaunch.h"
 #include "NanoMonitorMode.h"
+#include "NanoPlatform.h"     // GamePause::waitSent before a revert
 #include "NanoScreenChoice.h"
 #include "platform/seams/MonitorModes.h"
 

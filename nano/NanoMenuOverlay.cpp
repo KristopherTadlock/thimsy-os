@@ -498,14 +498,21 @@ void NanoMenu::overlayPauseStopping(overlaypause::Release r) {
     if (overlaypause::releaseStopsFirst(r)) nanoplat::get().pause->stopping();
 }
 
-void NanoMenu::overlayPauseRelease(overlaypause::Release r) {
+overlaypause::Target NanoMenu::overlayHoldTarget() const {
+    overlaypause::Target t;
+    t.pkg = mGameHoldPkg;
+    t.pid = mGameHoldPid;
+    return t;
+}
+
+void NanoMenu::overlayPauseRelease(overlaypause::Release r, const overlaypause::Target& held) {
     nanoplat::GamePause& gp = *nanoplat::get().pause;
     switch (r) {
     case overlaypause::Release::kNone:
         break;
     case overlaypause::Release::kResume:
         // Only the game this hold held (a swap's waiting resume for another game stands).
-        if (!mGameHoldPkg.empty() || mGameHoldPid > 1) gp.resumeTarget(mGameHoldPkg, mGameHoldPid);
+        if (!held.pkg.empty() || held.pid > 1) gp.resumeTarget(held.pkg, held.pid);
         else gp.resume();
         break;
     case overlaypause::Release::kResumeKept:
@@ -2375,12 +2382,13 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
         returnPlaceReadProp();   // review50: a search launch's place (Close Game's way home skips overlayPrepareXmb)
         overlayBecameHome();
         if (keepAlive) {
-            overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));
+            overlayPauseRelease(overlaypause::releaseCall(held, true, false, false), overlayHoldTarget());
             property_set("sys.gammaos.nano.left_pkg", pkg.c_str());   // running behind the home: no focus
             ALOGI("overlay: quit %s -> overlay launcher (kept alive in background)", pkg.c_str());
         } else if (!pkg.empty()) {
             std::string p = pkg;
-            std::thread([p, isGame, held]() {
+            const overlaypause::Target heldTarget = overlayHoldTarget();
+            std::thread([p, isGame, held, heldTarget]() {
                 if (isGame) {
                     // The pause lets the ESC through first (lifecycle: the game has its focus back;
                     // Linux: the hook's gate opens, though the overlay stays up as the launcher); it
@@ -2397,7 +2405,8 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
                 // grace above still gives RetroArch/DraStic their clean
                 // save-state exit when they do honor it.
                 if (!isGame && overlayHasForegroundService(p)) {
-                    overlayPauseRelease(overlaypause::releaseCall(held, true, false, false));   // it keeps working in the background
+                    overlayPauseRelease(overlaypause::releaseCall(held, true, false, false),
+                                        heldTarget);   // it keeps working in the background
                     property_set("sys.gammaos.nano.left_pkg", p.c_str());   // running behind the home: no focus
                     ALOGI("overlay: quit %s -> overlay launcher (foreground service running, kept alive)", p.c_str());
                     return;
@@ -2437,7 +2446,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     if (overlaypause::releaseBlocks(release))
         std::thread([release]() { overlayPauseRelease(release); }).detach();
     else
-        overlayPauseRelease(release);
+        overlayPauseRelease(release, overlayHoldTarget());
     property_set("sys.gammaos.nano.show_overlay", "0");
     if (keepAlive) {
         property_set("sys.gammaos.nano.left_pkg", pkg.c_str());   // running behind the home: no focus
