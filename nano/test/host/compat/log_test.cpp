@@ -248,6 +248,32 @@ TEST_F(Captured, RingFileKeepsTwoHalves) {
     EXPECT_NE(text.find("line 199 of the ring test"), std::string::npos);
 }
 
+// Nano's log folder is its own now (log/nano), so a link or a FIFO can be planted where the ring
+// file goes: the ring drops it and makes its file, never writing through the link and never
+// waiting on the FIFO (the alarm ends the test if it does).
+TEST_F(Captured, RingFileDropsAPlantedLinkOrFifo) {
+    compat_test::ScratchDir dir;
+    const std::string victim = dir / "victim";
+    const std::string path = dir / "nano.log";
+    ASSERT_EQ(symlink(victim.c_str(), path.c_str()), 0);
+    nanocompat::setLogFile(path);
+    ALOGI("through no link");
+    struct stat st;
+    EXPECT_NE(stat(victim.c_str(), &st), 0);  // nothing was made through the link
+    EXPECT_NE(compat_test::readFile(path).find("through no link"), std::string::npos);
+
+    nanocompat::setLogFile("");
+    ASSERT_EQ(unlink(path.c_str()), 0);
+    ASSERT_EQ(mkfifo(path.c_str(), 0644), 0);
+    alarm(20);
+    nanocompat::setLogFile(path);
+    ALOGI("past no fifo");
+    alarm(0);
+    ASSERT_EQ(stat(path.c_str(), &st), 0);
+    EXPECT_TRUE(S_ISREG(st.st_mode));
+    EXPECT_NE(compat_test::readFile(path).find("past no fifo"), std::string::npos);
+}
+
 TEST_F(Captured, StderrGetsOneLinePerLine) {
     std::string err;
     const int status = runChild([] { ALOGW("to %s", "stderr"); }, &err);

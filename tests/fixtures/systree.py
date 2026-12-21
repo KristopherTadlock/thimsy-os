@@ -7,7 +7,8 @@ import subprocess
 import tarfile
 import zipfile
 
-# The stock PPSSPP and RetroArch binds, set for the buttons' print (Android key codes).
+# The stock PPSSPP and RetroArch binds, set for the buttons' print (Android key codes), and
+# PPSSPP's hotkeys on the trigger keys (10-104/10-105) beside the trigger axes.
 CONTROLS_INI = """[ControlMapping]
 Up = 10-19
 Down = 10-20
@@ -16,6 +17,8 @@ Cross = 10-97
 Square = 10-100
 Triangle = 10-99
 Start = 10-108
+Fast-forward = 10-4036,10-105,1-62
+Pause = 10-4034,10-104
 """
 
 SETUP_12 = """#!/system/bin/sh
@@ -106,8 +109,8 @@ def read_payload(path):
 
 
 # An adrenotools driver pack's meta.json, in the form Dolphin reads (schema 1).
-MALISX2_META = {"schemaVersion": 1, "name": "malisx2", "author": "bmdhacks", "packageVersion": "0.6.1",
-                "vendor": "ARM", "driverVersion": "0.6.1", "minApi": 29, "description": "Vulkan for Mali GPUs",
+MALISX2_META = {"schemaVersion": 1, "name": "malisx2", "author": "bmdhacks", "packageVersion": "0.7.1",
+                "vendor": "ARM", "driverVersion": "0.7.1", "minApi": 29, "description": "Vulkan for Mali GPUs",
                 "libraryName": "libvulkan_malisx2.so"}
 
 
@@ -138,7 +141,7 @@ ro.product.system.model=RG Cube
     write(f"{system}/etc/RetroArch_aarch64.apk", "ra")
     write(f"{system}/etc/ARMSX2-2.9.2.apk", "armsx2")
     write(f"{system}/etc/dolphin-master-2609-197.apk", "dolphin")
-    malisx2_zip(f"{system}/etc/malisx2-0.6.1.zip")
+    malisx2_zip(f"{system}/etc/malisx2-0.7.1.zip")
     ppsspp = {"sdcard/PSP": None, "sdcard/PSP/SYSTEM": None,
               "sdcard/PSP/SYSTEM/controls.ini": CONTROLS_INI.encode(),
               "sdcard/PSP/SYSTEM/ppsspp.ini": b"[General]\n",

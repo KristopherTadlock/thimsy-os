@@ -115,7 +115,15 @@ class CommittedRecipes(unittest.TestCase):
         def version(pkg):
             return lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[lp.prefix_of(pkg) + "_VERSION"]
         self.assertEqual(version("retroarch"), ra)
-        self.assertEqual(version("ppsspp"), "v" + pp)
+        # PPSSPP is pinned to the peeled commit of the Android version's
+        # tag (a movable tag would build whatever it later points at):
+        # the exact commit `git ls-remote` recorded for v2.0^{} (read
+        # 2026-12-20), so a wrong 40-hex pin fails; the recipe names the
+        # tag it came from. Re-record both when the Android version moves.
+        self.assertEqual(pp, "2.0")
+        self.assertEqual(version("ppsspp"), "30ac244e064748164c2ea4a135a597761aa1ab63")
+        mk = (LINUX / "package/ppsspp/ppsspp.mk").read_text(encoding="utf-8")
+        self.assertIn("v" + pp + " tag's peeled commit", mk)
         self.assertEqual(version("scummvm"), sv)
 
     def test_core_repositories_match_core_sources(self):
@@ -251,8 +259,11 @@ class CommittedRecipes(unittest.TestCase):
         for dep in ("libdrm", "libudev"):
             self.assertIn(dep, recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
         patch = recipe.vars["THIMSY_FFMPEG_PATCH"]
-        self.assertRegex(patch, r"^https://raw\.githubusercontent\.com/ROCKNIX/distribution/[0-9a-f]{40}/"
-                                r"packages/multimedia/ffmpeg/patches/v4l2-request/0001-v4l2-request\.patch$")
+        # The exact recorded commit, not any 40 hex digits: a patch from
+        # another ROCKNIX commit is a different patch.
+        self.assertEqual(patch, "https://raw.githubusercontent.com/ROCKNIX/distribution/"
+                                "1958e9c97f57e6873c31fbc3518d64843832d270/packages/multimedia/"
+                                "ffmpeg/patches/v4l2-request/0001-v4l2-request.patch")
         cfg = (d / "Config.in").read_text(encoding="utf-8")
         self.assertIn("depends on !BR2_PACKAGE_FFMPEG", cfg)
         self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
@@ -291,7 +302,29 @@ class CommittedRecipes(unittest.TestCase):
         self.assertEqual([e for mk in sorted((LINUX / "package").glob("*/*.mk"))
                           for e in hard_coded_build_dir(mk)], [])
 
+    def test_tag_pins_name_their_tag(self):
+        # The packages pinned from a movable git tag to its commit (flycast
+        # and PPSSPP have their own tests): the exact commit `git ls-remote`
+        # recorded for the tag (peeled, read 2026-12-20), so a wrong 40-hex
+        # pin fails, and the recipe names the tag it came from.
+        for pkg, tag, commit in (
+                ("thimsy-gptokeyb2", "2026.02.28-2309",
+                 "7100d030fe10a7cd5f3053cd9922249498ab3a8d"),
+                ("lzma-sdk", "android-14.0.0_r1",
+                 "91e14e92397f14056d597b9a4e3ce81759d7b827"),
+                ("thimsy-ziparchive", "android-14.0.0_r1",
+                 "f3ee062b6f56f0bfb1add915a17f245376bd7155")):
+            version = lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars[lp.prefix_of(pkg) + "_VERSION"]
+            self.assertEqual(version, commit, pkg)
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            self.assertIn(tag + " tag's commit", mk, pkg)
+
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
+        # gptokeyb (v1) is pinned to the commit PortMaster's tree pointed
+        # at (its recipe says which and when), not to a tag: the exact
+        # recorded commit, so a silent pin change fails here.
+        version = lp.Recipe(LINUX / "package/thimsy-gptokeyb/thimsy-gptokeyb.mk").vars["THIMSY_GPTOKEYB_VERSION"]
+        self.assertEqual(version, "5b1284e1502548d476aa38e5979b0a8f48cb7b94")
         for pkg in ("thimsy-gptokeyb", "thimsy-gptokeyb2"):
             prefix = lp.prefix_of(pkg)
             text = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")

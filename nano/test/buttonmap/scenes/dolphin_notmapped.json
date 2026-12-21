@@ -2,9 +2,76 @@
   "title": "GameCube",
   "subtitle": "Dolphin · RG Cube",
   "badge": "Not mapped in Dolphin",
-  "hint": "Dolphin > Settings > GameCube Input",
+  "hint": "Map it in Dolphin > Settings > GameCube Input",
   "drawing": "gamecube",
-  "rows": [],
+  "rows": [
+    {
+      "anchor": "btn-l",
+      "console": "L",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-r",
+      "console": "R",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-z",
+      "console": "Z",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "stick-l",
+      "console": "Stick",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "dpad",
+      "console": "D-Pad",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "stick-r",
+      "console": "C-Stick",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-a",
+      "console": "A",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-b",
+      "console": "B",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-x",
+      "console": "X",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-y",
+      "console": "Y",
+      "keys": "—",
+      "dim": true
+    }
+  ],
   "hotkeys": [
     {
       "keys": "Anbernic + R1",

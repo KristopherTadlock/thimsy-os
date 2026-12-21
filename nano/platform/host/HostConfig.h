@@ -22,7 +22,7 @@
 //    "control": "/run/thimsy/headless/ctl",              the control FIFO
 //    "persist_file": "/storage/.config/thimsy/persist.props",
 //    "run_dir": "/run/thimsy/props",                     the property store's roots (libthimsy)
-//    "log_file": "/run/thimsy/log/nano.log",             "" for stderr only
+//    "log_file": "/run/thimsy/log/nano/nano.log",             "" for stderr only
 //    "display": {"width": 1280, "height": 720, "refresh_hz": 60, "count": 1, "rotation": 0,
 //                "pace": true},
 //    "barrier": false,                                   start with the frame barrier on
@@ -78,7 +78,7 @@ struct HostConfig {
     std::string control;
     std::string persistFile = "/storage/.config/thimsy/persist.props";
     std::string runDir = "/run/thimsy/props";
-    std::string logFile = "/run/thimsy/log/nano.log";
+    std::string logFile = "/run/thimsy/log/nano/nano.log";
     DisplayConfig display;
     bool barrier = false;
     bool nanoOwnsBootScreen = true;  // W6-boot (FakeBoot.h)

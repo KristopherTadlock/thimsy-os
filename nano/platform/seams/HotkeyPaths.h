@@ -19,6 +19,7 @@
 // order read: a later folder's profile replaces an earlier one with the same id.
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,5 +34,25 @@ namespace nanoseam {
 //   - Host: the firmware's.
 // Any thread; reads one property on Linux and never blocks.
 std::vector<std::string> hotkeyProfileDirs();
+
+// The Android emulators' own settings files are on this platform (the trigger-pin move and
+// Dolphin's Wii layouts write into them; NanoHotkeys.cpp Host::androidSteps, CU-SYNC54):
+// firmware and host true, Linux false (its emulators are packages; slices 3/10 wire theirs).
+bool hotkeyAndroidEmulatorFiles();
+
+// The root the launch-time provisioning run is kept to (NanoHotkeys.h provisionBeforeLaunch,
+// SYNC54 slice 3): the launched emulator's own settings folder, so a first game already has
+// its hotkeys and the launch never waits on shared storage or a card. Firmware and host:
+// "/data/data/" (the app's private folder, NanoHotkeys.h kAppDataRoot). Linux:
+// "/storage/.config/" (the definitions' config homes; the Linux overlays' rules all live
+// there, mods/hotkeys/linux/). Any thread; reads nothing.
+const char* hotkeyLaunchRoot();
+
+// The emulators running now, by Nano's id for them, as the platform's launcher knows them
+// (SYNC54 slice 3): the launch-time run unions this into its running set, so it never edits
+// a running emulator's settings. Firmware and host: none (NanoHotkeys.cpp's /proc scan names
+// Android packages there). Linux: the launcher's list (a Linux game's process is not named
+// by package, so the scan could never see it). Any thread; reads the session's game pid.
+std::set<std::string> hotkeyRunningEmulators();
 
 }  // namespace nanoseam

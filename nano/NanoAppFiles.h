@@ -43,6 +43,10 @@ inline constexpr const char* kScummvmDefSaves = "/data/data/org.scummvm.scummvm/
 inline constexpr const char* kVita3kConfig = "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml";
 inline constexpr const char* kVita3kDefPref = "/storage/emulated/0/Android/data/org.vita3k.emulator/files/vita";
 inline constexpr const char* kAzaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
+inline constexpr const char* kYaba2Prefs = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
+// Its version note: without a last_version_code the app takes a first start with settings present for an upgrade from the old
+// release and wipes them, the BIOS choice with them.
+inline constexpr const char* kYaba2Meta = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/app_metadata.xml";
 inline constexpr const char* kSeedlessPrefs = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml";
 inline constexpr const char* kSeedlessUserDir = "/data/data/com.seedlessds.app/files/SeedlessDS/user";
 inline constexpr const char* kExternalStorageTree = "content://com.android.externalstorage.documents/tree/";

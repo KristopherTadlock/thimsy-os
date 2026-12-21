@@ -16,6 +16,8 @@
 
 #include "NanoDisplayTarget.h"
 
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
 
 namespace android {
@@ -24,14 +26,28 @@ namespace nanodisplay {
 Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode) {
     Choice c;
     if (displays.empty()) return c;
-    int display0 = -1, atPort = -1;
+    int display0 = -1, atPort = -1, firstLive = -1;
     for (size_t i = 0; i < displays.size(); i++) {
         const Display& d = displays[i];
+        if (d.ghost) {   // a monitor that is gone: never the target, never a second screen
+            c.ghost = true;
+            continue;
+        }
+        if (firstLive < 0) firstLive = (int)i;
         // A panel showing layer stack 0 is display 0, even beside a monitor mirroring it.
         if (d.hasLayerStack && d.layerStack == 0 &&
             (display0 < 0 || (d.internal && !displays[display0].internal)))
             display0 = (int)i;
         if (atPort < 0 && primaryPort > 0 && d.port == primaryPort && d.internal) atPort = (int)i;
+    }
+    // The gone monitor was display 0 and SurfaceFlinger has not yet heard of it: the panel that shows
+    // something (not blanked) is what the owner sees, so Nano draws there, on its layer stack.
+    if (display0 < 0 && c.ghost) {
+        for (size_t i = 0; i < displays.size(); i++) {
+            const Display& d = displays[i];
+            if (d.ghost || !d.internal || !d.hasLayerStack || d.layerStack == kBlankLayerStack) continue;
+            if (display0 < 0 || (int)i == atPort) display0 = (int)i;
+        }
     }
     c.shown = display0 >= 0;
     if (display0 >= 0 && !displays[display0].internal) {
@@ -43,7 +59,7 @@ Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMo
         // also blank one after the other around sleep: blankSecond lets dual screen stay on then.
         for (size_t i = 0; i < displays.size(); i++) {
             const Display& d = displays[i];
-            if (d.internal && (atPort < 0 || (int)i == atPort)) {
+            if (d.internal && !d.ghost && (atPort < 0 || (int)i == atPort)) {
                 if (d.hasLayerStack && d.layerStack != kBlankLayerStack) c.second = (int)i;
                 else c.blankSecond = (int)i;
                 break;
@@ -51,13 +67,17 @@ Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMo
         }
         return c;
     }
-    c.target = atPort >= 0 ? atPort : (display0 >= 0 ? display0 : 0);
+    if (firstLive < 0) {   // only gone monitors are listed: nothing to draw on
+        c.target = 0;
+        return c;
+    }
+    c.target = atPort >= 0 ? atPort : (display0 >= 0 ? display0 : firstLive);
     c.monitor = !displays[c.target].internal;
     if (c.monitor) return c;
     if (dualMode) {
         for (size_t i = 0; i < displays.size(); i++) {
             const Display& d = displays[i];
-            if (!d.internal && d.hasLayerStack && d.layerStack != 0 && d.layerStack != kBlankLayerStack) {
+            if (!d.internal && !d.ghost && d.hasLayerStack && d.layerStack != 0 && d.layerStack != kBlankLayerStack) {
                 c.secondMonitor = (int)i;
                 break;
             }
@@ -121,8 +141,27 @@ LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bo
     return p;
 }
 
+bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH) {
+    if (createdW <= 0 || createdH <= 0 || shownW <= 0 || shownH <= 0) return false;
+    if (shownW == createdW && shownH == createdH) return false;
+    return shownW == seenW && shownH == seenH;
+}
+
 bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
     return external && connectorConnected && (hasProductInfo || !twoPanels);
+}
+
+bool isGhostMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
+    return external && !isMonitor(external, connectorConnected, hasProductInfo, twoPanels) &&
+           (!twoPanels || hasProductInfo);
+}
+
+bool ghostNamed(const char* prop, uint64_t id) {
+    if (prop == nullptr || prop[0] < '0' || prop[0] > '9') return false;
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long v = strtoull(prop, &end, 10);
+    return errno == 0 && end != nullptr && *end == '\0' && v == id;
 }
 
 bool uiOnPanel(const UiState& s) {

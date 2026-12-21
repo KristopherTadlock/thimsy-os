@@ -73,6 +73,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
 #include "NanoI18n.h"
+#include "NanoTriggerKeys.h"
 
 namespace android {
 
@@ -91,6 +92,7 @@ void NanoMenu::openInputDevices() {
         if (mOpenedDevices.count(entry->d_name)) continue;
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
+        nanotrig::forget(fd);
         if (fd >= 0) {
             // The grab (EVIOCGRAB): NanoPlatform.h's InputPolicy, platform/firmware/InputPolicy.cpp.
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::AtStart);
@@ -178,6 +180,7 @@ void NanoMenu::checkInputHotplug() {
                     snprintf(path, sizeof(path), "/dev/input/%s", ev->name);
                     int fd = open(path, O_RDONLY | O_NONBLOCK);
                     nanoabxy::forget(fd);
+                    nanotrig::forget(fd);
                     if (fd >= 0) {
                         nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Hotplugged);
                         mInputFds.push_back(fd);
@@ -254,6 +257,7 @@ void NanoMenu::checkInputHotplug() {
         snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         nanoabxy::forget(fd);
+        nanotrig::forget(fd);
         if (fd >= 0) {
             nanoplat::get().input->deviceOpened(fd, path, nanoplat::InputPolicy::Opened::Swept);
             mInputFds.push_back(fd);
@@ -1356,6 +1360,7 @@ bool NanoMenu::enterDrmSleep() {
         for (int wfd : mInputFds) {
             while (read(wfd, &wake, sizeof(wake)) == sizeof(wake)) {
                 ssReleaseTaken(wake);
+                nanotrig::observe(wfd, wake);
                 // Wake on a power-button press OR the lid opening (SW_LID -> 0).
                 if (wake.type == EV_KEY && wake.code == KEY_POWER
                     && wake.value == 1) {
@@ -1467,7 +1472,7 @@ bool NanoMenu::enterDrmSleep() {
     }
     usleep(200000);
     { struct input_event d; for (int dfd : mInputFds) {
-        while (read(dfd, &d, sizeof(d)) == sizeof(d)) ssReleaseTaken(d); } }
+        while (read(dfd, &d, sizeof(d)) == sizeof(d)) { ssReleaseTaken(d); nanotrig::observe(dfd, d); } } }
     touchResync(-1, true);
     // Kernel resume re-enables the CRTCs with NO planes attached (rockchip
     // vop2 confirmed; every legacy page flip then EBUSYs forever and both
@@ -1618,7 +1623,11 @@ void NanoMenu::touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease
 }
 
 // The next event to handle: a held-back key event first, then the device's own (the menu feed's
-// from mMenuFeed).
+// from mMenuFeed). A device's own events include the BTN_TL2/BTN_TR2 press and release made from
+// its analog trigger when it has no trigger key (NanoTriggerKeys.h: gammapad's virtual pad, a USB
+// Xbox pad), right after the axis event and before its SYN_REPORT. They are not replays: the
+// chords, Back and the pairs below take them as the pad's. gammapad's Trigger Keys
+// (KEY_MACRO1/KEY_MACRO2, PhoneWindowManager's hotkeys only) are skipped.
 bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     mKeyReplaying = !mKeyReplay.empty();
     mKeyReplayTouch = mKeyReplaying && mKeyReplay.front().touch;
@@ -1633,7 +1642,11 @@ bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
         }
         return true;
     }
-    if (!mKeyReplaying) return read(fd, &ev, sizeof(ev)) == sizeof(ev);
+    if (!mKeyReplaying) {
+        while (nanotrig::readEvent(fd, &ev))
+            if (!nanotrig::isPolicyKey(ev)) return true;
+        return false;
+    }
     ev = {};
     ev.type = EV_KEY;
     ev.code = mKeyReplay.front().code;
@@ -2151,6 +2164,10 @@ void NanoMenu::threeFingerTap() {
 // from the Quick Menu is cancelled so it still closes it.
 void NanoMenu::quickMenuButtonReleased() {
     if (!mPs3Xmb || (mOverlayMode && !mOverlayShown)) return;
+    // One overlay at a time over a game (single53): with Applications (raised by its own chord) or the
+    // keyboard up, the Quick Menu does not replace it; close that first. The button map takes the
+    // button itself (bmapKey), and a pop-up yields in promptKey.
+    if (overlayGate(nanogate::Chord::QuickMenu) == nanogate::Verdict::Swallow) return;
     if (quickMenuOpen() && (mPs3DlgActive || mPs3OptActive)) {
         if (mPs3OptActive) closeXmbOpt();
         if (mPs3DlgActive) closePs3Dialog(false);
@@ -2178,7 +2195,7 @@ void NanoMenu::functionHomeTick() {
 // the first row of the category the home starts on (Startup Menu, else Game).
 void NanoMenu::functionHomeHeld() {
     ALOGI("NanoMenu: Home button held -> home");
-    bmapClose(false);
+    bmapClose(false, "Home held");
     if (mOverlayMode && mOverlayShown && !mOverlayWallpaper && quickAppBehind()) {
         overlayQuitToHome();
         return;
@@ -2920,6 +2937,7 @@ void NanoMenu::pollInput() {
             if (fd < 0) continue;
             while (read(fd, &dev, sizeof(dev)) == (ssize_t)sizeof(dev)) {
                 ssReleaseTaken(dev);
+                nanotrig::observe(fd, dev);
                 if (bootPower && dev.type == EV_KEY && dev.code == KEY_POWER && dev.value == 1) {
                     powerPressed = true;
                     break;
@@ -3253,6 +3271,9 @@ void NanoMenu::pollInput() {
                 if (mInputResync.count(fd)) {
                     if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
                         mInputResync.erase(fd);
+                        // A trigger let go in what the kernel dropped is not still held (nor pressed
+                        // again on its next move): its state read from the device (NanoTriggerKeys.h).
+                        nanotrig::resync(fd);
                         // The panel is read now, as Android's InputReader does: the packets after this
                         // one build on its slot and contacts.
                         auto rs = std::find(mTouchResyncFds.begin(), mTouchResyncFds.end(), fd);
@@ -3269,6 +3290,15 @@ void NanoMenu::pollInput() {
             if (!mKeyReplaying && ev.value != 0 && ((ev.type == EV_KEY && ev.value == 1)
                     || (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y))))
                 mLastPressMs = android::uptimeMillis();
+            // The key a close is logged with (an event, not a frame: two stores per press).
+            if (!mKeyReplaying && ev.type == EV_KEY && ev.value == 1) {
+                mLastKeyDownCode = ev.code;
+                mLastKeyDownMs = mLastPressMs;
+                // The pad pressed last (a touch is not a pad): the Button Map opened from a menu row is
+                // drawn for it (wiibmap53).
+                if (ev.code != BTN_TOUCH && ev.code != BTN_TOOL_FINGER && ev.code != BTN_TOOL_DOUBLETAP)
+                    mLastKeyDownFd = fd;
+            }
             // The Anbernic button's own state, for Anbernic + Volume (brightness). Its release can be
             // missed (inputEventsLost, the overlay raise and hide clear it).
             if (ev.type == EV_KEY && devkeys::isModifierCode(ev.code) && ev.value != 2) {
@@ -3497,8 +3527,18 @@ void NanoMenu::pollInput() {
                     mDisplayDirty = true;
                 } else if (ev.value == 1 && mPs3Xmb && !mWaitForRelease && mLaunchFadeStart == 0
                            && !(mPspClockOn || mPspClockReveal > 0.0f)) {
-                    if (applicationsViewOpen()) closeApplicationsView();
-                    else openApplicationsView();
+                    // One overlay at a time over a game (single53): Applications never opens over the
+                    // Quick Menu (or the keyboard); its own chord still closes it. The home is unchanged.
+                    const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
+                    const nanogate::Verdict v = overGame ? overlayGate(nanogate::Chord::Applications)
+                                                         : nanogate::Verdict::Open;
+                    if (v == nanogate::Verdict::Swallow) {
+                        // taken: nothing opens, nothing closes
+                    } else if (applicationsViewOpen()) {
+                        closeApplicationsView();
+                    } else {
+                        openApplicationsView();
+                    }
                 }
                 continue;
             }
@@ -3639,7 +3679,8 @@ void NanoMenu::pollInput() {
             // A touch-only pop-up, toast or clock that came by itself over a game (Dual Screen): the mouse
             // stays the game's (sys.gammaos.nano.mouse_hold 0, panelTouchSync), so Nano does not read it
             // too; a click would otherwise answer the pop-up and click the game (review51).
-            if (mOverlayMode && mDualTouchOnly && !overlaypause::raiseTakesMouse(mRaiseKind) &&
+            // Nor while a touch-only menu is off the second screen over a swap (review52b): nothing of it shows.
+            if (mOverlayMode && mDualTouchOnly && (!overlaypause::raiseTakesMouse(mRaiseKind) || touchOnlySecondPending()) &&
                 (ev.type == EV_REL ||
                  (ev.type == EV_KEY && (ev.code == BTN_LEFT || ev.code == BTN_RIGHT || ev.code == BTN_MIDDLE))))
                 continue;
@@ -3735,7 +3776,8 @@ void NanoMenu::pollInput() {
                 // BOTTOM digitizer (tiles / sliders / wake-from-sleep). ccTouchFrame self-gates on the
                 // bottom device fd, so top-panel touches fall through (harmless; the app is isolated).
                 // The button map: drag, fling and swipe move it, a tap outside it closes it.
-                else if (bmapActive()) bmapTouchFrame();
+                // Not while its edit mode's keyboard is up (wiibmap53): the keyboard takes the touch below.
+                else if (bmapActive() && !bmapEditKeyboardOpen()) bmapTouchFrame();
                 else if (controlCenterActive())
                                      ccTouchFrame();
                 // PSP clock up: its zones (a full-screen block + swipe up to dismiss) take the touch so the
@@ -3956,6 +3998,7 @@ void NanoMenu::pollInput() {
                             nanoabxy::forget(pfd);
                             while (read(pfd, &pe, sizeof(pe)) == sizeof(pe)) {
                                 ssReleaseTaken(pe);
+                                nanotrig::observe(pfd, pe);
                                 if (pe.type == EV_KEY && pe.code == KEY_POWER
                                     && pe.value == 0) {
                                     released = true;

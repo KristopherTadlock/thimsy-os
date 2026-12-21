@@ -16,7 +16,9 @@
 
 // The firmware's Keyboards (platform/seams/Keyboards.h; CU-W40-C1): the `ime` and `dumpsys
 // input_method` commands NanoMenuOverlay.cpp (selectImeNow, imeFallbackTick) and the setup wizard ran
-// before the seam, moved here unchanged.
+// before the seam, moved here unchanged, and its RetroArch launch's `settings get secure
+// default_input_method` (CU-W40-C1-5), whose trailing-blank trim and "null" reading are
+// overlayShellCapture's and its caller's, as they were.
 
 #define LOG_TAG "NanoKeyboards"
 
@@ -67,6 +69,13 @@ std::string enabledList() {
 
 void reset() {
     (void)system("ime reset 2>/dev/null");
+}
+
+std::string defaultId() {
+    std::string out = capture("settings get secure default_input_method 2>/dev/null", 512);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
+        out.pop_back();
+    return out == "null" ? std::string() : out;
 }
 
 }  // namespace keyboards

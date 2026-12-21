@@ -83,7 +83,9 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
 #include "LibretroRunner.h"
 #include "NanoHotkeys.h"
+#include "NanoMaliSx2Upgrade.h"   // an earlier build's MaliSX2 moved to the image's, at home start
 #include "DrasticRunner.h"
+#include "NanoTriggerKeys.h"
 #include <aidl/android/hardware/light/HwLightState.h>
 #include <aidl/android/hardware/light/LightType.h>
 #include <android/binder_manager.h>
@@ -877,6 +879,7 @@ status_t NanoMenu::readyToRunSetup() {
         retroarchHealStart(false);   // the home starts at boot and after every game
         hakuxFoldersFollow();
         romSeedFollow();
+        malisx2up::maliSx2UpgradeFollow();   // not at the overlay's start at a game launch (it checks)
     }
     openInputDevices();
     if (!sDrasticQrFastPath) {
@@ -1811,6 +1814,7 @@ bool NanoMenu::threadLoop() {
                     const bool isTouch = (itn != mInputFdNames.end()
                                           && !touchDev.empty() && itn->second == touchDev);
                     while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {
+                        nanotrig::observe(fd, drain_ev);   // no L2/R2 here: the trigger's state only
                         nanoabxy::unswap(fd, drain_ev);
                         const struct input_event& ie = drain_ev;
                         ssReleaseTaken(ie);
@@ -2398,6 +2402,7 @@ bool NanoMenu::threadLoop() {
                 for (int fd : mInputFds) {
                     struct input_event ev;
                     while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
+                        nanotrig::observe(fd, ev);   // no L2/R2 here: the trigger's state only
                         nanoabxy::unswap(fd, ev);
                         ssReleaseTaken(ev);
                         if (ev.type == EV_KEY) {
@@ -3554,7 +3559,9 @@ if (sRingPrimedCount >= 2) {
                                 // to the libretro core.
                                 for (int fd : mInputFds) {
                                     struct input_event ev;
-                                    while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
+                                    // A pad with only trigger axes (gammapad's virtual pad) gets its
+                                    // L2/R2 presses from them (NanoTriggerKeys.h).
+                                    while (nanotrig::readEvent(fd, &ev)) {
                                         nanoabxy::unswap(fd, ev);
                                         ssReleaseTaken(ev);
                                         if (ev.type == EV_KEY) {
@@ -3604,7 +3611,13 @@ if (sRingPrimedCount >= 2) {
                                             case KEY_RIGHT:  runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_RIGHT, pressed); break;
                                             }
                                         } else if (ev.type == EV_ABS) {
-                                            if (ev.code == ABS_HAT0X) {
+                                            int trigSide = -1;
+                                            int16_t trigPull = 0;
+                                            if (nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)) {
+                                                // The trigger's pull, for the cores that read L2/R2 as analog.
+                                                runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2
+                                                                                   : RETRO_DEVICE_ID_JOYPAD_L2, trigPull);
+                                            } else if (ev.code == ABS_HAT0X) {
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_LEFT, ev.value < 0);
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_RIGHT, ev.value > 0);
                                             } else if (ev.code == ABS_HAT0Y) {
@@ -3960,7 +3973,7 @@ if (sRingPrimedCount >= 2) {
                                 for (int fd : mInputFds) {
                                     if (fd < 0) continue;
                                     while (read(fd, &iev, sizeof(iev)) ==
-                                           (ssize_t)sizeof(iev)) { }
+                                           (ssize_t)sizeof(iev)) nanotrig::observe(fd, iev);
                                     nanoabxy::forget(fd);
                                 }
                                 touchResync(-1, true);
@@ -4767,9 +4780,14 @@ if (sRingPrimedCount >= 2) {
             if (sAlPi) { uint32_t s = __system_property_serial(sAlPi); if (s != sAlSer) { sAlSer = s; sAlVal = property_get_bool("sys.gammaos.nano.app_launched", false); } }
             else sAlVal = false;
             // Back at the home after a game or app: the overlay stays the home until reboot, so hakuX's
-            // folders follow a card put in meanwhile here, as the home's start does.
+            // folders follow a card put in meanwhile here, as the home's start does; so does the
+            // MaliSX2 upgrade (an app that was running, or a game that started, left it waiting).
             static bool sAlPrev = false;
-            if (mOverlayMode && sAlPrev && !sAlVal) { hakuxFoldersFollow(); romSeedFollow(); }
+            if (mOverlayMode && sAlPrev && !sAlVal) {
+                hakuxFoldersFollow();
+                romSeedFollow();
+                malisx2up::maliSx2UpgradeFollow();
+            }
             sAlPrev = sAlVal;
             if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");
             if (sSoPi) { uint32_t s = __system_property_serial(sSoPi); if (s != sSoSer) { sSoSer = s; sSoVal = property_get_bool("sys.gammaos.nano.show_overlay", false); } }
@@ -6205,7 +6223,7 @@ if (sRingPrimedCount >= 2) {
             char launched[PROPERTY_VALUE_MAX] = {};
             for (int wait = 0; wait < 600; wait++) {
                 for (int fd : mInputFds) {
-                    while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {}
+                    while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) nanotrig::observe(fd, drain_ev);
                     nanoabxy::forget(fd);
                 }
                 touchResync(-1, true);

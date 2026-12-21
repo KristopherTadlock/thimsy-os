@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // padd's dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4, nano-144's gammapad DockWake): armed
-// only with the session's dock.idle and a launch in front; a button or the d-pad asks the session's
+// with the session's dock.idle under a launch and at the home, except while Nano's own sleep loop
+// reads the buttons; a button or the d-pad asks the session's
 // "wake" at most once per 2 s, a stick never; the game gets none of the waking press, not even its
 // release after the wake, while a key held before the sleep is still let go; and in the Router, on
 // the ARC's pad with a fake host, the request written and the merger kept out.
@@ -26,11 +27,13 @@ using namespace padd;
 namespace pp = thimsy::padd;
 using V = DockWake::Verdict;
 
-TEST(DockWake, ArmedOnlyDockedAsleepWithALaunch) {
-    EXPECT_TRUE(DockWake::armedFrom("1", true));
-    EXPECT_FALSE(DockWake::armedFrom("1", false));   // the home: Nano's own loop reads the buttons
-    EXPECT_FALSE(DockWake::armedFrom("0", true));
-    EXPECT_FALSE(DockWake::armedFrom("", true));
+TEST(DockWake, ArmedDockedAsleepExceptInNanosOwnSleepLoop) {
+    EXPECT_TRUE(DockWake::armedFrom("1", true, false));    // a launch in front
+    EXPECT_TRUE(DockWake::armedFrom("1", true, true));     // a launch, whatever Nano left set
+    EXPECT_TRUE(DockWake::armedFrom("1", false, false));   // the home, a session sleep: padd wakes it
+    EXPECT_FALSE(DockWake::armedFrom("1", false, true));   // the home in Nano's own loop: it reads them
+    EXPECT_FALSE(DockWake::armedFrom("0", true, false));
+    EXPECT_FALSE(DockWake::armedFrom("", false, false));
 }
 
 TEST(DockWake, DisarmedEverythingPasses) {
@@ -188,9 +191,28 @@ TEST(RouterDockWake, UnderAGameAButtonAsksTheSessionToWake) {
     EXPECT_GT(a.host.padEventCalls, 0);
 }
 
-TEST(RouterDockWake, AtTheHomeNanoReadsTheButtonsItself) {
+// A session sleep at the home (the Power key): Nano is awake behind the blanked screen, its
+// screenoff key "0", and no loop of its reads a button as a wake -- padd asks the session, and
+// the waking press does not reach Nano's menu either.
+TEST(RouterDockWake, AtTheHomeASessionSleepWakesOnAButton) {
     Arc a;
     a.set(pp::kPowerStateKey, "sleeping", 2);
+    a.set(pp::kNanoScreenOffKey, "0", 2);
+    a.set(pp::kDockIdleKey, "1", 3);
+    a.host.calls.clear();
+    a.host.padEventCalls = 0;
+    a.key(BTN_SOUTH, 1, 10);
+    a.key(BTN_SOUTH, 0, 20);
+    EXPECT_EQ(a.host.requests(pp::kDockWakeVerb), 1);
+    EXPECT_EQ(a.host.padEventCalls, 0);
+}
+
+// Nano's own sleep loop at the home (its idle timeout: screenoff "1" before it asked the session
+// to sleep) reads the buttons itself; a press padd swallowed would never reach it.
+TEST(RouterDockWake, AtTheHomeNanosOwnSleepLoopReadsTheButtonsItself) {
+    Arc a;
+    a.set(pp::kPowerStateKey, "sleeping", 2);
+    a.set(pp::kNanoScreenOffKey, "1", 2);
     a.set(pp::kDockIdleKey, "1", 3);
     a.host.calls.clear();
     a.host.padEventCalls = 0;

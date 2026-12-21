@@ -466,3 +466,43 @@ TEST(HotkeyRouter, OverlappingKeysArePressedOnce) {
     EXPECT_EQ(f.tick(1110), Strings{});  // the hold still has it
     EXPECT_EQ(f.run("rewind", 1200), (Strings{"keys KEY_R 0"}));
 }
+
+// SYNC54 slice 3 (m64hk53's ScummVM half): the shipped ScummVM profile's quick-slot-9 keys
+// through this router -- Alt+9 saves, Ctrl+9 loads, Ctrl+F5 is the Linux overlay's menu.
+// The modifier goes down before the 9 and up after it, so ScummVM sees the chord, not a 9.
+TEST(HotkeyRouter, ScummvmQuickSlot9IsAltAndCtrl9) {
+    HotkeyProfiles set;
+    set.add(parsed(R"({
+      "id": "scummvm", "packages": ["org.scummvm.scummvm"], "definitions": ["scummvm"],
+      "actions": {
+        "save_state": {"driver": "key", "key": "9", "mods": ["ALT"]},
+        "load_state": {"driver": "key", "key": "9", "mods": ["CTRL"]},
+        "fast_forward": {"driver": "key_toggle", "key": "F", "mods": ["CTRL"]},
+        "menu": {"driver": "key", "key": "F5", "mods": ["CTRL"]}
+      }
+    })"));
+    HotkeyRouter r;
+    r.setProfiles(set);
+    r.setStage(true);
+    std::vector<HotkeyOut> out;
+    r.setGame("scummvm", "stage 1", 0, &out);
+    out.clear();
+    r.run("save_state", 1000 * kMs, &out);
+    EXPECT_EQ(lines(out), (Strings{"keys KEY_LEFTALT 1 KEY_9 1"}));
+    out.clear();
+    r.tick(1100 * kMs, &out);
+    EXPECT_EQ(lines(out), (Strings{"keys KEY_9 0 KEY_LEFTALT 0"}));
+    out.clear();
+    r.run("load_state", 2000 * kMs, &out);
+    EXPECT_EQ(lines(out), (Strings{"keys KEY_LEFTCTRL 1 KEY_9 1"}));
+    out.clear();
+    r.tick(2100 * kMs, &out);
+    EXPECT_EQ(lines(out), (Strings{"keys KEY_9 0 KEY_LEFTCTRL 0"}));
+    out.clear();
+    r.run("menu", 3000 * kMs, &out);
+    EXPECT_EQ(lines(out), (Strings{"keys KEY_LEFTCTRL 1 KEY_F5 1"}));
+    // Thimsy Keys must declare the digit and both modifiers it sends.
+    EXPECT_TRUE(routerKeys().count(KEY_9));
+    EXPECT_TRUE(routerKeys().count(KEY_LEFTALT));
+    EXPECT_TRUE(routerKeys().count(KEY_LEFTCTRL));
+}

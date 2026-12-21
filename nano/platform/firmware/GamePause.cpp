@@ -266,14 +266,10 @@ std::string readFile(const char* path) {
 // failed on the way) is kUnknown, since the call may still land. A resume that found nothing frozen,
 // or lost to a later request, ended this process's suspension all the same.
 Sent appctlSent(uint32_t code, int status) {
-    if (status == nanoappctl::kTimedOut || status == nanoappctl::kTransport) return Sent::kUnknown;
-    if (code == nanoappctl::kSuspend)
-        return status == nanoappctl::kOk || status == nanoappctl::kPartial ? Sent::kOk : Sent::kFailed;
-    if (code == nanoappctl::kResume)
-        return status == nanoappctl::kOk || status == nanoappctl::kNotRunning || status == nanoappctl::kSuperseded
-                       ? Sent::kOk
-                       : Sent::kFailed;
-    return status == nanoappctl::kOk || status == nanoappctl::kNotRunning ? Sent::kOk : Sent::kFailed;
+    const overlaypause::AppCtlOp op = code == nanoappctl::kSuspend ? overlaypause::AppCtlOp::kSuspend
+                                      : code == nanoappctl::kResume ? overlaypause::AppCtlOp::kResume
+                                                                     : overlaypause::AppCtlOp::kTerminate;
+    return overlaypause::sentOutcome(op, status);
 }
 
 const char* appctlWhat(uint32_t code) {
@@ -308,6 +304,17 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         post(std::move(r));
     }
     void resume() override { post(request(Kind::kResume)); }
+    void resumeTarget(const std::string& package, int pid) override {
+        Request r = request(Kind::kResume);
+        r.target = target(package, pid);
+        if (r.target.valid()) post(std::move(r));
+    }
+    bool held(const std::string& package, int pid) override {
+        const Target t = target(package, pid);
+        if (!t.valid()) return false;
+        std::lock_guard<std::mutex> lk(mu_);
+        return heldMenu_ == t || heldClock_ == t || pending_ == t || queue_.retryTarget() == t;
+    }
     void abandon(bool exitKey) override {
         Request r = request(Kind::kAbandon);
         r.exitKey = exitKey;
@@ -322,6 +329,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         postAndWait(std::move(r), kAbandonWaitMs, "resumeKept");
     }
     bool letRun(int timeoutMs) override { return postAndWait(request(Kind::kLetRun), timeoutMs, "letRun"); }
+    bool waitSent(int timeoutMs) override { return postAndWait(request(Kind::kWait), timeoutMs, "waitSent"); }
     // nano-144: Close Game / Close App asks No / Yes first (D12), opening on No.
     bool closeAsksFirst() const override { return true; }
     void closeGame(const std::string& package, int pid) override {
@@ -373,25 +381,52 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         nanoThreadNormalPriority();
         std::unique_lock<std::mutex> lk(mu_);
         for (;;) {
-            if (queue_.empty()) {
-                if (core_.rearmDue()) {
-                    if (!cv_.wait_for(lk, std::chrono::milliseconds(kRearmMs), [this] { return !queue_.empty(); })) {
+            // Idle, or only a scheduled retry waiting (SYNC54 slice 5): sleep until a post wakes
+            // the worker or the retry is due, whichever first. A resume posted meanwhile cancels
+            // the retry in the queue and runs at once, never behind its tries.
+            const int64_t due = queue_.empty() ? 0 : queue_.nextDueMs(uptimeMillis());
+            if (queue_.empty() || due > 0) {
+                const int64_t waitMs = due > 0 ? due - uptimeMillis() : (core_.rearmDue() ? kRearmMs : -1);
+                auto runnable = [this] { return !queue_.empty() && queue_.nextDueMs(uptimeMillis()) == 0; };
+                if (waitMs < 0) {
+                    cv_.wait(lk, runnable);
+                } else if (!cv_.wait_for(lk, std::chrono::milliseconds(waitMs), runnable)) {
+                    if (queue_.empty() && core_.rearmDue()) {
                         lk.unlock();
                         startPauseActivity(false);   // re-arms its watchdog; it is already in front
                         lk.lock();
-                        continue;
                     }
-                } else {
-                    cv_.wait(lk, [this] { return !queue_.empty(); });
+                    continue;
                 }
             }
-            const PauseQueue::Next next = queue_.take(core_.remembers());
+            const PauseQueue::Next next = queue_.take(core_.remembers(), uptimeMillis());
             lk.unlock();
-            if (next.run) report(core_.handle(next.request));
+            Outcome outcome;
+            if (next.run) {
+                outcome = core_.handle(next.request);
+                report(outcome);
+            }
             lk.lock();
-            queue_.finish(next);
+            if (outcome.retry) {
+                // Scheduled, not slept out here: the ticket settles when the retry is carried
+                // out, given up, or cancelled by a later request (PauseQueue).
+                if (!queue_.scheduleRetry(next, outcome.retryRequest,
+                                          uptimeMillis() + outcome.retryDelayMs))
+                    ALOGI("pause: %s is let go; its scheduled suspend is cancelled",
+                          name(outcome.target).c_str());
+            } else {
+                queue_.finish(next);
+            }
+            publishHeld();
             cv_.notify_all();
         }
+    }
+
+    // The worker's state for held(), published under mu_ after every request it carries out.
+    void publishHeld() {
+        heldMenu_ = core_.menuTarget();
+        heldClock_ = core_.clockTarget();
+        pending_ = core_.pending();
     }
 
     static std::string name(const Target& t) {
@@ -404,6 +439,9 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         const std::string who = name(o.target);
         if (o.fellBack)
             ALOGW("pause: %s could not hold %s; %s instead", overlaypause::driverName(o.tried), who.c_str(), d);
+        if (o.retry)
+            ALOGI("pause: %s did not freeze (its binder is busy); trying again in %lld ms", who.c_str(),
+                  (long long)o.retryDelayMs);
         switch (o.what) {
         case Outcome::kNothing:
         case Outcome::kRecovered:
@@ -449,6 +487,11 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
                 if (!ok) unlink(kFrozenMarker);
                 return ok ? Sent::kOk : Sent::kFailed;
             }
+            // A suspend that froze nothing (NOT_FROZEN, the app's binder busy) answers kRetry:
+            // the worker schedules it again after overlaypause::suspendRetryDelayMs, carrying
+            // when it was first made so anything made after it still wins in system_server
+            // (nano-144's scheduled retries; SYNC54 slice 5: a resume queued meanwhile cancels
+            // it instead of waiting out the tries on this worker).
             return appctlCall(nanoappctl::kSuspend, t.pkg, madeNs);
         case Driver::kLifecycle:
             record(d, false, t.pkg);   // before the start: a crash right after it is still undone
@@ -617,6 +660,9 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     std::condition_variable cv_;
     PauseQueue queue_;            // guarded by mu_
     bool started_ = false;        // guarded by mu_: the worker thread runs
+    Target heldMenu_;             // guarded by mu_: publishHeld's snapshot, for held()
+    Target heldClock_;            // guarded by mu_
+    Target pending_;              // guarded by mu_: a suspend scheduled to be tried again
     // The worker thread's alone (it reads core_.remembers() under mu_ for queue_.take).
     PauseWorker core_;
     bool toggled_ = false;        // retroarch_cmd: Nano sent PAUSE_TOGGLE

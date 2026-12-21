@@ -312,3 +312,31 @@ def slurp(path, text=False):
             return f.read()
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
+
+
+_THIMSY_PATCH = None
+
+
+def thimsy_patch(text=False):
+    """The logical Thimsy patch's bytes (the patches/thimsy/ series
+    concatenated, or the old single file on nano-144), cached; str decoded
+    as UTF-8 with TEXT, like slurp."""
+    global _THIMSY_PATCH
+    if _THIMSY_PATCH is None:
+        tool_dir = os.path.join(ROOT, "tools", "nano-tree")
+        if tool_dir not in sys.path:
+            sys.path.insert(0, tool_dir)
+        from nanotree.series import read_series_dir
+        _THIMSY_PATCH = read_series_dir(os.path.join(ROOT, "patches", "thimsy"))
+        if _THIMSY_PATCH is None:
+            raise AssertionError("no Thimsy patch under patches/thimsy/")
+    return _THIMSY_PATCH.decode("utf-8") if text else _THIMSY_PATCH
+
+
+def thimsy_patch_file(directory):
+    """The logical Thimsy patch written as one file in DIRECTORY (for tools
+    that take a patch path, e.g. git apply); returns its path."""
+    path = os.path.join(directory, "thimsy.patch")
+    with open(path, "wb") as f:
+        f.write(thimsy_patch())
+    return path

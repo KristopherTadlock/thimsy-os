@@ -47,7 +47,7 @@ if [[ "${THIMSY_MONITOR_4K:-0}" != 1 ]]; then
 fi
 # The property SurfaceFlinger's 4:2:0 output reads (gammaYuv420Mode, SurfaceFlinger.cpp).
 if ! sudo grep -qaF "ro.gammaos.display.y420" "$SYSTEM/bin/surfaceflinger"; then
-  echo "this system's SurfaceFlinger has no 4:2:0 output (ro.gammaos.display.y420); compile the system from the current patches/thimsy/0001-thimsy.patch" >&2
+  echo "this system's SurfaceFlinger has no 4:2:0 output (ro.gammaos.display.y420); compile the system from the current Thimsy patch" >&2
   exit 1
 fi
 

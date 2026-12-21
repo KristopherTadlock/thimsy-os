@@ -17,6 +17,7 @@
 #include "NanoMenu.h"
 #include "NanoEsdeSystemName.h"
 #include "NanoJson.h"
+#include "NanoLaunch.h"
 #include "NanoSystemsHeal.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 
@@ -717,6 +718,7 @@ void NanoMenu::readGameEmulators() {
         if (!it.isObject()) continue;
         std::string rom = it.getString("rom"), am = it.getString("am");
         if (rom.empty() || am.empty()) continue;
+        nanolaunch::migrateYaba2Intent(&am);   // a YabaSanshiro 2 choice saved before build 52
         mGameEmus[rom] = GameEmulator{it.getString("label"), am};
     }
     gameEmusImportDecide(root.getBool(kGameEmusImported));

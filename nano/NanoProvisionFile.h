@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,6 +65,18 @@ std::string valueText(const njson::Value& v);
 // format is unknown.
 bool provisionFile(const std::string& path, const njson::Value& rule);
 
+// What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
+struct RuleState {
+    bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
+    std::string sidecar;          // where "stickClicks" binds are recorded (NanoOwnedFiles.h)
+    std::function<std::string(const std::string&)> expandPath;   // a "requires" file path
+};
+// provisionFile with a state: also "mkdir" (make the file's folder, with a template),
+// "requires" (apply only once another file has a line; not yet counts as applied) and
+// "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
+// user bound the same key elsewhere).
+bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st);
+
 // An ini rule that sets each of `values` in `section` (mode set), and makes the file with only the
 // section's header when it is missing.
 njson::Value iniSetRule(const std::string& section,
@@ -74,6 +87,12 @@ njson::Value iniSetRule(const std::string& section,
 // run writes it. true only when the lock was taken and every rule ended applied (provisionFile's
 // true); a rule that fails does not stop the ones after it. `locked`, when given, says whether the
 // lock was taken: false means nothing was tried.
+// The folders provisioning never makes, whatever a rule's "mkdir" says: an app's own folder is
+// Android's to make (true for /data/data, /data/user/<n>, /data/user_de/<n> and the ones above
+// them). Declared here, where it is defined (NanoProvisionFile.cpp); it was nanohotkeys' before
+// the file layer split out (CU-SYNC54).
+bool isAppDataRoot(const std::string& dir);
+
 bool provisionFileLocked(const std::string& lockPath, const std::string& path,
                          const std::vector<njson::Value>& rules, bool* locked = nullptr);
 

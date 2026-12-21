@@ -932,13 +932,13 @@ class PrSwap(util.TestCase):
             pd.main()
 
     def test_nano_side_is_dormant_without_it(self):
-        """Nano's half (patches/thimsy/0001-thimsy.patch, NanoTypec swapStep, NanoMenuMtp swapTick) runs
+        """Nano's half (the Thimsy patch, NanoTypec swapStep, NanoMenuMtp swapTick) runs
         only when the PD port's device tree node has the flag this patch adds, reads the rest from
         sysfs and /proc, and writes nothing but the PD port's power_role, from swapTick alone; its
         logic is tested in NanoTypec_test.cpp (test_nano_units.py)."""
         from tests.unit import test_monitor_audio as monaudio
         from tests.unit import test_screen_arrangement as arrangement
-        patch = util.slurp(arrangement.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         header = arrangement.new_file(patch, "frameworks/base/cmds/gammaos-nano/NanoTypec.h")
         self.assertIn('constexpr const char* kSwapFlag = "%s";' % pd.PR_SWAP, header)
         tick = monaudio.added(monaudio.sections(patch)["frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp"])

@@ -63,9 +63,12 @@
 # leaves its pidfile, and pids are reused.
 #
 # The pairings' folder is in the config folder, which Nano's user may write
-# too (the sticky bit keeps it from replacing what root made): it is used
-# only while it is a folder root owns and no link. One nano made first would
-# give it bluetoothd's link keys, and bluetoothd, as root, its files.
+# too (the sticky bit keeps it from replacing what root made): S00base makes
+# it at every boot, before anything runs as nano, removing a name that is
+# not root's own folder (CU-REVIEW-48), and it is still used only while it
+# is a folder root owns and no link, in case S00base could not. One nano
+# made first would give it bluetoothd's link keys, and bluetoothd, as root,
+# its files.
 #
 # Exit status: 0 when nothing was asked for or bluetoothd runs; 3 when it was
 # asked for and this device has no Bluetooth: device.json says none, the
@@ -372,7 +375,7 @@ start)
 		thimsy_warn $TAG "${STATE_DIR#"$R"} is not root's own folder: Bluetooth not started"
 		exit 1
 	fi
-	chmod 0700 "$STATE_DIR"
+	chmod 0700 "$STATE_DIR" && chmod g-s "$STATE_DIR"
 	if ! start_bus; then
 		thimsy_warn $TAG "the D-Bus system bus did not start"
 		stop_pidfile "$DBUS_PID" "$DBUS_NAME"

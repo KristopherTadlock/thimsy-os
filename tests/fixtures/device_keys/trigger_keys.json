@@ -1,0 +1,16 @@
+{
+ "table": null,
+ "cases": [],
+ "trigger_pad_button": [
+  {"name": "left trigger key from Thimsy Trigger Keys", "key": 313, "vendor": "045e", "product": "0f02", "want": 104},
+  {"name": "right trigger key from Thimsy Trigger Keys", "key": 314, "vendor": "045e", "product": "0f02", "want": 105},
+  {"name": "MACRO_1 from the virtual pad itself", "key": 313, "vendor": "045e", "product": "0b13", "want": 0},
+  {"name": "MACRO_1 from another vendor's 0f02", "key": 313, "vendor": "1234", "product": "0f02", "want": 0},
+  {"name": "MACRO_1 from a real macro keyboard", "key": 313, "vendor": "046d", "product": "c33f", "want": 0},
+  {"name": "injected MACRO_1", "key": 313, "vendor": "045e", "product": "0f02", "injected": true, "want": 0},
+  {"name": "injected MACRO_2", "key": 314, "vendor": "045e", "product": "0f02", "injected": true, "want": 0},
+  {"name": "BUTTON_L2 from the device", "key": 104, "vendor": "045e", "product": "0f02", "want": 0},
+  {"name": "MACRO_3 from the device", "key": 315, "vendor": "045e", "product": "0f02", "want": 0},
+  {"name": "F10 from the device", "key": 140, "vendor": "045e", "product": "0f02", "want": 0}
+ ]
+}
