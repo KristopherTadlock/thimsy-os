@@ -149,7 +149,10 @@ bool Chords::functionHeld() const {
 bool Chords::triggerChord() const {
     if (!game_ || shown_ || !cfg_.hotkeysEnabled) return false;
     if (cfg_.fnToSystem && functionHeld()) return true;
-    return combo_.armed && cfg_.bindings;
+    // Android's gate ends the combo's chord as soon as either button is let go
+    // (TriggerGate::onKey), though hkcombo keeps the combo armed until both are, for a
+    // re-press of the one let go: that re-press chords again.
+    return cfg_.bindings && combo_.armed && combo_.down[0] && combo_.down[1];
 }
 
 bool Chords::physFunctionHeld() const {

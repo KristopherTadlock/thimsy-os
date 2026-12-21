@@ -1155,6 +1155,25 @@ TEST_F(ChordsTest, TriggerChordWhileTheComboIsArmed) {
     EXPECT_FALSE(chords.triggerChord());
 }
 
+// Android's TriggerGate ends the combo's chord when either button is let go; hkcombo keeps
+// the combo armed until both are, and a re-press of the one let go chords again.
+TEST_F(ChordsTest, TriggerChordEndsWhenOneComboButtonIsLetGo) {
+    key(kPad, BTN_SELECT, true, 0);
+    key(kPad, BTN_START, true, 50);
+    EXPECT_TRUE(chords.triggerChord());
+    key(kPad, BTN_START, false, 100);
+    EXPECT_TRUE(chords.comboArmed());
+    EXPECT_FALSE(chords.triggerChord());
+    key(kPad, BTN_START, true, 150);  // Select still held, nothing else
+    EXPECT_TRUE(chords.comboArmed());
+    EXPECT_TRUE(chords.triggerChord());
+    key(kPad, BTN_SELECT, false, 200);
+    EXPECT_FALSE(chords.triggerChord());
+    key(kPad, BTN_START, false, 250);
+    EXPECT_FALSE(chords.comboArmed());
+    EXPECT_FALSE(chords.triggerChord());
+}
+
 TEST_F(ChordsTest, ControllerBindingsGatesTheCombosBlockNotTheFunctionButtons) {
     ChordConfig c = chords.config();
     c.bindings = false;
