@@ -97,6 +97,16 @@ define YABASANSHIRO2_APPLY_THIMSY_FORK
 		-C $(@D)/thimsy-tools --strip-components=1
 	while read -r file _rest; do \
 		case "$$file" in ''|'#'*) continue ;; esac; \
+		case "$$file" in \
+			[0-9][0-9][0-9][0-9]-[a-z0-9]*.sh) ;; \
+			*) echo "yabasanshiro2: series entry '$$file' is not a patch script name"; exit 1 ;; \
+		esac; \
+		slug=$${file#????-}; slug=$${slug%.sh}; \
+		case "$$slug" in ''|*[!a-z0-9_-]*) \
+			echo "yabasanshiro2: series entry '$$file' is not a patch script name"; exit 1 ;; \
+		esac; \
+		test -f $(@D)/thimsy-tools/patches/$$file && test ! -L $(@D)/thimsy-tools/patches/$$file || { \
+			echo "yabasanshiro2: series entry '$$file' is missing or not a regular file"; exit 1; }; \
 		bash $(@D)/thimsy-tools/patches/$$file $(@D) || exit 1; \
 	done < $(@D)/thimsy-tools/patches/series
 	cp -R $(@D)/thimsy-tools/linux $(@D)/yabause/src/thimsy

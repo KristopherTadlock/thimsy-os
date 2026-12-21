@@ -172,6 +172,11 @@ class CommittedRecipes(unittest.TestCase):
             self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
         mk = (d / "yabasanshiro2.mk").read_text(encoding="utf-8")
         self.assertIn("patches/series", mk)
+        # Series entries are run, so the hook validates each name the
+        # way tools/yabasanshiro2/build.sh does: NNNN-slug.sh in the
+        # patches folder, a regular file, never a path out of it.
+        self.assertIn("[0-9][0-9][0-9][0-9]-[a-z0-9]*.sh", mk)
+        self.assertIn("*[!a-z0-9_-]*", mk)
         self.assertIn("yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz", mk)
         # The fork tarball is an extra download, so legal-info saves it as
         # corresponding source; build.sh writes the hash file, so the pinned
