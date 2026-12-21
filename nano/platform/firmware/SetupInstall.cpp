@@ -28,6 +28,7 @@
 #include <string>
 
 #include <cutils/properties.h>
+#include <utils/Log.h>
 
 #include "NanoMenuUtils.h"   // isPrimaryStorageReady
 
@@ -81,6 +82,7 @@ void markProvisioned() {
 
 void markProvisionedEarly() {
     (void)system("settings put global device_provisioned 1 2>/dev/null &");
+    ALOGI("setup wizard - set device_provisioned=1 at boot_completed");
 }
 
 }  // namespace setupinstall

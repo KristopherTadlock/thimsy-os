@@ -17,13 +17,15 @@
 // rcD's breadcrumbs in /run/thimsy/boot (linux/docs/init.md): deferred-start before the first
 // deferred script and deferred-done after the last, stamped with the seconds since boot as
 // /proc/uptime gives them. They stay for the boot, so a later Nano finds them there. Shared by
-// Volumes (the first drive scan) and SetupInstall (the wizard's installing step, parity-01);
-// S00base makes the folder at every boot, root's and 0755, so Nano only reads.
+// Volumes (the boot's first drive scan) and SetupInstall (the wizard's installing step waits for
+// the same signal, parity-01); S00base makes the folder at every boot, root's and 0755, so Nano
+// only reads.
 #pragma once
 
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <string>
@@ -33,14 +35,29 @@ namespace nanolinux {
 struct DeferredMarks {
     bool folder = false;     // the breadcrumbs' folder is there (S00base makes it at every boot)
     bool done = false;       // deferred-done is there
+    bool sessionDone = false;  // the session's sys.thimsy.boot.deferred_done is "1" (rcD reaped)
     double startedAt = -1;   // deferred-start's stamp; below 0 when it is not there or holds no number
     double now = 0;          // the seconds since boot now
 };
 
-// The breadcrumbs in `dir` as they are now, `now` being the seconds since boot.
-inline DeferredMarks readDeferredMarks(const std::string& dir, double now) {
+// How long after deferred-start a missing deferred-done is waited for: an rcD that was killed, or
+// hangs in a script, must not hold the drive list or the setup wizard up for the whole boot.
+constexpr double kDeferredGiveUpSec = 300;
+
+// The seconds since boot: CLOCK_BOOTTIME, the clock /proc/uptime shows and the breadcrumbs are
+// stamped with; 0 when it cannot be read.
+inline double bootSeconds() {
+    struct timespec t;
+    if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) return 0;
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+// The breadcrumbs in `dir` as they are now, `now` being the seconds since boot and `sessionDone`
+// the session's deferred-done key.
+inline DeferredMarks readDeferredMarks(const std::string& dir, double now, bool sessionDone = false) {
     DeferredMarks m;
     m.now = now;
+    m.sessionDone = sessionDone;
     struct stat st;
     m.folder = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
     if (!m.folder) return m;
@@ -59,6 +76,15 @@ inline DeferredMarks readDeferredMarks(const std::string& dir, double now) {
         }
     }
     return m;
+}
+
+// The boot's first drive scan has happened: deferred-done is there, or the session's key says so.
+// Also, so that nothing waits for a signal that cannot come: when the folder is missing (no init
+// of Thimsy's writes breadcrumbs here), and when rcD started more than kDeferredGiveUpSec ago
+// (killed, or hung in a script).
+inline bool firstScanDoneIn(const DeferredMarks& m) {
+    if (m.sessionDone || !m.folder || m.done) return true;
+    return m.startedAt >= 0 && m.now - m.startedAt > kDeferredGiveUpSec;
 }
 
 }  // namespace nanolinux

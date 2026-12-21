@@ -18,16 +18,63 @@
 // command: those are Android's setup.sh contract, and ControlKeys refuses a stray
 // setupwizard_run=1 so it is logged rather than passing silently (controlkeys.d/setup.inc).
 
+#define LOG_TAG "ThimsySetupInstall"
+
 #include "SetupInstall.h"
 
 #include <utility>
+
+#include <cutils/properties.h>
+#include <log/log.h>
 
 #include "BootMarks.h"
 #include "platform/seams/SetupInstall.h"
 
 namespace nanolinux {
 
-bool SetupInstall::ready() const { return readDeferredMarks(bootDir_, 0).done; }
+SetupInstall::SetupInstall(SetupInstallOptions options) : opt_(std::move(options)) {
+    if (!opt_.uptime) opt_.uptime = bootSeconds;
+    if (!opt_.sessionDeferredDone) {
+        const std::string key = opt_.deferredDoneKey;
+        opt_.sessionDeferredDone = [key] {
+            char v[PROPERTY_VALUE_MAX] = {};
+            property_get(key.c_str(), v, "0");
+            return v[0] == '1' && v[1] == '\0';
+        };
+    }
+}
+
+bool SetupInstall::ready() const {
+    const DeferredMarks m = readDeferredMarks(opt_.bootDir, opt_.uptime(), opt_.sessionDeferredDone());
+    return !m.folder || m.done || m.sessionDone || m.startedAt >= 0;
+}
+
+void SetupInstall::start() {
+    startedAt_.store(opt_.uptime());
+    gaveUp_.store(false);
+    started_.store(true);
+}
+
+bool SetupInstall::done() const {
+    if (!started_.load()) return false;
+    const DeferredMarks m = readDeferredMarks(opt_.bootDir, opt_.uptime(), opt_.sessionDeferredDone());
+    if (m.sessionDone || m.done || !m.folder) return true;
+    // rcD started more than kDeferredGiveUpSec ago (killed, or hung in a script), or never began
+    // within kDeferredGiveUpSec of start(): the wizard goes on rather than waiting for the boot.
+    const bool stale = firstScanDoneIn(m);
+    const bool neverBegan = m.startedAt < 0 && m.now - startedAt_.load() > kDeferredGiveUpSec;
+    if (!stale && !neverBegan) return false;
+    if (!gaveUp_.exchange(true)) {
+        if (stale) {
+            ALOGW("setup: the deferred boot work started %.0f s ago and has not finished; the "
+                  "installing step ends", m.now - m.startedAt);
+        } else {
+            ALOGW("setup: the deferred boot work has not begun %.0f s after the installing step "
+                  "started; the step ends", m.now - startedAt_.load());
+        }
+    }
+    return true;
+}
 
 }  // namespace nanolinux
 
@@ -41,7 +88,7 @@ nanolinux::SetupInstall& install() {
 }
 }  // namespace
 
-void reset() {}
+void reset() { install().reset(); }
 bool ready() { return install().ready(); }
 void start() { install().start(); }
 bool done() { return install().done(); }

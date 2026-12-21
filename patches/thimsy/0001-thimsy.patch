@@ -44017,7 +44017,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..cd858405a8e 100644
+index dcd7bbaf475..26f6fa66bdf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -45556,16 +45556,20 @@ index dcd7bbaf475..cd858405a8e 100644
              // setDrasticNanoRomPath() already wrote the ROM file; pull the trigger.
              // Resident home: park in-process for the session and come back on
              // the same menu state (no cold start after the game).
-@@ -4678,8 +4714,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4678,10 +4714,9 @@ if (sRingPrimedCount >= 2) {
                          // sees the marker and re-runs the wizard instead of trusting the
                          // half-written provisioning state.
                          property_set("persist.gammaos.nano.dp_wizard", "1");
 -                        system("settings put global device_provisioned 1 "
 -                               "2>/dev/null &");
+-                        ALOGI("NanoMenu: setup wizard - set "
+-                              "device_provisioned=1 at boot_completed");
 +                        nanoseam::setupinstall::markProvisionedEarly();
-                         ALOGI("NanoMenu: setup wizard - set "
-                               "device_provisioned=1 at boot_completed");
++                        ALOGI("NanoMenu: setup wizard - early provisioning "
++                              "mark at boot_completed");
                      }
+                 }
+             } else if (elapsedRealtime() - bootCompletedDetectedMs
 @@ -4731,6 +4766,11 @@ if (sRingPrimedCount >= 2) {
              if (!sAlPi) sAlPi = __system_property_find("sys.gammaos.nano.app_launched");
              if (sAlPi) { uint32_t s = __system_property_serial(sAlPi); if (s != sAlSer) { sAlSer = s; sAlVal = property_get_bool("sys.gammaos.nano.app_launched", false); } }
@@ -91481,7 +91485,7 @@ index 61c22621c2a..ae6f292cdf3 100644
  class SettingsTreeBuilder {
  public:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..97dd057d781 100644
+index b44ae98de35..b19f17ac59a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -91794,8 +91798,8 @@ index b44ae98de35..97dd057d781 100644
 +    // emulator data), and on some platforms (Allwinner ceres) the emulated FUSE volume
 +    // mounts several seconds after boot_completed; firing setup.sh before that mount is
 +    // served extracts into the empty tmpfs placeholder vold leaves at /storage/emulated/0
-+    // and corrupts the install with symlink / ENOENT errors. On Linux it is the deferred
-+    // boot work (D60firstboot) having finished. The start is deferred to the log-tail
++    // and corrupts the install with symlink / ENOENT errors. On Linux it is rcD having
++    // begun the deferred boot work (D60firstboot). The start is deferred to the log-tail
 +    // thread; the UI shows the "waiting for system" line until then.
      {
          std::lock_guard<std::mutex> lk(mSetupLogMutex);
@@ -91833,7 +91837,7 @@ index b44ae98de35..97dd057d781 100644
 +    // ext_storage_ready signal + a /storage/emulated/0/Android probe that tells the real
 +    // FUSE mount apart from vold's early tmpfs placeholder. (Deliberately not
 +    // isQrRomStorageReady(): setup.sh only writes primary /sdcard, so it must not couple
-+    // to a stale Quick-Resume external-SD ROM path.) Linux's is deferred-done. Bounded so
++    // to a stale Quick-Resume external-SD ROM path.) Linux's is deferred-start. Bounded so
 +    // a readiness failure still runs the step (degraded) instead of hanging forever.
      {
          const int kStorageWaitMaxMs = 120000;   // 2 minute ceiling
@@ -91855,7 +91859,7 @@ index b44ae98de35..97dd057d781 100644
 -        property_set("persist.gammaos.setupwizard_run", "0");
 -        property_set("persist.gammaos.setupwizard_run", "1");
 +        // Ready: start the platform's install step now (Android fires setup.sh; Linux's
-+        // deferred boot work is what ready() waited for, so there is nothing to start).
++        // deferred boot work runs by itself, and done() waits for its end).
 +        nanoseam::setupinstall::start();
          ALOGI("NanoMenu: setup script triggered after storage-ready (waited %d ms)", waited);
      }
@@ -146031,10 +146035,10 @@ index 00000000000..37f2c1eb537
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp
 new file mode 100644
-index 00000000000..55b75642aa9
+index 00000000000..597c809350a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,89 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -146065,6 +146069,7 @@ index 00000000000..55b75642aa9
 +#include <string>
 +
 +#include <cutils/properties.h>
++#include <utils/Log.h>
 +
 +#include "NanoMenuUtils.h"   // isPrimaryStorageReady
 +
@@ -146118,6 +146123,7 @@ index 00000000000..55b75642aa9
 +
 +void markProvisionedEarly() {
 +    (void)system("settings put global device_provisioned 1 2>/dev/null &");
++    ALOGI("setup wizard - set device_provisioned=1 at boot_completed");
 +}
 +
 +}  // namespace setupinstall
@@ -149236,10 +149242,10 @@ index 00000000000..67f1bbdafef
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
 new file mode 100644
-index 00000000000..65ee8fa341f
+index 00000000000..1a1d6e570eb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,83 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -149268,10 +149274,13 @@ index 00000000000..65ee8fa341f
 +//     service, which writes _done at its end), readiness as sys.boot_completed plus primary
 +//     storage served, setup.sh's log, and the settings/locksettings provisioning commands.
 +//   Linux (platform/linux/SetupInstall.cpp): the first-boot work is root's deferred boot work
-+//     (D60firstboot: the games drive, the pack-ins, the scrape reload), which runs whether or
-+//     not the wizard is up. ready() is rcD's deferred-done breadcrumb, start() and the
-+//     provisioning marks do nothing (there is no Android provisioning to mark), done() is true
-+//     once start() ran, and the log is D60firstboot's user-facing step lines.
++//     (D60firstboot: the games drive, the pack-ins, the index), which runs at boot whether or
++//     not the wizard is up. ready() is rcD having begun it (deferred-start), start() only notes
++//     the time, done() is the boot's first drive scan having happened (the signal the drive list
++//     waits for: the session's deferred-done key or rcD's breadcrumb), with no cap but a give-up
++//     300 s after deferred-start (or after start() when rcD never began), the provisioning marks
++//     do nothing (there is no Android provisioning to mark), and the log is D60firstboot's
++//     user-facing step lines.
 +//   The host (platform/host/SetupInstall.cpp): ready and done at once, the log at
 +//     /run/thimsy/boot/setup.log in the jail (or $NANO_HOST_SETUP_LOG), every call recorded
 +//     (FakeSys.h), so a scenario can drive the whole wizard.
@@ -149287,20 +149296,21 @@ index 00000000000..65ee8fa341f
 +namespace setupinstall {
 +
 +// Clears any previous run's state before the wizard's installing step (Android: setupwizard_done,
-+// _exit_code and _run to 0). Linux and the host keep no such state.
++// _exit_code and _run to 0; Linux: forgets an earlier start(); the host only records the call).
 +void reset();
 +
 +// The platform's first-boot work may be started (Android: boot completed and primary storage
-+// served, so setup.sh's /sdcard writes land on the real mount; Linux: the deferred boot work
-+// has ended). The wizard waits for this, bounded by its shared 120 s cap, then starts anyway.
++// served, so setup.sh's /sdcard writes land on the real mount; Linux: rcD has begun the deferred
++// boot work). The wizard waits for this, bounded by its shared 120 s cap, then starts anyway.
 +bool ready();
 +
 +// Starts the install step (Android: the setupwizard_run 0-to-1 edge that fires setup.sh;
 +// Linux: nothing, D60firstboot already did the work as root).
 +void start();
 +
-+// The install step has finished (Android: setupwizard_done is 1; Linux: start() has run, the
-+// work it waited for being the deferred boot work ready() already saw end, or the cap gave up).
++// The install step has finished (Android: setupwizard_done is 1; Linux: start() has run and the
++// boot's first drive scan has happened, or the deferred boot work is given up on). The wizard
++// polls this with no cap of its own.
 +bool done();
 +
 +// The step log the installing page tails from its start, one user-facing line per step; ""

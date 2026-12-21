@@ -85,12 +85,6 @@ bool writableDir(const std::string& path) {
     return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && access(path.c_str(), W_OK) == 0;
 }
 
-double bootSeconds() {
-    struct timespec t;
-    if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) return 0;
-    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
-}
-
 std::string lastComponent(const std::string& path) {
     const size_t sl = path.find_last_of('/');
     return sl == std::string::npos ? path : path.substr(sl + 1);
@@ -216,7 +210,7 @@ class LinuxVolumes : public nanoplat::Volumes {
         return v.state == "mounted" && !v.id.empty() && !v.path.empty() && opt_.isMount(v.path);
     }
 
-    // Volumes.h's firstScanDoneIn over the breadcrumbs as they are now; once true, true for good (a
+    // BootMarks.h's firstScanDoneIn over the breadcrumbs as they are now; once true, true for good (a
     // scan does not un-happen, and the breadcrumbs stay for the boot).
     bool firstScanDone() {
         std::lock_guard<std::mutex> lock(mu_);
@@ -405,11 +399,6 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
     for (const VolumeEntry& v : list)
         if (v.state == "checking" || (v.state == "mounted" && !inUse(v))) return false;
     return true;
-}
-
-bool firstScanDoneIn(const DeferredMarks& m) {
-    if (!m.folder || m.done) return true;
-    return m.startedAt >= 0 && m.now - m.startedAt > kDeferredGiveUpSec;
 }
 
 bool drivesSettled(nanoplat::Volumes& volumes) {

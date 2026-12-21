@@ -4715,8 +4715,8 @@ if (sRingPrimedCount >= 2) {
                         // half-written provisioning state.
                         property_set("persist.gammaos.nano.dp_wizard", "1");
                         nanoseam::setupinstall::markProvisionedEarly();
-                        ALOGI("NanoMenu: setup wizard - set "
-                              "device_provisioned=1 at boot_completed");
+                        ALOGI("NanoMenu: setup wizard - early provisioning "
+                              "mark at boot_completed");
                     }
                 }
             } else if (elapsedRealtime() - bootCompletedDetectedMs

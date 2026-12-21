@@ -145,16 +145,9 @@ bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<b
 // (lib.sh's thimsy_mark, the seconds since boot as /proc/uptime gives them): deferred-start before the
 // first deferred script and deferred-done after the last. They stay for the boot, so a later Nano, and
 // a session started again (which scans by itself), find them there.
-// DeferredMarks and readDeferredMarks are BootMarks.h's (shared with SetupInstall, parity-01).
-
-// How long after deferred-start a missing deferred-done is waited for: an rcD that was killed, or
-// hangs in a script, must not hold the seeding up for the whole boot.
-constexpr double kDeferredGiveUpSec = 300;
-
-// The first scan has happened: deferred-done is there. Also, so that nothing waits for a breadcrumb
-// that cannot come: when the folder is missing (no init of Thimsy's writes breadcrumbs here), and
-// when rcD started more than kDeferredGiveUpSec ago.
-bool firstScanDoneIn(const DeferredMarks& m);
+// DeferredMarks, readDeferredMarks, kDeferredGiveUpSec and firstScanDoneIn (the first scan has
+// happened, or will not be waited for) are BootMarks.h's: the setup wizard's installing step waits
+// for the same signal (SetupInstall, parity-01).
 
 // The first scan has happened (firstScanDoneIn, from VolumesOptions' bootMarksDir), the session's
 // list could be read (the newest, as every answer here) and drivesSettledIn says so. false while
@@ -169,7 +162,7 @@ struct VolumesOptions {
     // Whether `path`, a mounted drive's folder, really is a mount: by default its st_dev differs
     // from storageDir's. Tests replace it.
     std::function<bool(const std::string& path)> isMount;
-    // rcD's breadcrumbs (DeferredMarks above), and the seconds since boot they are stamped with: by
+    // rcD's breadcrumbs (BootMarks.h's DeferredMarks), and the seconds since boot they are stamped with: by
     // default CLOCK_BOOTTIME, the clock /proc/uptime shows. Tests replace both.
     std::string bootMarksDir = "/run/thimsy/boot";
     std::function<double()> uptime;

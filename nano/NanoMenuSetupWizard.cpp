@@ -469,8 +469,8 @@ void NanoMenu::startSetupScript() {
     // emulator data), and on some platforms (Allwinner ceres) the emulated FUSE volume
     // mounts several seconds after boot_completed; firing setup.sh before that mount is
     // served extracts into the empty tmpfs placeholder vold leaves at /storage/emulated/0
-    // and corrupts the install with symlink / ENOENT errors. On Linux it is the deferred
-    // boot work (D60firstboot) having finished. The start is deferred to the log-tail
+    // and corrupts the install with symlink / ENOENT errors. On Linux it is rcD having
+    // begun the deferred boot work (D60firstboot). The start is deferred to the log-tail
     // thread; the UI shows the "waiting for system" line until then.
     {
         std::lock_guard<std::mutex> lk(mSetupLogMutex);
@@ -507,7 +507,7 @@ void NanoMenu::setupLogTailThreadFunc() {
     // ext_storage_ready signal + a /storage/emulated/0/Android probe that tells the real
     // FUSE mount apart from vold's early tmpfs placeholder. (Deliberately not
     // isQrRomStorageReady(): setup.sh only writes primary /sdcard, so it must not couple
-    // to a stale Quick-Resume external-SD ROM path.) Linux's is deferred-done. Bounded so
+    // to a stale Quick-Resume external-SD ROM path.) Linux's is deferred-start. Bounded so
     // a readiness failure still runs the step (degraded) instead of hanging forever.
     {
         const int kStorageWaitMaxMs = 120000;   // 2 minute ceiling
@@ -529,7 +529,7 @@ void NanoMenu::setupLogTailThreadFunc() {
             mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_STARTING));
         }
         // Ready: start the platform's install step now (Android fires setup.sh; Linux's
-        // deferred boot work is what ready() waited for, so there is nothing to start).
+        // deferred boot work runs by itself, and done() waits for its end).
         nanoseam::setupinstall::start();
         ALOGI("NanoMenu: setup script triggered after storage-ready (waited %d ms)", waited);
     }
