@@ -1042,12 +1042,6 @@ void NanoMenu::esdeMoveStart() {
         root.set("items") = std::move(items);
         staged = stageItems("nano/names.json", njson::serialize(root, true), "rom") && staged;
     }
-    if (!emuItems.arr.empty()) {
-        njson::Value root = njson::Value::makeObject();
-        root.set("version") = njson::Value::makeNumber(1);
-        root.set("items") = std::move(emuItems);
-        staged = stageItems("nano/emulators.json", njson::serialize(root, true), "game") && staged;
-    }
     // The games' Button Map labels (wiibmap53, NanoButtonLabels.h): merged into the card's by game, as the
     // others. A file that does not read is not moved (and stays: it is not removed below).
     {

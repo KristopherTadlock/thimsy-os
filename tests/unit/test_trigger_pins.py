@@ -50,7 +50,7 @@ SEEDLESS_CONFIG = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xm
 
 
 def shipped(rel):
-    return units.nano_sources([rel], util.slurp(units.PATCH, text=True))[0]
+    return units.nano_sources([rel], util.thimsy_patch(text=True))[0]
 
 
 def mod_script(name, anchor):
@@ -75,7 +75,7 @@ class NanoStep(util.TestCase):
     def test_built_with_nano(self):
         """Soong builds the step into Nano and its unit tests (the patch's Android.bp lines; the test by
         the unit tests' glob, test/unit/*_test.cpp)."""
-        patch = util.slurp(units.PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
         section = re.search(r"^diff --git a/%s/Android\.bp .*?(?=^diff --git )" % re.escape(NANO), patch, re.S | re.M)
         self.assertIsNotNone(section)
         added = [l for l in section.group(0).splitlines() if l.startswith("+") and "NanoTriggerPins.cpp" in l]
@@ -87,12 +87,13 @@ class NanoStep(util.TestCase):
         src = shipped("NanoHotkeys.cpp")
         self.assertIsNotNone(src)
         self.assertIn('#include "NanoTriggerPins.h"', src)
-        prov = re.search(r"\nvoid provision\(const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
+        prov = re.search(r"\nvoid provisionWith\(const Host& host, const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
+        self.assertLess(prov.find("if (host.androidSteps) {"), prov.find("triggerPinsLocked(runningNow(), raConfig, moved);"))
         call = prov.find("triggerPinsLocked(runningNow(), raConfig, moved);")   # running looked at again (review53)
         self.assertGreater(call, 0)
         self.assertGreater(call, prov.find("const MovedFolders moved = movedFolders();"))
-        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state);"))
-        self.assertLess(prov.find("std::set<std::string> skip = runningPackages();"), call)
+        self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state"))
+        self.assertLess(prov.find("std::set<std::string> skip = runningOf(host);"), call)
         fn = re.search(r"\nvoid triggerPinsLocked\(.*?\n\}\n", src, re.S).group(0)
         for want in ("throughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
                      "persist.gammaos.gamepad.device_name", "nanoowned::kOwnedFile", "p.running = skip;",
@@ -197,6 +198,8 @@ class Profiles(util.TestCase):
         as it is (its Z on keycode 104 beside the trigger axes); only what Thimsy adds is checked."""
         from tests.unit.test_m64_hotkeys import GAMEPAD_MAP
         for path in sorted(os.listdir(os.path.join(util.MODS, "hotkeys"))):
+            if not path.endswith(".json"):
+                continue   # linux/: the Linux profiles, Linux key codes (no Android trigger keys there)
             with open(os.path.join(util.MODS, "hotkeys", path), encoding="utf-8") as f:
                 text = f.read()
             for rule in json.loads(text).get("provision", []):

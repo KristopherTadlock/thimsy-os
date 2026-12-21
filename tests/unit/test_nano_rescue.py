@@ -125,7 +125,7 @@ class Programs(util.TestCase):
         retry and logs a give-up, nano-rescue counts NOT_FROZEN as a failure, the closes are logged with
         their key."""
         from tests.unit import test_nano_app_control as appctl
-        patch = util.slurp(PATCH, text=True)
+        patch = util.thimsy_patch(text=True)
 
         def text(rel):   # what the patch adds to rel (each of these files may be one the patch only changes)
             return appctl.added(patch, rel)
@@ -134,12 +134,17 @@ class Programs(util.TestCase):
         self.assertIn("overlaypause::needsSuspend(mRaiseSuspended,", body)
         self.assertIn("overlaySwapSuspended(overlaySuspendTarget())", body)
         self.assertNotIn("if (mRaiseSuspended || !mRaiseFocus.any()) return;", body)
-        # The retry is the firmware GamePause worker's (CU-SYNC54): inline tries at
-        # suspendRetryDelayMs, not nano-144's scheduled queue (slice 5 may schedule them).
+        # The retry is scheduled in the shared queue (CU-SYNC54-11, slice 5): the firmware GamePause worker's
+        # suspend answers kRetry for NOT_FROZEN, carrying when it was first made, and the queue schedules it
+        # again after suspendRetryDelayMs (NanoOverlayPause_test pins the delays and the give-up).
         client = arrangement.shipped_text(patch, NANO + "/platform/firmware/GamePause.cpp")
         self.assertIn("overlaypause::sentOutcome(op, status)", client)
-        self.assertIn("overlaypause::suspendRetryDelayMs(attempt)", client)
+        self.assertIn("return appctlCall(nanoappctl::kSuspend, t.pkg, madeNs);", client)
         self.assertIn("bool waitSent(int timeoutMs) override", client)
+        queue = arrangement.shipped_text(patch, NANO + "/NanoOverlayPause.h")
+        self.assertIn("if (sent == Sent::kRetry) return retryOutcome(o, r, d);", queue)
+        retry = queue[queue.index("Outcome retryOutcome(Outcome o, const Request& r, Driver d) {"):]
+        self.assertIn("const int64_t delay = suspendRetryDelayMs(r.attempt);", retry[:retry.index("\n    }\n")])
         # single53 (one overlay at a time, owner 2026-12-16): the Button Map never opens over the Quick Menu,
         # so pause53's "the map asks again" is gone: the chord (bmapChordKey and its body bmapOpenHere,
         # wiibmap53) neither suspends nor raises anything.
@@ -332,7 +337,7 @@ class NoAppLeft(dual.Sections):
         # What the raise suspended is resumed while the focus still names it, then the focus ends.
         self.assertLess(tick.index("overlayPauseApp(false);"), tick.index("mRaiseFocus = nanofocus::Focus();"))
         self.assertEqual(overlay.count('property_set("sys.gammaos.nano.left_pkg", '), 3)
-        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        rescue = arrangement.new_file(util.thimsy_patch(text=True), RESCUE)
         self.assertIn("in.focus.fgGone = nanofocus::fgGone(", rescue)
 
     def test_the_overlay_marks_the_home_for_the_rescue(self):

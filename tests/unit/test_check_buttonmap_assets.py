@@ -237,7 +237,7 @@ class Callouts(util.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        text = units.nano_sources(["ps3xmb/controllers/controllers.json"], util.slurp(units.PATCH, text=True))[0]
+        text = units.nano_sources(["ps3xmb/controllers/controllers.json"], util.thimsy_patch(text=True))[0]
         cls.catalog = json.loads(text) if text else None
 
     def test_segments_cross(self):

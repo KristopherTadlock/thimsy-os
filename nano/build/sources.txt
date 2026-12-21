@@ -312,8 +312,6 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: [core]/[drm] name what it defines: android::nanoStartBtStability
 NanoBtStable.cpp
-# NanoAppSuspendClient.cpp: [core]/[drm] name what it defines: android::nanoappctl::call, android::nanoappctl::cgroupPathOf, android::nanoappctl::closeFallbackAllowed, android::nanoappctl::freezeNative and 5 more
-NanoAppSuspendClient.cpp
 # LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more
 LibretroRunner.cpp
 # DrasticRunner.cpp: [core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more
