@@ -571,6 +571,46 @@ inline bool resultParse(const std::string& v, unsigned long* id, CompileEnd* e) 
 
 }  // namespace linuxsession
 
+// ---- The one-time migration (9.6) -------------------------------------------------------------
+
+// The one-time migration's override file (9.6): .shader_params (values) taken over the preset's
+// own parameters (meta, .shader_param_meta's lines) for the preset at canonical. Returns how many
+// values differ from the preset's own, with *out the file's text: 0 means nothing to save, so no
+// file is written and .shader_params is emptied (both callers' rule: nothing is left to migrate
+// again); above 0 with *out empty, nothing could be written (a preset path a preset line cannot
+// hold), and .shader_params is left as it is so nothing is lost. The caller has established that
+// values are this preset's (GS_PARAM_VALUES_PRESET_FILE) and that it has no override file. One
+// copy for both callers: the launch policy (applyOverrides, below) and the menu's migration where
+// no driver runs (Android) and for a preset being picked away from.
+inline int overrideMigrateText(const std::string& meta, const std::string& values, const std::string& canonical,
+                               std::string* out) {
+    out->clear();
+    std::vector<gs_override_entry> entries;
+    size_t s = 0;
+    while (s < meta.size()) {
+        size_t e = meta.find('\n', s);
+        if (e == std::string::npos) e = meta.size();
+        gs_param_meta m;
+        if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
+            gs_override_entry entry{};
+            std::copy(m.id, m.id + sizeof(entry.id), entry.id);
+            entry.initial = entry.value = m.initial;
+            entry.decimals = m.decimals;
+            entries.push_back(entry);
+        }
+        s = e + 1;
+    }
+    const int n = static_cast<int>(entries.size());
+    const int differing = gs_override_migrate(values.data(), values.size(), entries.data(), n);
+    if (differing == 0) return 0;
+    const int need = gs_override_format(entries.data(), n, canonical.c_str(), nullptr, 0);
+    if (need <= 0) return differing;
+    out->assign(static_cast<size_t>(need) + 1, '\0');
+    gs_override_format(entries.data(), n, canonical.c_str(), &(*out)[0], out->size());
+    out->resize(static_cast<size_t>(need));
+    return differing;
+}
+
 // ---- The launcher: the moments, one compile at a time ------------------------------------------
 
 enum class Moment {
@@ -806,30 +846,12 @@ class ShadeLauncher {
         }
         std::string meta;
         if (!io_.readFile(userFile(GS_PARAM_META_FILE), &meta)) return;  // cannot judge yet; leave the values
-        std::vector<gs_override_entry> entries;
-        size_t s = 0;
-        while (s < meta.size()) {
-            size_t e = meta.find('\n', s);
-            if (e == std::string::npos) e = meta.size();
-            gs_param_meta m;
-            if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
-                gs_override_entry entry{};
-                std::copy(m.id, m.id + sizeof(entry.id), entry.id);
-                entry.initial = entry.value = m.initial;
-                entry.decimals = m.decimals;
-                entries.push_back(entry);
-            }
-            s = e + 1;
-        }
-        if (gs_override_migrate(values.data(), values.size(), entries.data(), static_cast<int>(entries.size())) == 0) {
+        std::string out;
+        if (overrideMigrateText(meta, values, preset, &out) == 0) {  // nothing to save or migrate again
             writeValues(preset, "");
             return;
         }
-        const int need = gs_override_format(entries.data(), static_cast<int>(entries.size()), preset.c_str(), nullptr, 0);
-        if (need <= 0) return;
-        std::string out(static_cast<size_t>(need) + 1, '\0');
-        gs_override_format(entries.data(), static_cast<int>(entries.size()), preset.c_str(), &out[0], out.size());
-        out.resize(static_cast<size_t>(need));
+        if (out.empty()) return;  // nothing could be written: the values stay where they are
         io_.makeDir(dir);
         io_.writeFile(path, out);
         io_.writeFile(userFile(GS_PARAM_VALUES_PRESET_FILE), preset + "\n");

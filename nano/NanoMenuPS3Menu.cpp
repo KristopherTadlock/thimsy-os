@@ -12140,9 +12140,10 @@ void shaderApplyOverrides(const std::string& rawPreset) {
 // this preset's and the ones that differ from the preset's own (the meta on disk) are saved into
 // it. Named as another preset's, they are that preset's, however this one came to be current, and
 // nothing is migrated. Where the launch policy runs it does this itself with the meta the compile
-// just wrote (ShadeCompile.h); this is the menu's copy for the builds with no driver (Android,
-// whose SurfaceFlinger publishes the meta) and for a preset being picked away from, whose values
-// would otherwise be overwritten by the next preset's.
+// just wrote (ShadeCompile.h); the menu runs it for the builds with no driver (Android, whose
+// SurfaceFlinger publishes the meta) and for a preset being picked away from, whose values would
+// otherwise be overwritten by the next preset's. Both share overrideMigrateText, and both empty
+// .shader_params when nothing in it differs.
 void shaderMigrateOverrides(const std::string& rawPreset) {
     const std::string canonical = shaderCanonicalPreset(rawPreset);
     if (canonical.empty()) return;
@@ -12161,27 +12162,14 @@ void shaderMigrateOverrides(const std::string& rawPreset) {
     if (!shaderReadSmallFile(kShaderMetaPath, &meta) || !shaderReadSmallFile(kShaderValsPath, &values) ||
         values.empty())
         return;
-    std::vector<gs_override_entry> entries;
-    size_t s = 0;
-    while (s < meta.size()) {
-        size_t e = meta.find('\n', s);
-        if (e == std::string::npos) e = meta.size();
-        gs_param_meta m;
-        if (gs_param_meta_parse(meta.data() + s, e - s, &m)) {
-            gs_override_entry entry{};
-            memcpy(entry.id, m.id, sizeof(entry.id));
-            entry.initial = entry.value = m.initial;
-            entry.decimals = m.decimals;
-            entries.push_back(entry);
-        }
-        s = e + 1;
+    // The launch policy's own migration (ShadeCompile.h), with its rule for .shader_params: emptied
+    // when nothing in it differs, so it is not migrated again.
+    std::string out;
+    if (thimsy::shade::overrideMigrateText(meta, values, canonical, &out) == 0) {
+        shaderWriteValues("", canonical);
+        return;
     }
-    if (gs_override_migrate(values.data(), values.size(), entries.data(), (int)entries.size()) == 0) return;
-    const int need = gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), nullptr, 0);
-    if (need <= 0) return;
-    std::string out((size_t)need + 1, '\0');
-    gs_override_format(entries.data(), (int)entries.size(), canonical.c_str(), &out[0], out.size());
-    out.resize((size_t)need);
+    if (out.empty()) return;
     mkdir(kShaderMetaDir, 0775);
     mkdir(kShaderParamsDir, 0775);
     shaderWriteAtomic(path, out);

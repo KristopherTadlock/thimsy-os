@@ -456,6 +456,24 @@ TEST(ShadeCompile, TheFirstStartMigratesShaderParamsIntoTheOverrideFile) {
               std::string(kPreset) + "\n");
 }
 
+TEST(ShadeCompile, TheMigrationTextIsOneCopyForTheMenuAndTheLaunchPolicy) {
+    // overrideMigrateText: the menu's migration (Android, and a preset picked away from) and the
+    // launch policy's give the same file, and the same answer for .shader_params.
+    const std::string meta = "CURV|Curvature|0.5|0|1|0.05\nSCAN|Scanlines|1.0|0|2|0.1\n";
+    std::string out = "stale";
+    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.75\nSCAN=1.0\nGONE=3.0\n", kPreset, &out), 1);
+    EXPECT_EQ(out, overrideText(kPreset, "param CURV 0.75\n"));
+    // Nothing differs (at the meta's decimals): 0, no text, and the callers empty .shader_params.
+    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.501\nSCAN=1.0\n", kPreset, &out), 0);
+    EXPECT_TRUE(out.empty());
+    // No meta lines: nothing can differ.
+    EXPECT_EQ(overrideMigrateText("", "CURV=0.75\n", kPreset, &out), 0);
+    // A preset path a preset line cannot hold: the values differ but no file can be written, so
+    // the callers leave .shader_params as it is rather than lose them.
+    EXPECT_EQ(overrideMigrateText(meta, "CURV=0.75\n", "/user/bad\npath.slangp", &out), 1);
+    EXPECT_TRUE(out.empty());
+}
+
 TEST(ShadeCompile, AnotherPresetsValuesAreNeverMigratedIntoThisOne) {
     // The preset was changed by a route that does not write .shader_params (the Settings tree's
     // shader_custom_preset row, a restored backup): the values still hold the previous preset's
