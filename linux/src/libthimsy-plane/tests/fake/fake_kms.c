@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <drm_fourcc.h>
@@ -71,6 +72,8 @@ typedef struct {
     int gamma_n;
     uint16_t gamma[MAX_GAMMA * 3];
     int flip_busy; /* fk_flip_busy: page flips still to refuse */
+    uint32_t mhz;  /* the refresh in millihertz (fk_crtc_refresh_mhz), the vblank clock's */
+    int64_t latch_ns; /* fk_strict_flips: the vblank the last commit lands on */
 } crtc_t;
 
 /* Connectors (PLANE-DISPLAY's output filter and Refresh Rate Lock). */
@@ -116,6 +119,23 @@ static int s_nconns;
 static int s_probes;
 static ublob_t s_blobs[MAX_BLOBS];
 
+/* The vblank clock (fk_crtc_refresh_mhz): vblank n of a CRTC is at s_vbl_base + n periods. Events
+ * (page flips with DRM_MODE_PAGE_FLIP_EVENT, vblank events) wait in s_events until their vblank and
+ * are delivered by drmHandleEvent or fk_read_events. */
+#define MAX_EVENTS 128
+
+typedef struct {
+    int vblank; /* 1 a vblank event, 0 a page flip's */
+    int64_t due_ns;
+    unsigned seq;
+    uint32_t crtc;
+    void* ud;
+} fk_event;
+
+static int64_t s_vbl_base;
+static fk_event s_events[MAX_EVENTS];
+static int s_nevents;
+static int s_strict; /* fk_strict_flips */
 /* ---- The log and the violations --------------------------------------------------------------- */
 
 static pthread_mutex_t s_log_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -240,6 +260,13 @@ void fk_reset(const char* driver) {
     memset(s_handles, 0, sizeof(s_handles));
     s_nplanes = s_ncrtcs = 0;
     s_cap_atomic = s_cap_universal = 0;
+    s_nevents = 0;
+    s_strict = 0;
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        s_vbl_base = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    }
     memset(s_conns, 0, sizeof(s_conns));
     s_nconns = 0;
     s_probes = 0;
@@ -261,6 +288,7 @@ void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh) {
         s_crtcs[s_ncrtcs].w = w;
         s_crtcs[s_ncrtcs].h = h;
         s_crtcs[s_ncrtcs].vrefresh = vrefresh;
+        s_crtcs[s_ncrtcs].mhz = vrefresh * 1000u;
         s_ncrtcs++;
     }
     pthread_mutex_unlock(&s_lock);
@@ -344,6 +372,31 @@ void fk_flip_busy(uint32_t crtc_id, int count) {
     c = crtc_by_id(crtc_id);
     if (c != NULL) c->flip_busy = count;
     pthread_mutex_unlock(&s_lock);
+}
+
+void fk_crtc_refresh_mhz(uint32_t crtc_id, uint32_t mhz) {
+    crtc_t* c;
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL && mhz != 0) {
+        c->mhz = mhz;
+        c->vrefresh = (mhz + 500u) / 1000u;
+    }
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_strict_flips(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_strict = on;
+    pthread_mutex_unlock(&s_lock);
+}
+
+int fk_events_queued(void) {
+    int n;
+    pthread_mutex_lock(&s_lock);
+    n = s_nevents;
+    pthread_mutex_unlock(&s_lock);
+    return n;
 }
 
 void fk_check_viewport(int on) {
@@ -587,6 +640,7 @@ static void crtc_item_apply(crtc_t* c, uint32_t prop, uint64_t v) {
         c->w = m.hdisplay;
         c->h = m.vdisplay;
         c->vrefresh = m.vrefresh;
+        c->mhz = m.vrefresh * 1000u;
     }
 }
 
@@ -620,6 +674,113 @@ void fk_close_handle(uint32_t h) {
     pthread_mutex_unlock(&s_lock);
 }
 
+/* ---- The vblank clock and the events ----------------------------------------------------------- */
+
+static int64_t now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static void sleep_until(int64_t t) {
+    for (;;) {
+        const int64_t d = t - now_ns();
+        struct timespec ts;
+        if (d <= 0) return;
+        ts.tv_sec = (time_t)(d / 1000000000LL);
+        ts.tv_nsec = (long)(d % 1000000000LL);
+        nanosleep(&ts, NULL);
+    }
+}
+
+/* With s_lock held: CRTC index i's refresh period (ns). */
+static int64_t period_of(int i) {
+    const uint32_t mhz = i >= 0 && i < s_ncrtcs && s_crtcs[i].mhz != 0 ? s_crtcs[i].mhz : 60000u;
+    if (s_vbl_base == 0) s_vbl_base = now_ns();
+    return 1000000000000LL / (int64_t)mhz;
+}
+
+/* With s_lock held: the number of the last vblank of CRTC index i at or before t. */
+static int64_t vbl_at(int i, int64_t t) { return t <= s_vbl_base ? 0 : (t - s_vbl_base) / period_of(i); }
+
+/* With s_lock held: the time of the first vblank after t. */
+static int64_t next_vbl(int i, int64_t t) { return s_vbl_base + (vbl_at(i, t) + 1) * period_of(i); }
+
+/* With s_lock held. */
+static void queue_event(int vblank, int64_t due, unsigned seq, uint32_t crtc, void* ud) {
+    if (s_nevents >= MAX_EVENTS) { /* a game that reads none (most scenarios): the oldest goes */
+        memmove(&s_events[0], &s_events[1], sizeof(s_events[0]) * (size_t)(MAX_EVENTS - 1));
+        s_nevents--;
+    }
+    s_events[s_nevents].vblank = vblank;
+    s_events[s_nevents].due_ns = due;
+    s_events[s_nevents].seq = seq;
+    s_events[s_nevents].crtc = crtc;
+    s_events[s_nevents].ud = ud;
+    s_nevents++;
+}
+
+/* With s_lock held, a page flip or an atomic commit about to change crtc (index ci): 0 to go on, or
+ * -EBUSY under fk_strict_flips while the last commit on it has not landed. A blocking commit waits
+ * for it instead (the lock is dropped meanwhile). Notes the vblank this commit lands on. */
+static int latch(crtc_t* c, int ci, int nonblock) {
+    int64_t t = now_ns();
+    if (c == NULL || !s_strict) return 0;
+    if (c->latch_ns > t) {
+        if (nonblock) return -EBUSY;
+        pthread_mutex_unlock(&s_lock);
+        sleep_until(c->latch_ns);
+        pthread_mutex_lock(&s_lock);
+        t = now_ns();
+    }
+    c->latch_ns = next_vbl(ci, t);
+    return 0;
+}
+
+/* Delivers the queued events that are due as libdrm's drmHandleEvent does (by evctx's version), the
+ * earliest first; when none is due yet, sleeps until the earliest is (a read of the fd blocks). */
+static int handle_events(int fd, drmEventContextPtr evctx) {
+    int delivered = 0;
+    int64_t first = 0;
+    int i;
+    pthread_mutex_lock(&s_lock);
+    for (i = 0; i < s_nevents; i++)
+        if (first == 0 || s_events[i].due_ns < first) first = s_events[i].due_ns;
+    pthread_mutex_unlock(&s_lock);
+    if (first == 0) return 0;
+    sleep_until(first);
+    for (;;) {
+        fk_event e;
+        int k = -1;
+        const int64_t t = now_ns();
+        pthread_mutex_lock(&s_lock);
+        for (i = 0; i < s_nevents; i++)
+            if (s_events[i].due_ns <= t && (k < 0 || s_events[i].due_ns < s_events[k].due_ns)) k = i;
+        if (k < 0) {
+            pthread_mutex_unlock(&s_lock);
+            break;
+        }
+        e = s_events[k];
+        memmove(&s_events[k], &s_events[k + 1], sizeof(s_events[0]) * (size_t)(s_nevents - k - 1));
+        s_nevents--;
+        pthread_mutex_unlock(&s_lock);
+        {
+            const unsigned sec = (unsigned)(e.due_ns / 1000000000LL), usec = (unsigned)((e.due_ns % 1000000000LL) / 1000);
+            if (e.vblank) {
+                if (evctx->version >= 1 && evctx->vblank_handler != NULL) evctx->vblank_handler(fd, e.seq, sec, usec, e.ud);
+            } else if (evctx->version >= 3 && evctx->page_flip_handler2 != NULL) {
+                evctx->page_flip_handler2(fd, e.seq, sec, usec, e.crtc, e.ud);
+            } else if (evctx->version >= 2 && evctx->page_flip_handler != NULL) {
+                evctx->page_flip_handler(fd, e.seq, sec, usec, e.ud);
+            }
+        }
+        delivered++;
+    }
+    return delivered;
+}
+
+int fk_read_events(int fd, void* evctx) { return handle_events(fd, (drmEventContextPtr)evctx); }
+
 /* ---- xf86drm.h -------------------------------------------------------------------------------- */
 
 int drmIoctl(int fd, unsigned long request, void* arg) {
@@ -652,8 +813,10 @@ int drmIoctl(int fd, unsigned long request, void* arg) {
         return 0;
     }
     if (request == DRM_IOCTL_MODE_MAP_DUMB) {
+        /* Each handle's own window of FK_DUMB_MAP_STRIDE bytes: a test that gives the game a memfd
+         * of FK_DUMB_MAP_STRIDE * 512 bytes as its fd sees what the hook writes there. */
         struct drm_mode_map_dumb* md = (struct drm_mode_map_dumb*)arg;
-        md->offset = 0;
+        md->offset = (uint64_t)md->handle * FK_DUMB_MAP_STRIDE;
         fk_logf("map-dumb handle=%u", md->handle);
         return 0;
     }
@@ -661,8 +824,8 @@ int drmIoctl(int fd, unsigned long request, void* arg) {
 }
 
 int drmHandleEvent(int fd, drmEventContextPtr evctx) {
-    (void)fd; (void)evctx;
-    fk_logf("handle-event");
+    if (evctx == NULL) return -EINVAL;
+    handle_events(fd, evctx);
     return 0;
 }
 
@@ -738,9 +901,30 @@ int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t* handle) {
 }
 
 int drmWaitVBlank(int fd, drmVBlankPtr vbl) {
+    const unsigned type = (unsigned)vbl->request.type;
+    const int ci = (type & DRM_VBLANK_SECONDARY) ? 1 : (int)((type & DRM_VBLANK_HIGH_CRTC_MASK) >> DRM_VBLANK_HIGH_CRTC_SHIFT);
+    int64_t cur, target, due;
+    uint32_t crtc;
     (void)fd;
-    fk_logf("vblank type=0x%x seq=%u", (unsigned)vbl->request.type, vbl->request.sequence);
-    usleep(1000);
+    pthread_mutex_lock(&s_lock);
+    cur = vbl_at(ci, now_ns());
+    target = (type & DRM_VBLANK_RELATIVE) ? cur + (int64_t)vbl->request.sequence : (int64_t)vbl->request.sequence;
+    if (target <= cur) target = cur + 1;
+    due = s_vbl_base + target * period_of(ci);
+    crtc = ci >= 0 && ci < s_ncrtcs ? s_crtcs[ci].id : 0;
+    if (type & DRM_VBLANK_EVENT) {
+        queue_event(1, due, (unsigned)target, crtc, (void*)(uintptr_t)vbl->request.signal);
+        pthread_mutex_unlock(&s_lock);
+        fk_logf("vblank-event seq=%u", (unsigned)target);
+        vbl->reply.sequence = (unsigned)target;
+        return 0;
+    }
+    pthread_mutex_unlock(&s_lock);
+    fk_logf("vblank type=0x%x seq=%u", type, vbl->request.sequence);
+    sleep_until(due);
+    vbl->reply.sequence = (unsigned)target;
+    vbl->reply.tval_sec = (long)(due / 1000000000LL);
+    vbl->reply.tval_usec = (long)((due % 1000000000LL) / 1000);
     return 0;
 }
 
@@ -835,6 +1019,9 @@ drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t crtc_id) {
         c->mode.hdisplay = (uint16_t)k->w;
         c->mode.vdisplay = (uint16_t)k->h;
         c->mode.vrefresh = k->vrefresh;
+        c->mode.htotal = (uint16_t)(k->w + 160);
+        c->mode.vtotal = (uint16_t)(k->h + 45);
+        c->mode.clock = (uint32_t)((uint64_t)c->mode.htotal * c->mode.vtotal * (k->mhz ? k->mhz : k->vrefresh * 1000u) / 1000000u);
     }
     pthread_mutex_unlock(&s_lock);
     return c;
@@ -1418,12 +1605,34 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
         if (slot == P_ZPOS && p->d.zpos == 2 && items[i].value != p->d.zpos_value) bad = 1; /* immutable */
     }
     if (!bad && !test) {
+        /* The CRTC the commit touches: one of its own items, else a plane's. */
+        uint32_t crtc = 0;
+        crtc_t* c0;
+        for (i = 0; i < n && crtc == 0; i++)
+            if (crtc_by_id(items[i].obj) != NULL) crtc = items[i].obj;
+        for (i = 0; i < n && crtc == 0; i++) {
+            plane_t* p = plane_by_id(items[i].obj);
+            if (p != NULL && prop_slot(items[i].prop) == P_CRTC_ID) crtc = (uint32_t)items[i].value;
+            else if (p != NULL) crtc = (uint32_t)p->val[P_CRTC_ID];
+        }
+        c0 = crtc_by_id(crtc);
+        if (latch(c0, crtc_index(crtc), (flags & DRM_MODE_ATOMIC_NONBLOCK) != 0) != 0) {
+            pthread_mutex_unlock(&s_lock);
+            free(items);
+            fk_logf("busy crtc=%u", crtc);
+            return -EBUSY;
+        }
         for (i = 0; i < n; i++) {
             plane_t* p = plane_by_id(items[i].obj);
             const int slot = prop_slot(items[i].prop);
             crtc_t* c = crtc_by_id(items[i].obj);
             if (c != NULL) crtc_item_apply(c, items[i].prop, items[i].value);
             else if (p != NULL && slot > 0) p->val[slot] = items[i].value;
+        }
+        if ((flags & DRM_MODE_PAGE_FLIP_EVENT) && c0 != NULL) {
+            const int ci = crtc_index(crtc);
+            const int64_t due = next_vbl(ci, now_ns());
+            queue_event(0, due, (unsigned)vbl_at(ci, due), crtc, user_data);
         }
     }
     pthread_mutex_unlock(&s_lock);
@@ -1448,11 +1657,21 @@ int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, vo
     if (ok && c != NULL && c->flip_busy > 0) { /* the CRTC's last flip has not completed */
         c->flip_busy--;
         busy = 1;
+    } else if (ok && latch(c, crtc_index(crtc_id), 1) != 0) { /* fk_strict_flips */
+        busy = 1;
     } else if (ok) {
         p->val[P_FB_ID] = fb_id;
+        if (flags & DRM_MODE_PAGE_FLIP_EVENT) {
+            const int ci = crtc_index(crtc_id);
+            const int64_t due = next_vbl(ci, now_ns());
+            queue_event(0, due, (unsigned)vbl_at(ci, due), crtc_id, user_data);
+        }
     }
     pthread_mutex_unlock(&s_lock);
-    if (busy) return -EBUSY;
+    if (busy) {
+        fk_logf("busy crtc=%u", crtc_id);
+        return -EBUSY;
+    }
     return ok ? 0 : -EINVAL;
 }
 
@@ -1483,7 +1702,10 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
         if (mode) {
             c->w = mode->hdisplay;
             c->h = mode->vdisplay;
-            if (mode->vrefresh) c->vrefresh = mode->vrefresh;
+            if (mode->vrefresh) {
+                c->vrefresh = mode->vrefresh;
+                c->mhz = mode->vrefresh * 1000u;
+            }
         }
         p->val[P_FB_ID] = buffer_id;
         p->val[P_CRTC_ID] = buffer_id ? crtc_id : 0;
