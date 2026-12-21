@@ -2,13 +2,7 @@
 
 Design: `player_slots_plan.md` (§18 migration, phase 11). For the build
 that ships player slots; trim to the release's format. **Not shipped yet**
-(padmerge56, PR #145): the External Controllers screen is in Nano
-(host-tested) but gammapad does not create the slot devices or publish
-the controller list it reads yet, and the Dolphin/YabaSanshiro 2 device
-patches are deferred out of their build series. Do not publish until the
-phases in the design's status line land and a device pass verifies it.
-(padmerge56, PR #145): gammapad does not create the slot devices yet.
-Do not publish until the phases in the design's status line land.
+(padmerge56, PR #145): implemented and host-tested; not device-verified. Do not publish until a device pass verifies it.
 
 ## Controllers now have players
 
