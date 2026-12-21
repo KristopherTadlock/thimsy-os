@@ -19,7 +19,7 @@
 // also shows the Settings row (Cap::ChargingSounds, Cap::LockSounds), and its sound file in
 // /usr/share/thimsy/sounds. The lock-sounds marker is not installed: Android's Nano mode plays no
 // lock sounds (no keyguard, no SystemUI; parity-12, DECISIONS CU-PARITY-12), so nothing plays and
-// the row stays hidden (Android's row shows and does nothing until nano-144 hides it, PARITY PA-233).
+// the row stays hidden (Android's row shows and does nothing until nano-144 hides it, PARITY PA-237).
 // The lock code stays dormant behind its marker.
 // A doze runs no module step, so it plays no lock sound.
 //
