@@ -73,14 +73,17 @@ std::string findDevice(const Sysfs& sysfs, const Config& cfg);
 
 // One reading in the device's frame (the mount matrix applied). `scaled`: every axis had a
 // scale file (shared or per-axis), so the value is in m/s^2 and its magnitude means
-// something; otherwise the ratios are all that is known.
+// something; with no scale file at all the raw counts' ratios are all that is known. A
+// reading where only some axes have a scale file mixes units and is refused (readSample
+// returns false).
 struct Sample {
     double x = 0, y = 0, z = 0;
     bool scaled = false;
 };
 
-// Reads dir's in_accel_* channels. False when a raw channel cannot be read or parsed, or a
-// scale/offset file that is there does not parse.
+// Reads dir's in_accel_* channels. False when a raw channel cannot be read or parsed, a
+// scale/offset file that is there does not parse, a scale is not a positive factor, or
+// only some axes have a scale file (mixed units).
 bool readSample(const Sysfs& sysfs, const std::string& dir, const Config& cfg, Sample* out);
 
 // The home's turn for a reading, or -1 for no decision: the device too flat (the in-plane

@@ -137,13 +137,15 @@ bool readSample(const Sysfs& sysfs, const std::string& dir, const Config& cfg, S
         v[i] = (static_cast<double>(raw) + offset) * scale;
         if (!isfinite(v[i])) return false;
     }
+    // Mixed units: some axes in m/s^2, others in raw counts. Neither the magnitude nor the
+    // ratios mean anything then (x_scale 0.0096 alone reads Portrait's x as -9.8 beside a
+    // raw y of 15, and the turn comes out Landscape), so the reading is refused, as a zero
+    // or negative scale is: present stays 0 and Auto hidden rather than wrong.
+    if (scaledAxes != 0 && scaledAxes != 3) return false;
     Sample s;
     s.x = cfg.mount[0] * v[0] + cfg.mount[1] * v[1] + cfg.mount[2] * v[2];
     s.y = cfg.mount[3] * v[0] + cfg.mount[4] * v[1] + cfg.mount[5] * v[2];
     s.z = cfg.mount[6] * v[0] + cfg.mount[7] * v[1] + cfg.mount[8] * v[2];
-    // Scaled only when every axis is: one axis in m/s^2 beside two in raw
-    // counts is neither, and the gravity check would refuse it for good
-    // where the ratios alone could still turn the home.
     s.scaled = scaledAxes == 3;
     *out = s;
     return true;
