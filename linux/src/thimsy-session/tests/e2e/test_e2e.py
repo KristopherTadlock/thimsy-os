@@ -20,6 +20,7 @@ import json
 import os
 import re
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -1439,6 +1440,43 @@ class KeepReadOnlyIsAFile(SessionCase):
 
     def test_nothing_is_logged(self):
         self.assertNotIn("keep-read-only not read", self.log())
+
+
+# A Nano that says which run it is on its standard output, which the session sends to nano.log.
+NANO_SAYS = TOOL + r"""n=$(($(cat "$THIMSY_ROOT/nano.runs" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$THIMSY_ROOT/nano.runs"
+echo "nano run $n"
+exec sleep 1000
+"""
+
+
+class NanoLogIsRemadeBeforeEachStart(SessionCase):
+    """Nano's output goes to log/nano/nano.log, which root opens for it in Nano's own folder (nano's
+    0700 on a device, the test's user's here). Nano, or a game as nano, can remove that name at any
+    time. Before each start the session makes it again as the folder owner's (giveFileIn) and opens
+    it without O_CREAT, so root never makes a file of its own in Nano's folder: a root-owned
+    nano.log would shut Nano's log ring out of it (PR #98 review)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("thimsy-nano", NANO_SAYS)
+
+    def test_a_removed_nano_log_is_remade_for_the_next_nano(self):
+        rel = "/run/thimsy/log/nano/nano.log"
+        wait_for(lambda: "nano run 1" in self.r.read(rel), what="the first Nano's line in nano.log")
+        st = os.stat(self.r.p("/run/thimsy/log/nano"))
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+        self.assertEqual(st.st_uid, os.geteuid())
+        for name in ("overlay.log", "rescue.log", "game.log"):
+            self.assertTrue(os.path.isfile(self.r.p("/run/thimsy/log/nano/" + name)), name)
+        os.remove(self.r.p(rel))
+        os.kill(int(self.r.read("/run/thimsy/nano.pid").strip()), signal.SIGKILL)
+        wait_for(lambda: "nano run 2" in self.r.read(rel), what="the next Nano's line in a remade nano.log")
+        st = os.lstat(self.r.p(rel))
+        self.assertTrue(stat.S_ISREG(st.st_mode))
+        self.assertEqual(st.st_uid, os.geteuid())
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o644)
+        self.assertNotIn("nano run 1", self.r.read(rel))
 
 
 def usb_serial_for(unit_serial: str) -> str:

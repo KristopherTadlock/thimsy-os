@@ -219,7 +219,12 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    `nano.log`, `overlay.log`, `rescue.log` and `game.log` in it and gives them to nano, the four
    that Nano's programs open themselves. Nano can rename in its own folder, so its log ring keeps
    the older half, `nano.log.1`; root opens these logs only without following a link and without
-   waiting on a FIFO a game planted there.
+   waiting on a FIFO a game planted there. Two of them root opens for a child it starts (Nano's
+   `nano.log`, the direct path's `game.log`), and nano may have removed the name since: the session
+   gives that file again just before each such start, and the child's open does not create it
+   (`SpawnSpec::logMustExist`; a name gone by then gives `/dev/null`), so root never makes a file
+   of its own in Nano's folder. In a test root (`--root`) the folder and the files are the test
+   user's.
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
