@@ -4078,8 +4078,11 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
     if (!env.paths.yabasanshiro2Keymap.empty()) {
         // Linux (CU-YABA2-LINUX-1): the frontend's keymap_v2.json, the app's keys
         // with SDL game-controller names for values. The frontend writes it once
-        // with its defaults and reads its pad the same way, so the map shown is
-        // the map in use; a missing or unreadable file shows those defaults.
+        // with its defaults and drives its pad from the same file at each start
+        // (yabaParseKeymap), so the map shown is the map in use; a missing or
+        // unreadable file shows those defaults. The Linux frontend has no
+        // in-game menu, so no MENU key and no Start+X+Y+Z chord are shown: the
+        // game is left by the universal hotkeys (F8, the shared profile).
         static const struct { const char* name; Sdl sdl; } kSdlNames[] = {
             {"a", Sdl::A}, {"b", Sdl::B}, {"x", Sdl::X}, {"y", Sdl::Y},
             {"back", Sdl::Back}, {"guide", Sdl::Guide}, {"start", Sdl::Start},
@@ -4111,23 +4114,16 @@ ReadResult readYabaSanshiro2(const ReaderEnv& env, const Context&) {
         res.notes.push_back("3D pad mode not shown");
         for (int s = 0; s < kYSlots; s++)
             if (kYabaAnchor[s][0]) bindFor(&res.binds, kYabaAnchor[s]);
-        std::vector<Input> chord;
         for (int s = 0; s < kYSlots; s++) {
-            if (s == kYAnX || s == kYAnY) continue;   // the digital pad, as the app's map
+            // The digital pad, as the app's map; no menu on Linux (above).
+            if (s == kYAnX || s == kYAnY || s == kYMenu) continue;
             for (const auto& n : kSdlNames) {
                 if (names[s] != n.name) continue;
-                std::vector<Input> ins = sdlInputs(n.sdl);
-                if (s == kYMenu) {
-                    if (!ins.empty()) res.hotkeys.push_back({"YabaSanshiro 2 menu", {ins.front()}});
-                } else {
-                    for (const Input& in : ins) addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
-                    if ((s == kYStart || s == kYX || s == kYY || s == kYZ) && !ins.empty())
-                        chord.push_back(ins.front());
-                }
+                for (const Input& in : sdlInputs(n.sdl))
+                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
                 break;
             }
         }
-        if (chord.size() == 4) res.hotkeys.push_back({"YabaSanshiro 2 menu", chord});
         return res;
     }
     std::map<int, int> map;

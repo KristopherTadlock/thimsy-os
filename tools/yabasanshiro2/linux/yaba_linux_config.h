@@ -105,6 +105,149 @@ inline std::string yabaDefaultConfigText() {
          "auto_state_save=0\n";
 }
 
+/* Every key of yabaDefaultConfigText() that `text` does not set, appended
+ * (the file the BIOS installer made holds bios= alone; the owner edits the
+ * file in place, so every key belongs in it). What is there is kept byte for
+ * byte; returns `text` unchanged when nothing is missing. */
+inline std::string yabaCompleteConfig(const std::string& text) {
+  /* The keys a settings text sets, as "\nkey\n...". */
+  auto keysOf = [](const std::string& t) {
+    std::string keys = "\n";
+    size_t pos = 0;
+    while (pos < t.size()) {
+      size_t nl = t.find('\n', pos);
+      std::string line = yabaTrim(t.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+      pos = nl == std::string::npos ? t.size() : nl + 1;
+      size_t eq = line.find('=');
+      if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+      keys += yabaTrim(line.substr(0, eq)) + "\n";
+    }
+    return keys;
+  };
+  const std::string have = keysOf(text);
+  const std::string defaults = yabaDefaultConfigText();
+  std::string missing;
+  size_t pos = 0;
+  while (pos < defaults.size()) {
+    size_t nl = defaults.find('\n', pos);
+    std::string line = defaults.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+    pos = nl == std::string::npos ? defaults.size() : nl + 1;
+    size_t eq = line.find('=');
+    if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+    if (have.find("\n" + line.substr(0, eq) + "\n") == std::string::npos) missing += line + "\n";
+  }
+  if (missing.empty()) return text;
+  std::string out = text;
+  if (!out.empty() && out.back() != '\n') out += '\n';
+  return out + missing;
+}
+
+/* The pad keys of the app's keymap_v2.json the frontend plays (MENU is the
+ * app's in-game menu, which the Linux frontend does not have), in the app's
+ * order (PadManagerV16 loadSettings), and their defaults as SDL
+ * game-controller names (C the right shoulder, Z the left, as loadDefault). */
+enum YabaPadSlot {
+  kYabaUp, kYabaDown, kYabaLeft, kYabaRight, kYabaLTrig, kYabaRTrig, kYabaStart,
+  kYabaA, kYabaB, kYabaC, kYabaX, kYabaY, kYabaZ,
+  kYabaAnX, kYabaAnY, kYabaAnL, kYabaAnR, kYabaPadSlots
+};
+inline const char* yabaPadKey(int slot) {
+  static const char* const kKeys[kYabaPadSlots] = {
+      "BUTTON_UP", "BUTTON_DOWN", "BUTTON_LEFT", "BUTTON_RIGHT", "BUTTON_LEFT_TRIGGER",
+      "BUTTON_RIGHT_TRIGGER", "BUTTON_START", "BUTTON_A", "BUTTON_B", "BUTTON_C", "BUTTON_X",
+      "BUTTON_Y", "BUTTON_Z", "PERANALOG_AXIS_X", "PERANALOG_AXIS_Y", "PERANALOG_AXIS_LTRIGGER",
+      "PERANALOG_AXIS_RTRIGGER"};
+  return slot >= 0 && slot < kYabaPadSlots ? kKeys[slot] : "";
+}
+inline const char* yabaPadDefault(int slot) {
+  static const char* const kDefaults[kYabaPadSlots] = {
+      "dpup", "dpdown", "dpleft", "dpright", "lefttrigger", "righttrigger", "start",
+      "a", "b", "rightshoulder", "x", "y", "leftshoulder",
+      "leftx", "lefty", "lefttrigger", "righttrigger"};
+  return slot >= 0 && slot < kYabaPadSlots ? kDefaults[slot] : "";
+}
+
+/* An SDL game-controller button or axis name (SDL_GameControllerGetButtonFromString's and
+ * ...GetAxisFromString's), the values keymap_v2.json may hold. */
+inline bool yabaPadName(const std::string& name) {
+  static const char* const kNames[] = {
+      "a", "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick", "leftshoulder",
+      "rightshoulder", "dpup", "dpdown", "dpleft", "dpright", "misc1", "paddle1", "paddle2",
+      "paddle3", "paddle4", "touchpad", "leftx", "lefty", "rightx", "righty", "lefttrigger",
+      "righttrigger"};
+  for (const char* n : kNames)
+    if (name == n) return true;
+  return false;
+}
+
+/* A JSON string literal at text[*pos] (the opening quote), its value unescaped; false when there
+ * is none. Only what a keymap holds needs reading: \" \\ \/ and the one-letter escapes. */
+inline bool yabaJsonString(const std::string& text, size_t* pos, std::string* out) {
+  if (*pos >= text.size() || text[*pos] != '"') return false;
+  out->clear();
+  for (size_t i = *pos + 1; i < text.size(); i++) {
+    char c = text[i];
+    if (c == '"') {
+      *pos = i + 1;
+      return true;
+    }
+    if (c == '\\') {
+      if (++i >= text.size()) return false;
+      char e = text[i];
+      *out += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e;
+      continue;
+    }
+    *out += c;
+  }
+  return false;
+}
+
+/* The frontend's pad map from keymap_v2.json's text: names[slot] is the SDL name the slot reads.
+ * Every slot starts at its default; a key whose value is a known SDL name replaces it (the last
+ * such value of a repeated key wins, as org.json keeps); anything else -- an unknown name, a
+ * number, a key the frontend does not play (MENU), text that is not a JSON object -- keeps the
+ * default. Returns false when the text is not a JSON object at all. */
+inline bool yabaParseKeymap(const std::string& text, std::string names[kYabaPadSlots]) {
+  for (int s = 0; s < kYabaPadSlots; s++) names[s] = yabaPadDefault(s);
+  size_t pos = text.find_first_not_of(" \t\r\n");
+  if (pos == std::string::npos || text[pos] != '{') return false;
+  pos++;
+  for (;;) {
+    pos = text.find_first_not_of(" \t\r\n,", pos);
+    if (pos == std::string::npos) return false;
+    if (text[pos] == '}') return true;
+    std::string key, value;
+    if (!yabaJsonString(text, &pos, &key)) return false;
+    pos = text.find_first_not_of(" \t\r\n", pos);
+    if (pos == std::string::npos || text[pos] != ':') return false;
+    pos = text.find_first_not_of(" \t\r\n", pos + 1);
+    if (pos == std::string::npos) return false;
+    if (text[pos] == '"') {
+      if (!yabaJsonString(text, &pos, &value)) return false;
+      for (int s = 0; s < kYabaPadSlots; s++)
+        if (key == yabaPadKey(s) && yabaPadName(value)) names[s] = value;
+    } else {
+      /* A number, true/false/null: not a pad name; skip to the next member. */
+      size_t end = text.find_first_of(",}", pos);
+      if (end == std::string::npos) return false;
+      pos = end;
+    }
+  }
+}
+
+/* The keymap the frontend writes when there is none: the defaults above. */
+inline std::string yabaDefaultKeymapText() {
+  std::string out = "{\n";
+  for (int s = 0; s < kYabaPadSlots; s++) {
+    out += "  \"";
+    out += yabaPadKey(s);
+    out += "\": \"";
+    out += yabaPadDefault(s);
+    out += s + 1 < kYabaPadSlots ? "\",\n" : "\"\n";
+  }
+  return out + "}\n";
+}
+
 /* A game code as a folder name: the disc's item number, with anything that
  * is not a plain file-name character replaced, never empty, never a dot
  * name. The app keeps states under the code as read; a code from a disc is

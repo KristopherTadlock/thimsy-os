@@ -4124,11 +4124,14 @@ TEST(ButtonMapLinux, YabaSanshiro2Keymap) {
     EXPECT_EQ(Source::kDefaults, rr.source);
     EXPECT_EQ("YabaSanshiro 2", rr.emulatorName);
     EXPECT_FALSE(bind(rr, "btn-a")->in.empty());
+    // The Linux frontend has no in-game menu: no MENU key, no Start+X+Y+Z chord.
+    EXPECT_TRUE(rr.hotkeys.empty());
     writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json",
               "{\"BUTTON_A\":\"b\",\"BUTTON_B\":\"a\",\"MENU\":\"back\"}");
     rr = readEmulator(e, yabaGame(), cat());
     EXPECT_EQ(Source::kConfig, rr.source);
     EXPECT_NE(bind(rr, "btn-a")->in, bind(rr, "btn-b")->in);
+    EXPECT_TRUE(rr.hotkeys.empty());
     writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json", "{broken");
     rr = readEmulator(e, yabaGame(), cat());
     EXPECT_EQ(Source::kDefaults, rr.source);

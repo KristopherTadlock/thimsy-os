@@ -5434,10 +5434,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..642e7b0ccbb
+index 00000000000..05a2b01f680
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1038 @@
+@@ -0,0 +1,1116 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -6475,6 +6475,84 @@ index 00000000000..642e7b0ccbb
 +  EXPECT_FALSE(exists(bios)) << allLines(p);
 +  EXPECT_FALSE(exists(prefsPath));
 +  EXPECT_TRUE(hasLine(p, "YabaSanshiro 2 not installed")) << allLines(p);
++}
++
++// ---- YabaSanshiro 2 on Linux (CU-YABA2-LINUX-1): the BIOS goes to the standalone's bios folder, as
++// the layout fixes it, and its settings file (yabasanshiro2.ini beside that folder) names the
++// region's file: unset, gone or path-like takes it, a built-in BIOS chosen there stays, and a missing
++// file gets the one line (the frontend adds its other defaults at its next start). Nothing of
++// Android's (the app's data folder, its prefs, its version note) is made.
++namespace {
++
++class SaturnLinuxE2e : public BiosE2e {
++protected:
++  void SetUp() override {
++    BiosE2e::SetUp();
++    mkdirs(root + "/storage/.config/thimsy");
++    env.layout.packagesList = "";
++    env.layout.installed = [](const std::string& pkg) { return pkg == "org.devmiyax.yabasanshioro2"; };
++    env.layout.slotDirs = {{"yabasanshiro2", "/storage/.config/yabasanshiro2/bios"}};
++    env.layout.allowedRoots = {"/storage"};
++    env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
++    env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
++    env.layout.scummvmExtraDefault = "/storage/.config/scummvm/extra";
++    bios = root + "/storage/.config/yabasanshiro2/bios";
++    ini = root + "/storage/.config/yabasanshiro2/yabasanshiro2.ini";
++  }
++  std::string fake(const char* name, unsigned seed) {
++    const std::string data = pattern(524288, seed);
++    for (auto& f : catalog)
++      if (!strcmp(f.name, name) && !strcmp(f.row, "saturn")) {
++        sha.push_back(sha1Hex(data.data(), data.size()));   // reserved room: catalog keeps pointing into sha
++        f.sha1 = sha.back().c_str();
++      }
++    put(folder + "/" + name, data);
++    return data;
++  }
++  std::string bios, ini;
++};
++
++}  // namespace
++
++TEST_F(SaturnLinuxE2e, AMissingSettingsFileGetsTheRegionsFile) {
++  const std::string eur = fake("mpr-17933.bin", 51);
++  const InstallProgress p = install();
++  const std::string report = allLines(p);
++  EXPECT_EQ(eur, get(bios + "/mpr-17933.bin")) << report;
++  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini)) << report;
++  EXPECT_FALSE(exists(root + "/data/data/org.devmiyax.yabasanshioro2/shared_prefs")) << report;
++}
++
++TEST_F(SaturnLinuxE2e, AnUnsetBiosIsSetAndTheOtherSettingsKept) {
++  fake("mpr-17933.bin", 52);
++  mkdirs(bios);
++  put(ini, "filter=7\nbios=\nvolume=80\n");
++  const InstallProgress p = install();
++  EXPECT_EQ("filter=7\nbios=mpr-17933.bin\nvolume=80\n", get(ini)) << allLines(p);
++}
++
++TEST_F(SaturnLinuxE2e, TheBuiltInBiosChosenIsKept) {
++  fake("mpr-17933.bin", 53);
++  mkdirs(bios);
++  put(ini, "bios=builtin\n");
++  const InstallProgress p = install();
++  EXPECT_TRUE(exists(bios + "/mpr-17933.bin")) << allLines(p);   // there for when it is wanted
++  EXPECT_EQ("bios=builtin\n", get(ini)) << allLines(p);
++}
++
++TEST_F(SaturnLinuxE2e, AGoneOrPathLikeBiosIsReplacedAndAPresentOneKept) {
++  fake("mpr-17933.bin", 54);
++  mkdirs(bios);
++  put(bios + "/mine.bin", "mine");
++  put(ini, "bios=mine.bin\n");
++  install();
++  EXPECT_EQ("bios=mine.bin\n", get(ini));
++  put(ini, "bios=gone.bin\n");
++  install();
++  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
++  put(ini, "bios=../../../etc/x.bin\n");
++  install();
++  EXPECT_EQ("bios=mpr-17933.bin\n", get(ini));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
@@ -28769,10 +28847,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..e6b9513aba5
+index 00000000000..afa6c0b3e91
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4136 @@
+@@ -0,0 +1,4139 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -32899,11 +32977,14 @@ index 00000000000..e6b9513aba5
 +    EXPECT_EQ(Source::kDefaults, rr.source);
 +    EXPECT_EQ("YabaSanshiro 2", rr.emulatorName);
 +    EXPECT_FALSE(bind(rr, "btn-a")->in.empty());
++    // The Linux frontend has no in-game menu: no MENU key, no Start+X+Y+Z chord.
++    EXPECT_TRUE(rr.hotkeys.empty());
 +    writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json",
 +              "{\"BUTTON_A\":\"b\",\"BUTTON_B\":\"a\",\"MENU\":\"back\"}");
 +    rr = readEmulator(e, yabaGame(), cat());
 +    EXPECT_EQ(Source::kConfig, rr.source);
 +    EXPECT_NE(bind(rr, "btn-a")->in, bind(rr, "btn-b")->in);
++    EXPECT_TRUE(rr.hotkeys.empty());
 +    writeFile(r + "/storage/.config/yabasanshiro2/keymap_v2.json", "{broken");
 +    rr = readEmulator(e, yabaGame(), cat());
 +    EXPECT_EQ(Source::kDefaults, rr.source);
@@ -41587,10 +41668,10 @@ index 00000000000..a9d0525243c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
-index 00000000000..c196d37aaac
+index 00000000000..0930363375d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,319 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41715,6 +41796,27 @@ index 00000000000..c196d37aaac
 +    EXPECT_EQ("megadrive", esdeThemeSystemName("", "MD"));
 +    EXPECT_EQ("Coleco ColecoVision", esdeSystemFullName("colecovision"));
 +    EXPECT_EQ("", esdeSystemFullName("coleco"));
++}
++
++// CU-YABA2-LINUX-1 review: the image's emulator defaults are keyed by system names ("wonderswan"),
++// the catalog by platform ids ("ws"); a new system's auto-add pick and emuPlatformFor share this map.
++TEST(EsdeSystemName, EmulatorCatalogAliases) {
++    EXPECT_EQ("ws", emuCatalogAlias("wonderswan"));
++    EXPECT_EQ("wsc", emuCatalogAlias("WonderSwanColor"));
++    EXPECT_EQ("master", emuCatalogAlias("mastersystem"));
++    EXPECT_EQ("master", emuCatalogAlias("sms"));
++    EXPECT_EQ("tg16", emuCatalogAlias("pcengine"));
++    EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
++    EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
++    EXPECT_EQ("", emuCatalogAlias("saturn"));
++    EXPECT_EQ("", emuCatalogAlias(""));
++    EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
++    EXPECT_TRUE(emuCatalogPlatformOf("mastersystem", "master"));
++    EXPECT_TRUE(emuCatalogPlatformOf("saturn", "SATURN"));
++    EXPECT_FALSE(emuCatalogPlatformOf("wonderswan", "wsc"));
++    EXPECT_FALSE(emuCatalogPlatformOf("saturn", "ws"));
++    EXPECT_FALSE(emuCatalogPlatformOf("", "ws"));
++    EXPECT_FALSE(emuCatalogPlatformOf("ws", ""));
 +}
 +
 +// W40-D10: Linux's PortMaster ports list their gameinfo.xml in the ports folder's gamelist.xml. It is

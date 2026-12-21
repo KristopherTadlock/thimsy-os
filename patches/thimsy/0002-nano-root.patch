@@ -21941,10 +21941,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..c0599594f73
+index 00000000000..92e2439e1b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4212 @@
+@@ -0,0 +1,4208 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26025,8 +26025,11 @@ index 00000000000..c0599594f73
 +    if (!env.paths.yabasanshiro2Keymap.empty()) {
 +        // Linux (CU-YABA2-LINUX-1): the frontend's keymap_v2.json, the app's keys
 +        // with SDL game-controller names for values. The frontend writes it once
-+        // with its defaults and reads its pad the same way, so the map shown is
-+        // the map in use; a missing or unreadable file shows those defaults.
++        // with its defaults and drives its pad from the same file at each start
++        // (yabaParseKeymap), so the map shown is the map in use; a missing or
++        // unreadable file shows those defaults. The Linux frontend has no
++        // in-game menu, so no MENU key and no Start+X+Y+Z chord are shown: the
++        // game is left by the universal hotkeys (F8, the shared profile).
 +        static const struct { const char* name; Sdl sdl; } kSdlNames[] = {
 +            {"a", Sdl::A}, {"b", Sdl::B}, {"x", Sdl::X}, {"y", Sdl::Y},
 +            {"back", Sdl::Back}, {"guide", Sdl::Guide}, {"start", Sdl::Start},
@@ -26058,23 +26061,16 @@ index 00000000000..c0599594f73
 +        res.notes.push_back("3D pad mode not shown");
 +        for (int s = 0; s < kYSlots; s++)
 +            if (kYabaAnchor[s][0]) bindFor(&res.binds, kYabaAnchor[s]);
-+        std::vector<Input> chord;
 +        for (int s = 0; s < kYSlots; s++) {
-+            if (s == kYAnX || s == kYAnY) continue;   // the digital pad, as the app's map
++            // The digital pad, as the app's map; no menu on Linux (above).
++            if (s == kYAnX || s == kYAnY || s == kYMenu) continue;
 +            for (const auto& n : kSdlNames) {
 +                if (names[s] != n.name) continue;
-+                std::vector<Input> ins = sdlInputs(n.sdl);
-+                if (s == kYMenu) {
-+                    if (!ins.empty()) res.hotkeys.push_back({"YabaSanshiro 2 menu", {ins.front()}});
-+                } else {
-+                    for (const Input& in : ins) addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
-+                    if ((s == kYStart || s == kYX || s == kYY || s == kYZ) && !ins.empty())
-+                        chord.push_back(ins.front());
-+                }
++                for (const Input& in : sdlInputs(n.sdl))
++                    addIn(&bindFor(&res.binds, kYabaAnchor[s])->in, in);
 +                break;
 +            }
 +        }
-+        if (chord.size() == 4) res.hotkeys.push_back({"YabaSanshiro 2 menu", chord});
 +        return res;
 +    }
 +    std::map<int, int> map;
@@ -39741,10 +39737,10 @@ index 00000000000..b834993f13f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
 new file mode 100644
-index 00000000000..272926f71fa
+index 00000000000..f422ad68ba1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.cpp
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,226 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39817,6 +39813,25 @@ index 00000000000..272926f71fa
 +    for (const auto& a : kAlias)
 +        if (low == a.first && esdeKnownSystem(a.second)) return a.second;
 +    return raw;
++}
++
++std::string emuCatalogAlias(const std::string& name) {
++    static const std::pair<const char*, const char*> kAlias[] = {
++        {"mastersystem", "master"}, {"sms", "master"}, {"n3ds", "3ds"}, {"pcengine", "tg16"}, {"pce", "tg16"},
++        {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
++        {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
++        {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
++    };
++    const std::string low = lower(name);
++    for (const auto& a : kAlias)
++        if (low == a.first) return a.second;
++    return std::string();
++}
++
++bool emuCatalogPlatformOf(const std::string& name, const std::string& uid) {
++    if (name.empty() || uid.empty()) return false;
++    const std::string low = lower(uid);
++    return lower(name) == low || emuCatalogAlias(name) == low;
 +}
 +
 +namespace {
@@ -39954,10 +39969,10 @@ index 00000000000..272926f71fa
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h
 new file mode 100644
-index 00000000000..631e45522fe
+index 00000000000..a8480facf77
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeSystemName.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,95 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39999,6 +40014,15 @@ index 00000000000..631e45522fe
 +// ES-DE system of Nano's emulator-catalog platform id. A system created from the catalog keeps the
 +// platform id as its folder ("coleco", "3ds", "tgcd").
 +std::string esdePlatformSystemName(const std::string& romDir, const std::string& shortname);
++
++// The emulator catalog's platform id (ps3xmb uniqueId) for a system name the catalog calls
++// otherwise: "wonderswan" -> "ws", "mastersystem" and "sms" -> "master", "pcengine" -> "tg16", ...
++// Case is ignored; "" when the name has no such alias (it may still be a platform id itself).
++std::string emuCatalogAlias(const std::string& name);
++
++// Whether a system name (a ROM folder or short name, as the image's emulator defaults are keyed)
++// plays the catalog platform uid: the same name, case aside, or its emuCatalogAlias.
++bool emuCatalogPlatformOf(const std::string& name, const std::string& uid);
 +
 +// The system a theme draws a Nano system as (${system.theme}): esdePlatformSystemName, or, for a
 +// catalog platform of games for another console (WiiWare, MSU-MD), that console's.

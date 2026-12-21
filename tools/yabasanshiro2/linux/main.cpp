@@ -26,8 +26,10 @@
  *   memory.ram          backup RAM (memory_filebios.ram with a file BIOS)
  *   dram32.ram          the 32 Mbit DRAM cartridge
  *   states/<code>/      save states, <code>_<time>.yss as the app names
- *   keymap_v2.json      written once: the pad map in SDL button names,
- *                       which Nano's Button Map reads (it never edits it)
+ *   keymap_v2.json      the pad map in SDL game-controller names, written
+ *                       once with the defaults and read at every start, so
+ *                       an edit takes effect and Nano's Button Map (which
+ *                       reads it, never edits it) shows the map in use
  */
 #include <SDL.h>
 
@@ -125,14 +127,22 @@ bool readFile(const std::string& path, std::string* out) {
   return true;
 }
 
+bool writeFile(const std::string& path, const std::string& text) {
+  /* Beside, then renamed over: a cut write never leaves half a file. */
+  const std::string tmp = path + ".tmp";
+  FILE* f = fopen(tmp.c_str(), "wb");
+  if (!f) return false;
+  bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+  ok = fclose(f) == 0 && ok;
+  if (ok) ok = rename(tmp.c_str(), path.c_str()) == 0;
+  if (!ok) remove(tmp.c_str());
+  return ok;
+}
+
 bool writeFileIfAbsent(const std::string& path, const std::string& text) {
   struct stat st;
   if (stat(path.c_str(), &st) == 0) return true;
-  FILE* f = fopen(path.c_str(), "wb");
-  if (!f) return false;
-  bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-  fclose(f);
-  return ok;
+  return writeFile(path, text);
 }
 
 std::string configHome() {
@@ -142,59 +152,77 @@ std::string configHome() {
   return joinPath(home && *home ? home : "/storage", ".config/yabasanshiro2");
 }
 
-/* The pad map Nano's Button Map reads: the same keys as the app's
- * keymap_v2.json, values are SDL game-controller button/axis names.
- * Written once; the frontend's own map below is the same table, so what
- * the Button Map shows is what the pad does. C is the right shoulder and
- * Z the left, as the app's defaults (loadDefault in PadManagerV16). */
-const char* kKeymapText =
-    "{\n"
-    "  \"BUTTON_UP\": \"dpup\",\n"
-    "  \"BUTTON_DOWN\": \"dpdown\",\n"
-    "  \"BUTTON_LEFT\": \"dpleft\",\n"
-    "  \"BUTTON_RIGHT\": \"dpright\",\n"
-    "  \"BUTTON_LEFT_TRIGGER\": \"lefttrigger\",\n"
-    "  \"BUTTON_RIGHT_TRIGGER\": \"righttrigger\",\n"
-    "  \"BUTTON_START\": \"start\",\n"
-    "  \"BUTTON_A\": \"a\",\n"
-    "  \"BUTTON_B\": \"b\",\n"
-    "  \"BUTTON_C\": \"rightshoulder\",\n"
-    "  \"BUTTON_X\": \"x\",\n"
-    "  \"BUTTON_Y\": \"y\",\n"
-    "  \"BUTTON_Z\": \"leftshoulder\",\n"
-    "  \"PERANALOG_AXIS_X\": \"leftx\",\n"
-    "  \"PERANALOG_AXIS_Y\": \"lefty\",\n"
-    "  \"PERANALOG_AXIS_LTRIGGER\": \"lefttrigger\",\n"
-    "  \"PERANALOG_AXIS_RTRIGGER\": \"righttrigger\",\n"
-    "  \"MENU\": \"back\"\n"
-    "}\n";
+/* The pad: each slot of keymap_v2.json (yaba_linux_config.h's YabaPadSlot)
+ * read from the SDL button or axis it names. The digital slots press a
+ * Saturn button; a 3D pad trigger slot (PERANALOG_AXIS_*TRIGGER) presses the
+ * trigger too, as the app's onKeyDown turns it into BUTTON_*_TRIGGER, and in
+ * the 3D pad mode gives the analog value; the stick slots give the 3D pad's
+ * stick. */
+struct PadInput {
+  SDL_GameControllerButton button = SDL_CONTROLLER_BUTTON_INVALID;
+  SDL_GameControllerAxis axis = SDL_CONTROLLER_AXIS_INVALID;
+};
+PadInput g_pad[kYabaPadSlots];
 
-struct PadBind {
-  SDL_GameControllerButton sdl;
-  int saturn; /* PERPAD_* */
+/* The Saturn button each slot presses (-1: none) and its 3D pad axis (-1: none). */
+const struct { int saturn; int analog; } kSlotTargets[kYabaPadSlots] = {
+    {PERPAD_UP, -1}, {PERPAD_DOWN, -1}, {PERPAD_LEFT, -1}, {PERPAD_RIGHT, -1},
+    {PERPAD_LEFT_TRIGGER, -1}, {PERPAD_RIGHT_TRIGGER, -1}, {PERPAD_START, -1},
+    {PERPAD_A, -1}, {PERPAD_B, -1}, {PERPAD_C, -1}, {PERPAD_X, -1}, {PERPAD_Y, -1}, {PERPAD_Z, -1},
+    {-1, PERANALOG_AXIS1}, {-1, PERANALOG_AXIS2},
+    {PERPAD_LEFT_TRIGGER, PERANALOG_AXIS3}, {PERPAD_RIGHT_TRIGGER, PERANALOG_AXIS4},
 };
-const PadBind kPadBinds[] = {
-    {SDL_CONTROLLER_BUTTON_DPAD_UP, PERPAD_UP},
-    {SDL_CONTROLLER_BUTTON_DPAD_DOWN, PERPAD_DOWN},
-    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, PERPAD_LEFT},
-    {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, PERPAD_RIGHT},
-    {SDL_CONTROLLER_BUTTON_START, PERPAD_START},
-    {SDL_CONTROLLER_BUTTON_A, PERPAD_A},
-    {SDL_CONTROLLER_BUTTON_B, PERPAD_B},
-    {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, PERPAD_C},
-    {SDL_CONTROLLER_BUTTON_X, PERPAD_X},
-    {SDL_CONTROLLER_BUTTON_Y, PERPAD_Y},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, PERPAD_Z},
-};
+/* The Saturn buttons, each pressed while any slot on it is down. */
+const int kSaturnButtons[] = {PERPAD_UP,    PERPAD_DOWN, PERPAD_LEFT, PERPAD_RIGHT,
+                              PERPAD_START, PERPAD_A,    PERPAD_B,    PERPAD_C,
+                              PERPAD_X,     PERPAD_Y,    PERPAD_Z,    PERPAD_LEFT_TRIGGER,
+                              PERPAD_RIGHT_TRIGGER};
+constexpr size_t kSaturnButtonCount = sizeof(kSaturnButtons) / sizeof(kSaturnButtons[0]);
+
+PadInput padInput(const std::string& name) {
+  PadInput in;
+  in.button = SDL_GameControllerGetButtonFromString(name.c_str());
+  if (in.button == SDL_CONTROLLER_BUTTON_INVALID)
+    in.axis = SDL_GameControllerGetAxisFromString(name.c_str());
+  return in;
+}
+
+/* keymap_v2.json into g_pad: written with the defaults when there is none,
+ * then read; a slot whose name SDL does not know keeps its default. */
+void loadKeymap() {
+  const std::string path = joinPath(g_home, "keymap_v2.json");
+  writeFileIfAbsent(path, yabaDefaultKeymapText());
+  std::string names[kYabaPadSlots];
+  std::string text;
+  if (!readFile(path, &text) || !yabaParseKeymap(text, names))
+    fprintf(stderr, "yabasanshiro2: %s is not a keymap; the default pad map is used\n", path.c_str());
+  for (int s = 0; s < kYabaPadSlots; s++) {
+    g_pad[s] = padInput(names[s]);
+    if (g_pad[s].button == SDL_CONTROLLER_BUTTON_INVALID && g_pad[s].axis == SDL_CONTROLLER_AXIS_INVALID)
+      g_pad[s] = padInput(yabaPadDefault(s));
+  }
+}
+
+/* A slot's input held: a button down, or an axis past a third of its travel
+ * (a trigger pulled, a stick pushed to its positive side). */
+bool padDown(SDL_GameController* pad, const PadInput& in) {
+  if (in.button != SDL_CONTROLLER_BUTTON_INVALID) return SDL_GameControllerGetButton(pad, in.button) != 0;
+  if (in.axis != SDL_CONTROLLER_AXIS_INVALID) return SDL_GameControllerGetAxis(pad, in.axis) > 8000;
+  return false;
+}
+
+/* A slot's input as an axis value: the axis itself, or a button as full or nothing. */
+Sint16 padValue(SDL_GameController* pad, const PadInput& in) {
+  if (in.axis != SDL_CONTROLLER_AXIS_INVALID) return SDL_GameControllerGetAxis(pad, in.axis);
+  return padDown(pad, in) ? 32767 : 0;
+}
 
 void setupPads(int players) {
   PerPortReset();
   for (int p = 0; p < players; p++) {
     PortData_struct* port = p == 0 ? &PORTDATA1 : &PORTDATA2;
     void* bits = g_cfg.analog_pad ? (void*)Per3DPadAdd(port) : (void*)PerPadAdd(port);
-    for (const PadBind& b : kPadBinds) PerSetKey((p << 24) | b.saturn, b.saturn, bits);
-    PerSetKey((p << 24) | PERPAD_LEFT_TRIGGER, PERPAD_LEFT_TRIGGER, bits);
-    PerSetKey((p << 24) | PERPAD_RIGHT_TRIGGER, PERPAD_RIGHT_TRIGGER, bits);
+    for (int b : kSaturnButtons) PerSetKey((p << 24) | b, b, bits);
     if (g_cfg.analog_pad) {
       PerSetKey((p << 24) | PERANALOG_AXIS1, PERANALOG_AXIS1, bits);
       PerSetKey((p << 24) | PERANALOG_AXIS2, PERANALOG_AXIS2, bits);
@@ -311,10 +339,15 @@ int main(int argc, char** argv) {
   makeDirs(joinPath(g_home, "bios"));
   makeDirs(joinPath(g_home, "states"));
   std::string ini = joinPath(g_home, "yabasanshiro2.ini");
-  writeFileIfAbsent(ini, yabaDefaultConfigText());
-  writeFileIfAbsent(joinPath(g_home, "keymap_v2.json"), kKeymapText);
   std::string text;
-  if (readFile(ini, &text)) yabaParseConfig(text, &g_cfg);
+  if (!readFile(ini, &text)) text.clear();
+  /* Every key in the file at its default, so the owner can edit it in
+   * place: a file the BIOS installer made holds bios= alone. */
+  const std::string complete = yabaCompleteConfig(text);
+  if (complete != text && !writeFile(ini, complete))
+    fprintf(stderr, "yabasanshiro2: %s could not be written\n", ini.c_str());
+  yabaParseConfig(complete, &g_cfg);
+  loadKeymap();
 
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
     fprintf(stderr, "yabasanshiro2: SDL_Init: %s\n", SDL_GetError());
@@ -410,11 +443,10 @@ int main(int argc, char** argv) {
   g_code = yabaStateDirName(code ? code : "");
   g_states = joinPath(joinPath(g_home, "states"), g_code);
 
-  /* Indexed by kPadBinds position, not by the PERPAD_* value: those are
-   * the core's numbers, and nothing here bounds them under an array
-   * size this file picks. */
-  bool prev[2][sizeof(kPadBinds) / sizeof(kPadBinds[0])] = {};
-  bool prev_trig[2][2] = {};
+  /* Indexed by kSaturnButtons position, not by the PERPAD_* value: those are
+   * the core's numbers, and nothing here bounds them under an array size
+   * this file picks. */
+  bool prev[2][kSaturnButtonCount] = {};
   while (!g_quit) {
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
@@ -427,35 +459,27 @@ int main(int argc, char** argv) {
       }
     }
     for (size_t p = 0; p < pads.size(); p++) {
-      for (size_t i = 0; i < sizeof(kPadBinds) / sizeof(kPadBinds[0]); i++) {
-        const PadBind& b = kPadBinds[i];
-        bool down = SDL_GameControllerGetButton(pads[p], b.sdl) != 0;
-        if (down != prev[p][i]) {
-          if (down) PerKeyDown((u32)((p << 24) | b.saturn));
-          else PerKeyUp((u32)((p << 24) | b.saturn));
-          prev[p][i] = down;
-        }
+      bool now[kSaturnButtonCount] = {};
+      for (int s = 0; s < kYabaPadSlots; s++) {
+        if (kSlotTargets[s].saturn < 0 || !padDown(pads[p], g_pad[s])) continue;
+        for (size_t b = 0; b < kSaturnButtonCount; b++)
+          if (kSaturnButtons[b] == kSlotTargets[s].saturn) now[b] = true;
       }
-      const struct { SDL_GameControllerAxis axis; int saturn; } trigs[2] = {
-          {SDL_CONTROLLER_AXIS_TRIGGERLEFT, PERPAD_LEFT_TRIGGER},
-          {SDL_CONTROLLER_AXIS_TRIGGERRIGHT, PERPAD_RIGHT_TRIGGER}};
-      for (int t = 0; t < 2; t++) {
-        Sint16 v = SDL_GameControllerGetAxis(pads[p], trigs[t].axis);
-        bool down = v > 8000;
-        if (down != prev_trig[p][t]) {
-          if (down) PerKeyDown((u32)((p << 24) | trigs[t].saturn));
-          else PerKeyUp((u32)((p << 24) | trigs[t].saturn));
-          prev_trig[p][t] = down;
-        }
-        if (g_cfg.analog_pad)
-          PerAxisValue((u32)((p << 24) | (t == 0 ? PERANALOG_AXIS3 : PERANALOG_AXIS4)),
-                       (u8)(v >> 7 > 255 ? 255 : (v < 0 ? 0 : v >> 7)));
+      for (size_t b = 0; b < kSaturnButtonCount; b++) {
+        if (now[b] == prev[p][b]) continue;
+        if (now[b]) PerKeyDown((u32)((p << 24) | kSaturnButtons[b]));
+        else PerKeyUp((u32)((p << 24) | kSaturnButtons[b]));
+        prev[p][b] = now[b];
       }
-      if (g_cfg.analog_pad) {
-        Sint16 x = SDL_GameControllerGetAxis(pads[p], SDL_CONTROLLER_AXIS_LEFTX);
-        Sint16 y = SDL_GameControllerGetAxis(pads[p], SDL_CONTROLLER_AXIS_LEFTY);
-        PerAxisValue((u32)((p << 24) | PERANALOG_AXIS1), (u8)((x >> 8) + 128));
-        PerAxisValue((u32)((p << 24) | PERANALOG_AXIS2), (u8)((y >> 8) + 128));
+      if (!g_cfg.analog_pad) continue;
+      for (int s : {kYabaAnL, kYabaAnR}) {
+        Sint16 v = padValue(pads[p], g_pad[s]);
+        PerAxisValue((u32)((p << 24) | kSlotTargets[s].analog),
+                     (u8)(v >> 7 > 255 ? 255 : (v < 0 ? 0 : v >> 7)));
+      }
+      for (int s : {kYabaAnX, kYabaAnY}) {
+        Sint16 v = padValue(pads[p], g_pad[s]);
+        PerAxisValue((u32)((p << 24) | kSlotTargets[s].analog), (u8)((v >> 8) + 128));
       }
     }
     YabauseExec();
