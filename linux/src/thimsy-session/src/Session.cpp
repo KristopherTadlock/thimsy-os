@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "core/AudioRoute.h"
+#include "core/DeferredWatch.h"
 #include "core/GpuEnv.h"
 #include "core/KeyMachine.h"
 #include "core/Module.h"
@@ -152,6 +153,20 @@ uint64_t tag(Tag t, int fd) { return (static_cast<uint64_t>(t) << 32) | static_c
 Ms monoNow() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<Ms>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Milliseconds of CLOCK_BOOTTIME, which goes on counting through a suspend, as Nano's give-up
+// for the deferred services and init/lib.sh's breadcrumbs (/proc/uptime) count. Every
+// clock_gettime on it is checked; on a kernel without it (none the image runs) the monotonic
+// clock, consistently, so a deadline set on one is only ever compared with the same clock.
+Ms bootNow() {
+    static const bool haveBoot = [] {
+        struct timespec probe;
+        return clock_gettime(CLOCK_BOOTTIME, &probe) == 0;
+    }();
+    struct timespec ts;
+    if (!haveBoot || clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return monoNow();
     return static_cast<Ms>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
 }
 
@@ -324,11 +339,13 @@ class Session : public Services {
     int gameWatchPid_ = 0;   // the game Nano left running (WatchGame), until it ends
     Ms gamePollAt_ = kNever;
     // A respawned session waiting for an earlier session's rcD to finish (kDeferredDoneMark):
-    // when to look again, and when to give up: 300 s after deferred-start, as Nano's own
-    // give-up counts it (Volumes.h's kDeferredGiveUpSec), so past that the key must not hold
-    // its seeding up either. From the respawn only when the breadcrumb holds no stamp.
+    // when to look again (CLOCK_MONOTONIC, the loop's clock), and when to give up: 300 s after
+    // deferred-start, as Nano's own give-up counts it (core/DeferredWatch.h), so past that the
+    // key must not hold its seeding up either. The give-up is an instant of CLOCK_BOOTTIME
+    // (bootNow), as Nano's is, so a suspend during the wait does not move it later. From the
+    // respawn only when the breadcrumb holds no stamp.
     Ms deferredWatchAt_ = kNever;
-    Ms deferredWatchUntil_ = kNever;
+    Ms deferredGiveUpBoot_ = kNever;
     int logFd_ = -1;
 
     std::map<pid_t, Child> children_;
@@ -1105,24 +1122,15 @@ bool Session::init() {
             // breadcrumb, then reads the waiting uevents before setting it, as reap does.
             store_->set(kKeyDeferredDone, "0");
             deferredWatchAt_ = monoNow() + 250;
-            // The give-up is Nano's: 300 s after deferred-start's stamp
-            // (seconds since boot, CLOCK_BOOTTIME as Nano reads it), not
-            // 300 s after this respawn, which could hold the key long past
-            // Nano's own seeding. No stamp, no clock to count from: the
-            // respawn's own 300 s, so the watch still ends.
-            deferredWatchUntil_ = monoNow() + 300000;
+            // The give-up is Nano's: 300 s after deferred-start's stamp (seconds since boot,
+            // CLOCK_BOOTTIME as Nano reads it), not 300 s after this respawn, which could hold
+            // the key long past Nano's own seeding. Clamped to [0, 300 s]; no stamp (or one that
+            // does not parse), no clock to count from: the respawn's own 300 s, so the watch
+            // still ends (core/DeferredWatch.h).
             std::string stamp;
-            if (readFile(P(kDeferredStartMark), &stamp)) {
-                char* end = nullptr;
-                const double startedAt = strtod(stamp.c_str(), &end);
-                struct timespec boot;
-                if (end != stamp.c_str() && startedAt >= 0 &&
-                    clock_gettime(CLOCK_BOOTTIME, &boot) == 0) {
-                    const double left = startedAt + 300.0 -
-                                        (static_cast<double>(boot.tv_sec) + boot.tv_nsec / 1e9);
-                    deferredWatchUntil_ = monoNow() + (left > 0 ? static_cast<Ms>(left * 1000) : 0);
-                }
-            }
+            if (!readFile(P(kDeferredStartMark), &stamp)) stamp.clear();
+            const Ms boot = bootNow();
+            deferredGiveUpBoot_ = boot + deferredGiveUpInMs(stamp, static_cast<double>(boot) / 1000.0);
             log("deferred services may still be running; waiting for rcD to finish");
         }
     }
@@ -2177,11 +2185,13 @@ void Session::tick() {
         struct stat st;
         if (stat(P(kDeferredDoneMark).c_str(), &st) == 0) {
             deferredWatchAt_ = kNever;
+            deferredGiveUpBoot_ = kNever;
             log("deferred services finished before this session; reading their announcements");
             drainUevents();   // D60firstboot's games drive among them, as in reap
             store_->set(kKeyDeferredDone, "1");
-        } else if (now >= deferredWatchUntil_) {
+        } else if (bootNow() >= deferredGiveUpBoot_) {
             deferredWatchAt_ = kNever;
+            deferredGiveUpBoot_ = kNever;
             log("deferred services did not finish; not holding the first drive scan up");
             drainUevents();
             store_->set(kKeyDeferredDone, "1");

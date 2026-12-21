@@ -34245,10 +34245,10 @@ index 00000000000..75aa87ed2c8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644
-index 00000000000..bb4362766fd
+index 00000000000..4d4c9452b0d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,330 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34474,8 +34474,7 @@ index 00000000000..bb4362766fd
 +        } else {
 +            ct::rotationMatrix(installDeg, out);
 +        }
-+        if (flipH) { out[0] = -out[0]; out[2] = -out[2]; }
-+        if (flipV) { out[1] = -out[1]; out[3] = -out[3]; }
++        ct::applyPanelFlips(out, flipH, flipV);   // as initShaders and drmBuildInstallMatrix
 +    };
 +    // The shader's sampling (NanoMenuShaders.cpp) of the fragment a logical point lands on.
 +    auto sample = [](const float m[4], int contentDeg, bool xFlip, bool yFlip, Ndc p) {
