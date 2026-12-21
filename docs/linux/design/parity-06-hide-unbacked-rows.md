@@ -1,5 +1,5 @@
 # Linux: rows show only where their backend is in the image
-> Design only. Part of the Linux parity plan of 2026-12-20 (plan item 6 of 20). No code in this PR yet.
+> Part of the Linux parity plan of 2026-12-20 (plan item 6 of 20). Implemented in this PR (CU-ROWS, PA-232).
 
 ## Problem
 
@@ -83,7 +83,8 @@ All changes are in shared Nano files plus the platform tables. The firmware answ
 
 - `nano/platform/linux/tests/capabilities_test.cpp` (via `platform.mk`): `AppOrientation`, `QuickResume`, `KeepRunning` and `WebBrowser` are false without their markers and true with them (`THIMSY_FEATURES_DIR` pointed at a temp folder).
 - `tools/nano-tree/tests/test_registries.py` (`tests/run.sh nano`): the new Cap is answered by firmware, Linux and host, in order, and its owner text names item 20.
-- `nano/test/host/headless/tests/host_platform_test.cpp` (or a new `rows_caps_test.cpp` in `check-headless-0`), with the fake capabilities: with each Cap false, the Quick Menu > Device level has no "Quick Resume", Game Settings has none, Quick Menu > Display over a game has no "Screen Orientation", an app's options have neither "Screen Orientation" nor "Keep Running in Background", Settings has no "Slide Behaviour" with `SlideSwitch` false, and the categories built have no "Network"; with each Cap true, its rows are back, and with all true the category list equals today's. With `KeepRunning` false and `background_pkgs` set, closing a game from the overlay stops it.
+- `nano/test/unit/menu_rows_caps_test.cpp` (`check-unit-0`, and ctest in CI's Nano CMake build), as built: the decisions are `nano/NanoMenuRowRules.h`'s (header only, plain C++, as `NanoMenuSysRules.h` for MENU-A), and the menus fill its `RowCaps` from the platform (`NanoMenu::platformRowCaps`, cached in `mRowCaps` at construction). The test covers each Cap false hiding only its own rows and all true showing every row (the firmware's answers), Quick Resume's stored switch ignored without the Cap, `backgroundHas` false for a listed app without `KeepRunning`, Network platform-empty only when every row is gone and Game, music, photo and video never, an unlisted category not counted as a visible column, and the Home Categories reorder stepping over an unlisted category both ways and stopping at either end. `tests/unit/test_rows_caps.py` holds the wiring: every call site asks the rules and none asks the five Caps itself.
+- Planned, not built: `nano/test/host/headless/tests/host_platform_test.cpp` (or a new `rows_caps_test.cpp` in `check-headless-0`), with the fake capabilities: with each Cap false, the Quick Menu > Device level has no "Quick Resume", Game Settings has none, Quick Menu > Display over a game has no "Screen Orientation", an app's options have neither "Screen Orientation" nor "Keep Running in Background", Settings has no "Slide Behaviour" with `SlideSwitch` false, and the categories built have no "Network"; with each Cap true, its rows are back, and with all true the category list equals today's. With `KeepRunning` false and `background_pkgs` set, closing a game from the overlay stops it.
 - `make -C nano/test/host check-unit-0 check-headless-0` and `tests/run.sh cxx` pass.
 
 ### Device (RG ARC-D / ARC-S)
