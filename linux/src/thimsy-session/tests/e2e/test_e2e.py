@@ -804,6 +804,59 @@ class RespawnedSession(SessionCase):
         self.r.write("/run/thimsy/boot/deferred-done", "19.75\n")
         wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
                  what="deferred_done once rcD's breadcrumb lands")
+        self.assertIn("deferred services finished before this session", self.log())
+
+
+class RespawnedAfterRcD(SessionCase):
+    """A session respawned after the earlier session's rcD had finished (its deferred-done
+    breadcrumb is there): nothing to wait for, so the first-scan key is "1" from the start."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/session/deferred-started", "1\n")
+        r.write("/run/thimsy/boot/deferred-start", "12.50\n")
+        r.write("/run/thimsy/boot/deferred-done", "19.75\n")
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+
+    def test_deferred_done_at_once(self):
+        # Set in the session's start, before it says "started" (SessionCase.setUpClass).
+        self.assertEqual(self.prop("sys.thimsy.boot.deferred_done"), "1")
+        self.assertIn("deferred services ran before this session", self.log())
+        self.assertNotIn("waiting for rcD to finish", self.log())
+        self.assertEqual(self.ran("rcD"), [])
+
+
+def boot_seconds() -> float:
+    """The host's CLOCK_BOOTTIME in seconds, as thimsy_mark stamps its breadcrumbs."""
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0])
+
+
+class RespawnedPastGiveUp(SessionCase):
+    """A session respawned while rcD has not written deferred-done, its deferred-start stamped
+    almost 300 s ago: the watch gives up when Nano's own give-up does, 300 s after that stamp
+    (core/DeferredWatch.h), not 300 s after the respawn, and the key turns "1"."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if BIN and boot_seconds() < 300:
+            raise unittest.SkipTest("the host has been up under 300 s: no stamp 300 s back to write")
+        super().setUpClass()
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/session/deferred-started", "1\n")
+        r.write("/run/thimsy/boot/deferred-start", "%.2f\n" % (boot_seconds() - 299.5))
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+
+    def test_gives_up_by_the_stamp(self):
+        self.assertIn("waiting for rcD to finish", self.log())
+        # The respawn's own 300 s would far outlast wait_for's bound: only the stamp ends it.
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
+                 what="deferred_done at the stamp's give-up")
+        self.assertIn("deferred services did not finish", self.log())
+        self.assertNotIn("deferred services finished before this session", self.log())
+        self.assertEqual(self.ran("rcD"), [])
 
 
 # A Nano that launches, as thimsy-nano does since linux-host-impls-1: its first run starts a game in
