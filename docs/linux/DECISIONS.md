@@ -2399,7 +2399,7 @@ By Claude (autonomous; for owner audit). The catch-up plan's wave 3 package OVER
 - **CU-OVERLAY-NANO-9, `Cap::OverlayApps` in the overlay process.** Its Linux rule is the runtime key `sys.thimsy.overlay.process`, which `main_linux` writes before the platform starts: `1` with `--overlay`, `0` in the home (the two never run at once). No row reads the capability yet; OVERLAY-QM's rows can.
 - **CU-OVERLAY-NANO-10, the summon keys are accepted.** `sys.gammaos.nano.qs_summon=1` and `show_overlay=1` were refused (Android's rc starts the overlay service on them). padd mirrors them and the overlay reads them, so `controlkeys.d/overlay.inc` accepts them with no action, in every process (the home never runs during a game). The JSON twin is `control-keys.d/overlay.json`.
 - **CU-OVERLAY-NANO-11, one hook connection.** A new connection replaces the old one, whose hook lifts its gate and takes its plane down when its socket closes (2A.6); the new one is told the gate (`pause on`) and the menu (`show`) if they hold. Peers must run as the overlay's uid or as root (`SO_PEERCRED`); the socket file is 0600, and a stale socket an earlier overlay left is replaced. `--overlay` without `THIMSY_STAGE_SOCK` and `THIMSY_OVERLAY_SOCK` exits 0: only the stage starts it (revises G9-17).
-- **CU-OVERLAY-NANO-12, the parked start is the shared one.** The plan asked for a parked start with no XMB load. On Android the overlay builds the XMB at readyToRun and parks it (`overlayGpuPark`, `overlayPageOutSelf`); a Linux-only skip would change one build's behaviour (OA-72), so Linux does the same, and the 60 MB parked budget (7.4) is check S7. The parked render thread waits on `show_overlay` (the shared 250 ms safety re-poll); the plane's link thread sleeps in `poll()` with no timeout. The overlay process does not install the launcher's launch handler: a launch from the overlay over a game is OVERLAY-QM's and KEEPRUN's.
+- **CU-OVERLAY-NANO-12, the parked start is the shared one.** The plan asked for a parked start with no XMB load. On Android the overlay builds the XMB at readyToRun and parks it (`overlayGpuPark`, `overlayPageOutSelf`); a Linux-only skip would change one build's behaviour (OA-72), so Linux does the same, and the 60 MB parked budget (7.4) is check S7. The parked render thread waits on `show_overlay` (the shared 250 ms safety re-poll); the plane's link thread sleeps in `poll()` with no timeout. The overlay process does not install the launcher's launch handler: a launch from the overlay over a game is OVERLAY-QM's and KEEPRUN's. *Superseded for the launch over a game by CU-PARITY-04: the overlay still installs no launch handler, and its worker starts the next game through the `OverlayLaunch` seam (`launcher::switchFromHandshake`).*
 - **CU-OVERLAY-NANO-13, the clock's reason stays with the menu's.** CU-STAGE-CORE-7 left open whether Linux sends `pause clock`. `LinuxGamePause` keeps one `pause` for any set of reasons (2A.8), so the stage sees reason `menu` for both; the PSP clock over a game is CLOCK-OVER-GAME's, which may split them.
 - **CU-OVERLAY-NANO-14, the pause's order is kept until Z8.** CU-STAGE-CORE-3 asked whether the gate should close only after RetroArch's `PAUSE_TOGGLE`. `pause` still goes to the stage and `pause on` to the hook right after it; check Z8 decides (TODO.md).
 - **CU-OVERLAY-NANO-15, AFBC buffers from GBM on the render node.** For VOP2's Cluster0 (`alloc`), Nano makes the set with `gbm_bo_create_with_modifiers` on the render node EGL uses (`EGL_EXT_device_drm_render_node`, else `renderD128`), one plane at offset 0, and answers `buffers` with their fds and layout. Whether Panfrost on the G52 makes an AFBC layout VOP2 scans out is check Z1.
@@ -3079,3 +3079,43 @@ installed emulators (design #124, owner's decisions of 2026-12-20).
   CMake FetchContent dependencies as pinned `_EXTRA_DOWNLOADS` (the recipe's
   TODO(G10)), and the hashes (`pin_hashes.py`). GLideN64 is BUILD-2's
   master-head pin (`a04081ad`), not the release tag CU-PARITY03-4 named.
+
+## CU-PARITY-04 (2026-12-20): a launch from the Quick Menu over a game, as on Android
+
+Owner (2026-12-20, the parity plan's item 4): launch directly from the Quick Menu, matching Android's
+`overlayLaunchGame` sequence, not through the home; picking the running game relaunches it and picking
+the running app resumes it, as on Android. Design: `design/parity-04-overlay-launch.md`; `overlay.md`
+4.4 ("Switch"), 5.4 and 9.1. On both builds (OA-72), shared code first (OA-73). This supersedes the last
+sentence of CU-OVERLAY-NANO-12 and the confinement to the Quick Menu that `overlay.md` 5.4 planned for v1.
+
+- **CU-PARITY-04-1, the sequence stays shared; the close, the start, the give-up and the watch's facts are a
+  seam.** `nano/platform/seams/OverlayLaunch.h`: `closeForSwitch`, `start`, `giveUp`, `startedDrawn` and
+  `startedInFront`. The firmware's file holds the code it replaced, unchanged (`Shared`, so the shared
+  `overlayCloseRunningApp` runs; `system(amCmd)`; the detached force-stop; `win_drawn_pkg` and the resumed
+  package compared to the target). Linux: the stage's `close keep`, `launcher::switchFromHandshake`, the
+  stage's `close now`, and the stage's and the session's keys. The host is scripted and records each call.
+- **CU-PARITY-04-2, the gate opens once the stage took the close.** A game held for the menu is gated at the
+  hook and reads neither RetroArch's `QUIT` nor `SIGTERM`, so the ladder would end in `cgroup.kill` with no
+  save. Linux's `closeForSwitch` calls `GamePause::stopping` (`pause off`, no `resume`) after the stage
+  answered `close keep` and before it waits for Between, as Android's close lets the game through before its
+  stop. A refused `close keep` sends the game nothing and leaves the gate closed.
+- **CU-PARITY-04-3, a refused switch keeps the game held.** The launch lets go of the menu's hold record and
+  of the app under the overlay before its worker runs; a refused close (`Refused`, Linux only) takes both
+  back on the menu thread (`overlaySwitchRefused`), so Close Game still names the game and the menu's close
+  resumes it. "The game did not start / It is still running." is shown, translated in every language.
+- **CU-PARITY-04-4, the start watch reads the stage on Linux.** No package is ever drawn or in front on
+  Linux, so Android's comparisons would never end the watch, and every switch would be given up after 30 s.
+  Linux's `startedDrawn` is true when `sys.thimsy.game.drawn` names the running definition with a game pid
+  set (the stage clears drawn between games); `startedInFront` when a game pid is set for the definition the
+  switch started. The worker's wait before it clears `killing` uses `startedInFront` too.
+- **CU-PARITY-04-5, the stage's Between and status 4; the session's `next` and the notice.** `close keep`
+  runs `close`'s ladder and, when the game is gone, enters Between instead of finishing (the overlay and the
+  rescue kept; drawn, start, path and layout cleared; `between` on the channel; a 20 s timer). In Between,
+  the overlay's exit, a `close`, a `close now`, SIGTERM or the timer end the launch with status 4, and the
+  session then starts the home with the `launch_failed` notice. `next` (session to stage) re-reads
+  `launch.json` and spawns the next game; a `next` outside Between is answered `next-failed not-between`
+  before anything of the running game is touched. The session's `<seq>:next` is accepted only in Between.
+- **CU-PARITY-04-6, padd reads the profiles once per game.** The launch's key stays the stage's pid, as before;
+  the hotkey profiles are read again once when a switch's next game's pid appears under the same stage.
+- **The difference that stays** (`PARITY.md`): the panel is dark from the old game's exit to the new game's
+  first frame, where Android keeps the menu's fade up through the hand-off. Device check 6 measures it.

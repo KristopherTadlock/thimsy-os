@@ -25,6 +25,10 @@
 //   "time set <epochMs>", "time sync"        Clock's setTimeManually and setFromInternet
 //   "zone manual <tz>", "zone auto <tz>",    Clock's setTimeZoneManually, setAutoTimeZone (the zone
 //   "zone <tz>"                              may be empty) and setTimeZone
+//   "overlayLaunch closeForSwitch <answer>", OverlayLaunch (platform/host/OverlayLaunch.cpp, parity
+//   "overlayLaunch start <pkg>" and          item 4): the scripted close's answer, the start with
+//   "overlayLaunch command <cmd>",           Android's command on a line of its own, and the
+//   "overlayLaunch giveUp <pkg>"             give-up
 //
 // restoreDefaultsErases answers true, as Linux. setFromInternet answers what setFakeInternetTime
 // set (true by default).

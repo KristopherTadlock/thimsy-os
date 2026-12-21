@@ -270,6 +270,15 @@ class FakeServices : public Services {
     }
     // Reaps a child the module killed itself (SIGKILL to its group) and reports it.
     void reportKilled(pid_t pid) { endChild(pid, 0); }
+    // Reports an exit code (the fake child is killed and reaped first).
+    void endChildCode(pid_t pid, int code) {
+        reapChild(pid, SIGKILL);
+        auto it = exits.find(pid);
+        if (it == exits.end()) return;
+        Services::ExitFn fn = it->second;
+        exits.erase(it);
+        if (fn) fn(pid, code << 8);
+    }
 
     bool logged(const std::string& part) const {
         for (const std::string& l : logs) {
@@ -1138,4 +1147,149 @@ TEST_F(LaunchTest, LeftoversAtStartAndTheSessionStopping) {
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
     services.reportKilled(game);
     host.reset();
+}
+
+
+// ---- Parity item 4: next in the same launch -----------------------------------------------------
+
+namespace {
+// Stage + first game running; returns {stage, game, channel}.
+struct SwitchFixture {
+    pid_t stage = 0, game = 0;
+    int chan = -1;
+};
+}  // namespace
+
+TEST_F(LaunchTest, NextStartsTheNewGameInTheSameLaunch) {
+    installStage();
+    startHost();
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    ASSERT_TRUE(stageSend("hello 1"));
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 2u);
+    const pid_t game = services.spawnedPids[1];
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game));
+    // Old game gone, stage between.
+    services.endChild(game, SIGTERM);
+    EXPECT_EQ(stageRecv(), "exited " + std::to_string(game) + " signal 15");
+    ASSERT_TRUE(stageSend("between"));
+    host->fdReady(chan);
+    EXPECT_EQ(key("sys.thimsy.game.pid"), "");
+    // New launch.json: ppsspp standalone.
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL", "/r/a.iso"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.spawned[2].argv[0], "/usr/bin/PPSSPPSDL");
+    const pid_t game2 = services.spawnedPids[2];
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game2));
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game2));
+    EXPECT_EQ(key("sys.thimsy.game.definition"), "ppsspp");
+    EXPECT_TRUE(isDir(cg("/launch-1/game")));  // same launch
+    EXPECT_EQ(services.ended, 0);
+    services.endChild(game2, SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
+}
+
+TEST_F(LaunchTest, NextBeforeBetweenIsRefused) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    EXPECT_EQ(send("2:next"), "error:not between games");
+    // The running game is not closed by a stray next.
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    services.endChild(services.spawnedPids[0], SIGTERM);
+}
+
+TEST_F(LaunchTest, NextWithARefusedDefinitionEndsTheLaunch) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    const pid_t game = services.spawnedPids[1];
+    stageRecv();
+    services.endChild(game, SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"definition": "nosuch", "argv": ["/a"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(services.answers.back(), "2:error:no definition nosuch");
+    EXPECT_EQ(stageRecv(), "close");  // in Between, the launch ends
+    services.endChildCode(stage, 4);
+    EXPECT_EQ(services.ended, 1);
+}
+
+TEST_F(LaunchTest, Status4StartsTheHomeWithTheLaunchFailedNotice) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    const pid_t game = services.spawnedPids[1];
+    stageRecv();
+    services.endChild(game, SIGTERM);
+    stageRecv();
+    services.endChildCode(stage, 4);
+    EXPECT_EQ(services.ended, 1);
+    const std::string toast =
+        readAt(services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json");
+    EXPECT_NE(toast.find("\"key\":\"launch_failed\""), std::string::npos) << toast;
+    EXPECT_NE(key("sys.gammaos.prompt.toast"), "");
+}
+
+TEST_F(LaunchTest, SleepWaitsForTheSpawnInBetween) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    const pid_t game = services.spawnedPids[1];
+    stageRecv();
+    services.endChild(game, SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json",
+            R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL"]})");
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    // The spawn and the freeze answer are queued; the sleep step waits for the spawn first.
+    stageSend("spawn");
+    stageSend("frozen sleep");
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    // spawned + freeze sleep were sent (order: spawned, then freeze).
+    EXPECT_EQ(stageRecv(), "spawned " + std::to_string(services.spawnedPids[2]));
+    EXPECT_EQ(stageRecv(), "freeze sleep");
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    stageRecv();
+    services.endChild(stage, SIGTERM);
 }

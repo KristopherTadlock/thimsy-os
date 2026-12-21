@@ -51,6 +51,14 @@ class RunState {
     Acts raStatus(Ms now, thimsyra::RaStatus status);
 
     Acts onTick(Ms now);
+    // A switch's next game: its own RetroArch-ness; holds and toggle state do not leak. Sleep stays
+    // (the freezer is the cgroup's, and a sleep in Between must still thaw the new game).
+    void resetForNext(bool retroarch) {
+        retroarch_ = retroarch;
+        reasons_ &= kReasonSleep;
+        toggled_ = false; settled_ = false; querying_ = false; queryDeadline_ = kNever;
+        sent_ = answered_ = active_ = 0; resumeTries_ = 0;
+    }
     Ms nextDeadline() const { return queryDeadline_; }
 
     unsigned reasons() const { return reasons_; }

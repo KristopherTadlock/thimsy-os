@@ -189,6 +189,7 @@ class ForwardingLauncher : public LinuxLauncher {
     bool startQueued(std::string* error) override { return to->startQueued(error); }
     Leave startAndLeave(int* pid, std::string* error) override { return to->startAndLeave(pid, error); }
     nanolinux::launcher::Start start() const override { return to->start(); }
+    bool switchFromHandshake(std::string* error) override { return to->switchFromHandshake(error); }
     LinuxLauncher* to = nullptr;
 };
 
@@ -1824,3 +1825,44 @@ TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
 }
 
 }  // namespace
+
+
+// Parity item 4: switchFromHandshake writes launch.json as handOff does and sends "next";
+// a plan refusal sends stage "close".
+TEST_F(LauncherTest, SwitchFromHandshakeSendsNext) {
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    std::vector<std::string> stageVerbs;
+    options.stageVerb = [&](const std::string& v) { stageVerbs.push_back(v); return true; };
+    std::unique_ptr<LinuxLauncher> l = make();
+    // Commit a RetroArch core launch (as overlayLaunchGame does), without the trigger handler.
+    l->commit(LaunchTuple().romPath("/storage/roms/snes/a.sfc")
+                  .game("snes", "/storage/roms/snes/a.sfc", "/c/snes9x_libretro_android.so")
+                  .core("/c/snes9x_libretro_android.so")
+                  .app("com.retroarch.aarch64"));
+    std::string err;
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    EXPECT_EQ(requests, (std::vector<std::string>{"next"}));
+    EXPECT_TRUE(stageVerbs.empty());
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("definition"), "retroarch");
+    EXPECT_EQ(v.getString("rom"), "/storage/roms/snes/a.sfc");
+    // Standalone app pick.
+    defs.push_back(parseDef(ppssppDef(dir_ / "ppsspp")));
+    ASSERT_TRUE(writeExecutable(dir_ / "ppsspp", "#!/bin/sh\nexit 0\n"));
+    options.definitions = &defs;
+    l = make();
+    l->commit(LaunchTuple().romPath("/r/a.iso").app("org.ppsspp.ppsspp"));
+    requests.clear();
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    EXPECT_EQ(requests, (std::vector<std::string>{"next"}));
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("definition"), "ppsspp");
+    // Plan refusal: stage close, no next.
+    l->commit(LaunchTuple().app("org.nosuch.app"));
+    requests.clear();
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_TRUE(requests.empty());
+    EXPECT_EQ(stageVerbs, (std::vector<std::string>{"close"}));
+}

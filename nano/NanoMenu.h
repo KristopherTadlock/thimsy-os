@@ -1466,6 +1466,11 @@ private:
     void overlayCloseRunningApp(const std::string& old, const std::string& next = "", bool fromProps = false,
                                 bool held = false);
     void overlayLaunchFailed(const std::string& pkg);   // a launch that drew no window: stopped, said, menu back
+    // Parity item 4: a switch the platform refused before anything was closed (Linux: the stage took
+    // no `close keep`). The worker posts it; overlayPoll says so, makes `old` the app under the overlay
+    // again (Close Game's and the pause's target) and takes the menu's hold again when the launch had
+    // let it go (held), so the menu's close resumes the game still under it.
+    void overlaySwitchRefused(bool game, bool held, const std::string& old);
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
     // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
@@ -1496,6 +1501,10 @@ private:
     // is given up if no window is drawn kStartWatchMs after its start command (overlayLaunchFailed).
     std::atomic<bool> mOverlayLaunchWatch{false};
     std::atomic<int64_t> mOverlayLaunchStartedMs{0};   // uptimeMillis() of that start command
+    std::atomic<bool> mSwitchRefused{false};
+    std::atomic<bool> mSwitchRefusedGame{false};
+    std::atomic<bool> mSwitchRefusedHeld{false};   // the launch had let go of the menu's hold
+    std::string mSwitchRefusedOld;   // the app under the overlay; written before mSwitchRefused, read after
     bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
     bool mGoHomePending = false;         // a go_home request is not answered yet
     std::string mGoHomeSeq;              // its number, which home_ack answers

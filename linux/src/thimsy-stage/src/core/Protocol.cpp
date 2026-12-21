@@ -96,7 +96,11 @@ Verb parseAny(std::string_view packet, bool channel) {
             v.kind = VerbKind::CloseNow;
             return v;
         }
-        return invalid("close takes nothing or \"now\"");
+        if (rest == "keep" && !channel) {
+            v.kind = VerbKind::CloseKeep;
+            return v;
+        }
+        return invalid("close takes nothing, \"now\" or \"keep\"");
     }
     if (word == "ra") {
         if (!validRaCommand(rest)) return invalid("not a RetroArch command");
@@ -138,6 +142,10 @@ Verb parseAny(std::string_view packet, bool channel) {
         v.kind = VerbKind::Status;
         return v;
     }
+    if (channel && word == "next" && rest.empty()) {
+        v.kind = VerbKind::Next;
+        return v;
+    }
     if (channel && (word == "freeze" || word == "thaw") && rest == "sleep") {
         v.kind = word == "freeze" ? VerbKind::FreezeSleep : VerbKind::ThawSleep;
         return v;
@@ -167,6 +175,8 @@ const char* toString(VerbKind k) {
         case VerbKind::Resume: return "resume";
         case VerbKind::Close: return "close";
         case VerbKind::CloseNow: return "close now";
+        case VerbKind::CloseKeep: return "close keep";
+        case VerbKind::Next: return "next";
         case VerbKind::Ra: return "ra";
         case VerbKind::Heartbeat: return "heartbeat";
         case VerbKind::HeartbeatOff: return "heartbeat off";
@@ -244,6 +254,7 @@ ChanMsg parseChannel(std::string_view packet) {
         case VerbKind::CloseNow:
         case VerbKind::FreezeSleep:
         case VerbKind::ThawSleep:
+        case VerbKind::Next:
             m.kind = ChanKind::Verb;
             m.verb = v;
             return m;

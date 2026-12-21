@@ -672,3 +672,28 @@ TEST(RouterButtonActions, TheMenuTakingThePadLetsATappedButtonGo) {
     a.router->tick(200 * kMs);
     EXPECT_EQ(padCalls(a.host), std::vector<std::string>{});
 }
+
+TEST(RouterLease, ASwitchReadsTheProfilesOncePerGame) {
+    // Parity item 4: a switch starts a new game under the same stage. The session writes the stage's
+    // pid before its game's, clears the game's between games, and writes the next one's at its spawn.
+    Arc a;
+    a.host.store[pp::kGameDefinitionKey] = "retroarch";
+    a.set(pp::kStagePidKey, "100", 5);
+    EXPECT_EQ(a.host.profileLoads, 1);
+    a.set(pp::kGamePidKey, "200", 10);  // the launch's first game: read with the launch
+    EXPECT_EQ(a.host.profileLoads, 1);
+    a.set(pp::kSwapKey, "1", 12);  // another setting: not read again
+    EXPECT_EQ(a.host.profileLoads, 1);
+    a.set(pp::kGamePidKey, "", 15);  // between games: nothing read, still a launch
+    EXPECT_EQ(a.host.profileLoads, 1);
+    EXPECT_EQ(a.router->hotkeys().launch(), "stage 100");
+    a.host.store[pp::kGameDefinitionKey] = "ppsspp";
+    a.set(pp::kGamePidKey, "201", 20);  // the next game: read once
+    EXPECT_EQ(a.host.profileLoads, 2);
+    EXPECT_EQ(a.router->hotkeys().definition(), "ppsspp");
+    a.set(pp::kSwapKey, "0", 25);
+    EXPECT_EQ(a.host.profileLoads, 2);
+    EXPECT_EQ(a.router->hotkeys().launch(), "stage 100");
+    a.set(pp::kStagePidKey, "300", 30);  // another launch
+    EXPECT_EQ(a.host.profileLoads, 3);
+}

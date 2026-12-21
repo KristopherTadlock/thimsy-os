@@ -1,0 +1,404 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Parity item 4: Linux OverlayLaunch (platform/seams/OverlayLaunch.h) against a fake stage.sock, a
+// fake GamePause and a fake Linux launcher installed as the platform's.
+
+#include "platform/seams/OverlayLaunch.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <cutils/properties.h>
+
+#include "ControlKeys.h"
+#include "Launcher.h"
+#include "NanoLaunchCommit.h"
+#include "NanoPlatform.h"
+#include "ShellGate.h"
+#include "compat_test_util.h"
+
+namespace {
+
+// What the stage was sent and what the pause was asked, in one order.
+std::mutex gLogMu;
+std::vector<std::string> gLog;
+
+void note(const std::string& s) {
+    std::lock_guard<std::mutex> lock(gLogMu);
+    gLog.push_back(s);
+}
+
+std::vector<std::string> logged() {
+    std::lock_guard<std::mutex> lock(gLogMu);
+    return gLog;
+}
+
+int indexIn(const std::vector<std::string>& v, const std::string& s) {
+    for (size_t i = 0; i < v.size(); ++i)
+        if (v[i] == s) return static_cast<int>(i);
+    return -1;
+}
+
+class FakeStage {
+ public:
+    explicit FakeStage(const std::string& path) : path_(path) {
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof addr);
+        addr.sun_family = AF_UNIX;
+        memcpy(addr.sun_path, path.data(), path.size());
+        listen_ = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        if (listen_ < 0 || bind(listen_, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) != 0 ||
+            listen(listen_, 8) != 0) {
+            if (listen_ >= 0) close(listen_);
+            listen_ = -1;
+            return;
+        }
+        thread_ = std::thread([this] { run(); });
+    }
+    ~FakeStage() {
+        stop_ = true;
+        if (listen_ >= 0) {
+            shutdown(listen_, SHUT_RDWR);
+            close(listen_);
+        }
+        if (thread_.joinable()) thread_.join();
+        unlink(path_.c_str());
+    }
+    bool ok() const { return listen_ >= 0; }
+    std::vector<std::string> verbs() {
+        std::lock_guard<std::mutex> lock(mu_);
+        return verbs_;
+    }
+    std::string closeReply = "ok";
+    std::string statusReply = "status state=between game=0";
+    std::atomic<bool> dieAfterClose{false};
+
+ private:
+    void run() {
+        while (!stop_) {
+            const int c = accept(listen_, nullptr, nullptr);
+            if (c < 0) break;
+            char buf[256];
+            const ssize_t n = recv(c, buf, sizeof buf, 0);
+            if (n > 0) {
+                const std::string verb(buf, static_cast<size_t>(n));
+                {
+                    std::lock_guard<std::mutex> lock(mu_);
+                    verbs_.push_back(verb);
+                }
+                note("stage " + verb);
+                const std::string reply = verb == "status" ? statusReply : closeReply;
+                ::send(c, reply.data(), reply.size(), MSG_NOSIGNAL);
+                if (verb == "close keep" && dieAfterClose) {
+                    close(c);
+                    shutdown(listen_, SHUT_RDWR);
+                    close(listen_);
+                    listen_ = -1;
+                    unlink(path_.c_str());
+                    break;
+                }
+            }
+            close(c);
+        }
+    }
+    std::string path_;
+    int listen_ = -1;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+    std::mutex mu_;
+    std::vector<std::string> verbs_;
+};
+
+// The platform's pause: each call noted in the shared order.
+class FakePause : public nanoplat::GamePause {
+ public:
+    void pause(const std::string&, int, unsigned) override { note("pause"); }
+    void resume() override { note("resume"); }
+    void abandon(bool exitKey) override { note(exitKey ? "abandon exit-key" : "abandon"); }
+    void stopping() override { note("stopping"); }
+    void resumeKept() override { note("resumeKept"); }
+    bool letRun(int) override { return true; }
+    bool closeAsksFirst() const override { return true; }
+    void closeGame(const std::string&, int) override { note("closeGame"); }
+    void recover() override {}
+};
+
+// The platform's launcher: its switch answers as the session does once the stage spawned the next
+// game (the definition and the game's pid written, then ok), or fails.
+class FakeLinuxLauncher : public nanolinux::launcher::LinuxLauncher {
+ public:
+    bool nanoExitsOnLaunch() const override { return true; }
+    void commit(const android::LaunchTuple&) override {}
+    bool launch(const nanoplat::LaunchRequest&, std::string*) override { return false; }
+    bool childRunning() const override { return false; }
+    std::optional<nanoplat::ChildExit> pollChild() override { return std::nullopt; }
+    void requestChildQuit() override {}
+    std::set<std::string> runningEmulators() const override { return {}; }
+    nanoplat::RetroArchFiles retroarchFiles() const override { return nanoplat::RetroArchFiles(); }
+    nanoplat::LaunchRequest requestFor(const nanolinux::controlkeys::LaunchRequest&) const override {
+        return nanoplat::LaunchRequest();
+    }
+    bool inCommit() const override { return false; }
+    bool queued() const override { return false; }
+    bool startQueued(std::string*) override { return false; }
+    Leave startAndLeave(int* pid, std::string*) override {
+        if (pid) *pid = -1;
+        return Leave::NoLaunch;
+    }
+    nanolinux::launcher::Start start() const override { return nanolinux::launcher::Start::HandOff; }
+    bool switchFromHandshake(std::string* error) override {
+        note("switch");
+        if (!switchOk) {
+            if (error) *error = "the session refused next";
+            return false;
+        }
+        property_set("sys.thimsy.game.definition", nextDefinition.c_str());
+        property_set("sys.thimsy.game.pid", "4321");
+        return true;
+    }
+    std::atomic<bool> switchOk{true};
+    std::string nextDefinition = "ppsspp";
+};
+
+FakeLinuxLauncher* gLauncher = nullptr;
+
+// install() runs once per process.
+void installPlatform() {
+    static bool done = [] {
+        std::unique_ptr<nanoplat::Platform> platform(new nanoplat::Platform);
+        gLauncher = new FakeLinuxLauncher;
+        platform->launcher.reset(gLauncher);
+        platform->pause.reset(new FakePause);
+        nanoplat::install(std::move(platform));
+        return true;
+    }();
+    (void)done;
+}
+
+class OverlayLaunchTest : public compat_test::StoreTest {
+ protected:
+    void SetUp() override {
+        compat_test::StoreTest::SetUp();
+        installPlatform();
+        {
+            std::lock_guard<std::mutex> lock(gLogMu);
+            gLog.clear();
+        }
+        gLauncher->switchOk = true;
+        gLauncher->nextDefinition = "ppsspp";
+        path_ = dir_ / "stage.sock";
+        setenv("THIMSY_STAGE_SOCK", path_.c_str(), 1);
+    }
+    void TearDown() override {
+        unsetenv("THIMSY_STAGE_SOCK");
+        compat_test::StoreTest::TearDown();
+    }
+    // The keys of a launch whose game runs: the session's definition and pid, the stage's drawn.
+    void running(const std::string& definition, bool drawn) {
+        property_set("sys.thimsy.game.definition", definition.c_str());
+        property_set("sys.thimsy.game.pid", "1234");
+        property_set("sys.thimsy.game.drawn", drawn ? definition.c_str() : "");
+    }
+    // Between games (the stage's enterBetween and the session's `between`): no pid, no drawn; the
+    // session keeps the definition until the next one.
+    void between() {
+        property_set("sys.thimsy.game.pid", "");
+        property_set("sys.thimsy.game.drawn", "");
+    }
+    std::string path_;
+};
+
+using nanoseam::overlaylaunch::Closed;
+
+}  // namespace
+
+// ---- closeForSwitch ----
+
+TEST_F(OverlayLaunchTest, CloseKeepThenTheGateOpensThenGoneOnBetween) {
+    FakeStage stage(path_);
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
+    EXPECT_EQ(stage.verbs().front(), "close keep");
+    // The held game is let through to the QUIT or SIGTERM the stage has queued once the stage took
+    // `close keep`, before the wait for Between, and never resumed (RetroArch quits paused).
+    const std::vector<std::string> log = logged();
+    const int keep = indexIn(log, "stage close keep");
+    const int stopping = indexIn(log, "stopping");
+    const int status = indexIn(log, "stage status");
+    ASSERT_GE(keep, 0);
+    ASSERT_GE(stopping, 0);
+    ASSERT_GE(status, 0);
+    EXPECT_LT(keep, stopping);
+    EXPECT_LT(stopping, status);
+    EXPECT_EQ(indexIn(log, "resume"), -1);
+}
+
+TEST_F(OverlayLaunchTest, CloseKeepRefusedOnErrorLeavesTheGameHeld) {
+    FakeStage stage(path_);
+    stage.closeReply = "error no game";
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Refused);
+    EXPECT_EQ(why, "no game");
+    // Nothing was sent to the game: the gate stays closed, the menu takes its hold again.
+    EXPECT_EQ(indexIn(logged(), "stopping"), -1);
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"close keep"}));
+}
+
+TEST_F(OverlayLaunchTest, CloseKeepRefusedWithNoStage) {
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Refused);
+    EXPECT_EQ(why, "no stage");
+    EXPECT_EQ(indexIn(logged(), "stopping"), -1);
+}
+
+TEST_F(OverlayLaunchTest, CloseKeepEndedWhenTheStageExits) {
+    FakeStage stage(path_);
+    stage.dieAfterClose = true;
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Ended);
+}
+
+TEST_F(OverlayLaunchTest, CloseKeepEndedWhenTheStageSaysGone) {
+    // The stage finished instead of entering Between (an unkillable game, the overlay's exit): its
+    // status says gone while it stops its children.
+    FakeStage stage(path_);
+    stage.statusReply = "status state=gone game=0";
+    ASSERT_TRUE(stage.ok());
+    std::string why;
+    EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Ended);
+}
+
+// ---- start and giveUp ----
+
+TEST_F(OverlayLaunchTest, StartIsTheLaunchersSwitchAndNeverAShellCommand) {
+    std::string why;
+    EXPECT_TRUE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start -n x/y", &why)) << why;
+    EXPECT_EQ(logged(), (std::vector<std::string>{"switch"}));
+    gLauncher->switchOk = false;
+    EXPECT_FALSE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start -n x/y", &why));
+    EXPECT_EQ(why, "the session refused next");
+}
+
+TEST_F(OverlayLaunchTest, NoShellCommandReachesTheGateFromTheSwitch) {
+    // The worker hands Android's am start to start(); on Linux nothing of it, nor of the close or the
+    // give-up, reaches the shell gate (no `am start`, no `cmd package`): the gate records, runs nothing.
+    namespace sg = nanolinux::shellgate;
+    sg::resetForTests();
+    std::vector<std::string> seen;
+    sg::setRecorder([&seen](const sg::Request& q) {
+        seen.push_back(q.command);
+        return sg::Result();
+    });
+    {
+        FakeStage stage(path_);
+        ASSERT_TRUE(stage.ok());
+        std::string why;
+        EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
+        EXPECT_TRUE(nanoseam::overlaylaunch::start(
+                "com.retroarch.aarch64", "am start --display 0 -n com.retroarch.aarch64/.Main", &why))
+                << why;
+        EXPECT_TRUE(nanoseam::overlaylaunch::start(
+                "org.ppsspp.ppsspp",
+                "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                "-c android.intent.category.LAUNCHER 'org.ppsspp.ppsspp' 2>/dev/null | tail -1)",
+                &why))
+                << why;
+        nanoseam::overlaylaunch::giveUp("org.ppsspp.ppsspp");
+        EXPECT_TRUE(compat_test::eventually([&] {
+            const std::vector<std::string> v = stage.verbs();
+            return !v.empty() && v.back() == "close now";
+        }));
+    }
+    sg::setRecorder(nullptr);
+    EXPECT_EQ(seen, std::vector<std::string>{});
+    EXPECT_EQ(sg::refusalCount(), 0u);
+    sg::resetForTests();
+}
+
+TEST_F(OverlayLaunchTest, GiveUpSendsCloseNow) {
+    FakeStage stage(path_);
+    ASSERT_TRUE(stage.ok());
+    nanoseam::overlaylaunch::giveUp("com.retroarch.aarch64");
+    EXPECT_TRUE(compat_test::eventually([&] { return !stage.verbs().empty(); }));
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"close now"}));
+}
+
+// ---- the start watch's facts ----
+
+TEST_F(OverlayLaunchTest, TheNextGameIsDrawnOnceTheStageSaysItsDefinitionDrew) {
+    // The package Nano launched by is Android's; the stage writes the definition at the first frame.
+    running("ppsspp", false);
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedDrawn("org.ppsspp.ppsspp"));
+    property_set("sys.thimsy.game.drawn", "ppsspp");
+    EXPECT_TRUE(nanoseam::overlaylaunch::startedDrawn("org.ppsspp.ppsspp"));
+}
+
+TEST_F(OverlayLaunchTest, NothingIsDrawnBetweenGames) {
+    running("retroarch", true);
+    between();
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedDrawn("com.retroarch.aarch64"));
+    // A drawn key left from another definition is not the new game's frame.
+    property_set("sys.thimsy.game.pid", "1234");
+    property_set("sys.thimsy.game.definition", "ppsspp");
+    property_set("sys.thimsy.game.drawn", "retroarch");
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedDrawn("org.ppsspp.ppsspp"));
+}
+
+TEST_F(OverlayLaunchTest, TheGameIsInFrontOnceTheSwitchStartedItsDefinition) {
+    FakeStage stage(path_);
+    ASSERT_TRUE(stage.ok());
+    running("retroarch", true);
+    std::string why;
+    ASSERT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
+    between();
+    // Before the start: nothing is in front, whatever the shared code's foreground lookup said.
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", ""));
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", "org.ppsspp.ppsspp"));
+    ASSERT_TRUE(nanoseam::overlaylaunch::start("org.ppsspp.ppsspp", "am start", &why)) << why;
+    EXPECT_TRUE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", ""));
+    // Its game gone again (the launch ends): no longer in front.
+    between();
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", ""));
+    // The next close forgets what was started.
+    property_set("sys.thimsy.game.pid", "4321");
+    ASSERT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Gone);
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", ""));
+}
+
+TEST_F(OverlayLaunchTest, AFailedStartPutsNothingInFront) {
+    std::string why;
+    nanoseam::overlaylaunch::closeForSwitch(&why);   // no stage: Refused, and nothing started is kept
+    running("retroarch", true);
+    gLauncher->switchOk = false;
+    EXPECT_FALSE(nanoseam::overlaylaunch::start("org.ppsspp.ppsspp", "am start", &why));
+    EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("org.ppsspp.ppsspp", "org.ppsspp.ppsspp"));
+}

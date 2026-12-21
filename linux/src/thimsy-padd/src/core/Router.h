@@ -447,6 +447,9 @@ class Router {
     HotkeyRouter hot_;
     std::vector<HotkeyOut> hotOut_;
     bool asleep_ = false;  // sys.thimsy.power.state is "sleeping"
+    // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
+    // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
+    std::string profilesGame_;
     // Back held 3 s: the last go_home number sent, when its answer is checked (-1: none due), and how
     // many checks found none.
     long long goHomeSeq_ = 0;

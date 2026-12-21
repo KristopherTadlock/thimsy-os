@@ -13,6 +13,7 @@
 //   resume [menu|clock|rescue] remove it
 //   close                     the close ladder (section 8): QUIT or SIGTERM, then SIGTERM, then cgroup.kill
 //   close now                 Close Game / Close App (OA-80): cgroup.kill at once, no QUIT, key or SIGTERM
+//   close keep                the save ladder of close, keeping the overlay for a switch (parity item 4)
 //   ra <COMMAND>              one RetroArch command on its stdin (RetroArch games only)
 //   heartbeat                 the overlay's, every 500 ms while the menu is shown (guard 2)
 //   heartbeat off             the menu is hidden: the watchdog stops
@@ -37,6 +38,9 @@
 //                     "exited <pid> code <n>" | "exited <pid> signal <n>"
 //                     "freeze sleep" | "thaw sleep"
 //                     "close" | "close now"         the session closes the game (power, STAGE-2)
+//                     "next"                      start the new game launch.json names (Between only)
+//   stage -> session  "between"                   the old game is gone, the overlay kept (a switch)
+//                     "next-failed <why>"         next refused (e.g. display); the stage stays Between
 #pragma once
 
 #include <string>
@@ -65,6 +69,8 @@ enum class VerbKind {
     Resume,
     Close,
     CloseNow,
+    CloseKeep,
+    Next,  // the launch channel only
     Ra,
     Heartbeat,
     HeartbeatOff,

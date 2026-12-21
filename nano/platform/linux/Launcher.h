@@ -155,6 +155,12 @@ struct Options {
     // Sends a thimsy-session request; empty: controlkeys::sessionRequest (the one sequence every
     // request of Nano's shares).
     std::function<void(const std::string& verb)> sessionRequest;
+    // switchFromHandshake's answer wait: sends verb, true on "<seq>:ok". Empty: with sessionRequest
+    // set (tests) it is called and taken as ok; else the real request/done keys are watched.
+    std::function<bool(const std::string& verb, std::string* error)> sessionRequestAndWait;
+    // One stage.sock verb for a failed switch ("close"); empty: GamePause's sendStageVerb.
+    std::function<bool(const std::string& verb)> stageVerb;
+    std::string stagePath;  // "" = $THIMSY_STAGE_SOCK, else /run/thimsy/stage.sock
     // The lock every provisioning run takes before it writes an emulator's settings ("": the
     // hotkeys' and RetroArch's, nanora::kRaConfigLock), held while a config rotation is written.
     std::string provisionLock;
@@ -432,6 +438,10 @@ class LinuxLauncher : public nanoplat::Launcher {
     virtual Leave startAndLeave(int* pid, std::string* error) = 0;
     // How this launcher starts a launch (Options::start with Auto resolved).
     virtual Start start() const = 0;
+    // Parity item 4: start the committed launch as the running launch's next game (the overlay
+    // worker, after close keep). launch() + prepareRun + launch.json as handOff, but "next" and
+    // wait for its answer; any failure sends stage "close" and returns false.
+    virtual bool switchFromHandshake(std::string* error) = 0;
 };
 
 // `display` is the platform's (may be null: no hand-off of the panel); it must outlive the launcher.
@@ -444,6 +454,8 @@ LinuxLauncher* linuxLauncher();
 // commit(); else LinuxLauncher::requestFor, then launch(); a launch that can't be queued is logged.
 // Either way kAppLaunchedKey is then "1" (Nano's launch site ends the menu, and Nano exits).
 void launchFromHandshake(const controlkeys::LaunchRequest& handshake);
+// The installed launcher's switchFromHandshake; false when it is not Linux's.
+bool switchFromHandshake(std::string* error);
 
 // Polls `launcher` every pollMs until its child has ended; the child's end, or nullopt when there
 // was no child.
