@@ -215,9 +215,18 @@ class Wiring(util.TestCase):
             self.assertNotIn(heavy, fn)
         self.assertIn('inline constexpr const char* kAppDataRoot = "/data/data/";', shipped("NanoHotkeys.h"))
         self.assertIn("int waitMs = 500;", shipped("NanoHotkeys.h"))
-        wrap = function(src, "void provisionBeforeLaunch(const std::string& pkg, bool kept) {")
-        self.assertIn("in.appRoot = nanoseam::hotkeyLaunchRoot();", wrap)   # SYNC54 slice 3 (Linux: /storage/.config/)
-        self.assertIn("hotkeyAndroidEmulatorFiles() ? runningPackages()", wrap)
+        wrap = function(src, "void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool kept) {")
+        self.assertIn("in.appRoot = host.launchRoot;", wrap)   # SYNC54 slice 3 (Linux: /storage/.config/)
+        self.assertIn("host.androidSteps ? runningPackages()", wrap)
+        self.assertIn("provisionForLaunch(loadProfilesFrom(host.profileDirs), pkg, in)", wrap)
+        # The platform's part comes from the HotkeyPaths seam in NanoHotkeysRun.cpp, which the unit
+        # tests do not build (NanoHotkeys.cpp names no seam).
+        self.assertNotIn("nanoseam::", src)
+        run = shipped("NanoHotkeysRun.cpp")
+        self.assertIn("h.launchRoot = nanoseam::hotkeyLaunchRoot();", run)
+        self.assertIn("h.launchRunning = [] { return nanoseam::hotkeyRunningEmulators(); };", run)
+        self.assertIn("provisionBeforeLaunchWith(platformHost(), pkg, kept);", run)
+        self.assertIn("h.launchRoot = kAppDataRoot;", function(src, "Host nanoHost() {"))
         self.assertIn("in.state = provisionState;", wrap)
         self.assertIn("if (ms >= 50) ALOGW(", wrap)
         # provision() and the launch run the same per-profile rules, hotkeys switch included.

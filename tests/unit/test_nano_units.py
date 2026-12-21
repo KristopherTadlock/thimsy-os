@@ -122,14 +122,14 @@ READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonm
 # the readers' program with the device keys (NanoDeviceKeys, which reads Android's properties and the
 # key table through libbase: tests/fixtures/nano_buttonmap/stubs has the two libbase headers it takes).
 # Soong builds NanoDeviceKeys.cpp without -Wextra's missing-field-initializers (its Key{} lists).
-BMAP_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h",)
+BMAP_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h", "NanoDeviceKeysRules.h")
 BMAP_HELPERS = READERS_HELPERS + ("NanoDeviceKeys.cpp",)
 BMAP_STUBS = os.path.join(util.TESTS, "fixtures", "nano_buttonmap", "stubs")
 BMAP_FLAGS = {"NanoDeviceKeys.cpp": ["-Wno-missing-field-initializers"]}
 # The button map's core (NanoButtonMap_test, NanoButtonMapNano_test: the pad model, the context, build();
 # bmapyaba53): the readers' program with the device-key table (NanoDeviceKeys.cpp, through libbase stand-ins).
 BMAPCORE_HELPERS = READERS_HELPERS + ("NanoDeviceKeys.cpp",)
-BMAPCORE_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h",)
+BMAPCORE_HEADERS = READERS_HEADERS + ("NanoDeviceKeys.h", "NanoDeviceKeysRules.h")
 BMAPCORE_DATA = READERS_DATA + ("test/fixtures/devkeys",)
 BMAPCORE_STUBS = BMAP_STUBS
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
@@ -141,8 +141,9 @@ PLAIN = {
     # Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed, item romseed49; pure).
     "romseed": (("NanoRomSeed.h", "platform/seams/StorageNames.h"), ("NanoRomSeed.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoRomSeed_test.cpp"),
     # M64Plus FZ's library written by Nano (NanoM64Library, romseed53-3 (b)): zlib for zipped ROMs.
-    "m64library": (("NanoRomSeed.h", "NanoM64Library.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
-                    "test/unit/nano_test_zip.h"), ("NanoRomSeed.cpp", "NanoM64Library.cpp"),
+    "m64library": (("NanoRomSeed.h", "NanoM64Library.h", "platform/seams/StorageNames.h", "test/unit/nano_test_fs.h",
+                    "test/unit/nano_test_util.h", "test/unit/nano_test_zip.h"),
+                   ("NanoRomSeed.cpp", "NanoM64Library.cpp", "platform/firmware/StorageNames.cpp"),
                    "test/unit/NanoM64Library_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
@@ -177,10 +178,12 @@ PLAIN = {
     "launchdisk": (("NanoLaunch.h", "platform/seams/StorageNames.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                    ("NanoLaunch.cpp", "platform/firmware/StorageNames.cpp"), "test/unit/NanoLaunchDisk_test.cpp"),
     # Item flycastapp52-1: opening an app itself (NanoLaunch's plainApp functions).
-    "applaunch": (("NanoLaunch.h",), ("NanoLaunch.cpp",), "test/unit/NanoAppLaunch_test.cpp"),
+    "applaunch": (("NanoLaunch.h", "platform/seams/StorageNames.h"), ("NanoLaunch.cpp", "platform/firmware/StorageNames.cpp"),
+                  "test/unit/NanoAppLaunch_test.cpp"),
     # The drives the folder workers wait for, and the rest of the systems' repair (NanoSystemsHeal; drives52).
-    "systemsheal": (("NanoSystemsHeal.h", "NanoEsdeSystemName.h", "NanoEsdeSystemNames.inc", "NanoEsdeEmulators.inc", "test/unit/nano_test_fs.h",
-                     "test/unit/nano_test_util.h"), ("NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp"),
+    "systemsheal": (("NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeSystemName.h", "NanoEsdeSystemNames.inc", "NanoEsdeEmulators.inc",
+                     "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                    ("NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp"),
                     "test/unit/NanoSystemsHeal_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
@@ -315,7 +318,7 @@ class HostTests(util.TestCase):
                 objs.append(obj)
             exe = os.path.join(work, name)
             extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + extra
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN + extra
                                    + [a for i in includes for a in ("-I", i)]
                                    + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs

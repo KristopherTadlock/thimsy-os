@@ -5434,10 +5434,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..df59ea0985a
+index 00000000000..642e7b0ccbb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,1037 @@
+@@ -0,0 +1,1038 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -6405,6 +6405,7 @@ index 00000000000..df59ea0985a
 +  ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
 +  EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
 +  EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
++}
 +
 +TEST_F(SaturnE2e, TheBiosGoesToYabaSanshiro2AndItsSettingNamesTheRegionsFile) {
 +  const std::string usa = fake("mpr-17933.bin", 41), jpn = fake("sega_101.bin", 42);
@@ -28897,10 +28898,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..8ad3b858945
+index 00000000000..c402a7201ed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4167 @@
+@@ -0,0 +1,4168 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -32411,6 +32412,7 @@ index 00000000000..8ad3b858945
 +        }
 +    }
 +    EXPECT_GT(checked, 20);
++}
 +
 +// ---- xboxpad52: gammapad's virtual pad has the triggers as axes only ----
 +// Apps get LTRIGGER/BRAKE and RTRIGGER/GAS, never key 104/105 (unless digital_triggers=1). A bind on the

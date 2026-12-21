@@ -115,8 +115,11 @@ class NanoStep(util.TestCase):
                      "nanora::raRawPath(", "persist.gammaos.gamepad.device_name", "dolwii::kSwitchProp",
                      "nanoowned::kOwnedFile", "p.running = skip;", "dolwii::loadData(", "dolwii::run(p)"):
             self.assertIn(want, fn)
-        launch = re.search(r"\nvoid dolphinWiiBeforeLaunch\(const std::string& romPath, const std::string& systemId\) \{\n"
-                           r".*?\n\}\n", src, re.S).group(0)
+        launch = re.search(r"\nvoid dolphinWiiBeforeLaunchWith\(const Host& host, const std::string& romPath, "
+                           r"const std::string& systemId\) \{\n.*?\n\}\n", src, re.S).group(0)
+        self.assertIn("if (!host.androidSteps) return;", launch)
+        # dolphinWiiBeforeLaunch() is it with the platform's Host (NanoHotkeysRun.cpp, CU-SYNC54).
+        self.assertIn("dolphinWiiBeforeLaunchWith(platformHost(), romPath, systemId);", shipped("NanoHotkeysRun.cpp"))
         self.assertIn("LOCK_EX | LOCK_NB", launch)
         self.assertIn("bmap::dolphinDisc(bmap::ReaderEnv(), romPath, systemId)", launch)
         self.assertIn("dolphinWiiLocked(runningPackages(), id3);", launch)

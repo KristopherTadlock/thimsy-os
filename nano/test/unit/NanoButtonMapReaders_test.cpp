@@ -3508,6 +3508,7 @@ TEST(ButtonMapLinux, EveryLinuxReaderTextIsTranslatable) {
         }
     }
     EXPECT_GT(checked, 20);
+}
 
 // ---- xboxpad52: gammapad's virtual pad has the triggers as axes only ----
 // Apps get LTRIGGER/BRAKE and RTRIGGER/GAS, never key 104/105 (unless digital_triggers=1). A bind on the
