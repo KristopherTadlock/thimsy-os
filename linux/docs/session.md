@@ -102,6 +102,7 @@ store's limit of 91 bytes.
 | `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM 3 s later, `cgroup.kill` 3 s after that), waited for at most 7 s (STAGE-2, W40-D1); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
+| `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). Takes no argument. | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job; also Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2). | `ok` |
@@ -614,7 +615,11 @@ sends `next` to the stage (which re-reads `launch.json`, takes definition/kind/o
 refuses only a different `display` with `next-failed display`, and sends `spawn` with new pipes),
 forks the new game into the same `launch-<n>/game` cgroup, writes
 `sys.thimsy.game.definition`/`.pid`, and answers `<seq>:ok` after `spawned`. A refused `next` in
-`Between` is answered `<seq>:error:<why>` and the session sends the stage `close`. In `Between`, an
+`Between` is answered `<seq>:error:<why>` and the session sends the stage `close`; a `next` outside
+`Between` is answered `<seq>:error:not between games` and changes nothing (the stage, asked `next`
+outside `Between` on its channel, answers `next-failed not-between` before it reads or touches
+anything). Once the stage took `close keep`, the overlay opens the hook's gate (`pause off`, no
+`resume`), so a game held for the menu reads its `QUIT` or `SIGTERM` and saves. In `Between`, an
 overlay exit, `close`, `close now` or the timer ends the launch with stage status **4**; step 7 then
 also writes the `launch_failed` Nano notice ("The game did not start"), and the launch-loop rules
 count it as one launch. A sleep while `Between` waits until `spawned` or the launch's end (at most

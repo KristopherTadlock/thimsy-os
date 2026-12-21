@@ -441,6 +441,20 @@ Only the game's process commits: its own flips, and the hook's menu-only commits
 3. The overlay releases the intercept lease (`silenceGamePad(false)`) and drops back to `SCHED_OTHER`. Merger suppresses any input held at the switch until it is released (`Merger.h`:10-15). This replaces Android's `drop_fence_ns`.
 4. Flips pass through again.
 
+**Switch: a launch from the menu over the game** (parity item 4, `DECISIONS.md` CU-PARITY-04; design `design/parity-04-overlay-launch.md`)
+
+The user picks another game or app in the XMB, Recently Played, search or Applications while the menu is up. Nano's shared sequence runs as on Android: the checks, Recently Played, `commitLaunch`, the old game's close, the disc settle, the arcade remap, the emulator settings sync, the start, and the start watch with the menu held up. Only the close, the start, the give-up and the watch's two facts are the platform's (`nano/platform/seams/OverlayLaunch.h`; Android's side is the code it replaced, unchanged).
+
+1. The overlay's launch worker sends `close keep` on `stage.sock`. The stage refuses it (`error no game`) unless the game is running with no close under way: the switch is then refused, nothing was sent to the game, and the menu says "The game did not start / It is still running." with the game still held (the menu takes its hold again, so its close resumes the game).
+2. Once the stage took it, the stage runs `close`'s save ladder (RetroArch's `QUIT`, else `SIGTERM`; `SIGTERM` after 3 s; `cgroup.kill` after 3 s more) with the menu's reason dropped and no `PAUSE_TOGGLE` back, and the overlay opens the hook's gate (`GamePause::stopping`, `pause off`, no `resume`), so the gated game reads its `QUIT` or `SIGTERM` and saves on its way out.
+3. When the game is gone the stage does not finish: it enters **Between**. The overlay and `thimsy-rescue` keep running; `sys.thimsy.game.drawn`, `sys.thimsy.game.start_ms`, `sys.thimsy.overlay.path` and `.layout` are cleared; `status` reads `state=between`; the stage sends `between` on the launch channel and the session clears `sys.thimsy.game.pid`. The overlay's worker polls `status` every 100 ms for up to 8 s; a stage that ends instead (`state=gone`, or no stage) ends the launch with this process.
+4. The worker runs the shared steps (disc settle, remap, settings sync: RetroArch is not running, so they write its files as at the home), then `launcher::switchFromHandshake`: the plan from the committed keys (`planFor` and its checks), the append config and `launch.json` as the hand-off writes them, then the session request `<seq>:next`, whose answer it waits for (5 s). The session checks `launch.json` as for `launch`, sends `next` to the stage, which re-reads it (definition, kind, output and rotation; another `display` mode is refused), resets the ladder, the run state and the first-frame key, writes `start_ms` and sends `spawn`. The session forks the new game into the same `launch-<n>/game` cgroup, writes `sys.thimsy.game.definition` and `sys.thimsy.game.pid`, and answers `ok`. Android's `am start` is never run: the start ignores it, so nothing reaches the shell gate.
+5. The start watch holds the menu up until the new game has drawn and is in front. On Linux no package is ever drawn or in front, so the seam reads the stage's and the session's keys: drawn when `sys.thimsy.game.drawn` names the running definition with a game pid set, in front when a game pid is set for the definition the switch started. The menu then drops onto the new game, as on Android.
+6. Anything that fails after the close ends the launch, and the session starts the home with the `launch_failed` notice ("The game did not start"): `planFor` or a check refused, the session refused `next`, the spawn failed, the overlay exited, or 20 s passed in Between (the stage exits with status 4). A new game that draws nothing in 30 s is given up with `close now` (status 4 too, as it never drew). The user is never left with neither a game nor the home.
+7. padd keeps the launch's key (`stage <pid>`) and reads the hotkey profiles again once for the new game, when its pid appears; Custom Button Actions follow the new definition.
+
+The panel is dark from the old game's exit to the new game's first frame (the menu's plane goes with the old game's card), where Android keeps the menu's fade up through the hand-off (`PARITY.md`). A power-off during a switch closes the launch as usual; a sleep asked for in Between waits for the spawn or the launch's end.
+
 **Game exit**
 
 1. The game's cgroup empties (`cgroup.events` `populated 0`), or its main pid exits and the stage writes `cgroup.kill`. That kills every descendant, including any that called `setsid` or `setpgid` and left the process group.
@@ -563,7 +577,7 @@ So a user with a hung menu has one safe action, a 10 s hold, which never closes 
 - **Keyboards:** padd grabs keyboard nodes during intercept (new) and passes their events on the tap, so a key typed in the menu never reaches the game. The overlay never opens Thimsy Keys.
 - **Touch** is read by the overlay itself. It is not grabbed, but the game is paused under both overlays (OA-71), so it does not act on it. Only a game running with the gate off (5.1, divergence 2) sees it too: a v1 limit that matters only on touch devices (the ARC and most H700 and RK3326 devices have none). *(Guess: a paused game reads nothing while gated, but touches queued in its evdev buffer may reach it after resume; S6 checks.)*
 - The overlay drains its fds at show (`NanoMenuOverlay.cpp`:569-577), so the summon press does not act in the menu. Merger already suppresses inputs held across the switch.
-- **Navigation is confined to the Quick Menu.** On Android the Quick Menu is a category of the XMB: `overlayPrepareXmb` snaps `mPs3CatIdx` to it (`NanoMenuOverlay.cpp`:653-673). Over a game on Linux the full XMB is out of v1 (9.1), so left and right must not leave the Quick Menu category. That is new Nano code (section 10).
+- **Navigation is not confined.** On Android the Quick Menu is a category of the XMB: `overlayPrepareXmb` snaps `mPs3CatIdx` to it (`NanoMenuOverlay.cpp`:653-673), and left and right lead to the rest of the XMB, from which another game or app starts over the running one. Linux does the same since parity item 4 (4.4, "Switch"): the confinement this section planned for v1 was never written and is not wanted (`DECISIONS.md` CU-PARITY-04).
 
 ### 5.5 Keys sent to the game from the menu
 
@@ -796,11 +810,10 @@ Behaviour kept from Android:
 - Back at the top level, or the hotkey tap, resumes.
 - `fixedperf` is on while shown (the `hook:fixedperf-on` control key already routes it).
 
-New over a game on Linux: navigation is confined to the Quick Menu category (5.4), because the rest of the XMB is not offered.
+Over a game on Linux, as on Android: the rest of the XMB is reachable from the Quick Menu (5.4), and a game or app picked there, in Recently Played, in search or in Applications (OA-69 Q2) starts over the running one: parity item 4, the `OverlayLaunch` seam, the stage's `close keep` and Between, the session's `next`, and status 4 for a switch that fails after the close (4.4, "Switch"; `DECISIONS.md` CU-PARITY-04).
 
 Not over a game in v1:
 
-- The full XMB and game switching (Android's "launch another game from the overlay"). These come in O6 or later; Applications over a game follows OA-69 Q2.
 - The Control Center (Q-7), which is dual-screen only.
 - A performance overlay (Q-17).
 
@@ -1104,12 +1117,9 @@ New questions from this revision:
 
 ## Parity item 4: launch from the Quick Menu over a game
 
-The shared overlay sequence (checks, Recently Played, `commitLaunch`, disc settle, arcade remap,
-emulator settings sync, fade hold, start watch) is unchanged; only the close and start go through
-`nano/platform/seams/OverlayLaunch.h`. Android's firmware side answers `Shared` (the shared
-`overlayCloseRunningApp`), `system(amCmd)`, and the detached force-stop. Linux asks the stage
-`close keep`, waits for `state=between`, then `launcher::switchFromHandshake` writes `launch.json`
-as the hand-off does and sends the session `next`; a refused close shows "did not start / It is
-still running" with the game held, and every post-close failure ends the launch so the home starts
-with the `launch_failed` banner. `giveUp` (no first frame in 30 s) sends stage `close now`.
-Device checks 1-9 of the design are owed; the panel is dark between games (measured there).
+Section 4.4 ("Switch") describes it, 5.4 and 9.1 what it changes in the menu over a game, and
+`DECISIONS.md` CU-PARITY-04 records the decision. Tests: `nano/platform/linux/tests/overlay_launch_test.cpp`,
+the stage's `stage_core_test.cpp` and E2E, the session's `launch_test.cpp` and `requests_test.cpp`,
+padd's `router_lease_test.cpp`, `tests/unit/test_overlay_launch.py` and the headless scenario
+`nano/test/host/scenarios/overlay_launch_switch.jsonl`. Device checks 1-9 of the design are owed; the
+dark gap between games is measured there (check 6).
