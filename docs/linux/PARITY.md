@@ -241,8 +241,23 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 Android's Internet Browser/Search/Default Browser launch Brave (Fulguris on low-memory devices);
 Linux now has the same rows over WPE WebKit with Cog, tabs above the 1300000 kB MemTotal cutoff
 and one page at or below it, padd's BrowserMode for the pad, and Nano's keyboard in text fields
-(CU-BROWSER). The rows show only on images carrying the browser. Left: the first Buildroot build
-and its root size, the device checks, and URL launches over a game through item 4's seam.
+(CU-BROWSER). The rows show only on images carrying the browser. Nano's keyboard opens on the
+field's text and Ctrl+L on the current address, as Android's apps prefill it
+(`thimsy_plane_osk_open_text`). Left: the first Buildroot build and its root size, the device
+checks, and URL launches over a game through item 4's seam. Differences that stay:
+
+- No bookmarks, history or downloads in Cog: Y and a Select tap send nothing, and their Button Map
+  rows are greyed "Not in this browser" (Android: Ctrl+D, or Ctrl+B in Fulguris, and
+  Ctrl+Shift+B). Downloads are refused with a message.
+- Tabs are limited: at most 8 open and 3 loaded; older tabs are discarded (address, title and
+  scroll kept) and reload when shown, and MemAvailable under 200 MB discards more. Brave and
+  Fulguris set no such limits. At or below the low-memory cutoff there is one page, no tabs
+  (Android puts Fulguris there, which has tabs).
+- Default Browser's "System default" is the first listed browser: Linux has no system default to
+  ask.
+- Over a game, Internet Browser, Internet Search and Go to URL say "Close the game to open the
+  browser" until item 4's overlay launch seam is in this tree (Android replaces the game with the
+  browser); the game keeps running.
 
 ## 3. Exceptions: one build keeps a different behaviour
 
